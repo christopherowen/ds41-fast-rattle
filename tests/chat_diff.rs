@@ -4,7 +4,7 @@
 //   rustc -O --extern original=liboriginal.rlib tests/chat_diff.rs && ./chat_diff COUNT SEED ./chat_run
 //
 // Each of the COUNT cases is a made-up conversation: its prompt as it is, its messages in order, the prompt for those,
-// and its images.
+// and its images. Images that the original's prompt leaves out are refused here. That is the one difference.
 use original::dsml_parser::{ToolCall, ToolParam};
 use original::encoding1214::{ChatMessage, ContentBlock, encode_normalized, image_order, normalize_messages};
 use std::io::Write;
@@ -81,9 +81,13 @@ fn message(random: &mut Random) -> ChatMessage {
     if random.below(10) == 0 {
         tool_call_ids.pop();
     }
+    let mut blocks = if role == "system" { system_blocks(random) } else { blocks(random, 0) };
+    if random.below(20) > 0 && matches!(role, "system" | "developer" | "latest_reminder" | "assistant") {
+        blocks.retain(|block| !has_image(std::slice::from_ref(block)));
+    }
     ChatMessage {
         role: role.into(),
-        blocks: if role == "system" { system_blocks(random) } else { blocks(random, 0) },
+        blocks,
         reasoning: (random.below(2) == 0).then(|| text(random)),
         tool_calls: (0..calls).map(|_| call(random)).collect(),
         tool_call_ids,
@@ -95,6 +99,10 @@ fn message(random: &mut Random) -> ChatMessage {
         }),
         wo_eos: random.below(8) == 0,
     }
+}
+
+fn has_image(blocks: &[ContentBlock]) -> bool {
+    !image_order(&[ChatMessage { blocks: blocks.to_vec(), ..ChatMessage::default() }]).is_empty()
 }
 
 fn system_blocks(random: &mut Random) -> Vec<ContentBlock> {
@@ -202,7 +210,18 @@ fn put_wrong(out: &mut Vec<u8>, messages: &[ChatMessage], thinking: bool, effort
     let role = error.starts_with("Unsupported role: ");
     let task = error.starts_with("Unknown task: ");
     number(out, if role { 1 } else if task { 3 } else { 2 });
-    number(out, (0..messages.len()).find(|&at| fails(messages, at, thinking, effort)).unwrap());
+    number(out, wrong_place(messages, thinking, effort));
+}
+
+fn wrong_place(messages: &[ChatMessage], thinking: bool, effort: u32) -> usize {
+    (0..messages.len()).find(|&at| fails(messages, at, thinking, effort)).unwrap()
+}
+
+// The first message with an image that the original's prompt leaves out.
+fn left_out(messages: &[ChatMessage]) -> Option<usize> {
+    messages.iter().position(|message| {
+        matches!(&*message.role, "system" | "latest_reminder" | "assistant") && has_image(&message.blocks)
+    })
 }
 
 // Whether the messages up to `at` don't fit. A task counts only if the message after it isn't of some roles.
@@ -216,7 +235,16 @@ fn fails(messages: &[ChatMessage], at: usize, thinking: bool, effort: u32) -> bo
 }
 
 fn put_prompt(out: &mut Vec<u8>, messages: &[ChatMessage], thinking: bool, effort: u32, counts: &mut Counts) {
-    match encode_normalized(messages, thinking, effort) {
+    let found = encode_normalized(messages, thinking, effort);
+    if let Some(at) = left_out(messages) {
+        if found.is_ok() || at <= wrong_place(messages, thinking, effort) {
+            number(out, 4);
+            number(out, at);
+            counts.left_out += 1;
+            return;
+        }
+    }
+    match found {
         Ok(prompt) => {
             number(out, 0);
             let parts = prompt.segments();
@@ -246,6 +274,7 @@ fn answers_moved(messages: &[ChatMessage], ordered: &[ChatMessage]) -> bool {
 struct Counts {
     right: usize,
     wrong: usize,
+    left_out: usize,
 }
 
 struct Expected {
@@ -307,7 +336,8 @@ fn main() {
     }
     println!(
         "{done} conversations, all the same: {} prompts and {} wrong ones as they are, {} and {} in order; {joined} \
-         with messages that belong together, {sorted} with answers in another order than their calls",
-        raw.right, raw.wrong, normal.right, normal.wrong
+         with messages that belong together, {sorted} with answers in another order than their calls. Not the same are \
+         {} and {} with an image where the prompt has no place for one",
+        raw.right, raw.wrong, normal.right, normal.wrong, raw.left_out, normal.left_out
     );
 }

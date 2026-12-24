@@ -1,0 +1,11 @@
+-- What fits leaves enough.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.specs.Memory use fits, keeps_free
+from std.Bool use true
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub enough : (available : Option ℕ) (floor bytes : ℕ) → fits available floor bytes ≡ true → keeps_free available floor bytes
+enough none floor bytes is = grind
+enough (some free) floor bytes is = λ some_bytes. grind

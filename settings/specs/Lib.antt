@@ -1,0 +1,103 @@
+-- What the arguments mean.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use ReadsAs
+from Rattle.links.specs.Peers use are_peers, peers_text
+from Rattle.links.types use peers-Peer as Peer
+from Rattle.settings.types use
+    BUILD, CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, JOB, LEADER, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, Settings,
+    TABLE, TOKENIZER, TOKENS, WEIGHTS
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (one ∷ ones) (other ∷ others) = eqb one other && same ones others
+
+-- The first value with this name.
+abbrev pub value_of : (name : List ℕ) (args : List (List ℕ)) → Option (List ℕ)
+value_of _ [] = none
+value_of _ [ _ ] = none
+value_of name (one ∷ value ∷ later) = cond (same one name) (some value) (value_of name later)
+
+abbrev pub has_name : (name : List ℕ) (args : List (List ℕ)) → Bool
+has_name name args = elim (value_of name args) [ none ↦ false | some _ ↦ true ]
+
+abbrev pub is_one_of : (name : List ℕ) → List (List ℕ) → Bool
+is_one_of _ [] = false
+is_one_of name (one ∷ others) = same name one || is_one_of name others
+
+abbrev pub is_known : (name : List ℕ) → Bool
+is_known name =
+    is_one_of name
+      [ RANK, JOB, BUILD, WEIGHTS, TABLE, LEADER, CARD, OTHER_CARD, INDEX, MAP, CPU, PACK, TOKENIZER, PORT, SLOTS,
+        TOKENS, LONGEST, FLOOR, CHAIN, CHECKPOINTS ]
+
+-- Each name is known, has a value, and doesn't come again.
+abbrev pub all_fine : List (List ℕ) → Bool
+all_fine [] = true
+all_fine [ _ ] = false
+all_fine (name ∷ _ ∷ later) = is_known name && (not (has_name name later) && all_fine later)
+
+abbrev pub Has : (args : List (List ℕ)) (name value : List ℕ) → Type 0
+Has args name value = value_of name args ≡ some value
+
+abbrev pub Number : (args : List (List ℕ)) (name : List ℕ) (n : ℕ) → Type 0
+Number args name n = (text : List ℕ) × Has args name text × ReadsAs text n
+
+-- A number, or the word "none".
+abbrev pub Maybe : (args : List (List ℕ)) (name : List ℕ) → Option ℕ → Type 0
+Maybe args name none = Has args name [ 110, 111, 110, 101 ]
+Maybe args name (some n) = Number args name n
+
+-- A text, or the word "none".
+abbrev pub MaybeText : (args : List (List ℕ)) (name : List ℕ) → Option (List ℕ) → Type 0
+MaybeText args name none = Has args name [ 110, 111, 110, 101 ]
+MaybeText args name (some text) = Has args name text × 0 < length text
+
+-- An address and a port, as `links` writes them.
+abbrev pub Place : (args : List (List ℕ)) → Peer → Type 0
+Place args peer =
+    (text : List ℕ) × Has args LEADER text × (text ++ [ 44 ] ≡ peers_text [ peer ]) × (are_peers [ peer ] ≡ true)
+
+pub record Means (args : List (List ℕ)) (it : Settings) : Type 0 where
+  pub rank : Number args RANK it.rank
+  pub job : Number args JOB it.job
+  pub build : Number args BUILD it.build
+  pub weights : Number args WEIGHTS it.weights
+  pub table : Number args TABLE it.table
+  pub leader : Place args it.leader
+  pub card : Has args CARD it.card
+  pub other_card : Has args OTHER_CARD it.other_card
+  pub index : Number args INDEX it.index
+  pub map : MaybeText args MAP it.map
+  pub cpu : Maybe args CPU it.cpu
+  pub pack : Has args PACK it.pack
+  pub tokenizer : Has args TOKENIZER it.tokenizer
+  pub port : Number args PORT it.port
+  pub slots : Number args SLOTS it.slots
+  pub tokens : Number args TOKENS it.tokens
+  pub longest : Number args LONGEST it.longest
+  pub floor : Number args FLOOR it.floor
+  pub chain : Number args CHAIN it.chain
+  pub checkpoints : Number args CHECKPOINTS it.checkpoints
+
+-- What the parts below need of them.
+pub record Fits (it : Settings) : Type 0 where
+  pub rank : it.rank ≤ 3
+  pub card : 0 < length it.card
+  pub other_card : 0 < length it.other_card
+  pub pack : 0 < length it.pack
+  pub tokenizer : 0 < length it.tokenizer
+  pub port : 1 ≤ it.port
+  pub slots : (1 ≤ it.slots) × (it.slots ≤ 64)
+  pub tokens : (1024 ≤ it.tokens) × (it.tokens ≤ 33554432)
+  pub longest : (1024 ≤ it.longest) × (it.longest ≤ 1048576) × (it.longest ≤ it.tokens)
+  pub floor : 3072 ≤ it.floor

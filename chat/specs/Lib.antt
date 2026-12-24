@@ -2,6 +2,7 @@
 
 pub mod Blocks
 pub mod Content
+pub mod Images
 pub mod Marks
 pub mod Message
 pub mod Order

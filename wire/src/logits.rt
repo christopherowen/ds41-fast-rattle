@@ -1,0 +1,215 @@
+//! What rank 0 asks about the logits, of which each rank has a share, and which tokens a grammar allows.
+
+ghost {
+    from Rattle.wire.specs.Logits use
+        continuation_fits, continuation_words, count_of, drafted_fits, drafted_words, flag_bytes, gathered_fits,
+        gathered_words, masks_fit, masks_words, read_continuation, read_drafted, read_flags, read_gathered, read_masks,
+        read_scored, scored_fits
+};
+
+use crate::parts::{push_sample, push_wides, read_sample, read_wides, Sample};
+use crate::words::{after, at, copy, has, push_packed, read_packed, LIMIT};
+use std::vec::Vec;
+
+/// Some of the drafter's rows, and a token for each. `broadcast_eval_dspark_probs`.
+#[derive(Drop)]
+pub struct Drafted {
+    pub rows: Vec<u32>,
+    pub tokens: Vec<u32>,
+    /// The bits of doubles.
+    pub temperatures: Vec<u64>,
+}
+
+/// The worker takes at most 64 rows. The C++ also sends more, which stops the worker.
+#[total]
+pub fn drafted_fits(drafted: &Drafted) -> bool
+    ensures { result ≡ drafted_fits drafted.now }
+{
+    let count = drafted.rows.len();
+    0 < count && count <= 64 && drafted.tokens.len() == count && drafted.temperatures.len() == count
+}
+
+#[total]
+pub fn push_drafted(words: &mut Vec<u32>, drafted: &Drafted)
+    ensures { words.new ≡ words.old ++ drafted_words drafted.now }
+{
+    words.extend_from_copies(drafted.rows.as_slice());
+    words.extend_from_copies(drafted.tokens.as_slice());
+    push_wides(words, drafted.temperatures.as_slice());
+}
+
+#[total]
+pub fn read_drafted(words: &[u32], count: u32) -> Drafted
+    ensures { result ≡ read_drafted count words.now }
+{
+    let count = if count < 64 { count } else { 64 };
+    let rows = count as usize;
+    let rest = after(words, rows);
+    Drafted { rows: copy(words, rows), tokens: copy(rest, rows), temperatures: read_wides(after(rest, rows), count) }
+}
+
+/// Rows of the drafter and of the model, and the token that came out. `broadcast_trace_gather_top32`.
+#[derive(Drop)]
+pub struct Gathered {
+    pub drafted: Vec<u32>,
+    pub checked: Vec<u32>,
+    pub tokens: Vec<u32>,
+}
+
+#[total]
+pub fn gathered_fits(gathered: &Gathered) -> bool
+    ensures { result ≡ gathered_fits gathered.now }
+{
+    let count = gathered.drafted.len();
+    0 < count && count <= 256 && gathered.checked.len() == count && gathered.tokens.len() == count
+}
+
+#[total]
+pub fn push_gathered(words: &mut Vec<u32>, gathered: &Gathered)
+    ensures { words.new ≡ words.old ++ gathered_words gathered.now }
+{
+    words.extend_from_copies(gathered.drafted.as_slice());
+    words.extend_from_copies(gathered.checked.as_slice());
+    words.extend_from_copies(gathered.tokens.as_slice());
+}
+
+#[total]
+pub fn read_gathered(words: &[u32], count: usize) -> Gathered
+    ensures { result ≡ read_gathered count words.now }
+{
+    let rest = after(words, count);
+    Gathered { drafted: copy(words, count), checked: copy(rest, count), tokens: copy(after(rest, count), count) }
+}
+
+/// `WireDsparkForkContCmd`: drafts `count` more tokens after `token`, a fork's other choice after `depth` drafts.
+#[derive(Drop)]
+pub struct Continuation {
+    pub sample: Sample,
+    pub base: u32,
+    pub token: u32,
+    pub depth: u32,
+    pub count: u32,
+}
+
+/// `kMaxContSteps` is 2.
+#[total]
+pub fn continuation_fits(continuation: &Continuation) -> bool
+    ensures { result ≡ continuation_fits continuation.now }
+{
+    let count = continuation.count;
+    continuation.base < LIMIT && continuation.token < LIMIT && continuation.depth < LIMIT && 0 < count && count <= 2
+}
+
+#[total]
+pub fn push_continuation(words: &mut Vec<u32>, continuation: &Continuation)
+    ensures { words.new ≡ words.old ++ continuation_words continuation.now }
+{
+    push_sample(words, &continuation.sample);
+    words.extend_from_copies(&[continuation.base, continuation.token, continuation.depth, continuation.count]);
+}
+
+#[total]
+pub fn read_continuation(words: &[u32]) -> Continuation
+    ensures { result ≡ read_continuation words.now }
+{
+    Continuation {
+        sample: read_sample(words),
+        base: at(words, 6),
+        token: at(words, 7),
+        depth: at(words, 8),
+        count: at(words, 9),
+    }
+}
+
+/// The tokens after each of a chunk's rows, whose log probabilities a request wants. `broadcast_prompt_logprobs`.
+#[derive(Drop)]
+pub struct Scored {
+    pub slot: u32,
+    /// Whether the last row also samples the slot's next token.
+    pub samples_last: bool,
+    /// Whether the last row's target is a token of the prompt, too.
+    pub scores_last: bool,
+    pub targets: Vec<u32>,
+}
+
+/// `kMaxPrefillBatch` is 16384.
+#[total]
+pub fn scored_fits(scored: &Scored) -> bool
+    ensures { result ≡ scored_fits scored.now }
+{
+    let count = scored.targets.len();
+    scored.slot < 64 && 0 < count && count <= 16384
+}
+
+#[total]
+pub fn read_scored(words: &[u32], count: usize, flags: u32, slot: u32) -> Scored
+    ensures { result ≡ read_scored count flags slot words.now }
+{
+    Scored { slot, samples_last: has(flags, 1), scores_last: has(flags, 2), targets: copy(words, count) }
+}
+
+/// `StagedGrammarMasks`: which tokens each row of a batch may sample. `broadcast_grammar_masks`.
+#[derive(Drop)]
+pub struct Masks {
+    /// How many words a mask has, a bit for each token.
+    pub width: u32,
+    /// Whether the row has a mask. Others may sample any token.
+    pub rows: Vec<bool>,
+    /// The masks of those that have one, one after the other.
+    pub masks: Vec<u32>,
+}
+
+/// `kMaxDecodeRows` is 512, and `vocab_words(kVocabSize) + 64` is 4104.
+#[total]
+pub fn masks_fit(masks: &Masks) -> bool
+    ensures { result ≡ masks_fit masks.now }
+{
+    let count = masks.rows.len();
+    if !(0 < count && count <= 512 && 0 < masks.width && masks.width <= 4104) {
+        return false;
+    }
+    masks.masks.len() == masks.width as usize * count_of(masks.rows.as_slice()) as usize
+}
+
+/// How many rows have a mask.
+#[total]
+pub fn count_of(rows: &[bool]) -> u32
+    requires { length rows.now ≤ 512 }
+    ensures { result ≡ count_of rows.now }
+{
+    let mut count = 0;
+    for &has_mask in rows {
+        if has_mask {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Each row has a byte. The C++ puts the first mask right after them, but here it starts at a whole word.
+#[total]
+pub fn push_masks(words: &mut Vec<u32>, masks: &Masks)
+    requires { masks_fit masks.now ≡ true }
+    ensures { words.new ≡ words.old ++ masks_words masks.now }
+{
+    let mut bytes = Vec::new();
+    for &has_mask in &masks.rows {
+        bytes.push(if has_mask { 1 } else { 0 });
+    }
+    push_packed(words, bytes.as_slice(), (masks.rows.len() + 3) / 4);
+    words.extend_from_copies(masks.masks.as_slice());
+}
+
+#[total]
+pub fn read_masks(words: &[u32], count: u32, width: u32, active: u32) -> Masks
+    ensures { result ≡ read_masks count width active words.now }
+{
+    let count = if count < 512 { count } else { 512 };
+    let mut rows = Vec::new();
+    let bytes = read_packed(words, count);
+    for &byte in &bytes {
+        rows.push(byte == 1);
+    }
+    let rest = after(words, ((count + 3) / 4) as usize);
+    Masks { width, rows, masks: copy(rest, (width as u64 * active as u64) as usize) }
+}

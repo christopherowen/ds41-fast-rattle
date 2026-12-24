@@ -285,16 +285,17 @@ WAVES = {'four': [dict(op='four_sum', rows=1), dict(op='four_sum', rows=1, land=
          'two': [dict(split=split, **MANY) for split in (2560, 3840, 4096)] + [dict(split=split, land=dict(but=but), **MANY) for split, but in ((2560, 'own'), (3840, 'own'), (3840, (2, 0, 1)), (4096, (1, 1, 1)), (4096, (1, 1, 0)), (2560, (0, 0, 3)))]
                 + [dict(split=split, balance_from=size, land=dict(but=(1, 1, wave)), **MANY) for split, wave, sizes in ((2560, 0, (2560, 2561)), (4096, 1, (1024, 1025)), (3840, 1, (10240, 10241))) for size in sizes] + [dict(split=1280, land=dict(done=0), **MANY), dict(split=2560, land=dict(done=3), rows=9, receive=65536)]}
 WAIT = [dict(fault=2), dict(failed=1), dict(settled=False, lag=1), dict(rank=3, first_seq=2 ** 64 - 3), dict(direct=0, land=dict(done=0)), dict(direct=0)]
-for kind, early, block in ((kind, early, block) for kind in WAVES for early in (False, True) for block in ('', '_and_fetch', '_and_fetch, hints')):
-    theirs = f'ds41_ring_wormhole_{dict(four="wait_waves", two="2wave_wait")[kind]}_1warp_kernel<{str(early).lower()}>'; ours = f'wait_for_{kind}_waves' + '_early' * early; first = WAVES[kind][0]
+for kind, early, block in ((kind, early, block) for kind in WAVES for early in ('', '_early', '_then_early')[:3 if kind == 'two' else 2] for block in ('', '_and_fetch', '_and_fetch, hints')):
+    theirs = f'ds41_ring_wormhole_{dict(four="wait_waves", two="2wave_wait")[kind]}_1warp_kernel<{str(bool(early)).lower()}>'; ours = f'wait_for_{kind}_waves' + early; first = WAVES[kind][0]
+    why = 'its launch leaves out the attribute with which a kernel starts before the last one has ended' if early == '_then_early' else ''
     if not block:
-        @test(ours, module='engine', cases=WAVES[kind] + [first | it for it in WAIT])
+        @test(ours, module='engine', early=why, cases=WAVES[kind] + [first | it for it in WAIT])
         def _(rng, op='two', lag=0, rows=2, split=0, flags=1, theirs=theirs, ours=ours, kind=kind, **how):
             r = waiting(rng, op, lag, dict(flags=flags, rows=rows, split=split), **how); return r.sides(r.buffers(), Call(theirs, 1, 32, ['control', 'state', lag, 40, None, 0, None, 0, *[None] * (kind == 'two')]), Call(ours, 1, 32, [CONTROL, STATE, lag, 40]))
         continue
     missing = dict(land=dict(but=(1, 0, 0)))
     many = [first | missing | dict(sizes=sizes, cursor=cursor) for sizes in ((40000, 0), (129, 300000), (0, 5000), (28672, 28673)) for cursor in ((False, True) if kind == 'two' else (False,))]
-    @test(ours + block, module='engine', hints=',' in block, cases=many if ',' in block else [first | dict(sizes=(300, 5000), settled=False), first | dict(sizes=(300, 5000), failed=1), first | dict(sizes=(300, 5000), direct=0, land=dict(done=0))] + [first | dict(sizes=(300, 5000), cursor=True)] * (kind == 'two'))
+    @test(ours + block, module='engine', early=why, hints=',' in block, cases=many if ',' in block else [first | dict(sizes=(300, 5000), settled=False), first | dict(sizes=(300, 5000), failed=1), first | dict(sizes=(300, 5000), direct=0, land=dict(done=0))] + [first | dict(sizes=(300, 5000), cursor=True)] * (kind == 'two'))
     def _(rng, sizes, cursor=False, op='two', lag=0, rows=2, split=0, flags=1, theirs=theirs, ours=ours, kind=kind, spins=2000 if ',' in block else 40, **how):
         r = waiting(rng, op, lag, dict(flags=flags, rows=rows, split=split), **how); b = r.buffers(first=raw(rng, max(sizes[0], 1)), second=raw(rng, max(sizes[1], 1)), cursor=junk(rng, 64, np.uint8))
         return r.sides(b, Call(theirs, 1, 256, ['control', 'state', lag, spins, 'first' if sizes[0] else None, sizes[0], 'second' if sizes[1] else None, sizes[1], *['cursor' if cursor else None] * (kind == 'two')]),

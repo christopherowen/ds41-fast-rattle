@@ -1,0 +1,105 @@
+-- All connections, and what is known beside them.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Rattle.ask.specs use Kept, kept_of
+from Rattle.desk.specs.Tally use nobody
+from Rattle.desk.types use Act, Desk, Hall, Place, tally-Tally as Tally
+from Rattle.pace.types use Pace, rule-Rule as Rule
+from Rattle.seat.specs use Place as Seated, number_in, view
+from Rattle.seat.types use Seat
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- A connection. Nobody but the desk sees one without its seat.
+pub record Spot : Type 0 where
+  pub number : ℕ
+  pub place : Seated
+
+abbrev pub spot_in : (number : ℕ) → Option Seat → List Spot
+spot_in _ None = []
+spot_in number (Some seat) = record { number = number; place = view seat; } ∷ []
+
+abbrev pub view_places : List Place → List Spot
+view_places [] = []
+view_places (one ∷ rest) = spot_in one.number one.seat ++ view_places rest
+
+pub record State : Type 0 where
+  pub hall : Hall
+  pub vocabulary : Vocabulary
+  pub next : ℕ
+  pub spots : List Spot
+  pub pace : Pace
+  pub salts : Kept
+  pub tally : Tally
+  pub ready : Bool
+  pub lets_in : Bool
+  pub acts : List Act
+
+abbrev pub view_desk : Desk → State
+view_desk desk = record {
+  hall = desk.hall;
+  vocabulary = desk.vocabulary;
+  next = desk.next;
+  spots = view_places desk.places;
+  pace = desk.pace;
+  salts = kept_of desk.salts;
+  tally = desk.tally;
+  ready = desk.ready;
+  lets_in = desk.lets_in;
+  acts = desk.acts;
+}
+
+abbrev pub start : Hall → Vocabulary → Rule → State
+start hall vocabulary rule = record {
+  hall = hall;
+  vocabulary = vocabulary;
+  next = 1;
+  spots = [];
+  pace = record { rule = rule; streams = []; };
+  salts = ([], 1);
+  tally = nobody;
+  ready = true;
+  lets_in = true;
+  acts = [];
+}
+
+-- ---- Whose request is whose
+
+abbrev pub has_seat : Place → Bool
+has_seat one = elim one.seat [ None ↦ false | Some _ ↦ true ]
+
+abbrev pub all_seated : List Place → Bool
+all_seated [] = true
+all_seated (one ∷ rest) = has_seat one && all_seated rest
+
+-- The numbers get larger, and all are less than the next one. So none comes twice.
+abbrev pub rising : (from next : ℕ) → List Spot → Bool
+rising _ _ [] = true
+rising from next (spot ∷ rest) = leb from spot.number && (ltb spot.number next && rising (suc spot.number) next rest)
+
+abbrev pub is_id : (id : ℕ) → Option ℕ → Bool
+is_id _ None = false
+is_id id (Some other) = eqb other id
+
+abbrev pub waits_for : (id : ℕ) → List Spot → Bool
+waits_for _ [] = false
+waits_for id (spot ∷ rest) = is_id id (number_in spot.place.stage) || waits_for id rest
+
+abbrev pub is_free : Option ℕ → List Spot → Bool
+is_free None _ = true
+is_free (Some id) rest = not (waits_for id rest)
+
+-- No two connections wait for the same request of the engine.
+abbrev pub apart : List Spot → Bool
+apart [] = true
+apart (spot ∷ rest) = is_free (number_in spot.place.stage) rest && apart rest
+
+abbrev pub IsApart : (next : ℕ) → List Spot → Type 0
+IsApart next spots = (rising 0 next spots ≡ true) × (apart spots ≡ true)
+
+abbrev pub IsSound : (next : ℕ) → List Place → Type 0
+IsSound next places = (all_seated places ≡ true) × IsApart next (view_places places)

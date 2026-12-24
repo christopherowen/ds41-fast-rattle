@@ -1,0 +1,130 @@
+    if token != END_ID {
+=>
+    if token != 0 {
+----
+    if tokens.len() == 0 && done.is_some() {
+=>
+    if tokens.len() == 0 {
+----
+        found.push(Token { letters, done: Some(CANCELLED) });
+=>
+        found.push(Token { letters, done });
+----
+        let done = if rest.len() == 0 { done } else { None };
+=>
+        let done = if rest.len() < 2 { done } else { None };
+----
+        if done.is_some() {
+            decoder.finish(&mut letters);
+        }
+=>
+
+----
+        Text { decoder, run: Run::new(thinks, stops) }
+=>
+        Text { decoder, run: Run::new(false, stops) }
+----
+            Voice::Message(_) => push_message_start(out, head.id, prompt, cached),
+=>
+            Voice::Message(_) => push_message_start(out, head.id, prompt, 0),
+----
+                if let Delta::Said(text) = delta {
+                    text_stream::push_text(out, head, text.as_slice());
+                }
+=>
+
+----
+                blocks.finish(out, head.id);
+=>
+
+----
+            Voice::Text(wanted) => text_stream::finish(out, head, end, wanted, counts),
+=>
+            Voice::Text(_) => text_stream::finish(out, head, end, true, counts),
+----
+            whole.append(&mut answer.said);
+=>
+            whole = answer.said;
+----
+    push_http(out, body.as_slice());
+=>
+    out.append(&mut body);
+----
+        Fault::Late => b"timeout",
+=>
+        Fault::Late => b"timed_out",
+----
+            Fault::Numbers => open_failure(b"server_error", code, message),
+=>
+            Fault::Numbers => open_failure(b"server_error", message, code),
+----
+    if !streams {
+        push_answer(
+=>
+    if streams {
+        push_answer(
+----
+        Kind::Message => push_other_failure(out, message_of(fault)),
+=>
+        Kind::Message => push_other_failure(out, code_of(fault)),
+----
+    events.append(&mut reader.finish());
+=>
+
+----
+    if !ends {
+        return (events, Some(reader));
+    }
+=>
+
+----
+            _ => Some(Reader::new(thinks, tools)),
+=>
+            _ => Some(Reader::new(thinks, true)),
+----
+        if self.streams() {
+            frames::push_head(out);
+        }
+=>
+        frames::push_head(out);
+----
+        self.cached = cached;
+=>
+
+----
+        self.size += 3 * by + 1;
+=>
+        self.size += by + 1;
+----
+            job.fail(Fault::Long, out);
+            return Then::Fails(done.is_none());
+        }
+        let letters
+=>
+            return Then::Fails(done.is_none());
+        }
+        let letters
+----
+        job.reader = reader;
+=>
+
+----
+        job.seen.see(events.as_slice());
+=>
+
+----
+        let runs = job.text.run.runs;
+=>
+        let runs = done.is_none();
+----
+            Kind::Chat => Some(text.run.thought),
+=>
+            Kind::Chat => None,
+----
+        let counts = Counts { prompt, cached, written: text.run.used, thought };
+=>
+        let counts = Counts { prompt, cached, written: text.run.thought, thought };
+----
+                all.append(&mut events);
+=>
+                *all = events;

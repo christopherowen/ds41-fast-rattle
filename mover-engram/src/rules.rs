@@ -1,0 +1,437 @@
+//! Which rows are needed, who has them, what is kept, and what goes to whom. The Rattle package `engram` has the same
+//! functions with proofs. `engram_table` answers the questions of `tests/engram_diff.cpp` with these, and `engram_run`
+//! with those, so both are compared with ds41-fast.
+//!
+//! Two of them find their way faster here: `once` and `Cache` look rows up in hash tables and not in lists.
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// The rows that a layer looks up for a token.
+pub const HEADS: usize = 24;
+/// Bytes of a row: 256 codes and 8 scales.
+pub const ROW: u64 = 264;
+pub const PAGE: u64 = 4096;
+/// Rows of a page. What is left of it is nothing.
+pub const IN_PAGE: u64 = 15;
+/// More rows than any table has.
+pub const MOST: u64 = 1 << 32;
+/// Pages that nobody needs and that are read all the same, and the longest run in pages.
+pub const GAP: u64 = 1;
+pub const LONGEST: u64 = 32;
+/// The most rows of a decode pass: `kDecodeGraphMaxM`.
+pub const FEW: u32 = 192;
+pub const RANKS: u32 = 4;
+
+/// A layer's constants. Each head has rows of its own: `sizes` many, from `starts` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keys {
+    pub factors: [u64; 4],
+    pub sizes: [u32; HEADS],
+    pub starts: [u32; HEADS],
+}
+
+/// Whether the heads share `rows` rows among themselves, one after the other and with nothing between.
+pub fn are_fine(keys: &Keys, rows: u64) -> bool {
+    let mut from = 0;
+    keys.sizes.iter().zip(&keys.starts).all(|(&size, &start)| {
+        let fine = size > 0 && u64::from(start) == from;
+        from += u64::from(size);
+        fine
+    }) && from == rows
+}
+
+/// Whether names are given in turn, and there are `count`: the last checks of `ExactHash::validate`.
+pub fn are_names(names: &[u32], count: u32) -> bool {
+    let mut next = 0;
+    names.iter().all(|&name| {
+        let fine = u64::from(name) <= next;
+        next += u64::from(u64::from(name) == next);
+        fine
+    }) && next == u64::from(count)
+}
+
+/// `row_ids`: the rows for a token and the three before it, the nearest first. `None` if one isn't a token. The keys
+/// have to be fine.
+pub fn rows(keys: &Keys, names: &[u32], four: &[u32; 4]) -> Option<[u64; HEADS]> {
+    let mut parts = [0; 4];
+    for ((part, &token), factor) in parts.iter_mut().zip(four).zip(keys.factors) {
+        *part = u64::from(*names.get(token as usize)?).wrapping_mul(factor);
+    }
+    let mut mixed = parts[0];
+    Some(std::array::from_fn(|head| {
+        // The first eight heads go by two tokens, the next ones by three, and the last ones by all four.
+        if head % 8 == 0 {
+            mixed ^= parts[head / 8 + 1];
+        }
+        mixed % u64::from(keys.sizes[head]) + u64::from(keys.starts[head])
+    }))
+}
+
+/// Rows that follow each other, and that one rank has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub from: u64,
+    pub rows: u64,
+    pub owner: u32,
+    /// How many rows are before them in the owner's file.
+    pub before: u64,
+}
+
+/// A row of a rank's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub owner: u32,
+    pub local: u64,
+}
+
+/// How many rows a rank has.
+pub fn held(pieces: &[Piece], rank: u32) -> u64 {
+    pieces.iter().filter(|piece| piece.owner == rank).map(|piece| piece.rows).sum()
+}
+
+/// Lays pieces one after the other, given their owners and how many rows they have. `None` if these are too many.
+pub fn laid(pieces: impl IntoIterator<Item = (u32, u64)>) -> Option<Vec<Piece>> {
+    let (mut found, mut from) = (Vec::new(), 0);
+    for (owner, rows) in pieces {
+        if rows > MOST - from {
+            return None;
+        }
+        let before = held(&found, owner);
+        found.push(Piece { from, rows, owner, before });
+        from += rows;
+    }
+    Some(found)
+}
+
+/// The rows that the ranks have in files without a header: a quarter each, and the last rank has the rest.
+pub fn quarters(rows: u64) -> [u64; 4] {
+    let each = rows.div_ceil(4);
+    let mut left = rows;
+    std::array::from_fn(|rank| {
+        let own = if rank < 3 { left.min(each) } else { left };
+        left -= own;
+        own
+    })
+}
+
+/// Who has a row, and which of its rows it is: `map_owned_packed4k_row`. `None` if the table has no such row.
+pub fn find(pieces: &[Piece], row: u64) -> Option<Place> {
+    let piece = pieces.iter().find(|piece| row < piece.from + piece.rows)?;
+    Some(Place { owner: piece.owner, local: piece.before + (row - piece.from) })
+}
+
+/// Where a row starts in a file whose rows begin at `start`: `packed_row_file_offset`.
+pub fn at(start: u64, local: u64) -> u64 {
+    start + local / IN_PAGE * PAGE + local % IN_PAGE * ROW
+}
+
+/// How long a file has to be that has so many rows.
+pub fn size(start: u64, rows: u64) -> u64 {
+    start + rows.div_ceil(IN_PAGE) * PAGE
+}
+
+/// Rows without those that are the same as an earlier one, and for each row that was asked for its place among them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Once {
+    pub rows: Vec<u64>,
+    pub which: Vec<usize>,
+}
+
+pub fn once(asked: &[u64]) -> Once {
+    let (mut rows, mut seen) = (Vec::new(), HashMap::with_capacity(asked.len()));
+    let which = asked.iter().map(|&row| {
+        *seen.entry(row).or_insert_with(|| {
+            rows.push(row);
+            rows.len() - 1
+        })
+    });
+    let which = which.collect();
+    Once { rows, which }
+}
+
+/// Pages that follow each other in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub page: u64,
+    pub pages: u64,
+}
+
+/// Whether no page is before the one ahead of it, and all are below 2^32.
+pub fn is_ordered(pages: &[u64]) -> bool {
+    pages.is_sorted() && pages.last().is_none_or(|&last| last < MOST)
+}
+
+/// The runs that have all these pages, which are in order: `EngramCoalescingPlan`. They begin and end with a page of
+/// the list, and no two have the same page.
+pub fn runs(pages: &[u64]) -> Vec<Run> {
+    let mut found: Vec<Run> = Vec::new();
+    for &page in pages {
+        match found.last_mut() {
+            Some(run) if page < run.page + run.pages + GAP + 1 && page + 1 - run.page <= LONGEST => {
+                run.pages = page + 1 - run.page;
+            }
+            _ => found.push(Run { page, pages: 1 }),
+        }
+    }
+    found
+}
+
+/// A slot, and the slots that were used just before and after it.
+#[derive(Clone, Copy)]
+struct Link {
+    row: u64,
+    newer: usize,
+    older: usize,
+}
+
+/// Which rows are kept in memory, and in which slot: `SessionEngramReplayCache`. If no slot is free, a new row gets
+/// that of the row that wasn't used for longest.
+pub struct Cache {
+    slots: HashMap<u64, usize>,
+    /// One for each slot in use. They form a list, from the one that was used last to the oldest one.
+    links: Vec<Link>,
+    newest: usize,
+    oldest: usize,
+    room: usize,
+}
+
+/// Stands for no slot.
+const NONE: usize = usize::MAX;
+
+impl Cache {
+    pub fn new(room: usize) -> Self {
+        Self { slots: HashMap::new(), links: Vec::new(), newest: NONE, oldest: NONE, room }
+    }
+
+    pub fn room(&self) -> usize {
+        self.room
+    }
+
+    /// The slots of these rows, and `None` for those that aren't there. They count as used, the last one as the latest.
+    pub fn look(&mut self, rows: &[u64]) -> Vec<Option<usize>> {
+        rows.iter().map(|&row| self.touch(row)).collect()
+    }
+
+    /// Gives each of these rows a slot, and its bytes have to go there before the cache is used again. No row of the
+    /// batch loses its slot to another one, since they differ and there is room for them.
+    pub fn keep(&mut self, rows: &[u64]) -> Vec<usize> {
+        assert!(rows.len() <= self.room, "{} rows for a cache of {}", rows.len(), self.room);
+        rows.iter().map(|&row| self.touch(row).unwrap_or_else(|| self.add(row))).collect()
+    }
+
+    fn touch(&mut self, row: u64) -> Option<usize> {
+        let slot = *self.slots.get(&row)?;
+        self.take_out(slot);
+        self.put_first(slot);
+        Some(slot)
+    }
+
+    fn add(&mut self, row: u64) -> usize {
+        let slot = if self.links.len() < self.room {
+            self.links.push(Link { row, newer: NONE, older: NONE });
+            self.links.len() - 1
+        } else {
+            let slot = self.oldest;
+            self.take_out(slot);
+            self.slots.remove(&self.links[slot].row);
+            self.links[slot].row = row;
+            slot
+        };
+        self.slots.insert(row, slot);
+        self.put_first(slot);
+        slot
+    }
+
+    fn take_out(&mut self, slot: usize) {
+        let Link { newer, older, .. } = self.links[slot];
+        match newer {
+            NONE => self.newest = older,
+            newer => self.links[newer].older = older,
+        }
+        match older {
+            NONE => self.oldest = newer,
+            older => self.links[older].newer = newer,
+        }
+    }
+
+    fn put_first(&mut self, slot: usize) {
+        let older = std::mem::replace(&mut self.newest, slot);
+        (self.links[slot].newer, self.links[slot].older) = (NONE, older);
+        match older {
+            NONE => self.oldest = slot,
+            older => self.links[older].newer = slot,
+        }
+    }
+}
+
+/// A pass, as far as it matters for who needs which rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pass {
+    pub tokens: u32,
+    /// How many of them are in the first half. All of them, if the pass has no halves.
+    pub first: u32,
+    /// Whether every rank needs the rows of all tokens.
+    pub whole: bool,
+}
+
+/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
+pub fn quarter(tokens: Range<u32>, rank: u32) -> Range<u32> {
+    let left = tokens.end - tokens.start;
+    let each = left.div_ceil(RANKS);
+    let start = (rank * each).min(left);
+    tokens.start + start..tokens.start + start + each.min(left - start)
+}
+
+impl Pass {
+    fn half(&self, token: u32) -> Range<u32> {
+        if token < self.first { 0..self.first } else { self.first..self.tokens }
+    }
+
+    /// Whether a rank needs a token's rows.
+    pub fn wants(&self, rank: u32, token: u32) -> bool {
+        token < self.tokens && (self.whole || quarter(self.half(token), rank).contains(&token))
+    }
+
+    /// The rank that needs a token's rows if the pass is shared out. No other one does.
+    pub fn asker(&self, token: u32) -> u32 {
+        let half = self.half(token);
+        (token - half.start) / (half.end - half.start).div_ceil(RANKS)
+    }
+}
+
+/// The numbers of the rows that `from` sends to `to`, in order: row `24 * t + h` is token `t`'s for head `h`. `owners`
+/// says for each row of the pass who has it.
+pub fn sent(owners: &[u32], pass: &Pass, from: u32, to: u32) -> Vec<u32> {
+    let numbered = (0..).zip(owners);
+    numbered.filter(|&(index, &owner)| owner == from && pass.wants(to, index / 24)).map(|(index, _)| index).collect()
+}
+
+/// What the ranks do when a layer's rows are fetched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+    /// They exchange the rows of the whole prompt's pass, and the first ones are for now.
+    Exchange,
+    /// The rows from this one on are there since the exchange.
+    Copy { from: u32 },
+    /// They exchange these rows, which are those of a decode pass. Every rank gets all.
+    Few,
+    /// Nobody has begun this.
+    Wrong,
+}
+
+/// The prompt's pass that runs now, if there is one. A pass that decodes may come between two layers of it.
+///
+/// Nothing here depends on the rank. So ranks that get the same calls make the same exchanges in the same order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Passes {
+    /// The rows of the prompt's pass, and how many of them layers 1 and 14 have fetched.
+    prompt: Option<(u32, [u32; 2])>,
+}
+
+impl Passes {
+    /// A prompt's pass begins. False if the last one hasn't ended.
+    pub fn begin(&mut self, rows: u32) -> bool {
+        let is_first = self.prompt.is_none();
+        self.prompt.get_or_insert((rows, [0; 2]));
+        is_first
+    }
+
+    /// The rows that a layer has fetched so far, if a prompt's pass runs. Those that come next are at this place.
+    pub fn at(&self, late: bool) -> Option<u32> {
+        self.prompt.map(|(_, at)| at[usize::from(late)])
+    }
+
+    /// A layer fetches some rows, layer 14 if `late`. `next` says whether they are what the prompt's pass has at the
+    /// place `at`.
+    pub fn fetch(&mut self, late: bool, rows: u32, next: bool) -> Fetch {
+        if let Some((all, at)) = &mut self.prompt {
+            let at = &mut at[usize::from(late)];
+            if next && 0 < rows && rows <= *all - *at {
+                let from = *at;
+                *at += rows;
+                return if from == 0 { Fetch::Exchange } else { Fetch::Copy { from } };
+            }
+        }
+        if 0 < rows && rows <= FEW { Fetch::Few } else { Fetch::Wrong }
+    }
+
+    /// The prompt's pass ends. False if there was none.
+    pub fn end(&mut self) -> bool {
+        self.prompt.take().is_some()
+    }
+}
+
+/// What a layer's thread does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// It reads the rows of a pass.
+    Pass,
+    /// It reads rows that come later.
+    Ahead,
+    Wait,
+}
+
+/// Passes come first. Layer 14 waits as long as layer 1 reads for a pass, since its rows are needed later:
+/// `DS41_ENGRAM_PRIO_L1`.
+pub fn turn(late: bool, early_busy: bool, passes: usize, ahead: usize) -> Turn {
+    match (late && early_busy, passes, ahead) {
+        (true, ..) | (_, 0, 0) => Turn::Wait,
+        (_, 0, _) => Turn::Ahead,
+        _ => Turn::Pass,
+    }
+}
+
+/// How many drafted tokens of each stream are worth to be read ahead: `select_draft_pf_k_cap`.
+pub fn drafts(streams: u32, depth: u32) -> u32 {
+    match streams {
+        12.. => depth.min(2),
+        6..12 => depth.min(3),
+        _ => depth,
+    }
+}
+
+/// How large the caches of both layers may be together, in MiB: `compute_safe_engram_cache_mib`.
+///
+/// `available` is what the system has left, and `later` is what this process still takes. 9 GiB should stay free, and
+/// 8 GiB have to.
+pub fn budget(available: u64, later: u64) -> u64 {
+    let spare = available.saturating_sub(later).saturating_sub(8192);
+    let wanted = if spare >= 1024 + 256 { spare - 1024 } else { spare.min(256) }.min(24_576);
+    if wanted >= 64 { wanted / 64 * 64 } else { wanted }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarters_have_the_rest_last() {
+        assert_eq!(quarters(10), [3, 3, 3, 1]);
+        assert_eq!(quarters(4), [1; 4]);
+        assert_eq!(quarters(1), [1, 0, 0, 0]);
+        assert_eq!(quarters(384_006_168).iter().sum::<u64>(), 384_006_168);
+    }
+
+    #[test]
+    fn the_asker_is_who_wants_it() {
+        for (tokens, first) in [(1, 1), (7, 7), (640, 640), (9, 4), (7169, 3584), (30, 29)] {
+            let pass = Pass { tokens, first, whole: false };
+            for token in 0..tokens {
+                let all: Vec<u32> = (0..RANKS).filter(|&rank| pass.wants(rank, token)).collect();
+                assert_eq!(all, [pass.asker(token)], "token {token} of {pass:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_cache_gives_up_the_oldest_row() {
+        let mut cache = Cache::new(3);
+        assert_eq!(cache.keep(&[10, 11, 12]), [0, 1, 2]);
+        assert_eq!(cache.look(&[10, 99]), [Some(0), None]);
+        assert_eq!(cache.keep(&[13, 14]), [1, 2]);
+        assert_eq!(cache.look(&[11, 12, 13, 14, 10]), [None, None, Some(1), Some(2), Some(0)]);
+    }
+}

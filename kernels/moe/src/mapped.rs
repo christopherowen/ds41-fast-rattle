@@ -520,7 +520,7 @@ fn exponent(bits: u32) -> u32 {
 /// show.
 const ZERO: u32 = 0x7E00;
 const TINY: u32 = 0x7E01;
-const OTHER: u32 = 0x7E02;
+const OTHER: u32 = 0x7FFF;
 
 /// The code of a float in a group whose largest exponent is `largest`. `encode_elem` (include/ds41_cdfp16_rs.hpp:302).
 #[inline(always)]

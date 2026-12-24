@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# What a request wants: an answer at once, or tokens from the engine.
+rattle_library(
+    name = "intake",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//ask",
+        "//calls",
+        "//chat",
+        "//http",
+        "//job",
+        "//json",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

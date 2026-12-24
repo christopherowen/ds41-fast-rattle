@@ -1,0 +1,86 @@
+//! From the tokens of an answer to its text.
+
+ghost { from Rattle.job.specs use heard, read_all, text_after };
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.stops.specs use run_for };
+ghost { from native.List use length };
+
+use calls::Letter;
+use std::vec::Vec;
+use stops::{End, Run, Token, CANCELLED};
+use tokens::decode::Decoder;
+use tokens::prompt::END_ID;
+use tokens::vocabulary::Vocabulary;
+
+/// The text of an answer that the engine is making, up to its first stop sequence.
+#[derive(Drop)]
+pub struct Text {
+    decoder: Decoder,
+    /// What it took so far, whether it is over and why, and whether the engine still works on it.
+    pub run: Run,
+    ghost sound: { run.thought ≤ run.used },
+}
+
+/// The characters that a token adds. The one that ends a text has none, also if the request goes on after it.
+#[total]
+fn read(decoder: &mut Decoder, vocabulary: &Vocabulary, token: u32, letters: &mut Vec<Letter>)
+    ensures letters { letters.new ≡ letters.old ++ (heard vocabulary.now decoder.old.started token).0 }
+    ensures state { decoder.new.started ≡ (heard vocabulary.now decoder.old.started token).1 }
+{
+    if token != END_ID {
+        decoder.push(vocabulary, &[token], letters);
+    }
+}
+
+/// The tokens of a step with their characters. `done` says that these are the last ones, and why.
+///
+/// The engine gives no reason without a token but that the request was cancelled. So that is what it means here.
+#[total]
+fn read_all(decoder: &mut Decoder, vocabulary: &Vocabulary, tokens: &[u32], done: Option<u8>) -> Vec<Token>
+    ensures tokens { result ≡ (read_all vocabulary.now decoder.old.started tokens.now done).0 }
+    ensures state { decoder.new.started ≡ (read_all vocabulary.now decoder.old.started tokens.now done).1 }
+{
+    let mut found = Vec::new();
+    if tokens.len() == 0 && done.is_some() {
+        let mut letters = Vec::new();
+        decoder.finish(&mut letters);
+        found.push(Token { letters, done: Some(CANCELLED) });
+        return found;
+    }
+    let mut left = tokens;
+    while let [token, rest @ ..] = left {
+        let mut letters = Vec::new();
+        read(decoder, vocabulary, *token, &mut letters);
+        let done = if rest.len() == 0 { done } else { None };
+        if done.is_some() {
+            decoder.finish(&mut letters);
+        }
+        found.push(Token { letters, done });
+        left = rest;
+    }
+    found
+}
+
+impl Text {
+    /// `decoder` may have read the prompt before. `thinks` says that the prompt already began the thinking.
+    #[total]
+    pub fn new(decoder: Decoder, thinks: bool, stops: Vec<Vec<char>>) -> Text
+        ensures { result ≡ record { decoder = decoder; run = run_for thinks stops } }
+    {
+        Text { decoder, run: Run::new(thinks, stops) }
+    }
+
+    /// The characters that the next tokens add. What could begin a stop sequence waits.
+    #[total]
+    pub fn take(&mut self, vocabulary: &Vocabulary, tokens: &[u32], done: Option<u8>) -> Vec<Letter>
+        requires { self.old.run.used + length tokens.now + 1 < 2 ^ 64 }
+        ensures letters { result ≡ (text_after vocabulary.now self.old tokens.now done).0 }
+        ensures then { self.new ≡ (text_after vocabulary.now self.old tokens.now done).1 }
+        ensures used { self.new.run.used ≤ self.old.run.used + length tokens.now + 1 }
+    {
+        let read = read_all(&mut self.decoder, vocabulary, tokens, done);
+        let mut letters = Vec::new();
+        self.run.step(read.as_slice(), &mut letters);
+        letters
+    }
+}

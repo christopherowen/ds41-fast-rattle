@@ -1,0 +1,200 @@
+-- The reader of numbers finds what the grammar says, and nothing else.
+from RattleGenerated.Prelude use ThisTarget
+mod Digits where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs use
+    All, IsExponent, IsFraction, IsNumber, IsSign, IsWhole, SomeDigits, after_exponent, after_fraction, after_number,
+    after_whole, drop_digits, drop_one, is_digit, is_sign, some_digits, then_after
+from Rattle.json.crate.proofs.Shorter use then-ok
+from RattleGenerated.Prelude use Bool, Err, Ok, Result, cond, false, inl, inr, not, true, ◌&&◌, ◌||◌, ◌⊎◌
+from native.Bool use eqb
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What stops a number
+
+abbrev pub no_digit : List ℕ → Bool
+no_digit [] = true
+no_digit (c ∷ _) = not (is_digit c)
+
+abbrev pub stops : List ℕ → Bool
+stops [] = true
+stops (c ∷ _) = not (is_digit c || (eqb c 46 || (eqb c 101 || eqb c 69)))
+
+-- ---- Each part ends where the grammar's part does
+
+digits-end : (digits rest : List ℕ) → All is_digit digits → no_digit rest ≡ true → drop_digits (digits ++ rest) ≡ rest
+digits-end [] [] _ _ = refl
+digits-end [] (c ∷ rest) _ ends = grind only (ends)
+digits-end (c ∷ digits) rest (first, all) ends = grind only (first, digits-end digits rest all ends)
+
+some-end : (digits rest : List ℕ) → SomeDigits digits → no_digit rest ≡ true → some_digits (digits ++ rest) ≡ Ok rest
+some-end [] _ never _ = absurd never
+some-end (c ∷ digits) rest (first, all) ends = grind only (first, digits-end digits rest all ends)
+
+whole-end : (whole rest : List ℕ) → IsWhole whole → no_digit rest ≡ true → after_whole (whole ++ rest) ≡ Ok rest
+whole-end [] _ never _ = absurd never
+whole-end (c ∷ more) rest (inl (zero-is, none-is)) ends = grind only (zero-is, none-is)
+whole-end (c ∷ more) rest (inr (other, digits)) ends = grind only (other, some-end (c ∷ more) rest digits ends)
+
+signed-end : (sign digits rest : List ℕ) → IsSign sign → SomeDigits digits → no_digit rest ≡ true
+    → some_digits (drop_one is_sign ((sign ++ digits) ++ rest)) ≡ Ok rest
+signed-end _ [] _ _ never _ = absurd never
+signed-end sign (c ∷ digits) rest (inl is) some ends = grind only (is, some-end (c ∷ digits) rest some ends, some.0)
+signed-end sign (c ∷ digits) rest (inr (inl is)) some ends = grind only (is, some-end (c ∷ digits) rest some ends)
+signed-end sign (c ∷ digits) rest (inr (inr is)) some ends = grind only (is, some-end (c ∷ digits) rest some ends)
+
+exponent-end : (exponent rest : List ℕ) → IsExponent exponent → stops rest ≡ true
+  → after_exponent (exponent ++ rest) ≡ Ok rest
+exponent-end [] [] _ _ = refl
+exponent-end [] (c ∷ rest) _ ends = grind only (ends)
+exponent-end (c ∷ more) rest (letter, (sign, digits, is, signs, some)) ends =
+    let said = signed-end sign digits rest signs some (stops-digit rest ends) in
+    elim letter [
+      | inl e ↦ grind only (e, is, said)
+      | inr e ↦ grind only (e, is, said)
+    ]
+  where
+    stops-digit : (rest : List ℕ) → stops rest ≡ true → no_digit rest ≡ true
+    stops-digit [] _ = refl
+    stops-digit (c ∷ _) ends = grind only (ends)
+
+-- What may come after a whole part or a fraction: nothing of the number's own.
+after-part : (exponent rest : List ℕ) → IsExponent exponent → stops rest ≡ true → no_digit (exponent ++ rest) ≡ true
+after-part [] [] _ _ = refl
+after-part [] (c ∷ _) _ ends = grind only (ends)
+after-part (c ∷ _) _ (inl e, _) _ = grind only (e)
+after-part (c ∷ _) _ (inr e, _) _ = grind only (e)
+
+fraction-first : (fraction later : List ℕ) → IsFraction fraction → no_digit later ≡ true
+  → no_digit (fraction ++ later) ≡ true
+fraction-first [] _ _ ends = ends
+fraction-first (c ∷ _) _ (point, _) _ = grind only (point)
+
+fraction-all : (fraction exponent rest : List ℕ) → IsFraction fraction → IsExponent exponent → stops rest ≡ true
+    → after_fraction (fraction ++ (exponent ++ rest)) ≡ Ok (exponent ++ rest)
+fraction-all [] [] [] _ _ _ = refl
+fraction-all [] [] (c ∷ _) _ _ ends = grind only (ends)
+fraction-all [] (c ∷ _) _ _ (inl e, _) _ = grind only (e)
+fraction-all [] (c ∷ _) _ _ (inr e, _) _ = grind only (e)
+fraction-all (c ∷ digits) exponent rest (point, some) is ends =
+    grind only (point, some-end digits (exponent ++ rest) some (after-part exponent rest is ends))
+
+minus-off : (minus whole later : List ℕ) → (minus ≡ []) ⊎ (minus ≡ [ 45 ]) → IsWhole whole
+    → drop_one (λ c. eqb c 45) (minus ++ (whole ++ later)) ≡ whole ++ later
+minus-off _ [] _ _ never = absurd never
+minus-off minus (c ∷ more) later (inr is) _ = grind only (is)
+minus-off minus (c ∷ more) later (inl is) (inl (zero-is, _)) = grind only (is, zero-is)
+minus-off minus (c ∷ more) later (inl is) (inr (_, (digit, _))) = grind only (is, digit)
+
+-- A number of the grammar ends before anything that stops it.
+pub number-end : (number rest : List ℕ) → IsNumber number → stops rest ≡ true → after_number (number ++ rest) ≡ Ok rest
+number-end number rest (minus, whole, fraction, exponent, is, signs, is-whole, is-fraction, is-exponent) ends =
+    let later : List ℕ = fraction ++ (exponent ++ rest) in
+    let text : number ++ rest ≡ minus ++ (whole ++ later) = grind only (is, append_assoc) in
+    let first : drop_one (λ c. eqb c 45) (number ++ rest) ≡ whole ++ later
+          = ap (drop_one (λ c. eqb c 45)) text ∙ minus-off minus whole later signs is-whole in
+    let second = whole-end whole later is-whole
+      (fraction-first fraction (exponent ++ rest) is-fraction (after-part exponent rest is-exponent ends)) in
+    let third = fraction-all fraction exponent rest is-fraction is-exponent ends in
+    let fourth = exponent-end exponent rest is-exponent ends in
+    ap (λ unsigned. then_after (then_after (after_whole unsigned) after_fraction) after_exponent) first
+    ∙ ap (λ says. then_after (then_after says after_fraction) after_exponent) second
+    ∙ ap (λ says. then_after says after_exponent) third ∙ fourth
+
+-- ---- What the reader passes over is in the grammar
+
+digits-split : (text : List ℕ) → (digits : List ℕ) × (text ≡ digits ++ drop_digits text) × All is_digit digits
+digits-split [] = ([], refl, tt)
+digits-split (c ∷ rest) = go (is_digit c) refl (digits-split rest)
+  where
+    go : (says : Bool) → is_digit c ≡ says → (digits : List ℕ) × (rest ≡ digits ++ drop_digits rest)
+      × All is_digit digits
+        → (digits : List ℕ) × (c ∷ rest ≡ digits ++ drop_digits (c ∷ rest)) × All is_digit digits
+    go true is (digits, whole, all) = (c ∷ digits, grind only (is, whole), (is, all))
+    go false is _ = ([], grind only (is), tt)
+
+some-split : (text rest : List ℕ) → some_digits text ≡ Ok rest
+  → (part : List ℕ) × (text ≡ part ++ rest) × SomeDigits part
+some-split [] _ is = absurd (grind only is)
+some-split (c ∷ after) rest is = go (is_digit c) refl (digits-split after)
+  where
+    go : (says : Bool) → is_digit c ≡ says → (digits : List ℕ) × (after ≡ digits ++ drop_digits after)
+      × All is_digit digits
+        → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × SomeDigits part
+    go true digit (digits, whole, all) = (c ∷ digits, grind only (is, digit, whole), (digit, all))
+    go false digit _ = absurd (grind only (is, digit))
+
+whole-split : (text rest : List ℕ) → after_whole text ≡ Ok rest → (part : List ℕ) × (text ≡ part ++ rest) × IsWhole part
+whole-split [] _ is = absurd (grind only is)
+whole-split (c ∷ after) rest is = go (eqb c 48) refl
+  where
+    more : ¬ (c ≡ 48) → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × SomeDigits part
+        → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsWhole part
+    more _ ([], _, never) = absurd never
+    more other (d ∷ digits, whole, some) =
+        (d ∷ digits, whole, inr ((λ zero-is. other (grind only (whole, zero-is))), some))
+    go : (says : Bool) → eqb c 48 ≡ says → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsWhole part
+    go true zero-is = ([ c ], grind only (is, zero-is), inl (grind only (zero-is), refl))
+    go false other = more (grind only (other)) (some-split (c ∷ after) rest (grind only (is, other)))
+
+fraction-split : (text rest : List ℕ) → after_fraction text ≡ Ok rest
+  → (part : List ℕ) × (text ≡ part ++ rest) × IsFraction part
+fraction-split [] _ is = ([], grind only (is), tt)
+fraction-split (c ∷ after) rest is = go (eqb c 46) refl
+  where
+    go : (says : Bool) → eqb c 46 ≡ says → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsFraction part
+    go true point =
+        let (digits, whole, some) = some-split after rest (grind only (is, point)) in
+        (c ∷ digits, grind only (whole), (grind only (point), some))
+    go false other = ([], grind only (is, other), tt)
+
+sign-split : (text : List ℕ) → (sign : List ℕ) × (text ≡ sign ++ drop_one is_sign text) × IsSign sign
+sign-split [] = ([], refl, inl refl)
+sign-split (c ∷ rest) = go (eqb c 43) (eqb c 45) refl refl
+  where
+    go : (plus minus : Bool) → eqb c 43 ≡ plus → eqb c 45 ≡ minus
+        → (sign : List ℕ) × (c ∷ rest ≡ sign ++ drop_one is_sign (c ∷ rest)) × IsSign sign
+    go true _ plus _ = ([ 43 ], grind only (plus), inr (inl refl))
+    go false true plus minus = ([ 45 ], grind only (plus, minus), inr (inr refl))
+    go false false plus minus = ([], grind only (plus, minus), inl refl)
+
+exponent-split : (text rest : List ℕ) → after_exponent text ≡ Ok rest
+  → (part : List ℕ) × (text ≡ part ++ rest) × IsExponent part
+exponent-split [] _ is = ([], grind only (is), tt)
+exponent-split (c ∷ after) rest is = go (eqb c 101) (eqb c 69) refl refl
+  where
+    more : (c ≡ 101) ⊎ (c ≡ 69) → some_digits (drop_one is_sign after) ≡ Ok rest
+      → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsExponent part
+    more letter said =
+        let (sign, signed, signs) = sign-split after in
+        let (digits, whole, some) = some-split (drop_one is_sign after) rest said in
+        (c ∷ (sign ++ digits), grind only (signed, whole, append_assoc), (letter, (sign, digits, refl, signs, some)))
+    go : (small large : Bool) → eqb c 101 ≡ small → eqb c 69 ≡ large
+      → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsExponent part
+    go true _ e _ = more (inl (grind only (e))) (grind only (is, e))
+    go false true other e = more (inr (grind only (e))) (grind only (is, e, other))
+    go false false other also = ([], grind only (is, other, also), tt)
+
+minus-split : (text : List ℕ) → (minus : List ℕ) × (text ≡ minus ++ drop_one (λ c. eqb c 45) text)
+  × ((minus ≡ []) ⊎ (minus ≡ [ 45 ]))
+minus-split [] = ([], refl, inl refl)
+minus-split (c ∷ rest) = go (eqb c 45) refl
+  where
+    go : (says : Bool) → eqb c 45 ≡ says → (minus : List ℕ) × (c ∷ rest ≡ minus ++ drop_one (λ c. eqb c 45) (c ∷ rest))
+      × ((minus ≡ []) ⊎ (minus ≡ [ 45 ]))
+    go true is = ([ 45 ], grind only (is), inr refl)
+    go false is = ([], grind only (is), inl refl)
+
+pub number-split : (text rest : List ℕ) → after_number text ≡ Ok rest
+  → (part : List ℕ) × (text ≡ part ++ rest) × IsNumber part
+number-split text rest is =
+    let unsigned = drop_one (λ c. eqb c 45) text in
+    let (minus, signed, signs) = minus-split text in
+    let (second, first-two, last) = then-ok (then_after (after_whole unsigned) after_fraction) after_exponent is in
+    let (first, one, two) = then-ok (after_whole unsigned) after_fraction first-two in
+    let (whole, whole-is, is-whole) = whole-split unsigned first one in
+    let (fraction, fraction-is, is-fraction) = fraction-split first second two in
+    let (exponent, exponent-is, is-exponent) = exponent-split second rest last in
+    (minus ++ (whole ++ (fraction ++ exponent)), grind only (signed, whole-is, fraction-is, exponent-is, append_assoc),
+      (minus, whole, fraction, exponent, refl, signs, is-whole, is-fraction, is-exponent))

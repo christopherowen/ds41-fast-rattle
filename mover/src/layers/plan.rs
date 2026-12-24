@@ -1,9 +1,9 @@
 //! Which rows each layer of a pass works on, where they are, and with which kernels. `forward_tokens` finds this out
 //! layer by layer; here it is decided before anything is launched.
 //!
-//! The upper layers of a prompt only fill the window of the last 128 tokens, and bring the last row to the head. So each
-//! of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs any
-//! more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
+//! The upper layers of a prompt only fill the window of the last 128 tokens, and bring the last row to the head. So
+//! each of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs
+//! any more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
 
 use crate::check;
 use crate::error::Result;
@@ -23,6 +23,8 @@ const STILL_SHARED: usize = 500;
 pub const LONG: usize = 7168;
 /// The layer that compresses all rows for those above it, which only work on the last ones.
 pub const TRIMS: usize = 20;
+/// From `TRIMS` on, every fourth layer chooses entries, and the three after it read the same ones.
+const CHOOSES: usize = 4;
 /// All ranks have all rows again from this layer on, since the drafter wants their states. `env_ced_c4_exit_layer`.
 const WHOLE: usize = 37;
 
@@ -47,6 +49,8 @@ pub enum Form {
 pub struct Halves {
     pub layer: usize,
     pub form: Form,
+    /// Whether the pass is of one prompt.
+    pub alone: bool,
     /// The end of the rows: how many the pass has.
     pub end: usize,
     /// The first row that goes in, since the window needs it. `cur_off`.
@@ -57,6 +61,11 @@ pub struct Halves {
     pub starts: bool,
     /// Whether its end makes the input of the next layer.
     pub goes_on: bool,
+    /// Whether the layer and all that read the entries it chooses have fourths. Then no rank has to know those of the
+    /// others' rows. `c4_dec_cqsp64_local_idx_mask_`.
+    pub stays: bool,
+    /// The same for the blocks of entries that `TRIMS` chooses for the layers after it that choose among them.
+    pub blocks_stay: bool,
 }
 
 impl Halves {
@@ -111,8 +120,9 @@ fn tail(layer: usize) -> usize {
     1 + 127 * (LAYERS - layer)
 }
 
-/// The layers of a pass with so many rows. For a prompt that is alone in it, `after` says how many of its tokens come in
-/// later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to do.
+/// The layers of a pass with so many rows. For a prompt that is alone in it, `after` says how many of its tokens come
+/// in later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to
+/// do.
 pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>> {
     check!(rows > 0, "a pass without rows");
     let mut form = match kind {
@@ -157,12 +167,35 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
             before.goes_on = before.form == form && !ENGRAM_LAYERS.contains(&layer) && !compresses;
         }
         let starts = layers.last().is_none_or(|before| !before.goes_on);
-        layers.push(Halves { layer, form, end: rows, from, first, starts, goes_on: false });
+        layers.push(Halves {
+            layer,
+            form,
+            alone: after.is_some(),
+            end: rows,
+            from,
+            first,
+            starts,
+            goes_on: false,
+            stays: false,
+            blocks_stay: false,
+        });
         if first == rows {
             break;
         }
     }
+    // A layer that has no rows any more reads nothing.
+    let dealt: Vec<bool> = layers.iter().map(|half| half.form == Form::Fourths).collect();
+    let stays = |layer: usize| dealt.get(layer).is_none_or(|&dealt| dealt);
+    for half in &mut layers {
+        half.stays = half.form == Form::Fourths && (half.layer..half.layer + CHOOSES).all(stays);
+        half.blocks_stay = half.layer == TRIMS && (TRIMS + CHOOSES..LAYERS).step_by(CHOOSES).all(stays);
+    }
     Ok(layers)
+}
+
+/// The same layers for a prompt with images, which runs in one batch however long it is. `vis_chunk_active_`.
+pub fn in_one_batch(layers: &mut [Halves]) {
+    layers.iter_mut().filter(|half| half.form == Form::Two).for_each(|half| half.form = Form::Blocks);
 }
 
 #[cfg(test)]
@@ -241,6 +274,10 @@ mod tests {
         let long = changes(Kind::PromptEnd, 5000, Some(0));
         assert_eq!(long[..3], [(0, Blocks, 0, 0), (20, Fourths, 2459, 2586), (21, Fourths, 2586, 2713)]);
         assert_eq!(changes(Kind::PromptEnd, 9000, Some(0))[..2], [(0, Two, 0, 0), (20, Fourths, 6459, 6586)]);
+        let mut images = plan(Kind::PromptEnd, 9000, Some(0)).unwrap();
+        in_one_batch(&mut images);
+        let forms = images.iter().map(|half| half.form);
+        assert!(forms.eq([(20, Blocks), (17, Fourths), (3, Many)].iter().flat_map(|&(n, form)| vec![form; n])));
     }
 
     #[test]

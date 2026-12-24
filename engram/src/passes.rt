@@ -1,0 +1,143 @@
+//! In which order rows are fetched, and what comes ahead of it.
+
+ghost { from Rattle.engram.specs.Passes use at, began, budget, drafts, ended, fetched, turn };
+ghost { from std.Logic use ◌⊎◌ };
+
+/// What the ranks do when a layer's rows are fetched.
+#[derive(Clone, Copy)]
+pub enum Fetch {
+    /// They exchange the rows of the whole prompt's pass, and the first ones are for now.
+    Exchange,
+    /// The rows from this one on are there since the exchange.
+    Copy { from: u32 },
+    /// They exchange these rows, which are those of a decode pass. Every rank gets all.
+    Few,
+    /// Nobody has begun this.
+    Wrong,
+}
+
+/// The most rows of a decode pass: `kDecodeGraphMaxM`.
+pub const FEW: u32 = 192;
+
+/// The prompt's pass that runs now, if there is one. A pass that decodes may come between two layers of it.
+///
+/// Nothing here depends on the rank. So ranks that get the same calls make the same exchanges in the same order.
+#[derive(Clone, Copy)]
+pub struct Passes {
+    /// The rows of the prompt's pass, and how many of them layers 1 and 14 have fetched.
+    prompt: Option<(u32, u32, u32)>,
+}
+
+impl Passes {
+    #[total]
+    pub fn new() -> Passes
+        ensures { result.prompt ≡ None }
+    {
+        Passes { prompt: None }
+    }
+
+    /// A prompt's pass begins. False if the last one hasn't ended.
+    #[total]
+    pub fn begin(&mut self, rows: u32) -> bool
+        ensures { (self.new.prompt, result) ≡ began rows self.old.prompt }
+    {
+        if self.prompt.is_some() {
+            return false;
+        }
+        self.prompt = Some((rows, 0, 0));
+        true
+    }
+
+    /// The rows that a layer has fetched so far, if a prompt's pass runs. Those that come next are at this place.
+    #[total]
+    pub fn at(&self, late: bool) -> Option<u32>
+        ensures { result ≡ at late self.now.prompt }
+    {
+        let (_, early_at, late_at) = self.prompt?;
+        Some(if late { late_at } else { early_at })
+    }
+
+    /// A layer fetches some rows, layer 14 if `late`. `next` says whether they are what the prompt's pass has at the
+    /// place `at`.
+    #[total]
+    pub fn fetch(&mut self, late: bool, rows: u32, next: bool) -> Fetch
+        ensures { (self.new.prompt, result) ≡ fetched late rows next self.old.prompt }
+    {
+        if let Some((all, early_at, late_at)) = self.prompt {
+            let at = if late { late_at } else { early_at };
+            if next && 0 < rows && at <= all && rows <= all - at {
+                self.prompt = Some(if late { (all, early_at, at + rows) } else { (all, at + rows, late_at) });
+                return if at == 0 { Fetch::Exchange } else { Fetch::Copy { from: at } };
+            }
+        }
+        if 0 < rows && rows <= FEW { Fetch::Few } else { Fetch::Wrong }
+    }
+
+    /// The prompt's pass ends. False if there was none.
+    #[total]
+    pub fn end(&mut self) -> bool
+        ensures { (self.new.prompt, result) ≡ ended self.old.prompt }
+    {
+        let was = self.prompt.is_some();
+        self.prompt = None;
+        was
+    }
+}
+
+/// What a layer's thread does next.
+#[derive(Clone, Copy)]
+pub enum Turn {
+    /// It reads the rows of a pass.
+    Pass,
+    /// It reads rows that come later.
+    Ahead,
+    Wait,
+}
+
+/// Passes come first. Layer 14 waits as long as layer 1 reads for a pass, since its rows are needed later:
+/// `DS41_ENGRAM_PRIO_L1`.
+#[total]
+pub fn turn(late: bool, early_busy: bool, passes: usize, ahead: usize) -> Turn
+    ensures { result ≡ turn late early_busy passes ahead }
+{
+    if late && early_busy {
+        Turn::Wait
+    } else if passes > 0 {
+        Turn::Pass
+    } else if ahead > 0 {
+        Turn::Ahead
+    } else {
+        Turn::Wait
+    }
+}
+
+/// How many drafted tokens of each stream are worth to be read ahead: `select_draft_pf_k_cap`.
+#[total]
+pub fn drafts(streams: u32, depth: u32) -> u32
+    ensures { result ≡ drafts streams depth }
+{
+    let most = if streams >= 12 { 2 } else if streams >= 6 { 3 } else { depth };
+    if most < depth { most } else { depth }
+}
+
+/// How large the caches of both layers may be together, in MiB: `compute_safe_engram_cache_mib`.
+///
+/// `available` is what the system has left, and `later` is what this process still takes. 9 GiB should stay free, and
+/// 8 GiB have to.
+#[total]
+pub fn budget(available: u64, later: u64) -> u64
+    ensures { result ≡ budget available later }
+    ensures stays_free { result ≡ 0 ⊎ (later + 8192 + result ≤ available) }
+    ensures most { result ≤ 24576 }
+{
+    let spare = available.saturating_sub(later).saturating_sub(8192);
+    let wanted = if spare >= 1024 + 256 {
+        spare - 1024
+    } else if spare > 256 {
+        256
+    } else {
+        spare
+    };
+    let wanted = if wanted > 24576 { 24576 } else { wanted };
+    if wanted >= 64 { wanted / 64 * 64 } else { wanted }
+}

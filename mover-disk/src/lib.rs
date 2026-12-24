@@ -3,7 +3,6 @@
 pub use mover_common::{check, error, memory};
 
 pub mod crc;
-pub mod engram;
 pub mod keep_awake;
 pub mod kv;
 pub mod reader;

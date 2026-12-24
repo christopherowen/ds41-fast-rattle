@@ -1,0 +1,258 @@
+-- What two words that begin alike have in common.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, drop_at, same_or_not
+from Rattle.grammar.specs use is_state, run_from, step
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Lemmas.Rows use is-at
+from Rattle.masks.specs use
+    GoodEntry, GoodOrder, Going, can_read, common, followers, found, is_among, is_empty, may_follow, trail, trail_from, word_before, word_of
+from Rattle.masks.types use vocabulary-Entry as Entry, walk-Walk as Walk
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-none, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Words that begin alike
+
+pub nothing-left : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+nothing-left [] zero _ = refl
+nothing-left [] (suc _) _ = refl
+nothing-left (_ ∷ _) zero never = absurd (omega only never)
+nothing-left (_ ∷ rest) (suc i) over = nothing-left rest i (omega only over)
+
+pub common-fits : (one other : List ℕ) → (common one other ≤ length one) × (common one other ≤ length other)
+common-fits [] _ = (omega, omega)
+common-fits (_ ∷ _) [] = (omega, omega)
+common-fits (a ∷ one) (b ∷ other) = go (common-fits one other) (eqb a b)
+  where
+    go : (common one other ≤ length one) × (common one other ≤ length other) → (it : Bool)
+        → (cond it (suc (common one other)) 0 ≤ suc (length one)) × (cond it (suc (common one other)) 0 ≤ suc (length other))
+    go before true = (omega only (before.0), omega only (before.1))
+    go _ false = (omega, omega)
+
+pub common-same : (one other : List ℕ) → take (common one other) one ≡ take (common one other) other
+common-same [] [] = refl
+common-same [] (_ ∷ _) = refl
+common-same (_ ∷ _) [] = refl
+common-same (a ∷ one) (b ∷ other) = go (common-same one other) (eqb a b) refl
+  where
+    go : take (common one other) one ≡ take (common one other) other → (it : Bool) → it ≡ eqb a b
+        → take (cond it (suc (common one other)) 0) (a ∷ one) ≡ take (cond it (suc (common one other)) 0) (b ∷ other)
+    go rest true is = let same : a ≡ b = grind_qf only is in grind_qf only (same, rest)
+    go _ false _ = refl
+
+-- In a loop over both.
+pub common-there : (one other : List ℕ) (i : ℕ) {a b : ℕ} → get_elem? one i ≡ some a → get_elem? other i ≡ some b → a ≡ b
+    → common (drop i one) (drop i other) ≡ suc (common (drop (suc i) one) (drop (suc i) other))
+common-there one other i {a} {b} is also same =
+    let equal : eqb a b ≡ true = grind_qf only same in rw (drop_at one i is, drop_at other i also, equal) refl
+
+pub common-here : (one other : List ℕ) (i : ℕ) {a b : ℕ} → get_elem? one i ≡ some a → get_elem? other i ≡ some b → ¬ (a ≡ b)
+    → common (drop i one) (drop i other) ≡ 0
+common-here one other i {a} {b} is also differs =
+    let equal : eqb a b ≡ false = grind_qf only differs in rw (drop_at one i is, drop_at other i also, equal) refl
+
+pub common-over : (one other : List ℕ) (i : ℕ) → (length one ≤ i) ⊎ (length other ≤ i) → common (drop i one) (drop i other) ≡ 0
+common-over one other i (inl over) = rw (nothing-left one i over) refl
+common-over one other i (inr over) = rw (nothing-left other i over) (no (drop i one))
+  where
+    no : (it : List ℕ) → common it [] ≡ 0
+    no [] = refl
+    no (_ ∷ _) = refl
+
+-- One more byte of a word.
+mod _ (g : Grammar) (last : State) (word : List ℕ) (i : ℕ) {byte : ℕ} (there : get_elem? word i ≡ some byte) where
+  pub refused : step g last byte ≡ none
+      → (trail g last (drop i word) ≡ [ last ]) × (can_read g last (drop i word) ≡ false)
+  refused is =
+      (rw (drop_at word i there, is) refl, rw (drop_at word i there, is) (nothing-there (drop (suc i) word)))
+    where
+      nothing-there : (rest : List ℕ) → is_state (run_from g none rest) ≡ false
+      nothing-there [] = refl
+      nothing-there (_ ∷ _) = refl
+
+  pub taken : {next : State} {after : ℕ} → step g last byte ≡ some next → after ≡ i + 1
+      → (trail g last (drop i word) ≡ last ∷ trail g next (drop after word))
+        × (can_read g last (drop i word) ≡ can_read g next (drop after word))
+  taken {next} {after} is later =
+      let same : after ≡ suc i = omega only later in
+      (rw (same, drop_at word i there, is) refl, rw (same, drop_at word i there, is) refl)
+
+pub over : (g : Grammar) (last : State) (word : List ℕ) (i : ℕ) → length word ≤ i
+    → (trail g last (drop i word) ≡ [ last ]) × (can_read g last (drop i word) ≡ true)
+over g last word i done = (rw (nothing-left word i done) refl, rw (nothing-left word i done) refl)
+
+pub same-end : (done : List State) (last : State) (states : List State) {there : State} → states ≡ done ++ [ last ]
+    → get_elem? states (length states - 1) ≡ some there → there ≡ last
+same-end done last states {there} is at =
+    let count : length states - 1 ≡ length done = omega only (ap length is ∙ length-append done [ last ]) in
+    let here : get_elem? states (length states - 1) ≡ some last =
+        ap (get_elem? states) count ∙ ap (λ it. get_elem? it (length done)) is ∙ at_end done last in
+    grind_qf only (at, here)
+
+pub one-more-state : (done : List State) (last : State) (rest : List State) → done ++ last ∷ rest ≡ (done ++ [ last ]) ++ rest
+one-more-state done last rest = sym (append_assoc done [ last ] rest)
+
+-- The word before stopped in the bytes that both share.
+pub stops : (g : Grammar) (it : Option State) (one other : List ℕ) (keep : ℕ) → take keep other ≡ take keep one
+    → keep ≤ length other → length (trail_from g it one) ≤ keep
+    → (trail_from g it other ≡ trail_from g it one) × (is_state (run_from g it other) ≡ false)
+stops _ none _ [] _ _ _ _ = (refl, refl)
+stops _ none _ (_ ∷ _) _ _ _ _ = (refl, refl)
+stops _ (some _) [] [] zero _ _ never = absurd (omega only never)
+stops _ (some _) [] (_ ∷ _) zero _ _ never = absurd (omega only never)
+stops _ (some _) (_ ∷ _) _ zero _ _ never = absurd (omega only never)
+stops _ (some _) _ [] (suc _) _ never _ = absurd (omega only never)
+stops _ (some _) [] (_ ∷ _) (suc _) never _ _ = absurd (grind_qf only never)
+stops g (some state) (c ∷ one) (d ∷ other) (suc keep) same fits short =
+    let head : d ≡ c = grind_qf only same in
+    let tail : take keep other ≡ take keep one = grind_qf only same in
+    let (is, ends) = stops g (step g state c) one other keep tail (omega only fits) (omega only short) in
+    let moved = ap (step g state) head in
+    (ap (λ it. state ∷ trail_from g it other) moved ∙ ap (λ it. state ∷ it) is,
+      ap (λ it. is_state (run_from g it other)) moved ∙ ends)
+
+-- The word before got further than that.
+abbrev pub Shared : Grammar → Option State → (one other : List ℕ) → (keep : ℕ) → Type 0
+Shared g it one other keep =
+    (before : List State) × (state : State) × (take (suc keep) (trail_from g it one) ≡ before ++ [ state ])
+      × (trail_from g it other ≡ before ++ trail_from g (some state) (drop keep other))
+      × (run_from g it other ≡ run_from g (some state) (drop keep other))
+
+pub goes : (g : Grammar) (it : Option State) (one other : List ℕ) (keep : ℕ) → take keep other ≡ take keep one
+    → keep ≤ length other → keep < length (trail_from g it one) → Shared g it one other keep
+goes _ none _ _ _ _ _ never = absurd (omega only never)
+goes _ (some state) [] _ zero _ _ _ = ([], state, refl, refl, refl)
+goes _ (some state) (_ ∷ _) _ zero _ _ _ = ([], state, refl, refl, refl)
+goes _ (some _) [] _ (suc _) _ _ never = absurd (omega only never)
+goes _ (some _) (_ ∷ _) [] (suc _) _ never _ = absurd (omega only never)
+goes g (some state) (c ∷ one) (d ∷ other) (suc keep) same fits long =
+    let head : d ≡ c = grind_qf only same in
+    let tail : take keep other ≡ take keep one = grind_qf only same in
+    let (before, last, front, all, reads) = goes g (step g state c) one other keep tail (omega only fits) (omega only long) in
+    let moved = ap (step g state) head in
+    (state ∷ before, last, ap (λ it. state ∷ it) front, ap (λ it. state ∷ trail_from g it other) moved ∙ ap (λ it. state ∷ it) all,
+      ap (λ it. run_from g it other) moved ∙ reads)
+
+-- ## The walk
+
+mod _ (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) (order : List Entry) (good : GoodOrder words end order) where
+  -- What one more token does.
+  abbrev pub Next : (at next : ℕ) → (states : List State) → (reads : Bool) → Entry → Type 0
+  Next at next states reads entry =
+      (states ≡ trail g state (word_before words order next)) × (next ≤ length order)
+        × (followers g state words (drop at order)
+          ≡ cond reads (entry.token ∷ followers g state words (drop next order)) (followers g state words (drop next order)))
+
+  mod _ (at : ℕ) {entry : Entry} (there : get_elem? order at ≡ some entry) (below : at < length order) {next : ℕ} (is : next ≡ at + 1)
+      where
+    abbrev pub word : List ℕ
+    word = word_of words entry.token
+
+    later : next ≡ suc at
+    later = omega only is
+
+    now-before : word_before words order next ≡ word
+    now-before = rw (later, there) refl
+
+    left : (reads : Bool) → can_read g state word ≡ reads
+        → followers g state words (drop at order)
+          ≡ cond reads (entry.token ∷ followers g state words (drop next order)) (followers g state words (drop next order))
+    left reads same = rw (later, drop_at order at there, same) refl
+
+    pub stopped : (states : List State) → states ≡ trail g state (word_before words order at) → length states ≤ entry.keep
+        → Next at next states false entry
+    stopped states so_far short =
+        let (same, fits, _, _) = good.0 at entry there in
+        let (trails, ends) =
+            stops g (some state) (word_before words order at) word entry.keep same fits (subst (λ it. length it ≤ entry.keep) so_far short) in
+        (so_far ∙ sym trails ∙ ap (trail g state) (sym now-before), omega only (is, below), left false ends)
+
+    pub went : (states cut read : List State) (reads : Bool) → states ≡ trail g state (word_before words order at)
+        → entry.keep < length states → cut ≡ take (entry.keep + 1) states
+        → ((before : List State) (last : State) → cut ≡ before ++ [ last ]
+          → (read ≡ before ++ trail g last (drop entry.keep word)) × (reads ≡ can_read g last (drop entry.keep word)))
+        → Next at next read reads entry
+    went states cut read reads so_far long cut-is reading =
+        let (same, fits, _, _) = good.0 at entry there in
+        let (before, last, front, all, runs) =
+            goes g (some state) (word_before words order at) word entry.keep same fits (subst (λ it. entry.keep < length it) so_far long) in
+        let one : entry.keep + 1 ≡ suc entry.keep = omega in
+        let cut-same : cut ≡ before ++ [ last ] =
+            cut-is ∙ ap (λ it. take it states) one ∙ ap (take (suc entry.keep)) so_far ∙ front in
+        let (read-is, reads-is) = reading before last cut-same in
+        (read-is ∙ sym all ∙ ap (trail g state) (sym now-before), omega only (is, below),
+          left reads (ap is_state runs ∙ sym reads-is))
+
+  -- Those are all of them.
+  among : (rest : List Entry) (token : ℕ)
+      → is_among token (followers g state words rest) ≡ true
+      → (i : ℕ) × (entry : Entry) × (get_elem? rest i ≡ some entry) × (entry.token ≡ token) × (can_read g state (word_of words token) ≡ true)
+  among [] _ never = absurd (grind_qf only never)
+  among (entry ∷ rest) token is = go (λ later. among rest token later) (can_read g state (word_of words entry.token)) refl is
+    where
+      Found : List Entry → Type 0
+      Found list = (i : ℕ) × (it : Entry) × (get_elem? list i ≡ some it) × (it.token ≡ token) × (can_read g state (word_of words token) ≡ true)
+      go : (is_among token (followers g state words rest) ≡ true → Found rest) → (reads : Bool)
+          → reads ≡ can_read g state (word_of words entry.token)
+          → is_among token (cond reads (entry.token ∷ followers g state words rest) (followers g state words rest)) ≡ true
+          → Found (entry ∷ rest)
+      go before false _ later = let (i, it, there, same, can) = before later in (suc i, it, there, same, can)
+      go before true can later = first (same_or_not token entry.token)
+        where
+          first : (token ≡ entry.token) ⊎ ¬ (token ≡ entry.token) → Found (entry ∷ rest)
+          first (inl same) = (0, entry, refl, sym same, subst (λ it. can_read g state (word_of words it) ≡ true) (sym same) (sym can))
+          first (inr differs) =
+              let (i, it, there, same, can) = before (grind_qf only (later, differs)) in (suc i, it, there, same, can)
+
+  here-among : (rest : List Entry) (i : ℕ) (entry : Entry) → get_elem? rest i ≡ some entry
+      → can_read g state (word_of words entry.token) ≡ true → is_among entry.token (followers g state words rest) ≡ true
+  here-among [] _ _ never _ = absurd (grind_qf only never)
+  here-among (first ∷ rest) zero entry is can =
+      let same : first ≡ entry = grind_qf only is in
+      subst (λ it. is_among entry.token (followers g state words (it ∷ rest)) ≡ true) (sym same) (rw (can) (grind only))
+  here-among (first ∷ rest) (suc i) entry is can =
+      go (here-among rest i entry is can) (can_read g state (word_of words first.token))
+    where
+      go : is_among entry.token (followers g state words rest) ≡ true → (reads : Bool)
+          → is_among entry.token (cond reads (first.token ∷ followers g state words rest) (followers g state words rest)) ≡ true
+      go fine true = rw (fine) (grind only)
+      go fine false = fine
+
+  -- A token that isn't the end is found exactly if it may follow.
+  pub all-found : (token : ℕ) → eqb token end ≡ false
+      → is_among token (followers g state words order) ≡ may_follow g words end state token
+  all-found token other = rw (other) (go (is_among token (followers g state words order)) refl)
+    where
+      may : Bool
+      may = not (is_empty (word_of words token)) && can_read g state (word_of words token)
+      go : (it : Bool) → it ≡ is_among token (followers g state words order) → it ≡ may
+      go true is =
+          let (i, entry, there, same, can) = among order token (sym is) in
+          let (_, _, full, _) = good.0 i entry there in
+          let full' : is_empty (word_of words token) ≡ false = subst (λ it. is_empty (word_of words it) ≡ false) same full in
+          grind_qf only (full', can)
+      go false is = no (is_empty (word_of words token)) refl (can_read g state (word_of words token)) refl
+        where
+          no : (empty : Bool) → empty ≡ is_empty (word_of words token) → (can : Bool) → can ≡ can_read g state (word_of words token)
+              → false ≡ (not empty && can)
+          no true _ _ _ = refl
+          no false _ false _ = refl
+          no false full true can =
+              let (i, entry, there, same) = good.1 token (sym full) other in
+              let fine =
+                  here-among order i entry there (subst (λ it. can_read g state (word_of words it) ≡ true) (sym same) (sym can)) in
+              absurd (grind_qf only (is, subst (λ it. is_among it (followers g state words order) ≡ true) same fine))
+
+  pub never-the-end : is_among end (followers g state words order) ≡ false
+  never-the-end = go (is_among end (followers g state words order)) refl
+    where
+      go : (it : Bool) → it ≡ is_among end (followers g state words order) → is_among end (followers g state words order) ≡ false
+      go false is = sym is
+      go true is =
+          let (i, entry, there, same, _) = among order end (sym is) in
+          let (_, _, _, not_it) = good.0 i entry there in absurd (grind_qf only (same, not_it))

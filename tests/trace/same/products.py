@@ -1,0 +1,189 @@
+# Rows in fp8 times a matrix, which many parts of the mover have: the Engram, the experts, and the drafter.
+
+# The numbers that each matrix has, by the end of its name.
+NUMBERS = {'attn.wq_a': 1280 * 5120, 'attn.wkv': 512 * 5120, 'attn.wq_b': 32768 * 1280, 'attn.wo_a': 8192 * 4096,
+           'attn.wo_b': 5120 * 8192, 'attn.indexer.wq_b': 4096 * 1280, 'ffn.shared_experts.w2': 5120 * 576,
+           'main_proj': 5120 * 15360, 'engram.wkv': 25600 * 6144}
+
+def coded(x, scales, m, width, code=16, scale=1):
+    """Rows in fp8, with as many bytes in an element of each slice."""
+    return [x, m * width // code, scales, m * width // 32 // scale]
+
+def ring(to):
+    """Where a kernel sends its rows: the ring's memory, and what the original says about the place there."""
+    control, state, waves, *ends = to.strip('{}').split()
+    return [control, 1, state, 1, waves, 1, 'ring_control', '~'], ends
+
+def is_sent(to):
+    return set(to.strip('{}').split()) != {'0'}
+
+def turned(positions, turns, m, head='512'):
+    if positions == '0': return [*same.nothing * 2, 0]
+    # Those of the guesses that the drafter's last layer keeps, for which ds41-fast borrows a buffer.
+    return [positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos'), m, turns, 32, head]
+
+# ---------------------------------------------------------------- matrices as they are
+def product(l, word=1):
+    """The input, the numbers that all of these kernels get, and how many numbers they make."""
+    x, scales, w, w_scale, _, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
+    m, numbers = int(m), NUMBERS[w.split('.', 2)[-1].removesuffix('.weight')]
+    # Those of the matrix's columns are in groups of 32 here, and so are those of the input's.
+    by_scale = [int(number) // 32 for number in (k, column, columns, x_row, x_group)]
+    k, column, columns, x_row, x_group = by_scale
+    if l.grid.count('x') == 2:
+        # Blocks in two directions, where ds41-fast has three.
+        wide, high, groups = map(int, l.grid.split('x'))
+        l.grid = f'{wide}x{high * groups}'
+    return [*coded(x, scales, m, x_row * 32, 16, word), w, numbers // 16, w_scale, numbers // 1024 // word], [
+        m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group], m * int(y_row)
+
+def made_codes(l, size):
+    """Where a kernel writes its product if that gets codes right away."""
+    codes, scales, *more = l.arguments[16:]
+    assert l.arguments[4] == '0' and set(more) <= {'0'}, l.arguments
+    return [codes, size // 4, scales, size // 32]
+
+@same.launch('rt_linear_mxfp8_mma_tiled_kernel')
+def tiles(l):
+    is_bf16, high, wide, is_coded = l.template
+    before, numbers, size = product(l)
+    if is_coded == 'true': return f'coded_{high}x{wide}_codes', [*before, *made_codes(l, size), *numbers]
+    assert set(l.arguments[16:]) == {'0'}
+    size = [size // 8] if is_bf16 == 'true' else [size // 4]
+    last = [] if is_bf16 == 'true' else [0]
+    return f'coded_{high}x{wide}' + '_bf16' * (is_bf16 == 'true'), [*before, l.arguments[4], *size, *numbers, *last]
+
+@same.launch('rt_linear_mxfp8_tc_decode_kernel')
+def few_rows(l):
+    # Warps over the rows and the columns, and what each warp of these makes.
+    is_bf16, high, wide, _, halves, is_coded, last = l.template
+    assert (is_bf16, last) == ('true', 'false')
+    before, numbers, size = product(l)
+    name = f'decode_{16 * int(high)}x{8 * int(wide) * int(halves)}'
+    if is_coded == 'true': return name + '_codes', [*before, *made_codes(l, size), *numbers]
+    assert set(l.arguments[16:]) == {'0'}
+    return name + '_bf16', [*before, l.arguments[4], size // 2, *numbers]
+
+@same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
+def fused(l):
+    is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
+    # Weights that are read in wide words, whose scales are too.
+    is_wide = load.endswith('2')
+    before, numbers, size = product(l, 8 if is_wide else 1)
+    positions, turns, codes, scales, a, b, to = l.arguments[16:]
+    assert (a, b) == ('0', '0')
+    # Only what goes to the ring in waves counts its blocks the other way.
+    if by_rows == 'true' and not is_sent(to): return '?', []
+    m, end = numbers[0], '_wide' * is_wide + '_early' * (early == 'true')
+    if what == '3':
+        groups = int(l.arguments[13]) // int(l.arguments[6])
+        return f'coded_{rows}{end}', [*before, codes, size // 4, scales, size // 32, *numbers, groups]
+    if what == '1':
+        return f'turned_{rows}{end}', [*before, l.arguments[4], size // 2, *turned(positions, turns, m), *numbers, 1]
+    if is_sent(to):
+        # The rows are in the ring's memory, and nobody reads the buffer that ds41-fast names too.
+        memory, (order, op, flags, direct) = ring(to)
+        return f'sent_{rows}{end}', [*before, *memory, op, flags, direct, int(order == '2'), by_rows, *numbers, 1]
+    return f'floats_{rows}_by_{steps}{end}', [*before, l.arguments[4], size, *numbers, 1]
+
+# ---------------------------------------------------------------- packed matrices
+def aligned(at):
+    return (at + 255) // 256 * 256
+
+def packed(view):
+    """The parts of a packed matrix, the exponents that it has most often, and its numbers of rows and columns."""
+    panels, _, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
+    name, n, k = panels.removesuffix('.z2b+256'), int(n), int(k)
+    at = aligned(256 + n * k // 512 * 96 * 4)
+    then = aligned(at + 4 * (n // 2 + 1))
+    assert (starts, bases, scales) == (f'{name}.z2b+{at}', f'{name}.z2b+{then}', f'{name}.z2b+{then}')
+    assert how[:2] == ['1', '1']
+    return [f'{name}.panels', n * k // 512 * 96, '~', '~', f'{name}.starts', n // 2 + 1], [
+        f'{name}.scales', n * k // 1024], int(frequent), (n, k)
+same.packed = packed
+
+def unpacked(l, x, scales, view, out, m, sizes, room, to, word=16):
+    """What all kernels for a packed matrix have in front. Each group makes `made` numbers of a row."""
+    m, (extra, small, frequent, (n, k)) = int(m), packed(view)
+    made, x_row, x_group, y_row, y_group = map(int, sizes)
+    is_bf16 = l.template[0] == 'true'
+    # With one group nobody looks at these two, and ds41-fast doesn't always say them.
+    if made == n: x_group, y_group = k, made
+    if l.grid.count('x') == 2: l.grid = l.grid.replace('x1x', 'x')
+    l.shared = str(int(l.block) // 32 * 4 * room)
+    memory = [*same.nothing * 4, 0, 0, 0, 0]
+    if is_sent(to):
+        # The same as for `sent`.
+        memory, (at, op, flags, direct) = ring(to)
+        out, memory = '0', [*memory, at, op, flags, direct]
+    out = [out, m * y_row // (2 if is_bf16 else 1)] if out != '0' else same.nothing
+    return [*coded(x, scales, m, x_row, word), *extra, *same.nothing, *small, frequent, k, 1, 1, *out,
+            int(is_bf16), m, made, x_row, x_group, y_row, y_group, room, int(room == 256), *memory]
+
+@same.launch('z2b_mxfp8_decode_tide_sma_kernel')
+def tide(l):
+    x, scales, view, out, m, *rest = l.arguments
+    sizes, (positions, turns, a, b, to) = rest[:5], rest[5:]
+    is_bf16, _, high, room, places, is_odd, _, head, early = l.template
+    assert (a, b) == ('0', '0')
+    name = f'tide_{high}' + '_odd' * (is_odd == 'true') + '_dense' * (places == '6') + '_early' * (early == 'true')
+    return name, [*unpacked(l, x, scales, view, out, m, sizes, int(room[:-1]) + 8, to),
+                  *turned(positions, turns, m, head),
+                  *same.nothing * 4]
+
+@same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
+def many(l):
+    x, scales, view, out, m, *rest = l.arguments
+    sizes, (to, positions, turns, head, codes, code_scales, a, b) = rest[:5], rest[5:]
+    _, warps, tiles, room, groups, early = l.template
+    assert (warps, a, b) == ('4', '0', '0') and (head == '0') == (positions == '0')
+    size = int(m) * int(sizes[3])
+    made = [codes, size // 4, code_scales, size // 32] if codes != '0' else same.nothing * 2
+    name = f'many_{16 * int(tiles)}' + '_any' * (groups == '1') + '_early' * (early == 'true')
+    return name, [*unpacked(l, x, scales, view, out, m, sizes, [648, 1608, 256][int(room)], to),
+                  *turned(positions, turns, m, head), *made, *same.nothing * 2]
+
+@same.launch('z2b_mxfp8_decode_seq16_kernel')
+def few(l):
+    x, scales, view, out, m, *rest = l.arguments
+    sizes, (to, *others) = rest[:5], rest[5:]
+    is_bf16, tiles, is_eight, early, room, groups = l.template
+    assert (tiles, groups, set(others)) == ('1', '2', {'0'})
+    name = f'few_{8 if is_eight == "true" else 16}' + '_early' * (early == 'true')
+    return name, unpacked(l, x, scales, view, out, m, sizes, [648, 1608, 256][int(room)], to, 4)
+
+@same.launch('z2b_mxfp8_decode_woa_atomic_quant_kernel')
+def few_codes(l):
+    x, scales, view, sums, arrived, codes, code_scales, m, *sizes = l.arguments
+    rows, room, _, early = l.template
+    m, (extra, small, frequent, (_, k)), room = int(m), packed(view), int(room[:-1]) + 8
+    made, x_row, x_group, y_row, y_group = map(int, sizes)
+    l.grid, l.shared = l.grid.replace('x1x', 'x'), str(4 * room)
+    name = f'few_codes_{rows}' + {648: '', 1288: '_large', 1608: '_huge'}[room] + '_early' * (early == 'true')
+    return name, [
+        *coded(x, scales, m, x_row, 4), *extra, *same.nothing, *small, frequent, k, sums, 49152, arrived, 64,
+        codes, m * y_row // 4, code_scales, m * y_row // 32, m, made, x_row, x_group, y_row, y_group, room]
+
+@same.launch('z2b_verify_roundtrip_gpu_kernel')
+def compare_unpacked(l):
+    view, weight, scale, wrong = l.arguments
+    extra, small, frequent, (n, k) = packed(view)
+    name = extra[0].removesuffix('.panels')
+    # Some columns of the matrix lie side by side in a buffer that has no name there.
+    if weight.startswith('device'): weight, scale = f'{name}.columns', f'{name}.columns_scale'
+    return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, k, 1, 1, weight, n * k // 4,
+                                scale, n * k // 1024, f'{name}.wrong', 1]
+
+# In this phase only lines about buffers that it makes are compared. These are about others, or have no name there.
+MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b|indexer\.wq_b)|ffn\.shared_experts\.w2)'
+same.only('rust', rf'^copy d2h host <- {MATRIX}\.(weight|scale) ', "ds41-fast copies a matrix that it packs too, "
+          "but on the stream", 'start')
+# The drafter's `wq_b` and `wo_a` are whole in the pack, and each rank packs its quarter.
+for quarter in (10485760, 8388608, 10240, 8192) if same.rank else ():
+    part = rf'mtp\.\d\.attn\.(wq_b|wo_a)\.(weight|scale)\+{same.rank * quarter} {quarter} '
+    same.only('rust', f'^copy d2h host <- {part}', "ds41-fast copies the part of a matrix that it packs too, but on "
+              "the stream", 'start')
+same.only('rust', rf'^((allocate|free) device|fill|copy d2h host <-) {MATRIX}\.wrong\b', "ds41-fast counts what the "
+          "packed matrix has wrong in a buffer without a name", 'start')
+same.only('rust', rf'^((allocate|free) device|copy h2d) {MATRIX}\.columns(_scale)?\b', "ds41-fast copies these columns "
+          "on the GPU, into a buffer without a name", 'start')

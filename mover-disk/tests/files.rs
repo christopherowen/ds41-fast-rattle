@@ -4,7 +4,6 @@
 //! with it, and `DISK_FAIL` breaks one read, which then has to show.
 
 use mover_disk::crc::{BLOCK, block_crc};
-use mover_disk::engram::Balanced;
 use mover_disk::keep_awake::KeepAwake;
 use mover_disk::kv::{BLOCKS_AT, BlockReaders, KvFile, SECTOR, Sectors};
 use mover_disk::memory::{Memory, Pages, bytes};
@@ -295,96 +294,4 @@ fn a_file_that_ends_early() {
     reader.read(&read(7, 1), &to).unwrap();
     assert!(!reader.has_lost());
     assert!(Reader::open(&folder.0.join("nothing"), &to).is_err());
-}
-
-/// A small balanced v2 file. Each row repeats its global number, and padding and the extra page after the header
-/// are poison. The heads have different lengths and need not begin on page boundaries.
-fn shard(path: &Path, rank: usize, counts: &[u32; 24]) {
-    let mut header = b"DS41ENG2".to_vec();
-    for word in [2, 1, 14, rank as u32, 4, 24] {
-        header.extend(word.to_le_bytes());
-    }
-    let mut global = 0u64;
-    let mut rows = Vec::new();
-    let mut first = Vec::new();
-    let mut start = Vec::new();
-    for (head, &count) in counts.iter().enumerate() {
-        first.push(global);
-        if head % 4 == rank {
-            start.push(rows.len() as u64);
-            rows.extend(global..global + u64::from(count));
-        } else {
-            start.push(u64::MAX);
-        }
-        global += u64::from(count);
-    }
-    for word in [global, rows.len() as u64, 8192] {
-        header.extend(word.to_le_bytes());
-    }
-    header.extend((0..24).map(|head| head % 4));
-    for word in first.into_iter().chain(counts.iter().copied().map(u64::from)).chain(start) {
-        header.extend(word.to_le_bytes());
-    }
-    let sum = header.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-    header.extend(sum.to_le_bytes());
-    header.resize(8192, 0xaa);
-    for page in rows.chunks(15) {
-        let end = header.len() + 4096;
-        for row in page {
-            header.extend(row.to_le_bytes().repeat(33));
-        }
-        header.resize(end, 0xaa);
-    }
-    std::fs::write(path, header).unwrap();
-}
-
-#[test]
-fn packed_rows_reach_their_positions() {
-    let folder = Folder::new("engram");
-    let file = folder.0.join("shard");
-    let counts = std::array::from_fn(|head| 17 + head as u32);
-    // More than one batch. Visit every row, both sides of each page break, then the same rows again.
-    let ids: Vec<[u64; 24]> = (0..100)
-        .map(|token| {
-            std::array::from_fn(|head| counts[..head].iter().sum::<u32>() as u64 + token % u64::from(counts[head]))
-        })
-        .collect();
-    for rank in 0..4 {
-        shard(&file, rank, &counts);
-        let mut reader = Balanced::open(&file, 14, rank, &counts).unwrap();
-        let entries = reader.compact(&ids).unwrap();
-        let expected = ids.as_flattened().iter().enumerate().skip(rank).step_by(4);
-        assert_eq!(entries.len(), expected.len() * 268);
-        for (entry, (position, row)) in entries.chunks_exact(268).zip(expected) {
-            assert_eq!(&entry[..4], &(position as u32).to_le_bytes());
-            assert_eq!(&entry[4..], row.to_le_bytes().repeat(33));
-        }
-        assert!(reader.compact(&[]).unwrap().is_empty());
-        assert!(reader.compact(&[[u64::MAX; 24]]).is_err());
-
-        // The buffer still holds good pages. A short read must not return their old bytes.
-        std::fs::File::options().write(true).open(&file).unwrap().set_len(8192).unwrap();
-        assert!(reader.compact(&ids[..1]).is_err());
-    }
-}
-
-#[test]
-fn wrong_engram_shards_are_refused() {
-    let folder = Folder::new("bad-engram");
-    let file = folder.0.join("shard");
-    let counts = [17; 24];
-    shard(&file, 0, &counts);
-    assert!(Balanced::open(&file, 1, 0, &counts).is_err());
-    assert!(Balanced::open(&file, 14, 1, &counts).is_err());
-    let mut other = counts;
-    other[1] -= 1;
-    other[2] += 1;
-    assert!(Balanced::open(&file, 14, 0, &other).is_err());
-    let mut data = std::fs::read(&file).unwrap();
-    data[656] ^= 1;
-    std::fs::write(&file, &data).unwrap();
-    assert!(Balanced::open(&file, 14, 0, &counts).is_err());
-    data[656] ^= 1;
-    std::fs::write(&file, &data[..data.len() - 1]).unwrap();
-    assert!(Balanced::open(&file, 14, 0, &counts).is_err());
 }

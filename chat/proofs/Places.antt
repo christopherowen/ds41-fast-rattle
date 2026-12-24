@@ -1,0 +1,333 @@
+-- A prompt has a place for each image, and no others.
+
+mod Places where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.chat.crate.proofs.Marks use gap-none, marks-all, marks-append, marks-three, texts
+from Rattle.chat.crate.proofs.Own use own
+from Rattle.chat.specs.Blocks use
+    block_said, blocks_said, closes, extra_said, extras_said, gap, opens, piece_said, pieces_said, texts_said
+from Rattle.chat.specs.Content use content, content_from, grounding
+from Rattle.chat.specs.Images use block_images, images_of, order_of_images, piece_images
+from Rattle.chat.specs.Marks use all_of, is_one_of, marks
+from Rattle.chat.specs.Parts use add_all, dsml, is_empty, says, start, system, think_end
+from Rattle.chat.specs.Prompt use
+    asks, body_said, effort_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said,
+    is_system, keeps, later_said, message_said, or_else, over, rest_encoded, setting_of, tail_said, task_said,
+    thought_said, turn_said, unless_images, unless_wrong, wrong_body, wrong_task
+from Rattle.chat.specs.Tools use all_calls_said, all_params_said, call_said, kind_said, param_said, params_said
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Param as Param,
+    message-Piece as Piece, message-Role as Role, message-Task as Task, prompt-Setting as Setting, prompt-Wrong as Wrong
+from Rattle.tokens.specs.Prompt use image, is_image, places
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.specs.Vocabulary use same
+from Rattle.tokens.types use prompt-Part as Part
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use ltb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- How many of these texts are the token of an image.
+abbrev among : List (List ℕ) → ℕ
+among [] = 0
+among (text ∷ later) = cond (same (read text) image) 1 0 + among later
+
+among-append : (one other : List (List ℕ)) → among (one ++ other) ≡ among one + among other
+among-append [] other = omega
+among-append (text ∷ later) other = omega only (among-append later other)
+
+places-marks : (parts : List Part) → places parts ≡ among (marks parts)
+places-marks [] = refl
+places-marks (part ∷ later) = by_kind part.special part.text (places-marks later)
+  where
+    by_kind : (is_special : Bool) (text : List ℕ) → places later ≡ among (marks later)
+        → places (record { special = is_special; text = text; } ∷ later)
+          ≡ among (marks (record { special = is_special; text = text; } ∷ later))
+    by_kind false text rest = omega only (rest)
+    by_kind true [] rest = omega only (rest)
+    by_kind true (c ∷ text) rest = ap (λ n. cond (same (read (c ∷ text)) image) 1 0 + n) rest
+
+abbrev holes : List Part → ℕ
+holes parts = among (marks parts)
+
+holes-append : (one other : List Part) → holes (one ++ other) ≡ holes one + holes other
+holes-append one other = ap among (marks-append one other) ∙ among-append (marks one) (marks other)
+
+holes-three : (one two three : List Part) → holes (one ++ (two ++ three)) ≡ holes one + (holes two + holes three)
+holes-three one two three =
+    holes-append one (two ++ three) ∙ ap (λ n. holes one + n) (holes-append two three)
+
+-- ## What the model said
+
+same-is : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-is [] [] is = refl
+same-is [] (b ∷ other) is = grind (is)
+same-is (a ∷ one) [] is = grind (is)
+same-is (a ∷ one) (b ∷ other) is = grind (is, same-is one other)
+
+abbrev all_other : List (List ℕ) → Bool
+all_other [] = true
+all_other (token ∷ others) = not (same (read token) image) && all_other others
+
+other-one : (tokens : List (List ℕ)) (text : List ℕ) → all_other tokens ≡ true → is_one_of tokens text ≡ true
+    → same (read text) image ≡ false
+other-one [] text others is = grind (is)
+other-one (token ∷ later) text others is =
+    by_case (same token text) refl (other-one later text (grind only (others)))
+  where
+    by_case : (here : Bool) → same token text ≡ here
+        → (is_one_of later text ≡ true → same (read text) image ≡ false) → same (read text) image ≡ false
+    by_case true here after = grind only (others, same-is token text here)
+    by_case false here after = after (grind only (is, here))
+
+none-among : (texts : List (List ℕ)) → all_of grounding texts ≡ true → among texts ≡ 0
+none-among [] is = refl
+none-among (text ∷ later) is =
+    let here : is_one_of grounding text ≡ true = grind only (is) in
+    let after : all_of grounding later ≡ true = grind only (is) in
+    grind only (other-one grounding text refl here, none-among later after)
+
+content-none : (text : List ℕ) → holes (content text) ≡ 0
+content-none text = none-among (marks (content text)) (own 0 text)
+
+model-texts : (first : Bool) (blocks : List Block) → holes (texts_said true first blocks) ≡ 0
+model-texts first [] = refl
+model-texts first (Block.Text text ∷ later) =
+    grind only (holes-three (gap first) (content text) (texts_said true false later), gap-none first,
+      content-none text, model-texts false later)
+model-texts first (Block.Tools _ _ ∷ later) = model-texts first later
+model-texts first (Block.Format _ ∷ later) = model-texts first later
+model-texts first (Block.Image _ ∷ later) = model-texts first later
+model-texts first (Block.Answer _ _ ∷ later) = model-texts first later
+model-texts first (Block.Other _ ∷ later) = model-texts first later
+
+param-none : (param : Param) → holes (param_said param) ≡ 0
+param-none param =
+    let last = [ says "</", dsml, says " parameter>\n" ] in
+    let after = kind_said param.is_text ∷ (content param.value ++ last) in
+    let value : holes after ≡ 0 = by_kind param.is_text (content param.value ++ last)
+        (holes-append (content param.value) last ∙ ap (λ n. n + 0) (content-none param.value)) in
+    grind only (holes-append (content param.name) after, content-none param.name, value)
+  where
+    by_kind : (is_text : Bool) (list : List Part) → holes list ≡ 0 → holes (kind_said is_text ∷ list) ≡ 0
+    by_kind true list is = is
+    by_kind false list is = is
+
+params-none : (params : List Param) → holes (params_said params) ≡ 0
+params-none [] = refl
+params-none (param ∷ later) =
+    grind only (holes-append (param_said param) (params_said later), param-none param, params-none later)
+
+all_params-none : (params : List Param) → holes (all_params_said params) ≡ 0
+all_params-none [] = refl
+all_params-none (param ∷ later) = params-none (param ∷ later)
+
+calls-none : (calls : List Call) → holes (all_calls_said calls) ≡ 0
+calls-none [] = refl
+calls-none (call ∷ later) =
+    let last = [ says "</", dsml, says " invoke>\n" ] in
+    let one : holes (call_said call) ≡ 0 =
+        grind only (holes-append (all_params_said call.params) last, all_params-none call.params) in
+    grind only (holes-append (call_said call) (all_calls_said later), one, calls-none later)
+
+if_calls-none : (calls : List Call) → holes (if_calls_said calls) ≡ 0
+if_calls-none [] = refl
+if_calls-none (call ∷ later) =
+    let last = [ says "</", dsml, says " calls>" ] in
+    grind only (holes-append (all_calls_said (call ∷ later)) last, calls-none (call ∷ later))
+
+thought-none : (stays : Bool) (reasoning : List ℕ) → holes (thought_said stays reasoning) ≡ 0
+thought-none true reasoning =
+    holes-append (content reasoning) [ think_end ] ∙ ap (λ n. n + 0) (content-none reasoning)
+thought-none false reasoning = refl
+
+end-none : (goes_on : Bool) → holes (end_said goes_on) ≡ 0
+end-none true = refl
+end-none false = refl
+
+-- ## Blocks
+
+pieces-all : (first : Bool) (pieces : List Piece) → holes (pieces_said first pieces) ≡ length (piece_images pieces)
+pieces-all first [] = refl
+pieces-all first (piece ∷ later) =
+    holes-three (gap (first || closes piece)) (piece_said piece) (pieces_said (opens piece) later)
+      ∙ ap (λ list. among list + (holes (piece_said piece) + holes (pieces_said (opens piece) later)))
+          (gap-none (first || closes piece))
+      ∙ by_kind piece (pieces-all (opens piece) later)
+  where
+    by_kind : (piece : Piece) → holes (pieces_said (opens piece) later) ≡ length (piece_images later)
+        → 0 + (holes (piece_said piece) + holes (pieces_said (opens piece) later))
+          ≡ length (piece_images (piece ∷ later))
+    by_kind (Piece.Text _) is = omega only (is)
+    by_kind (Piece.Image _) is = omega only (is)
+    by_kind (Piece.Other _) is = omega only (is)
+    by_kind Piece.Open is = omega only (is)
+    by_kind Piece.Close is = omega only (is)
+    by_kind Piece.Misplaced is = omega only (is)
+
+block-all : (block : Block) → holes (block_said block) ≡ length (block_images block)
+block-all (Block.Text _) = refl
+block-all (Block.Tools _ _) = refl
+block-all (Block.Format _) = refl
+block-all (Block.Image _) = refl
+block-all (Block.Answer _ pieces) =
+    holes-append (pieces_said true pieces) [ says "</tool_result>" ] ∙ grind only (pieces-all true pieces)
+block-all (Block.Other _) = refl
+
+blocks-all : (first : Bool) (blocks : List Block) → holes (blocks_said first blocks) ≡ length (images_of blocks)
+blocks-all first [] = refl
+blocks-all first (block ∷ later) =
+    grind only (holes-three (gap first) (block_said block) (blocks_said false later), gap-none first,
+      block-all block, blocks-all false later, length-append (block_images block) (images_of later))
+
+extra-none : (block : Block) → holes (extra_said block) ≡ 0
+extra-none (Block.Text _) = refl
+extra-none (Block.Tools _ _) = refl
+extra-none (Block.Format _) = refl
+extra-none (Block.Image _) = refl
+extra-none (Block.Answer _ _) = refl
+extra-none (Block.Other _) = refl
+
+extras-none : (blocks : List Block) → holes (extras_said blocks) ≡ 0
+extras-none [] = refl
+extras-none (block ∷ later) =
+    grind only (holes-append (extra_said block) (extras_said later), extra-none block, extras-none later)
+
+-- ## A message
+
+later-none : (at : ℕ) → holes (later_said at) ≡ 0
+later-none at = by_case (ltb 0 at)
+  where
+    by_case : (later : Bool) → holes (cond later [ system ] []) ≡ 0
+    by_case true = refl
+    by_case false = refl
+
+head-none : (setting : Setting) (at : ℕ) (role : Role) → holes (head_said setting at role) ≡ 0
+head-none setting at role = by_case (ltb 0 at) setting.thinking (is_system role)
+  where
+    by_case : (later thinking first : Bool)
+        → holes (cond later [] (cond thinking (system ∷ effort_said setting.effort) (cond first [ system ] []))) ≡ 0
+    by_case true thinking first = refl
+    by_case false true first = refl
+    by_case false false true = refl
+    by_case false false false = refl
+
+turn-none : (thinks : Bool) → holes (turn_said thinks) ≡ 0
+turn-none true = refl
+turn-none false = refl
+
+task-none : (thinking : Bool) (task : Task) → holes (task_said thinking task) ≡ 0
+task-none true Task.Action = refl
+task-none false Task.Action = refl
+task-none thinking Task.Query = refl
+task-none thinking Task.Authority = refl
+task-none thinking Task.Domain = refl
+task-none thinking Task.Title = refl
+task-none thinking Task.ReadUrl = refl
+task-none thinking (Task.Other _) = refl
+
+tail-none : (over : Bool) (setting : Setting) (at : ℕ) (message : Message)
+    → holes (cond over (tail_said setting at message) []) ≡ 0
+tail-none false setting at message = refl
+tail-none true setting at message = by_task message.task refl
+  where
+    turn : (asks : Bool) → holes (cond asks (turn_said (keeps setting at)) []) ≡ 0
+    turn true = turn-none (keeps setting at)
+    turn false = refl
+
+    by_task : (task : Option Task) → message.task ≡ task → holes (tail_said setting at message) ≡ 0
+    by_task None is = grind only (is, turn (asks at message.role))
+    by_task (Some task) is = grind only (is, task-none setting.thinking task)
+
+no-images : (at : ℕ) (blocks : List Block) → unless_images at blocks ≡ None → length (images_of blocks) ≡ 0
+no-images at blocks none = go (images_of blocks) none
+  where
+    go : (images : List ℕ) → cond (is_empty images) None (Some (Wrong.Image at)) ≡ None → length images ≡ 0
+    go [] none = refl
+    go (image ∷ later) none = grind (none)
+
+body-all : (setting : Setting) (at : ℕ) (asked : Bool) (message : Message) → wrong_body at message ≡ None
+    → holes (body_said setting at asked message) ≡ length (images_of message.blocks)
+body-all setting at asked message none = by_role message.role refl
+  where
+    blocks : List Block
+    blocks = message.blocks
+
+    by_role : (role : Role) → message.role ≡ role
+        → holes (body_said setting at asked message) ≡ length (images_of message.blocks)
+    by_role Role.System is =
+        let empty = no-images at blocks (grind only (is, none)) in
+        grind only (is, empty, holes-three (later_said at) (texts_said false true blocks) (extras_said blocks),
+          later-none at, texts true blocks, extras-none blocks)
+    by_role Role.User is = grind only (is, blocks-all true blocks)
+    by_role Role.Reminder is =
+        let empty = no-images at blocks (grind only (is, none)) in
+        grind only (is, empty, texts true blocks)
+    by_role Role.Assistant is =
+        let empty = no-images at blocks (grind only (is, none)) in
+        let stays = keeps setting at && not asked in
+        let calls = if_calls_said message.calls in
+        let end = end_said message.goes_on in
+        grind only (is, empty,
+          holes-three (thought_said stays message.reasoning) (texts_said true true blocks) (calls ++ end),
+          holes-append calls end, thought-none stays message.reasoning, model-texts true blocks,
+          if_calls-none message.calls, end-none message.goes_on)
+    by_role Role.Developer is = grind only (is, none)
+    by_role Role.Tool is = grind only (is, none)
+    by_role (Role.Other _) is = grind only (is, none)
+
+message-all : (setting : Setting) (at : ℕ) (asked over : Bool) (message : Message)
+    → first_wrong at over message ≡ None
+    → holes (message_said setting at asked over message) ≡ length (images_of message.blocks)
+message-all setting at asked over message none =
+    let head = head_said setting at message.role in
+    let tail = cond over (tail_said setting at message) [] in
+    grind only (holes-three head (body_said setting at asked message) tail, head-none setting at message.role,
+      tail-none over setting at message, body-all setting at asked message (first (wrong_body at message) none))
+  where
+    first : (wrong : Option Wrong)
+        → or_else wrong (cond over (wrong_task at message.task) None) ≡ None → wrong ≡ None
+    first None is = refl
+    first (Some wrong) is = grind (is)
+
+-- ## The prompt
+
+rest-all : (setting : Setting) (at : ℕ) (asked goes_on : Bool) (parts : List Part) (messages : List Message)
+    {result : List Part} → rest_encoded setting at asked goes_on parts messages ≡ Ok result
+    → holes result ≡ holes parts + length (order_of_images messages)
+rest-all setting at asked goes_on parts [] {result} is =
+    let more = cond goes_on [] (turn_said setting.thinking) in
+    let last : holes more ≡ 0 = by_case goes_on in
+    grind only (is, last, ap among (marks-all parts more), among-append (marks parts) (marks more))
+  where
+    by_case : (goes_on : Bool) → holes (cond goes_on [] (turn_said setting.thinking)) ≡ 0
+    by_case true = refl
+    by_case false = turn-none setting.thinking
+rest-all setting at asked goes_on parts (message ∷ later) {result} is =
+    by_case (first_wrong at (over later) message) refl is
+      (rest-all setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+        (add_all parts (message_said setting at asked (over later) message)) later)
+  where
+    said : List Part
+    said = message_said setting at asked (over later) message
+
+    after : Result (List Part) Wrong
+    after = rest_encoded setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+        (add_all parts said) later
+
+    by_case : (wrong : Option Wrong) → first_wrong at (over later) message ≡ wrong
+        → unless_wrong wrong after ≡ Ok result
+        → (after ≡ Ok result → holes result ≡ holes (add_all parts said) + length (order_of_images later))
+        → holes result ≡ holes parts + length (order_of_images (message ∷ later))
+    by_case (Some wrong) here is next = grind (is)
+    by_case None here is next =
+        grind only (next is, message-all setting at asked (over later) message here, ap among (marks-all parts said),
+          among-append (marks parts) (marks said), length-append (images_of message.blocks) (order_of_images later))
+
+pub places-all : (messages : List Message) (thinking : Bool) (effort : ℕ) {result : List Part}
+    → encoded messages thinking effort ≡ Ok result → places result ≡ length (order_of_images messages)
+places-all messages thinking effort {result} is =
+    omega only (places-marks result,
+      rest-all (setting_of messages thinking effort) 0 false false [ start ] messages is)

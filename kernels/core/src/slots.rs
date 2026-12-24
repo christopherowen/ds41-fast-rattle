@@ -5,6 +5,7 @@
 
 use crate::{Check, Quad, bf16, float, join, of_e4m3};
 use cuda_core::{CudaContext, DeviceBuffer, DeviceCopy, LaunchConfig1D, LaunchConfig2D};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
     thread, verify, warp,
@@ -32,12 +33,17 @@ macro_rules! pack_candidates {
     ($scores:ident, $ids:ident, $out:ident, $fault:ident, $cleared:ident, $faults:ident, $fault_at:ident, $cleared_at:ident, $slots:ident, $positions:ident) => {{
         let row = thread::blockIdx_x() as usize * 32 + thread::threadIdx_x() as usize;
         if row < $out.len() {
-            let mut bad = $fault.len() > 0 && $fault[0] > $cleared;
+            let mut bad = $fault.len() > 0 && $fault[0].load(Relaxed) > $cleared;
             if !bad && row < $slots.len() {
                 let slot = $slots[row] as usize;
-                if slot < $faults.len() && slot < $cleared_at.len() && $faults[slot] > $cleared_at[slot] {
+                if slot < $faults.len()
+                    && slot < $cleared_at.len()
+                    && $faults[slot].load(Relaxed) > $cleared_at[slot].load(Relaxed)
+                {
                     let position = if row < $positions.len() { $positions[row] } else { u32::MAX };
-                    bad = slot >= $fault_at.len() || position > i32::MAX as u32 || $fault_at[slot] <= position;
+                    bad = slot >= $fault_at.len()
+                        || position > i32::MAX as u32
+                        || $fault_at[slot].load(Relaxed) <= position;
                 }
             }
             let score = if bad { 0x7FF0_0000_0000_0000 } else { $scores[row] };
@@ -458,7 +464,7 @@ pub mod kernels {
     }
 
     /// `rt_lm_head_pack_arg_cands_kernel` (16_lm_head.cuh:123). An empty slice stands for a null
-    /// pointer.
+    /// pointer. The host and kernels on other streams use the words about faults at the same time.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
@@ -467,8 +473,8 @@ pub mod kernels {
     #[verify(no_oob_idx(scores, ids, fault, faults, fault_at, cleared_at, slots, positions, out), disjoint_writes(out))]
     pub fn pack_candidates(
         scores: &[u64], ids: &[u32], out: &mut [Candidate],
-        fault: &[u32], cleared: u32,
-        faults: &[u32], fault_at: &[u32], cleared_at: &[u32], slots: &[u32], positions: &[u32],
+        fault: &[SystemAtomicU32], cleared: u32, faults: &[SystemAtomicU32], fault_at: &[SystemAtomicU32],
+        cleared_at: &[SystemAtomicU32], slots: &[u32], positions: &[u32],
     ) {
         let _ = launch;
         pack_candidates!(scores, ids, out, fault, cleared, faults, fault_at, cleared_at, slots, positions);
@@ -488,8 +494,8 @@ pub mod kernels {
     )]
     pub fn pack_candidates_early(
         scores: &[u64], ids: &[u32], out: &mut [Candidate],
-        fault: &[u32], cleared: u32,
-        faults: &[u32], fault_at: &[u32], cleared_at: &[u32], slots: &[u32], positions: &[u32],
+        fault: &[SystemAtomicU32], cleared: u32, faults: &[SystemAtomicU32], fault_at: &[SystemAtomicU32],
+        cleared_at: &[SystemAtomicU32], slots: &[u32], positions: &[u32],
     ) {
         let _ = launch;
         wait_for_the_kernel_before();
@@ -771,16 +777,17 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
     let positions: Vec<u32> = small(check.words(70), 50).iter().map(|it| it.wrapping_sub(5)).collect();
     let on_scores = check.give("pack.scores", &scores)?;
     let on_ids = check.give("pack.ids", &ids)?;
-    let on_faults = check.give("pack.faults", &faults)?;
-    let on_fault_at = check.give("pack.fault_at", &fault_at)?;
-    let on_cleared = check.give("pack.cleared", &cleared)?;
+    let on_faults = check.give("pack.faults", &faults)?.wrap_elem();
+    let on_fault_at = check.give("pack.fault_at", &fault_at)?.wrap_elem();
+    let on_cleared = check.give("pack.cleared", &cleared)?.wrap_elem();
     let on_slots = check.give("pack.slots", &slots)?;
     let on_positions = check.give("pack.positions", &positions)?;
     let none = DeviceBuffer::<u32>::zeroed(&stream, 0)?;
+    let no_word = DeviceBuffer::<u32>::zeroed(&stream, 0)?.wrap_elem();
     let launch = module.prepare_pack_candidates(LaunchConfig1D::new(3, 32, 0))?;
     let mut out = DeviceBuffer::<Candidate>::zeroed(&stream, 70)?;
     module.pack_candidates(
-        &stream, &launch, &on_scores, &on_ids, &mut out, &none, 0, &on_faults, &on_fault_at, &on_cleared, &on_slots,
+        &stream, &launch, &on_scores, &on_ids, &mut out, &no_word, 0, &on_faults, &on_fault_at, &on_cleared, &on_slots,
         &on_positions,
     )?;
     let packed = |bad: &dyn Fn(usize) -> bool| -> Vec<Candidate> {
@@ -792,10 +799,10 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
         slot < 64 && faults[slot] > cleared[slot] && (position < 0 || fault_at[slot] <= position as u32)
     };
     check.same("pack.out", &out, &packed(&late))?;
-    let fault = DeviceBuffer::from_host(&stream, &[5u32])?;
+    let fault = DeviceBuffer::from_host(&stream, &[5u32])?.wrap_elem();
     for (cleared, name) in [(4, "pack.all"), (5, "pack.none")] {
         module.pack_candidates(
-            &stream, &launch, &on_scores, &on_ids, &mut out, &fault, cleared, &none, &none, &none, &none, &none,
+            &stream, &launch, &on_scores, &on_ids, &mut out, &fault, cleared, &no_word, &no_word, &no_word, &none, &none,
         )?;
         check.same(name, &out, &packed(&|_| cleared == 4))?;
     }

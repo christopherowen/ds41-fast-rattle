@@ -17,6 +17,7 @@ use crate::error::{During, Result};
 use crate::order::{Held, Log};
 use cuda_core::sys::{self, CUdeviceptr};
 use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use cuda_device::atomic::SystemAtomicU32;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -39,16 +40,65 @@ macro_rules! plain {
         $(unsafe impl Plain for $number {})+
     };
 }
-plain!(u8 u16 u32 u64 u128 i32 i64 f32 f64);
+plain!(u8 u16 u32 u64 u128 i8 i32 i64 f32 f64);
 // SAFETY: four words, with a size of 16.
 unsafe impl Plain for ds41_common::Quad {}
 // SAFETY: the same.
 unsafe impl Plain for ds41_core::Quad {}
+// SAFETY: 512 codes of one byte or half of one, and their scales, without a gap.
+unsafe impl Plain for ds41_prefill::attention::Coded {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_prefill::attention::Entry {}
+// SAFETY: 32 heads with 128 codes and four scales each, all in words, with a size of 2176.
+unsafe impl Plain for ds41_attention::top_keys::Query {}
+// SAFETY: these are arrays of bytes, aligned as the array of the whole is.
+unsafe impl Plain for ds41_attention::key_scores::KeyPage {}
+
+/// Structs of attention's kernels that have only numbers in them, and how many bytes these take. If a struct is as
+/// large, it has no gaps.
+macro_rules! plain_structs {
+    ($($name:path: $bytes:expr;)+) => {$(
+        const _: () = assert!(size_of::<$name>() == $bytes);
+        // SAFETY: every pattern of bits is a number, and the line above says that there is nothing between them.
+        unsafe impl Plain for $name {}
+    )+};
+}
+plain_structs! {
+    ds41_attention::flash::Entry: 64 * 4 + 32;
+    ds41_attention::top_keys::Groups: 1 + 33;
+    ds41_attention::verify::Share: 3 * 8 + 2 * 4;
+    ds41_attention::verify::Candidate: 2 * 8 + 2 * 4;
+    ds41_attention::verify::Packet: 24 + 10 * 8 + 8;
+    ds41_attention::verify::Weights: 4 * 8 * 8 + 3 * 9 * 8 + 2 * 4;
+    ds41_attention::verify::Verdict: 6 * 4 + 3 * 9 * 8;
+    ds41_attention::verify::Support: 8 * 4 + 32 * 4 + 2 * 32 * 8;
+    ds41_attention::verify::ForkShare: 32 * 8 + 2 * 8 + 4 * 4;
+    ds41_attention::verify::Decision: 6 * 4 + 7 * 8;
+    ds41_draft_body::forks::Forks: (3 + 4 + 4 + 5) * 4;
+}
+// SAFETY: a word and two halves of one.
+unsafe impl Plain for ds41_prefill::routes::Work {}
+// SAFETY: a score, a token and a word that is zero, with a size of 16.
+unsafe impl Plain for ds41_core::slots::Candidate {}
+// SAFETY: arrays of words, two of long words that start at a multiple of 8, and the words that fill 64 bytes.
+unsafe impl Plain for ds41_draft_body::setup::Batch {}
+// SAFETY: two words.
+unsafe impl Plain for ds41_draft_body::setup::Tile {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_draft_head::heads::Tile {}
+// SAFETY: 64 words and 32 halves of one.
+unsafe impl Plain for ds41_draft_head::heads::Draft5 {}
+// SAFETY: words, with four bytes for `switched`, `count` and `flags`, and a size of 48.
+unsafe impl Plain for ds41_draft_body::choice::Choice {}
+// SAFETY: twelve words.
+unsafe impl Plain for ds41_draft_body::logits::Choice {}
+// SAFETY: 28 words.
+unsafe impl Plain for ds41_draft_body::picks::Found {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
-/// Elements that others may write while a kernel reads or writes them: other threads of the same launch, kernels on other
-/// streams, the CPU, or the network card. So they are made of atomics and cells.
+/// Elements that others may write while a kernel reads or writes them: other threads of the same launch, kernels on
+/// other streams, the CPU, or the network card. So they are made of atomics and cells.
 ///
 /// # Safety
 /// Every pattern of bits is a value of the type, and all of its bytes are in atomics or `UnsafeCell`s.
@@ -56,6 +106,10 @@ pub unsafe trait Shared: 'static {}
 
 // SAFETY: a cell of numbers, for which any bits are fine.
 unsafe impl<T: Plain> Shared for ds41_ring::span::Word<T> {}
+// SAFETY: the same.
+unsafe impl<T: Plain> Shared for ds41_moe::span::Word<T> {}
+// SAFETY: the same.
+unsafe impl<T: Plain> Shared for ds41_draft_body::parts::Word<T> {}
 
 macro_rules! shared {
     ($($kind:ty)+) => {
@@ -66,10 +120,19 @@ macro_rules! shared {
 // A crate of kernels that has types of its own for this adds them here.
 shared! {
     cuda_device::atomic::DeviceAtomicU32
-    cuda_device::atomic::SystemAtomicU32
+    SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_ring::wait::Cursor
+    ds41_streams::ends::Meeting
     ds41_streams::wire::Waves
+    ds41_draft_body::ring::State
+    ds41_moe::ring::Control
+    ds41_moe::ring::State
+    ds41_moe::wire::Waves
+    ds41_draft_body::setup::Draft5
+    ds41_draft_body::ring::Control
+    ds41_draft_body::choice::Mailbox
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.
@@ -154,7 +217,8 @@ impl<T> Deref for Fixed<T> {
 }
 
 impl<T: Plain> Fixed<T> {
-    /// Some of its bytes, as other elements and with a name of their own.
+    /// Some of its bytes, as other elements and with a name of their own. If that is the name of the whole, the trace
+    /// says where in it they are.
     pub fn part<U: Plain>(&self, name: &str, bytes: Range<usize>) -> Result<Fixed<U>> {
         let all = self.len * size_of::<T>();
         check!(bytes.start <= bytes.end && bytes.end <= all, "`{name}` isn't inside of `{}`", self.name);
@@ -162,13 +226,68 @@ impl<T: Plain> Fixed<T> {
         let address = self.memory.raw.cu_deviceptr() + start as u64;
         check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
         check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
-        self.memory.device.name(Named::Bytes(address), name);
+        // An empty part may start where something else does.
+        if !bytes.is_empty() && name != self.name() {
+            self.memory.device.name(Named::Bytes(address), name);
+        }
         Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))
     }
 
     /// Its address, for the tables of addresses that some kernels read. It stays true, since this never goes away.
     pub fn address(&self) -> CUdeviceptr {
         self.memory.raw.cu_deviceptr() + self.start as u64
+    }
+
+    /// The same with its length, as other elements.
+    pub fn place<U: Plain>(&self) -> Result<Place<U>> {
+        let (address, bytes) = (self.address(), self.len * size_of::<T>());
+        let whole = bytes.is_multiple_of(size_of::<U>()) && address.is_multiple_of(align_of::<U>() as u64);
+        check!(whole, "`{}` isn't whole elements of {} bytes", self.name, size_of::<U>());
+        Ok(Place(std::ptr::slice_from_raw_parts(address as *const U, bytes / size_of::<U>())))
+    }
+}
+
+/// Where a fixed buffer is, or a part of it, for a `Table`.
+#[derive(Debug)]
+pub struct Place<T>(*const [T]);
+
+impl<T> Clone for Place<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Place<T> {}
+
+impl<T: Plain> Place<T> {
+    /// No elements, for a buffer that isn't there.
+    pub fn nowhere() -> Self {
+        Self(std::ptr::slice_from_raw_parts(std::ptr::dangling(), 0))
+    }
+
+    pub fn address(self) -> CUdeviceptr {
+        self.0.cast::<T>() as CUdeviceptr
+    }
+
+    pub fn part(self, range: Range<usize>) -> Result<Self> {
+        let (from, len) = part(range, self.0.len(), "a place")?;
+        // The host never follows the address, so it only counts.
+        Ok(Self(std::ptr::slice_from_raw_parts(self.0.cast::<T>().wrapping_add(from), len)))
+    }
+}
+
+/// The places of other buffers, for kernels that choose one of them while they run. They have it as `&[&[T]]`: an
+/// address and a length for each, where ds41-fast has the address alone.
+pub struct Table<T> {
+    places: Fixed<[u64; 2]>,
+    /// Which of them have elements.
+    filled: Vec<bool>,
+    kind: PhantomData<T>,
+}
+
+impl<T> Table<T> {
+    pub fn has(&self, at: usize) -> bool {
+        self.filled.get(at).is_some_and(|&filled| filled)
     }
 }
 
@@ -203,6 +322,28 @@ impl Open {
         // `from_storage` checks the alignment.
         let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
         Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that reads them as plain elements.
+    ///
+    /// # Safety
+    /// What the kernel reads of them is a `T`, and nobody writes that before it has ended.
+    pub unsafe fn plain<T: Copy>(&self, bytes: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
+        let (from, count) = part(bytes, self.bytes(), &self.name)?;
+        check!(count.is_multiple_of(size_of::<T>()), "`{}` isn't whole elements there", self.name);
+        // SAFETY: the bytes are in the memory, which stays. The caller vouches for the rest.
+        let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
+        Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that writes them.
+    ///
+    /// # Safety
+    /// Nobody else uses what the kernel writes before it has ended.
+    pub unsafe fn plain_mut<T: Plain>(&self, bytes: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
+        // SAFETY: any bits are a `T`, and the caller vouches for the rest.
+        let Read { view, .. } = unsafe { self.plain(bytes) }?;
+        Ok(Write { view, from: PhantomData })
     }
 }
 
@@ -270,6 +411,14 @@ impl Device {
         let mut buffer = self.unwritten(name, values.len())?;
         self.put_now(&mut buffer, 0, values)?;
         Ok(buffer.promise_fixed())
+    }
+
+    /// The places of buffers. As with `fixed`, other streams may read it after `settle`.
+    pub(crate) fn table<T: Plain>(&self, name: &str, places: &[Place<T>]) -> Result<Table<T>> {
+        // SAFETY: a pointer to a slice is two words, and any words are two numbers.
+        let words = places.iter().map(|place| unsafe { std::mem::transmute::<*const [T], [u64; 2]>(place.0) });
+        let filled = places.iter().map(|place| place.0.len() > 0).collect();
+        Ok(Table { places: self.fixed(name, &words.collect::<Vec<_>>())?, filled, kind: PhantomData })
     }
 
     /// Memory that is all zeros. `alloc_z`.
@@ -365,6 +514,9 @@ impl<T: Plain> Buffer<T> {
         T: 'a,
     {
         let (start, len) = part(range, self.len, &self.name)?;
+        if len == 0 {
+            return on.empty();
+        }
         let (from, bytes) = (self.start + start * size_of::<T>(), len * size_of::<T>());
         if !self.memory.fixed.get() {
             let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
@@ -421,9 +573,54 @@ fn cast<T: Plain, U: Plain>(view: DeviceBuffer<T>) -> Result<DeviceBuffer<U>> {
     Ok(unsafe { DeviceBuffer::from_storage(view.into_storage(), bytes / size_of::<U>()) }?)
 }
 
+/// Some of the elements, as others.
+fn some<T: Plain, U: Plain>(view: &DeviceBuffer<T>, range: impl RangeBounds<usize>) -> Result<DeviceBuffer<U>> {
+    let (from, len) = part(range, view.len(), "a part of a buffer")?;
+    let raw = view.storage().slice_bytes(from * size_of::<T>(), len * size_of::<T>())?;
+    // SAFETY: any bytes are a `T`, by `Plain`, and the part was written before if the whole was.
+    cast(unsafe { DeviceBuffer::<T>::from_storage(raw, len) }?)
+}
+
+impl<T: Plain> Read<'_, T> {
+    /// Some of the elements, as others.
+    pub fn part<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same part for a launch that comes later.
+    ///
+    /// # Safety
+    /// The buffer is a `Fixed` one: it is there until the process ends, and nobody writes it.
+    pub unsafe fn stays(&self) -> Result<Read<'static, T>> {
+        Ok(Read { view: some(self, ..)?, from: PhantomData })
+    }
+}
+
+impl<T: Plain> Write<'_, T> {
+    /// Some of the elements, as others. While anybody has them, nobody else gets any.
+    pub fn part<U: Plain>(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, U>> {
+        Ok(Write { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same for a launch that only reads them.
+    pub fn seen<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
+}
+
 impl<'a, T: Plain> Read<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Read<'a, U>> {
         Ok(Read { view: cast(self.view)?, from: PhantomData })
+    }
+
+    /// Some of its bytes, as other elements.
+    pub fn bytes<U: Plain>(self, bytes: Range<usize>) -> Result<Read<'a, U>> {
+        let (from, count) = part(bytes, self.view.num_bytes(), "a part of a buffer")?;
+        check!(count.is_multiple_of(size_of::<U>()), "{count} bytes aren't whole elements of {}", size_of::<U>());
+        let all = self.view.into_storage();
+        // SAFETY: the part is inside of what this has, and any bytes are a `U`. `from_storage` checks the alignment.
+        let view = unsafe { DeviceBuffer::from_storage(all.slice_bytes(from, count)?, count / size_of::<U>()) }?;
+        Ok(Read { view, from: PhantomData })
     }
 }
 
@@ -486,17 +683,37 @@ impl Stream {
         Ok((reads.try_into().ok().expect(counted), writes.try_into().ok().expect(counted)))
     }
 
+    /// A table for a kernel. `U` may be any other plain type of the same size.
+    pub fn places<'a, T: Plain, U: Plain>(&self, table: &'a Table<T>) -> Result<Read<'a, &'static [U]>> {
+        const { assert!(size_of::<T>() == size_of::<U>() && align_of::<T>() >= align_of::<U>()) };
+        let view = table.places.view(self, .., false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: each is the address and the length of elements in a `Fixed`, so they are there to the end and never
+        // change. A reference to a slice has the layout of a pointer to one.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+
+    /// Descriptions of tiles for a kernel that lets the GPU copy these.
+    pub fn tiles<'a>(
+        &self, of: &'a Fixed<[u64; 16]>, range: impl RangeBounds<usize>,
+    ) -> Result<Read<'a, cuda_device::tma::TmaDescriptor>> {
+        let view = of.view(self, range, false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: a description is these 16 words. `from_storage` checks that they start at 64 bytes.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+
     /// For a slice that the C++ kernel takes as a null pointer.
-    pub fn nothing<T: Plain>(&self) -> Result<Read<'static, T>> {
+    pub fn nothing<T: 'static>(&self) -> Result<Read<'static, T>> {
         Ok(Read { view: self.empty()?, from: PhantomData })
     }
 
     /// For a slice that the C++ kernel takes as a null pointer, and would write.
-    pub fn nothing_mut<T: Plain>(&self) -> Result<Write<'static, T>> {
+    pub fn nothing_mut<T: 'static>(&self) -> Result<Write<'static, T>> {
         Ok(Write { view: self.empty()?, from: PhantomData })
     }
 
-    fn empty<T: Plain>(&self) -> Result<DeviceBuffer<T>> {
+    fn empty<T>(&self) -> Result<DeviceBuffer<T>> {
         let bytes = Bytes { start: 0, bytes: 0, context: self.device().context().clone() };
         // SAFETY: there are no elements.
         Ok(unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(bytes), 0), 0) }?)
@@ -557,24 +774,15 @@ impl Stream {
     ) -> Result<()> {
         let name = Rc::clone(&to.name);
         let from = from.view(self, range, false)?;
-        let mut to = self.write(to, at..at.saturating_add(from.len))?;
-        self.put_part(&mut to, from).during(name)
-    }
-
-    /// Like `put`, but the caller has already borrowed the destination on this stream.
-    pub(crate) fn put_into<T: Plain>(&self, to: &mut Write<'_, T>, from: &Pinned<T>) -> Result<()> {
-        self.put_part(to, from.view(self, ..to.len(), false)?).during(from.name())
-    }
-
-    fn put_part<T: Plain>(&self, to: &mut Write<'_, T>, from: PinnedPart<T>) -> Result<()> {
-        check!(from.len == to.len(), "a copy of {} elements to {}", from.len, to.len());
+        let to = self.write(to, at..at.saturating_add(from.len))?;
         if to.num_bytes() == 0 {
             return Ok(());
         }
         // SAFETY: both have these bytes. `from` stays as it is until the copy has ended, since `Pinned` asks `Order`
         // before the host writes it or it is freed.
-        unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }.result()?;
-        Ok(())
+        unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }
+            .result()
+            .during(name)
     }
 
     /// Copies to pinned memory while the host goes on. The host can't read `to` until it knows that the copy has ended.
@@ -652,34 +860,63 @@ impl Device {
     }
 }
 
-/// A word of pinned memory that the host may write at any time, while kernels read it. It is there until the process
-/// ends.
-pub struct Signal {
-    word: Open,
-    here: &'static AtomicU32,
+/// Words of pinned memory that the host and kernels on any stream may read and write at any time. They are there until
+/// the process ends.
+pub struct Words {
+    open: Open,
+    here: &'static [AtomicU32],
 }
 
+/// A word that only the host writes.
+pub struct Signal(Words);
+
 impl Device {
+    /// So many words, all zeros.
+    pub fn words(&self, name: &str, len: usize) -> Result<Words> {
+        check!(len > 0, "`{name}` has no words");
+        let words = self.pinned_for_kernels::<u32>(name, len)?;
+        let start = words.block.start.cast::<u32>();
+        std::mem::forget(words);
+        // SAFETY: the words are aligned and never freed, and from here on they are only used as atomics, here and by
+        // kernels.
+        let here = unsafe { std::slice::from_raw_parts(start.cast::<AtomicU32>(), len) };
+        // SAFETY: the same. The GPU has them at the same address.
+        Ok(Words { open: unsafe { Open::at(self, name, start as u64, size_of_val(here)) }?, here })
+    }
+
     /// A signal that is zero.
     pub fn signal(&self, name: &str) -> Result<Signal> {
-        let word = self.pinned_for_kernels::<u32>(name, 1)?;
-        let start = word.block.start.cast::<u32>();
-        std::mem::forget(word);
-        // SAFETY: the word is aligned and never freed, and from here on it is only used as an atomic, here and by
-        // kernels.
-        let here = unsafe { AtomicU32::from_ptr(start) };
-        // SAFETY: the same. The GPU has it at the same address.
-        Ok(Signal { word: unsafe { Open::at(self, name, start as u64, size_of::<u32>()) }?, here })
+        Ok(Signal(self.words(name, 1)?))
+    }
+}
+
+impl Words {
+    pub fn read(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, SystemAtomicU32>> {
+        self.shared(range)
+    }
+
+    /// The same as other elements, for a kernel that knows what is where.
+    pub fn shared<T: Shared>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
+        let (from, len) = part(range, self.here.len(), &self.open.name)?;
+        self.open.part(from * 4..(from + len) * 4)
+    }
+}
+
+impl Deref for Words {
+    type Target = [AtomicU32];
+
+    fn deref(&self) -> &[AtomicU32] {
+        self.here
     }
 }
 
 impl Signal {
     pub fn set(&self, value: u32) {
-        self.here.store(value, Ordering::Release);
+        self.0[0].store(value, Ordering::Release);
     }
 
-    pub fn read(&self) -> Result<Read<'_, cuda_device::atomic::SystemAtomicU32>> {
-        self.word.part(..)
+    pub fn read(&self) -> Result<Read<'_, SystemAtomicU32>> {
+        self.0.read(..)
     }
 }
 

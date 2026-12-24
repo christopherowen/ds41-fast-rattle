@@ -1,0 +1,70 @@
+//! What is said of a file that has no lists.
+
+ghost { from Rattle.lists.specs use kind_name, message, part_name };
+
+use crate::{Part, Wrong};
+use json::message::{message_of as json_message, push_number};
+use std::vec::Vec;
+
+#[total]
+fn part_name(part: Part) -> &'static [u8]
+    ensures { result.now ≡ part_name part }
+{
+    match part {
+        Part::File => b"the file",
+        Part::Added => b"added_tokens",
+        Part::Model => b"model",
+        Part::Vocab => b"model.vocab",
+        Part::Merges => b"model.merges",
+    }
+}
+
+#[total]
+fn kind_name(part: Part) -> &'static [u8]
+    ensures { result.now ≡ kind_name part }
+{
+    match part {
+        Part::Added => b"a list",
+        Part::Merges => b"a list",
+        _ => b"an object",
+    }
+}
+
+/// Which part is wrong, and what it should be. `text` is the file's.
+#[total]
+pub fn message_of(text: &[u8], wrong: Wrong) -> Vec<u8>
+    ensures { result ≡ message text.now wrong }
+{
+    let mut out = Vec::new();
+    match wrong {
+        Wrong::NoJson(wrong) => {
+            out.extend_from_copies(b"it isn't JSON: ");
+            out.extend_from_copies(&json_message(text, wrong));
+        }
+        Wrong::Missing(part) => {
+            out.extend_from_copies(b"it has no ");
+            out.extend_from_copies(part_name(part));
+        }
+        Wrong::Kind(part) => {
+            out.extend_from_copies(part_name(part));
+            out.extend_from_copies(b" should be ");
+            out.extend_from_copies(kind_name(part));
+        }
+        Wrong::Token(at) => {
+            out.extend_from_copies(b"added_tokens[");
+            push_number(&mut out, at as u64);
+            out.extend_from_copies(b"] needs a whole number `id` below 2^32 and a text `content`");
+        }
+        Wrong::Id(at) => {
+            out.extend_from_copies(b"entry ");
+            push_number(&mut out, at as u64);
+            out.extend_from_copies(b" of model.vocab needs a whole number below 2^32");
+        }
+        Wrong::Merge(at) => {
+            out.extend_from_copies(b"model.merges[");
+            push_number(&mut out, at as u64);
+            out.extend_from_copies(b"] should be \"a b\" or [\"a\", \"b\"]");
+        }
+    }
+    out
+}

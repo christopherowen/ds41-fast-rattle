@@ -1,0 +1,86 @@
+-- The head of a request. `IsHead` says which texts are heads, and `head_of` finds the only head that a text can be.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.http.specs.Bytes use
+    All, Some-of, behind, front, is_blank, is_token, is_value, is_visible, starts, trim, trim_end
+from Rattle.http.types use Field, Head
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub end_of_line : List ℕ
+end_of_line = [ 13, 10 ]
+
+-- " HTTP/1.1" or " HTTP/1.0", and the end of the line.
+abbrev pub version : (newer : Bool) → List ℕ
+version newer = [ 32, 72, 84, 84, 80, 47, 49, 46, cond newer 49 48, 13, 10 ]
+
+-- ---- Which texts are heads
+
+-- Without a blank at its ends.
+abbrev pub IsTrimmed : List ℕ → Type 0
+IsTrimmed [] = Unit {0}
+IsTrimmed (c ∷ rest) = (is_blank c ≡ false) × (trim_end (c ∷ rest) ≡ c ∷ rest)
+
+-- `Name: value`, with blanks around the value or without. The value has none at its ends.
+abbrev pub IsField : Field → List ℕ → Type 0
+IsField field line =
+    (before after : List ℕ) × (line ≡ field.name ++ (58 ∷ (before ++ (field.value ++ after))))
+      × Some-of is_token field.name
+      × All is_blank before × All is_blank after × All is_value field.value × IsTrimmed field.value
+
+-- Each of them on a line, and then an empty line.
+abbrev pub AreFields : List Field → List ℕ → Type 0
+AreFields [] text = text ≡ end_of_line
+AreFields (field ∷ rest) text =
+    (line others : List ℕ) × (text ≡ line ++ (end_of_line ++ others)) × IsField field line × AreFields rest others
+
+abbrev pub IsHead : Head → List ℕ → Type 0
+IsHead head text =
+    (others : List ℕ) × (text ≡ head.method ++ (32 ∷ (head.target ++ (version head.newer ++ others))))
+      × Some-of is_token head.method
+      × Some-of is_visible head.target × AreFields head.fields others
+
+-- ---- Finding it
+
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then none _ = none
+and_then (some a) next = next a
+
+abbrev pub if_some : {A : Type 0} → List ℕ → Option A → Option A
+if_some [] _ = none
+if_some (_ ∷ _) then = then
+
+-- What is behind a word that has to be there.
+abbrev pub after_word : {A : Type 0} (word text : List ℕ) → (List ℕ → Option A) → Option A
+after_word word text next = cond (starts word text) (next (drop (length word) text)) none
+
+abbrev pub field_of : List ℕ → Option (Field × List ℕ)
+field_of text =
+    if_some (front is_token text) (after_word [ 58 ] (behind is_token text) λ raw.
+      after_word end_of_line (behind is_value raw) λ rest.
+        some (record { name = front is_token text; value = trim (front is_value raw); }, rest))
+
+-- There can't be more lines than `most`.
+abbrev pub fields_of : (most : ℕ) → List ℕ → Option (List Field)
+fields_of zero _ = none
+fields_of (suc most) text =
+    cond (starts end_of_line text) (after_word end_of_line text λ rest. elim rest [ [] ↦ some [] | _ ∷ _ ↦ none ])
+      (and_then (field_of text) λ found. and_then (fields_of most found.1) λ others. some (found.0 ∷ others))
+
+abbrev pub versioned : {A : Type 0} (text : List ℕ) → (Bool → List ℕ → Option A) → Option A
+versioned text next =
+    cond (starts (version true) text) (next true (drop 11 text))
+      (cond (starts (version false) text) (next false (drop 11 text)) none)
+
+abbrev pub head_of : List ℕ → Option Head
+head_of text =
+    if_some (front is_token text) (after_word [ 32 ] (behind is_token text) λ from_target.
+      if_some (front is_visible from_target) (versioned (behind is_visible from_target) λ newer rest.
+        and_then (fields_of (length text) rest) λ fields.
+          some (record { method = front is_token text; target = front is_visible from_target; newer = newer;
+            fields = fields; })))

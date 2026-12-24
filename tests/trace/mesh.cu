@@ -1,0 +1,68 @@
+// The hooks of ds41-fast's own `ClusterMesh`, for the traced original with RING=1: what they ask of CUDA, with no other
+// ranks. No kernel runs here, so nobody rings the bell of the thread that would send something.
+//
+// `mesh.inc` is `src/ds41_engine.cu` up to `06_cluster_mesh.cuh`.
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#define private public
+#include "mesh.inc"
+} // namespace
+#undef private
+#include "recorder.hpp"
+
+ds41::runtime::Tp4CommHooks real_ring(int rank) {
+    // It stays, since its end waits for a thread that isn't there.
+    auto& mesh = *new ClusterMesh;
+    const auto need = [](bool good, const char* what) {
+        if (good) return;
+        std::fprintf(stderr, "mesh: %s failed\n", what);
+        std::exit(1);
+    };
+    // Without addresses this fails, after it has taken the settings as they are for four ranks.
+    need(!mesh.init(rank, 4, ds41::kNumLayers, "", ""), "init without addresses");
+    // As its fourth step does.
+    ds41::comm::GpuDirectRingSlabConfig slab{};
+    slab.rank = rank;
+    slab.world_size = 4;
+    slab.slot_tx_bytes = ds41::comm::kRingSlotTxBytes;
+    slab.slot_rx_bytes = ds41::comm::kRingSlotRxBytes;
+    slab.slot_aux_bytes = ds41::comm::kRingSlotAuxBytes;
+    slab.prefer_cu_mem_host_numa = slab.allow_cuda_mapped_fallback = true;
+    slab.allow_posix_fallback = false;
+    need(mesh.ring_alloc_.allocate_ring_slab(slab), "allocate_ring_slab");
+    trace_name(mesh.ring_alloc_.control_dev(), "ring_control");
+    trace_name(mesh.ring_alloc_.dev_state(), "ring_state");
+    mesh.ring_slot_max_elems_ = std::min(slab.slot_tx_bytes, slab.slot_rx_bytes) / sizeof(float);
+    mesh.ring_proxy_.cfg_.pairwise_min_bytes = mesh.ring_pairwise_min_bytes_;
+    mesh.ring_proxy_.direct_mr_used_atomic_ = true;
+    mesh.ring_proxy_.running_ = true;
+    mesh.connected_ = true;
+    auto hooks = mesh.make_comm_hooks();
+    need(hooks.is_graph_capturable && hooks.wormhole_roce_enabled && hooks.w2_direct_mr_enabled &&
+         hooks.direct_mr_wait_allgather_bf16 && hooks.set_next_l2_post, "make_comm_hooks");
+    return hooks;
+}

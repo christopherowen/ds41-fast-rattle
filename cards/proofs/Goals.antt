@@ -1,0 +1,196 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+use Rattle.cards.crate.needs {𝓁} as goal
+from Rattle.cards.crate.proofs.Again use
+    few_packed, front_is, head, head_bytes, head_of, head_small, joined, length_append, length_bytes,
+    length_take, long_enough, same_long, same_step, size_of, take_take, too_short
+from Rattle.cards.specs use IsFrame, name_fits, open_body, rails_fit, same
+from Rattle.cards.types use Front
+from Rattle.wire.specs use AreWords, bytes
+from RattleChecker.Goals.EachItem {𝓁} use EachItem
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use drop, get_or, length, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The first two words, if the bytes are the front of an answer, or begin with one.
+found : (from_ later words rest : List ℕ) (result : Option (List ℕ)) → IsFrame words → AreWords words
+    → from_ ++ later ≡ bytes words ++ rest → 8 < suc (length from_)
+    → ((those : List ℕ) → AreWords those → take 8 from_ ≡ bytes those → result ≡ Some those)
+    → result ≡ Some (head words)
+found from_ later words rest result frame are same long all =
+    all (head words) (head_small words frame are) (head_of words from_ later rest frame same long)
+
+pub front-returns-then-len-lt8-clause-each_answer : goal.front-returns-then-len-lt8-clause-each_answer-goal
+front-returns-then-len-lt8-clause-each_answer it words rest frame are same =
+    absurd (omega only (long_enough words it.args.from.now rest frame same, it.if-len-lt8.is, it.len.ensures.value))
+
+pub front-returns-then-len-lt8-clause-more : goal.front-returns-then-len-lt8-clause-more-goal
+front-returns-then-len-lt8-clause-more it words later frame are same more =
+    (8, refl, omega only (it.if-len-lt8.is, it.len.ensures.value), omega only (size_of words frame))
+
+pub front-returns-else-from_bytes-clause-each_answer : goal.front-returns-else-from_bytes-clause-each_answer-goal
+front-returns-else-from_bytes-clause-each_answer it words rest frame are same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now [] words rest it.from_bytes-head.result frame are (append-nil _ ∙ same) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    absurd (grind only (head, it.in-None.is))
+
+pub front-returns-else-from_bytes-clause-more : goal.front-returns-else-from_bytes-clause-more-goal
+front-returns-else-from_bytes-clause-more it words later frame are same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now later words [] it.from_bytes-head.result frame are (same ∙ sym (append-nil _)) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    absurd (grind only (head, it.in-None.is))
+
+pub front-returns-then-count-gt262144-clause-each_answer : goal.front-returns-then-count-gt262144-clause-each_answer-goal
+front-returns-then-count-gt262144-clause-each_answer it words rest frame are same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now [] words rest it.from_bytes-head.result frame are (append-nil _ ∙ same) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    absurd (omega only (count, frame.1, it.if-count-gt262144.is))
+
+pub front-returns-then-count-gt262144-clause-more : goal.front-returns-then-count-gt262144-clause-more-goal
+front-returns-then-count-gt262144-clause-more it words later frame are same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now later words [] it.from_bytes-head.result frame are (same ∙ sym (append-nil _)) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    absurd (omega only (count, frame.1, it.if-count-gt262144.is))
+
+pub front-returns-then-len-size-clause-each_answer : goal.front-returns-then-len-size-clause-each_answer-goal
+front-returns-then-len-size-clause-each_answer it words rest frame are same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now [] words rest it.from_bytes-head.result frame are (append-nil _ ∙ same) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    let size : it.size.result ≡ 8 + 4 * get_or words 1 0 = omega only (count, it.size.is) in
+    absurd (omega only (size, long_enough words it.args.from.now rest frame same, it.len-2.ensures.value, it.if-len-size.is))
+
+pub front-returns-then-len-size-clause-more : goal.front-returns-then-len-size-clause-more-goal
+front-returns-then-len-size-clause-more it words later frame are same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now later words [] it.from_bytes-head.result frame are (same ∙ sym (append-nil _)) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    let size : it.size.result ≡ 8 + 4 * get_or words 1 0 = omega only (count, it.size.is) in
+    (it.size.result, refl, omega only (it.len-2.ensures.value, it.if-len-size.is), omega only (size, size_of words frame))
+
+pub front-returns-clause-more : goal.front-returns-clause-more-goal
+front-returns-clause-more it words later frame are same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now later words [] it.from_bytes-head.result frame are (same ∙ sym (append-nil _)) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    let size : it.size.result ≡ 8 + 4 * get_or words 1 0 = omega only (count, it.size.is) in
+    absurd (omega only (size, too_short words it.args.from.now later frame same more, it.len-2.ensures.value, it.if-len-size.is))
+
+pub front-returns-clause-each_answer : goal.front-returns-clause-each_answer-goal
+front-returns-clause-each_answer it words rest frame are same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = found it.args.from.now [] words rest it.from_bytes-head.result frame are (append-nil _ ∙ same) long
+      (λ those are_those front. it.from_bytes-head.ensures.all_of_these those are_those (it.split_at.ensures.front ∙ front)) in
+    let count : it.at-count.result ≡ get_or words 1 0 =
+      grind only (head, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+    let size : it.size.result ≡ 8 + 4 * get_or words 1 0 = omega only (count, it.size.is) in
+    let front : it.split_at-2.result.0.now ≡ bytes words =
+      it.split_at-2.ensures.front ∙ ap (λ those. take those it.args.from.now) size
+        ∙ front_is words it.args.from.now rest frame same in
+    let all = it.from_bytes.ensures.all_of_these words are front in
+    let bytes_long : it.size.result ≡ length (bytes words) = size ∙ sym (size_of words frame) in
+    elim it.match-from_bytes-2.branch [
+      | inl way ↦ grind only (way.value-is, way.in-Some-from_bytes.is, all, bytes_long)
+      | inr way ↦ absurd (grind only (all, way.in-None-from_bytes.is))
+    ]
+
+are_words : (words : List ℕ) → EachItem ℕ (λ item. item < 2 ^ 32) words → AreWords words
+are_words [] _ = tt
+are_words (one ∷ words) each = (each 0 one refl, are_words words (λ index item is. each (suc index) item is))
+
+small : (words : List ℕ) → 1 < length words → AreWords words → AreWords (head words)
+small [] long _ = absurd (omega only long)
+small [ _ ] long _ = absurd (omega only long)
+small (_ ∷ _ ∷ _) _ (one_small, (two_small, _)) = (one_small, (two_small, tt))
+
+pub front-returns-clause-an_answer : goal.front-returns-clause-an_answer-goal
+front-returns-clause-an_answer it words count is =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    elim it.match-from_bytes-2.branch [
+      | inl way ↦
+          let whole : it.split_at-2.result.0.now ≡ bytes way.in-Some-from_bytes.field-0 =
+            it.from_bytes.ensures.only_these way.in-Some-from_bytes.field-0 way.in-Some-from_bytes.is in
+          let front : take it.size.result it.args.from.now ≡ bytes way.in-Some-from_bytes.field-0 =
+            sym it.split_at-2.ensures.front ∙ whole in
+          let size : length (bytes way.in-Some-from_bytes.field-0) ≡ it.size.result =
+            ap length (sym front)
+              ∙ length_take it.size.result it.args.from.now (omega only (it.if-len-size.is, it.len-2.ensures.value)) in
+          let many : 4 * length way.in-Some-from_bytes.field-0 ≡ 8 + 4 * it.at-count.result =
+            sym (length_bytes way.in-Some-from_bytes.field-0) ∙ size ∙ it.size.is in
+          let start : take 8 it.args.from.now ≡ bytes (head way.in-Some-from_bytes.field-0) =
+            sym (take_take 8 it.size.result it.args.from.now (omega only it.size.is)) ∙ ap (take 8) front
+              ∙ head_bytes way.in-Some-from_bytes.field-0 (omega only many) in
+          let two : it.from_bytes-head.result ≡ Some (head way.in-Some-from_bytes.field-0) =
+            it.from_bytes-head.ensures.all_of_these (head way.in-Some-from_bytes.field-0)
+              (small way.in-Some-from_bytes.field-0 (omega only many) (are_words _ way.ranges-words.words-facts.1))
+              (it.split_at.ensures.front ∙ start) in
+          let count_is : it.at-count.result ≡ get_or way.in-Some-from_bytes.field-0 1 0 =
+            grind only (two, it.in-Some.is, it.as_slice.ensures.value, it.at-count.ensures.value) in
+          let frame : IsFrame way.in-Some-from_bytes.field-0 =
+            (omega only (many, count_is), omega only (count_is, it.if-count-gt262144.is)) in
+          let same_words : words ≡ way.in-Some-from_bytes.field-0 = grind only (is, way.value-is) in
+          let same_count : count ≡ it.size.result = grind only (is, way.value-is) in
+          (subst IsFrame (sym same_words) frame,
+            sym (joined it.size.result it.args.from.now)
+              ∙ ap (◌++ drop it.size.result it.args.from.now) (front ∙ ap bytes (sym same_words))
+              ∙ ap (λ those. bytes words ++ drop those it.args.from.now) (sym same_count))
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
+
+-- ## The first order
+
+name_long : (name : List ℕ) → name_fits name ≡ true → length name < 64
+name_long name fits = grind only fits
+
+pub open_rails-cast-len : goal.open_rails-cast-len-goal
+open_rails-cast-len it =
+    let first = name_long it.as_slice.result.now (sym it.name_fits.ensures.value ∙ it.if-not-name_fits.is) in
+    let second = name_long it.as_slice-2.result.now
+      (sym it.name_fits-else-not-name_fits.ensures.value ∙ it.if-not-name_fits-else-not-name_fits.is) in
+    grind (first, second, few_packed it.as_slice.result.now, few_packed it.as_slice-2.result.now,
+      length_append, it.len-2.ensures.value)
+
+pub open_rails-returns : goal.open_rails-returns-goal
+open_rails-returns it =
+    let apart : same it.args.rails.now.first it.args.rails.now.second ≡ false =
+      elim it.not-then-len-len.branch [
+        | inl way ↦ grind (way.if-len-len.is, same_long it.args.rails.now.first it.args.rails.now.second)
+        | inr way ↦ grind (way.if-same_bytes.is)
+      ] in
+    let fits : rails_fit it.args.rails.now ≡ true = grind (apart) in
+    grind (fits)
+
+pub open_map-cast-len : goal.open_map-cast-len-goal
+open_map-cast-len it =
+    let small : length it.args.map.now < 4096 = grind only (it.path_fits.ensures.value, it.if-not-path_fits.is) in
+    grind (small, few_packed it.args.map.now, length_append)
+
+pub same_bytes-returns-then-one-other : goal.same_bytes-returns-then-one-other-goal
+same_bytes-returns-then-one-other it =
+    let step = same_step it.args.one.now it.args.other.now it.loop-index.index it.element-one.value it.element-other.value
+      it.element-one.is it.element-other.is in
+    grind (step, it.if-one-other.is, it.loop-index.invariant)
+
+pub same_bytes-loop-index-preserved : goal.same_bytes-loop-index-preserved-goal
+same_bytes-loop-index-preserved it =
+    let step = same_step it.args.one.now it.args.other.now it.loop-index.index it.element-one.value it.element-other.value
+      it.element-one.is it.element-other.is in
+    grind (step, it.if-one-other.is, it.loop-index.invariant, it.index.is)

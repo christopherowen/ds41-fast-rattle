@@ -89,6 +89,14 @@ words-at-returns it =
           ∙ sym (get_or-eq_default it.args.words.now 0 (omega only (way.if-index-len.is, it.len.ensures.value)))
     ]
 
+pub words-byte_at-returns : goal.words-byte_at-returns-goal
+words-byte_at-returns it =
+    elim it.if-index-len.branch [
+      | inl way ↦ way.value-is ∙ read {list = it.args.bytes.now} {index = it.args.index} 0 way.element-bytes.is
+      | inr way ↦ way.value-is
+          ∙ sym (get_or-eq_default it.args.bytes.now 0 (omega only (way.if-index-len.is, it.len.ensures.value)))
+    ]
+
 pub parts-number_at-returns : goal.parts-number_at-returns-goal
 parts-number_at-returns it =
     elim it.if-index-len.branch [

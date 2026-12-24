@@ -1,0 +1,119 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.String use String
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.pipes.crate.needs {𝓁} as goal
+from Rattle.pipes.specs use Asking, Given, Took, closed, has_read, not_yet, opened
+from Rattle.std.specs.Lemmas.Io use count_is
+from Rattle.std.specs.System.Io use Exchange, GivesUp, Reads, StartsWith, WritesOn, bytes_read, decode, one_more_write
+from Rattle.std.specs.System.Linux use Appends
+from RattleDenotation.Platform use SystemRequest
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use length, length-replicate, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ## `give`
+
+mod _ {file : ℕ} {bytes : List ℕ} {before after : List Exchange} where
+  given : {A E : Type 0} {number : E → ℕ} (result : Result A E) (all : Bool)
+      → all ≡ elim result [ Ok _ ↦ true | Err _ ↦ false ]
+      → elim result [ Ok _ ↦ WritesOn file bytes before after [] | Err error ↦ GivesUp file bytes before after (number error) ]
+      → Given file bytes before after all
+  given (Ok _) _ is it = subst (Given file bytes before after) (sym is) it
+  given (Err _) _ is (middle, left, writes, one, _, _) =
+      subst (Given file bytes before after) (sym is) (_, one_more_write middle after left writes one)
+
+pub give-returns : goal.give-returns-goal
+give-returns it = record {
+  plain = tt;
+  io = subst (λ those. Given it.args.pipes.orders those it.io.old it.write_all.io it.is_ok.result)
+      (it.as_slice.ensures.value ∙ it.to_bytes.ensures.value)
+      (given {number = λ error. error} it.write_all.result it.is_ok.result it.is_ok.ensures.value it.write_all.ensures.io);
+}
+
+-- ## `take`
+
+some_taken : (count : ℕ) (list : List ℕ) → 0 < count → 0 < length list → 0 < length (take count list)
+some_taken zero _ none _ = absurd (omega only none)
+some_taken (suc _) [] _ none = absurd (omega only none)
+some_taken (suc _) (_ ∷ _) _ _ = omega
+
+answered : {E : Type 0} {count : ℕ} {error : ℕ → E} (answer : ℤ)
+    → Ok count ≡ decode {A = Result ℕ E} Ok (λ n. Err (error n)) answer → answer ≡ pos count
+answered (pos _) is = cc only is
+answered (negsuc _) is = absurd (cc only is)
+
+pub take-returns : goal.take-returns-goal
+take-returns it =
+    let (reads, starts, is) = it.read.ensures.io in
+    let file = it.args.pipes.answers in
+    let size = length-replicate 65536 0 in
+    elim it.after-match-read.branch [
+      | inl way ↦
+          let gave = answered {error = λ n. record { field-0 = n }} reads.call.result (sym way.in-Ok.is ∙ is) in
+          let front : take way.in-Ok.field-0 it.borrow-read.new ≡ bytes_read reads.call =
+            sym (ap (λ n. take n it.borrow-read.new) (count_is reads.call way.in-Ok.field-0 gave)) ∙ starts in
+          let whole : way.borrow-extend_from_copies.new ≡ bytes_read reads.call =
+            way.extend_from_copies.ensures.value ∙ ap (◌++ way.split_at.result.0.now) way.new-bytes.ensures.value
+              ∙ way.split_at.ensures.front ∙ front in
+          record {
+            plain = record {
+              some_bytes = λ bytes is.
+                  let same : bytes ≡ take way.in-Ok.field-0 it.borrow-read.new =
+                    grind only (is, way.value-is, way.extend_from_copies.ensures.value, way.new-bytes.ensures.value, way.split_at.ensures.front) in
+                  subst (λ bytes. 0 < length bytes) (sym same)
+                    (some_taken way.in-Ok.field-0 it.borrow-read.new way.if-read-gt0.is
+                      (omega only (it.read.ensures.plain.same_length, size)));
+            };
+            io = subst (Took file it.io.old it.read.io) (sym way.value-is)
+                (subst (λ size. (did : Reads file size it.io.old it.read.io) × (way.borrow-extend_from_copies.new ≡ bytes_read did.call)) size (reads, whole));
+          }
+      | inr way ↦ record {
+          plain = record { some_bytes = λ _ is. absurd (cc only (is, way.value-is)) };
+          io = subst (Took file it.io.old it.read.io) (sym way.value-is) (subst (λ size. Reads file size it.io.old it.read.io) size reads);
+        }
+    ]
+
+-- ## `available`
+
+mod _ {before : List Exchange} where
+  opens : {asked : SystemRequest} {now after : List Exchange}
+      → asked.name ≡ "openat" → Asking before now → Appends asked now after → Asking before after
+  opens is earlier made =
+      subst (Asking before) made.is_next (opened made.call earlier (ap (λ asked. asked.name) made.is_call.0 ∙ is))
+
+  closes : {asked : SystemRequest} {now after : List Exchange}
+      → asked.name ≡ "close" → Asking before now → Appends asked now after → Asking before after
+  closes is earlier made =
+      subst (Asking before) made.is_next (closed made.call earlier (ap (λ asked. asked.name) made.is_call.0 ∙ is))
+
+pub available-openat-file-requires : goal.available-openat-file-requires-goal
+available-openat-file-requires _ = record { plain = record { string_2 = refl; may_pass = refl }; io = tt }
+
+pub available-openat-file-always : goal.available-openat-file-always-goal
+available-openat-file-always _ = own_steps λ _. opens refl not_yet
+
+pub available-returns-then-file-gt : goal.available-returns-then-file-gt-goal
+available-returns-then-file-gt it = record { plain = tt; io = opens refl not_yet it.openat-file.ensures.io.0 }
+
+pub available-read-always : goal.available-read-always-goal
+available-read-always it = own_steps λ _. has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0)
+
+pub available-close-always : goal.available-close-always-goal
+available-close-always it =
+    own_steps λ _. closes refl (has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0) it.read.ensures.io.0)
+
+pub available-returns : goal.available-returns-goal
+available-returns it = record {
+  plain = tt;
+  io = closes refl (has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0) it.read.ensures.io.0) it.close.ensures.io.0;
+}

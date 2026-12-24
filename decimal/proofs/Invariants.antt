@@ -1,0 +1,154 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.decimal.crate.given as given
+use Rattle.decimal.specs as specs
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, length, take
+from std.Logic use ◌⊎◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub big-times {𝓁} : given.big-times-given {𝓁, _}
+big-times = record {
+  loop-low = λ now. (now.carry < specs.limb)
+      × (specs.big now.out + specs.weight (length now.out) * (specs.big now.low-iterator * now.by + now.carry)
+        ≡ specs.big now.number.now * now.by + now.more);
+}
+
+abbrev pub big-minus {𝓁} : given.big-minus-given {𝓁, _}
+big-minus = record {
+  loop-at = λ now. (now.at ≡ length now.out) × (now.borrow ≤ 1) × (specs.big now.out < specs.weight now.at)
+      × (specs.big (take now.at now.from.now) + specs.weight now.at * now.borrow
+        ≡ specs.big now.out + specs.big (take now.at now.what.now));
+  loop-at-measure = λ now. (length now.from + length now.what) - now.at;
+}
+
+abbrev pub big-plus {𝓁} : given.big-plus-given {𝓁, _}
+big-plus = record {
+  loop-at = λ now. (now.at ≡ length now.out) × (now.carry ≤ 1)
+      × (specs.big now.out + specs.weight now.at * now.carry
+        ≡ specs.big (take now.at now.one.now) + specs.big (take now.at now.other.now));
+  loop-at-measure = λ now. (length now.one + length now.other) - now.at;
+}
+
+abbrev pub big-shifted {𝓁} : given.big-shifted-given {𝓁, _}
+big-shifted = record {
+  loop-left = λ now. (now.left ≤ now.by) × (specs.big now.out ≡ 0)
+    × (specs.weight (length now.out) * 2 ^ now.left ≡ 2 ^ now.by);
+  loop-left-measure = λ now. now.left;
+  loop-more = λ now. (now.left < 32) × (now.scale * 2 ^ now.more ≡ 2 ^ now.left);
+  loop-more-measure = λ now. now.more;
+}
+
+abbrev pub nearest-nearest {𝓁} : given.nearest-nearest-given {𝓁, _}
+nearest-nearest = record {
+  loop-high = λ now. let units = specs.units now.format.hidden now.format.low now.format.ones in
+      (now.low < now.high) × (now.high ≤ now.format.ones * now.format.hidden)
+      × (units now.low * specs.big now.den.now ≤ specs.scaled now.format.hidden now.format.low now.format.ones
+        (specs.big now.num.now))
+      × ((now.high ≡ now.format.ones * now.format.hidden)
+        ⊎ (specs.scaled now.format.hidden now.format.low now.format.ones
+          (specs.big now.num.now) < units now.high * specs.big now.den.now));
+  loop-high-measure = λ now. now.high - now.low;
+}
+
+abbrev pub number-digits_end {𝓁} : given.number-digits_end-given {𝓁, _}
+number-digits_end = record {
+  loop-end = λ now. (now.at ≤ now.end) × (now.end ≤ length now.text.now)
+    × (specs.behind (drop now.end now.text.now) ≡ specs.behind (drop now.at now.text.now))
+      × (take (now.end - now.at) (drop now.at now.text.now) ++ specs.front (drop now.end now.text.now)
+        ≡ specs.front (drop now.at now.text.now))
+      × (now.end - now.at + length (specs.front (drop now.end now.text.now))
+        ≡ length (specs.front (drop now.at now.text.now)));
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub number-small_value {𝓁} : given.number-small_value-given {𝓁, _}
+number-small_value = record {
+  loop-digit = λ now. (now.value ≤ 1000000000000000)
+      × (min (value_after now.value now.digit-iterator) 1000000000000000
+        ≡ min (value_after 0 now.digits.now) 1000000000000000);
+}
+
+abbrev pub float-tens {𝓁} : given.float-tens-given {𝓁, _}
+float-tens = record {
+  loop-left = λ now. (now.left ≤ now.by) ×
+    (specs.big now.out * 10 ^ now.left ≡ specs.big now.args.number * 10 ^ now.by);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub float-digits_value {𝓁} : given.float-digits_value-given {𝓁, _}
+float-digits_value = record {
+  loop-at = λ now. (now.at ≤ length now.digits.now)
+      × (value_after (specs.big now.out) (drop now.at now.digits.now) ≡ value_after 0 (drop now.from now.digits.now));
+  loop-at-measure = λ now. length now.digits - now.at;
+}
+
+abbrev pub float-size_bits {𝓁} : given.float-size_bits-given {𝓁, _}
+float-size_bits = record {
+  loop-from = λ now. (now.from ≤ length now.digits.now)
+      × (specs.significant (drop now.from now.digits.now) ≡ specs.significant now.digits.now)
+      × (value_after 0 (drop now.from now.digits.now) ≡ value_after 0 now.digits.now)
+      × AreDigits (drop now.from now.digits.now);
+  loop-from-measure = λ now. length now.digits - now.from;
+}
+
+abbrev pub shortest-first_scales {𝓁} : given.shortest-first_scales-given {𝓁, _}
+shortest-first_scales = record {
+  loop-unit = λ now. (400 ≤ now.place) × (now.place ≤ 709) × (specs.big now.unit ≡ specs.step now.place);
+  loop-unit-measure = λ now. 710 - now.place;
+  down = λ now. (17 < now.place) × (now.place ≤ 709) × (now.place + now.more ≤ 709)
+    × (specs.big now.unit ≡ specs.step (now.place + now.more))
+      × (specs.big now.den ≡ 10 ^ 400 * 10 ^ now.more) × (specs.big now.value ≡ specs.size now.bits * 10 ^ now.more)
+        × (specs.size now.bits < specs.step now.place);
+  down-measure = λ now. now.place;
+}
+
+abbrev pub shortest-low_from {𝓁} : given.shortest-low_from-given {𝓁, _}
+shortest-low_from = record {
+  loop-scales = λ now. now.low * specs.step now.scales.now.place ≤ specs.size now.bits;
+  loop-scales-measure = λ now. 10 ^ 18 - now.low;
+}
+
+abbrev pub shortest-shortest {𝓁} : given.shortest-shortest-given {𝓁, _}
+shortest-shortest = record {
+  place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.scales.more;
+  place-measure = λ now. now.scales.place;
+}
+
+abbrev pub fixed-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+fixed-push_number-size _ n = n
+
+abbrev pub fixed-push_digits-size : (out : MutValue (List ℕ)) (count n : ℕ) → ℕ
+fixed-push_digits-size _ count _ = count
+
+abbrev pub fixed-push_large-size : (out : MutValue (List ℕ)) (number : RefValue (List ℕ)) → ℕ
+fixed-push_large-size _ number = specs.high_first 0 number.now
+
+abbrev pub fixed-turned {𝓁} : given.fixed-turned-given {𝓁, _}
+fixed-turned = record {
+  loop-at = λ now. (now.at ≤ length now.number.now)
+      × (specs.high_first 0 now.out ≡ specs.big (drop now.at now.number.now));
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub fixed-divided {𝓁} : given.fixed-divided-given {𝓁, _}
+fixed-divided = record {
+  loop-high = λ now. (now.left < now.by)
+      × (specs.high_first 0 now.number.now
+        ≡ specs.high_first (now.by * specs.high_first 0 now.out + now.left) now.high-iterator);
+}
+
+abbrev pub fixed-is_zero {𝓁} : given.fixed-is_zero-given {𝓁, _}
+fixed-is_zero = record {
+  loop-high = λ now. specs.high_first 0 now.number.now ≡ specs.high_first 0 now.high-iterator;
+}
+
+abbrev pub fixed-guess_double {𝓁} : given.fixed-guess_double-given {𝓁, _}
+fixed-guess_double = record { loop-left = λ _. ⊤; loop-left-measure = λ now. now.left }
+
+abbrev pub fixed-guess_quotient {𝓁} : given.fixed-guess_quotient-given {𝓁, _}
+fixed-guess_quotient = record { loop-left = λ _. ⊤; loop-left-measure = λ now. now.left }

@@ -1,0 +1,75 @@
+//! The float that is nearest to a fraction.
+
+ghost { from Rattle.decimal.specs use IsNearest, infinity, scaled, units };
+ghost { from Rattle.decimal.specs use big };
+
+use crate::big::{at_most, plus, shifted, times, times_long};
+use std::vec::Vec;
+
+/// A format of floats, without the sign.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Format {
+    /// 2 to the number of bits below the exponent.
+    pub hidden: u64,
+    /// The least number above 0 is 2 to minus this.
+    pub low: usize,
+    /// The exponent of infinity.
+    pub ones: u64,
+}
+
+pub const DOUBLE: Format = Format { hidden: 4_503_599_627_370_496, low: 1074, ones: 2047 };
+pub const SINGLE: Format = Format { hidden: 8_388_608, low: 149, ones: 255 };
+
+/// What `bits` stand for, times `den`.
+#[total]
+pub fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
+    requires { 0 < format.hidden × format.hidden ≤ 2 ^ 62 }
+    ensures { big result ≡ units format.hidden format.low format.ones bits * big den.now }
+{
+    if bits < format.hidden {
+        return times_long(den, bits);
+    }
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+    shifted(&digits, (bits / format.hidden - 1) as usize)
+}
+
+/// The bits of the float that is nearest to `num / den`, and the even ones in the middle of two.
+///
+/// The result doesn't depend on `guess`. But if the fraction is between the float with these bits and the next one, it
+/// takes 2 steps, and otherwise up to 65.
+#[total]
+pub fn nearest(format: Format, num: &[u32], den: &[u32], guess: u64) -> u64
+    requires {
+        0 < format.hidden × format.hidden ≤ 2 ^ 62 × 0 < format.ones × format.ones ≤ 2047
+          × format.ones * format.hidden < 2 ^ 63
+    }
+    requires { 0 < big den.now }
+    ensures { IsNearest format.hidden format.low format.ones (big num.now) (big den.now) result }
+{
+    let value = shifted(num, format.low);
+    let mut low = 0;
+    let mut high = format.ones * format.hidden;
+    if guess < high - 1 {
+        if !at_most(&units_of(format, guess, den), &value) {
+            high = guess;
+        } else {
+            low = guess;
+            if !at_most(&units_of(format, guess + 1, den), &value) {
+                high = guess + 1;
+            }
+        }
+    }
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if at_most(&units_of(format, middle, den), &value) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let both = plus(&units_of(format, low, den), &units_of(format, low + 1, den));
+    let twice = times(&value, 2, 0);
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+    if up { low + 1 } else { low }
+}

@@ -10,7 +10,7 @@ pub type Four = [u32; 4];
 /// How many tokens before a row decide about it.
 pub const BEFORE: usize = 3;
 /// What stands for a token that isn't there. `kEngramPadTokenId`.
-pub(super) const PAD: u32 = 2;
+const PAD: u32 = 2;
 /// The token of a row that an image fills. `kImageTokenId`.
 pub const IMAGE: u32 = 129264;
 

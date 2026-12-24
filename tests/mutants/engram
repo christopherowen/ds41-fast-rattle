@@ -1,31 +1,137 @@
-head < 8
+        if keys.sizes[head] == 0 || keys.starts[head] as u64 != from {
 =>
-head < 7
+        if keys.starts[head] as u64 != from {
 ----
-two ^ c ^ d
+        if *name as u64 > next {
+            return false;
+        }
+
 =>
-two ^ c
+
 ----
-first as u64 + hash % count as u64
+        if head % 8 == 0 {
+            let more = head / 8 + 1;
 =>
-hash % count as u64
+        if head % 8 == 0 {
+            let more = 3 - head / 8;
 ----
-rank != head % 4
+found.push(mixed % keys.sizes[head] as u64 + keys.starts[head] as u64);
 =>
-rank != head % 3
+found.push(mixed % keys.sizes[head] as u64);
 ----
-global >= first as u64 + count as u64
+        if rows[index] > MOST - from {
+            return None;
+        }
+
 =>
-global > first as u64 + count as u64
+
 ----
-start + (global - first as u64)
+        let before = held(&found, owner);
 =>
-global - first as u64
+        let before = from;
 ----
-base + index / 15 * 4096
+    let each = (rows + 3) / 4;
 =>
-index / 15 * 4096
+    let each = rows / 4;
 ----
-index % 15 * 264
+        if row < piece.from + piece.rows {
 =>
-index % 16 * 264
+        if row <= piece.from + piece.rows {
+----
+    start + local / IN_PAGE * PAGE + local % IN_PAGE * ROW
+=>
+    start + local * ROW
+----
+        if at == rows.len() {
+            rows.push(*row);
+        }
+=>
+        rows.push(*row);
+----
+                if page < after + GAP + 1 && page + 1 - run.page <= LONGEST {
+=>
+                if page < after + GAP + 1 {
+----
+                if page < after + GAP + 1 && page + 1 - run.page <= LONGEST {
+=>
+                if page < after + GAP + 2 && page + 1 - run.page <= LONGEST {
+----
+                    Some(Run { page: run.page, pages: page + 1 - run.page })
+=>
+                    Some(Run { page: run.page, pages: run.pages + 1 })
+----
+    if let Some(run) = now {
+        found.push(run);
+    }
+=>
+
+----
+    let held = kept.remove(at);
+    kept.insert(0, held);
+    Some(held.slot)
+=>
+    Some(kept[at].slot)
+----
+    if slot >= room {
+        if let Some(last) = kept.pop() {
+            slot = last.slot;
+        }
+    }
+=>
+    if slot >= room {
+        slot = 0;
+    }
+----
+    if slot >= room {
+        if let Some(last) = kept.pop() {
+=>
+    if slot > room {
+        if let Some(last) = kept.pop() {
+----
+    if let Some(slot) = look(kept, room, row) {
+        return slot;
+    }
+
+=>
+
+----
+    let more = if each < left - start { each } else { left - start };
+=>
+    let more = each;
+----
+if token < pass.first { quarter(0, pass.first, rank) } else { quarter(pass.first, pass.tokens, rank) };
+=>
+quarter(0, pass.tokens, rank);
+----
+    } else if at - each < each {
+=>
+    } else if at - each <= each {
+----
+        if *owner == from && wants(pass, to, index / 24) {
+=>
+        if wants(pass, to, index / 24) {
+----
+        if *owner == from && wants(pass, to, index / 24) {
+=>
+        if *owner == from && wants(pass, to, index % 24) {
+----
+        if self.prompt.is_some() {
+            return false;
+        }
+
+=>
+
+----
+                self.prompt = Some(if late { (all, early_at, at + rows) } else { (all, at + rows, late_at) });
+=>
+                self.prompt = Some((all, at + rows, late_at));
+----
+    if late && early_busy {
+        Turn::Wait
+    } else if passes > 0 {
+=>
+    if passes > 0 {
+----
+    let spare = available.saturating_sub(later).saturating_sub(8192);
+=>
+    let spare = available.saturating_sub(8192);

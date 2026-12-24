@@ -1,0 +1,525 @@
+//! The tools of a request, and the calls of tools in its history.
+
+ghost {
+    from Rattle.ask.specs use
+        about_name, calls_of, choice_of, colons, declares, described, entry_in, field_at, fields_of,
+        has_tools_on, if_text, is_use, kind_of_choice, made_by, must_call, opened, or_value, param_of_value,
+        params_of, params_or, pythonic, pythonic_entry, qualified, qualified_name, renewed, schema_of,
+        schemas_of, spaced_name, tools_block, with_call, without
+};
+ghost { from Rattle.json.specs use ascii };
+ghost { from Rattle.json.types use Obj, Str, make };
+
+use crate::block::list_in;
+use crate::image::words;
+use crate::params::{field, given, text_in};
+use crate::python::{python_text, pythonic};
+use crate::{Block, Call, Choice, Param};
+use http::bytes::is_same;
+use json::read::parse_json;
+use json::write::{push_escaped, to_json};
+use json::{Entry, Json};
+use std::vec::Vec;
+
+// ---- Names
+
+/// Where the first `::` is.
+#[total]
+fn colons(text: &[u8]) -> Option<usize>
+    ensures { result ≡ colons text.now }
+    ensures range { (at : ℕ) → result ≡ Some at → at + 2 ≤ length text.now }
+{
+    let mut at = 0;
+    while at + 1 < text.len() {
+        if text[at] == b':' && text[at + 1] == b':' {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Something with a name and a mark behind it.
+#[total]
+fn about_name(before: &[u8], name: &[u8]) -> Vec<u8>
+    ensures { result ≡ about_name before.now name.now }
+{
+    let mut out = words(before);
+    out.extend_from_copies(name);
+    out.push(b'\'');
+    out
+}
+
+#[total]
+fn spaced_name(name: &[u8], space: &[u8], bare: &[u8]) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ spaced_name name.now space.now bare.now }
+{
+    if colons(bare).is_some() || colons(space).is_some() {
+        return Err(about_name(b"invalid tool name '", name));
+    }
+    let mut out = words(space);
+    out.push(b':');
+    out.push(b':');
+    out.extend_from_copies(bare);
+    Ok(out)
+}
+
+#[total]
+fn qualified(name: &[u8], space: Option<&[u8]>) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ qualified name.now (elim space [ Some space ↦ Some space.now | None ↦ None ]) }
+{
+    let Some(at) = colons(name) else {
+        return match space {
+            None => Ok(words(name)),
+            Some(space) => spaced_name(name, space, name),
+        };
+    };
+    let (own, bare) = (&name[0..at], &name[at + 2..name.len()]);
+    match space {
+        Some(space) => {
+            if is_same(own, space) {
+                spaced_name(name, own, bare)
+            } else {
+                Err(about_name(b"conflicting tool namespaces in '", name))
+            }
+        }
+        None => spaced_name(name, own, bare),
+    }
+}
+
+/// `qualified_tool_name`: `space::name`, or the name alone. The space is a text, or an object with a name.
+#[total]
+pub fn qualified_name(name: &[u8], space: Option<&Json>) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ qualified_name name.now (elim space [ Some space ↦ Some space.now | None ↦ None ]) }
+{
+    let value = match space {
+        None | Some(Json::Null) => return qualified(name, None),
+        Some(value) => value,
+    };
+    if let Some(text) = text_in(Some(value)) {
+        return qualified(name, Some(text));
+    }
+    match text_in(field(value, b"name")) {
+        Some(text) => qualified(name, Some(text)),
+        None => Err(words(b"invalid tool namespace")),
+    }
+}
+
+// ---- Calls
+
+#[total]
+fn param_of(name: &[u8], value: &Json) -> Param
+    ensures { result ≡ param_of_value name.now value.now }
+{
+    match value {
+        Json::Str(text) => Param { name: words(name), is_string: true, value: words(text) },
+        _ => Param { name: words(name), is_string: false, value: python_text(value) },
+    }
+}
+
+#[total]
+fn params_or(raw: &Json, value: &Json) -> Vec<Param>
+    ensures { result ≡ params_or raw.now value.now }
+{
+    let mut out = Vec::new();
+    match value {
+        Json::Obj(entries) => {
+            for entry in entries {
+                out.push(param_of(&entry.key, &entry.value));
+            }
+        }
+        _ => out.push(param_of(b"arguments", raw)),
+    }
+    out
+}
+
+#[total]
+fn opened(value: &Json) -> Option<Json>
+    ensures { result ≡ opened value.now }
+{
+    match value {
+        Json::Str(text) => parse_json(text).ok(),
+        _ => None,
+    }
+}
+
+/// `tool_arguments_to_params`: arguments are an object, or its text, or the text of that. Anything else is one
+/// parameter.
+#[total]
+pub fn params_of(raw: Option<&Json>) -> Vec<Param>
+    ensures { result ≡ params_of (elim raw [ Some raw ↦ Some raw.now | None ↦ None ]) }
+{
+    let Some(raw) = raw else { return Vec::new() };
+    let Some(one) = opened(raw) else { return params_or(raw, raw) };
+    match opened(&one) {
+        Some(two) => params_or(raw, &two),
+        None => params_or(raw, &one),
+    }
+}
+
+/// A text that isn't empty.
+#[total]
+fn some_text<'a>(value: Option<&'a Vec<u8>>) -> Option<&'a Vec<u8>>
+    ensures {
+        elim result [ Some text ↦ Some text.now | None ↦ None ]
+        ≡ if_text (elim value [ Some text ↦ Some text.now | None ↦ None ])
+    }
+{
+    let text = value?;
+    if text.is_empty() { None } else { Some(text) }
+}
+
+#[total]
+fn push_call(calls: &mut Vec<Call>, ids: &mut Vec<Vec<u8>>, call: &Json) -> Result<(), Vec<u8>>
+    ensures {
+        elim result [ Ok _ ↦ Ok (calls.new, ids.new) | Err wrong ↦ Err wrong ]
+        ≡ with_call call.now (or_value (field_at (ascii "function") call.now) call.now) (calls.old, ids.old)
+    }
+{
+    let func = match field(call, b"function") {
+        Some(func) => func,
+        None => call,
+    };
+    let Some(name) = text_in(field(func, b"name")) else { return Ok(()) };
+    let space = match given(call, b"namespace") {
+        Some(space) => Some(space),
+        None => field(func, b"namespace"),
+    };
+    let name = qualified_name(name, space)?;
+    let arguments = match field(func, b"arguments") {
+        Some(arguments) => Some(arguments),
+        None => field(func, b"input"),
+    };
+    calls.push(Call { name, params: params_of(arguments) });
+    let id = match some_text(text_in(field(call, b"id"))) {
+        Some(id) => Some(id),
+        None => text_in(field(func, b"id")),
+    };
+    ids.push(match id {
+        Some(id) => words(id),
+        None => Vec::new(),
+    });
+    Ok(())
+}
+
+#[total]
+fn is_use(item: &Json) -> bool
+    ensures { result ≡ is_use item.now }
+{
+    match text_in(field(item, b"type")) {
+        Some(kind) => is_same(kind, b"tool_use"),
+        None => false,
+    }
+}
+
+/// `parse_assistant_tool_calls`: the calls of a message, and what they are called by.
+#[total]
+pub fn calls_of(message: &Json) -> Result<(Vec<Call>, Vec<Vec<u8>>), Vec<u8>>
+    ensures { result ≡ calls_of message.now }
+{
+    let mut calls = Vec::new();
+    let mut ids = Vec::new();
+    for call in list_in(field(message, b"tool_calls")) {
+        push_call(&mut calls, &mut ids, call)?;
+    }
+    for item in list_in(field(message, b"content")) {
+        if is_use(item) {
+            push_call(&mut calls, &mut ids, item)?;
+        }
+    }
+    Ok((calls, ids))
+}
+
+// ---- Definitions
+
+#[total]
+fn copied(entry: &Entry) -> Entry
+    ensures { result ≡ pythonic_entry entry.now }
+{
+    Entry { key: words(&entry.key), value: pythonic(&entry.value) }
+}
+
+#[total]
+fn named_entry(name: &[u8], value: &Json) -> Entry
+    ensures { result ≡ make name.now (pythonic value.now) }
+{
+    Entry { key: words(name), value: pythonic(value) }
+}
+
+#[total]
+fn fields_of(tool: &Json) -> Result<Vec<Entry>, Vec<u8>>
+    ensures { result ≡ fields_of tool.now }
+{
+    match field(tool, b"function") {
+        Some(Json::Obj(entries)) => {
+            let mut out = Vec::new();
+            for entry in entries {
+                out.push(copied(entry));
+            }
+            return Ok(out);
+        }
+        Some(_) => return Err(words(b"tool function must be an object")),
+        None => {}
+    }
+    let Some(name) = field(tool, b"name") else { return Err(words(b"missing tool name")) };
+    let Some(schema) = field(tool, b"input_schema") else { return Err(words(b"missing input_schema")) };
+    let mut out = Vec::new();
+    out.push(named_entry(b"name", name));
+    if let Some(description) = field(tool, b"description") {
+        out.push(named_entry(b"description", description));
+    }
+    out.push(named_entry(b"parameters", schema));
+    Ok(out)
+}
+
+#[total]
+fn entry_at<'a>(name: &[u8], entries: &'a [Entry]) -> Option<&'a Json>
+    ensures { elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ entry_in name.now entries.now }
+{
+    for entry in entries {
+        if *name == *entry.key {
+            return Some(&entry.value);
+        }
+    }
+    None
+}
+
+/// The first value of a name, and the entries without those of the name.
+#[total]
+fn picked_out(name: &[u8], entries: Vec<Entry>) -> (Option<Json>, Vec<Entry>)
+    ensures { result ≡ (entry_in name.now entries, without name.now entries) }
+{
+    let mut own = None;
+    let mut out = Vec::new();
+    for entry in entries {
+        let Entry { key, value } = entry;
+        if !is_same(&key, name) {
+            out.push(Entry { key, value });
+        } else if own.is_none() {
+            own = Some(value);
+        }
+    }
+    (own, out)
+}
+
+/// The entries with a new text for a name.
+#[total]
+fn renewed(name: &[u8], new: &[u8], entries: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ renewed name.now (Str new.now) entries }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        if is_same(&entry.key, name) {
+            out.push(Entry { key: entry.key, value: Json::Str(words(new)) });
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// What a name space says about its tools comes before what each of them says.
+#[total]
+fn described(space: Option<&Json>, entries: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ described (elim space [ Some space ↦ Some space.now | None ↦ None ]) entries }
+{
+    let Some(space) = space else { return entries };
+    let Some(first) = some_text(text_in(field(space, b"description"))) else { return entries };
+    let mut joined = words(first);
+    joined.push(b'\n');
+    let old = entry_at(b"description", &entries);
+    if let Some(text) = text_in(old) {
+        joined.extend_from_copies(text);
+    }
+    if old.is_some() {
+        return renewed(b"description", &joined, entries);
+    }
+    let mut out = entries;
+    out.push(Entry { key: words(b"description"), value: Json::Str(joined) });
+    out
+}
+
+/// `tool_schema`: the line for the model, and the name of the tool.
+#[total]
+pub fn schema_of(tool: &Json) -> Result<(Vec<u8>, Vec<u8>), Vec<u8>>
+    ensures { result ≡ schema_of tool.now }
+{
+    let fields = fields_of(tool)?;
+    let (own, entries) = picked_out(b"namespace", fields);
+    let space = match given(tool, b"namespace") {
+        Some(space) => Some(space),
+        None => own.as_ref(),
+    };
+    let Some(name) = some_text(text_in(entry_at(b"name", &entries))) else { return Err(words(b"missing tool name")) };
+    let name = qualified_name(name, space)?;
+    let written = described(space, renewed(b"name", &name, entries));
+    Ok((to_json(&Json::Obj(written), true), name))
+}
+
+// ---- The tools of a request
+
+/// The lines of the tools, and if there are none. If there is a name, it is only the tools with it.
+#[total]
+pub fn schemas_of(forced: Option<&[u8]>, tools: &[Json]) -> Result<(Vec<u8>, bool), Vec<u8>>
+    ensures { result ≡ schemas_of (elim forced [ Some name ↦ Some name.now | None ↦ None ]) tools.now }
+{
+    let mut lines = Vec::new();
+    let mut is_none = true;
+    for tool in tools {
+        let (line, name) = schema_of(tool)?;
+        let is_chosen = match forced {
+            Some(forced) => is_same(forced, &name),
+            None => true,
+        };
+        if is_chosen {
+            if !is_none {
+                lines.push(b'\n');
+            }
+            lines.extend_from_copies(&line);
+            is_none = false;
+        }
+    }
+    Ok((lines, is_none))
+}
+
+#[total]
+fn kind_of_choice<'a>(choice: Option<&'a Json>) -> Option<&'a Vec<u8>>
+    ensures {
+        elim result [ Some kind ↦ Some kind.now | None ↦ None ]
+        ≡ kind_of_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ])
+    }
+{
+    let choice = choice?;
+    match text_in(Some(choice)) {
+        Some(kind) => Some(kind),
+        None => text_in(field(choice, b"type")),
+    }
+}
+
+#[total]
+fn choice_of(choice: Option<&Json>) -> Result<Choice, Vec<u8>>
+    ensures { result ≡ choice_of (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) }
+{
+    let Some(kind) = kind_of_choice(choice) else { return Ok(Choice::MayCall) };
+    let Some(choice) = choice else { return Ok(Choice::MayCall) };
+    if is_same(kind, b"none") {
+        return Ok(Choice::NoTools);
+    }
+    if is_same(kind, b"function") || is_same(kind, b"tool") {
+        let named = match field(choice, b"function") {
+            Some(func) => func,
+            None => choice,
+        };
+        return match text_in(field(named, b"name")) {
+            Some(name) => Ok(Choice::MustCallThis(words(name))),
+            None => Err(words(b"tool_choice requires a name")),
+        };
+    }
+    if is_same(kind, b"required") || is_same(kind, b"any") {
+        return Ok(Choice::MustCall);
+    }
+    if is_same(kind, b"auto") { Ok(Choice::MayCall) } else { Err(words(b"unsupported tool_choice")) }
+}
+
+#[total]
+fn no_match() -> Vec<u8>
+    ensures { result ≡ ascii "tool_choice requires a matching tool" }
+{
+    words(b"tool_choice requires a matching tool")
+}
+
+#[total]
+fn tools_with(tools: &[Json], choice: Choice) -> Result<Option<Block>, Vec<u8>>
+    ensures { result ≡ made_by choice tools.now }
+{
+    match choice {
+        Choice::NoTools => Ok(None),
+        Choice::MayCall => {
+            let (lines, is_none) = schemas_of(None, tools)?;
+            if is_none { Ok(None) } else { Ok(Some(Block::Tools(lines, Vec::new()))) }
+        }
+        Choice::MustCall => {
+            let (lines, is_none) = schemas_of(None, tools)?;
+            if is_none {
+                return Err(no_match());
+            }
+            let mut told = words(b"You MUST call at least one tool in your next response.");
+            told.push(b'\n');
+            Ok(Some(Block::Tools(lines, told)))
+        }
+        Choice::MustCallThis(name) => {
+            let name = qualified(&name, None)?;
+            let (lines, is_none) = schemas_of(Some(&name), tools)?;
+            if is_none {
+                return Err(no_match());
+            }
+            let mut told = words(b"You MUST call the tool \"");
+            push_escaped(&mut told, &name);
+            told.extend_from_copies(b"\" in your next response.");
+            told.push(b'\n');
+            Ok(Some(Block::Tools(lines, told)))
+        }
+    }
+}
+
+/// `parse_tools`: what the system message gets for the tools of the whole request.
+#[total]
+pub fn tools_block(root: &Json) -> Result<Option<Block>, Vec<u8>>
+    ensures { result ≡ tools_block root.now }
+{
+    let choice = choice_of(field(root, b"tool_choice"))?;
+    if let Choice::NoTools = &choice {
+        return Ok(None);
+    }
+    match field(root, b"tools") {
+        None => tools_with(&[], choice),
+        Some(Json::Arr(tools)) => tools_with(tools, choice),
+        Some(Json::Null) => tools_with(&[], choice),
+        Some(_) => Err(words(b"tools must be an array")),
+    }
+}
+
+#[total]
+fn declares(value: &Json) -> bool
+    ensures { result ≡ declares value.now }
+{
+    !list_in(field(value, b"tools")).is_empty()
+}
+
+/// `request_has_tools_enabled`
+#[total]
+pub fn has_tools_on(root: &Json) -> bool
+    ensures { result ≡ has_tools_on root.now }
+{
+    if let Some(kind) = kind_of_choice(field(root, b"tool_choice")) {
+        if is_same(kind, b"none") {
+            return false;
+        }
+    }
+    if declares(root) {
+        return true;
+    }
+    for message in list_in(field(root, b"messages")) {
+        if declares(message) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `is_mandatory_tool_choice`: if the model has to call a tool.
+#[total]
+pub fn must_call(root: &Json) -> bool
+    ensures { result ≡ must_call root.now }
+{
+    let choice = field(root, b"tool_choice");
+    let is_object = match choice {
+        Some(Json::Obj(_)) => true,
+        _ => false,
+    };
+    let Some(kind) = kind_of_choice(choice) else { return is_object };
+    if is_same(kind, b"required") || is_same(kind, b"any") || is_same(kind, b"function") || is_same(kind, b"tool") {
+        return true;
+    }
+    is_object && !is_same(kind, b"none") && !is_same(kind, b"auto")
+}

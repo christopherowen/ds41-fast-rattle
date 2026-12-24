@@ -1,0 +1,118 @@
+//! Bytes over one socket, up to a deadline. `send_all_deadline` and `recv_all_deadline`.
+
+ghost { from Rattle.links.specs.Talk use Ends, EndsLate, EndsLost, IsSome, Talk, Timely, Waits, bytes_of };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+
+use crate::clock;
+use std::os::linux;
+use std::vec::Vec;
+
+const DONT_WAIT: u32 = 0x40;
+const DONT_WAIT_NOR_SIGNAL: u32 = 0x4040;
+const AGAIN: isize = -11;
+const INTERRUPTED: isize = -4;
+pub(crate) const READABLE: u8 = 1;
+pub(crate) const WRITABLE: u8 = 4;
+
+/// Waits until the socket is ready, or something else happens to it. It gives false once the deadline is over.
+#[partial]
+#[never_panics]
+pub(crate) fn wait(socket: u32, events: u8, deadline: u64) -> bool
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { Waits deadline io.old result io.new }
+{
+    let Some(now) = clock::now() else {
+        return false;
+    };
+    if now >= deadline {
+        return false;
+    }
+    let mut span = clock::span(deadline - now);
+    let [a, b, c, d] = socket.to_le_bytes();
+    let mut entry = [a, b, c, d, events, 0, 0, 0];
+    linux::ppoll(&mut entry, 1, Some(&mut span), 0);
+    true
+}
+
+/// What came at once.
+#[derive(Drop)]
+pub(crate) enum Came {
+    Bytes(Vec<u8>),
+    /// Nothing until the deadline.
+    Late,
+    /// The other side is gone, or the socket is broken.
+    Gone,
+}
+
+/// Waits until something comes, and takes at most so many bytes of it.
+#[partial]
+#[never_panics]
+pub(crate) fn take(socket: u32, most: usize, deadline: u64) -> Came
+    requires { 0 < most }
+    ensures some_bytes { IsSome most result }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { Talk socket deadline io.old [] (bytes_of result) io.new × Ends deadline result io.new }
+{
+    let mut buffer = [0; 4096];
+    let size = if most < 4096 { most } else { 4096 };
+    loop {
+        let answer = linux::recvfrom_no_address(socket, buffer.split_at_mut(size).0, DONT_WAIT, 0);
+        if answer > 0 {
+            let mut bytes = Vec::new();
+            bytes.extend_from_copies(buffer.split_at(answer as usize).0);
+            return Came::Bytes(bytes);
+        }
+        if answer != AGAIN && answer != INTERRUPTED {
+            return Came::Gone;
+        }
+        if !wait(socket, READABLE, deadline) {
+            return Came::Late;
+        }
+    }
+}
+
+/// Sends all of the bytes, or gives false. Then the start of them may have gone out.
+#[partial]
+#[never_panics]
+pub(crate) fn send(socket: u32, bytes: &[u8], deadline: u64) -> bool
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        (went left : List ℕ) × Talk socket deadline io.old went [] io.new × (went ++ left ≡ bytes.now)
+        × elim result [ true ↦ left ≡ [] | false ↦ EndsLate deadline io.new ⊎ EndsLost io.new ]
+    }
+{
+    let mut rest = bytes;
+    while rest.len() > 0 {
+        let answer = linux::sendto(socket, rest, DONT_WAIT_NOR_SIGNAL, None, 0);
+        if answer > 0 {
+            rest = rest.split_at(answer as usize).1;
+        } else if answer != AGAIN && answer != INTERRUPTED {
+            return false;
+        } else if !wait(socket, WRITABLE, deadline) {
+            return false;
+        }
+    }
+    true
+}
+
+/// More bytes after those that came already, until there are `size`. Fewer if the deadline is over, or the other side
+/// is gone.
+#[partial]
+#[never_panics]
+pub(crate) fn fill(socket: u32, bytes: &mut Vec<u8>, size: usize, deadline: u64)
+    requires { length bytes.old ≤ size }
+    ensures at_most { length bytes.new ≤ size }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        (more : List ℕ) × Talk socket deadline io.old [] more io.new × (bytes.new ≡ bytes.old ++ more)
+        × ((length bytes.new ≡ size) ⊎ (EndsLate deadline io.new ⊎ EndsLost io.new))
+    }
+{
+    while bytes.len() < size {
+        let Came::Bytes(more) = take(socket, size - bytes.len(), deadline) else {
+            return;
+        };
+        bytes.extend_from_copies(more.as_slice());
+    }
+}

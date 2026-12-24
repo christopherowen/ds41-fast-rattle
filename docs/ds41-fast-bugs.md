@@ -46,8 +46,8 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 31 | [A small JPEG stops the server](#31-a-small-jpeg-stops-the-server) | The process ends, with all its requests | Confirmed | Yes, for anybody who may send an image | Open |
 | 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Open |
 | 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
-| 34 | [Small ones](#34-small-ones) | Little | Read | Some, see there | One fixed, the others open |
-| 35 | [The two Engram readers disagree on scale 255](#35-the-two-engram-readers-disagree-on-scale-255) | Zero or NaN | Read | Only if a row has this scale | Open |
+| 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
+| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 
 ## 1. Some long continuations are refused
 
@@ -401,7 +401,16 @@ block is empty. A PNG of 18 MiB, the largest that is accepted, has room for 15 m
 the port, which makes the tables once. Meanwhile it holds one of the two permits to decode (`front/src/vision.rs:23`), so two such images
 hold up all others.
 
-## 34. Small ones
+## 34. Tools in a developer message vanish
+
+`front/src/main.rs:1056`. A message can have `tools` of its own, as in DeepSeek's format. They only go into the prompt if the role is
+`system`. A `developer` message is a system message as well (`front/src/encoding1214.rs:185` renames it), but its tools are left out without
+an error. If it is the first message, the `tools` of the request are left out too: `has_tools` is set for any role (`:1072`), so it looks as if
+the message had brought its own (`:1086`). The same goes for a `response_format` in such a message (`:1061`), but without the second part.
+
+The port does the same for now, so that both can be compared.
+
+## 35. Small ones
 
 Most of these were found by reading. None of them makes an answer wrong with the default settings.
 
@@ -425,16 +434,13 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `include/ds41_prefill_attn_opt.cuh:214`, `:587` | If N isn't a multiple of 128, threads of the first one wait for each other for ever. If it isn't one of 64, the second one writes past the end. The shapes of this model are multiples |
 | `include/ds41_prefill_opt.cuh:528`, `include/ds41_prefill_superbatch.cuh:1043` | If cuBLASLt offers no plan without a split K, a prefill takes another way without a word. So a new cuBLASLt could make it slower, or change last bits, and the log wouldn't show it. The port refuses to start |
 | `include/ds41_oco_sam_hfd.hpp:8`, `:166`, `:175` | The comments say that `DS41_OCO_GUMBEL_CAL` and `DS41_OCO_LOGIT_TEMP` are on by default. They are off (`:196`) |
-
-## 35. The two Engram readers disagree on scale 255
-
-`src/engine/07_engram_store.cuh:16` decodes the scale as zero on the host. At `:93` the device decodes it as NaN.
-For example, code `0x38` (one) gives bf16 `0x0000` on the host and a NaN by the device formula. The comment at `:89`
-says that the two agree for all 65,536 pairs. Comparing the formulas on the CPU gave 254 differences, all at scale
-255: the two NaN codes give NaN either way. Both branches are still there in v0.16.0 and v0.17.0.
-
-`tests/engram_rows.sh` checks the port against the host lookup table for all pairs. The device kernel wasn't run for
-this comparison. Whether a real shard contains this scale isn't known.
+| `front/src/main.rs:7639`, `:7651`, `:7487`, `:7563` | **Confirmed** by a comparison. Whether a request passes depends on how the network cut it. The check of the size also counts bytes after the request's end, and the limits for the lines between chunks only apply while the end of the line is missing. So a request just below 32 MiB is sometimes refused with 413 |
+| `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
+| `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
+| `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
+| `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
+| `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
+| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
 
 ## Kernels that nothing launches
 

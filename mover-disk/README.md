@@ -9,7 +9,6 @@ where is up to the Rattle package `store`.
 | `rules.rs` | The same functions as the Rattle package `reads`: how reads are cut up, filled up and counted. `reads_table` answers the questions of `tests/reads_diff.cpp` with them |
 | `uring.rs` | `ds41_engram_uring.hpp`: the queues that a program shares with the kernel |
 | `reader.rs` | `RawUringEngramReader` and `ReadRings` of the same file: batches, waits, cancelling, the probe of the disk, and `pread` where there is no `io_uring` |
-| `engram.rs` | Reads this rank's six rows per token from a four-rank balanced v2 shard, for `Hosts::compact`. The caller supplies the head sizes and global rows. No cache, prefetch or GPU copy |
 | `keep_awake.rs` | `EngramApstKeepalive` and `CpuDmaLatencyGuard`: a read every 7 ms, so that the disk doesn't go to sleep |
 | `kv.rs` | The parts of `Store` in `ds41_nvme_kv_store.hpp` that touch the file, and `Reader` in `ds41_nvme_kv_tier.hpp` |
 | `crc.rs` | `block_crc`: a CRC32C for each quarter of a block of 1 MiB |

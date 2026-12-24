@@ -1,0 +1,162 @@
+name.len() >= 64
+=>
+name.len() > 64
+----
+    if name.len() == 0 || name
+=>
+    if name
+----
+        || byte == 95
+=>
+        || byte == 47
+----
+!name_fits(second) || (first
+=>
+(first
+----
+(first.len() == second.len() && same_bytes(first, second))
+=>
+false
+----
+    push_text(&mut body, first);
+    push_text(&mut body, second);
+=>
+    push_text(&mut body, second);
+    push_text(&mut body, first);
+----
+    words.push(33);
+    words.push(body.len() as u32);
+=>
+    words.push(33);
+    words.push(body.len() as u32 + 2);
+----
+    if from.len() < 8 {
+        return Front::More(8);
+=>
+    if from.len() < 8 {
+        return Front::More(9);
+----
+    if from.len() < size {
+        return Front::More(size);
+=>
+    if from.len() < size {
+        return Front::More(from.len());
+----
+Front::Whole(words, size)
+=>
+Front::Whole(words, from.len())
+----
+    let count = at(head.as_slice(), 1);
+=>
+    let count = at(head.as_slice(), 0);
+----
+            push_zeros(&mut words, count_of(self.phase));
+=>
+            push_zeros(&mut words, 0);
+----
+            words.push(2);
+=>
+            words.push(1);
+----
+            words.extend_from_copies(after(answer, 2));
+=>
+            words.extend_from_copies(answer);
+----
+answer.len() == 2 + count && at(answer, 0) == kind
+=>
+answer.len() == 2 + count
+----
+        Phase::Ended => return false,
+=>
+        Phase::Ended => 36,
+----
+        if failures.len() > 0 {
+=>
+        if failures.len() > 1 {
+----
+                self.phase = Phase::Connect;
+
+=>
+
+----
+                self.phase = Phase::Start { messages };
+=>
+                self.phase = Phase::Start { messages: true };
+----
+        self.phase = Phase::Ended;
+
+=>
+
+----
+went(all, count, 3), 3, What::Failed
+=>
+went(all, count, 2), 3, What::Failed
+----
+starts_with(after(one, 13), copy(after(other, 13), 4).as_slice())
+        || starts
+=>
+starts
+----
+    let sizes = copy(after(zero, 1), 10);
+=>
+    let sizes = copy(after(zero, 1), 9);
+----
+at(three, 0) == 3, 3, What::Rank
+=>
+at(three, 0) == 2, 3, What::Rank
+----
+!(meets(three, zero) || meets(three, one) || meets(three, two))
+=>
+!(meets(three, zero) || meets(three, one))
+----
+    words.extend_from_copies(part(all, offer, 1).as_slice());
+    words.extend_from_copies(part(all, offer, 2).as_slice());
+=>
+    words.extend_from_copies(part(all, offer, 2).as_slice());
+    words.extend_from_copies(part(all, offer, 1).as_slice());
+----
+yes_to(all, 2, 0, 1, 3)
+=>
+yes_to(all, 2, 0, 1, 1)
+----
+&& yes_to(all, 3, 0, 1, 2)
+=>
+
+----
+if messages { 1 } else { 0 }, word(cpu)
+=>
+word(cpu), if messages { 1 } else { 0 }
+----
+copy(after(all, (1 + count) * rank + 1), count)
+=>
+copy(after(all, (1 + count) * rank), count)
+----
+    words.push(36);
+    words.push(body.len() as u32);
+=>
+    words.push(33);
+    words.push(body.len() as u32);
+----
+    if path.len() == 0 || path.len() >= 4096 {
+=>
+    if path.len() >= 4096 {
+----
+        if byte == 0 {
+            return false;
+        }
+    }
+    true
+=>
+        if byte == 1 {
+            return false;
+        }
+    }
+    true
+----
+    if cables { CABLES } else { OFFER }
+=>
+    if cables { OFFER } else { CABLES }
+----
+    words.extend_from_copies(&[34, 4 * offer as u32]);
+=>
+    words.extend_from_copies(&[34, 420]);

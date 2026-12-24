@@ -1,0 +1,151 @@
+-- Facts about large numbers in limbs.
+from RattleGenerated.Prelude use ThisTarget
+mod Bigs where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.decimal.specs use big, limb, weight
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_or, length, length-append, take, take_of_length-le
+from native.Nat use mul-le-mul, pow-add
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub big-append : (a b : List ℕ) → big (a ++ b) ≡ big a + weight (length a) * big b
+big-append [] b = omega only
+big-append (x ∷ a) b = omega only (big-append a b)
+
+pub big-take : (list : List ℕ) (at : ℕ) → big (take (suc at) list) ≡ big (take at list) + weight at * get_or list at 0
+big-take [] zero = refl
+big-take [] (suc at) = omega only
+big-take (x ∷ rest) zero = omega only
+big-take (x ∷ rest) (suc at) = omega only (big-take rest at)
+
+pub big-pushed : (a : List ℕ) (x : ℕ) → big (a ++ [ x ]) ≡ big a + weight (length a) * x
+big-pushed a x = omega only (big-append a [ x ])
+
+-- One step of `times`.
+pub times-step : (out low rest by carry weight : ℕ) → low < limb → by < limb → carry < limb
+    → ((low * by + carry) / limb < limb)
+      × (out + weight * ((low * by + carry) % limb) + limb * weight * (rest * by + (low * by + carry) / limb)
+        ≡ out + weight * ((low + limb * rest) * by + carry))
+times-step out low rest by carry weight low-fits by-fits carry-fits =
+    let product : low * by ≤ (limb - 1) * (limb - 1) = mul-le-mul {n₁ = low} {m₁ = by} {n₂ = limb - 1} {m₂ = limb - 1}
+      (omega only low-fits) (omega only by-fits) in
+    let split : low * by + carry ≡ limb * ((low * by + carry) / limb) + (low * by + carry) % limb = omega only in
+    (omega only (product, carry-fits), omega only (ap (λ sum. weight * sum) split))
+
+pub get-is : (list : List ℕ) (at : ℕ) {x : ℕ} → get_elem? list at ≡ Some x → get_or list at 0 ≡ x
+get-is [] _ is = absurd (grind only is)
+get-is (_ ∷ _) zero is = grind only is
+get-is (_ ∷ rest) (suc at) is = get-is rest at is
+
+pub get-none : (list : List ℕ) (at : ℕ) → length list ≤ at → get_or list at 0 ≡ 0
+get-none [] _ _ = refl
+get-none (_ ∷ _) zero never = absurd (omega only never)
+get-none (_ ∷ rest) (suc at) past = get-none rest at (omega only past)
+
+pub times-on : (out rest : List ℕ) (low by carry : ℕ) → low < limb → by < limb → carry < limb
+    → ((low * by + carry) / limb < limb)
+      × (big (out ++ [ (low * by + carry) % limb ]) + weight (length (out ++ [ (low * by + carry) % limb ])) *
+        (big rest * by + (low * by + carry) / limb)
+        ≡ big out + weight (length out) * (big (low ∷ rest) * by + carry))
+times-on out rest low by carry low-fits by-fits carry-fits =
+    let step = times-step (big out) low (big rest) by carry (weight (length out)) low-fits by-fits carry-fits in
+    (step.0, grind only (step.1, big-pushed out ((low * by + carry) % limb),
+      length-append out [ (low * by + carry) % limb ]))
+
+pub times-end : (out : List ℕ) (carry : ℕ) → big (out ++ [ carry ]) ≡ big out + weight (length out) * (0 + carry)
+times-end out carry = omega only (big-pushed out carry)
+
+-- One step of `minus`.
+minus-core : (weight out from what a b borrow : ℕ) → a < limb → b < limb → borrow ≤ 1
+  → from + weight * borrow ≡ out + what
+    → from + weight * a + limb * weight * (1 - (limb + a - b - borrow) / limb)
+      ≡ out + weight * ((limb + a - b - borrow) % limb) + (what + weight * b)
+minus-core weight out from what a b borrow a-fits b-fits one so-far =
+    let digit : a + limb * (1 - (limb + a - b - borrow) / limb)
+      ≡ (limb + a - b - borrow) % limb + b + borrow = omega only (a-fits, b-fits, one) in
+    omega only (ap (λ sum. weight * sum) digit, so-far)
+
+pub minus-on : (out from what : List ℕ) (borrow a b : ℕ) → a < limb → b < limb → borrow ≤ 1
+  → big out < weight (length out)
+    → get_or from (length out) 0 ≡ a → get_or what (length out) 0 ≡ b
+    → big (take (length out) from) + weight (length out) * borrow ≡ big out + big (take (length out) what)
+    → (big (out ++ [ (limb + a - b - borrow) % limb ]) < weight (suc (length out)))
+      × (big (take (suc (length out)) from) + weight (suc (length out)) * (1 - (limb + a - b - borrow) / limb)
+        ≡ big (out ++ [ (limb + a - b - borrow) % limb ]) + big (take (suc (length out)) what))
+minus-on out from what borrow a b a-fits b-fits one small a-is b-is so-far =
+    let digit = (limb + a - b - borrow) % limb in
+    let fits : digit + 1 ≤ limb = omega only in
+    let top : weight (length out) * (digit + 1) ≤ weight (length out) * limb =
+      mul-le-mul {n₁ = weight (length out)} {m₁ = digit + 1} (omega only) fits in
+    (omega only (top, small, big-pushed out digit),
+      grind only (minus-core (weight (length out)) (big out) (big (take (length out) from))
+        (big (take (length out) what)) a b borrow a-fits b-fits one so-far,
+        big-pushed out digit, big-take from (length out), big-take what (length out), a-is, b-is))
+
+pub minus-end : (out from what : List ℕ) (borrow : ℕ) → borrow ≤ 1 → big out < weight (length out)
+  → length from ≤ length out → length what ≤ length out
+    → big (take (length out) from) + weight (length out) * borrow ≡ big out + big (take (length out) what)
+    → (borrow ≡ 0 → big out + big what ≡ big from) × (¬ (borrow ≡ 0) → big from < big what)
+minus-end out from what borrow one small from-ends what-ends so-far =
+    let both : big from + weight (length out) * borrow ≡ big out + big what
+          = grind only (so-far, take_of_length-le from from-ends, take_of_length-le what what-ends) in
+    (λ none. grind only (both, none), λ some. let is : borrow ≡ 1 = omega only (one, some) in
+      omega only (ap (λ borrow. weight (length out) * borrow) is, both, small))
+
+-- One step of `plus`.
+pub plus-on : (out one other : List ℕ) (carry a b : ℕ) → a < limb → b < limb → carry ≤ 1
+    → get_or one (length out) 0 ≡ a → get_or other (length out) 0 ≡ b
+    → big out + weight (length out) * carry ≡ big (take (length out) one) + big (take (length out) other)
+    → ((a + b + carry) / limb ≤ 1)
+      × (big (out ++ [ (a + b + carry) % limb ]) + weight (suc (length out)) * ((a + b + carry) / limb)
+        ≡ big (take (suc (length out)) one) + big (take (suc (length out)) other))
+plus-on out one other carry a b a-fits b-fits few a-is b-is so-far =
+    let digit : limb * ((a + b + carry) / limb) + (a + b + carry) % limb ≡ a + b + carry = omega only in
+    (omega only (a-fits, b-fits, few),
+      grind only (plus-core (weight (length out)) (big out) (big (take (length out) one))
+        (big (take (length out) other)) a b carry so-far,
+        big-pushed out ((a + b + carry) % limb), big-take one (length out), big-take other (length out), a-is, b-is))
+  where
+    plus-core : (weight out one other a b carry : ℕ) → out + weight * carry ≡ one + other
+        → out + weight * ((a + b + carry) % limb) + limb * weight * ((a + b + carry) / limb)
+          ≡ one + weight * a + (other + weight * b)
+    plus-core weight out one other a b carry so-far =
+        let digit : limb * ((a + b + carry) / limb) + (a + b + carry) % limb ≡ a + b + carry = omega only in
+        omega only (ap (λ sum. weight * sum) digit, so-far)
+
+pub plus-end : (out one other : List ℕ) (carry : ℕ) → length one ≤ length out → length other ≤ length out
+    → big out + weight (length out) * carry ≡ big (take (length out) one) + big (take (length out) other)
+    → (carry ≡ 0 → big out ≡ big one + big other) × (big (out ++ [ carry ]) ≡ big one + big other)
+plus-end out one other carry one-ends other-ends so-far =
+    let both : big out + weight (length out) * carry ≡ big one + big other
+          = grind only (so-far, take_of_length-le one one-ends, take_of_length-le other other-ends) in
+    (λ none. grind only (both, none), grind only (both, big-pushed out carry))
+
+-- 32 bits more.
+pub limb-more : (out : List ℕ) (left whole : ℕ) → 32 ≤ left → big out ≡ 0 → weight (length out) * 2 ^ left ≡ whole
+    → (big (out ++ [ 0 ]) ≡ 0) × (weight (length (out ++ [ 0 ])) * 2 ^ (left - 32) ≡ whole)
+limb-more out left whole enough none so-far =
+    let split : 2 ^ left ≡ 2 ^ 32 * 2 ^ (left - 32) =
+      (let same : left ≡ 32 + (left - 32) = omega only (enough) in ap (λ n. 2 ^ n) same) ∙ pow-add 2 32 (left - 32) in
+    (grind only (big-pushed out 0, none), grind only (split, so-far, length-append out [ 0 ]))
+
+powers-rise : (one other : ℕ) → one ≤ other → 2 ^ one ≤ 2 ^ other
+powers-rise zero zero _ = omega only
+powers-rise zero (suc other) _ = omega only (powers-rise zero other (omega only))
+powers-rise (suc one) zero never = absurd (omega only (never))
+powers-rise (suc one) (suc other) less = omega only (powers-rise one other (omega only (less)))
+
+-- One more doubling of what a number is shifted by within its limbs.
+pub doubled : (scale more left : ℕ) → 0 < more → left < 32 → scale * 2 ^ more ≡ 2 ^ left
+    → (scale * 2 < 2 ^ 32) × (scale * 2 * 2 ^ (more - 1) ≡ 2 ^ left)
+doubled _ zero _ never _ _ = absurd (omega only (never))
+doubled scale (suc more) left _ small is =
+    let power : 2 * 2 ^ more ≡ 2 ^ suc more = omega only in
+    let same : scale * 2 * 2 ^ more ≡ 2 ^ left =
+          native.Nat.mul_assoc scale 2 (2 ^ more) ∙ ap (scale *◌) power ∙ is in
+    let least : scale * 2 * 1 ≤ scale * 2 * 2 ^ more =
+          native.Nat.mul-le-mul_left (scale * 2) (powers-rise 0 more (omega only)) in
+    let most : 2 ^ left ≤ 2 ^ 31 = powers-rise left 31 (omega only (small)) in
+    let fewer : suc more - 1 ≡ more = omega only in
+    (omega only (same, least, most), ap (λ n. scale * 2 * 2 ^ n) fewer ∙ same)

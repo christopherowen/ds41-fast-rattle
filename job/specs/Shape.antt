@@ -1,0 +1,51 @@
+-- The forms of an answer.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.answers.specs use
+    Frame, chat_answer, chat_end, chat_frames, last_moves, message_answer, message_end, message_start, move_frames,
+    moved, moves, sends, text_answer, text_end, text_frames, tidy
+from Rattle.answers.types use Head, message_stream-Blocks as Blocks, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.calls.types use Answer
+from Rattle.job.types use shape-Kind as Kind, shape-Voice as Voice
+from Rattle.stops.types use End
+from std.Bool use Bool, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What stands before all deltas.
+abbrev pub first_frames : Voice → Head → (prompt cached : ℕ) → (echo : List ℕ) → List Frame
+first_frames (Voice.Chat _) _ _ _ _ = []
+first_frames (Voice.Message _) head prompt cached _ = [ message_start head.id prompt cached ]
+first_frames (Voice.Text _) head _ _ echo = text_frames head echo
+
+-- The events of a delta. `/v1/completions` has only text.
+abbrev pub voiced : Head → Voice → Delta → List Frame
+voiced _ (Voice.Chat chat) delta = chat_frames chat.head chat.begun delta
+voiced head (Voice.Message blocks) delta = move_frames head.id (moves blocks delta)
+voiced head (Voice.Text _) (Delta.Said text) = text_frames head text
+voiced _ (Voice.Text _) _ = []
+
+abbrev pub voice_after : Voice → Delta → Voice
+voice_after (Voice.Chat chat) delta = Voice.Chat (record chat { begun = chat.begun || sends delta })
+voice_after (Voice.Message blocks) delta = Voice.Message (moved blocks delta)
+voice_after (Voice.Text wanted) _ = Voice.Text wanted
+
+abbrev pub all_voiced : Head → Voice → List Delta → List Frame × Voice
+all_voiced _ voice [] = ([], voice)
+all_voiced head voice (delta ∷ rest) =
+    let (more, last) = all_voiced head (voice_after voice delta) rest in (voiced head voice delta ++ more, last)
+
+abbrev pub last_frames : Head → Voice → End → (broken calls : Bool) → Counts → List Frame
+last_frames _ (Voice.Chat chat) end broken calls counts = chat_end chat.head chat.begun end broken calls counts
+last_frames head (Voice.Message blocks) end broken calls counts =
+    move_frames head.id (last_moves blocks) ++ message_end end broken calls counts
+last_frames head (Voice.Text wanted) end _ _ counts = text_end head end wanted counts
+
+-- How many blocks a message has so far.
+abbrev pub blocks_in : Voice → ℕ
+blocks_in (Voice.Message blocks) = blocks.next
+blocks_in _ = 0
+
+abbrev pub whole_body : Kind → Head → (echo : List ℕ) → Answer → End → Counts → List ℕ
+whole_body Kind.Chat head _ answer end counts = chat_answer tidy head answer end counts
+whole_body Kind.Message head _ answer end counts = message_answer tidy head.id answer end counts
+whole_body Kind.Text head echo answer end counts = text_answer head (echo ++ answer.said) end counts

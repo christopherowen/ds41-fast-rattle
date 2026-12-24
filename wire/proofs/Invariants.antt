@@ -2,12 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.wire.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.wire.specs use AreWords, are_slots, are_small, bytes, options_words, read_options, starts_with
+from Rattle.wire.specs use
+    AreWords, are_slots, are_small, bytes, options_words, packed, padded, read_options, starts_with
 from Rattle.wire.specs.Agreement use all_differences, all_faults
 from Rattle.wire.specs.Kept use Good
-from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words
+from Rattle.wire.specs.Logits use count_of, flag_bytes, read_flags
+from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words, wides_words
 from Rattle.wire.specs.Trailer use all_fit, items_fit, items_words, read_items
+from Rattle.wire.specs.Verify use are_kinds, checks_fit, checks_words, read_checks
 from native.List use drop, length, take
+from std.Bool use true
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
@@ -92,6 +96,12 @@ parts-read_lives = record {
   loop-left-measure = λ now. now.left;
 }
 
+abbrev pub parts-push_wides {𝓁} : given.parts-push_wides-given {𝓁, _}
+parts-push_wides = record {
+  loop-number = λ now.
+      now.words.old ++ wides_words now.number-iterator ≡ now.args.words.old ++ wides_words now.numbers.now;
+}
+
 abbrev pub parts-read_wides {𝓁} : given.parts-read_wides-given {𝓁, _}
 parts-read_wides = record {
   loop-left = λ now. now.numbers ++ read_wides now.left now.rest.now ≡ read_wides now.count now.words.now;
@@ -114,4 +124,65 @@ agreement-problems = record {
       (now.rank + length now.it-iterator ≡ length now.ranks.now)
       × (now.problems ++ all_faults now.rank now.count now.it-iterator
         ≡ all_differences 1 now.first.now now.others.now ++ all_faults 0 now.count now.ranks.now);
+}
+
+abbrev pub words-push_padded {𝓁} : given.words-push_padded-given {𝓁, _}
+words-push_padded = record {
+  loop-left = λ now.
+      now.words.old ++ padded now.left now.filler now.rest.now
+        ≡ now.args.words.old ++ padded now.size now.filler now.numbers.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub words-push_packed {𝓁} : given.words-push_packed-given {𝓁, _}
+words-push_packed = record {
+  loop-left = λ now.
+      now.words.old ++ packed now.left now.rest.now ≡ now.args.words.old ++ packed now.count now.bytes.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub parts-push_padded_wides {𝓁} : given.parts-push_padded_wides-given {𝓁, _}
+parts-push_padded_wides = record {
+  loop-left = λ now.
+      now.words.old ++ wides_words (padded now.left 0 now.rest.now)
+        ≡ now.args.words.old ++ wides_words (padded now.size 0 now.numbers.now);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub logits-count_of {𝓁} : given.logits-count_of-given {𝓁, _}
+logits-count_of = record {
+  loop-has_mask = λ now.
+      (now.count + count_of now.has_mask-iterator ≡ count_of now.rows.now)
+      × (now.count + length now.has_mask-iterator ≤ length now.rows.now);
+}
+
+abbrev pub logits-push_masks {𝓁} : given.logits-push_masks-given {𝓁, _}
+logits-push_masks = record {
+  loop-has_mask = λ now. now.bytes ++ flag_bytes now.has_mask-iterator ≡ flag_bytes now.masks.now.rows;
+}
+
+abbrev pub logits-read_masks {𝓁} : given.logits-read_masks-given {𝓁, _}
+logits-read_masks = record {
+  loop-byte = λ now. now.rows ++ read_flags now.byte-iterator ≡ read_flags now.bytes;
+}
+
+abbrev pub verify-are_kinds {𝓁} : given.verify-are_kinds-given {𝓁, _}
+verify-are_kinds = record { loop-kind = λ now. are_kinds now.kind-iterator ≡ are_kinds now.kinds.now; }
+
+abbrev pub verify-block_fits {𝓁} : given.verify-block_fits-given {𝓁, _}
+verify-block_fits = record {
+  loop-check = λ now. checks_fit now.check-iterator ≡ checks_fit now.block.now.checks;
+}
+
+abbrev pub verify-push_checks {𝓁} : given.verify-push_checks-given {𝓁, _}
+verify-push_checks = record {
+  loop-check = λ now.
+      (now.words.old ++ checks_words now.check-iterator ≡ now.args.words.old ++ checks_words now.checks.now)
+      × (checks_fit now.check-iterator ≡ true);
+}
+
+abbrev pub verify-read_checks {𝓁} : given.verify-read_checks-given {𝓁, _}
+verify-read_checks = record {
+  loop-left = λ now. now.checks ++ read_checks now.left now.rest.now ≡ read_checks now.count now.words.now;
+  loop-left-measure = λ now. now.left;
 }

@@ -142,7 +142,7 @@ impl-Pasts-sweep-loop-slot-preserved it =
     let engine = it.args.engine.now in
     let new = it.args.new in
     let slot = it.loop-slot.slot in
-    let (below, _, long, so_far, numbers) = it.loop-slot.invariant in
+    let (below, _, origins, long, so_far, numbers) = it.loop-slot.invariant in
     let more = λ (keeps some : Bool).
         left_over before engine new slot ++ cond (not keeps && some) [ slot ] [] in
     let inside : slot < length now =
@@ -162,7 +162,7 @@ impl-Pasts-sweep-loop-slot-preserved it =
           let kept : way.element-value.value ≡ get_or before slot nobody =
             read {all = now} {slice = way.deref.result.now} {at = slot} {at' = slot} nobody
               way.deref.ensures.value refl way.element-value.is ∙ own in
-          (omega only it.loop-slot-test.is, refl, ap length end ∙ long-set now slot nobody ∙ long,
+          (omega only it.loop-slot-test.is, refl, origins, ap length end ∙ long-set now slot nobody ∙ long,
             sweep-slots {before = before} {now = now} {engine = engine} {new = new} false goes inside so_far end,
             way.numbers-is ∙ elim way.if-kept-gt0.branch [
               | inl some ↦
@@ -180,7 +180,7 @@ impl-Pasts-sweep-loop-slot-preserved it =
             ])
       | inr way ↦
           let keeps : stays new slot engine ≡ true = sym it.stays.ensures.value ∙ way.if-not-stays.is in
-          (omega only it.loop-slot-test.is, refl, ap length way.self-slots-is ∙ long,
+          (omega only it.loop-slot-test.is, refl, origins, ap length way.self-slots-is ∙ long,
             sweep-slots {before = before} {now = now} {engine = engine}
                 {new = new} true keeps inside so_far way.self-slots-is,
             way.numbers-is ∙ numbers ∙ sym (append-nil _)
@@ -205,7 +205,7 @@ impl-Pasts-ran-loop-at-preserved it =
     let held = held_by part.slot engine in
     let next = past_after rules runs held (get_or alone at false) part past in
     let rest = drop (at + 1) all in
-    let (_, _, long, slots, orders) = it.loop-at.invariant in
+    let (_, _, long, slots, orders, origins) = it.loop-at.invariant in
     let parts = drop-found all at it.element-parts.is in
     let is_alone : get_or (drop at alone) 0 false ≡ get_or alone at false = first-of alone at in
     let others : drop 1 (drop at alone) ≡ drop (at + 1) alone = drop-more alone at in
@@ -241,7 +241,8 @@ impl-Pasts-ran-loop-at-preserved it =
                 (set now part.slot (past_after rules runs held test part past)))) is_alone
             ∙ ap (λ those. it.loop-at.orders ++ (orders_after runs held part past
               ++ all_orders_after rules engine rest those (set now part.slot next))) others)
-          ∙ orders)
+          ∙ orders,
+        origins)
 
 pub impl-Pasts-ran-returns-clause-goes_by : goal.impl-Pasts-ran-returns-clause-goes_by-goal
 impl-Pasts-ran-returns-clause-goes_by it =
@@ -251,7 +252,7 @@ impl-Pasts-ran-returns-clause-goes_by it =
     let all = it.args.parts.now in
     let alone = it.args.alone.now in
     let now = it.loop-at.self-slots in
-    let (_, _, _, slots, orders) = it.loop-at.invariant in
+    let (_, _, _, slots, orders, _) = it.loop-at.invariant in
     let none = no-more all (omega only (it.loop-at-test.is, it.len.ensures.value)) in
     let is : now ≡ slots_after rules engine all alone first =
       sym (ap (λ those. slots_after rules engine those (drop it.loop-at.at alone) now) none) ∙ slots in

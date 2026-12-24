@@ -19,14 +19,16 @@ prompts begin anew after that.
 ## One order at a time
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
-So all four movers get the same orders in the same sequence, but for the first one, `Load`, which names the rank and its
-pack. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
-and decides alike, and much of its protocol checks that they still agree.
+So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
+pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides
+anything that another one could decide differently. In ds41-fast each rank keeps tables of its own and decides alike, and
+much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
-- Its own mover can't end a pass before the others take part in it. So once that answers, rank 0 waits for the others'
-  answers, with a deadline.
+- Its own mover can't end a pass before the others take part in it. If the GPU of any rank hangs, those of all others wait
+  for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
+  Without an order nobody can be late.
 - Before a rank gives a `Map` to its mover, it looks how much memory is available (`/proc/meminfo`). If less than the
   floor would be left, it says `Full` itself, and its mover never hears of the order.
 - `Full` from any rank counts as `Full` for all. Then rank 0 sends an `Unmap` for the same slabs. A rank that said `Full`
@@ -34,9 +36,49 @@ and decides alike, and much of its protocol checks that they still agree.
 - The answers of the other ranks have no tokens, since only rank 0 has the last word on them. They say how much memory
   is available there.
 
-`crew` has this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
-them hasn't got yet, but for `Load`, and for each `Map` that one of them had no memory for, with its `Unmap`. After those two
-all ranks have the same slabs again. (Not written.)
+`crew` decides this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
+them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
+those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the others. Their
+contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders that `crew` gives
+it. `pipes` has the calls for that.
+
+A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed
+socket isn't an error.
+
+## How the ranks connect
+
+The movers send their bytes by RDMA, but none of them opens a socket, and none decides whether the four fit together. Each
+engine does the same in `ranks::ring`, after all movers have answered `Load`. Only rank 0 knows when that is, so it sends
+the others an empty message then. All words of a message count here, also the first two.
+
+```
+let mut meeting = cards::Meeting::new(cpu, cables);     // DS41_PIN_CPU, as ds41-fast reads it
+let mut order = cards::open(&net)?;                     // DS41_VERBS or DS41_SPARKNET_MAP. Nothing if these can't be right
+loop {
+    // Write `order` to the mover. `cards::front` finds the answer in the bytes from its pipe.
+    // If the mover ends or is silent, `answer` is empty. The others have to hear of that too.
+    let told = meeting.tell(answer);
+    let all = links.gather(told, deadline)?;            // each rank tells as many words, whatever its mover said
+    match meeting.hear(all) {
+        Step::Give(next) => order = next,
+        Step::Ready { messages } => break,              // from here on rank 0 gives the orders
+        Step::Stop(troubles) => return,                 // the same list on all ranks
+    }
+}
+```
+
+| | The mover gets | It answers with | Then all ranks look |
+| :--- | :--- | :--- | :--- |
+| 1 | `Open`: which two network cards, and which address of theirs | `Opened`: its addresses, keys and sizes | that each says the rank that it is, that the slabs have the same layout, that all cut what they send at the same places, and that no two have the same address |
+| 2 | `Connect`: what all four said | `Connected`: which ranks it can exchange messages with | whether every rank can with every other one. Else none uses messages |
+| 3 | `Start`: whether there are messages, and the CPU of its main thread | `Started`, once it has heard from all others over the ring | nothing more |
+
+If cables connect the ranks in a ring, without a switch, the order `OpenCables` takes the place of `Open`. It names a file
+that says which card leads where, and the answer has 207 words in place of 105: the library SparkNet, which knows the way
+around the ring, tells the others some things of its own. All else is the same.
+
+All ranks hear the same words and decide by the same function, `hears` in `cards/specs`. So they are always at the same step,
+and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.antt` has what follows from that.
 
 ## What an engine knows
 
@@ -67,7 +109,21 @@ from slots that write. `forwards` splits it, and puts the answers together again
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
 `stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
-ends and says so, before any rank has begun it.
+ends and says so, before any rank has begun it. The same holds for orders that the mover would take although the result
+would be wrong, such as a draft from a slot whose last drafts nobody has judged. Its comments name each of them.
+`mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
+
+These orders depend on others before them:
+
+| Order | When |
+| :--- | :--- |
+| `Fork` | The slot has no open drafts. The next pass has the slot, with the drafts before each branch, and all rows of all branches. `Join` comes after it, or instead of it |
+| `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
+| `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
+| The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
+
+The orders for images are below, under "Pictures". Those for masks aren't there yet. `mover/README.md` has the numbers that
+are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -82,23 +138,114 @@ says. So `drive` has to show four things, and these are its contract:
 
 ## What a request begins with
 
-`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoints, what is known of the
-kernels that computed its entries (`resume::known_after`), its images and its salt. For a prompt it lists the choices, the
-best first. (Written, and its proofs are open.)
+`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoint, what is known of the
+kernels that computed its entries (`resume::known_after`), and its salt. For a prompt it lists the choices, the best
+first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` in `begin/specs/Lib.antt` says that this
+is always what a slot with this text and salt has to have.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
-| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Sample` instead of a pass |
+| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Choose` instead of a pass. If that token doesn't end the request, it begins with this token too, as in the next rows |
 | Its start is there, up to a checkpoint | The same, if `resume::go_on` allows it | A new slot that shares the pages: `Reset`, `Restore`. Or the parked slot itself: `Restore` |
 | Its start is there, without a checkpoint | A parked slot, or one that runs (`resume::plan`, `resume::donor`) | `Reset`, `Replay` |
 | It will be there soon | A slot that runs | It waits (`turn::Hold`), and then begins anew |
 | Nothing | | `Reset` |
 
-A checkpoint is made where the prompt ends, before the first token is run, and where a request ends. `Keep` copies it.
-`Forget` goes out when its slot is evicted or starts over. A new use of a parked slot makes it the last one to be evicted.
+What `drive` calls, in this order:
+
+1. For a new request, `Pasts::whole`. If it gives something, its orders and a `Choose` go out, and the token that comes
+   back is the first of the answer.
+2. `Pasts::ways`, then `Engine::submit_text` or `Engine::submit` with `starts` of them, and `Pasts::begins` with the
+   choice that it got. For one whose wait is over, the same with `Engine::restart`.
+3. Before a pass, `Pasts::firsts` has the most tokens that a slot's next chunk may add. After `Engine::plan`,
+   `Pasts::rows` has the parts as the mover has to run them, with the rows that run again. After `Plan::take`,
+   `Pasts::ran` has the orders that follow: a checkpoint is made where the prompt ends.
+4. After requests have ended, for each of them in the order of the parts: if it ended with `Reason::Fault`,
+   `Pasts::fault` with the `Pasts::family` of its slot. Then `Pasts::spoiled`, and `Engine::evict` for each slot that it
+   gives. Then `Pasts::crowd` for the slot, and `Engine::evict` for each slot that this gives. In the end `Pasts::ended`
+   once. It gives the `Forget` for all checkpoints that nobody can use any more. A cancelled request ends in the same
+   way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+
+`DS41_PREFIX_CHAIN_MAX` is how many parked slots of one conversation there may be. Two slots belong to one conversation
+only if one of them got its pages from the other while that one was parked, and that one hasn't been used since.
+Requests that ran at the same time don't, even if they have the same pages. So more of these can stay parked than the
+limit says. The C++ does the same on purpose.
+
+If the first token that `whole` leads to isn't a number, the request ends without a slot. Then `Pasts::fault` with the
+`family` of what `whole` gave, `Pasts::spoiled` with its evictions, and `Pasts::ended`.
+
+All slots with entries in common have the same `family`. After a fault, the whole family is marked, and `ways` and
+`whole` never lead to a marked slot. This is the clause `good`: whoever began with whose pages, the slot has no entry of
+a request that had a fault, or of one whose entries that request had. A slot is good again when a request begins there
+with nothing, or with pages of a good one.
+
+If a request has images, the caller has to say `alone = false` to `ran` for chunks of up to 1024 rows. And it leaves
+out each `Share` and `Adopt` after which so few rows are left. The original does that in `checkpoint_gate`.
 
 Off by default in ds41-fast, and not in the engine: the KV files (`shelf`, `recall`) and Layer-20 checkpoints (`store`).
-Both are ported, and `begin` is where they would come in.
+Both are ported, and `begin` is where they would come in. Then a record of a slot has to carry its `family`, and be
+dropped with it after a fault. And a slot that begins with a record has to get the family of that.
+
+## Pictures
+
+A picture's rows are computed by the image model, whose weights are in the pack. Only rank 0 runs it. Then all four
+ranks get its rows over the ring, as they are, and keep them on their GPUs. So the engine never sees them, and all four
+movers get the same words.
+
+| Kind | Order | Words | Answer |
+| :--- | :--- | :--- | :--- |
+| 40 | `Look` | the picture's number, its rows of patches, its columns of patches, word* | `Done`, or `Full` |
+| 41 | `Place` | slot, position of the picture's first row, the picture's number | `Done` |
+| 42 | `Drop` | number* | `Done` |
+
+The list of `Look` is the answer of `pictures`: 588 words for each patch, the bits of an `f32`, one row of patches after
+the other. `images::plan` has the two counts. `H` and `W` are a third of them, rounded up. The picture fills
+`H * (W + 1) + 2` rows of the prompt, and all of these have the token 129264.
+
+`Done` to `Look` means that all ranks have the rows. `Full` means that some rank has no memory for them. All ranks ask
+each other before they start, so all of them say `Full`, or none, and then the number is still free. A picture takes
+10,240 bytes for each of its rows, on each rank. While the image model runs, nothing else does.
+
+A place holds until all of its rows have run. Then the mover forgets it. A chunk that begins or ends within a picture
+takes the rows that it has, so a place needs no first row and no count.
+
+| Limit | Value | Who looks |
+| :--- | :--- | :--- |
+| Rows and columns of patches | 1 to 3072 each | both |
+| Rows of the prompt for a picture | up to 1024 | both |
+| Places of a slot that haven't run | 16, with up to 4096 rows | both |
+| All pictures together | 256 MiB (`images::MOST_HELD`) | only the engine |
+
+These are refused, and a refused order ends the mover:
+
+| Order | When |
+| :--- | :--- |
+| `Look` | The number has a picture. Its sides are past a limit. The list has another length than they say, or a number that is infinite or none |
+| `Place` | There is no such picture. The slot has a place that ends after the position. All of the picture's rows are before the slot's length, or its last one is past the longest text. The slot would have too many places or rows. It has open drafts or branches, or a chunk that has stopped |
+| `Drop` | A number has no picture, or is there twice, or the list is empty. A slot still has a place with that picture |
+| `Run` | A row that a place covers has another token than 129264. The pass is for slots that write, and one has a place, or the first word has the bit 2. It has that bit, and a place covers one of the rows |
+
+What the orders about slots do with places:
+
+| Order | The places of its slot |
+| :--- | :--- |
+| `Reset`, `Restore`, `Cut` | They are forgotten. So `Place` comes after these, and before the first pass that has the rows |
+| `Replay` | They stay. It only moves the slot's length, and comes right after `Reset` |
+| `Keep` | They stay, and the checkpoint doesn't have them |
+| `Fork`, `Draft` | The slot may have none, or the order is refused. The whole prompt has run by then, so there is nothing to copy for a branch |
+
+A row with the token 129264 that no place covers is text: it gets what the table of tokens has for it, and the Engram takes
+it for the edge of an image. ds41-fast does the same. So the engine has to place each picture that a chunk needs, since
+the mover can't notice if it doesn't.
+
+The first word of `Run` has two bits now. 1 stays what it was: the kernels for many rows. 2 says that the pass runs as if a
+picture were in it. The engine sets that where ds41-fast does (`chunk_vision_class` in
+`include/ds41_prefix_image.hpp`): the request reuses a prefix, the chunk has more than 1024 rows and none of a picture,
+and some picture of the prompt is in the same stretch of positions. A stretch is as long as the longest chunk, and the
+first one begins at 0. The kernels are then those that computed these rows the first time.
+
+ds41-fast keeps the rows of recent pictures in the memory of rank 0's host. The mover needs nothing for that: the engine
+sends `Drop` later, and gives the same number to `Place` again.
 
 ## The memory of the pages
 
@@ -109,13 +256,13 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
 nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. (Not written.)
+left. `drive` looks for those at most twice a second.
 
 ## The HTTP side
 
 `desk` has the connections. For each one it holds how far its request is read (`http`), the request (`ask`), and while it
 runs, the decoder of its tokens (`tokens`), the finder of calls (`calls`), the stop sequences (`stops`), the format of its
-answer (`answers`), and the bytes that the socket hasn't taken yet. (Not written.)
+answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes the calls to the sockets.
 
 - Sockets never block. A connection that doesn't take its bytes for too long is closed, and its request cancelled. How much
   may wait for one is limited.
@@ -129,9 +276,20 @@ at most one answer for each request that it sent.
 
 ## Programs
 
-- `engine` without a rank other than 0: `desk`, `drive`, `crew`, `links`, and the loop around `ppoll`.
-- `engine` on ranks 1 to 3: `links` and `crew`. An order is checked with `orders::order_of`, passed on, and its answer sent
-  back.
+- `engine` on all ranks: `ranks::start` until they have met, and `ranks::ring` after the first order, which is `Load`.
+- `engine` on rank 0: `door`, `drive`, `ranks::guide`, and the loop around `ppoll` (`engine/src/lead.rt`). While an order
+  runs, it serves the clients. When the answer comes, the next order goes out before the tokens do. It opens its port once
+  the weights are there, the movers are connected and the kernels have run once. When its standard input ends, the clients
+  have 5 s to get the rest of their answers. Then it says `Stop` to all ranks.
+- `engine` on ranks 1 to 3: `links`, and the loop of `ranks::follow`. An order is checked with `orders::order_of`, passed on,
+  and its answer sent back.
+- `launch/start.sh` checks the four nodes, starts a mover and an engine on each, and waits until rank 0 answers. On each node
+  a process stays with the two: when one ends, so does the other, and both end when too little memory is free.
+  `launch/stop.sh` tells that process on each node to stop. It holds the other end of the engine's standard input. So rank 0
+  stops too if that process is killed. If the engine ends while requests are open, each gets an error, whatever the reason
+  is (`Door::breaks`). The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
 
-The settings come from the environment, as in ds41-fast, for those that aren't settled ([mover/README.md](../mover/README.md)).
-All ranks compare theirs when they meet (`links::agree`).
+Its settings are arguments, `--name value`, and `settings` reads them. Each has to be there, once: only the launcher has
+defaults. It gives all ranks the same but for `--rank`, and the ranks compare what they have to share when they meet
+(`links::agree`). ds41-fast reads more than 500 environment variables, and ignores one whose
+name is mistyped.

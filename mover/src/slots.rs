@@ -8,6 +8,8 @@ use crate::check;
 use crate::device::{Device, Stream};
 use crate::engram::fours::{self, BEFORE, Four};
 use crate::error::{During, Error, Result};
+use crate::faults::Faults;
+use crate::layers::attention::Certified;
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::orders::Branch;
@@ -64,8 +66,14 @@ pub struct Slots {
     /// The same of each row of the last pass, for up to `TAPPED`. `d_batch_last_hidden` and `d_batch_taps`.
     pub pass_last: Buffer<u16>,
     pub pass_taps: Buffer<u16>,
+    /// The last 128 of a prompt's pass for the drafter. `d_dspark_seed_taps`.
+    pub tail_taps: Buffer<u16>,
     /// The last 128 tokens in each layer of the drafter. `d_dspark_win_kv`.
     pub drafter: Vec<Buffer<u16>>,
+    /// What kernels said about the slots' entries.
+    pub faults: Faults,
+    /// Of which entries attention knows bounds that still hold.
+    pub certified: Certified,
     /// The branches of a slot, while there are any.
     pub branched: Option<Branched>,
     pub(crate) known: Vec<Known>,
@@ -234,7 +242,10 @@ impl Slots {
             taps,
             pass_last,
             pass_taps,
+            tail_taps: device.zeros("d_dspark_seed_taps", WINDOW * TAP)?,
             drafter,
+            faults: Faults::new(device)?,
+            certified: Certified::default(),
             branched: None,
             known: vec![Known::default(); SLOTS],
             ran: Vec::new(),
@@ -259,6 +270,7 @@ impl Slots {
     /// `ensure_compressed_capacity`. From here on the slots have the rows of this pass, or if it stops between two
     /// layers, from the piece on that ends it.
     pub fn send(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+        self.faults.begin();
         if work.from == 0 {
             self.fours = self.looked_up(work)?;
         }
@@ -269,13 +281,16 @@ impl Slots {
             let drafts = !part.drafts.is_empty() && self.branch(part.slot).is_none();
             let (slot, known) = (part.slot as usize, &mut self.known[part.slot as usize]);
             check!(part.from == known.length, "slot {slot} has {} tokens, and goes on at {}", known.length, part.from);
+            self.certified.write(slot, part.from as usize);
             // `save` has to come before this, and `cut` or `join` after each pass with drafts.
             check!(
                 known.unsure == drafts.then_some(rows),
                 "slot {slot} can take back {:?}, and has {} drafts from {} on",
                 known.unsure, part.drafts.len(), part.from
             );
-            (known.row, known.from, known.rows) = (row, part.from, part.len());
+            // A pass that stops between two layers leaves no rows that could stay.
+            let rows = if work.to as usize == LAYERS { part.len() } else { 0 };
+            (known.row, known.from, known.rows) = (row, part.from, rows);
             known.pages = part.tables.each_ref().map(Vec::len);
             known.again = known.again.take().filter(|again| part.from < again.end);
             if work.to as usize == LAYERS {

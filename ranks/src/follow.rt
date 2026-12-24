@@ -1,0 +1,126 @@
+//! What a rank other than 0 does: it passes rank 0's orders on to its mover, and the mover's answers back.
+//!
+//! `crew::follower` decides on each order, `links` has the socket to rank 0, and `pipes` those of the mover. This is the
+//! loop between them. It rests only in `ppoll`, until rank 0 says something or the mover does. It has no deadline of its
+//! own: rank 0 knows how long an order may take, and closes the link if this rank is too late.
+
+ghost { from Rattle.ranks.specs.Follow use Goes, Passed, ends_loaded, is_loaded };
+ghost { from Rattle.links.specs.Silent use Silent };
+ghost { from Rattle.std.specs.System.Io use Own };
+
+use crate::{after, NEVER};
+use crew::follower::{needs_memory, Follower, Step};
+use crew::inbox::{Fed, Inbox};
+use crew::reply::{encode, Did};
+use links::relay::Next;
+use links::star::Links;
+use links::wait;
+use pipes::Pipes;
+
+/// Why the rank ends.
+#[derive(Clone, Copy, Drop)]
+pub enum End {
+    /// The first order is done, and only that was asked for.
+    Loaded,
+    /// Rank 0 said so, and the mover has stopped.
+    Stopped,
+    /// Rank 0 is gone, or it said something that is no order.
+    NoLeader,
+    /// The mover is gone, or it failed.
+    NoMover,
+}
+
+/// Passes on all orders until one is the last, or only the first one, which is `Load`. `limit` is how many nanoseconds the
+/// rest of a message may take once it has begun.
+#[partial]
+#[never_panics]
+pub fn run(links: &mut Links, pipes: Pipes, follower: &mut Follower, limit: u64, only_first: bool) -> End
+    requires worker { links.old.rank ≡ 0 → ⊥ }
+    ensures rank { links.new.rank ≡ links.old.rank }
+    ensures first { is_loaded result ≡ true → only_first ≡ true }
+    always io { Own (Passed pipes.orders follower.old io.old) io.log }
+    ensures io {
+        (left : List ℕ) × (is_loaded result ≡ true → left ≡ [])
+        × Goes pipes.orders follower.old follower.new io.old io.new left
+    }
+{
+    let mut inbox = Inbox::new();
+    loop {
+        if links.descriptors().len() == 0 {
+            return End::NoLeader;
+        }
+        let leader = links.descriptors()[0];
+        let those = [
+            wait::Interest { file: pipes.answers, events: wait::READABLE },
+            wait::Interest { file: leader, events: wait::READABLE },
+        ];
+        let there = wait::ready(&those, NEVER);
+        if there[0] {
+            if let Some(end) = from_mover(links, pipes, follower, &mut inbox, limit, only_first) {
+                return end;
+            }
+        }
+        if there[1] {
+            if let Some(end) = from_leader(links, pipes, follower, limit) {
+                return end;
+            }
+        }
+    }
+}
+
+/// The mover has written something, or it is gone.
+#[partial]
+#[never_panics]
+fn from_mover(
+    links: &mut Links, pipes: Pipes, follower: &mut Follower, inbox: &mut Inbox, limit: u64, only_first: bool,
+) -> Option<End>
+    ensures rank { links.new.rank ≡ links.old.rank }
+    ensures first { (end : _) → result ≡ Some end → is_loaded end ≡ true → only_first ≡ true }
+    always io { Own (Silent io.old) io.log }
+    ensures io { Goes pipes.orders follower.old follower.new io.old io.new [] }
+{
+    let Some(piece) = pipes::take(pipes) else {
+        return Some(End::NoMover);
+    };
+    let answer = match inbox.feed(piece.as_slice()) {
+        Fed::Answer(answer) => answer,
+        Fed::More => return None,
+        Fed::Wrong => return Some(End::NoMover),
+    };
+    let reply = follower.answered(&answer, pipes::available());
+    if !links.reply(&encode(reply), after(limit)) {
+        return Some(End::NoLeader);
+    }
+    if !follower.is_over() {
+        return if only_first { Some(End::Loaded) } else { None };
+    }
+    match reply.did {
+        Did::Done => Some(End::Stopped),
+        _ => Some(End::NoMover),
+    }
+}
+
+/// Rank 0 has begun to say something, or it is gone.
+#[partial]
+#[never_panics]
+fn from_leader(links: &mut Links, pipes: Pipes, follower: &mut Follower, limit: u64) -> Option<End>
+    requires worker { links.old.rank ≡ 0 → ⊥ }
+    ensures rank { links.new.rank ≡ links.old.rank }
+    always io { Own (Passed pipes.orders follower.old io.old) io.log }
+    ensures loaded { ends_loaded result ≡ false }
+    ensures io {
+        (left : List ℕ) × (result ≡ None → left ≡ []) × Goes pipes.orders follower.old follower.new io.old io.new left
+    }
+{
+    let words = match links.next(0, after(limit)) {
+        Next::Got(words) => words,
+        Next::Nothing => return None,
+        Next::Broken => return Some(End::NoLeader),
+    };
+    let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
+    match follower.take(words.as_slice(), available) {
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
+        Step::Wrong => Some(End::NoLeader),
+    }
+}

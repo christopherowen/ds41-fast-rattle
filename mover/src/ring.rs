@@ -1,18 +1,21 @@
 //! What the four ranks do together. `Tp4CommHooks`, without the hooks that no default launch reaches.
 //!
-//! The mover only knows this trait. The mesh shared with the Engram handles the calls between hosts. Calls that need
-//! the ring's kernels still fail. `src/bin/traced.rs` leaves the same line in the trace as `tests/trace/hooks.hpp`.
+//! The mover only knows this trait. The real one is `cluster::Cluster`: it sends the bytes by RDMA, and has kernels of
+//! its own that wait for them. The one of `src/bin/traced.rs` leaves the same line in the trace as
+//! `tests/trace/hooks.hpp`.
 //!
 //! All ranks make the same calls in the same order. Unless something else is said, a call only starts work on a stream.
 
+use crate::cards;
 use crate::check;
 use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
+use cuda_device::atomic::DeviceAtomicU32;
+use ds41_common::Quad;
+use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
-use mover_ring::mesh::Mesh;
-use std::cell::RefCell;
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
 pub type Meanwhile<'a> = Option<&'a mut dyn FnMut(&Stream) -> Result<()>>;
@@ -59,6 +62,15 @@ impl Sent {
             ..=64 if experts => Self::TwoWaves,
             _ => Self::Waves { halves: way.op == op::SCATTER_THEN_GATHER },
         })
+    }
+
+    /// Adds up what was sent so.
+    pub fn sum(self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>) -> Result<()> {
+        match self {
+            Self::Placed { halves } => ring.sum_placed(on, values, halves, None),
+            Self::Waves { halves } => ring.sum_waves(on, values, halves, None),
+            Self::TwoWaves => ring.sum_two_waves(on, values, None),
+        }
     }
 
     /// What `Ring::way` said to the kernel that has placed the rows.
@@ -113,6 +125,31 @@ impl Memory {
         self.slab.part(..)
     }
 
+    /// Where a kernel that makes a band finds what `reserve_band` has reserved, for each of the slots. It is a part of
+    /// the state.
+    pub fn reserved<T: Shared>(&self) -> Result<Read<'_, T>> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        self.state.part(start..start + size_of::<state::Reservation>() * state::SLOTS)
+    }
+
+    /// What `reserve_band` has reserved, for each of the slots, and `slab`, for kernels that have plain types for these.
+    ///
+    /// # Safety
+    /// The kernel reads only a reservation that is made, and writes only the bytes that it is of. Whoever made it did so
+    /// before the launch, and nobody uses these bytes until the kernel has ended.
+    pub unsafe fn for_a_band(&self) -> Result<(Read<'_, Reservation>, Write<'_, Quad>)> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        const { assert!(size_of::<Reservation>() == size_of::<state::Reservation>()) };
+        // SAFETY: the kernel only uses these bytes when nobody else does, as the caller says.
+        Ok(unsafe { (self.state.plain(start..start + size_of::<Reservation>() * state::SLOTS)?, self.slab.plain_mut(..)?) })
+    }
+
+    /// How many blocks of a kernel that sends everything at once are done: a word of `waves`. `direct_done`.
+    pub fn sent(&self) -> Result<Read<'_, DeviceAtomicU32>> {
+        let start = std::mem::offset_of!(ds41_moe::wire::Waves, direct_done);
+        self.waves.part(start..start + size_of::<DeviceAtomicU32>())
+    }
+
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
     pub fn waves<T: Shared>(&self) -> Result<Read<'_, T>> {
         self.waves.part(..)
@@ -162,6 +199,16 @@ fn missing<T>(what: &str) -> Result<T> {
 
 #[allow(unused_variables)]
 pub trait Ring {
+    /// Carries out an order that connects the ranks. All others need that, except for `memory`, `way` and `flags`.
+    fn meet(&self, order: cards::Order) -> Result<cards::Answer> {
+        missing("connect the ranks")
+    }
+
+    /// Ends it, after the last work and before the process goes. All ranks have to do that at the same time.
+    fn close(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Its memory, for kernels of others.
     fn memory(&self) -> Result<&Memory> {
         missing("lend its memory")
@@ -210,16 +257,16 @@ pub trait Ring {
         missing("add up waves")
     }
 
-    /// Adds up what a kernel has sent, puts the sum into the streams, and makes the input of the next half of a layer.
-    /// `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
+    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent, adds them up, puts the sum into
+    /// the streams, and makes the input of the next half of a layer. The stream has to have waited for the mixes before
+    /// this. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
     /// `wormhole_2wave_finish_fused_mhc_epilogue`.
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         missing("add up and mix")
     }
 
-    /// The first half of `sum_and_mix` for the drafter, whose kernel has placed its rows: waits until those of the other
-    /// ranks are there. Meanwhile another stream may find the mixes. `allreduce_f32_dspark_fused_mhc`, up to
-    /// `after_wait_cb`.
+    /// Waits for the parts of a sum of the drafter's rows, which a kernel has placed.
+    /// `allreduce_f32_dspark_fused_mhc`, up to `after_wait_cb`.
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
         missing("wait for the drafter's rows")
     }
@@ -241,7 +288,12 @@ pub trait Ring {
         missing("gather")
     }
 
-    /// Up to 4096 bytes from each. `allgather_decode_bytes`.
+    /// The same with the own quarter elsewhere.
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        missing("gather")
+    }
+
+    /// Up to 8192 bytes from each, since the drafter has 112 for each of 64 slots. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")
     }
@@ -283,9 +335,22 @@ pub trait Ring {
         missing("add up a band")
     }
 
+    /// Sends what was reserved as the first band from here on, and says in which of the ring's slots it is, so that
+    /// another stream can wait for it while this one goes on with the next. `w2_direct_mr_signal_tx_decoupled`.
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        missing("send a band")
+    }
+
+    /// Adds up a band of that slot. `w2_direct_mr_wait_reduce_band`.
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
+    ) -> Result<()> {
+        missing("add up a band")
+    }
+
     // What the kernels that wait read into the cache, so that the time isn't lost.
 
-    /// For the next sum: two parts of the weights. `set_next_l2_prefetch`.
+    /// For the next sum: two parts of the weights, which have to be of a `Fixed` buffer. `set_next_l2_prefetch`.
     fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
         missing("read ahead")
     }
@@ -324,62 +389,7 @@ pub trait Ring {
     }
 }
 
-/// The same `Rc<RefCell<Mesh>>` serves the store and the mover. End each borrow before the next collective.
-impl Ring for RefCell<Mesh> {
-    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
-        self.borrow_mut().hosts(|hosts| hosts.small(own)).map_err(|e| Error(e.0))
-    }
-
-    fn vote(&self, yes: bool) -> Result<bool> {
-        self.borrow_mut().vote(yes).map_err(|e| Error(e.0))
-    }
-
-    fn check(&self) -> Result<()> {
-        let mesh = self.borrow();
-        // The last request may be over even though it stopped the ring.
-        mesh.drain().and_then(|()| mesh.is_well()).map_err(|e| Error(e.0))
-    }
-}
-
 /// No ring.
 pub struct Missing;
 
 impl Ring for Missing {}
-
-/// `tests/engram_rows.sh` starts four ranks with the stand-in for verbs. One rank speaks the C++ vote format.
-#[test]
-#[ignore = "needs the four ranks of tests/engram_rows.sh"]
-fn votes_on_four_ranks() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use mover_ring::layout::fault;
-    use mover_ring::mesh::Addresses;
-    use mover_ring::slab::Slab;
-    use std::net::Ipv4Addr;
-    use std::time::{Duration, Instant};
-
-    let me = std::env::var("RING_RANK")?.parse()?;
-    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port: std::env::var("ENGRAM_PORT")?.parse()? };
-    let mesh = RefCell::new(Mesh::connect(me, &addresses, 43, Slab::ordinary(me)?, None)?);
-    let ring: &dyn Ring = &mesh;
-    if me == 0 {
-        let all = ring.gather_host(&1u64.to_le_bytes())?;
-        assert_eq!(all, [1u64, 1, 2, 1].map(u64::to_le_bytes).as_flattened());
-    } else {
-        assert!(!ring.vote(me != 2)?);
-    }
-    assert!(ring.vote(true)?);
-    ring.check()?;
-
-    // A recoverable no must not hide a fatal vote from a later rank. Even with no outstanding requests,
-    // the stopped rank must still tell its peers, and the original fault must survive.
-    if me == 3 {
-        mesh.borrow().slab().stop_for(fault::BAD_REQUEST);
-        assert!(ring.check().is_err());
-    }
-    assert!(ring.vote(me != 1).is_err());
-    assert!(ring.check().is_err());
-    let mesh = mesh.into_inner();
-    assert_eq!(mesh.slab().fault(), if me == 3 { fault::BAD_REQUEST } else { fault::NETWORK });
-    mesh.sockets().meet(Instant::now() + Duration::from_secs(20))?;
-    drop(mesh.close());
-    Ok(())
-}

@@ -3,8 +3,8 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
 use Rattle.orders.crate.needs {𝓁} as goal
 from Rattle.orders.crate.proofs.Again use
-    answer_again, begins, count_small, front_is, head_of, joined, long_enough, message_small, order_again, size_of,
-    too_short, whole
+    answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
+    size_of, too_short, whole
 from Rattle.orders.specs use
     Sized, answer_fits, answer_kind, answer_message, answer_words, body, kind, message_fits, message_words, order_fits,
     read_answer, read_order
@@ -13,7 +13,7 @@ from Rattle.wire.specs use AreWords, bytes, starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use drop, get_elem?-eq-get_or, get_or, get_or-eq_default, length, take
 from std.Bool use false, true
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -53,6 +53,9 @@ order_of-returns-clause-all_of_these it order fits same =
     ap Some (found_order it.args.words.now order it.read_order-order.result fits same (grind))
 
 -- ## Answers
+
+pub push_likely-loop-one-init : goal.push_likely-loop-one-init-goal
+push_likely-loop-one-init it = grind (append_assoc, likely_length it.args.all.now)
 
 -- The first two words, if the bytes are the front of an answer, or begin with one.
 head_is : (answer : Answer) (from_ later rest : List ℕ) (found : Option (List ℕ))

@@ -25,10 +25,13 @@ ds41-attention = { path = "../kernels/attention" }
 ds41-common = { path = "../kernels/common" }
 ds41-core = { path = "../kernels/core" }
 ds41-draft-body = { path = "../kernels/draft_body" }
+ds41-draft-head = { path = "../kernels/draft_head" }
 ds41-head = { path = "../kernels/head" }
 ds41-moe = { path = "../kernels/moe" }
-ds41-mover-disk = { path = "../mover-disk" }
+ds41-mover-common = { path = "../mover-common" }
+ds41-mover-engram = { path = "../mover-engram" }
 ds41-mover-ring = { path = "../mover-ring" }
+ds41-prefill = { path = "../kernels/prefill" }
 ds41-ring = { path = "../kernels/ring" }
 ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

@@ -1,0 +1,66 @@
+-- How tokens become rows.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.engram.types use hash-Keys as Keys
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The heads' rows follow each other from `from` on, and end at `end`.
+abbrev pub follow : (from end : ℕ) → (sizes starts : List ℕ) → Bool
+follow from end [] _ = eqb from end
+follow from end (_ ∷ _) [] = false
+follow from end (size ∷ sizes) (start ∷ starts) =
+    ltb 0 size && (eqb start from && follow (from + size) end sizes starts)
+
+abbrev pub are_fine : Keys → (rows : ℕ) → Bool
+are_fine keys rows = follow 0 rows keys.sizes keys.starts
+
+-- `next` is the name that comes next.
+abbrev pub are_names : (names : List ℕ) → (next count : ℕ) → Bool
+are_names [] next count = eqb next count
+are_names (name ∷ rest) next count = leb name next && are_names rest (cond (eqb name next) (suc next) next) count
+
+abbrev pub product : Keys → (names : List ℕ) → (at : ℕ) → ℕ
+product keys names at = get_or names at 0 * get_or keys.factors at 0 % 2 ^ 64
+
+-- What the first tokens are together: one, and `more` others.
+abbrev pub mixed : Keys → (names : List ℕ) → (more : ℕ) → ℕ
+mixed keys names zero = product keys names 0
+mixed keys names (suc more) = bit_xor (mixed keys names more) (product keys names (suc more))
+
+abbrev pub row : Keys → (names : List ℕ) → (head : ℕ) → ℕ
+row keys names head = mixed keys names (head / 8 + 1) % get_or keys.sizes head 0 + get_or keys.starts head 0
+
+-- The rows of `count` heads, from `head` on.
+abbrev pub rows_from : Keys → (names : List ℕ) → (head count : ℕ) → List ℕ
+rows_from _ _ _ zero = []
+rows_from keys names head (suc count) = row keys names head ∷ rows_from keys names (suc head) count
+
+abbrev pub with_name : Option ℕ → Option (List ℕ) → Option (List ℕ)
+with_name (Some name) (Some more) = Some (name ∷ more)
+with_name _ _ = None
+
+abbrev pub names_of : (names four : List ℕ) → Option (List ℕ)
+names_of _ [] = Some []
+names_of names (token ∷ rest) = with_name (get_elem? names token) (names_of names rest)
+
+-- The names of the first tokens and then those of the others, if all have one.
+abbrev pub after : (first : List ℕ) → Option (List ℕ) → Option (List ℕ)
+after first (Some rest) = Some (first ++ rest)
+after _ None = None
+
+abbrev pub rows_of : Keys → Option (List ℕ) → Option (List ℕ)
+rows_of keys (Some names) = Some (rows_from keys names 0 24)
+rows_of _ None = None
+
+abbrev pub rows : Keys → (names four : List ℕ) → Option (List ℕ)
+rows keys names four = rows_of keys (names_of names four)
+
+-- Each row is one of its head's.
+abbrev pub Below : Keys → List ℕ → Type 0
+Below keys found = (length found ≡ 24) × ((head row : ℕ) → get_elem? found head ≡ Some row
+    → (get_or keys.starts head 0 ≤ row) × (row < get_or keys.starts head 0 + get_or keys.sizes head 0))

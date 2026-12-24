@@ -1,0 +1,12 @@
+-- What the client of a request gets. Start at `taken`.
+
+pub mod Fault
+pub mod Right
+pub mod Shape
+pub mod Text
+pub mod Way
+pub from Fault use *
+pub from Right use *
+pub from Shape use *
+pub from Text use *
+pub from Way use *

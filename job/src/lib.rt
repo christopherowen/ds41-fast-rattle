@@ -1,0 +1,298 @@
+//! What the client of a running request gets for the engine's tokens.
+//!
+//! The tokens become characters (`tokens`), up to the first stop sequence (`stops`). `calls` finds the thinking, the
+//! text and the calls in them, and `answers` writes that for the interface that the request came by. Whole answers wait
+//! until everything is there, and streams go out as they come.
+//!
+//! Start at `Job::take`. Nothing here knows the time or a connection.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod fault;
+pub mod shape;
+pub mod text;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.answers.specs use http };
+ghost { from Rattle.calls.specs use gather };
+ghost { from Rattle.tokens.specs.Words use Vocabulary as VocabularyOf };
+ghost {
+    from Rattle.job.specs use
+        begun, client, counts_for, end_in, events_in, failed, Few, finished, found_by, job_for, opened, run_in,
+        Streamed, taken, whole_body
+};
+
+use answers::chat_stream::Chat;
+use answers::message_stream::Blocks;
+use answers::seen::Seen;
+use answers::stream::Teller;
+use answers::tidy::Tidied;
+use answers::usage::Counts;
+use answers::{frames, Head};
+use calls::{Event, Letter, Reader};
+use fault::{push_fault, Fault};
+use shape::{push_whole, Kind, Voice};
+use std::vec::Vec;
+use text::Text;
+use tokens::decode::Decoder;
+use tokens::vocabulary::Vocabulary;
+
+/// More than any answer has. An answer that would have more fails, so that no number in it overflows.
+const MANY: u64 = 1152921504606846976;
+
+/// How an answer goes out.
+#[derive(Drop)]
+pub enum Way {
+    /// When it is whole. These are its events so far.
+    Whole(Vec<Event>),
+    /// As it comes.
+    Stream(Teller, Voice),
+}
+
+/// What the client asked for, as far as its answer depends on it.
+#[derive(Drop)]
+pub struct Wish {
+    pub kind: Kind,
+    pub streams: bool,
+    /// Whether the prompt already began the thinking.
+    pub thinks: bool,
+    /// Whether the model may call tools.
+    pub tools: bool,
+    pub stops: Vec<Vec<char>>,
+    /// Whether a stream of `/v1/completions` ends with what the answer used.
+    pub usage: bool,
+    /// A text that stands before the answer of `/v1/completions`. `decoder` has read it.
+    pub echo: Vec<char>,
+    pub decoder: Decoder,
+}
+
+/// A request that the engine works on.
+#[derive(Drop)]
+pub struct Job {
+    head: Head,
+    kind: Kind,
+    text: Text,
+    /// Nothing for `/v1/completions`, where all is text.
+    reader: Option<Reader>,
+    seen: Seen,
+    way: Way,
+    echo: Vec<char>,
+    prompt: u64,
+    cached: u64,
+    /// At least as large as every number that counts up in this answer.
+    size: u64,
+    ghost few: { Few text way prompt size },
+}
+
+/// What comes after some tokens.
+#[derive(Drop)]
+pub enum Then {
+    /// The answer goes on.
+    Goes(Job),
+    /// It is over. Whether the engine still works on it, and has to be told.
+    Over(bool),
+    /// It failed, as `Fault::Long`. Whether the engine still works on it.
+    Fails(bool),
+}
+
+/// What the next characters say. In the end `calls` learns that no more come.
+#[total]
+fn find(reader: Option<Reader>, letters: &[Letter], ends: bool) -> (Vec<Event>, Option<Reader>)
+    ensures { result ≡ found_by reader letters.now ends }
+{
+    let Some(mut reader) = reader else {
+        let mut events = Vec::new();
+        for letter in letters {
+            events.push(Event::Said(letter.code));
+        }
+        return (events, None);
+    };
+    let mut events = reader.push(letters);
+    if !ends {
+        return (events, Some(reader));
+    }
+    events.append(&mut reader.finish());
+    (events, None)
+}
+
+impl Job {
+    /// `prompt` counts the prompt's tokens.
+    ///
+    /// `whole` and `streamed` say what the client has in the end, if the answer doesn't get too long. It doesn't depend
+    /// on how many tokens come in a step (`all_of`).
+    #[total]
+    pub fn new(head: Head, wish: Wish, prompt: u32) -> Job
+        ensures made { result ≡ job_for head wish prompt }
+        ensures whole {
+            (vocabulary : VocabularyOf) (cached : ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) (out : List ℕ)
+              → wish.streams ≡ false
+              → client vocabulary (record result { cached = cached }) steps last code ≡ Some out
+              → out ≡ http (whole_body wish.kind head wish.echo (gather (events_in vocabulary wish steps last))
+                  (end_in vocabulary wish steps last code)
+                  (counts_for wish.kind prompt cached (run_in vocabulary wish steps last code)))
+        }
+        ensures streamed {
+            (vocabulary : VocabularyOf) (cached : ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) (out : List ℕ)
+              → wish.streams ≡ true
+              → client vocabulary (record result { cached = cached }) steps last code ≡ Some out
+              → Streamed head wish (events_in vocabulary wish steps last) (end_in vocabulary wish steps last code)
+                  (counts_for wish.kind prompt cached (run_in vocabulary wish steps last code)) out
+        }
+    {
+        let Wish { kind, streams, thinks, tools, stops, usage, echo, decoder } = wish;
+        let reader = match kind {
+            Kind::Text => None,
+            _ => Some(Reader::new(thinks, tools)),
+        };
+        let voice = match kind {
+            Kind::Chat => Voice::Chat(Chat::new(head)),
+            Kind::Message => Voice::Message(Blocks::new()),
+            Kind::Text => Voice::Text(usage),
+        };
+        let way = if streams { Way::Stream(Teller::new(), voice) } else { Way::Whole(Vec::new()) };
+        let text = Text::new(decoder, thinks, stops);
+        Job { head, kind, text, reader, seen: Seen::new(), way, echo, prompt: prompt as u64, cached: 0, size: 0 }
+    }
+
+    /// Whether the client gets the answer as it comes.
+    #[total]
+    pub fn streams(&self) -> bool
+        ensures { result ≡ specs.streams self.now }
+    {
+        matches!(self.way, Way::Stream(_, _))
+    }
+
+    /// Which interface it is.
+    #[total]
+    pub fn kind(&self) -> Kind
+        ensures { result ≡ self.now.kind }
+    {
+        self.kind
+    }
+
+    /// How many tokens its prompt has.
+    #[total]
+    pub fn prompt(&self) -> u64
+        ensures { result ≡ self.now.prompt }
+    {
+        self.prompt
+    }
+
+    /// The engine has taken the request. A stream has its HTTP header now, so that it can be kept alive.
+    #[total]
+    pub fn open(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ opened self.now }
+    {
+        if self.streams() {
+            frames::push_head(out);
+        }
+    }
+
+    /// The engine has begun, and so many tokens of the prompt were there already.
+    #[total]
+    pub fn begin(&mut self, cached: u64, out: &mut Vec<u8>)
+        ensures then { self.new ≡ (begun self.old cached).1 }
+        ensures tells { out.new ≡ out.old ++ (begun self.old cached).0 }
+    {
+        self.cached = cached;
+        if let Way::Stream(_, voice) = &self.way {
+            voice.begin(out, self.head, self.prompt, cached, self.echo.as_slice());
+        }
+    }
+
+    /// Notes that some numbers may grow by three times as much, and one more. If they could get too large, it says no.
+    #[total]
+    fn grow(&mut self, by: usize) -> bool
+        ensures { self.new ≡ record self.old { size = (specs.grown self.old.size by).0 } }
+        ensures fits { result ≡ (specs.grown self.old.size by).1 }
+    {
+        let by = by as u64;
+        if by >= MANY || self.size >= MANY {
+            return false;
+        }
+        self.size += 3 * by + 1;
+        true
+    }
+
+    /// The engine made these tokens, in one step. `done` says that they are the last ones, and why: 1 for the end of
+    /// the text, 2 for the limit, and 3 if the request was cancelled.
+    #[total]
+    pub fn take(self, vocabulary: &Vocabulary, tokens: &[u32], done: Option<u8>, out: &mut Vec<u8>) -> Then
+        ensures then { result ≡ (taken vocabulary.now self tokens.now done).1 }
+        ensures tells { out.new ≡ out.old ++ (taken vocabulary.now self tokens.now done).0 }
+    {
+        let mut job = self;
+        if !job.grow(tokens.len()) {
+            job.fail(Fault::Long, out);
+            return Then::Fails(done.is_none());
+        }
+        let letters = job.text.take(vocabulary, tokens, done);
+        let ends = job.text.run.end.is_some();
+        let (events, reader) = find(job.reader.take(), letters.as_slice(), ends);
+        job.reader = reader;
+        if !job.grow(events.len()) {
+            job.fail(Fault::Long, out);
+            return Then::Fails(done.is_none());
+        }
+        job.seen.see(events.as_slice());
+        job.tell(events, out);
+        if !ends {
+            return Then::Goes(job);
+        }
+        let runs = job.text.run.runs;
+        job.finish(out);
+        Then::Over(runs)
+    }
+    /// Adds the events to the answer.
+    #[total]
+    fn tell(&mut self, events: Vec<Event>, out: &mut Vec<u8>)
+        requires { Few self.old.text self.old.way self.old.prompt (self.old.size - 3 * length events) }
+        requires { 3 * length events ≤ self.old.size }
+        requires { self.old.size < 2 ^ 63 }
+        ensures then { self.new ≡ record self.old { way = (specs.told self.old.head self.old.way events).1 } }
+        ensures tells { out.new ≡ out.old ++ (specs.told self.old.head self.old.way events).0 }
+    {
+        let head = self.head;
+        match &mut self.way {
+            Way::Whole(all) => {
+                let mut events = events;
+                all.append(&mut events);
+            }
+            Way::Stream(teller, voice) => {
+                let mut deltas = Vec::new();
+                teller.tell::<Tidied>(events.as_slice(), &mut deltas);
+                voice.push_all(out, head, deltas.as_slice());
+            }
+        }
+    }
+
+    /// The answer is over, and this is its end.
+    #[total]
+    fn finish(self, out: &mut Vec<u8>)
+        requires { specs.is_over self.text ≡ true }
+        ensures { out.new ≡ out.old ++ finished self }
+    {
+        let Job { head, kind, text, seen, way, echo, prompt, cached, .. } = self;
+        let Some(end) = &text.run.end else {
+            return;
+        };
+        let thought = match kind {
+            Kind::Chat => Some(text.run.thought),
+            _ => None,
+        };
+        let counts = Counts { prompt, cached, written: text.run.used, thought };
+        match way {
+            Way::Whole(events) => push_whole(out, kind, head, echo, events.as_slice(), end, &counts),
+            Way::Stream(_, voice) => voice.finish(out, head, end, seen.broken, seen.calls, &counts),
+        }
+    }
+
+    /// The answer can't be finished. The client is told why.
+    #[total]
+    pub fn fail(self, fault: Fault, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ failed self fault }
+    {
+        push_fault(out, self.kind, self.streams(), fault);
+    }
+}

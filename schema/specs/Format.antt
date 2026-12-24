@@ -1,0 +1,98 @@
+-- What a request says of the form of its answer.
+
+from Rattle.schema.specs.Allow use Refused
+from Rattle.schema.specs.Numbers use is_empty
+from Rattle.schema.specs.Read use and_then, is
+from Rattle.schema.specs.Words use ascii
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list-back, json-Entry-list-view, json-Json as Json
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub or_else : {A : Type 0} → Option A → Option A → Option A
+or_else none other = other
+or_else (some it) _ = some it
+
+-- If a name is there twice, the last one counts.
+abbrev pub find_last : (name : List ℕ) → List Entry → Option Json
+find_last _ [] = none
+find_last name (Entry.make key value ∷ rest) = or_else (find_last name rest) (cond (text_eq key name) (some value) none)
+
+abbrev pub is_null : Json → Bool
+is_null Json.Null = true
+is_null _ = false
+
+abbrev pub any_object : Json
+any_object = Json.Obj (json-Entry-list-back [ Entry.make (ascii "type") (Json.Str (ascii "object")) ])
+
+abbrev pub text_of : Option Json → List ℕ
+text_of (some (Json.Str text)) = text
+text_of _ = []
+
+abbrev pub only : (with_schema : Bool) → List Entry → Bool
+only _ [] = true
+only with_schema (Entry.make key value ∷ rest) =
+    (is_null value || is key "type" || (with_schema && is key "json_schema")) && only with_schema rest
+
+abbrev pub may_have : (inline : Bool) → List ℕ → Bool
+may_have inline key = is key "name" || is key "schema" || is key "strict" || is key "description" || (inline && is key "type")
+
+abbrev pub fields_fine : (inline : Bool) → List Entry → Bool
+fields_fine _ [] = true
+fields_fine inline (Entry.make key value ∷ rest) = (is_null value || may_have inline key) && fields_fine inline rest
+
+abbrev pub is_flag : Option Json → Bool
+is_flag none = true
+is_flag (some Json.Null) = true
+is_flag (some (Json.Bool _)) = true
+is_flag (some _) = false
+
+abbrev pub is_words : Option Json → Bool
+is_words none = true
+is_words (some Json.Null) = true
+is_words (some (Json.Str _)) = true
+is_words (some _) = false
+
+-- The schema has a name, and nothing else is said that isn't known.
+abbrev pub wrapped : (inline : Bool) → List Entry → Option Json
+wrapped inline entries =
+    cond (fields_fine inline entries && not (is_empty (text_of (find_last (ascii "name") entries)))
+        && is_flag (find_last (ascii "strict") entries) && is_words (find_last (ascii "description") entries))
+      (find_last (ascii "schema") entries) none
+
+-- ## The two forms
+--
+-- There is nothing if it is wrong, `some none` if any text is right, and otherwise a schema.
+
+abbrev pub asked : Option Json → Option (Option Json)
+asked none = none
+asked (some schema) = some (some schema)
+
+abbrev pub plain_or : (kind : List ℕ) → List Entry → Option (Option Json) → Option (Option Json)
+plain_or kind entries other =
+    cond (is kind "text") (cond (only false entries) (some none) none)
+      (cond (is kind "json_object") (cond (only false entries) (some (some any_object)) none) (cond (is kind "json_schema") other none))
+
+abbrev pub inside_of : Option Json → Option (Option Json)
+inside_of (some (Json.Obj entries)) = asked (wrapped false (json-Entry-list-view entries))
+inside_of _ = none
+
+abbrev pub chat_format : Json → Option (Option Json)
+chat_format (Json.Obj entries) =
+    plain_or (text_of (find_last (ascii "type") (json-Entry-list-view entries))) (json-Entry-list-view entries)
+      (cond (only true (json-Entry-list-view entries)) (inside_of (find_last (ascii "json_schema") (json-Entry-list-view entries))) none)
+chat_format _ = none
+
+abbrev pub inline_format : Json → Option (Option Json)
+inline_format (Json.Obj entries) =
+    plain_or (text_of (find_last (ascii "type") (json-Entry-list-view entries))) (json-Entry-list-view entries)
+      (asked (wrapped true (json-Entry-list-view entries)))
+inline_format _ = none
+
+abbrev pub NoFormat : Option (Option Json) → Type 0
+NoFormat none = Unit {0}
+NoFormat (some none) = ⊥
+NoFormat (some (some schema)) = Refused schema

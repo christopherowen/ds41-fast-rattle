@@ -1,37 +1,15 @@
-//! A head's row in one 1214 layer and where it lives in a four-rank balanced v2 shard.
-//! The mover supplies the four products, the layer's table and the validated shard header.
+//! Which rows the Engram's layers look up, who has them, and who gets them.
+//!
+//! Ports of the decisions in `src/engine/07_engram_store.cuh` and `include/ds41_engram_*.hpp`. `docs/engram.md` says
+//! which of them a default run reaches. The Rust crate `mover-engram` has the same functions, and moves the bytes.
 
 #![targets("x86_64-linux")]
+#![total(derives)]
 
-/// The four products are compressed token times multiplier, newest first. Heads 0..8 use two, 8..16 three,
-/// and 16..24 all four. `first` and `count` are this head's offset and prime.
-#[total]
-pub fn row(head: u32, first: u32, count: u32, a: u64, b: u64, c: u64, d: u64) -> u64
-    requires valid { (head < 24) × (0 < count) }
-    ensures { result ≡ specs.row first count (specs.mix head a b c d) }
-{
-    let two = a ^ b;
-    let hash = if head < 8 { two } else if head < 16 { two ^ c } else { two ^ c ^ d };
-    first as u64 + hash % count as u64
-}
-
-/// `start` is the head's local start, or u64::MAX on a rank without this head.
-#[total]
-pub fn local(rank: u32, head: u32, first: u32, count: u32, start: u64, global: u64) -> Option<u64>
-    requires room { head < 24 → head % 4 ≡ rank → start + count ≤ 18446744073709551616 }
-    ensures { result ≡ cond (specs.owns rank head first count global) (Some (specs.local start first global)) None }
-{
-    if head >= 24 || rank != head % 4 || global < first as u64 || global >= first as u64 + count as u64 {
-        return None;
-    }
-    Some(start + (global - first as u64))
-}
-
-/// The page to read, and where to copy from in that page. `base` is the header's `data_offset_bytes`.
-#[total]
-pub fn packed(base: u64, index: u64) -> (u64, u64)
-    requires fits { specs.page base index + 4096 ≤ 18446744073709551616 }
-    ensures { result ≡ (specs.page base index, specs.within index) }
-{
-    (base + index / 15 * 4096, index % 15 * 264)
-}
+pub mod cache;
+pub mod hash;
+pub mod once;
+pub mod passes;
+pub mod runs;
+pub mod share;
+pub mod table;

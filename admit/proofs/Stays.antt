@@ -9,14 +9,14 @@ from Rattle.admit.crate.proofs.Lists use
     promised-more
 from Rattle.admit.specs.Memory use
     All, HasPages, Sound, active_of, active_slots, is_parked, parked_slots, promised, tokens_in, touch, touched, users,
-    without, without_active
+    wanted, without, without_active
 from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs use count, held
 from Rattle.pool.specs.Slots use
     HasLess, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Unshared, entries_of, fork_takes, pages, sum, table_of
 from Rattle.pool.specs.Sums use held-less, held-none, sum-all, sum-least, sum-more, sum-most, sum-same
-from Rattle.pool.types use slots-Slots as Slots
+from Rattle.pool.types use Backing, slots-Slots as Slots
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb
 from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
@@ -236,13 +236,13 @@ HasAtMost tables one = (source : ℕ) → source < 4 → length (table_of one.sl
 
 pub held-few : (active : List Active) (tables : List (List ℕ)) → All (HasAtMost tables) active
     → ((slot source : ℕ) → source < 4 → count slot (active_slots active) ≡ 0 → table_of slot source tables ≡ [])
-    → 128 * held tables ≤ 5 * promised active + 504 * length active
+    → held tables ≤ wanted active
 held-few [] tables _ empty =
     omega only (held-none tables λ at.
       ap (λ n. get_or tables n []) {x = at} {y = 4 * (at / 4) + (at - 4 * (at / 4))} omega
         ∙ empty (at / 4) (at - 4 * (at / 4)) omega refl)
 held-few (one ∷ rest) tables (here, later) empty =
-    omega only (takes-few one.end, clear-held one.slot 4 tables,
+    omega only (clear-held one.slot 4 tables,
       held-few rest (clear one.slot 4 tables) (all-turn {all = rest} fewer later) still-empty,
       four)
   where
@@ -269,14 +269,25 @@ below-or _ zero = inr omega
 below-or zero (suc _) = inl omega
 below-or (suc a) (suc b) = elim (below-or a b) [ inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
 
--- Whatever fits by its tokens has enough free pages, and a slot.
-pub cold-fits : {slots : Slots} {active : List Active} {count capacity end free : ℕ} → Sound slots [] active count capacity
-    → length active < count → promised active + end ≤ capacity
-    → length slots.pool.holders ≤ free + held slots.pool.tables
+pub wanted-few : (active : List Active) → 128 * wanted active ≤ 5 * promised active + 504 * length active
+wanted-few [] = omega
+wanted-few (one ∷ rest) = omega only (takes-few one.end, wanted-few rest)
+
+-- If all pages have memory, they are enough for whatever fits by its tokens.
+pub never-short : {slots : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ} (end : ℕ)
+    → Sound slots parked active count capacity → length active < count → promised active + end ≤ capacity
+    → wanted active + fork_takes 0 end ≤ length slots.pool.holders
+never-short {active} end sound some few =
+    omega only (sound.enough, some, few, takes-few end, wanted-few active)
+
+-- If nothing is parked and enough pages have memory, enough are free.
+pub cold-fits : {slots : Slots} {active : List Active} {count capacity end free away : ℕ} → Sound slots [] active count capacity
+    → wanted active + fork_takes 0 end + away ≤ length slots.pool.holders
+    → length slots.pool.holders ≤ free + away + held slots.pool.tables
     → length slots.entries ≡ length slots.pool.tables
     → fork_takes 0 end ≤ free
-cold-fits {slots} {active} {count = many} {capacity} {end} sound some few all size =
-    omega only (sound.enough, some, few, all, takes-few end, held-few active slots.pool.tables at-most empty)
+cold-fits {slots} {active} {count = many} {capacity} {end} sound there all size =
+    omega only (there, all, held-few active slots.pool.tables at-most empty)
   where
     at-most : All (HasAtMost slots.pool.tables) active
     at-most = all-turn {all = active} (λ one ok source below. omega only (ok.1 source below)) sound.active_have
@@ -286,3 +297,62 @@ cold-fits {slots} {active} {count = many} {capacity} {end} sound some few all si
       | inl here ↦ (sound.unused slot here (omega only none)).0 source below
       | inr outside ↦ native.List.get_or-eq_default slots.pool.tables [] (omega only (outside, size, sound.size))
     ]
+
+-- ## What the requests want has memory
+
+pub wanted-more : (a b : List Active) → wanted (a ++ b) ≡ wanted a + wanted b
+wanted-more [] _ = omega
+wanted-more (one ∷ rest) b = omega only (wanted-more rest b)
+
+pub wanted-less : (slot : ℕ) (all : List Active) → wanted (without_active slot all) ≤ wanted all
+wanted-less _ [] = omega
+wanted-less slot (one ∷ rest) = on (eqb one.slot slot) (wanted-less slot rest)
+  where
+    on : (test : Bool) → wanted (without_active slot rest) ≤ wanted rest
+        → wanted (cond test (without_active slot rest) (one ∷ without_active slot rest)) ≤ fork_takes 0 one.end + wanted rest
+    on true less = omega only less
+    on false less = omega only less
+
+one-wanted : (slot : ℕ) (all : List Active) {it : Active} → active_of slot all ≡ Some it
+    → wanted (without_active slot all) + fork_takes 0 it.end ≤ wanted all
+one-wanted _ [] never = absurd (grind only never)
+one-wanted slot (one ∷ rest) {it} there = on (eqb one.slot slot) there (wanted-less slot rest) (one-wanted slot rest)
+  where
+    on : (test : Bool) → cond test (Some one) (active_of slot rest) ≡ Some it → wanted (without_active slot rest) ≤ wanted rest
+        → (active_of slot rest ≡ Some it → wanted (without_active slot rest) + fork_takes 0 it.end ≤ wanted rest)
+        → wanted (cond test (without_active slot rest) (one ∷ without_active slot rest)) + fork_takes 0 it.end
+          ≤ fork_takes 0 one.end + wanted rest
+    on true is less _ = omega only (less, ap (λ got. fork_takes 0 (active-end got)) is)
+    on false is _ more = omega only (more is)
+
+mod _ {backing backing' : Backing} {all all' : ℕ} {active : List Active} (same : backing' ≡ backing) (no_page_lost : all' ≡ all) where
+  pub still-there : {active' : List Active} → wanted active + length backing.away ≤ all → wanted active' ≤ wanted active
+      → wanted active' + length backing'.away ≤ all'
+  still-there there less = omega only (there, less, ap (λ (those : Backing). length those.away) same, no_page_lost)
+
+  pub one-more-there : (one : Active) → wanted active + fork_takes 0 one.end + length backing.away ≤ all
+      → wanted (active ++ [ one ]) + length backing'.away ≤ all'
+  one-more-there one there =
+      omega only (there, wanted-more active [ one ], ap (λ (those : Backing). length those.away) same, no_page_lost)
+
+  pub pages-again : (slot : ℕ) {one : Active} → wanted active + length backing.away ≤ all → active_of slot active ≡ Some one
+      → wanted (without_active slot active) + fork_takes 0 one.end + length backing'.away ≤ all'
+  pages-again slot there some =
+      omega only (there, one-wanted slot active some, ap (λ (those : Backing). length those.away) same, no_page_lost)
+
+-- What it says of the slots says nothing of which pages have memory.
+pub still-sound : {slots slots' : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ}
+    → slots'.entries ≡ slots.entries → slots'.pool.tables ≡ slots.pool.tables → slots'.pool.holders ≡ slots.pool.holders
+    → Sound slots parked active count capacity → Sound slots' parked active count capacity
+still-sound {slots} {slots'} {parked} {active} {count} {capacity} entries tables holders sound = record {
+  size = rw entries sound.size;
+  few = sound.few;
+  apart = sound.apart;
+  inside = sound.inside;
+  unused = λ slot inside nobody. rw (entries, tables) (sound.unused slot inside nobody);
+  holds = λ slot inside. rw entries (sound.holds slot inside);
+  parked_hold = rw entries sound.parked_hold;
+  active_have = rw (entries, tables) sound.active_have;
+  fits = sound.fits;
+  enough = rw holders sound.enough;
+}

@@ -6,8 +6,7 @@ use std::vec::Vec;
 
 ghost { from Rattle.answers.specs use arguments, openai_call, openai_calls, param_field };
 
-/// Writes the value of a parameter that isn't text, `format_non_string_param_json`. That has to read JSON, so the
-/// package `json` has it.
+/// Writes the value of a parameter that isn't text. `tidy::Tidied` is the server's way.
 pub trait Tidy {
     ghost tidied: { List ℕ → List ℕ };
 

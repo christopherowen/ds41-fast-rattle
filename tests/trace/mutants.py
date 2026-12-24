@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""mutants.py CRATE OUT: puts one bug at a time into `mover-disk` or `mover-ring`, and expects a check to fail.
+"""mutants.py CRATE OUT: puts one bug at a time into `mover-disk`, `mover-ring` or `mover`, and expects a check to fail.
 
-tests/mutants/CRATE has the bugs. OUT is the folder that `verbs/build.sh` or `disk/build.sh` filled. Run this in a copy
-of the tree, where `cargo --offline` works. MUTANTS=A,B,C takes only these bugs."""
+tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
+that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled. Run this in a copy of the tree, where `cargo --offline`
+works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`."""
 import os, pathlib, re, shutil, signal, subprocess, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent.parent
 crate, out = sys.argv[1], os.path.abspath(sys.argv[2])
 target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", root / crate / "target")) / "release"
-program, script = {"mover-disk": ("disk_run", "disk"), "mover-ring": ("ring_rank", "verbs")}[crate]
+programs, script = {"mover-disk": (["disk_run"], "disk/run.py"), "mover-ring": (["ring_rank"], "verbs/run.py"),
+    "mover": (["mover", "ringed", "traced"], "four.py")}[crate]
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
-    "mover-ring": ["ported 12 1", "same 2 1", "apart 6 1", "broken 30 1"]}[crate]
+    "mover-ring": ["ported 12 1", "same 2 1", "apart 6 1", "broken 30 1"], "mover": ["start 2", "misfit", "exam"]}[crate]
+how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
+tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
@@ -29,22 +33,26 @@ def put(file, to):
     shutil.copy(file, to)
 
 def build():
-    done = run("cargo", "build", "--offline", "--release", cwd=root / crate)
+    done = run("cargo", *how, cwd=root / crate)
     if done.returncode != 0: return done.stderr
-    put(target / program, f"{out}/{program}")
+    for program in programs: put(target / program, f"{out}/{program}")
 
 def check():
     """What fails first, or nothing."""
-    tests = run("cargo", "test", "--offline", "--release", cwd=root / crate)
+    tests = run("cargo", *tried, cwd=root / crate)
     if "could not compile" in tests.stderr: sys.exit(tests.stderr)
     if tests.returncode != 0: return "tests: " + " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M))
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
     for words in checks:
-        done = run(root / "tests/trace" / script / "run.py", out, *words.split())
+        done = run(root / "tests/trace" / script, out, *words.split())
         if done.returncode != 0:
-            return f"{words}: " + next((line.strip()[:100] for line in done.stdout.splitlines() if line), "")
+            lines = [line.strip()[:100] for line in done.stdout.splitlines() if line]
+            return f"{words}: " + next((line for line in lines if not line.startswith("ok ")), "")
+    if crate == "mover":
+        done = run(root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
+        if done.returncode != 0: return "real.sh: " + " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100]
 
 caught = 0
 if trouble := build() or check(): sys.exit(f"it fails without any bug: {trouble}")

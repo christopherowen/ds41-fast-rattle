@@ -93,6 +93,10 @@ pub enum Order {
     },
     /// `draft_dspark_block`. All slots get `count` drafts.
     Draft { count: u32, slots: Vec<Drafting> },
+    /// More guesses after the last `Draft`, as if it had guessed `token` at place `before`. That was for one slot, and
+    /// since then there were no other orders but `Map`, `Unmap`, `Experts` and this one.
+    /// `draft_dspark_fork_continuation`.
+    Follow { before: u32, token: u32, wanted: u32 },
     /// Ends the check of drafts. `exec_worker_truncate_locked`.
     Cut { slots: Vec<Cut> },
     /// Gives slots the state that another one had at `base`. `prepare_fork_slots`.
@@ -115,6 +119,9 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
+    /// Which experts the rows of the last pass got. Only for rank 0, after a decode pass of up to 64 rows. The planner
+    /// of branches goes by it. `get_last_tetris_row_eids`.
+    Experts,
 }
 
 /// What the mover says to an order.
@@ -126,10 +133,35 @@ pub enum Answer {
     /// To `Run` and `Sample`: a token for each row that the pass was asked for, in their order. `None` if a row had
     /// numbers that aren't any.
     Tokens(Vec<Option<u32>>),
-    /// To `Draft`: `count` tokens for each slot, and for each the bits of the float that says how sure the drafter is.
-    Drafts { tokens: Vec<u32>, sure: Vec<u32> },
+    /// To `Draft` and `Follow`.
+    Drafts(Drafts),
+    /// To `Experts`: twelve words for each row of the last pass, in its order. They have six experts for layer 8, and
+    /// then as many for layers 16, 24 and 36, two in a word with the first one in the low half.
+    Experts(Vec<u32>),
     /// The last answer. The mover ends, and what the GPU has is lost.
     Failed(String),
+}
+
+/// Guesses. The chances are the bits of floats, and so is how sure the drafter is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drafts {
+    /// To `Draft`: `count` tokens for each slot, one slot after the other. To `Follow`: those that were wanted. A draft
+    /// ends where there is no token.
+    pub tokens: Vec<Option<u32>>,
+    /// For each of them how sure the drafter is. `Follow` doesn't say.
+    pub sure: Vec<u32>,
+    /// And how likely it is that the model chooses the same. The noise of the choice is known.
+    pub seen: Vec<u32>,
+    /// If `Draft` was for one slot, the second and the third token for each guess.
+    pub other: Vec<Guess>,
+    /// Then also up to two guesses that would come after the second token of the first one, if that has one.
+    pub after: Vec<Guess>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guess {
+    pub token: Option<u32>,
+    pub chance: u32,
 }
 
 impl Sample {
@@ -156,6 +188,18 @@ impl Sample {
 fn put_each<T>(to: &mut Vec<u32>, all: &[T], mut put: impl FnMut(&mut Vec<u32>, &T)) {
     to.push(count(all.len()));
     all.iter().for_each(|each| put(to, each));
+}
+
+/// Two words for each. The list has its length in words in front, as the others do.
+fn put_guesses(to: &mut Vec<u32>, all: &[Guess]) {
+    to.push(count(2 * all.len()));
+    all.iter().for_each(|guess| to.extend([guess.token.unwrap_or(ABSENT), guess.chance]));
+}
+
+/// Reads such a list. If one word is left over, it is missing when the list is written again.
+fn guesses(from: &mut Reader<'_>) -> Vec<Guess> {
+    let guess = |two: &[u32]| Guess { token: Some(two[0]).filter(|&token| token != ABSENT), chance: two[1] };
+    from.list().chunks_exact(2).map(guess).collect()
 }
 
 /// Slots of a list, of which none may be there twice.
@@ -189,6 +233,8 @@ impl Order {
             Self::Sample { .. } => 15,
             Self::Ahead { .. } => 16,
             Self::Stop => 17,
+            Self::Experts => 32,
+            Self::Follow { .. } => 56,
         }
     }
 
@@ -201,7 +247,7 @@ impl Order {
                 put_text(to, pack);
             }
             Self::Map { slabs } | Self::Unmap { slabs } => put_list(to, slabs),
-            Self::Warm | Self::Stop => {}
+            Self::Warm | Self::Stop | Self::Experts => {}
             Self::Run { as_many, asked, work } => {
                 to.push(u32::from(*as_many));
                 put_each(to, asked, |to, asked| {
@@ -217,6 +263,7 @@ impl Order {
                     slot.sample.put(to);
                 });
             }
+            Self::Follow { before, token, wanted } => to.extend([*before, *token, *wanted]),
             Self::Cut { slots } => put_each(to, slots, |to, cut| to.extend([cut.slot, cut.length, cut.rows])),
             Self::Branch { slot, base, branches } => {
                 to.extend([*slot, *base]);
@@ -297,6 +344,11 @@ impl Order {
             },
             16 => Self::Ahead { slot: from.word(), from: from.word(), tokens: from.list() },
             17 => Self::Stop,
+            32 => Self::Experts,
+            56 => {
+                let [before, token, wanted] = from.words();
+                Self::Follow { before, token, wanted }
+            }
             _ => return Err(Error::new(format!("there is no order {kind}"))),
         };
         check!(order.words() == words, "order {kind} has {} words that nobody writes", words.len());
@@ -327,9 +379,14 @@ impl Order {
                 check_slots(slots.iter().map(|slot| slot.slot))?;
                 for slot in slots {
                     check!((slot.token as usize) < crate::model::VOCABULARY, "token {} isn't one", slot.token);
-                    check!(slot.position < LONGEST && slot.depth <= *count, "slot {} can't draft so", slot.slot);
+                    let goes = (1..LONGEST).contains(&slot.position) && (1..=*count).contains(&slot.depth);
+                    check!(goes, "slot {} can't draft so", slot.slot);
                     slot.sample.check()?;
                 }
+            }
+            Self::Follow { before, token, wanted } => {
+                check!((*token as usize) < crate::model::VOCABULARY, "token {token} isn't one");
+                check!((1..=2).contains(wanted) && *before < 8 - wanted, "{wanted} guesses after place {before}");
             }
             Self::Cut { slots } => {
                 check_slots(slots.iter().map(|cut| cut.slot))?;
@@ -362,7 +419,7 @@ impl Order {
                 check!(*from as usize + tokens.len() <= LONGEST as usize, "tokens past the end");
                 check!(tokens.iter().all(|&token| (token as usize) < crate::model::VOCABULARY), "a token isn't one");
             }
-            Self::Warm | Self::Forget { .. } | Self::Stop => {}
+            Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
         Ok(())
     }
@@ -374,8 +431,9 @@ impl Answer {
             Self::Done => 1,
             Self::Full => 2,
             Self::Tokens(_) => 3,
-            Self::Drafts { .. } => 4,
+            Self::Drafts(_) => 4,
             Self::Failed(_) => 5,
+            Self::Experts(_) => 32,
         }
     }
 
@@ -386,11 +444,15 @@ impl Answer {
             Self::Tokens(tokens) => {
                 put_each(&mut words, tokens, |to, token| to.push(token.unwrap_or(ABSENT)));
             }
-            Self::Drafts { tokens, sure } => {
-                put_list(&mut words, tokens);
-                put_list(&mut words, sure);
+            Self::Drafts(drafts) => {
+                put_each(&mut words, &drafts.tokens, |to, token| to.push(token.unwrap_or(ABSENT)));
+                put_list(&mut words, &drafts.sure);
+                put_list(&mut words, &drafts.seen);
+                put_guesses(&mut words, &drafts.other);
+                put_guesses(&mut words, &drafts.after);
             }
             Self::Failed(why) => put_text(&mut words, why),
+            Self::Experts(of) => put_list(&mut words, of),
         }
         words
     }
@@ -402,8 +464,15 @@ impl Answer {
             1 => Self::Done,
             2 => Self::Full,
             3 => Self::Tokens(from.each(Reader::small)),
-            4 => Self::Drafts { tokens: from.list(), sure: from.list() },
+            4 => Self::Drafts(Drafts {
+                tokens: from.each(Reader::small),
+                sure: from.list(),
+                seen: from.list(),
+                other: guesses(from),
+                after: guesses(from),
+            }),
             5 => Self::Failed(from.text()),
+            32 => Self::Experts(from.list()),
             _ => return Err(Error::new(format!("there is no answer {kind}"))),
         };
         check!(answer.words() == words, "answer {kind} has {} words that nobody writes", words.len());
@@ -428,6 +497,7 @@ pub(crate) mod tests {
             Order::Warm,
             Order::Run { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
             Order::Draft { count: 5, slots: vec![drafting(0), drafting(9)] },
+            Order::Follow { before: 3, token: 7, wanted: 1 },
             Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
             Order::Branch { slot: 1, base: 7, branches: vec![Branch { slot: 2, depth: 1, length: 9 }] },
             Order::Join { slot: 1, winner: None, kept: 0 },
@@ -439,6 +509,7 @@ pub(crate) mod tests {
             Order::Replay { slot: 4, from: 128, kept: 256 },
             Order::Sample { slots: vec![Sampling { slot: 1, position: 105, sample }] },
             Order::Ahead { slot: 1, from: 105, tokens: vec![4, 5] },
+            Order::Experts,
             Order::Stop,
         ]
     }
@@ -452,8 +523,16 @@ pub(crate) mod tests {
             Answer::Done,
             Answer::Full,
             Answer::Tokens(vec![Some(5), None]),
-            Answer::Drafts { tokens: vec![1, 2], sure: vec![3, 4] },
+            Answer::Drafts(Drafts::default()),
+            Answer::Drafts(Drafts {
+                tokens: vec![Some(1), None],
+                sure: vec![3, 4],
+                seen: vec![5, 6],
+                other: vec![Guess { token: Some(7), chance: 8 }, Guess { token: None, chance: 0 }],
+                after: vec![Guess { token: Some(9), chance: 10 }],
+            }),
             Answer::Failed("no memory".into()),
+            Answer::Experts(vec![7 << 16 | 5; 12]),
         ];
         for answer in answers {
             assert_eq!(Answer::read(answer.kind(), &answer.words()), Ok(answer));
@@ -493,6 +572,16 @@ pub(crate) mod tests {
         assert!(refused(Order::Replay { slot: 0, from: 2, kept: 1 }));
         assert!(refused(Order::Load { rank: 4, rows: 8192, pages: 1, slab: 1, checks: false, pack: "a".into() }));
         assert!(refused(Order::Draft { count: 9, slots: vec![] }));
+        let draft = |position, depth| Order::Draft {
+            count: 3,
+            slots: vec![Drafting { slot: 1, token: 5, position, depth, sample }],
+        };
+        assert!(!refused(draft(1, 1)) && !refused(draft(LONGEST - 1, 3)));
+        assert!(refused(draft(0, 1)) && refused(draft(LONGEST, 1)) && refused(draft(1, 0)) && refused(draft(1, 4)));
+        let follow = |before, wanted| Order::Follow { before, token: 5, wanted };
+        assert!(!refused(follow(0, 1)) && !refused(follow(6, 1)) && !refused(follow(5, 2)));
+        assert!(refused(follow(7, 1)) && refused(follow(6, 2)) && refused(follow(0, 0)) && refused(follow(0, 3)));
+        assert!(refused(follow(u32::MAX, 1)) && refused(Order::Follow { before: 0, token: 129_280, wanted: 1 }));
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));

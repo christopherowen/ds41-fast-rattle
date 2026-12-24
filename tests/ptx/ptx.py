@@ -136,6 +136,14 @@ class Call:
     def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None, aligned=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs, self.aligned = name, grid, block, list(args), shared, only, sets, jobs, aligned or {}
 
 
+class Fixed(np.ndarray): pass
+
+
+def fixed(array):
+    """The same numbers, marked as ones that no launch writes, like the weights. A kernel may read them while the one before still runs."""
+    return np.asarray(array).view(Fixed)
+
+
 def fresh(array):
     """A copy at an address that is a multiple of 128."""
     raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
@@ -218,12 +226,16 @@ class Pair:
             if not waited[1]: return "it doesn't wait for the kernel before, as the C++ does (griddepcontrol.wait)"
             for n, bits in soon[1].items():
                 more = bits & ~soon[0].get(n, 0)
+                # Which tasks a block takes before it waits depends on the other blocks, so the C++ may read weights early that it didn't here.
+                if isinstance(buffers[n], Fixed): more &= 2
                 if more: return f'it {"writes" if more & 2 else "reads"} {n} before it waits for the kernel before, and the C++ only after'
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
             if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
         first = unlinked(linked({n: fresh(b) for n, b in buffers.items()}, links), links)
         self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
+        written = [n for n in self.changed if isinstance(buffers[n], Fixed)]
+        if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
     def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None):

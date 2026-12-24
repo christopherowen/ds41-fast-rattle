@@ -1,0 +1,485 @@
+//! The parameters of a request.
+
+ghost {
+    from Rattle.ask.specs use
+        IsFloat, allowed, allowed_in, allows, bits_of, effort_by, effort_from, effort_number, effort_of, effort_said,
+        effort_word, eos_of, field_at, field_of, given, in_field, in_field_at, is_on, is_there, open_params, open_rest,
+        options_of, other_effort, other_options, other_params, other_rest, read_or, salt_of, sampling_fault, seed_from,
+        seed_of, thinking_allowed, tokens_from, text_in, tokens_of, top_k_from, top_k_of, unless_null, usual_heat
+};
+ghost { from Rattle.ask.types use Float };
+
+use crate::whole::{float_of, whole_of};
+use crate::{Fault, Float, Options, Params, Whole};
+use decimal::Both;
+use http::bytes::is_same;
+use json::Json;
+use std::vec::Vec;
+
+/// A request gets so many tokens at most.
+pub const MOST_TOKENS: u64 = 131_072;
+const USUAL_TOKENS: u32 = 8192;
+const LONGEST_SALT: usize = 4096;
+/// The bits of an `f64` that is 1.
+const ONE: u64 = 4_607_182_418_800_017_408;
+
+/// A field, or nothing.
+#[total]
+pub fn field<'a>(value: &'a Json, name: &[u8]) -> Option<&'a Json>
+    ensures { elim result [ Some found ↦ Some found.now | None ↦ None ] ≡ field_at name.now value.now }
+{
+    value.get(name)
+}
+
+/// The text of a field that is one.
+#[total]
+pub fn text_in<'a>(value: Option<&'a Json>) -> Option<&'a Vec<u8>>
+    ensures {
+        elim result [ Some text ↦ Some text.now | None ↦ None ]
+          ≡ text_in (elim value [ Some value ↦ Some value.now | None ↦ None ])
+    }
+{
+    match value {
+        Some(Json::Str(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// A field that isn't null.
+#[total]
+pub fn given<'a>(root: &'a Json, name: &[u8]) -> Option<&'a Json>
+    ensures {
+        elim result [ Some value ↦ Some value.now | None ↦ None ]
+        ≡ unless_null (field_at name.now root.now)
+    }
+{
+    let value = field(root, name)?;
+    match value {
+        Json::Null => None,
+        _ => Some(value),
+    }
+}
+
+#[total]
+fn allowed(value: Option<&Json>) -> bool
+    ensures { result ≡ allowed (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Bool(is)) => *is,
+        _ => true,
+    }
+}
+
+#[total]
+fn allows(value: &Json) -> bool
+    ensures { result ≡ allows value.now }
+{
+    allowed(field(value, b"enable_thinking")) && allowed(field(value, b"thinking"))
+}
+
+/// If nothing in a request says that the model may not think.
+#[total]
+pub fn thinking_allowed(root: &Json) -> bool
+    ensures { result ≡ thinking_allowed root.now }
+{
+    if !allows(root) {
+        return false;
+    }
+    match field(root, b"chat_template_kwargs") {
+        Some(more) => allows(more),
+        None => true,
+    }
+}
+
+#[total]
+fn top_k_of(value: Option<&Json>) -> Option<u32>
+    ensures { result ≡ top_k_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Some(0);
+    };
+    let Json::Num(text) = value else {
+        return None;
+    };
+    let whole = whole_of(text)?;
+    if whole.negative {
+        return if whole.size <= 1 { Some(0) } else { None };
+    }
+    if whole.size <= 2_147_483_647 { Some(whole.size as u32) } else { None }
+}
+
+/// Nothing inside of something is a request without a seed. The original is `parse_seed`.
+#[total]
+fn seed_of(value: Option<&Json>) -> Option<Option<u64>>
+    ensures { result ≡ seed_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Some(None);
+    };
+    let Json::Num(text) = value else {
+        return None;
+    };
+    let whole = whole_of(text)?;
+    if !whole.negative {
+        return Some(Some(whole.size));
+    }
+    if whole.size == 0 {
+        return Some(Some(0));
+    }
+    if whole.size <= 9_223_372_036_854_775_808 { Some(Some(18_446_744_073_709_551_615 - whole.size + 1)) } else { None }
+}
+
+#[total]
+fn tokens_of(usual: u32, value: Option<&Json>) -> Option<u32>
+    ensures { result ≡ tokens_of usual (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Some(usual);
+    };
+    let Json::Num(text) = value else {
+        return None;
+    };
+    let whole = whole_of(text)?;
+    if whole.negative || whole.size == 0 || whole.size > 9_223_372_036_854_775_807 {
+        return None;
+    }
+    if whole.size < MOST_TOKENS { Some(whole.size as u32) } else { Some(MOST_TOKENS as u32) }
+}
+
+#[total]
+fn effort_word(text: &[u8]) -> Option<u32>
+    ensures { result ≡ effort_word text.now }
+{
+    if is_same(text, b"none") {
+        return Some(0);
+    }
+    if is_same(text, b"minimal") || is_same(text, b"low") {
+        return Some(50);
+    }
+    if is_same(text, b"medium") || is_same(text, b"high") || is_same(text, b"xhigh") {
+        return Some(75);
+    }
+    if is_same(text, b"max") { Some(100) } else { None }
+}
+
+#[total]
+fn effort_of(value: Option<&Json>) -> Option<u32>
+    ensures { result ≡ effort_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Some(75);
+    };
+    match value {
+        Json::Str(text) => effort_word(text),
+        Json::Num(text) => {
+            let whole = whole_of(text)?;
+            let most = if whole.negative { 0 } else { 100 };
+            if whole.size <= most { Some(whole.size as u32) } else { None }
+        }
+        _ => None,
+    }
+}
+
+#[total]
+fn read_or(usual: Both, value: Float) -> Option<Both>
+    ensures { result ≡ read_or usual value }
+{
+    match value {
+        Float::Absent => Some(usual),
+        Float::NoFloat => None,
+        Float::Read(both) => Some(both),
+    }
+}
+
+#[total]
+fn sampling_fault(t: Both, p: Both, k: u32) -> Option<Fault>
+    ensures { result ≡ sampling_fault t p k }
+{
+    if t.negative && t.double > 0 {
+        return Some(Fault::Temperature);
+    }
+    if t.single >= 2_139_095_040 {
+        return Some(Fault::Temperature);
+    }
+    if t.double > 0 && t.single == 0 {
+        return Some(Fault::Temperature);
+    }
+    if p.negative || p.single == 0 || p.double > ONE {
+        return Some(Fault::TopP);
+    }
+    if t.double == 0 {
+        return None;
+    }
+    if p.double < ONE {
+        return Some(Fault::WithTopP);
+    }
+    if k > 0 { Some(Fault::WithTopK) } else { None }
+}
+
+#[total]
+fn bits_of(both: Both) -> u32
+    requires { both.single < 2139095040 }
+    ensures { result ≡ bits_of both }
+{
+    if both.negative { 2_147_483_648 + both.single } else { both.single }
+}
+
+/// The parameters of `/v1/chat/completions`, or the first thing that is wrong with them. The original is
+/// `parse_chat_req_params`.
+///
+/// The contract names what the two fields say as numbers, and gives the rest as a function of them and of the request.
+#[total]
+pub fn open_params(root: &Json) -> Result<Params, Fault>
+    ensures {
+        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
+          × (result ≡ open_params temperature top_p root.now)
+    }
+{
+    let temperature = float_of(field(root, b"temperature"));
+    let top_p = float_of(field(root, b"top_p"));
+    let float_one = Both { negative: false, double: ONE, single: 1_065_353_216 };
+    let Some(t) = read_or(float_one, temperature) else {
+        return Err(Fault::TemperatureNumber);
+    };
+    let Some(p) = read_or(float_one, top_p) else {
+        return Err(Fault::TopPNumber);
+    };
+    let Some(k) = top_k_of(given(root, b"top_k")) else {
+        return Err(Fault::TopK);
+    };
+    if let Some(fault) = sampling_fault(t, p, k) {
+        return Err(fault);
+    }
+    let Some(seed) = seed_of(given(root, b"seed")) else {
+        return Err(Fault::Seed);
+    };
+    let Some(limit) = tokens_of(USUAL_TOKENS, given(root, b"max_completion_tokens")) else {
+        return Err(Fault::MaxCompletion);
+    };
+    let Some(max_tokens) = tokens_of(limit, given(root, b"max_tokens")) else {
+        return Err(Fault::MaxTokens);
+    };
+    let Some(effort) = effort_of(given(root, b"reasoning_effort")) else {
+        return Err(Fault::Effort);
+    };
+    let effort = if thinking_allowed(root) { effort } else { 0 };
+    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort })
+}
+
+/// The same for `/v1/completions`, where nothing thinks. The original is `parse_completion_req_params`.
+#[total]
+pub fn completion_params(root: &Json) -> Result<Params, Fault>
+    ensures {
+        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
+          × (result ≡ elim (open_params temperature top_p root.now) [
+              | Err fault ↦ Err fault
+              | Ok it ↦ Ok (record { seed = it.seed; temperature = it.temperature; top_p = it.top_p; top_k = it.top_k;
+                max_tokens = it.max_tokens; effort = 0; })
+            ])
+    }
+{
+    let it = open_params(root)?;
+    Ok(Params {
+        seed: it.seed,
+        temperature: it.temperature,
+        top_p: it.top_p,
+        top_k: it.top_k,
+        max_tokens: it.max_tokens,
+        effort: 0,
+    })
+}
+
+#[total]
+fn is_on(value: Option<&Json>) -> bool
+    ensures { result ≡ is_on (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Str(text)) => is_same(text, b"enabled") || is_same(text, b"adaptive"),
+        _ => false,
+    }
+}
+
+#[total]
+fn in_field<'a>(name: &[u8], value: Option<&'a Json>) -> Option<&'a Json>
+    ensures {
+        elim result [ Some value ↦ Some value.now | None ↦ None ]
+        ≡ in_field_at name.now (elim value [ Some value ↦ Some value.now | None ↦ None ])
+    }
+{
+    field(value?, name)
+}
+
+#[total]
+fn effort_by(budget: Float) -> u32
+    ensures { result ≡ effort_by budget }
+{
+    let Float::Read(both) = budget else {
+        return 75;
+    };
+    if both.negative || both.double == 0 {
+        return 75;
+    }
+    if both.double < 4_656_724_213_724_348_416 {
+        25
+    } else if both.double < 4_665_729_763_711_647_744 {
+        50
+    } else if both.double < 4_672_484_888_274_796_544 {
+        75
+    } else {
+        100
+    }
+}
+
+#[total]
+fn effort_number(usual: u32, whole: Option<Whole>) -> u32
+    ensures { result ≡ effort_number usual whole }
+{
+    let Some(whole) = whole else {
+        return usual;
+    };
+    if whole.negative {
+        return if whole.size <= 2_147_483_648 { 0 } else { usual };
+    }
+    if whole.size > 2_147_483_647 {
+        return usual;
+    }
+    if whole.size < 100 { whole.size as u32 } else { 100 }
+}
+
+#[total]
+fn effort_said(usual: u32, value: Option<&Json>) -> u32
+    ensures { result ≡ effort_said usual (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Str(text)) => match effort_word(text) {
+            Some(effort) => effort,
+            None => usual,
+        },
+        Some(Json::Num(text)) => effort_number(usual, whole_of(text)),
+        _ => usual,
+    }
+}
+
+/// How much the model may think. The original is `anthropic_thinking_config`.
+#[total]
+fn other_effort(budget: Float, root: &Json) -> u32
+    ensures { result ≡ other_effort budget root.now }
+{
+    if !thinking_allowed(root) {
+        return 0;
+    }
+    if !is_on(in_field(b"type", field(root, b"thinking"))) {
+        return 0;
+    }
+    effort_said(effort_by(budget), in_field(b"effort", field(root, b"output_config")))
+}
+
+/// How much a request of `/v1/messages` has the model think. The count of its tokens needs that alone.
+#[total]
+pub fn effort_in(root: &Json) -> u32
+    ensures {
+        (budget : Float) × IsFloat (in_field "budget_tokens" (field_of "thinking" root.now)) budget
+          × (result ≡ other_effort budget root.now)
+    }
+{
+    let budget = float_of(in_field(b"budget_tokens", field(root, b"thinking")));
+    other_effort(budget, root)
+}
+
+/// The parameters of `/v1/messages`, or the first thing that is wrong with them. The original is
+/// `parse_anthropic_req_params`.
+#[total]
+pub fn other_params(root: &Json) -> Result<Params, Fault>
+    ensures {
+        (temperature top_p budget : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
+          × IsFloat (in_field "budget_tokens" (field_of "thinking" root.now)) budget
+            × (result ≡ other_params temperature top_p budget root.now)
+    }
+{
+    let temperature = float_of(field(root, b"temperature"));
+    let top_p = float_of(field(root, b"top_p"));
+    let budget = float_of(in_field(b"budget_tokens", field(root, b"thinking")));
+    let float_one = Both { negative: false, double: ONE, single: 1_065_353_216 };
+    let Some(max_tokens) = tokens_of(USUAL_TOKENS, given(root, b"max_tokens")) else {
+        return Err(Fault::MaxTokens);
+    };
+    let Some(p) = read_or(float_one, top_p) else {
+        return Err(Fault::TopPNumber);
+    };
+    let Some(k) = top_k_of(given(root, b"top_k")) else {
+        return Err(Fault::TopK);
+    };
+    let usual = if p.negative || p.double < ONE || k > 0 {
+        Both { negative: false, double: 0, single: 0 }
+    } else {
+        float_one
+    };
+    let Some(t) = read_or(usual, temperature) else {
+        return Err(Fault::TemperatureNumber);
+    };
+    if let Some(fault) = sampling_fault(t, p, k) {
+        return Err(fault);
+    }
+    let Some(seed) = seed_of(given(root, b"seed")) else {
+        return Err(Fault::Seed);
+    };
+    let effort = other_effort(budget, root);
+    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort })
+}
+
+#[total]
+fn eos_of(value: Option<&Json>) -> Result<bool, Fault>
+    ensures { result ≡ eos_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        None => Ok(false),
+        Some(Json::Bool(is)) => Ok(*is),
+        Some(_) => Err(Fault::IgnoreEos),
+    }
+}
+
+#[total]
+fn salt_of(value: Option<&Json>) -> Result<Option<Vec<u8>>, Fault>
+    ensures { result ≡ salt_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let Json::Str(text) = value else {
+        return Err(Fault::Salt);
+    };
+    if text.len() == 0 {
+        return Err(Fault::SaltEmpty);
+    }
+    if text.len() > LONGEST_SALT {
+        return Err(Fault::SaltLong);
+    }
+    let mut salt = Vec::new();
+    salt.extend_from_copies(text);
+    Ok(Some(salt))
+}
+
+/// The original is `parse_submit_opts`. `salts` gives a salt its number.
+#[total]
+pub fn options_of(root: &Json) -> Result<Options, Fault>
+    ensures { result ≡ options_of root.now }
+{
+    let ignore_eos = eos_of(given(root, b"ignore_eos"))?;
+    let salt = salt_of(given(root, b"cache_salt"))?;
+    Ok(Options { salt, ignore_eos })
+}
+
+/// What of them the other interface was given, which has none. The original is
+/// `reject_unsupported_anthropic_submit_opts`.
+#[total]
+pub fn other_options(root: &Json) -> Option<Fault>
+    ensures { result ≡ other_options root.now }
+{
+    if given(root, b"cache_salt").is_some() {
+        return Some(Fault::SaltGiven);
+    }
+    if given(root, b"ignore_eos").is_some() { Some(Fault::EosGiven) } else { None }
+}

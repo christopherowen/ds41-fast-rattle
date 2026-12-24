@@ -64,6 +64,15 @@ impl Pages {
         Ok(Self { device: device.clone(), spaces: Vec::new(), granule, pages, slab, mapped })
     }
 
+    /// How many there can be, and how many come and go together.
+    pub fn count(&self) -> usize {
+        self.pages
+    }
+
+    pub fn slab(&self) -> usize {
+        self.slab
+    }
+
     /// The addresses of a buffer with so many elements in each page. Nothing is behind them yet. `reserve_buffers`.
     pub fn reserve<T: Plain>(&mut self, name: &str, per_page: usize) -> Result<Buffer<T>> {
         check!(!self.mapped.contains(&true), "`{name}` comes after the first slab");

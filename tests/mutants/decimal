@@ -1,0 +1,253 @@
+        carry = sum / LIMB;
+    }
+    if carry != 0 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+/// The limb at a place
+=>
+        carry = sum / LIMB;
+    }
+    out
+}
+
+/// The limb at a place
+----
+    if borrow == 0 { Some(out) } else { None }
+=>
+    Some(out)
+----
+        carry = sum / LIMB;
+        at += 1;
+=>
+        carry = 0;
+        at += 1;
+----
+    let mut more = left;
+=>
+    let mut more = 0;
+----
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+=>
+    let digits = times_long(den, bits % format.hidden);
+----
+    shifted(&digits, (bits / format.hidden - 1) as usize)
+=>
+    shifted(&digits, (bits / format.hidden) as usize)
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = at_most(&both, &twice);
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = !at_most(&twice, &both);
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = false;
+----
+    let mut high = format.ones * format.hidden;
+=>
+    let mut high = format.ones * format.hidden - 1;
+----
+low: 1074,
+=>
+low: 1075,
+----
+ones: 255 }
+=>
+ones: 254 }
+----
+        value = value * 10 + digit.saturating_sub(48) as u64;
+        if value > MOST {
+            value = MOST;
+        }
+=>
+        value = (value * 10 + digit.saturating_sub(48) as u64) % MOST;
+----
+    let first = if falls || is_at(text, sign, b'+') { sign + 1 } else { sign };
+=>
+    let first = if falls { sign + 1 } else { sign };
+----
+    if end == first || end != text.len() {
+=>
+    if end == first {
+----
+    read_exponent(text, end, negative, digits, end - first)
+=>
+    read_exponent(text, end, negative, digits, 0)
+----
+        (0, number.places as u64 + number.exponent)
+=>
+        (0, number.exponent)
+----
+    if rise >= 310 {
+=>
+    if rise >= 290 {
+----
+    if fall >= count as u64 + 330 {
+=>
+    if fall >= 330 {
+----
+    if count > MOST_DIGITS {
+        return None;
+    }
+
+=>
+
+----
+    Some(if number.negative { 2_147_483_648 + size } else { size })
+=>
+    Some(size)
+----
+    if n <= most { Some(n) } else { None }
+=>
+    if n < most { Some(n) } else { None }
+----
+    if n >= least && n <= most { Some(n) } else { None }
+=>
+    if n <= most { Some(n) } else { None }
+----
+    if is_below && (!is_above || is_nearer) {
+        return Some(low);
+=>
+    if is_below {
+        return Some(low);
+----
+    if is_above { Some(low + 1) } else { None }
+=>
+    None
+----
+    let is_nearer = !at_most(&middle, &times(&scales.value, 2, 0));
+=>
+    let is_nearer = !at_most(&middle, &scales.value);
+----
+    if bits % 2 == 1 {
+        !at_most(twice, before) && !at_most(after, twice)
+=>
+    if bits % 2 == 1 {
+        at_most(before, twice) && at_most(twice, after)
+----
+        at_most(before, twice) && at_most(twice, after)
+    }
+=>
+        !at_most(twice, before) && !at_most(after, twice)
+    }
+----
+    let after = plus(&value, &units_of(DOUBLE, bits + 1, &den));
+=>
+    let after = plus(&value, &units_of(DOUBLE, bits, &den));
+----
+    let above = plus(&middle, &scales.unit);
+=>
+    let above = plus(&below, &scales.unit);
+----
+        low = low_from(bits, &scales, low * 10);
+=>
+        low = low_from(bits, &scales, low);
+----
+    while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
+=>
+    while !at_most(&scales.value, &times_long(&scales.unit, low + 1)) {
+----
+    let after = times(&scales.after, 10, 0);
+=>
+    let after = times(&scales.after, 9, 0);
+----
+    Some(Size { negative: number.negative, bits })
+=>
+    Some(Size { negative: false, bits })
+----
+    Some(Both { negative: number.negative, double, single })
+=>
+    Some(Both { negative: number.negative, double, single: single + 1 })
+----
+    let half = shifted(&one, 1087);
+=>
+    let half = shifted(&one, 1086);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = at_most(&half, left);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = !at_most(left, &half);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = if limb_at(left, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+----
+bits, &one), 1_000_000, 0), EVEN, 0);
+=>
+bits, &one), 1_000_000, 0), EVEN, 1);
+----
+const POINT: usize = 34;
+=>
+const POINT: usize = 33;
+----
+        left = (sum % by as u64) as u32;
+
+=>
+
+----
+        if high != 0 {
+            return false;
+        }
+=>
+        return high == 0;
+----
+    if !is_zero(&front) {
+        push_large(out, &front);
+    }
+=>
+    push_large(out, &front);
+----
+    push_digits(out, 6, rest as u64);
+=>
+    push_number(out, rest as u64);
+----
+    out.push(b'.');
+    push_digits(out, 6
+=>
+    push_digits(out, 6
+----
+    limbs.push((n / LIMB) as u32);
+
+=>
+
+----
+    nearest(DOUBLE, &num, &den, guess_quotient(part, all))
+=>
+    nearest(DOUBLE, &den, &num, guess_quotient(part, all))
+----
+        if !at_most(&units_of(format, guess, den), &value) {
+            high = guess;
+        } else {
+            low = guess;
+=>
+        {
+            low = guess;
+----
+            if !at_most(&units_of(format, guess + 1, den), &value) {
+                high = guess + 1;
+            }
+=>
+            high = guess + 1;
+----
+        scale *= 2;
+=>
+        scale *= 3;
+----
+    if n >= 10 {
+        push_number
+=>
+    if n > 10 {
+        push_number
+----
+        push_digits(out, count - 1, n / 10);
+=>
+        push_digits(out, count - 1, n);

@@ -2,25 +2,34 @@
 //! bytes, and answers. It decides nothing. `README.md` says how its parts fit together.
 
 pub mod branches;
+pub mod cards;
+pub mod cluster;
+pub mod cublaslt;
 pub mod device;
 pub mod drafter;
 pub mod engram;
 pub mod error;
+pub mod faults;
 pub mod kernels;
 pub mod layers;
+pub mod long;
 pub mod memory;
 pub mod model;
 pub mod mover;
 pub mod order;
 pub mod orders;
 pub mod pack;
+pub mod packed;
 pub mod pages;
 pub mod pass;
 pub mod passes;
 pub mod pipe;
+pub mod products;
 pub mod ring;
 mod sha256;
+pub mod slab;
 pub mod slots;
+pub mod tiles;
 pub mod weights;
 pub mod words;
 pub mod work;

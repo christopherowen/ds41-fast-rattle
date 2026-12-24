@@ -1,304 +1,159 @@
 //! All that connects one rank with the three others: `ClusterMesh` in `06_cluster_mesh.cuh`, as far as the ring needs
 //! it.
 //!
-//! The order is the C++'s: sockets, links, a meeting of all, the slabs, and the sizes that all have to agree about.
+//! A rank opens its cards and makes an `Offer`. The caller carries all four offers to all ranks, and decides whether
+//! they fit together. Then each rank connects, and once all have, each starts its thread. Nothing here waits for
+//! another rank before that.
 
 #![forbid(unsafe_code)]
 
-use crate::check;
-use crate::error::{During, Result};
+use crate::error::{During, Error, Result};
 use crate::hosts::Hosts;
 use crate::layout::{PEERS, RANKS, SLAB, checksum, fault};
-use crate::link::{Link, Meeting, Messages};
+use crate::link::{Card, Cards, Gid, Link, Messages, PATIENCE, Patience};
 use crate::memory::Memory;
-use crate::net;
 use crate::rounds::{BOTH_RAILS, ONE_PHASE, partner};
 use crate::serve::{Counts, Cpus, Server};
 use crate::slab::Slab;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use crate::{check, drive};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-/// How long a rank waits for the others while they start.
-pub const START: Duration = Duration::from_secs(180);
-const HANDSHAKE: u32 = 0x4453_5357;
-const MEETING: u32 = 0x524F_4345;
-const SLABS: u32 = 0x534C_4142;
-/// The most bytes of one exchange between CPUs, whether gathers use phases, and one more limit, which nothing here
-/// uses.
-const OTHER_SIZES: [u64; 3] = [12 << 20, 1, 0];
-
-/// Where the ranks are. Rank 0 listens at `port + 100 + rank` for each other rank, and the lower rank of a link at
-/// `port + 4 * lower + higher`.
-#[derive(Clone, Copy, Debug)]
-pub struct Addresses {
-    pub ranks: [Ipv4Addr; RANKS],
-    pub port: u16,
+/// What has to be the same on all ranks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    /// Of all places in the slab.
+    pub checksum: u64,
+    pub slab: u64,
+    /// From how many bytes on a piece uses both rails, and up to how many it goes without phases.
+    pub both_rails: u64,
+    pub one_phase: u64,
+    /// The most bytes of a rank's piece in one operation.
+    pub most: u64,
 }
 
-impl Addresses {
-    fn port(&self, offset: u32) -> Result<u16> {
-        u16::try_from(u32::from(self.port) + offset).during("there is no such port")
-    }
-}
-
-/// The sockets between rank 0 and the others. Rank 0 has three of them, and the others have one.
-pub struct Sockets {
-    me: u32,
-    streams: Vec<TcpStream>,
-}
-
-impl Sockets {
-    /// Connects, and makes sure that all ranks run the same model: `connect_control_sockets`.
-    fn connect(me: u32, addresses: &Addresses, layers: u32, end: Instant) -> Result<Self> {
-        let hello = |rank: u32| {
-            let mut bytes = [0; 16];
-            for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([HANDSHAKE, rank, RANKS as u32, layers]) {
-                to.copy_from_slice(&word.to_le_bytes());
-            }
-            bytes
-        };
-        if me == 0 {
-            // All listen first, so that the others may come in any order.
-            let listeners = (1..RANKS as u32).map(|rank| net::listen(addresses.ranks[0], addresses.port(100 + rank)?));
-            let listeners = listeners.collect::<Result<Vec<_>>>()?;
-            let streams = listeners
-                .iter()
-                .zip(1..)
-                .map(|(listener, rank)| net::accept(listener, end, &|| Ok(())).during(format!("rank {rank}")));
-            let sockets = Self { me, streams: streams.collect::<Result<_>>()? };
-            for (stream, rank) in sockets.streams.iter().zip(1..) {
-                check!(
-                    net::receive(stream, end).during(format!("rank {rank}"))? == hello(rank),
-                    "rank {rank} runs something else"
-                );
-            }
-            sockets.tell(&[hello(0); 3], end)?;
-            Ok(sockets)
-        } else {
-            let stream =
-                net::connect(SocketAddrV4::new(addresses.ranks[0], addresses.port(100 + me)?), end, &|| Ok(()))?;
-            net::send(&stream, &hello(me), end)?;
-            check!(net::receive(&stream, end)? == hello(0), "rank 0 runs something else");
-            Ok(Self { me, streams: vec![stream] })
+impl Sizes {
+    pub fn ours() -> Self {
+        Self {
+            checksum: checksum(),
+            slab: SLAB as u64,
+            both_rails: BOTH_RAILS,
+            one_phase: ONE_PHASE,
+            most: drive::most::SUM,
         }
-    }
-
-    /// The socket to a rank. The others only have one to rank 0.
-    pub fn to(&self, rank: u32) -> Result<&TcpStream> {
-        let found = if self.me == 0 { (rank as usize).checked_sub(1) } else { (rank == 0).then_some(0) };
-        found
-            .and_then(|i| self.streams.get(i))
-            .ok_or_else(|| crate::error::Error(format!("there is no socket to rank {rank}")))
-    }
-
-    /// Rank 0 tells each other rank something.
-    fn tell<const N: usize>(&self, texts: &[[u8; N]; PEERS], end: Instant) -> Result<()> {
-        for (stream, text) in self.streams.iter().zip(texts) {
-            net::send(stream, text, end)?;
-        }
-        Ok(())
-    }
-
-    /// Rank 0 hears something from all, and each other rank then hears what `answer` makes of it. Rank 0 gets it too.
-    fn agree<const N: usize>(
-        &self,
-        mine: [u8; N],
-        answer: impl Fn(&[[u8; N]; RANKS]) -> [[u8; N]; RANKS],
-        end: Instant,
-    ) -> Result<[u8; N]> {
-        if self.me != 0 {
-            net::send(&self.streams[0], &mine, end)?;
-            return net::receive(&self.streams[0], end);
-        }
-        let mut all = [mine; RANKS];
-        for (to, stream) in all[1..].iter_mut().zip(&self.streams) {
-            *to = net::receive(stream, end)?;
-        }
-        let [own, others @ ..] = answer(&all);
-        self.tell(&others, end)?;
-        Ok(own)
-    }
-
-    /// Fails if another rank has ended. Rank 0 sees that of all, and the others see it of rank 0, which then ends too.
-    fn are_open(&self) -> Result<()> {
-        self.streams.iter().try_for_each(net::is_open)
-    }
-
-    /// Goes on once all ranks are here: `control_ready_barrier`.
-    pub fn meet(&self, end: Instant) -> Result<()> {
-        let word = MEETING.to_le_bytes();
-        let all_said = |all: &[[u8; 4]; RANKS]| [if *all == [word; RANKS] { word } else { [0; 4] }; RANKS];
-        check!(self.agree(word, all_said, end)? == word, "the ranks aren't at the same point");
-        Ok(())
-    }
-
-    /// Whether all ranks say yes.
-    fn all(&self, yes: bool, end: Instant) -> Result<bool> {
-        let all_say = |all: &[[u8; 4]; RANKS]| [u32::from(all.iter().all(|word| *word != [0; 4])).to_le_bytes(); RANKS];
-        Ok(self.agree(u32::from(yes).to_le_bytes(), all_say, end)? != [0; 4])
     }
 }
 
-/// Where a rank's slab is, for one other rank: `DirectSlabMrInfo`.
+/// What one other rank needs to reach this one: the queue pairs of both rails, and the keys to the slab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct SlabAt {
-    address: u64,
-    bytes: u64,
-    keys: [u32; 2],
-    checksum: u64,
+pub struct Way {
+    pub cards: [Card; 2],
+    pub keys: [u32; 2],
 }
 
-/// Whether a rank's slab is ready, and where each other rank finds it: `SlabExchangeMsg`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Offer {
-    ready: bool,
-    slabs: [SlabAt; RANKS],
+/// What a rank tells the others about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub rank: u32,
+    pub sizes: Sizes,
+    /// Where its slab starts.
+    pub slab: u64,
+    pub gids: [Gid; 2],
+    /// The way to it for each other rank. The one for itself is empty.
+    pub ways: [Way; RANKS],
 }
 
 impl Offer {
-    const BYTES: usize = 8 + 32 * RANKS;
-
-    fn encode(&self) -> [u8; Self::BYTES] {
-        let mut bytes = [0; Self::BYTES];
-        bytes[..4].copy_from_slice(&SLABS.to_le_bytes());
-        bytes[4..8].copy_from_slice(&u32::from(self.ready).to_le_bytes());
-        for (to, slab) in bytes[8..].as_chunks_mut::<32>().0.iter_mut().zip(&self.slabs) {
-            to[..8].copy_from_slice(&slab.address.to_le_bytes());
-            to[8..16].copy_from_slice(&slab.bytes.to_le_bytes());
-            to[16..20].copy_from_slice(&slab.keys[0].to_le_bytes());
-            to[20..24].copy_from_slice(&slab.keys[1].to_le_bytes());
-            to[24..].copy_from_slice(&slab.checksum.to_le_bytes());
+    /// Fails if `me` can't connect with the rank that made this. That rank should have the number `rank`.
+    fn suits(&self, me: u32, rank: u32) -> Result<()> {
+        check!(self.rank == rank, "this is from rank {}", self.rank);
+        check!(self.sizes == Sizes::ours(), "it was built with other sizes");
+        check!(self.slab != 0 && self.slab.is_multiple_of(4096), "its slab doesn't start at a page");
+        for card in &self.ways[me as usize].cards {
+            check!(card.exchange.0 != 0 && card.direct.0 != 0 && card.address != 0, "a queue pair is missing");
         }
-        bytes
+        check!(!self.gids.contains(&[0; 16]), "a card has no address");
+        Ok(())
+    }
+}
+
+/// One rank that has opened its cards, and doesn't know the others yet, or not all of them.
+pub struct Opened {
+    me: u32,
+    links: [Link; PEERS],
+    slab: Arc<Slab>,
+    offer: Offer,
+    connected: bool,
+}
+
+impl Opened {
+    /// Opens the cards, makes the queue pairs for all others, and shows the cards the slab.
+    pub fn new(me: u32, cards: &Cards, slab: Arc<Slab>) -> Result<Self> {
+        check!((me as usize) < RANKS, "there is no rank {me}");
+        let open = |area| {
+            let rank = partner(me, area);
+            Link::open(cards, me < rank).during(format!("the link to rank {rank}"))
+        };
+        let links = [open(0)?, open(1)?, open(2)?];
+        let (slab_at, gids) = (slab.start() as u64, links[0].gids());
+        let offer = Offer { rank: me, sizes: Sizes::ours(), slab: slab_at, gids, ways: Default::default() };
+        let mut opened = Self { me, links, slab, offer, connected: false };
+        for (area, link) in opened.links.iter_mut().enumerate() {
+            let keys = link.register(&opened.slab).during("the cards can't use the slab")?;
+            opened.offer.ways[partner(me, area as u32) as usize] = Way { cards: link.cards(), keys };
+        }
+        Ok(opened)
     }
 
-    fn decode(bytes: &[u8; Self::BYTES]) -> Option<Self> {
-        let word = |at: usize| u32::from_le_bytes(std::array::from_fn(|i| bytes[at + i]));
-        let long = |at: usize| u64::from(word(at)) | u64::from(word(at + 4)) << 32;
-        let slab = |at: usize| SlabAt {
-            address: long(at),
-            bytes: long(at + 8),
-            keys: [word(at + 16), word(at + 20)],
-            checksum: long(at + 24),
-        };
-        (word(0) == SLABS).then(|| Self { ready: word(4) != 0, slabs: std::array::from_fn(|rank| slab(8 + 32 * rank)) })
+    pub fn offer(&self) -> &Offer {
+        &self.offer
     }
 
-    /// Gives each rank what the others have for it, if all are ready and have the same slab.
-    fn swap(all: &[[u8; Self::BYTES]; RANKS]) -> [[u8; Self::BYTES]; RANKS] {
-        let offers = all.each_ref().map(Self::decode);
-        let fine = |offer: &Option<Self>, rank: usize| {
-            let same = |slab: &SlabAt| slab.address != 0 && slab.bytes == SLAB as u64 && slab.checksum == checksum();
-            offer.is_some_and(|offer| offer.ready && (0..RANKS).all(|other| other == rank || same(&offer.slabs[other])))
-        };
-        let ready = offers.iter().enumerate().all(|(rank, offer)| fine(offer, rank));
-        std::array::from_fn(|rank| {
-            let of = |other: usize| {
-                offers[other].filter(|_| ready && other != rank).map_or(SlabAt::default(), |offer| offer.slabs[rank])
-            };
-            Self { ready, slabs: std::array::from_fn(of) }.encode()
-        })
+    pub fn slab(&self) -> &Arc<Slab> {
+        &self.slab
+    }
+
+    /// Connects with all others. Returns for each rank whether messages can go to and from it, as far as this end
+    /// knows.
+    pub fn connect(&mut self, offers: &[Offer; RANKS]) -> Result<[bool; RANKS]> {
+        check!(!self.connected, "the ranks are connected already");
+        check!(offers[self.me as usize] == self.offer, "rank {} has offered something else", self.me);
+        let mut messages = [false; RANKS];
+        for (area, link) in self.links.iter_mut().enumerate() {
+            let rank = partner(self.me, area as u32);
+            let offer = &offers[rank as usize];
+            offer.suits(self.me, rank).during(format!("the offer of rank {rank}"))?;
+            let way = &offer.ways[self.me as usize];
+            link.connect(&way.cards, &offer.gids).during(format!("the link to rank {rank}"))?;
+            link.bind(offer.slab, way.keys);
+            messages[rank as usize] = link.messages().is_some();
+        }
+        self.connected = true;
+        Ok(messages)
+    }
+
+    /// Starts the thread that serves the kernels. All ranks have to be connected.
+    pub fn start(self, cpus: Option<Cpus>) -> Result<Mesh> {
+        check!(self.connected, "the ranks aren't connected");
+        Mesh::start(self.me, self.links, self.slab, cpus)
     }
 }
 
 /// One rank of the running ring.
 pub struct Mesh {
     me: u32,
-    sockets: Sockets,
     server: Option<Server>,
     links: [Link; PEERS],
     slab: Arc<Slab>,
 }
 
 impl Mesh {
-    /// Connects with all others, and starts the thread that serves the kernels. All ranks have to call this within
-    /// `START`.
-    pub fn connect(me: u32, addresses: &Addresses, layers: u32, slab: Slab, cpus: Option<Cpus>) -> Result<Self> {
-        check!((me as usize) < RANKS, "there is no rank {me}");
-        let end = Instant::now() + START;
-        let sockets = Sockets::connect(me, addresses, layers, end).during("the sockets")?;
-        // In the order of the pairs, as all ranks have to take them.
-        let mut found: [Option<Link>; PEERS] = [None, None, None];
-        for low in 0..RANKS as u32 {
-            for high in low + 1..RANKS as u32 {
-                if me == low || me == high {
-                    let address = addresses.ranks[low as usize];
-                    let meeting = Meeting { address, port: addresses.port(4 * low + high)?, listens: me == low };
-                    found[(low ^ high) as usize - 1] = Some(
-                        Link::connect(meeting, end, &|| sockets.are_open())
-                            .during(format!("the link from {low} to {high}"))?,
-                    );
-                }
-            }
-        }
-        let [Some(one), Some(two), Some(three)] = found else {
-            return Err(crate::error::Error("a link is missing".into()));
-        };
-        sockets.meet(end)?;
-        let mut mesh = Self { me, sockets, server: None, links: [one, two, three], slab: Arc::new(slab) };
-        mesh.connect_slabs(cpus, Instant::now() + START)?;
-        Ok(mesh)
-    }
-
-    /// `exchange_and_bind_direct_slabs`, `exchange_and_agree_wire_thresholds`, and the start of the thread
-    fn connect_slabs(&mut self, cpus: Option<Cpus>, end: Instant) -> Result<()> {
-        let mut direct = Vec::new();
-        for link in &mut self.links {
-            direct.extend(link.take_direct());
-        }
-        let Ok(mut direct) = <[_; PEERS]>::try_from(direct) else {
-            return Err(crate::error::Error("a link is in use".into()));
-        };
-        // Whatever goes wrong here, the others hear of it.
-        let mut offer = Offer { ready: true, ..Offer::default() };
-        let mut trouble = None;
-        for (area, rails) in direct.iter_mut().enumerate() {
-            let mut keys = [0; 2];
-            for (key, rail) in keys.iter_mut().zip(rails) {
-                match rail.register(&self.slab) {
-                    Ok(found) => *key = found,
-                    Err(error) => trouble = trouble.or(Some(error)),
-                }
-            }
-            let slab = SlabAt { address: self.slab.start() as u64, bytes: SLAB as u64, keys, checksum: checksum() };
-            offer.slabs[partner(self.me, area as u32) as usize] = slab;
-        }
-        offer.ready = trouble.is_none();
-        let theirs = Offer::decode(&self.sockets.agree(offer.encode(), Offer::swap, end)?).filter(|offer| offer.ready);
-        if let Some(theirs) = &theirs {
-            for (area, rails) in direct.iter_mut().enumerate() {
-                let slab = theirs.slabs[partner(self.me, area as u32) as usize];
-                for (key, rail) in slab.keys.into_iter().zip(rails) {
-                    rail.bind(slab.address, key);
-                }
-            }
-        }
-        let connected = self.sockets.all(theirs.is_some(), end)?;
-        let agreed = if connected { self.agree_about_sizes(end) } else { Ok(()) };
-        if let (true, Ok(())) = (connected, &agreed) {
-            self.server = Some(Server::start(self.me, self.slab.clone(), direct, cpus)?);
-            return Ok(());
-        }
-        for (link, direct) in self.links.iter_mut().zip(direct) {
-            link.return_direct(direct);
-        }
-        agreed?;
-        Err(trouble.unwrap_or_else(|| crate::error::Error("the slabs of the ranks don't fit together".into())))
-    }
-
-    /// In the C++ the ranks take the most careful of what they have. Here the sizes are constants, and a rank that has
-    /// others is an error.
-    fn agree_about_sizes(&self, end: Instant) -> Result<()> {
-        let mut mine = [0; 40];
-        let sizes = [BOTH_RAILS, OTHER_SIZES[0], ONE_PHASE, OTHER_SIZES[1], OTHER_SIZES[2]];
-        for (to, size) in mine.as_chunks_mut::<8>().0.iter_mut().zip(sizes) {
-            to.copy_from_slice(&size.to_le_bytes());
-        }
-        let same =
-            |all: &[[u8; 40]; RANKS]| [if all.iter().all(|sizes| *sizes == mine) { mine } else { [0; 40] }; RANKS];
-        check!(self.sockets.agree(mine, same, end)? == mine, "the ranks were built with other sizes");
-        Ok(())
+    /// Starts the thread that serves the kernels. `links` lead to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, and both ends
+    /// of each are connected and bound to each other's slabs.
+    pub fn start(me: u32, mut links: [Link; PEERS], slab: Arc<Slab>, cpus: Option<Cpus>) -> Result<Self> {
+        let direct = links.iter_mut().filter_map(Link::take_direct).collect::<Vec<_>>();
+        let Ok(direct) = direct.try_into() else { return Err(Error("a link is in use".into())) };
+        let server = Server::start(me, slab.clone(), direct, cpus)?;
+        Ok(Self { me, server: Some(server), links, slab })
     }
 
     pub fn me(&self) -> u32 {
@@ -309,59 +164,52 @@ impl Mesh {
         &self.slab
     }
 
-    pub fn sockets(&self) -> &Sockets {
-        &self.sockets
-    }
-
     /// Lets the CPUs of all ranks exchange something. If it fails, then the ring stops too, because the ranks no longer
     /// agree.
     pub fn hosts<T>(&mut self, work: impl FnOnce(&mut Hosts<'_>) -> Result<T>) -> Result<T> {
-        self.is_well()?;
-        self.exchange(work)
-    }
-
-    /// `vote_bool_all_ranks`. A no (2) is recoverable. A fault (3) has to reach the other ranks even if the
-    /// GPU ring has stopped. Only the vote may still use the separate host links, which refuse a broken link.
-    pub fn vote(&mut self, yes: bool) -> Result<bool> {
-        let health = self.drain().and_then(|()| self.is_well());
-        let mine = if health.is_err() {
-            3u64
-        } else if yes {
-            1
-        } else {
-            2
-        };
-        self.exchange(|hosts| {
-            let all = hosts.small(&mine.to_le_bytes())?;
-            health?;
-            let mut agreed = true;
-            for (rank, &word) in all.as_chunks::<8>().0.iter().enumerate() {
-                let vote = u64::from_le_bytes(word);
-                check!(matches!(vote, 1 | 2), "rank {rank} reported a ring fault or an invalid vote: {vote}");
-                agreed &= vote == 1;
-            }
-            Ok(agreed)
-        })
-    }
-
-    fn exchange<T>(&mut self, work: impl FnOnce(&mut Hosts<'_>) -> Result<T>) -> Result<T> {
+        self.slab.is_well()?;
         let done = work(&mut Hosts { me: self.me, links: &mut self.links });
-        if done.is_err() {
+        if let Err(error) = &done {
+            self.slab.note(error.0.clone());
             self.slab.stop_for(fault::NETWORK);
         }
         done
+    }
+
+    /// Hears from all others over each link that later carries something else: a rank says its number. All ranks have
+    /// to call this at the same time, with the same `messages`. It says whether to use the queue pairs for messages.
+    pub fn greet(&mut self, messages: bool) -> Result<()> {
+        let me = self.me;
+        let heard = self.hosts(|hosts| hosts.small(&me.to_le_bytes()))?;
+        check!(heard.iter().copied().eq((0..RANKS as u32).flat_map(u32::to_le_bytes)), "the links cross: {heard:?}");
+        if !messages {
+            return Ok(());
+        }
+        // One of each pair sends. A queue pair that takes its answers works in both directions.
+        let none = |rank| Error(format!("there are no messages to rank {rank}"));
+        for rank in me + 1..RANKS as u32 {
+            self.messages(rank).ok_or_else(|| none(rank))?.send(&me.to_le_bytes(), 0)?;
+        }
+        for rank in me + 1..RANKS as u32 {
+            let link = self.messages(rank).ok_or_else(|| none(rank))?;
+            link.sent()?;
+            link.answered();
+        }
+        for rank in 0..me {
+            let (link, mut heard) = (self.messages(rank).ok_or_else(|| none(rank))?, Vec::new());
+            let mut patience = Patience::new(PATIENCE);
+            while !link.take(0, &mut heard)? {
+                check!(patience.lasts(), "no message came from rank {rank}");
+            }
+            check!(heard == rank.to_le_bytes(), "the message of rank {rank} says {heard:?}");
+        }
+        Ok(())
     }
 
     /// The queue pair for messages to or from another rank, if this rank could set it up. See `Link::messages` for what
     /// the ranks have to agree on first.
     pub fn messages(&mut self, rank: u32) -> Option<&mut Messages> {
         self.links.get_mut(((self.me ^ rank) as usize).checked_sub(1)?)?.messages()
-    }
-
-    /// Fails if the ring has stopped: `check_ring_fault`.
-    pub fn is_well(&self) -> Result<()> {
-        check!(self.slab.fault() == fault::NONE, "the ring has stopped: fault {}", self.slab.fault());
-        Ok(())
     }
 
     /// Waits until all that the kernels asked for has gone out.
@@ -399,54 +247,44 @@ impl Drop for Mesh {
 mod tests {
     use super::*;
 
-    fn offers() -> [Offer; RANKS] {
-        std::array::from_fn(|rank| Offer {
-            ready: true,
-            slabs: std::array::from_fn(|other| {
-                if rank == other {
-                    SlabAt::default()
-                } else {
-                    let key = (10 * rank + other) as u32;
-                    SlabAt {
-                        address: 4096 * (rank as u64 + 1),
-                        bytes: SLAB as u64,
-                        keys: [key, key + 100],
-                        checksum: checksum(),
-                    }
-                }
-            }),
-        })
+    fn offer(rank: u32) -> Offer {
+        let card = Card {
+            exchange: (1, 2),
+            key: 3,
+            address: 4096,
+            direct: (4, 5),
+            messages: (6, 7),
+            messages_key: 8,
+            messages_address: 4096,
+        };
+        let way = Way { cards: [card; 2], keys: [10, 11] };
+        Offer { rank, sizes: Sizes::ours(), slab: 1 << 30, gids: [[9; 16]; 2], ways: [way; RANKS] }
     }
 
     #[test]
-    fn everybody_gets_the_keys_for_it() {
-        let answers = Offer::swap(&offers().map(|offer| offer.encode()));
-        for (rank, answer) in answers.iter().enumerate() {
-            let answer = Offer::decode(answer).unwrap();
-            assert!(answer.ready);
-            for other in (0..RANKS).filter(|other| *other != rank) {
-                assert_eq!(answer.slabs[other], offers()[other].slabs[rank]);
-            }
-        }
-    }
-
-    #[test]
-    fn one_bad_slab_stops_all() {
-        let spoil: [fn(&mut Offer); 4] = [
-            |offer| offer.ready = false,
-            |offer| offer.slabs[0].address = 0,
-            |offer| offer.slabs[1].bytes -= 1,
-            |offer| offer.slabs[3].checksum ^= 1,
+    fn an_offer_has_to_suit() {
+        assert!(offer(2).suits(0, 2).is_ok());
+        let spoil: [fn(&mut Offer); 10] = [
+            |offer| offer.rank = 3,
+            |offer| offer.sizes.checksum ^= 1,
+            |offer| offer.sizes.slab -= 1,
+            |offer| offer.sizes.both_rails += 1,
+            |offer| offer.slab = 0,
+            |offer| offer.slab += 8,
+            |offer| offer.ways[0].cards[1].exchange.0 = 0,
+            |offer| offer.ways[0].cards[0].direct.0 = 0,
+            |offer| offer.ways[0].cards[0].address = 0,
+            |offer| offer.gids[1] = [0; 16],
         ];
-        for spoil in spoil {
-            let mut offers = offers();
-            spoil(&mut offers[2]);
-            for answer in Offer::swap(&offers.map(|offer| offer.encode())) {
-                assert_eq!(Offer::decode(&answer), Some(Offer::default()));
-            }
+        for (i, spoil) in spoil.into_iter().enumerate() {
+            let mut offer = offer(2);
+            spoil(&mut offer);
+            assert!(offer.suits(0, 2).is_err(), "{i}");
         }
-        let mut bytes = offers().map(|offer| offer.encode());
-        bytes[1][0] ^= 1;
-        assert!(Offer::swap(&bytes).iter().all(|answer| Offer::decode(answer) == Some(Offer::default())));
+        // What this rank doesn't use is up to the others.
+        let mut offer = offer(2);
+        offer.ways[1] = Way::default();
+        offer.ways[0].cards[0].messages = (0, 0);
+        assert!(offer.suits(0, 2).is_ok());
     }
 }
