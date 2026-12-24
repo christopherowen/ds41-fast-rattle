@@ -156,6 +156,12 @@ class Switch(whole.Whole):
             for _, order, _, answer in orders:
                 self.assertTrue(order and answer and answer[0] != FAILED, (rank, order, self.answer_of(answer)))
 
+    def went(self, *names):
+        """The engine has given these orders."""
+        if not whole.STRACE: return
+        given = {ORDERS.get(order[0]) for _, order, _, _ in self.said(0)}
+        self.assertLessEqual(set(names), given)
+
     # ---- The start, and what a client gets
 
     def start(self, expect=0, **settings):
@@ -212,8 +218,24 @@ class Switch(whole.Whole):
         self.stop()
         self.fine()
 
+    def test_a_conversation(self):
+        """A prompt that is long enough for a checkpoint, the same with more after it, and the same again."""
+        self.start()
+        dice = random.Random(2)
+        text = words(dice, 560)
+        first = self.ask(text, 2, 'a long one')
+        self.assertGreaterEqual(first['prompt_tokens'], 512)
+        more = self.ask(text + words(dice, 30), 2, 'the same with more after it')
+        self.assertGreaterEqual(more['prompt_tokens_details']['cached_tokens'], 512)
+        same = self.ask(text, 2, 'the same again')
+        self.assertGreaterEqual(same['prompt_tokens_details']['cached_tokens'], 512)
+        self.stop()
+        self.fine()
+        self.went('Keep', 'Restore')
+
     def test_a_dead_mover(self):
-        """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end."""
+        """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end. Who
+        starts it again too early is told so, and after that it works."""
         self.start()
         answer = Answer('/v1/completions', self.body('for long', 500, True), limit=1500)
         answer.until(1)
@@ -221,15 +243,19 @@ class Switch(whole.Whole):
         began = time.time()
         answer.whole()
         print(f'the client got {answer.bytes[-400:]!r} after {time.time() - began:.1f} s', file=sys.stderr, flush=True)
+        self.assertIn(b'event: error', answer.bytes)
+        # The movers of the others still wait for the data of rank 2.
+        self.assertRegex(self.start(expect=1), 'this rank runs already, as process [0-9]+. Stop it first')
         while any(whole.runs(self.keeper(rank)) for rank in range(4)):
             self.assertLess(time.time() - began, 300, self.logs())
             time.sleep(0.2)
         print(f'all have ended after {time.time() - began:.1f} s{self.logs()}', file=sys.stderr, flush=True)
         self.assertRegex(self.log(0), 'rank 2 is gone, or its mover failed')
-        # What `start.sh` wrote down about its processes stays until somebody stops them.
-        status, said = self.call('stop.sh')
-        self.assertEqual((status, said.count('had ended already')), (0, 4), said)
-        self.nothing_runs()
+        # What the first start wrote down about its processes is still there, and nobody has stopped anything.
+        for rank in range(4): self.assertTrue((self.run_dir(rank) / f'rank{rank}.pid').exists())
+        self.start()
+        self.ask('again', 2, 'after the second start')
+        self.stop()
 
     def test_another_pack(self):
         """Rank 1 has the pack of rank 2. `start.sh` has to say so, and to leave nothing behind."""
