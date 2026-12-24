@@ -10,11 +10,12 @@ use crate::layers::plan::{self, TRIMS};
 use crate::layers::{Form, Halves, Layers};
 use crate::model::{LAYERS, WINDOW};
 use crate::mover::Loaded;
-use crate::orders::{Answer, Asked};
+use crate::orders::Asked;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
+use ds41_core::slots::Candidate;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
@@ -22,7 +23,7 @@ use std::ops::RangeInclusive;
 /// of a short prompt waits for nothing else. `ring_prompt`.
 const COMPARED: RangeInclusive<usize> = 16..=128;
 
-pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
+pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candidate>> {
     let rows = work.rows();
     // How many tokens of a prompt that is alone come in later passes.
     let after = match (&work.parts[..], asked) {
@@ -65,7 +66,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     }
     if to < LAYERS {
         all.passes.paused = Some(Paused::stop(all, work, &halves)?);
-        return Ok(Answer::Tokens(Vec::new()));
+        return Ok(Vec::new());
     }
     let last = halves.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
     if let Some(last) = last {
@@ -87,7 +88,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         on.stream.finish()?;
         on.ring.check()?;
         engram.end()?;
-        return Ok(Answer::Tokens(Vec::new()));
+        return Ok(Vec::new());
     }
 
     // A token for the last row of each part.
@@ -116,13 +117,13 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     }
     on.stream.finish()?;
     on.ring.check()?;
-    let tokens = if compared {
-        vec![head::token(&head::best(head.sent_gathered()?, weights.rank))]
+    let rows = if compared {
+        vec![head::best(head.sent_gathered()?, weights.rank)]
     } else {
         super::by_host(on, weights, slots, head, &wanted)?
     };
     engram.end()?;
-    Ok(Answer::Tokens(tokens))
+    Ok(rows)
 }
 
 /// Makes the entries of all rows for the layers from 20 on, as the layer before has left the rows. They come from a

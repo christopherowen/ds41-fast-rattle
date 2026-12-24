@@ -389,6 +389,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
 | 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
+| 48 | `RunScored` | as for `Run` | Scored |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -403,9 +404,21 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
 | 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
+| 48 | `Scored` | for each row, token or none, then score (2 words) |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
+
+`RunScored` runs the same pass once. Its answer keeps the binary64 score of each winner after reduction,
+even when there is no token. A token is present exactly when the score is above −1e299 and below 1e300.
+There is no list length before the rows. The message length in words is three times their number, at most 576.
+A decode pass gives one row per physical row, including replay and drafts. A prompt end gives one per part.
+A pass that stops between layers or chooses nothing gives an empty `Scored`. The caller checks the row count against
+the pass before using any winner.
+
+The driver still gives `Run`. Only use `RunScored` when all ranks and movers know kind 48. An older mover stops
+on an unknown order. No mask is sent with this order. A low score alone cannot tell the engine that a grammar
+had no choice.
 
 Orders and answers from 32 on came later than the others. These numbers are given out, for both alike:
 
