@@ -1,0 +1,230 @@
+-- No conversation is kept for a connection that is gone. So clients can't fill the memory with conversations that
+-- nobody waits for. Start at `IsKept`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.clerk.specs.Rounds use One, Round, Starts, next_chance, taken
+from Rattle.clerk.types use Chance
+from Rattle.desk.specs.State use State
+from Rattle.desk.specs.Stays use StaysHere, closes, go_on-stays, is_here, tell-stays
+from Rattle.desk.specs.Step use Said, find, go_on, is_there, opens_in, tell
+from Rattle.desk.types use Act
+from Rattle.intake.types use Talk-Type as Talk
+from Rattle.replies.specs use End
+from Rattle.seat.specs use Place as Seated
+from Rattle.talks.specs use
+    answered, are_distinct, is_running, now_fresh, parent_of, running_from, running_with, without_it
+from Rattle.talks.types use Running, Talks
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- Each conversation belongs to a connection that is there, or that `rest` still closes.
+pub record IsKeptFor (rest : List Act) (desk : State) (talks : Talks) : Type 0 where
+  pub here : (number : ℕ) → is_running number talks.running ≡ true
+    → (is_here number desk || closes number rest) ≡ true
+  pub distinct : are_distinct talks.running ≡ true
+
+abbrev pub IsKept : State → Talks → Type 0
+IsKept desk talks = IsKeptFor [] desk talks
+
+-- ## Lists
+
+running-app : (number : ℕ) (one other : List Running)
+    → is_running number (one ++ other) ≡ (is_running number one || is_running number other)
+running-app _ [] _ = refl
+running-app number (_ ∷ rest) other = grind (running-app number rest other)
+
+fewer-run : (other number : ℕ) (running : List Running) → is_running other (without_it number running) ≡ true
+    → is_running other running ≡ true
+fewer-run _ _ [] is = is
+fewer-run other number (_ ∷ rest) is = grind (is, fewer-run other number rest)
+
+is-gone : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → is_running number (without_it number running) ≡ false
+is-gone _ [] _ = refl
+is-gone number (_ ∷ rest) is = grind (is, is-gone number rest)
+
+without-distinct : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → are_distinct (without_it number running) ≡ true
+without-distinct _ [] _ = refl
+without-distinct number (first ∷ rest) is =
+    grind (is, without-distinct number rest, fewer-run first.number number rest)
+
+distinct-more : (running : List Running) (one : Running) → are_distinct running ≡ true
+    → is_running one.number running ≡ false → are_distinct (running ++ (one ∷ [])) ≡ true
+distinct-more [] _ _ _ = refl
+distinct-more (first ∷ rest) one is not =
+    grind (is, not, distinct-more rest one, running-app first.number rest (one ∷ []))
+
+with-distinct : (number : ℕ) (end : Option End) (running : List Running) → are_distinct running ≡ true
+    → are_distinct (running_with number end running) ≡ true
+with-distinct number None running is = grind (without-distinct number running is)
+with-distinct number (Some end) running is =
+    distinct-more (without_it number running) _ (without-distinct number running is) (is-gone number running is)
+
+from-one : (other number : ℕ) (end : Option End) → is_running other (running_from number end) ≡ true
+    → eqb number other ≡ true
+from-one _ _ None never = absurd (grind only never)
+from-one other number (Some _) is = grind (is)
+
+with-run : (other number : ℕ) (end : Option End) (running : List Running)
+    → is_running other (running_with number end running) ≡ true
+    → (is_running other running || eqb number other) ≡ true
+with-run other number end running is =
+    grind (is, running-app other (without_it number running) (running_from number end),
+        fewer-run other number running, from-one other number end)
+
+-- ## One act
+
+there-opens : (place : Option Seated) → opens_in place ≡ true → is_there place ≡ true
+there-opens None never = absurd (grind only never)
+there-opens (Some _) _ = refl
+
+-- The connections stay, and the conversations are the same or fewer.
+stays-kept : (rest : List Act) (desk : State) (talks : Talks) (desk2 : State) (talks2 : Talks)
+    → StaysHere desk desk2 → ((number : ℕ) → is_running number talks2.running ≡ true
+      → is_running number talks.running ≡ true)
+    → are_distinct talks2.running ≡ true → IsKeptFor rest desk talks → IsKeptFor rest desk2 talks2
+stays-kept rest desk talks desk2 talks2 stays less distinct kept = record {
+  here = λ number is. either (is_here number desk) refl (closes number rest) (stays number)
+    (kept.here number (less number is));
+  distinct = distinct;
+}
+  where
+    either : (was : Bool) {before after : Bool} → before ≡ was → (closed : Bool)
+        → (before ≡ true → after ≡ true) → (before || closed) ≡ true → (after || closed) ≡ true
+    either true is _ then _ = grind only (then is)
+    either false is _ _ all = grind (is, all)
+
+same-kept : (rest : List Act) (desk : State) (talks : Talks) (desk2 : State) (talks2 : Talks) → desk2 ≡ desk
+    → talks2 ≡ talks → IsKeptFor rest desk talks → IsKeptFor rest desk2 talks2
+same-kept rest desk talks desk2 talks2 desk-is talks-is kept =
+    subst (λ it. IsKeptFor rest it talks2) (sym desk-is) (subst (λ it. IsKeptFor rest desk it) (sym talks-is) kept)
+
+starts-kept : (opens : Bool) (number : ℕ) (talk : Talk) (chance : Chance) (now : ℕ) (rest : List Act) (desk : State)
+    (talks : Talks) (desk2 : State) (talks2 : Talks) → opens_in (find number desk.spots) ≡ opens
+    → Starts opens number talk chance now desk talks desk2 talks2 → IsKeptFor rest desk talks
+    → IsKeptFor rest desk2 talks2
+starts-kept false _ _ _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is kept
+starts-kept true number talk chance now rest desk talks desk2 talks2 opens (task, begins, desk-is) kept =
+    let parent = parent_of talks talk now in
+    let begun : IsKeptFor rest desk talks2 = record {
+          here = λ other is.
+            let was = with-run other number parent talks.running
+                  (subst (λ running. is_running other running ≡ true) begins.running is) in
+            let there = there-opens (find number desk.spots) opens in
+            or-new other (is_running other talks.running) refl was there (kept.here other);
+          distinct = subst (λ running. are_distinct running ≡ true) (sym begins.running)
+            (with-distinct number parent talks.running kept.distinct);
+        } in
+    subst (λ it. IsKeptFor rest it talks2) (sym desk-is)
+      (stays-kept rest desk talks2 (go_on number task now chance.created chance.seed desk) talks2
+        (go_on-stays number task now chance.created chance.seed desk) (λ _ is. is) begun.distinct begun)
+  where
+    or-new : (other : ℕ) (ran : Bool) → is_running other talks.running ≡ ran
+        → (is_running other talks.running || eqb number other) ≡ true → is_there (find number desk.spots) ≡ true
+        → (is_running other talks.running ≡ true → (is_here other desk || closes other rest) ≡ true)
+        → (is_here other desk || closes other rest) ≡ true
+    or-new _ true is _ _ was = was is
+    or-new other false is new there _ =
+        let same : number ≡ other = grind (is, new) in
+        subst (λ it. (is_here it desk || closes it rest) ≡ true) same (grind (there))
+
+closed-kept : (number : ℕ) (rest : List Act) (desk : State) (talks talks2 : Talks)
+    → talks2.running ≡ without_it number talks.running → IsKeptFor (Act.Close number ∷ rest) desk talks
+    → IsKeptFor rest desk talks2
+closed-kept number rest desk talks talks2 running kept = record {
+  here = λ other is.
+    let still : is_running other (without_it number talks.running) ≡ true =
+          subst (λ it. is_running other it ≡ true) running is in
+    let was = kept.here other (fewer-run other number talks.running still) in
+    not-it other (eqb number other) refl still was;
+  distinct = subst (λ it. are_distinct it ≡ true) (sym running)
+    (without-distinct number talks.running kept.distinct);
+}
+  where
+    not-it : (other : ℕ) (same : Bool) → eqb number other ≡ same
+        → is_running other (without_it number talks.running) ≡ true
+        → (is_here other desk || closes other (Act.Close number ∷ rest)) ≡ true
+        → (is_here other desk || closes other rest) ≡ true
+    not-it other false apart _ was = grind only (apart, was)
+    not-it other true is still _ =
+        let same : number ≡ other = grind (is) in
+        let never = subst (λ it. is_running it (without_it number talks.running) ≡ false) same
+              (is-gone number talks.running kept.distinct) in
+        absurd (grind only (never, still))
+
+pub one-kept : (act : Act) (chance : Chance) (now : ℕ) (rest : List Act) (desk : State) (talks : Talks)
+    (desk2 : State) (talks2 : Talks) (left : List Act) → One act chance now desk talks desk2 talks2 left
+    → IsKeptFor (act ∷ rest) desk talks → IsKeptFor rest desk2 talks2
+one-kept (Act.Talk number talk) chance now rest desk talks desk2 talks2 _ (starts, _) kept =
+    starts-kept (opens_in (find number desk.spots)) number talk chance now rest desk talks desk2 talks2 refl starts
+      (record { here = kept.here; distinct = kept.distinct; })
+one-kept (Act.Order number order) _ now rest desk talks desk2 talks2 _ (orders, desk-is, _) kept =
+    let answer = Said (answered order (now_fresh now talks)) now in
+    let was : IsKeptFor rest desk talks = record { here = kept.here; distinct = kept.distinct; } in
+    subst (λ it. IsKeptFor rest it talks2) (sym desk-is)
+      (stays-kept rest desk talks (tell number answer now desk) talks2 (tell-stays number answer now desk)
+        (λ other is. subst (λ it. is_running other it ≡ true) orders.running is)
+        (subst (λ it. are_distinct it ≡ true) (sym orders.running) kept.distinct) was)
+one-kept (Act.Keep number stored) _ _ rest desk talks desk2 talks2 _ (keeps, desk-is, _) kept =
+    let was : IsKeptFor rest desk talks = record { here = kept.here; distinct = kept.distinct; } in
+    subst (λ it. IsKeptFor rest it talks2) (sym desk-is)
+      (stays-kept rest desk talks desk talks2 (λ _ is. is)
+        (λ other is. fewer-run other number talks.running
+          (subst (λ it. is_running other it ≡ true) keeps.running is))
+        (subst (λ it. are_distinct it ≡ true) (sym keeps.running)
+          (without-distinct number talks.running kept.distinct)) was)
+one-kept (Act.Close number) _ _ rest desk talks desk2 talks2 _ (closed, desk-is, _) kept =
+    subst (λ it. IsKeptFor rest it talks2) (sym desk-is)
+      (closed-kept number rest desk talks talks2 closed.running kept)
+one-kept (Act.Enter _ _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
+one-kept (Act.Cancel _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
+one-kept (Act.Look _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
+one-kept (Act.Page _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
+
+-- ## All acts
+
+round-kept : (acts : List Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
+    (talks2 : Talks) (left : List Act) → Round acts chance now desk talks desk2 talks2 left
+    → IsKeptFor acts desk talks → IsKeptFor [] desk2 talks2
+round-kept [] _ _ desk talks desk2 talks2 _ (desk-is, talks-is, _) kept =
+    same-kept [] desk talks desk2 talks2 desk-is talks-is kept
+round-kept (act ∷ rest) chance now desk talks desk2 talks2 _ (one, then, mine, others, is, more, _) kept =
+    round-kept rest (next_chance chance) now one then desk2 talks2 others more
+      (one-kept act chance now rest desk talks one then mine is kept)
+
+-- `desk` holds its acts until somebody takes them all.
+taken-kept : (desk : State) (talks : Talks) → IsKept desk talks → IsKeptFor desk.acts (taken desk) talks
+taken-kept desk talks kept = record {
+  here = λ number is. grind (kept.here number is);
+  distinct = kept.distinct;
+}
+
+pub all-kept : (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State) (talks2 : Talks)
+    (left : List Act) → Round desk.acts chance now (taken desk) talks desk2 talks2 left → IsKept desk talks
+    → IsKept desk2 talks2
+all-kept chance now desk talks desk2 talks2 left round kept =
+    round-kept desk.acts chance now (taken desk) talks desk2 talks2 left round (taken-kept desk talks kept)
+
+-- What `desk` does itself keeps this too: `Rattle.desk.specs.Stays` has a proof of `StaysHere` for all of it.
+pub desk-kept : (desk desk2 : State) (talks : Talks) → StaysHere desk desk2 → IsKept desk talks
+    → IsKept desk2 talks
+desk-kept desk desk2 talks stays kept = stays-kept [] desk talks desk2 talks stays (λ _ is. is) kept.distinct kept
+
+-- When all are gone, no conversation is left.
+pub none-kept : (desk : State) (talks : Talks) → IsKept desk talks → desk.spots ≡ [] → desk.acts ≡ []
+    → talks.running ≡ []
+none-kept desk talks kept spots acts = here talks.running (λ number is. grind (kept.here number is, spots, acts))
+  where
+    here : (running : List Running) → ((number : ℕ) → is_running number running ≡ true → false ≡ true)
+        → running ≡ []
+    here [] _ = refl
+    here (one ∷ _) never = absurd (never one.number (grind))

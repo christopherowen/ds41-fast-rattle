@@ -3,6 +3,7 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.clerk.crate.needs {𝓁} as goal
 from Rattle.clerk.crate.proofs.Plain use plain-append, round-plain, round-same
 from Rattle.clerk.specs use Round, are_plain, taken
+from Rattle.clerk.specs.Kept use all-kept
 from Rattle.desk.specs.State use view_desk
 from Rattle.desk.types use Act
 from std.Bool use true
@@ -54,3 +55,12 @@ carries-returns-clause-plain it =
           (view_desk it.args.desk.new) it.args.talks.new it.round-more.result it.round-more.ensures.value refl in
     subst (λ all. are_plain all ≡ true) (sym it.append.ensures.elements)
       (plain-append it.round-all.result it.round-more.result first last)
+
+pub carries-returns-clause-kept : goal.carries-returns-clause-kept-goal
+carries-returns-clause-kept it kept =
+    let old = view_desk it.args.desk.old in
+    let between = view_desk it.borrow-round-2.new in
+    all-kept it.args.chance it.args.now between it.borrow-round.new (view_desk it.args.desk.new) it.args.talks.new
+      it.round-more.result it.round-more.ensures.value
+      (all-kept it.args.chance it.args.now old it.args.talks.old between it.borrow-round.new it.round-all.result
+        it.round-all.ensures.value kept)

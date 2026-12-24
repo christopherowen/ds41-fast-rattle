@@ -11,6 +11,7 @@
 ghost {
     from Rattle.clerk.specs use are_plain, One, listed, long_hex, next_chance, next_name, Round, taken
 };
+ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk, State };
 ghost { from Rattle.desk.types use Act as ActOf };
 ghost { from Rattle.talks.types use Talks as TalksOf };
@@ -86,9 +87,10 @@ fn carry(desk: &mut Desk, talks: &mut Talks, act: Act, chance: Chance, now: u64)
 {
     match act {
         Act::Talk(number, talk) => {
-            let fresh = chance.fresh();
-            let task = talks.begin(number, talk, fresh, desk.sees(), now);
-            desk.go_on(number, task, now, chance.created, chance.seed);
+            if desk.opens(number) {
+                let task = talks.begin(number, talk, chance.fresh(), desk.sees(), now);
+                desk.go_on(number, task, now, chance.created, chance.seed);
+            }
             None
         }
         Act::Order(number, order) => {
@@ -130,6 +132,8 @@ fn round(desk: &mut Desk, talks: &mut Talks, chance: Chance, now: u64) -> Vec<Ac
 ///
 /// A new response asks the engine or gets an error, so there are new acts after the first round. Of these, `talks`
 /// only has to know which connections are closed.
+///
+/// No conversation is kept for a connection that is gone: `kept` says that this stays so, whatever the clients do.
 #[total]
 pub fn carries(desk: &mut Desk, talks: &mut Talks, chance: Chance, now: u64) -> Vec<Act>
     ensures rounds {
@@ -140,6 +144,7 @@ pub fn carries(desk: &mut Desk, talks: &mut Talks, chance: Chance, now: u64) -> 
     }
     ensures done { (view_desk desk.new).acts ≡ [] }
     ensures plain { are_plain result ≡ true }
+    ensures kept { IsKept (view_desk desk.old) talks.old → IsKept (view_desk desk.new) talks.new }
 {
     let mut all = round(desk, talks, chance, now);
     let mut more = round(desk, talks, chance, now);

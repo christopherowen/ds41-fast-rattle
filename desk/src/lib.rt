@@ -837,7 +837,7 @@ impl Desk {
 
     /// Whether somebody reads the request of this connection now.
     #[total]
-    fn opens(&self, number: u64) -> bool
+    pub fn opens(&self, number: u64) -> bool
         ensures { result ≡ specs.is_open_in number self.now.places }
     {
         match place_of(self.places.as_slice(), number) {

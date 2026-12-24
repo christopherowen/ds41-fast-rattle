@@ -1,12 +1,12 @@
 -- After the first round nothing is left for `talks`.
 
 from Prim.Native.Nat use ℕ
-from Rattle.clerk.specs use Begins, One, Round, are_plain, fresh_for, is_plain, next_chance, taken
+from Rattle.clerk.specs use One, Round, Starts, are_plain, fresh_for, is_plain, next_chance, taken
 from Rattle.clerk.types use Chance
 from Rattle.desk.specs.Plan use planned, salt_of
 from Rattle.desk.specs.State use Spot, State
 from Rattle.desk.specs.Step use
-    Said, begin, cancel_after, carry_out, close_after, do_act, go_on, tell, told, without_pictures
+    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, opens_in, tell, told, without_pictures
 from Rattle.desk.types use Act, plan-Facts as Facts, plan-Plan as Plan
 from Rattle.intake.specs.Settle use settle_aim, settle_goal, settled, wrong_in
 from Rattle.intake.specs.Draft use ask_for, reads_after, unfit
@@ -133,16 +133,24 @@ begun-simple : (before after : Talks) (talk : Talk) (fresh : _) (sees : Bool) (n
     → is_simple (begun before after talk fresh sees now) ≡ true
 begun-simple before after talk fresh sees now = grind
 
+starts-plain : (opens : Bool) (number : ℕ) (talk : Talk) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks)
+    (desk2 : State) (talks2 : Talks) → Starts opens number talk chance now desk talks desk2 talks2
+    → are_plain desk.acts ≡ true → are_plain desk2.acts ≡ true
+starts-plain false _ _ _ _ _ _ _ _ (_, desk-is) plain = grind only (desk-is, plain)
+starts-plain true number talk chance now desk talks _ talks2 (task, begins, desk-is) plain =
+    let simple = subst (λ it. is_simple it ≡ true) (sym begins.then)
+          (begun-simple talks talks2 talk (fresh_for chance) desk.hall.sees now) in
+    subst (λ it. are_plain it.acts ≡ true) (sym desk-is)
+      (go_on-plain number task now chance.created chance.seed desk simple plain)
+
 -- ## All acts
 
 pub one-plain : (act : Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
     (talks2 : Talks) (left : List Act) → One act chance now desk talks desk2 talks2 left
     → are_plain desk.acts ≡ true → (are_plain desk2.acts ≡ true) × (are_plain left ≡ true)
-one-plain (Act.Talk number _) chance now desk talks desk2 talks2 left (task, begins, desk-is, left-is) plain =
-    let simple = subst (λ it. is_simple it ≡ true) (sym begins.then)
-          (begun-simple talks talks2 _ (fresh_for chance) desk.hall.sees now) in
-    (subst (λ it. are_plain it.acts ≡ true) (sym desk-is)
-      (go_on-plain number task now chance.created chance.seed desk simple plain), grind only left-is)
+one-plain (Act.Talk number talk) chance now desk talks desk2 talks2 left (starts, left-is) plain =
+    (starts-plain (opens_in (find number desk.spots)) number talk chance now desk talks desk2 talks2 starts plain,
+      grind only left-is)
 one-plain (Act.Order number order) _ now desk talks _ _ _ (_, desk-is, left-is) plain =
     let answer = Said (answered order (now_fresh now talks)) now in
     (subst (λ it. are_plain it.acts ≡ true) (sym desk-is) (tell-plain number answer now desk plain),

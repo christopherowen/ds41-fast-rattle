@@ -1,0 +1,229 @@
+-- No connection goes without an act that says so. Whoever keeps something for a connection can give it back then.
+
+from Prim.Native.Nat use ℕ
+from Rattle.desk.specs.Plan use planned
+from Rattle.desk.specs.State use Spot, State
+from Rattle.desk.specs.Step use
+    after_one, become, begin, break_all, break_one, breaks, cancel_after, carry_out, close, closed, come, do_act,
+    enter, find, first_whole, go_on, hear, is_there, keep_after, last_ones, moved, opens_in, paced, pass_on,
+    pictures, prepared, read_ones, settle, share_all, share_one, share_stored, tell, tick, tick_all, told, without,
+    without_pictures
+from Rattle.desk.types use Act, plan-Facts as Facts, plan-Plan as Plan
+from Rattle.drive.types use request-News as News
+from Rattle.intake.specs use settled as settled_draft
+from Rattle.intake.types use Draft, Task
+from Rattle.pace.specs use after_all, given
+from Rattle.pace.types use News as Paced, stream-Sent as Sent
+from Rattle.seat.specs use Moment, Place as Seated, drafted, requested, step
+from Rattle.seat.types use Limits
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub closes : (number : ℕ) → List Act → Bool
+closes _ [] = false
+closes number (Act.Close other ∷ rest) = eqb other number || closes number rest
+closes number (_ ∷ rest) = closes number rest
+
+-- A connection is there, or somebody still has to hear that it is closed.
+abbrev pub is_here : (number : ℕ) → State → Bool
+is_here number state = is_there (find number state.spots) || closes number state.acts
+
+-- ## Lists
+
+pub closes-append : (number : ℕ) (one other : List Act)
+    → closes number (one ++ other) ≡ (closes number one || closes number other)
+closes-append _ [] _ = refl
+closes-append number (Act.Close _ ∷ rest) other = grind (closes-append number rest other)
+closes-append number (Act.Enter _ _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Cancel _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Look _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Page _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Talk _ _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Order _ _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Keep _ _ ∷ rest) other = closes-append number rest other
+
+there-append : (number : ℕ) (one other : List Spot)
+    → is_there (find number (one ++ other)) ≡ (is_there (find number one) || is_there (find number other))
+there-append _ [] _ = refl
+there-append number (_ ∷ rest) other = grind (there-append number rest other)
+
+abbrev Stay : (before : List Spot) (after : List Spot × List Act) → Type 0
+Stay before after = (number : ℕ) → is_there (find number before) ≡ true
+  → (is_there (find number after.0) || closes number after.1) ≡ true
+
+one-stays : (number : ℕ) (after : Option Seated × Option ℕ)
+    → (is_there (find number (after_one number after).0) || closes number (after_one number after).1) ≡ true
+one-stays _ (None, None) = grind
+one-stays _ (None, Some _) = grind
+one-stays _ (Some _, _) = grind
+
+-- The first one goes on, and then the others.
+each-stays : (spot : Spot) (rest : List Spot) (after : Option Seated × Option ℕ) (kept : List Act)
+    (all : List Spot × List Act) → Stay rest all
+    → Stay (spot ∷ rest) ((after_one spot.number after).0 ++ all.0, (kept ++ (after_one spot.number after).1) ++ all.1)
+each-stays spot rest after kept all more number there =
+    let one = after_one spot.number after in
+    grind (more number, one-stays spot.number after, there-append number one.0 all.0,
+        closes-append number (kept ++ one.1) all.1, closes-append number kept one.1, there)
+
+told-stays : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → Stay spots (told vocabulary limits number event spots)
+told-stays _ _ _ _ [] _ there = absurd (grind only there)
+told-stays vocabulary limits number event (spot ∷ rest) other there =
+    let after = step vocabulary limits spot.place event in
+    grind (told-stays vocabulary limits number event rest other, one-stays spot.number after,
+        there-append other (after_one spot.number after).0 rest, there)
+
+share-stays : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    (spots : List Spot) → Stay spots (share_all vocabulary limits now sent news spots)
+share-stays _ _ _ _ _ [] _ there = absurd (grind only there)
+share-stays vocabulary limits now sent news (spot ∷ rest) =
+    each-stays spot rest (share_one vocabulary limits now sent news spot.place)
+      (keep_after spot.number (share_stored vocabulary limits now sent news spot.place))
+      (share_all vocabulary limits now sent news rest) (share-stays vocabulary limits now sent news rest)
+
+tick-stays : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot)
+    → Stay spots (tick_all vocabulary limits now spots)
+tick-stays _ _ _ [] _ there = absurd (grind only there)
+tick-stays vocabulary limits now (spot ∷ rest) =
+    each-stays spot rest (step vocabulary limits spot.place (Moment.Tick now)) [] (tick_all vocabulary limits now rest)
+      (tick-stays vocabulary limits now rest)
+
+break-stays : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (spots : List Spot)
+    → Stay spots (break_all vocabulary limits ready now spots)
+break-stays _ _ _ _ [] _ there = absurd (grind only there)
+break-stays vocabulary limits ready now (spot ∷ rest) =
+    each-stays spot rest (break_one vocabulary limits ready now spot.place) []
+      (break_all vocabulary limits ready now rest) (break-stays vocabulary limits ready now rest)
+
+read-stays : (spots : List Spot) → Stay spots (read_ones spots)
+read-stays [] _ there = absurd (grind only there)
+read-stays (spot ∷ rest) number there = grind (read-stays rest number, there)
+
+without-stays : (number : ℕ) (spots : List Spot) → Stay spots (without number spots)
+without-stays _ [] _ there = absurd (grind only there)
+without-stays number (spot ∷ rest) other there =
+    grind (without-stays number rest other, there)
+
+moved-there : (number : ℕ) (to : Seated → Seated) (spots : List Spot) (other : ℕ)
+    → is_there (find other (moved number to spots)) ≡ is_there (find other spots)
+moved-there _ _ [] _ = refl
+moved-there number to (spot ∷ rest) other = grind (moved-there number to rest other)
+
+-- ## Everything that `desk` does
+
+abbrev pub StaysHere : (before after : State) → Type 0
+StaysHere before after = (number : ℕ) → is_here number before ≡ true → is_here number after ≡ true
+
+become-stays : (before : State) (state : State) (after : List Spot × List Act) → state.spots ≡ before.spots
+    → state.acts ≡ before.acts → Stay before.spots after → StaysHere before (become state after)
+become-stays before state after spots acts more number here =
+    grind (more number, closes-append number state.acts after.1, spots, acts, here)
+
+act-stays : (act : Act) (state : State) → StaysHere state (do_act act state)
+act-stays act state number here = grind (closes-append number state.acts (act ∷ []), here)
+
+pub tell-stays : (number : ℕ) (event : Moment) (now : ℕ) (state : State)
+    → StaysHere state (tell number event now state)
+tell-stays number event now state =
+    become-stays state _ (told state.vocabulary state.hall.limits number event state.spots) refl refl
+      (told-stays state.vocabulary state.hall.limits number event state.spots)
+
+pub come-stays : (now : ℕ) (state : State) → StaysHere state (come now state).0
+come-stays now state number here = grind (there-append number state.spots, here)
+
+pub closed-stays : (number now : ℕ) (state : State) → StaysHere state (closed number now state)
+closed-stays number now state =
+    become-stays state _ (without number state.spots) refl refl (without-stays number state.spots)
+
+pub close-stays : (state : State) → StaysHere state (close state)
+close-stays state = become-stays state _ (read_ones state.spots) refl refl (read-stays state.spots)
+
+pass-stays : (for_pace : List Paced) (news : List News) (now : ℕ) (state : State)
+    → StaysHere state (pass_on for_pace news now state)
+pass-stays for_pace news now state =
+    let sent = given state.pace.rule now (after_all now for_pace state.pace.streams) in
+    become-stays state _ (share_all state.vocabulary state.hall.limits now sent news state.spots) refl refl
+      (share-stays state.vocabulary state.hall.limits now sent news state.spots)
+
+pub hear-stays : (news : List News) (now : ℕ) (state : State) → StaysHere state (hear news now state)
+hear-stays news now state = pass-stays (paced news) news now state
+
+pub tick_on-stays : (now : ℕ) (state : State) → StaysHere state (tick now state)
+tick_on-stays now state number here =
+    let after = hear [] now state in
+    become-stays after _ (tick_all state.vocabulary state.hall.limits now after.spots) refl refl
+      (tick-stays state.vocabulary state.hall.limits now after.spots) number (hear-stays [] now state number here)
+
+pub breaks-stays : (now : ℕ) (state : State) → StaysHere state (breaks now state)
+breaks-stays now state number here =
+    let after = pass_on (last_ones state.spots) [] now state in
+    become-stays after _ (break_all after.vocabulary after.hall.limits after.ready now after.spots) refl refl
+      (break-stays after.vocabulary after.hall.limits after.ready now after.spots) number
+      (pass-stays (last_ones state.spots) [] now state number here)
+
+carry-stays : (number now : ℕ) (plan : Plan) (state : State) → StaysHere state (carry_out number now plan state)
+carry-stays number now (Plan.Say said) state = tell-stays number (Moment.Say said now) now state
+carry-stays number now (Plan.Look draft) state other here =
+    tell-stays number (Moment.Look draft) now (do_act (Act.Look number) state) other
+      (act-stays (Act.Look number) state other here)
+carry-stays number now (Plan.Ask work request) state other here =
+    tell-stays number (Moment.Ask work) now (do_act (Act.Enter number request) state) other
+      (act-stays (Act.Enter number request) state other here)
+carry-stays number _ Plan.Page state = act-stays (Act.Page number) state
+carry-stays number _ (Plan.Talk talk) state = act-stays (Act.Talk number talk) state
+carry-stays number _ (Plan.Order order) state = act-stays (Act.Order number order) state
+
+begin-stays : (number : ℕ) (task : Task) (now created seed : ℕ) (state : State)
+    → StaysHere state (begin number task now created seed state)
+begin-stays number task now created seed state =
+    let facts : Facts = record { number = number; created = created; seed = seed; ready = state.ready; } in
+    let made = planned task facts state.salts in
+    carry-stays number now made.0 (record state { salts = made.1; })
+
+pub go_on-stays : (number : ℕ) (task : Task) (now created seed : ℕ) (state : State)
+    → StaysHere state (go_on number task now created seed state)
+go_on-stays number task now created seed state = by (opens_in (find number state.spots)) refl
+  where
+    by : (opens : Bool) → opens_in (find number state.spots) ≡ opens
+        → StaysHere state (go_on number task now created seed state)
+    by false is other here = grind only (is, here)
+    by true is other here =
+        grind only (is, begin-stays number (without_pictures state task) now created seed state other here)
+
+pub prepared-stays : (task : Task) (now created seed : ℕ) (state : State)
+    → StaysHere state (prepared task now created seed state).0
+prepared-stays task now created seed state = by (first_whole state.spots) refl
+  where
+    by : (first : Option Spot) → first_whole state.spots ≡ first
+        → StaysHere state (prepared task now created seed state).0
+    by None is _ here = grind only (is, here)
+    by (Some spot) is number here =
+        let to : Seated → Seated = λ place. (requested place).0 in
+        let taken = record state { spots = moved spot.number to state.spots; } in
+        let more = begin-stays spot.number (without_pictures state task) now created seed taken number
+              (grind only (moved-there spot.number to state.spots number, here)) in
+        grind only (is, more)
+
+pub settle-stays : (number : ℕ) (sizes : List ℕ) (now created seed : ℕ) (state : State)
+    → StaysHere state (settle number sizes now created seed state)
+settle-stays number sizes now created seed state = by (pictures number state.spots) refl
+  where
+    by : (draft : Option Draft) → pictures number state.spots ≡ draft
+        → StaysHere state (settle number sizes now created seed state)
+    by None is _ here = grind only (is, here)
+    by (Some draft) is other here =
+        let to : Seated → Seated = λ place. (drafted place).0 in
+        let taken = record state { spots = moved number to state.spots; } in
+        let more = begin-stays number (settled_draft state.vocabulary draft sizes state.hall.room) now created seed
+              taken other (grind only (moved-there number to state.spots other, here)) in
+        grind only (is, more)
+
+pub enter-stays : (number : ℕ) (id : Option ℕ) (now : ℕ) (state : State)
+    → StaysHere state (enter number id now state)
+enter-stays number id now state other here =
+    grind (tell-stays number, closes-append other state.acts (cancel_after id), here)
