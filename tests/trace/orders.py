@@ -173,6 +173,9 @@ def check(case):
         + (f', {said!r}' if got else '') + (f', and nothing like {left[0]!r}' if left else ''))
 
 wrong = 0
+# Shows how long it takes to read the pack, before others run beside each other. See `run_once`.
+give(load() + stop)
+loaded = calls_of(out)
 with ThreadPoolExecutor(4) as pool:
     for fine, line in pool.map(check, cases):
         wrong += not fine
@@ -197,6 +200,5 @@ def run(fail, out):
     return status, answers[-1][1] if told else said
 
 # `failures.py` with `traced` lets the calls of the first order fail. A slab without memory is no failure: see above.
-give(load() + stop)
-wrong += each_failure(out, run, calls_of(out), apart=['cuMemCreate'])
+wrong += each_failure(out, run, loaded, apart=['cuMemCreate'])
 ranks.end(wrong, f'{wrong} cases and failures went wrong')
