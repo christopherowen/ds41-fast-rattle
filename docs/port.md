@@ -310,7 +310,8 @@ Not in it yet:
   and those of tools, which become part of them. The server refuses an image of a system message, a developer or the
   model when it reads the request. One in a `latest_reminder` gets through there, and the prompt leaves it out. The
   request then fails after the image was read, since there are fewer places than images. Here a prompt always has
-  exactly as many places as the messages have images.
+  exactly as many places as the messages have images. The refusal is on purpose, and it is right: neither server
+  answers such a request, and the original's `encode` leaves the image out without a word.
 - **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
   original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
 - **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.
