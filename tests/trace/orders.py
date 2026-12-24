@@ -1,13 +1,14 @@
 """Gives the mover orders through its pipes, with the stand-ins in place of the GPU: orders.py OUT PACK PROGRAM...
+PROGRAM... is the mover with the paths of its tables, and what starts it. `engram/tables.sh` makes tables for that.
 
 It checks the answers, that each call that fails reaches the engine as the last answer, that a slab for which there is
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,
 apart from `mover/src/orders.rs`. It does all that as each rank, for which `{rank}` in its arguments stands.
 """
-import os, re, struct, subprocess, sys
+import os, re, struct, sys
 from concurrent.futures import ThreadPoolExecutor
 import ranks
-from failures import calls_of, each_failure
+from failures import calls_of, each_failure, run_once
 
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
 KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
@@ -28,10 +29,10 @@ def text(string):
 def load(rank=RANK, name=pack):
     return message(LOAD, rank, 16384, 819456, 2048, 0, *text(name))
 
-def give(data, fail='', out=out):
+def give(data, fail='', out=out, program=program):
     """Sends all bytes and ends the pipe. The status, the answers, and what the mover printed last."""
     env = {**os.environ, 'TRACE_FAIL': fail, 'TRACE_OUT': out}
-    done = subprocess.run(program, input=data, env=env, capture_output=True)
+    done = run_once(program, input=data, env=env)
     answers, rest = [], done.stdout
     while rest:
         kind, count = struct.unpack_from('<2I', rest)
@@ -72,7 +73,9 @@ cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
     # The slabs of an order that is answered with `Full` are not there, so slab 0 can be asked for again.
-    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:1', 0, [DONE, FULL, DONE]),
+    # The first memory that is asked for is the ring's.
+    ('no memory for the ring', load() + stop, 'cuMemCreate:1', 1, [FAILED]),
+    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:2', 0, [DONE, FULL, DONE]),
     ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), 'cuMemCreate:30', 0,
      [DONE, FULL, DONE, DONE]),
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
@@ -174,6 +177,17 @@ with ThreadPoolExecutor(4) as pool:
     for fine, line in pool.map(check, cases):
         wrong += not fine
         print('ok  ' if fine else 'BAD ', line)
+
+# The pack isn't there either, but the paths are looked at first.
+*mover, hash, folder = program
+none, more = 'the mover needs the paths of ', "the mover takes two paths, and doesn't know --no"
+for given, why in [((), none), ((hash,), none), (('tables', folder), "tables isn't an absolute path"),
+                   ((hash + '.', folder), f'there is no file {hash}.'), ((hash, hash), f'there is no folder {hash}'),
+                   ((hash, folder, '--no'), more)]:
+    status, answers, _ = give(load(name='/nothing') + stop, program=[*mover, *given])
+    fine = (status, [kind for kind, _ in answers]) == (1, [FAILED]) and why in answers[0][1]
+    wrong += not fine
+    print('ok  ' if fine else 'BAD ', f'the mover with {given}: status {status}, answers {answers}')
 
 def run(fail, out):
     status, answers, said = give(b''.join([load(), *work, stop]), fail, out)

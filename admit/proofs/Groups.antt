@@ -228,7 +228,7 @@ mod _ {all : List Parked} {at root : ℕ} {roots newest after : List ℕ} (insid
   }
 
 -- All slots of a group have the same root.
-same-root : {all : List Parked} {roots newest : List ℕ} {a b : ℕ} → Grouped all (length all) roots newest
+pub same-root : {all : List Parked} {roots newest : List ℕ} {a b : ℕ} → Grouped all (length all) roots newest
     → a < length all → Kin all a b → get_or roots a 0 ≡ get_or roots b 0
 same-root _ _ self = refl
 same-root grouped inside (to_donor {at} {donor} before here is) =

@@ -503,6 +503,7 @@ impl Reader {
             (calls : List Call) → tools ≡ true → writable calls ≡ true
               → parts_of (gather (means result (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
         }
+        ensures made { result ≡ record { state = state_for thinks tools; held = [] } }
     {
         let place = if thinks { Place::InThought } else { Place::InText };
         let state = State { tools, place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
@@ -515,8 +516,11 @@ impl Reader {
     ///
     /// `soon` says that nothing waits without need. If only one thing can come next, whatever the model writes, then
     /// that is not part of its text, a name or an end, but only the news that a call is broken.
+    ///
+    /// `then` says the same as a function of the state, for proofs about programs that use a `Reader`.
     #[total]
     pub fn push(&mut self, piece: &[Letter]) -> Vec<Event>
+        ensures then { (result, self.new.state, self.new.held) ≡ specs.steps self.old.state self.old.held piece.now }
         ensures same { (rest : List Letter) → means self.old (piece.now ++ rest) ≡ result ++ means self.new rest }
         ensures soon {
             (event : _) → ((rest : List Letter) → first (means self.new rest) ≡ Some event) → is_broken event ≡ true

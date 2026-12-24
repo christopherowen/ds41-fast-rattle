@@ -1,0 +1,169 @@
+-- What may still come after a state.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use FromHere, Inside
+from Rattle.grammar.specs.Lemmas.Through use
+    Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, then-of, value, values
+from Rattle.grammar.specs use
+    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
+    Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, at, below, ended, has, letter, look, room_in, skip, spaced,
+    unused, with, word_length, is_space, RightNumber, read_on
+from Rattle.grammar.types use
+    chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    state-State as State, state-Used as Used, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## In a value
+
+abbrev pub letters_of : Word → List ℕ
+letters_of Word.True = [ 116, 114, 117, 101 ]
+letters_of Word.False = [ 102, 97, 108, 115, 101 ]
+letters_of Word.Null = [ 110, 117, 108, 108 ]
+
+-- One of the words that begin like this, without what is there.
+abbrev pub Rests : List (List ℕ) → (there : List ℕ) → Lang → Lang
+Rests words there K text =
+    (i : ℕ) × (word more : List ℕ) × (get_elem? words i ≡ some word) × (word ≡ there ++ more) × Begins more K text
+
+abbrev pub RestsLike : List (List ℕ) → Option (List ℕ) → (count : ℕ) → Lang → Lang
+RestsLike _ none _ _ _ = ⊥
+RestsLike words (some like) count K text = Rests words (take count like) K text
+
+abbrev pub AtStage : Bool → Stage → Lang → Lang
+AtStage fractions Stage.Start K = Signed fractions K
+AtStage fractions Stage.Minus K = Whole fractions K
+AtStage fractions Stage.Zero K = MayFraction fractions K
+AtStage fractions Stage.Whole K = Digits (MayFraction fractions K)
+AtStage _ Stage.Dot K = Digits1 (MayPower K)
+AtStage _ Stage.Fraction K = Digits (MayPower K)
+AtStage _ Stage.E K = Power K
+AtStage _ Stage.Sign K = Digits1 K
+AtStage _ Stage.Exponent K = Digits K
+
+-- What makes a number in the range of what is there.
+abbrev pub RestsIn : Bool → Range → SoFar → Lang → Lang
+RestsIn fractions range it K text =
+    (more : List ℕ) × (whole : SoFar) × (read_on fractions (some it) more ≡ some whole) × RightNumber range whole × Begins more K text
+
+abbrev pub RestsWithin : Numbers → SoFar → Lang → Lang
+RestsWithin (Numbers.Within fractions range) it K text = RestsIn fractions range it K text
+RestsWithin _ _ _ _ = ⊥
+
+-- After `count` characters, the last of which may not be over.
+abbrev pub AfterLetters : (least : ℕ) → Option ℕ → (count : ℕ) → Lang → Lang
+AfterLetters least most count K text =
+    (more : ℕ) × (least ≤ count + more × AtMost most (count + more)) × Letters skip more tt (λ _. K) text
+
+-- Any more characters and the quote.
+abbrev pub AnyLetters : {A : Type 0} → (A → ℕ → A) → A → (A → Lang) → Lang
+AnyLetters add so_far K text = (count : ℕ) × Letters add count so_far K text
+
+abbrev pub typed_like : List Name → Like → List ℕ
+typed_like names like = elim (get_elem? names like.name) [ none ↦ [] | some name ↦ take like.at name.name ]
+
+abbrev pub WithOthers : Option ℕ → (ℕ → Lang) → Lang
+WithOthers none _ _ = ⊥
+WithOthers (some other) K text = K other text
+
+abbrev pub takes_spaces : Place → Bool
+takes_spaces (Place.Value _) = true
+takes_spaces Place.After = true
+takes_spaces (Place.Object _) = true
+takes_spaces (Place.Next _ _) = true
+takes_spaces (Place.Colon _ _ _) = true
+takes_spaces (Place.List _) = true
+takes_spaces _ = false
+
+mod _ (nodes : List Node) where
+  -- ## After a value
+
+  abbrev pub More : (room : ℕ) → Object → Lang → Used → Lang
+  More room object K used text = (count : ℕ) × Members (Value nodes room) count object used K text
+
+  abbrev pub MoreValues : (room : ℕ) → Items → (there : ℕ) → Lang → Lang
+  MoreValues room list there K text = (count : ℕ) × Values (Value nodes room) count list there K text
+
+  abbrev pub Rest : (room : ℕ) → Open → Lang → Lang
+  Rest room (Open.Object which used) K = InObject (look nodes which).object λ object. More room object K used
+  Rest room (Open.List which count) K = InList (look nodes which).list λ list. MoreValues room list count K
+
+  -- The objects and lists that aren't over, from the innermost one outwards.
+  abbrev pub Held : List Open → Lang
+  Held [] = End
+  Held (it ∷ outer) = Gap 8 (Rest (11 - length outer) it (Held outer))
+
+  abbrev pub After : List Open → Lang
+  After [] = End
+  After (it ∷ outer) = Rest (11 - length outer) it (Held outer)
+
+  abbrev pub NameRests : (room : ℕ) → List Name → Used → (there : List ℕ) → (Used → Lang) → Lang
+  NameRests room names used there K text =
+      (i : ℕ) × (name : Name) × (more : List ℕ) × (get_elem? names i ≡ some name) × (name.written ≡ there ++ more)
+        × (has used i ≡ false) × Begins more (Pair (Value nodes room) name.value (K (with used i))) text
+
+  abbrev pub NameRestsLike : (room : ℕ) → List Name → Used → Option Name → (count : ℕ) → (Used → Lang) → Lang
+  NameRestsLike _ _ _ none _ _ _ = ⊥
+  NameRestsLike room names used (some like) count K text = NameRests room names used (take count like.written) K text
+
+  -- In a name. If no name begins like that, it doesn't matter any more which one it is.
+  abbrev pub AnyNameRests : (room : ℕ) → List Name → (other : ℕ) → Used → Char → Option Like → (Used → Lang) → Lang
+  AnyNameRests room names other used char none K =
+      Inside skip char tt λ so_far. AnyLetters skip so_far λ _. Pair (Value nodes room) other (K used)
+  AnyNameRests room names other used char (some like) K =
+      Inside (λ typed c. typed ++ [ c ]) char (typed_like names like) λ so_far.
+        AnyLetters (λ typed c. typed ++ [ c ]) so_far (Named (Value nodes room) names other used K)
+
+  -- ## All places
+
+  abbrev pub At : List Open → Place → Lang
+  At outer (Place.Value which) = Value nodes (12 - length outer) which (Held outer)
+  At outer Place.After = After outer
+  At outer (Place.Word word count) = Begins (drop count (letters_of word)) (Held outer)
+  At outer (Place.Text least most count char) = Inside skip char tt λ _. AfterLetters least most count (Held outer)
+  At outer (Place.TextOf which like count) = elim (look nodes which).text [
+    | Texts.These words ↦ RestsLike words (get_elem? words like) count (Held outer)
+    | _ ↦ Never
+  ]
+  At outer (Place.Number fractions stage) = AtStage fractions stage (AfterNumber (Held outer))
+  At outer (Place.NumberOf which like count) = elim (look nodes which).number [
+    | Numbers.These words ↦ RestsLike words (get_elem? words like) count (AfterNumber (Held outer))
+    | _ ↦ Never
+  ]
+  At outer (Place.NumberIn which it) = RestsWithin (look nodes which).number it (AfterNumber (Held outer))
+  At outer (Place.Object which) = InObject (look nodes which).object λ object text.
+      let V = Value nodes (11 - length outer) in
+      Members V zero object unused (Held outer) text
+        ⊎ Member V object.names object.others unused (More (11 - length outer) object (Held outer)) text
+  At outer (Place.Next which used) = InObject (look nodes which).object λ object.
+      Member (Value nodes (11 - length outer)) object.names object.others used (More (11 - length outer) object (Held outer))
+  At outer (Place.Name which used like count) = InObject (look nodes which).object λ object.
+      NameRestsLike (11 - length outer) object.names used (get_elem? object.names like) count
+        (More (11 - length outer) object (Held outer))
+  At outer (Place.AnyName which used char like) = InObject (look nodes which).object λ object.
+      WithOthers object.others λ other.
+        AnyNameRests (11 - length outer) object.names other used char like (More (11 - length outer) object (Held outer))
+  At outer (Place.Colon which used value) = InObject (look nodes which).object λ object.
+      Byte 58 (Gap 8 (Value nodes (11 - length outer) value (Gap 8 (More (11 - length outer) object (Held outer) used))))
+  At outer (Place.List which) = InList (look nodes which).list λ list text.
+      Values (Value nodes (11 - length outer)) zero list 0 (Held outer) text
+        ⊎ ((below list.most 0 ≡ true)
+          × Value nodes (11 - length outer) list.items (Gap 8 (MoreValues (11 - length outer) list 1 (Held outer))) text)
+
+  abbrev pub Means : List Open → Place → (gap : ℕ) → Lang
+  Means outer place gap text = cond (takes_spaces place) (Gap gap (At outer place) text) (At outer place text)
+
+  -- What may come after a state. The stack begins with the outermost object or list.
+  abbrev pub MeansOf : State → Lang
+  MeansOf state = Means (reverse state.stack) state.place state.gap
+
+  abbrev pub Goes : Option State → Lang
+  Goes none _ = ⊥
+  Goes (some state) text = MeansOf state text

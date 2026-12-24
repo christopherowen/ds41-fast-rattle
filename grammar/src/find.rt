@@ -1,0 +1,219 @@
+//! Looking for a text that goes on like the one so far.
+//!
+//! What is there is given as the first `at` bytes of some text `like`.
+
+ghost {
+    from Rattle.grammar.specs use
+        all_there, any_left, find_left, find_name, find_whole, find_word, from_of, goes_on, grow, has_word, same_bytes,
+        whole_name
+};
+
+use super::node::{Name, Node};
+use super::state::{Like, Used};
+use std::vec::Vec;
+
+/// Whether `word` begins with what is there, and then `byte`.
+#[total]
+fn goes_on(word: &[u8], like: &[u8], at: usize, byte: u8) -> bool
+    requires { at ≤ length like.now }
+    ensures { result ≡ goes_on (take at like.now) byte word.now }
+{
+    if word.len() <= at {
+        return false;
+    }
+    if word[at] != byte {
+        return false;
+    }
+    let mut i = 0;
+    while i < at {
+        if word[i] != like[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `word` is what is there.
+#[total]
+fn same(word: &[u8], like: &[u8], at: usize) -> bool
+    requires { at ≤ length like.now }
+    ensures { result ≡ same_bytes (take at like.now) word.now }
+{
+    if word.len() != at {
+        return false;
+    }
+    let mut i = 0;
+    while i < at {
+        if word[i] != like[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The first of the `words` that goes on like this.
+#[total]
+pub fn find_word(words: &[Vec<u8>], like: &[u8], at: usize, byte: u8) -> Option<usize>
+    ensures { result ≡ find_word like.now at byte words.now }
+{
+    if at > like.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < words.len() {
+        if goes_on(&words[i], like, at, byte) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether one of the `words` is there.
+#[total]
+pub fn has_word(words: &[Vec<u8>], like: &[u8], at: usize) -> bool
+    ensures { result ≡ has_word like.now at words.now }
+{
+    if at > like.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < words.len() {
+        if same(&words[i], like, at) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether there is room for a value with this node.
+#[total]
+#[inline]
+pub fn fits(nodes: &[Node], which: usize, room: usize) -> bool
+    requires { room ≤ 12 }
+    ensures { result ≡ leb (from_of nodes.now which) room }
+{
+    which < nodes.len() && nodes[which].from <= room
+}
+
+/// Whether all names are there that have to be.
+#[total]
+pub fn all_there(names: &[Name], used: Used) -> bool
+    ensures { result ≡ all_there names.now used }
+{
+    let mut i = 0;
+    while i < names.len() {
+        if names[i].required && !used.has(i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether there may be another of the `names`.
+#[total]
+pub fn any_left(nodes: &[Node], names: &[Name], used: Used, room: usize) -> bool
+    requires { room ≤ 12 }
+    ensures { result ≡ any_left nodes.now names.now used room }
+{
+    let mut i = 0;
+    while i < names.len() {
+        if fits(nodes, names[i].value, room) && !used.has(i) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The first of the `names` that may be there and that is written like this.
+#[total]
+pub fn find_left(
+    nodes: &[Node], names: &[Name], used: Used, room: usize, like: &[u8], at: usize, byte: u8,
+) -> Option<usize>
+    requires { room ≤ 12 }
+    ensures { result ≡ find_left nodes.now names.now used room like.now at byte }
+{
+    if at > like.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < names.len() {
+        if goes_on(&names[i].written, like, at, byte) && !used.has(i) && fits(nodes, names[i].value, room) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first of the `names` that goes on like this.
+#[total]
+fn find_name(names: &[Name], like: &[u8], at: usize, byte: u8) -> Option<usize>
+    ensures { result ≡ find_name names.now like.now at byte }
+{
+    if at > like.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < names.len() {
+        if goes_on(&names[i].name, like, at, byte) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Which name begins with what is there and then `byte`, if there is one.
+#[total]
+pub fn grow(names: &[Name], like: Option<Like>, byte: u8) -> Option<Like>
+    ensures { result ≡ grow names.now like byte }
+{
+    let Some(like) = like else {
+        return None;
+    };
+    if like.name >= names.len() {
+        return None;
+    }
+    let Some(name) = find_name(names, &names[like.name].name, like.at, byte) else {
+        return None;
+    };
+    Some(Like { name, at: like.at + 1 })
+}
+
+/// The first of the `names` that is there.
+#[total]
+fn find_whole(names: &[Name], like: &[u8], at: usize) -> Option<usize>
+    ensures { result ≡ find_whole names.now like.now at }
+{
+    if at > like.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < names.len() {
+        if same(&names[i].name, like, at) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Which of the `names` is there.
+#[total]
+pub fn whole_name(names: &[Name], like: Option<Like>) -> Option<usize>
+    ensures { result ≡ whole_name names.now like }
+{
+    let Some(like) = like else {
+        return None;
+    };
+    if like.name >= names.len() {
+        return None;
+    }
+    find_whole(names, &names[like.name].name, like.at)
+}

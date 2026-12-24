@@ -1,0 +1,75 @@
+-- The input of a custom tool, out of the arguments of its call.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌
+from Rattle.answers.specs.Write use ascii, hex_value, is_pair_half, meaning
+from Rattle.answers.types use input-Input as Input
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use document, named
+from Rattle.json.types use Json, Str
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What stands before the text.
+abbrev pub start_text : List ℕ
+start_text = ascii "{\"input\":\""
+
+abbrev pub first_of : List ℕ → ℕ
+first_of [] = b'"'
+first_of (c ∷ _) = c
+
+abbrev pub letter : (at : ℕ) → ℕ
+letter at = first_of (drop at start_text)
+
+-- The value of some digits, and one more.
+abbrev pub half_of : (value digit : ℕ) → ℕ
+half_of value digit = (value * 16 + digit) % 65536
+
+abbrev pub in_start : (at c : ℕ) → Input
+in_start at c = cond (eqb (letter at) c) (cond (ltb at 9) (Input.Starts (at + 1)) Input.Text) Input.Other
+
+abbrev pub in_text : ℕ → List ℕ × Input
+in_text c = cond (eqb c b'"') ([], Input.Whole) (cond (eqb c b'\\') ([], Input.Slash) ([ c ], Input.Text))
+
+abbrev pub after_slash : ℕ → List ℕ × Input
+after_slash c =
+    cond (eqb c b'u') ([], Input.Hex 3 0)
+      (elim (meaning c) [ Some is ↦ ([ is ], Input.Text) | None ↦ ([], Input.Other) ])
+
+abbrev pub in_hex : (left value : ℕ) → List ℕ × Input
+in_hex (suc left) value = ([], Input.Hex left value)
+in_hex zero value = cond (is_pair_half value) ([], Input.Other) (encode value, Input.Text)
+
+-- What a byte adds to the text.
+abbrev pub read_one : Input → ℕ → List ℕ × Input
+read_one (Input.Starts at) c = ([], in_start at c)
+read_one Input.Text c = in_text c
+read_one Input.Slash c = after_slash c
+read_one (Input.Hex left value) c =
+    elim (hex_value c) [ Some digit ↦ in_hex left (half_of value digit) | None ↦ ([], Input.Other) ]
+read_one Input.Whole _ = ([], Input.Whole)
+read_one Input.Other _ = ([], Input.Other)
+
+abbrev pub read : Input → List ℕ → List ℕ × Input
+read input [] = ([], input)
+read input (c ∷ rest) =
+    let (one, next) = read_one input c in let (more, last) = read next rest in (one ++ more, last)
+
+-- The text that is called `input`, or else all of the arguments.
+abbrev pub text_or : (json : List ℕ) → Option Json → List ℕ
+text_or _ (Some (Str text)) = text
+text_or json _ = json
+
+abbrev pub found : (json : List ℕ) → List ℕ
+found json = elim (document json) [ Ok value ↦ text_or json (named (ascii "input") value) | Err _ ↦ json ]
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- What is still to be told when the arguments are whole. What was told stays.
+abbrev pub late : Input → (told json : List ℕ) → List ℕ
+late Input.Whole _ _ = []
+late _ told json = cond (is_empty told) (found json) []

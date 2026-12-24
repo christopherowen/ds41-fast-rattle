@@ -12,10 +12,23 @@ from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
+abbrev pub sample_words : Sample → List ℕ
+sample_words sample =
+    wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k, sample.depth ]
+
 abbrev pub samples_words : List Sample → List ℕ
 samples_words [] = []
 samples_words (sample ∷ rest) =
     wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k, sample.depth ] ++ samples_words rest
+
+abbrev pub read_sample : List ℕ → Sample
+read_sample words = record {
+  seed = wide words 0;
+  temperature = get_or words 2 0;
+  top_p = get_or words 3 0;
+  top_k = get_or words 4 0;
+  depth = get_or words 5 0;
+}
 
 abbrev pub read_samples : (count : ℕ) → List ℕ → List Sample
 read_samples zero _ = []
@@ -80,6 +93,10 @@ abbrev pub read_lives : (count : ℕ) → List ℕ → List Live
 read_lives zero _ = []
 read_lives (suc count) words =
     record { id = wide words 0; used = wide words 2; } ∷ read_lives count (drop 4 words)
+
+abbrev pub wides_words : List ℕ → List ℕ
+wides_words [] = []
+wides_words (number ∷ rest) = wide_words number ++ wides_words rest
 
 abbrev pub read_wides : (count : ℕ) → List ℕ → List ℕ
 read_wides zero _ = []

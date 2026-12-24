@@ -1,0 +1,207 @@
+//! Images: their pixels for the encoder that all ranks run, and the states that take the place of their tokens.
+
+ghost {
+    from Rattle.wire.specs.Images use
+        ack_words, content_fits, encoding_fits, encoding_words, finished, grid_fits, picture_fits, picture_words,
+        read_ack, read_encoding, read_picture, ring_words
+};
+
+use crate::words::{after, at, copy};
+use std::vec::Vec;
+
+/// Where a message's numbers are.
+#[derive(Drop)]
+pub enum Content {
+    /// In the message, two `bfloat16` a word.
+    Here(Vec<u32>),
+    /// They come over the ring, in pieces of at most so many bytes. `WireVisionRoceHeader`.
+    Ring { piece: u32 },
+}
+
+/// `validate_wire_roce_header`. The numbers have `size` words, and a ring's place has at most 12 MiB. A rank whose
+/// places are smaller also has to compare the pieces with those.
+#[total]
+fn content_fits(content: &Content, size: usize) -> bool
+    requires { size ≤ 41943040 }
+    ensures { result ≡ content_fits size content.now }
+{
+    match content {
+        Content::Here(numbers) => numbers.len() == size,
+        Content::Ring { piece } => {
+            0 < *piece && *piece <= 12_582_912 && 4 * size as u64 <= 64 * *piece as u64
+        }
+    }
+}
+
+/// `WireVisionRoceHeader`, for so many bytes.
+#[total]
+fn push_ring(words: &mut Vec<u32>, bytes: u32, piece: u32)
+    requires { (0 < piece) × (bytes + piece < 2 ^ 32) }
+    ensures { words.new ≡ words.old ++ ring_words bytes piece }
+{
+    words.extend_from_copies(&[1_448_231_729, bytes, piece, (bytes + piece - 1) / piece]);
+}
+
+/// The states of an image's tokens, and their places in the prompt. `CMD_VISION_CHUNK`.
+#[derive(Drop)]
+pub struct Picture {
+    /// The forward pass that uses the states names this number.
+    pub generation: u32,
+    pub positions: Vec<u32>,
+    /// 5,120 numbers for each position.
+    pub states: Content,
+}
+
+/// `kVisionRoceMaxRows` is 16384.
+#[total]
+pub fn picture_fits(picture: &Picture) -> bool
+    ensures { result ≡ picture_fits picture.now }
+{
+    let count = picture.positions.len();
+    0 < picture.generation && 0 < count && count <= 16384 && content_fits(&picture.states, 2560 * count)
+}
+
+#[total]
+pub fn push_picture(words: &mut Vec<u32>, picture: &Picture)
+    requires { picture_fits picture.now ≡ true }
+    ensures { words.new ≡ words.old ++ picture_words picture.now }
+{
+    match &picture.states {
+        Content::Here(states) => {
+            words.extend_from_copies(picture.positions.as_slice());
+            words.extend_from_copies(states.as_slice());
+        }
+        Content::Ring { piece } => {
+            push_ring(words, 10240 * picture.positions.len() as u32, *piece);
+            words.extend_from_copies(picture.positions.as_slice());
+        }
+    }
+}
+
+#[total]
+pub fn read_picture(words: &[u32], count: u32, generation: u32, is_here: bool) -> Picture
+    ensures { result ≡ read_picture count generation is_here words.now }
+{
+    let rows = count as usize;
+    if is_here {
+        let states = Content::Here(copy(after(words, rows), 2560 * rows));
+        return Picture { generation, positions: copy(words, rows), states };
+    }
+    Picture { generation, positions: copy(after(words, 4), rows), states: Content::Ring { piece: at(words, 2) } }
+}
+
+/// The patches of an image, which all ranks encode together. `CMD_VISION_ENCODE`.
+#[derive(Drop)]
+pub struct Encoding {
+    pub generation: u32,
+    pub height: u32,
+    pub width: u32,
+    /// 588 numbers for each patch.
+    pub patches: Content,
+}
+
+/// The checks on a grid of `validate_wire_vision_encode_header`: at most 16,384 patches, and 1,024 tokens.
+#[total]
+pub fn grid_fits(height: u32, width: u32) -> bool
+    ensures { result ≡ grid_fits height width }
+{
+    if !(0 < height && height <= 3072 && 0 < width && width <= 3072) {
+        return false;
+    }
+    height * width <= 16384 && (height + 2) / 3 * ((width + 2) / 3 + 1) + 2 <= 1024
+}
+
+#[total]
+pub fn encoding_fits(encoding: &Encoding) -> bool
+    ensures { result ≡ encoding_fits encoding.now }
+{
+    if !grid_fits(encoding.height, encoding.width) {
+        return false;
+    }
+    let count = (encoding.height * encoding.width) as usize;
+    0 < encoding.generation && content_fits(&encoding.patches, 294 * count)
+}
+
+/// `WireVisionEncodeHeader`, and then the patches.
+#[total]
+pub fn push_encoding(words: &mut Vec<u32>, encoding: &Encoding)
+    requires { encoding_fits encoding.now ≡ true }
+    ensures { words.new ≡ words.old ++ encoding_words encoding.now }
+{
+    let bytes = 1176 * (encoding.height * encoding.width);
+    words.extend_from_copies(&[1_448_366_129, encoding.generation, encoding.height, encoding.width, bytes]);
+    match &encoding.patches {
+        Content::Here(patches) => {
+            words.push(0);
+            words.extend_from_copies(patches.as_slice());
+        }
+        Content::Ring { piece } => {
+            words.push(1);
+            push_ring(words, bytes, *piece);
+        }
+    }
+}
+
+#[total]
+pub fn read_encoding(words: &[u32]) -> Encoding
+    ensures { result ≡ read_encoding words.now }
+{
+    let rest = after(words, 6);
+    let patches = if at(words, 5) == 0 {
+        Content::Here(copy(rest, (at(words, 4) / 4) as usize))
+    } else {
+        Content::Ring { piece: at(rest, 2) }
+    };
+    Encoding { generation: at(words, 1), height: at(words, 2), width: at(words, 3), patches }
+}
+
+/// `WireVisionEncodeAck`: a worker is done with an image. Rank 0 uses the image only once it has this from all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Ack {
+    pub rank: u32,
+    pub generation: u32,
+    pub height: u32,
+    pub width: u32,
+    pub is_fine: bool,
+}
+
+#[total]
+pub fn encode_ack(ack: Ack) -> [u32; 6]
+    ensures { result ≡ ack_words ack }
+{
+    [1_448_362_289, ack.rank, ack.generation, ack.height, ack.width, if ack.is_fine { 1 } else { 0 }]
+}
+
+/// Nothing if the words aren't an acknowledgement's.
+#[total]
+pub fn decode_ack(words: &[u32]) -> Option<Ack>
+    ensures { result ≡ read_ack words.now }
+    ensures only_these { (found : _) → result ≡ Some found → words.now ≡ ack_words found }
+    ensures all_of_these { (ack : _) → words.now ≡ ack_words ack → result ≡ Some ack }
+{
+    if words.len() != 6 {
+        return None;
+    }
+    if words[0] != 1_448_362_289 || 1 < words[5] {
+        return None;
+    }
+    let is_fine = words[5] == 1;
+    Some(Ack { rank: words[1], generation: words[2], height: words[3], width: words[4], is_fine })
+}
+
+/// Whether all three workers are done with this image, and nothing went wrong. The first is rank 1's word, and so on.
+/// `collect_vision_encode_acks`.
+#[total]
+pub fn all_finished(acks: &[Ack], generation: u32, height: u32, width: u32) -> bool
+    ensures {
+        (result ≡ true) ↔ (0 < generation) × (acks.now ≡
+          [ finished 1 generation height width, finished 2 generation height width, finished 3 generation height width ])
+    }
+{
+    let [first, second, third] = acks else {
+        return false
+    };
+    0 < generation && *first == Ack { rank: 1, generation, height, width, is_fine: true }
+        && *second == Ack { rank: 2, generation, height, width, is_fine: true }
+        && *third == Ack { rank: 3, generation, height, width, is_fine: true }
+}

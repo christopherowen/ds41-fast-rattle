@@ -319,7 +319,7 @@ impl Body {
         let before = results(rows, count * HIDDEN * size_of::<u16>());
         let mut output = stream.write(&mut rows.output, ..count * HIDDEN)?;
         match way {
-            Some(way) => Sent::placed(way).sum(ring, stream, &mut output)?,
+            Some(way) => Sent::placed(way).sum(ring, stream, &mut output, None)?,
             None => ring.sum(stream, &mut output, None)?,
         }
         // What only another half needs, and what only the heads do.

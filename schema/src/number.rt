@@ -1,0 +1,196 @@
+//! Numbers of a schema, exactly as they are written.
+
+ghost {
+    from Rattle.schema.specs use
+        FineNumber, after_digits, all_zero, digits_of, is_whole, natural_of, open_fraction, open_power, power_of,
+        read_number, size_of, zeros_at_end
+};
+ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
+
+use std::vec::Vec;
+
+/// A number may have no larger power of ten, unless it is zero.
+const MOST_POWER: usize = 1_000_000;
+/// The first number that a `u64` can't have.
+const TOO_LARGE: u128 = 18_446_744_073_709_551_616;
+
+/// `DecNum`. It is the number of all `digits`, times ten to the power of `above`, over ten to the power of `part` and
+/// `below`.
+#[derive(Drop)]
+pub struct Number {
+    pub negative: bool,
+    /// All digits before and after the point, as they are written.
+    pub digits: Vec<u8>,
+    /// How many of them stand after the point.
+    pub part: usize,
+    /// The number after the `e`, if it isn't negative.
+    pub above: usize,
+    /// The number after the `e-`.
+    pub below: usize,
+}
+
+/// The digits at the front, and what comes after them.
+#[total]
+fn split_digits(text: &[u8]) -> (&[u8], &[u8])
+    ensures front { result.0.now ≡ digits_of text.now }
+    ensures after { result.1.now ≡ after_digits text.now }
+{
+    let mut at = 0;
+    while at < text.len() && b'0' <= text[at] && text[at] <= b'9' {
+        at += 1;
+    }
+    text.split_at(at)
+}
+
+/// The digits after the point, if there is one, and what comes after them.
+#[total]
+fn open_fraction(text: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures { elim result [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ] ≡ open_fraction text.now }
+{
+    if text.is_empty() || text[0] != b'.' {
+        return Some(text.split_at(0));
+    }
+    let (digits, rest) = split_digits(text.split_at(1).1);
+    if digits.is_empty() { None } else { Some((digits, rest)) }
+}
+
+/// Whether there is an `e-`, and the digits of the power. There may be nothing after it.
+#[total]
+fn open_power(text: &[u8]) -> Option<(bool, &[u8])>
+    ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ open_power text.now }
+{
+    if text.is_empty() {
+        return Some((false, text));
+    }
+    if text[0] != b'e' && text[0] != b'E' {
+        return None;
+    }
+    let text = text.split_at(1).1;
+    let is_signed = !text.is_empty() && (text[0] == b'-' || text[0] == b'+');
+    let is_negative = is_signed && text[0] == b'-';
+    let (digits, rest) = split_digits(if is_signed { text.split_at(1).1 } else { text });
+    if digits.is_empty() || !rest.is_empty() { None } else { Some((is_negative, digits)) }
+}
+
+#[total]
+pub(crate) fn all_zero(digits: &[u8]) -> bool
+    ensures { result ≡ all_zero digits.now }
+{
+    for &digit in digits {
+        if digit != b'0' {
+            return false;
+        }
+    }
+    true
+}
+
+/// The number that these digits are, if it isn't too large.
+#[total]
+fn power_of(digits: &[u8]) -> Option<usize>
+    ensures { result ≡ power_of digits.now }
+{
+    let mut power = 0;
+    for &digit in digits {
+        power = 10 * power + digit.saturating_sub(b'0') as usize;
+        if power > MOST_POWER {
+            return None;
+        }
+    }
+    Some(power)
+}
+
+/// `DecNum::parse`
+#[total]
+pub fn read_number(text: &[u8]) -> Option<Number>
+    ensures { result ≡ read_number text.now }
+    ensures fine { (it : _) → result ≡ Some it → FineNumber it }
+{
+    let negative = !text.is_empty() && text[0] == b'-';
+    let (front, rest) = split_digits(if negative { text.split_at(1).1 } else { text });
+    if front.is_empty() || (front[0] == b'0' && front.len() > 1) {
+        return None;
+    }
+    let (part, rest) = open_fraction(rest)?;
+    let (is_below, power) = open_power(rest)?;
+    let mut digits = Vec::new();
+    digits.extend_from_copies(front);
+    digits.extend_from_copies(part);
+    let power = if all_zero(digits.as_slice()) { 0 } else { power_of(power)? };
+    let above = if is_below { 0 } else { power };
+    let below = if is_below { power } else { 0 };
+    Some(Number { negative, digits, part: part.len(), above, below })
+}
+
+#[total]
+fn zeros_at_end(digits: &[u8]) -> usize
+    ensures { result ≡ zeros_at_end digits.now }
+{
+    let mut count = 0;
+    let mut at = 0;
+    while at < digits.len() {
+        count = if digits[at] == b'0' { count + 1 } else { 0 };
+        at += 1;
+    }
+    count
+}
+
+impl Number {
+    #[total]
+    pub fn is_zero(&self) -> bool
+        ensures { result ≡ all_zero self.now.digits }
+    {
+        all_zero(self.digits.as_slice())
+    }
+
+    /// `is_integer`
+    #[total]
+    pub fn is_whole(&self) -> bool
+        ensures { result ≡ is_whole self.now }
+    {
+        let zeros = zeros_at_end(self.digits.as_slice()) as u128 + self.above as u128;
+        self.is_zero() || self.part as u128 + self.below as u128 <= zeros
+    }
+
+    /// The number, if it is a whole one that isn't negative and fits. `parse_non_neg_u64` in the original.
+    #[total]
+    pub fn natural(&self) -> Option<u64>
+        ensures { result ≡ natural_of self.now }
+    {
+        if self.is_zero() {
+            return Some(0);
+        }
+        if self.negative || !self.is_whole() {
+            return None;
+        }
+        let over = self.part as u128 + self.below as u128;
+        let above = self.above as u128;
+        let digits = self.digits.as_slice();
+        let count = digits.len();
+        let dropped = if over > above { (over - above) as usize } else { 0 };
+        let zeros = if above > over { (above - over) as usize } else { 0 };
+        size_of(digits.split_at(count - dropped).0, zeros)
+    }
+}
+
+/// These digits with so many more zeros.
+#[total]
+fn size_of(digits: &[u8], zeros: usize) -> Option<u64>
+    ensures { result ≡ size_of digits.now zeros }
+{
+    let mut size: u128 = 0;
+    for &digit in digits {
+        size = 10 * size + digit.saturating_sub(b'0') as u128;
+        if size >= TOO_LARGE {
+            return None;
+        }
+    }
+    let mut left = zeros;
+    while left > 0 {
+        size = 10 * size;
+        if size >= TOO_LARGE {
+            return None;
+        }
+        left -= 1;
+    }
+    Some(size as u64)
+}

@@ -1,0 +1,121 @@
+//! How an answer is written: for which interface, and whole or as a stream.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.answers.specs use frames, http };
+ghost { from Rattle.calls.specs use gather as gathered };
+ghost { from Rattle.job.specs use blocks_in, first_frames, last_frames, voice_after, voiced, whole_body };
+ghost { from native.List use length };
+
+use answers::chat_stream::Chat;
+use answers::message_stream::{push_message_end, push_message_start, Blocks};
+use answers::stream::Delta;
+use answers::tidy::Tidied;
+use answers::usage::Counts;
+use answers::{chat, messages, push_http, text, text_stream, Head};
+use calls::{gather, Event};
+use std::vec::Vec;
+use stops::End;
+
+/// The interface that a request came by.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// `/v1/chat/completions`
+    Chat,
+    /// `/v1/messages`
+    Message,
+    /// `/v1/completions`
+    Text,
+}
+
+/// Writes a stream.
+#[derive(Clone, Copy)]
+pub enum Voice {
+    Chat(Chat),
+    Message(Blocks),
+    /// Whether the client wants to know what the answer used.
+    Text(bool),
+}
+
+impl Voice {
+    /// Adds what stands before all deltas. `echo` is a text that the client wants to have before the answer.
+    #[total]
+    pub fn begin(&self, out: &mut Vec<u8>, head: Head, prompt: u64, cached: u64, echo: &[char])
+        ensures { out.new ≡ out.old ++ frames (first_frames self.now head prompt cached echo.now) }
+    {
+        match self {
+            Voice::Chat(_) => {}
+            Voice::Message(_) => push_message_start(out, head.id, prompt, cached),
+            Voice::Text(_) => text_stream::push_text(out, head, echo),
+        }
+    }
+
+    /// Adds the events of a delta.
+    #[total]
+    fn push(&mut self, out: &mut Vec<u8>, head: Head, delta: &Delta)
+        requires { blocks_in self.old + 1 < 2 ^ 64 }
+        ensures then { self.new ≡ voice_after self.old delta.now }
+        ensures few { blocks_in self.new ≤ blocks_in self.old + 1 }
+        ensures tells { out.new ≡ out.old ++ frames (voiced head self.old delta.now) }
+    {
+        match self {
+            Voice::Chat(chat) => chat.push(out, delta),
+            Voice::Message(blocks) => blocks.push(out, head.id, delta),
+            Voice::Text(_) => {
+                if let Delta::Said(text) = delta {
+                    text_stream::push_text(out, head, text.as_slice());
+                }
+            }
+        }
+    }
+
+    /// Adds the events of these deltas.
+    #[total]
+    pub fn push_all(&mut self, out: &mut Vec<u8>, head: Head, deltas: &[Delta])
+        requires { blocks_in self.old + length deltas.now < 2 ^ 64 }
+        ensures then { self.new ≡ (specs.all_voiced head self.old deltas.now).1 }
+        ensures few { blocks_in self.new ≤ blocks_in self.old + length deltas.now }
+        ensures tells { out.new ≡ out.old ++ frames (specs.all_voiced head self.old deltas.now).0 }
+    {
+        for delta in deltas {
+            self.push(out, head, delta);
+        }
+    }
+
+    /// Adds what stands after them. `broken` and `calls` say what calls the answer has.
+    #[total]
+    pub fn finish(self, out: &mut Vec<u8>, head: Head, end: &End, broken: bool, calls: bool, counts: &Counts)
+        requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+        ensures { out.new ≡ out.old ++ frames (last_frames head self end.now broken calls counts.now) }
+    {
+        match self {
+            Voice::Chat(chat) => chat.finish(out, end, broken, calls, counts),
+            Voice::Message(blocks) => {
+                blocks.finish(out, head.id);
+                push_message_end(out, end, broken, calls, counts);
+            }
+            Voice::Text(wanted) => text_stream::finish(out, head, end, wanted, counts),
+        }
+    }
+}
+
+/// Adds a whole answer with its HTTP header. `echo` stands before the text of `/v1/completions`.
+#[total]
+pub fn push_whole(
+    out: &mut Vec<u8>, kind: Kind, head: Head, echo: Vec<char>, events: &[Event], end: &End, counts: &Counts,
+)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ http (whole_body kind head echo (gathered events.now) end.now counts.now) }
+{
+    let mut answer = gather(events);
+    let mut body = Vec::new();
+    match kind {
+        Kind::Chat => chat::push_answer::<Tidied>(&mut body, head, &answer, end, counts),
+        Kind::Message => messages::push_answer::<Tidied>(&mut body, head.id, &answer, end, counts),
+        Kind::Text => {
+            let mut whole = echo;
+            whole.append(&mut answer.said);
+            text::push_answer(&mut body, head, whole.as_slice(), end, counts);
+        }
+    }
+    push_http(out, body.as_slice());
+}

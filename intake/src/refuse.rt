@@ -1,0 +1,212 @@
+//! Answers that need no engine: refusals and short facts.
+
+ghost { from Rattle.ask.specs use open_said, other_said };
+ghost { from Rattle.chat.specs.Message use task_name };
+ghost { from Rattle.http.specs use answer };
+ghost { from Rattle.http.types use Bare, Fine, Forbidden, JsonText, NotFound };
+ghost { from Rattle.job.specs use plain_failure };
+ghost { from Rattle.json.specs use ascii, written };
+ghost { from Rattle.intake.specs use misfit_said, open_wrong, other_wrong, refusal, wrong_json, wrong_said };
+ghost { from RattleGenerated.Prelude use Err, Ok };
+
+use ask::Fault;
+use chat::message::{Message, Role, Task};
+use chat::prompt::Wrong;
+use http::answer::push_answer;
+use http::failure::{open_refusal, other_failure};
+use http::{Kind, Status};
+use job::fault::plain_failure;
+use json::message::push_number;
+use json::write::to_json;
+use json::Json;
+use std::vec::Vec;
+use tokens::prompt::Misfit;
+
+/// An answer with the status 400.
+#[total]
+fn bad(body: &Json) -> Vec<u8>
+    ensures { result ≡ wrong_json body.now }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::BadRequest, Kind::JsonText, to_json(body, false).as_slice());
+    out
+}
+
+/// An answer with this JSON.
+#[total]
+pub fn fine(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ answer Fine JsonText body.now }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Fine, Kind::JsonText, body);
+    out
+}
+
+/// There is nothing at this path.
+#[total]
+pub fn nowhere() -> Vec<u8>
+    ensures { result ≡ answer NotFound Bare (ascii "Not Found") }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::NotFound, Kind::Bare, b"Not Found");
+    out
+}
+
+/// The answer to a request whose `Host` isn't this machine.
+#[total]
+pub fn closed() -> Vec<u8>
+    ensures { result ≡ answer Forbidden JsonText (written false (plain_failure (ascii "expected a loopback Host"))) }
+{
+    let mut out = Vec::new();
+    let body = to_json(&plain_failure(b"expected a loopback Host"), false);
+    push_answer(&mut out, Status::Forbidden, Kind::JsonText, body.as_slice());
+    out
+}
+
+/// The answer to a request without a `Host`.
+#[total]
+pub fn unnamed() -> Vec<u8>
+    ensures { result ≡ open_wrong (ascii "missing Host header") }
+{
+    open_wrong(b"missing Host header")
+}
+
+/// The answer to a request for the odds of a prompt's tokens, which the engine can't give.
+#[total]
+pub fn unscored() -> Vec<u8>
+    ensures { result ≡ specs.unscored }
+{
+    let mut out = Vec::new();
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"error\":{\"type\":\"not_implemented\",");
+    body.extend_from_copies(b"\"message\":\"loaded engine does not support prompt logprobs\"}}");
+    push_answer(&mut out, Status::NotImplemented, Kind::JsonText, &body);
+    out
+}
+
+/// `sampling_error`
+#[total]
+pub fn refusal(name: &[u8], message: &[u8], code: &[u8]) -> Vec<u8>
+    ensures { result ≡ refusal name.now message.now code.now }
+{
+    bad(&open_refusal(name, code, message))
+}
+
+/// `{"error":MESSAGE}`, as `/v1/chat/completions` says what is wrong with the messages.
+#[total]
+pub fn open_wrong(message: &[u8]) -> Vec<u8>
+    ensures { result ≡ open_wrong message.now }
+{
+    bad(&plain_failure(message))
+}
+
+/// `anthropic_invalid_error`
+#[total]
+pub fn other_wrong(message: &[u8]) -> Vec<u8>
+    ensures { result ≡ other_wrong message.now }
+{
+    bad(&other_failure(b"invalid_request_error", message))
+}
+
+/// A parameter as `/v1/chat/completions` and `/v1/completions` have it, or what is wrong with it.
+#[total]
+pub fn open<T>(found: Result<T, Fault>) -> Result<T, Vec<u8>>
+    ensures { result ≡ elim found [ Ok it ↦ Ok it | Err fault ↦ Err (wrong_json (open_said fault)) ] }
+{
+    match found {
+        Ok(it) => Ok(it),
+        Err(fault) => Err(bad(&ask::fault::open_said(fault))),
+    }
+}
+
+/// The same for `/v1/messages`.
+#[total]
+pub fn other<T>(found: Result<T, Fault>) -> Result<T, Vec<u8>>
+    ensures { result ≡ elim found [ Ok it ↦ Ok it | Err fault ↦ Err (wrong_json (other_said fault)) ] }
+{
+    match found {
+        Ok(it) => Ok(it),
+        Err(fault) => Err(bad(&ask::fault::other_said(fault))),
+    }
+}
+
+/// Why the messages make no prompt.
+#[total]
+pub fn wrong_said(wrong: Wrong, messages: &[Message]) -> Vec<u8>
+    ensures { result ≡ wrong_said wrong messages.now }
+{
+    let mut out = Vec::new();
+    match wrong {
+        Wrong::Role(at) => {
+            out.extend_from_copies(b"Unsupported role: ");
+            push_role(&mut out, messages, at);
+        }
+        Wrong::Blocks(_) => out.extend_from_copies(b"Tool schemas require a system message"),
+        Wrong::Task(at) => {
+            out.extend_from_copies(b"Unknown task: ");
+            if at < messages.len() {
+                if let Some(task) = &messages[at].task {
+                    push_task(&mut out, task);
+                }
+            }
+        }
+        Wrong::Image(at) => {
+            out.extend_from_copies(b"images are not supported in '");
+            push_role(&mut out, messages, at);
+            out.extend_from_copies(b"' messages");
+        }
+    }
+    out
+}
+
+#[total]
+fn push_role(out: &mut Vec<u8>, messages: &[Message], at: usize)
+    ensures { out.new ≡ out.old ++ specs.role_at at messages.now }
+{
+    if at >= messages.len() {
+        return;
+    }
+    match &messages[at].role {
+        Role::System => out.extend_from_copies(b"system"),
+        Role::Developer => out.extend_from_copies(b"developer"),
+        Role::User => out.extend_from_copies(b"user"),
+        Role::Assistant => out.extend_from_copies(b"assistant"),
+        Role::Tool => out.extend_from_copies(b"tool"),
+        Role::Reminder => out.extend_from_copies(b"latest_reminder"),
+        Role::Other(name) => out.extend_from_copies(name.as_slice()),
+    }
+}
+
+#[total]
+fn push_task(out: &mut Vec<u8>, task: &Task)
+    ensures { out.new ≡ out.old ++ task_name task.now }
+{
+    match task {
+        Task::Action => out.extend_from_copies(b"action"),
+        Task::Query => out.extend_from_copies(b"query"),
+        Task::Authority => out.extend_from_copies(b"authority"),
+        Task::Domain => out.extend_from_copies(b"domain"),
+        Task::Title => out.extend_from_copies(b"title"),
+        Task::ReadUrl => out.extend_from_copies(b"read_url"),
+        Task::Other(name) => out.extend_from_copies(name.as_slice()),
+    }
+}
+
+/// Why this many pictures don't fit the prompt.
+#[total]
+pub fn misfit_said(misfit: Misfit, pictures: usize) -> Vec<u8>
+    ensures { result ≡ misfit_said misfit pictures }
+{
+    let mut out = Vec::new();
+    match misfit {
+        Misfit::More => out.extend_from_copies(b"more image placeholders in prompt than decoded images"),
+        Misfit::Only(places) => {
+            out.extend_from_copies(b"image placeholder count (");
+            push_number(&mut out, places as u64);
+            out.extend_from_copies(b") does not match decoded images (");
+            push_number(&mut out, pictures as u64);
+            out.push(b')');
+        }
+    }
+    out
+}

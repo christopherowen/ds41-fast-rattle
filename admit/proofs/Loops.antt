@@ -7,7 +7,7 @@ use Rattle.admit.crate.needs {𝓁} as goal
 from Rattle.admit.crate.proofs.Lists use
     drop-found, no-more, touched-append, which, without-append, without_active-append
 from Rattle.admit.specs.Memory use
-    active_of, if_parked, is_parked, keep_of, needs, number_of, promised, touch, touched, without, without_active
+    active_of, if_parked, is_parked, keep_of, needs, number_of, promised, touch, touched, wanted, without, without_active
 from Rattle.admit.types use memory-Active as Active, memory-Start as Start, parked-Parked as Parked
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -154,6 +154,14 @@ memory-impl-Memory-promised-loop-at-preserved it =
     let found : get_elem? active it.loop-at.at ≡ Some it.element-value.value =
       subst (λ those. get_elem? those it.loop-at.at ≡ Some it.element-value.value) it.deref.ensures.value it.element-value.is in
     rw it.at.is (omega only (it.all.is, it.loop-at.invariant, ap promised (drop-found active it.loop-at.at found)))
+
+pub memory-impl-Memory-wanted-loop-at-preserved : goal.memory-impl-Memory-wanted-loop-at-preserved-goal
+memory-impl-Memory-wanted-loop-at-preserved it =
+    let active = it.args.self.now.active in
+    let found : get_elem? active it.loop-at.at ≡ Some it.element-value.value =
+      subst (λ those. get_elem? those it.loop-at.at ≡ Some it.element-value.value) it.deref.ensures.value it.element-value.is in
+    rw it.at.is (omega only (it.all.is, it.fork_pages.ensures.value, it.loop-at.invariant,
+      ap wanted (drop-found active it.loop-at.at found)))
 
 -- ## The slot that has to stay
 

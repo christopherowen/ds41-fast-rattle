@@ -1,0 +1,33 @@
+//! A look at what comes next, before the drafter is asked.
+
+use crate::{makers, Stepper, Times};
+use order::{Order, Shape};
+use turn::wishes;
+
+impl Stepper {
+    /// Whether requests that make tokens would run, if `next` were asked now. The drafter works before such a pass, and
+    /// by the end of that time `next` may choose otherwise. Then the drafts wait for a later pass. So nothing goes wrong
+    /// if this is, only the drafter works too early or not at all.
+    #[total]
+    pub fn would_make(&self, order: &Order, shape: &Shape, firsts: &[u32], times: &Times) -> bool {
+        let makers = makers(&self.inner);
+        if makers == 0 || self.owed {
+            return 0 < makers;
+        }
+        let mut after = self.waits.copy();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, &[], firsts);
+        let Some(one) = self.ask(wants.as_slice(), order, times) else {
+            return true;
+        };
+        if self.pacer.would_hold(&one.chunk, one.from, makers, times.slack, times.paced, one.early) {
+            return true;
+        }
+        if let Some(_) = self.inner.begun() {
+            return false;
+        }
+        match self.pacer.cut(&one.chunk, one.from, makers, times.slack, one.queued, one.since) {
+            Some(_) => false,
+            None => true,
+        }
+    }
+}

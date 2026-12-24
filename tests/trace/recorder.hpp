@@ -70,6 +70,8 @@ void launch(Stream* stream, const Launch& launch);
 // Sets what a kernel leaves behind, for the few whose results decide what the host does next.
 using Result = std::function<void(const std::vector<std::vector<uint8_t>>& arguments)>;
 void result_of(const std::string& kernel, Result result);
+// Big copies are left out, since nearly all of them are weights. Those of a size for which `wanted` is true are done.
+void copy_too(bool (*wanted)(size_t bytes));
 
 // The sizes of every kernel's arguments in a module's PTX, by the kernel's symbol.
 void read_ptx(const char* text, size_t length);

@@ -1,8 +1,9 @@
 //! `/v1/responses` as a row of items, and the events that tell them: `Output` in `responses.rs`.
 //!
-//! An item is what the model thinks, what it says, or a call. The calls of custom tools are not here: their input has
-//! to be read out of the JSON that the model writes, and the package `json` has the reader for that.
+//! An item is what the model thinks, what it says, or a call. A custom tool takes a text, and the client gets that text
+//! and not the JSON that the model writes (`input`).
 
+use crate::input::Input;
 use crate::responses::{push_response, push_status_name, Envelope, Status};
 use crate::stream::Delta;
 use crate::usage::Counts;
@@ -16,12 +17,12 @@ ghost {
 };
 ghost {
     from Rattle.answers.specs.ResponseStream use
-        about, Added, after, AllArgs, AllSaid, AllThought, args_told, beginning_said, begin_events,
+        about, Added, after, AllArgs, AllInput, AllSaid, AllThought, args_told, beginning_said, begin_events,
         beginning_thought, begun_said, begun_thought, call_item, call_over, call_told, called, calling, closed, closing,
-        closing_item, Done, done_items, end_event, event_start, hex_within, more_text, MoreArgs, MoreSaid, MoreThought,
-        new_call, new_said, new_thought, numbered, opening_said, opening_thought, PartAdded, part_event_start, PartDone,
-        said_item, said_part, tells_of, thought_item, thought_part, told_frame, with_args, with_said, with_text,
-        with_thought
+        closing_item, custom_item, custom_told, Done, done_items, end_event, event_start, hex_within, input_told,
+        is_among, more_text, MoreArgs, MoreInput, MoreSaid, MoreThought, new_call, new_custom, new_said, new_thought,
+        new_use, numbered, opening_said, opening_thought, PartAdded, part_event_start, PartDone, said_item, said_part,
+        tells_of, thought_item, thought_part, told_frame, with_args, with_said, with_text, with_thought
 };
 ghost { from Rattle.answers.types use response_stream-Item as ItemOf, responses-Status as StatusOf };
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
@@ -38,6 +39,9 @@ pub enum Item {
     /// The name of the tool, and the arguments so far. The name that the tool's answer must have has the number before
     /// this one.
     Call(u64, Vec<char>, Vec<u8>),
+    /// The same for a custom tool, with how far the arguments are read, and what the client was told of the text in
+    /// them.
+    Custom(u64, Vec<char>, Vec<u8>, Input, Vec<u8>),
 }
 
 /// `Output`: collects the items of an answer, and tells them.
@@ -48,6 +52,8 @@ pub struct Output {
     pub seed: Vec<u8>,
     /// Whether the request allows no more than one call.
     pub single: bool,
+    /// The names of the custom tools.
+    pub custom: Vec<Vec<char>>,
     /// How many names there are already.
     pub names: u64,
     /// The number of the next event.
@@ -161,6 +167,23 @@ fn call_json(id: &[u8], answer: &[u8], name: &[char], json: &[u8]) -> Vec<u8>
 }
 
 #[total]
+fn custom_json(id: &[u8], answer: &[u8], name: &[char], input: &[u8]) -> Vec<u8>
+    ensures { result ≡ custom_item id.now answer.now name.now input.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(b"{\"id\":");
+    push_quoted(&mut out, id);
+    out.extend_from_copies(b",\"type\":\"custom_tool_call\",\"status\":\"completed\",\"call_id\":");
+    push_quoted(&mut out, answer);
+    out.extend_from_copies(b",\"name\":");
+    push_quoted_text(&mut out, name);
+    out.extend_from_copies(b",\"input\":");
+    push_quoted(&mut out, input);
+    out.push(b'}');
+    out
+}
+
+#[total]
 fn new_thought_json(id: &[u8]) -> Vec<u8>
     ensures { result ≡ new_thought id.now }
 {
@@ -195,6 +218,48 @@ fn new_call_json(id: &[u8], answer: &[u8], name: &[char]) -> Vec<u8>
     push_quoted_text(&mut out, name);
     out.extend_from_copies(b",\"arguments\":\"\"}");
     out
+}
+
+#[total]
+fn new_custom_json(id: &[u8], answer: &[u8], name: &[char]) -> Vec<u8>
+    ensures { result ≡ new_custom id.now answer.now name.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(b"{\"id\":");
+    push_quoted(&mut out, id);
+    out.extend_from_copies(b",\"status\":\"in_progress\",\"type\":\"custom_tool_call\",\"call_id\":");
+    push_quoted(&mut out, answer);
+    out.extend_from_copies(b",\"name\":");
+    push_quoted_text(&mut out, name);
+    out.extend_from_copies(b",\"input\":\"\"}");
+    out
+}
+
+/// The item of a call that begins, when there are so many names.
+#[total]
+fn new_use_json(custom: bool, seed: &[u8], names: u64, name: &[char]) -> Vec<u8>
+    requires { names + 2 < 2 ^ 64 }
+    ensures { result ≡ new_use custom seed.now names name.now }
+{
+    let answer = name_of(b"call", seed, names + 1);
+    if custom {
+        new_custom_json(name_of(b"ctc", seed, names + 2).as_slice(), answer.as_slice(), name)
+    } else {
+        new_call_json(name_of(b"fc", seed, names + 2).as_slice(), answer.as_slice(), name)
+    }
+}
+
+/// Whether a tool with this name is among these.
+#[total]
+fn is_among(name: &[char], names: &[Vec<char>]) -> bool
+    ensures { result ≡ is_among name.now names.now }
+{
+    for one in names {
+        if *name == **one {
+            return true;
+        }
+    }
+    false
 }
 
 // ---- Events ----
@@ -296,6 +361,16 @@ fn push_more_args(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64, json: &[u8]
 }
 
 #[total]
+fn push_more_input(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64, text: &[u8])
+    ensures { out.new ≡ out.old ++ frame (told_frame at (MoreInput id.now index text.now)) }
+{
+    push_part_start(out, b"response.custom_tool_call_input.delta", at, id, index);
+    out.extend_from_copies(b",\"delta\":");
+    push_quoted(out, text);
+    out.extend_from_copies(b"}\n\n");
+}
+
+#[total]
 fn push_all_thought(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64, text: &[char])
     ensures { out.new ≡ out.old ++ frame (told_frame at (AllThought id.now index text.now)) }
 {
@@ -324,6 +399,16 @@ fn push_all_args(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64, name: &[char
     push_quoted_text(out, name);
     out.extend_from_copies(b",\"arguments\":");
     push_quoted(out, json);
+    out.extend_from_copies(b"}\n\n");
+}
+
+#[total]
+fn push_all_input(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64, text: &[u8])
+    ensures { out.new ≡ out.old ++ frame (told_frame at (AllInput id.now index text.now)) }
+{
+    push_part_start(out, b"response.custom_tool_call_input.done", at, id, index);
+    out.extend_from_copies(b",\"input\":");
+    push_quoted(out, text);
     out.extend_from_copies(b"}\n\n");
 }
 
@@ -412,19 +497,53 @@ fn close_call(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, name:
     item
 }
 
+/// Tells the next part of a custom tool's input, if there is any, and says how many events that is.
+#[total]
+fn push_input(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, text: &[u8]) -> u64
+    ensures tells { out.new ≡ out.old ++ frames (numbered at (input_told seed.now index n text.now)) }
+    ensures count { result ≡ length (input_told seed.now index n text.now) }
+    ensures few { result ≤ 1 }
+{
+    if text.is_empty() {
+        return 0;
+    }
+    push_more_input(out, at, name_of(b"ctc", seed, n).as_slice(), index, text);
+    1
+}
+
+/// Tells that the call of a custom tool is whole, and gives its item. `text` is its input.
+#[total]
+fn close_custom(
+    out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, name: &[char], text: &[u8],
+) -> Vec<u8>
+    requires { at + 1 < 2 ^ 64 }
+    ensures tells {
+        out.new ≡ out.old ++ frames (numbered at (custom_told seed.now index n name.now text.now))
+    }
+    ensures gives { [ result ] ≡ done_items (custom_told seed.now index n name.now text.now) }
+{
+    let id = name_of(b"ctc", seed, n);
+    let answer = name_of(b"call", seed, n.saturating_sub(1));
+    push_all_input(out, at, id.as_slice(), index, text);
+    let item = custom_json(id.as_slice(), answer.as_slice(), name, text);
+    push_done(out, at + 1, index, item.as_slice());
+    item
+}
+
 impl Output {
-    /// `seed` is the random part of the names. `single` says that the request allows no more than one call.
+    /// `seed` is the random part of the names. `single` says that the request allows no more than one call. `custom`
+    /// has the names of the custom tools.
     #[total]
-    pub fn new(seed: Vec<u8>, single: bool) -> Self
+    pub fn new(seed: Vec<u8>, single: bool, custom: Vec<Vec<char>>) -> Self
         ensures {
             result ≡ record {
-              seed = seed; single = single; names = 0; sequence = 0; items = []; item = ItemOf.Nothing;
-              stopped = false; broken = false
+              seed = seed; single = single; custom = custom; names = 0; sequence = 0; items = [];
+              item = ItemOf.Nothing; stopped = false; broken = false
             }
         }
     {
-        let item = Item::Nothing;
-        Output { seed, single, names: 0, sequence: 0, items: Vec::new(), item, stopped: false, broken: false }
+        let (items, item) = (Vec::new(), Item::Nothing);
+        Output { seed, single, custom, names: 0, sequence: 0, items, item, stopped: false, broken: false }
     }
 
     /// `Output::close_text`: tells that the open text is whole, or that it is all there is (`status`). An open call is
@@ -552,13 +671,16 @@ impl Output {
         ensures tells { out.new ≡ out.old ++ frames (numbered self.old.sequence (calling name.now self.old)) }
     {
         let index = self.items.len() as u64;
-        let answer = name_of(b"call", self.seed.as_slice(), self.names + 1);
-        let id = name_of(b"fc", self.seed.as_slice(), self.names + 2);
-        let json = new_call_json(id.as_slice(), answer.as_slice(), name);
+        let custom = is_among(name, self.custom.as_slice());
+        let json = new_use_json(custom, self.seed.as_slice(), self.names, name);
         push_added(out, self.sequence, index, json.as_slice());
         let mut copy = Vec::new();
         copy.extend_from_copies(name);
-        self.item = Item::Call(self.names + 2, copy, Vec::new());
+        self.item = if custom {
+            Item::Custom(self.names + 2, copy, Vec::new(), Input::new(), Vec::new())
+        } else {
+            Item::Call(self.names + 2, copy, Vec::new())
+        };
         self.names += 2;
         self.sequence += 1;
     }
@@ -573,20 +695,30 @@ impl Output {
         }
     {
         let index = self.items.len() as u64;
-        if let Item::Call(n, _, all) = &mut self.item {
-            let id = name_of(b"fc", self.seed.as_slice(), *n);
-            push_more_args(out, self.sequence, id.as_slice(), index, json);
-            all.extend_from_copies(json);
-            self.sequence += 1;
+        match &mut self.item {
+            Item::Call(n, _, all) => {
+                let id = name_of(b"fc", self.seed.as_slice(), *n);
+                push_more_args(out, self.sequence, id.as_slice(), index, json);
+                all.extend_from_copies(json);
+                self.sequence += 1;
+            }
+            Item::Custom(n, _, all, input, told) => {
+                let mut text = Vec::new();
+                input.read(json, &mut text);
+                self.sequence += push_input(out, self.sequence, index, self.seed.as_slice(), *n, text.as_slice());
+                all.extend_from_copies(json);
+                told.append(&mut text);
+            }
+            _ => {}
         }
     }
 
     /// `Output::end_call`
     #[total]
     fn end_call(&mut self, out: &mut Vec<u8>, whole: bool)
-        requires { self.old.sequence + 2 < 2 ^ 64 }
+        requires { self.old.sequence + 3 < 2 ^ 64 }
         ensures then { self.new ≡ call_over whole self.old }
-        ensures few { self.new.sequence ≤ self.old.sequence + 2 }
+        ensures few { self.new.sequence ≤ self.old.sequence + 3 }
         ensures tells {
             out.new ≡ out.old ++ frames (numbered self.old.sequence
               (call_told self.old.seed (length self.old.items) whole self.old.item))
@@ -596,17 +728,32 @@ impl Output {
         self.stopped = false;
         let mut good = false;
         if whole {
-            if let Item::Call(n, name, json) = &self.item {
-                let seed = self.seed.as_slice();
-                let item = close_call(out, self.sequence, index, seed, *n, name.as_slice(), json.as_slice());
-                self.items.push(item);
-                self.sequence += 2;
-                self.stopped = self.single;
-                good = true;
+            let seed = self.seed.as_slice();
+            match &self.item {
+                Item::Call(n, name, json) => {
+                    let item = close_call(out, self.sequence, index, seed, *n, name.as_slice(), json.as_slice());
+                    self.items.push(item);
+                    self.sequence += 2;
+                    good = true;
+                }
+                Item::Custom(n, name, json, input, told) => {
+                    let late = input.late(told.as_slice(), json.as_slice());
+                    self.sequence += push_input(out, self.sequence, index, seed, *n, late.as_slice());
+                    let mut text = Vec::new();
+                    text.extend_from_copies(told.as_slice());
+                    text.extend_from_copies(late.as_slice());
+                    let item = close_custom(out, self.sequence, index, seed, *n, name.as_slice(), text.as_slice());
+                    self.items.push(item);
+                    self.sequence += 2;
+                    good = true;
+                }
+                _ => {}
             }
         }
         self.item = Item::Nothing;
-        if !good {
+        if good {
+            self.stopped = self.single;
+        } else {
             self.broken = true;
         }
     }

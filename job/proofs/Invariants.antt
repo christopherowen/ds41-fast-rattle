@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.job.crate.given as given
+use Rattle.job.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.answers.specs use frames
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub text-read_all {𝓁} : given.text-read_all-given {𝓁, _}
+text-read_all = record {
+  loop-left = λ now.
+      let before = specs.read_some now.vocabulary.now now.args.decoder.old.started now.args.tokens.now now.args.done in
+      let after = specs.read_some now.vocabulary.now now.decoder.old.started now.left.now now.args.done in
+      (now.found ++ after.0 ≡ before.0) × (after.1 ≡ before.1);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub shape-impl-Voice-push_all {𝓁} : given.shape-impl-Voice-push_all-given {𝓁, _}
+shape-impl-Voice-push_all = record {
+  loop-delta = λ now.
+      let before = specs.all_voiced now.head now.args.self.old now.deltas.now in
+      let after = specs.all_voiced now.head now.self.old now.delta-iterator in
+      (now.out.old ++ frames after.0 ≡ now.args.out.old ++ frames before.0)
+      × (after.1 ≡ before.1)
+      × (specs.blocks_in now.self.old + length now.delta-iterator
+        ≤ specs.blocks_in now.args.self.old + length now.deltas.now);
+}
+
+abbrev pub find {𝓁} : given.find-given {𝓁, _}
+find = record {
+  loop-letter = λ now. now.events ++ specs.all_said now.letter-iterator ≡ specs.all_said now.letters.now;
+}

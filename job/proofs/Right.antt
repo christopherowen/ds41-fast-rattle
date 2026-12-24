@@ -1,0 +1,649 @@
+-- However the tokens come in steps, the client has the same in the end.
+
+mod Right where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.answers.specs use
+    Frame, Same, frame, frames, hear_all, join_all, joined, nothing, seen_all, seen_of, tell_all, tidy
+from Rattle.answers.specs.Hearing use hear-more, one-step, seen-gathered, told-right
+from Rattle.answers.types use
+    Head, seen-Seen as Seen, stream-Delta as Delta, stream-Heard as Heard, stream-Teller as Teller
+from Rattle.calls.specs use Depth, InOrder, Waits, means, state_for, steps
+from Rattle.calls.specs.Meaning use steps-read, steps-wait
+from Rattle.calls.specs.Order use all-in-order
+from Rattle.calls.types use Event, Letter, Reader
+from Rattle.job.specs use
+    Streamed, all_of, all_said, all_voiced, answered, before, client, counts_for, end_for, end_in, ended, events_in,
+    finished, found_by, grown, heard, is_over, job_for, last_token, meaning, only_last, read_all, read_some, run_in,
+    taken, text_in, told, tokens_of, visible, voice_after, voice_for, voiced, whole_body
+from Rattle.job.types use Goes, Job, Then, Way, Whole, Wish, shape-Kind as Kind, shape-Voice as Voice
+from Rattle.stops.specs use
+    ends, has_end, is_some, reason, run_for, sent, stop_of, takes, tells, to_end, why, written
+from Rattle.stops.specs.Meaning use
+    Stands, over-takes, takes-end, takes-more, takes-over, takes-stands, takes-tell, true_or_not
+from Rattle.stops.types use End, Run, Token
+from Rattle.tokens.specs.Decode use ended_letters
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use utf8-Started as Started
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Tokens
+
+only-none : (rest : List ℕ) → only_last rest None ≡ None
+only-none [] = refl
+only-none (_ ∷ _) = refl
+
+written-more : (one more : List Token) → written (one ++ more) ≡ written one ++ written more
+written-more [] _ = refl
+written-more (token ∷ one) more =
+    ap (token.letters ++◌) (written-more one more) ∙ sym (append_assoc token.letters (written one) (written more))
+
+-- Steps that aren't the last one have no end.
+some-goes : (vocabulary : Vocabulary) (now : Started) (step : List ℕ)
+    → has_end (read_some vocabulary now step None).0 ≡ false
+some-goes _ _ [] = refl
+some-goes vocabulary now (token ∷ rest) =
+    rw (only-none rest) (some-goes vocabulary (heard vocabulary now token).1 rest)
+
+step-is : (vocabulary : Vocabulary) (now : Started) (step : List ℕ)
+    → read_all vocabulary now step None ≡ read_some vocabulary now step None
+step-is _ _ [] = refl
+step-is _ _ (_ ∷ _) = refl
+
+goes : (vocabulary : Vocabulary) (now : Started) (step : List ℕ)
+    → has_end (read_all vocabulary now step None).0 ≡ false
+goes vocabulary now step = rw (step-is vocabulary now step) (some-goes vocabulary now step)
+
+some-seen : (vocabulary : Vocabulary) (now : Started) (step rest : List ℕ)
+    → written (read_some vocabulary now step None).0 ++ visible vocabulary (read_some vocabulary now step None).1 rest
+      ≡ visible vocabulary now (step ++ rest)
+some-seen _ _ [] _ = refl
+some-seen vocabulary now (token ∷ step) rest =
+    let (letters, next) = heard vocabulary now token in
+    let (more, last) = read_some vocabulary next step None in
+    rw (only-none step)
+      (append_assoc letters (written more) (visible vocabulary last rest)
+        ∙ ap (letters ++◌) (some-seen vocabulary next step rest))
+
+step-seen : (vocabulary : Vocabulary) (now : Started) (step rest : List ℕ)
+    → written (read_all vocabulary now step None).0 ++ visible vocabulary (read_all vocabulary now step None).1 rest
+      ≡ visible vocabulary now (step ++ rest)
+step-seen vocabulary now step rest = rw (step-is vocabulary now step) (some-seen vocabulary now step rest)
+
+-- What the last step has.
+record Last (read : List Token) (letters : List Letter) (code : ℕ) : Type 0 where
+  over : has_end read ≡ true
+  whole : to_end read ≡ read
+  text : written read ≡ letters
+  reason : reason read ≡ Some (End.Done code)
+
+last-some : (vocabulary : Vocabulary) (now : Started) (token : ℕ) (rest : List ℕ) (code : ℕ)
+    → Last (read_some vocabulary now (token ∷ rest) (Some code)).0 (visible vocabulary now (token ∷ rest)) code
+last-some vocabulary now token [] code =
+    let (letters, next) = heard vocabulary now token in
+    record { over = refl; whole = refl; text = append-nil (letters ++ ended_letters next); reason = refl }
+last-some vocabulary now token (other ∷ rest) code =
+    let (letters, next) = heard vocabulary now token in
+    let then = last-some vocabulary next other rest code in
+    record {
+      over = then.over;
+      whole = ap (record { letters = letters; done = None } ∷◌) then.whole;
+      text = ap (letters ++◌) then.text;
+      reason = then.reason;
+    }
+
+abbrev code_for : (last : List ℕ) (code : ℕ) → ℕ
+code_for [] _ = 3
+code_for (_ ∷ _) code = code
+
+last-all : (vocabulary : Vocabulary) (now : Started) (last : List ℕ) (code : ℕ)
+    → Last (read_all vocabulary now last (Some code)).0 (visible vocabulary now last) (code_for last code)
+last-all _ now [] _ = record { over = refl; whole = refl; text = append-nil (ended_letters now); reason = refl }
+last-all vocabulary now (token ∷ rest) code = last-some vocabulary now token rest code
+
+more-over : (one more : List Token) → has_end one ≡ false → has_end more ≡ true → has_end (one ++ more) ≡ true
+more-over [] _ _ over = over
+more-over (token ∷ one) more goes_on over = elim (true_or_not (is_some token.done)) [
+  | inl never ↦ absurd (grind only (goes_on, never))
+  | inr going ↦ rw going (more-over one more (rw going at goes_on) over)
+]
+
+more-whole : (one more : List Token) → has_end one ≡ false → to_end more ≡ more → to_end (one ++ more) ≡ one ++ more
+more-whole [] _ _ whole = whole
+more-whole (token ∷ one) more goes_on whole = elim (true_or_not (is_some token.done)) [
+  | inl never ↦ absurd (grind only (goes_on, never))
+  | inr going ↦ rw going (ap (token ∷◌) (more-whole one more (rw going at goes_on) whole))
+]
+
+more-reason : (one more : List Token) → has_end one ≡ false → reason (one ++ more) ≡ reason more
+more-reason [] _ _ = refl
+more-reason (token ∷ one) more goes_on = by token.done refl (more-reason one more)
+  where
+    by : (done : Option ℕ) → token.done ≡ done → (has_end one ≡ false → reason (one ++ more) ≡ reason more)
+        → reason ((token ∷ one) ++ more) ≡ reason more
+    by (Some _) known _ = absurd (grind only (rw known at goes_on))
+    by None known later = rw known (later (rw known at goes_on))
+
+all-last : (vocabulary : Vocabulary) (now : Started) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    → Last (tokens_of vocabulary now steps last code) (visible vocabulary now (all_of steps last)) (code_for last code)
+all-last vocabulary now [] last code = last-all vocabulary now last code
+all-last vocabulary now (step ∷ steps) last code =
+    let (read, next) = read_all vocabulary now step None in
+    let more = tokens_of vocabulary next steps last code in
+    let then = all-last vocabulary next steps last code in
+    let going = goes vocabulary now step in
+    record {
+      over = more-over read more going then.over;
+      whole = more-whole read more going then.whole;
+      text = written-more read more ∙ ap (written read ++◌) then.text
+          ∙ step-seen vocabulary now step (all_of steps last);
+      reason = more-reason read more going ∙ then.reason;
+    }
+
+-- There is a token for each one that the engine made, and one for an end without a token.
+some-few : (vocabulary : Vocabulary) (now : Started) (tokens : List ℕ) (done : Option ℕ)
+    → length (read_some vocabulary now tokens done).0 ≡ length tokens
+some-few _ _ [] _ = refl
+some-few vocabulary now (token ∷ rest) done =
+    let next = (heard vocabulary now token) in
+    let last = last_token next.0 next.1 (only_last rest done) in
+    ap suc (some-few vocabulary last.1 rest done)
+
+pub read-few : (vocabulary : Vocabulary) (now : Started) (tokens : List ℕ) (done : Option ℕ)
+    → length (read_all vocabulary now tokens done).0 ≤ length tokens + 1
+read-few _ _ [] None = omega only
+read-few _ _ [] (Some _) = omega only
+read-few vocabulary now (token ∷ rest) done = omega only (some-few vocabulary now (token ∷ rest) done)
+
+-- ## Events
+
+abbrev read_on : Option Reader → List Letter → List Event
+read_on None letters = all_said letters
+read_on (Some reader) letters = means reader letters
+
+abbrev Waiting : Option Reader → Type 0
+Waiting None = Unit {0}
+Waiting (Some reader) = Waits reader.state reader.held
+
+said-more : (one more : List Letter) → all_said (one ++ more) ≡ all_said one ++ all_said more
+said-more [] _ = refl
+said-more (letter ∷ one) more = ap (Event.Said letter.code ∷◌) (said-more one more)
+
+found-more : (reader : Option Reader) (letters rest : List Letter) → Waiting reader
+    → read_on reader (letters ++ rest)
+      ≡ (found_by reader letters false).0 ++ read_on (found_by reader letters false).1 rest
+found-more None letters rest _ = said-more letters rest
+found-more (Some reader) letters rest waits = steps-read reader.state reader.held letters rest waits
+
+found-all : (reader : Option Reader) (letters : List Letter) → Waiting reader
+    → read_on reader letters ≡ (found_by reader letters true).0
+found-all None _ _ = refl
+found-all (Some reader) letters waits =
+    ap (means reader) (sym (append-nil letters)) ∙ steps-read reader.state reader.held letters [] waits
+
+found-waits : (reader : Option Reader) (letters : List Letter) → Waiting reader
+    → Waiting (found_by reader letters false).1
+found-waits None _ _ = tt
+found-waits (Some reader) letters waits = steps-wait reader.state reader.held letters waits
+
+seen-more : (seen : Seen) (one more : List Event) → seen_all (seen_all seen one) more ≡ seen_all seen (one ++ more)
+seen-more _ [] _ = refl
+seen-more seen (event ∷ one) more = seen-more (Rattle.answers.specs.seen_one seen event) one more
+
+-- ## Steps
+
+-- What the client hears of the events of all steps.
+abbrev all_told : Head → Way → List (List Event) → List ℕ × Way
+all_told _ way [] = ([], way)
+all_told head way (step ∷ steps) =
+    let (out, next) = told head way step in let (more, last) = all_told head next steps in (out ++ more, last)
+
+abbrev at_end : Job → List (List Event) → Run → Job
+at_end job steps run = record job {
+  way = (all_told job.head job.way steps).1;
+  seen = seen_all job.seen (joined steps);
+  text = record job.text { run = run };
+}
+
+record Went (job : Job) (tokens : List Token) (out : List ℕ) : Type 0 where
+  steps : List (List Event)
+  events : joined steps ≡ read_on job.reader (tells job.text.run tokens)
+  bytes : out ≡ (all_told job.head job.way steps).0 ++ finished (at_end job steps (takes job.text.run tokens).1)
+
+over-tells : (run : Run) (tokens : List Token) → is_some run.end ≡ true → tells run tokens ≡ []
+over-tells run tokens over = by run.end refl
+  where
+    by : (end : Option End) → run.end ≡ end → tells run tokens ≡ []
+    by (Some _) known = rw known refl
+    by None known = absurd (grind only (rw known at over))
+
+goes-on : (run : Run) → is_some run.end ≡ false → run.end ≡ None
+goes-on run going = by run.end refl
+  where
+    by : (end : Option End) → run.end ≡ end → run.end ≡ None
+    by (Some _) known = absurd (grind only (rw known at going))
+    by None known = known
+
+-- The step that ends the answer.
+last-step : (job : Job) (read more : List Token) (out : List ℕ)
+    → Stands job.text.run.filter → Waiting job.reader
+    → is_some (takes job.text.run read).1.end ≡ true
+    → (let events = (found_by job.reader (takes job.text.run read).0 true).0 in
+        out ≡ (told job.head job.way events).0 ++ finished (at_end job [ events ] (takes job.text.run read).1))
+    → Went job (read ++ more) out
+last-step job read more out stands waits over is =
+    let (letters, run) = takes job.text.run read in
+    let events = (found_by job.reader letters true).0 in
+    let text : tells job.text.run (read ++ more) ≡ letters =
+          takes-tell job.text.run read more stands ∙ ap (letters ++◌) (over-tells run more over) ∙ append-nil letters
+    in
+    let last : (takes job.text.run (read ++ more)).1 ≡ run =
+          takes-more job.text.run read more ∙ ap (λ those. those.1) (over-takes run more over)
+    in
+    record {
+      steps = [ events ];
+      events = append-nil events ∙ sym (found-all job.reader letters waits) ∙ ap (read_on job.reader) (sym text);
+      bytes =
+        is
+          ∙ ap (◌++ finished (at_end job [ events ] run)) (sym (append-nil (told job.head job.way events).0))
+          ∙ ap (λ those. (all_told job.head job.way [ events ]).0 ++ finished (at_end job [ events ] those)) (sym last);
+    }
+
+abbrev Follows : (job next : Job) (read : List Token) (ends_here : Bool) → Type 0
+Follows job next read ends_here =
+    let (letters, run) = takes job.text.run read in
+    let (events, reader) = found_by job.reader letters ends_here in
+    (next.head ≡ job.head) × (next.kind ≡ job.kind) × (next.echo ≡ job.echo) × (next.prompt ≡ job.prompt)
+      × (next.cached ≡ job.cached) × (next.reader ≡ reader) × (next.text.run ≡ run)
+      × (next.way ≡ (told job.head job.way events).1) × (next.seen ≡ seen_all job.seen events)
+
+-- A step after which it goes on.
+one-step-more : (job next : Job) (read more : List Token) (rest : List ℕ)
+    → Stands job.text.run.filter → Waiting job.reader → Follows job next read false → Went next more rest
+    → (let events = (found_by job.reader (takes job.text.run read).0 false).0 in
+        Went job (read ++ more) ((told job.head job.way events).0 ++ rest))
+one-step-more job next read more rest stands waits (head, kind, echo, prompt, cached, reader, text, way, seen) went =
+    let (letters, run) = takes job.text.run read in
+    let events = (found_by job.reader letters false).0 in
+    let after = (found_by job.reader letters false).1 in
+    let first = (told job.head job.way events).0 in
+    let whole : (takes job.text.run (read ++ more)).1 ≡ (takes run more).1 = takes-more job.text.run read more in
+    let all_seen = seen-more job.seen events (joined went.steps) in
+    record {
+      steps = events ∷ went.steps;
+      events =
+        ap (events ++◌) (went.events ∙ rw (reader, text) refl)
+          ∙ sym (found-more job.reader letters (tells run more) waits)
+          ∙ ap (read_on job.reader) (sym (takes-tell job.text.run read more stands));
+      bytes =
+        ap (first ++◌) (went.bytes ∙ rw (head, kind, echo, prompt, cached, text, way, seen, all_seen, whole) refl)
+          ∙ sym (append_assoc first (all_told job.head (told job.head job.way events).1 went.steps).0
+              (finished (at_end job (events ∷ went.steps) (takes job.text.run (read ++ more)).1)));
+    }
+
+-- ## All steps
+
+abbrev fails : Then → Bool
+fails (Then.Fails _) = true
+fails _ = false
+
+cond-first : (is : Bool) (one other : List ℕ × Then) → (cond is one other).0 ≡ cond is one.0 other.0
+cond-first true _ _ = refl
+cond-first false _ _ = refl
+
+cond-second : (is : Bool) (one other : List ℕ × Then) → (cond is one other).1 ≡ cond is one.1 other.1
+cond-second true _ _ = refl
+cond-second false _ _ = refl
+
+abbrev read-in : Vocabulary → Job → (tokens : List ℕ) → (done : Option ℕ) → List Token
+read-in vocabulary job tokens done = (read_all vocabulary job.text.decoder.started tokens done).0
+
+abbrev ends-in : Vocabulary → Job → (tokens : List ℕ) → (done : Option ℕ) → Bool
+ends-in vocabulary job tokens done = is_some (takes job.text.run (read-in vocabulary job tokens done)).1.end
+
+-- What a step of the answer does, if the answer doesn't get too long.
+record Stepped (vocabulary : Vocabulary) (job : Job) (tokens : List ℕ) (done : Option ℕ) (ends_here : Bool)
+    : Type 0 where
+  next : Job
+  follows : Follows job next (read-in vocabulary job tokens done) ends_here
+  started : next.text.decoder.started ≡ (read_all vocabulary job.text.decoder.started tokens done).1
+  out :
+    let letters = (takes job.text.run (read-in vocabulary job tokens done)).0 in
+    (taken vocabulary job tokens done).0
+      ≡ (told job.head job.way (found_by job.reader letters ends_here).0).0 ++ cond ends_here (finished next) []
+  then :
+    (taken vocabulary job tokens done).1
+      ≡ cond ends_here (Then.Over next.text.run.runs) (Goes next)
+
+stepped : (vocabulary : Vocabulary) (job : Job) (tokens : List ℕ) (done : Option ℕ)
+    → fails (taken vocabulary job tokens done).1 ≡ false
+    → Stepped vocabulary job tokens done (ends-in vocabulary job tokens done)
+stepped vocabulary job tokens done fits =
+    let (read, started) = read_all vocabulary job.text.decoder.started tokens done in
+    let (letters, run) = takes job.text.run read in
+    let (events, reader) = found_by job.reader letters (is_some run.end) in
+    let (size, first) = grown job.size (length tokens) in
+    let (larger, second) = grown size (length events) in
+    let (out, way) = told job.head job.way events in
+    let next : Job = record job {
+          text = record { decoder = record { started = started }; run = run };
+          reader = reader;
+          size = larger;
+          seen = seen_all job.seen events;
+          way = way;
+        } in
+    elim (true_or_not first) [
+      | inr never ↦ absurd (grind only (rw never at fits))
+      | inl one ↦ elim (true_or_not second) [
+        | inr never ↦ absurd (grind only (rw (one, never) at fits))
+        | inl two ↦
+          let all : taken vocabulary job tokens done ≡ (out ++ (ended next).0, (ended next).1) = rw (one, two) refl in
+          record {
+            next = next;
+            follows = (refl, refl, refl, refl, refl, refl, refl, refl, refl);
+            started = refl;
+            out = ap (λ those. those.0) all
+              ∙ ap (out ++◌) (cond-first (is_some run.end) (finished next, Then.Over run.runs) ([], Goes next));
+            then = ap (λ those. those.1) all
+              ∙ cond-second (is_some run.end) (finished next, Then.Over run.runs) ([], Goes next);
+          }
+      ]
+    ]
+
+finished-same : (job next : Job) (read : List Token) → Follows job next read true
+    → (let (letters, run) = takes job.text.run read in
+        finished next ≡ finished (at_end job [ (found_by job.reader letters true).0 ] run))
+finished-same job next read (head, kind, echo, prompt, cached, _, run, way, seen) =
+    let events = (found_by job.reader (takes job.text.run read).0 true).0 in
+    rw (head, kind, echo, prompt, cached, run, way, seen, append-nil events) refl
+
+last-says : (then : Then) (step out : List ℕ)
+    → elim then [ Goes _ ↦ Some step | Then.Over _ ↦ Some step | Then.Fails _ ↦ None ] ≡ Some out
+    → (fails then ≡ false) × (out ≡ step)
+last-says (Goes _) step out is = (refl, grind only is)
+last-says (Then.Over _) step out is = (refl, grind only is)
+last-says (Then.Fails _) _ _ never = absurd (grind only never)
+
+more-says : (vocabulary : Vocabulary) (then : Then) (step : List ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    (out : List ℕ)
+    → elim then [
+        | Goes next ↦ before step (client vocabulary next steps last code)
+        | Then.Over _ ↦ Some step
+        | Then.Fails _ ↦ None
+      ] ≡ Some out
+    → fails then ≡ false
+more-says _ (Goes _) _ _ _ _ _ _ = refl
+more-says _ (Then.Over _) _ _ _ _ _ _ = refl
+more-says _ (Then.Fails _) _ _ _ _ _ never = absurd (grind only never)
+
+abbrev Says : Vocabulary → Then → (step : List ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) (out : List ℕ)
+    → Type 0
+Says vocabulary then step steps last code out =
+    elim then [
+      | Goes next ↦ before step (client vocabulary next steps last code)
+      | Then.Over _ ↦ Some step
+      | Then.Fails _ ↦ None
+    ] ≡ Some out
+
+over-says : (vocabulary : Vocabulary) (then : Then) (step : List ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    (out : List ℕ) (runs : Bool) → then ≡ Then.Over runs → Says vocabulary then step steps last code out → out ≡ step
+over-says vocabulary then step steps last code out runs over is =
+    let now : Some step ≡ Some out = subst (λ those. Says vocabulary those step steps last code out) over is in
+    grind only now
+
+goes-says : (vocabulary : Vocabulary) (then : Then) (step : List ℕ) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    (out : List ℕ) (next : Job) → then ≡ Goes next → Says vocabulary then step steps last code out
+    → before step (client vocabulary next steps last code) ≡ Some out
+goes-says vocabulary then step steps last code out next goes_on is =
+    subst (λ those. Says vocabulary those step steps last code out) goes_on is
+
+before-says : (step : List ℕ) (rest : Option (List ℕ)) (out : List ℕ) → before step rest ≡ Some out
+    → (more : List ℕ) × (rest ≡ Some more) × (out ≡ step ++ more)
+before-says _ None _ never = absurd (grind only never)
+before-says step (Some more) out is = (more, refl, grind only is)
+
+-- The answer is over with this step, whatever tokens the engine makes after it.
+over-here : (vocabulary : Vocabulary) (job : Job) (tokens : List ℕ) (done : Option ℕ) (more : List Token)
+    (out : List ℕ) → Stands job.text.run.filter → Waiting job.reader
+    → ends-in vocabulary job tokens done ≡ true
+    → Stepped vocabulary job tokens done true
+    → out ≡ (taken vocabulary job tokens done).0
+    → Went job (read-in vocabulary job tokens done ++ more) out
+over-here vocabulary job tokens done more out stands waits over step is =
+    let read = read-in vocabulary job tokens done in
+    let events = (found_by job.reader (takes job.text.run read).0 true).0 in
+    let first = (told job.head job.way events).0 in
+    last-step job read more out stands waits over
+      (is ∙ step.out ∙ ap (first ++◌) (finished-same job step.next read step.follows))
+
+went : (vocabulary : Vocabulary) (steps : List (List ℕ)) (job : Job) (last : List ℕ) (code : ℕ) (out : List ℕ)
+    → Stands job.text.run.filter → Waiting job.reader → client vocabulary job steps last code ≡ Some out
+    → Went job (tokens_of vocabulary job.text.decoder.started steps last code) out
+went vocabulary [] job last code out stands waits is =
+    let read = read-in vocabulary job last (Some code) in
+    let step = taken vocabulary job last (Some code) in
+    let (fits, same) = last-says step.1 step.0 out is in
+    let over = takes-over job.text.run read (last-all vocabulary job.text.decoder.started last code).over in
+    subst (λ those. Went job those out) (append-nil read)
+      (over-here vocabulary job last (Some code) [] out stands waits over
+        (subst (Stepped vocabulary job last (Some code)) over (stepped vocabulary job last (Some code) fits)) same)
+went vocabulary (tokens ∷ steps) job last code out stands waits is =
+    let read = read-in vocabulary job tokens None in
+    let (letters, run) = takes job.text.run read in
+    let step = taken vocabulary job tokens None in
+    let all = stepped vocabulary job tokens None (more-says vocabulary step.1 step.0 steps last code out is) in
+    let more = tokens_of vocabulary (read_all vocabulary job.text.decoder.started tokens None).1 steps last code in
+    elim (true_or_not (is_some run.end)) [
+      | inl over ↦
+        let known = subst (Stepped vocabulary job tokens None) over all in
+        over-here vocabulary job tokens None more out stands waits over known
+          (over-says vocabulary step.1 step.0 steps last code out known.next.text.run.runs known.then is)
+      | inr going ↦
+        let known = subst (Stepped vocabulary job tokens None) going all in
+        let next = known.next in
+        let (_, _, _, _, _, reader, now, _, _) = known.follows in
+        let (rest, client_is, out_is) =
+              before-says step.0 (client vocabulary next steps last code) out
+                (goes-says vocabulary step.1 step.0 steps last code out next known.then is)
+        in
+        let later = went vocabulary steps next last code rest
+              (subst (λ those. Stands those.filter) (sym now) (takes-stands job.text.run read stands))
+              (subst Waiting (sym reader) (found-waits job.reader letters waits)) client_is
+        in
+        let first = (told job.head job.way (found_by job.reader letters false).0).0 in
+        let out_so : out ≡ first ++ rest =
+              out_is ∙ ap (◌++ rest) (known.out ∙ append-nil first)
+        in
+        subst (Went job (read ++ more)) (sym out_so)
+          (one-step-more job next read more rest stands waits known.follows
+            (subst (λ those. Went next (tokens_of vocabulary those steps last code) rest) known.started later))
+    ]
+
+-- ## The whole answer
+
+-- What the answer needs to know of its tokens.
+record Facts (vocabulary : Vocabulary) (wish : Wish) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    : Type 0 where
+  end : (run_in vocabulary wish steps last code).end ≡ Some (end_in vocabulary wish steps last code)
+  said :
+    tells (run_for wish.thinks wish.stops) (tokens_of vocabulary wish.decoder.started steps last code)
+      ≡ sent wish.thinks wish.stops (text_in vocabulary wish steps last)
+
+ends-here : (run : Run) → is_some run.end ≡ true → ends run [] ≡ run.end
+ends-here run over = by run.end refl
+  where
+    by : (end : Option End) → run.end ≡ end → ends run [] ≡ run.end
+    by (Some _) known = rw known refl
+    by None known = absurd (grind only (rw known at over))
+
+why-for : (stop : Option (List ℕ)) (last : List ℕ) (code : ℕ) (tokens : List Token)
+    → reason tokens ≡ Some (End.Done (code_for last code)) → why stop tokens ≡ Some (end_for stop last code)
+why-for (Some _) _ _ _ _ = refl
+why-for None [] _ _ is = is
+why-for None (_ ∷ _) _ _ is = is
+
+facts : (vocabulary : Vocabulary) (wish : Wish) (steps : List (List ℕ)) (last : List ℕ) (code : ℕ)
+    → Facts vocabulary wish steps last code
+facts vocabulary wish steps last code =
+    let start = run_for wish.thinks wish.stops in
+    let tokens = tokens_of vocabulary wish.decoder.started steps last code in
+    let known = all-last vocabulary wish.decoder.started steps last code in
+    let run = (takes start tokens).1 in
+    let text : written (to_end tokens) ≡ text_in vocabulary wish steps last = ap written known.whole ∙ known.text in
+    let stop = stop_of wish.thinks wish.stops (text_in vocabulary wish steps last) in
+    record {
+      end =
+        sym (ends-here run (takes-over start tokens known.over))
+          ∙ sym (takes-end start tokens [] (inl refl))
+          ∙ ap (ends start) (append-nil tokens)
+          ∙ ap (λ those. why (stop_of wish.thinks wish.stops those) tokens) text
+          ∙ why-for stop last code tokens known.reason;
+      said = ap (sent wish.thinks wish.stops) text;
+    }
+
+read-start : (kind : Kind) (thinks tools : Bool) (letters : List Letter)
+    → read_on (Rattle.job.specs.reader_for kind thinks tools) letters ≡ meaning kind thinks tools letters
+read-start Kind.Chat _ _ _ = refl
+read-start Kind.Message _ _ _ = refl
+read-start Kind.Text _ _ _ = refl
+
+waits-start : (kind : Kind) (thinks tools : Bool) → Waiting (Rattle.job.specs.reader_for kind thinks tools)
+waits-start Kind.Chat _ _ = inl refl
+waits-start Kind.Message _ _ = inl refl
+waits-start Kind.Text _ _ = tt
+
+said-in-order : (letters : List Letter) → InOrder (all_said letters)
+said-in-order [] = refl
+said-in-order (_ ∷ rest) = said-in-order rest
+
+meaning-in-order : (kind : Kind) (thinks tools : Bool) (letters : List Letter)
+    → InOrder (meaning kind thinks tools letters)
+meaning-in-order Kind.Chat thinks tools letters = all-in-order thinks tools letters
+meaning-in-order Kind.Message thinks tools letters = all-in-order thinks tools letters
+meaning-in-order Kind.Text _ _ letters = said-in-order letters
+
+told-whole : (head : Head) (all : List Event) (steps : List (List Event))
+    → all_told head (Whole all) steps ≡ ([], Whole (all ++ joined steps))
+told-whole _ all [] = ap (λ those. ([], Whole those)) (sym (append-nil all))
+told-whole head all (one ∷ steps) =
+    told-whole head (all ++ one) steps ∙ ap (λ those. ([], Whole those)) (append_assoc all one (joined steps))
+
+abbrev started-job : Head → Wish → (prompt cached : ℕ) → Job
+started-job head wish prompt cached = record (job_for head wish prompt) { cached = cached }
+
+pub whole-right : (vocabulary : Vocabulary) (head : Head) (wish : Wish) (prompt cached : ℕ) (steps : List (List ℕ))
+    (last : List ℕ) (code : ℕ) (out : List ℕ) → wish.streams ≡ false
+    → client vocabulary (started-job head wish prompt cached) steps last code ≡ Some out
+    → out ≡ Rattle.answers.specs.http (whole_body wish.kind head wish.echo
+        (Rattle.calls.specs.gather (events_in vocabulary wish steps last)) (end_in vocabulary wish steps last code)
+        (counts_for wish.kind prompt cached (run_in vocabulary wish steps last code)))
+whole-right vocabulary head wish prompt cached steps last code out whole is =
+    let job = started-job head wish prompt cached in
+    let known = facts vocabulary wish steps last code in
+    let done = went vocabulary steps job last code out (inl refl) (waits-start wish.kind wish.thinks wish.tools) is in
+    let way : job.way ≡ Whole [] = rw whole refl in
+    let events : joined done.steps ≡ events_in vocabulary wish steps last =
+          done.events
+            ∙ read-start wish.kind wish.thinks wish.tools
+                (tells job.text.run (tokens_of vocabulary wish.decoder.started steps last code))
+            ∙ ap (meaning wish.kind wish.thinks wish.tools) known.said
+    in
+    done.bytes ∙ rw (way, told-whole head [] done.steps, known.end, events) refl
+
+-- ## Streams
+
+pub frames-more : (one more : List Frame) → frames (one ++ more) ≡ frames one ++ frames more
+frames-more [] _ = refl
+frames-more (next ∷ one) more =
+    ap (frame next ++◌) (frames-more one more) ∙ sym (append_assoc (frame next) (frames one) (frames more))
+
+voiced-more : (head : Head) (voice : Voice) (one more : List Delta)
+    → all_voiced head voice (one ++ more)
+      ≡ (let (first, next) = all_voiced head voice one in
+          let (rest, last) = all_voiced head next more in (first ++ rest, last))
+voiced-more _ _ [] _ = refl
+voiced-more head voice (delta ∷ one) more =
+    let next = voice_after voice delta in
+    let first = voiced head voice delta in
+    let (then, after) = all_voiced head next one in
+    ap (λ those. (first ++ those.0, those.1)) (voiced-more head next one more)
+      ∙ ap (λ those. (those, (all_voiced head after more).1))
+          (sym (append_assoc first then (all_voiced head after more).0))
+
+abbrev deltas_in : Teller → List (List Event) → List Delta
+deltas_in _ [] = []
+deltas_in teller (one ∷ steps) =
+    let (deltas, next) = tell_all tidy teller one in join_all [] deltas ++ deltas_in next steps
+
+abbrev teller_after : Teller → List (List Event) → Teller
+teller_after teller [] = teller
+teller_after teller (one ∷ steps) = teller_after (tell_all tidy teller one).1 steps
+
+told-stream : (head : Head) (teller : Teller) (voice : Voice) (steps : List (List Event))
+    → all_told head (Way.Stream teller voice) steps
+      ≡ (let (said, later) = all_voiced head voice (deltas_in teller steps) in
+          (frames said, Way.Stream (teller_after teller steps) later))
+told-stream _ _ _ [] = refl
+told-stream head teller voice (one ∷ steps) =
+    let (deltas, next) = tell_all tidy teller one in
+    let (said, later) = all_voiced head voice (join_all [] deltas) in
+    let rest = all_voiced head later (deltas_in next steps) in
+    let after = Way.Stream (teller_after next steps) in
+    ap (λ those. (frames said ++ those.0, those.1)) (told-stream head next later steps)
+      ∙ ap (λ those. (those, after rest.1)) (sym (frames-more said rest.0))
+      ∙ ap (λ those. (frames those.0, after those.1))
+          (sym (voiced-more head voice (join_all [] deltas) (deltas_in next steps)))
+
+heard-same : (heard : Heard) (teller : Teller) (steps : List (List Event))
+    → hear_all heard (deltas_in teller steps) ≡ hear_all heard (tell_all tidy teller (joined steps)).0
+heard-same _ _ [] = refl
+heard-same heard teller (one ∷ steps) =
+    let (deltas, next) = tell_all tidy teller one in
+    hear-more heard (join_all [] deltas) (deltas_in next steps)
+      ∙ heard-same (hear_all heard (join_all [] deltas)) next steps
+      ∙ sym (one-step tidy heard teller one (joined steps))
+
+abbrev new_teller : Teller
+new_teller = record { started = 0; some = false; is_text = false; name = []; value = [] }
+
+pub stream-right : (vocabulary : Vocabulary) (head : Head) (wish : Wish) (prompt cached : ℕ) (steps : List (List ℕ))
+    (last : List ℕ) (code : ℕ) (out : List ℕ) → wish.streams ≡ true
+    → client vocabulary (started-job head wish prompt cached) steps last code ≡ Some out
+    → Streamed head wish (events_in vocabulary wish steps last) (end_in vocabulary wish steps last code)
+        (counts_for wish.kind prompt cached (run_in vocabulary wish steps last code)) out
+stream-right vocabulary head wish prompt cached steps last code out streams is =
+    let job = started-job head wish prompt cached in
+    let known = facts vocabulary wish steps last code in
+    let done = went vocabulary steps job last code out (inl refl) (waits-start wish.kind wish.thinks wish.tools) is in
+    let voice = voice_for wish.kind head wish.usage in
+    let way : job.way ≡ Way.Stream new_teller voice = rw streams refl in
+    let all = events_in vocabulary wish steps last in
+    let end = end_in vocabulary wish steps last code in
+    let counts = counts_for wish.kind prompt cached (run_in vocabulary wish steps last code) in
+    let letters = sent wish.thinks wish.stops (text_in vocabulary wish steps last) in
+    let events : joined done.steps ≡ all =
+          done.events
+            ∙ read-start wish.kind wish.thinks wish.tools
+                (tells job.text.run (tokens_of vocabulary wish.decoder.started steps last code))
+            ∙ ap (meaning wish.kind wish.thinks wish.tools) known.said
+    in
+    let deltas = deltas_in new_teller done.steps in
+    let (told, later) = all_voiced head voice deltas in
+    let seen = seen_of (Rattle.calls.specs.gather all) in
+    let last_ones = Rattle.job.specs.last_frames head later end seen.broken seen.calls counts in
+    record {
+      deltas = deltas;
+      same =
+        subst (λ those. Same tidy those (Rattle.calls.specs.gather all))
+          (sym (heard-same nothing new_teller done.steps
+            ∙ ap (λ those. hear_all nothing (tell_all tidy new_teller those).0) events))
+          (told-right tidy new_teller all refl (meaning-in-order wish.kind wish.thinks wish.tools letters));
+      bytes =
+        done.bytes
+          ∙ rw (way, told-stream head new_teller voice done.steps, known.end, events, seen-gathered all) refl
+          ∙ sym (frames-more told last_ones);
+    }

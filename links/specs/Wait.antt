@@ -1,0 +1,38 @@
+-- Waiting for several sockets and pipes together.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.links.specs.Talk use IsLate, IsWait
+from Rattle.links.types use wait-Interest as Interest
+from Rattle.std.specs.System.Io use Exchange
+from native.Bool use eqb
+from native.List use drop, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The file, the events, and room for what happened.
+abbrev pub entry_of : Interest → List ℕ
+entry_of one = little_endian 4 one.file ++ [ one.events, 0, 0, 0 ]
+
+abbrev pub entries : List Interest → List ℕ
+entries [] = []
+entries (one ∷ rest) = entry_of one ++ entries rest
+
+-- Whether something happened to each.
+abbrev pub answers : (raw : List ℕ) → List Bool
+answers (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ low ∷ high ∷ rest) = not (eqb low 0 && eqb high 0) ∷ answers rest
+answers _ = []
+
+-- What Linux wrote over the entries.
+abbrev pub written : (entries got : List ℕ) → List ℕ
+written entries got = got ++ drop (length got) entries
+
+pub data Readies (deadline : ℕ) (those : List Interest) (before : List Exchange)
+    : (after : List Exchange) → List Bool → Type 0 where
+  too_late : (clock : Exchange) → IsLate deadline clock
+      → Readies deadline those before (before ++ [ clock ]) (answers (entries those))
+  waited : (clock call : Exchange) (is : IsWait deadline clock call)
+      → (is.count ≡ length those) × (is.entry ≡ entries those)
+      → Readies deadline those before ((before ++ [ clock ]) ++ [ call ])
+        (answers (written (entries those) (get_or call.received 0 [])))

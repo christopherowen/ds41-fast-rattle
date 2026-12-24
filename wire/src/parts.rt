@@ -3,9 +3,9 @@
 ghost { from native.List use get_or };
 ghost {
     from Rattle.wire.specs.Parts use
-        ahead_fits, ahead_words, lives_words, map_fits, map_words, read_ahead, read_lives, read_map, read_samples,
-        read_snapshot, read_storage, read_wides, samples_words, snapshot_fits, snapshot_words, storage_fits,
-        storage_words
+        ahead_fits, ahead_words, lives_words, map_fits, map_words, read_ahead, read_lives, read_map, read_sample,
+        read_samples, read_snapshot, read_storage, read_wides, sample_words, samples_words, snapshot_fits,
+        snapshot_words, storage_fits, storage_words, wides_words
 };
 
 use crate::words::{after, are_slots, at, copy, number, push_wide, wide, word};
@@ -20,6 +20,21 @@ pub struct Sample {
     pub top_k: u32,
     /// How many tokens to draft, if the flags say that slots differ in this.
     pub depth: u32,
+}
+
+#[total]
+pub fn push_sample(words: &mut Vec<u32>, sample: &Sample)
+    ensures { words.new ≡ words.old ++ sample_words sample.now }
+{
+    push_wide(words, sample.seed);
+    words.extend_from_copies(&[sample.temperature, sample.top_p, sample.top_k, sample.depth]);
+}
+
+#[total]
+pub fn read_sample(words: &[u32]) -> Sample
+    ensures { result ≡ read_sample words.now }
+{
+    Sample { seed: wide(words, 0), temperature: at(words, 2), top_p: at(words, 3), top_k: at(words, 4), depth: at(words, 5) }
 }
 
 #[total]
@@ -235,7 +250,7 @@ pub fn push_storage(words: &mut Vec<u32>, storage: &Storage)
 }
 
 #[total]
-fn number_at(numbers: &[u64], index: usize) -> u64
+pub fn number_at(numbers: &[u64], index: usize) -> u64
     ensures { result ≡ get_or numbers.now index 0 }
 {
     if index < numbers.len() { numbers[index] } else { 0 }
@@ -294,7 +309,33 @@ fn read_lives(words: &[u32], count: u32) -> Vec<Live>
 }
 
 #[total]
-fn read_wides(words: &[u32], count: u32) -> Vec<u64>
+pub fn push_wides(words: &mut Vec<u32>, numbers: &[u64])
+    ensures { words.new ≡ words.old ++ wides_words numbers.now }
+{
+    for &number in numbers {
+        push_wide(words, number);
+    }
+}
+
+/// The first `size` numbers, and zeros in the place of those that aren't there.
+#[total]
+pub fn push_padded_wides(words: &mut Vec<u32>, numbers: &[u64], size: usize)
+    ensures { words.new ≡ words.old ++ wides_words (specs.padded size 0 numbers.now) }
+{
+    let (mut rest, mut left) = (numbers, size);
+    while 0 < left {
+        if let [first, later @ ..] = rest {
+            push_wide(words, *first);
+            rest = later;
+        } else {
+            push_wide(words, 0);
+        }
+        left -= 1;
+    }
+}
+
+#[total]
+pub fn read_wides(words: &[u32], count: u32) -> Vec<u64>
     ensures { result ≡ read_wides count words.now }
 {
     let mut numbers = Vec::new();

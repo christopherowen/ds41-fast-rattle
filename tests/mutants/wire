@@ -96,3 +96,136 @@ pub const WINDOW: u32 = 65;
         Some(ring) => !needs_tcp && 0 < bytes && bytes <= most_bytes(ring),
 =>
         Some(ring) => 0 < bytes && bytes <= most_bytes(ring),
+----
+    0 < count && count <= 64 && drafted.tokens.len() == count && drafted.temperatures.len() == count
+=>
+    0 < count && drafted.tokens.len() == count && drafted.temperatures.len() == count
+----
+    Gathered { drafted: copy(words, count), checked: copy(rest, count), tokens: copy(after(rest, count), count) }
+=>
+    Gathered { drafted: copy(words, count), checked: copy(after(rest, count), count), tokens: copy(rest, count) }
+----
+    words.extend_from_copies(&[continuation.base, continuation.token, continuation.depth, continuation.count]);
+=>
+    words.extend_from_copies(&[continuation.base, continuation.depth, continuation.token, continuation.count]);
+----
+            let mut words = header(17, continuation.count, continuation.depth, 0);
+=>
+            let mut words = header(17, continuation.depth, continuation.count, 0);
+----
+            let row: u32 = if scored.scores_last { 2 } else { 0 };
+=>
+            let row: u32 = if scored.scores_last { 1 } else { 0 };
+----
+    masks.masks.len() == masks.width as usize * count_of(masks.rows.as_slice()) as usize
+=>
+    masks.masks.len() == masks.width as usize * masks.rows.len()
+----
+    a as u32 + 256 * b as u32 + 65536 * c as u32 + 16_777_216 * d as u32
+=>
+    d as u32 + 256 * c as u32 + 65536 * b as u32 + 16_777_216 * a as u32
+----
+    let bytes = to_bytes(front(words, ((count as u64 + 3) / 4) as usize));
+=>
+    let bytes = to_bytes(front(words, (count as u64 / 4) as usize));
+----
+    let fork = is_small(check.token) && is_below(check.depth, count);
+=>
+    let fork = is_small(check.token) && is_below(check.depth, 8);
+----
+    push_packed(words, check.kinds.as_slice(), 2);
+    push_padded(words, check.copies.as_slice(), 8, 0);
+=>
+    push_padded(words, check.copies.as_slice(), 8, 0);
+    push_packed(words, check.kinds.as_slice(), 2);
+----
+        draft_temperature: wide(words, 18),
+=>
+        draft_temperature: wide(words, 17),
+----
+    sibling.token < LIMIT && place < tokens.len() && at(tokens, place) == sibling.token
+=>
+    sibling.token < LIMIT && place < tokens.len()
+----
+    0 < bits && bits <= 0x7FF0_0000_0000_0000
+=>
+    0 < bits
+----
+            push_padded(words, support.tokens.as_slice(), 32, ABSENT);
+            push_padded_wides(words, first.weights.as_slice(), 32);
+            push_padded_wides(words, second.weights.as_slice(), 32);
+=>
+            push_padded(words, support.tokens.as_slice(), 32, ABSENT);
+            push_padded_wides(words, first.weights.as_slice(), 32);
+            push_padded_wides(words, first.weights.as_slice(), 32);
+----
+        rest = after(rest, 56);
+=>
+        rest = after(rest, 54);
+----
+            0 < *piece && *piece <= 12_582_912 && 4 * size as u64 <= 64 * *piece as u64
+=>
+            0 < *piece && *piece <= 12_582_912
+----
+    words.extend_from_copies(&[1_448_231_729, bytes, piece, (bytes + piece - 1) / piece]);
+=>
+    words.extend_from_copies(&[1_448_231_729, bytes, piece, bytes / piece + 1]);
+----
+    height * width <= 16384 && (height + 2) / 3 * ((width + 2) / 3 + 1) + 2 <= 1024
+=>
+    height * width <= 16384 && height / 3 * (width / 3 + 1) + 2 <= 1024
+----
+    if words[0] != 1_448_362_289 || 1 < words[5] {
+=>
+    if words[0] != 1_448_362_289 {
+----
+        && *third == Ack { rank: 3, generation, height, width, is_fine: true }
+=>
+        && *third == Ack { rank: 3, generation, height, width, is_fine: false }
+----
+    0 < generation && *first ==
+=>
+    *first ==
+----
+    draft.trailer = Some(trailer);
+=>
+    draft.trailer = Some(trailer);
+    draft.flags -= draft::HAS_TRAILER;
+----
+    if has(draft.flags, draft::HAS_TRAILER) {
+=>
+    if has(draft.flags, forward::HAS_TRAILER) {
+----
+    if has(forward.flags, forward::HAS_TRAILER) {
+        return Sending { first: Some(trailer), command: Command::Forward(forward) };
+=>
+    if has(forward.flags, forward::HAS_TRAILER) {
+        return Sending { first: None, command: Command::Forward(forward) };
+----
+            command => Sending { first: Some(trailer), command },
+=>
+            command => Sending { first: None, command },
+----
+        let old = self.waiting.take();
+        self.waiting = Some(trailer);
+        old
+=>
+        self.waiting = Some(trailer);
+        None
+----
+        let old = self.waiting.take();
+=>
+        if self.waiting.is_some() { return Some(trailer); }
+        let old = self.waiting.take();
+----
+    end.is_on && 0 < end.requests && is_quiet
+=>
+    end.is_on && 0 <= end.requests && is_quiet
+----
+    (count % 64) as usize * PLACE
+=>
+    (count % 32) as usize * PLACE
+----
+const PLACE: usize = 327_680;
+=>
+const PLACE: usize = 327_664;

@@ -3,9 +3,11 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.stops.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
 from Rattle.calls.types use Letter
-from Rattle.stops.crate.proofs.Meaning use
-    ends-held, ends-more, ends-sent, ends-stop, known, length-more, one-ends, one-over, one-tells, one-used, over-takes, soon, step-meets, step-says, takes-more, true_or_not
-from Rattle.stops.specs use after, ends, has_end, is_end, is_full, is_some, joined, meets, says, shortest, starts, step, takes, takes_one, tells
+from Rattle.stops.specs.Meaning use
+    ends-held, ends-more, ends-sent, ends-stop, known, length-more, one-ends, one-over, one-tells, one-used, over-takes,
+    soon, step-meets, step-says, takes-more, true_or_not
+from Rattle.stops.specs use
+    after, ends, has_end, is_end, is_full, is_some, joined, meets, says, shortest, starts, step, takes, takes_one, tells
 from RattleGenerated.Prelude use None, Some
 from native.List use drop, get_elem?, length
 from std.Bool use false, true, ◌&&◌
@@ -78,10 +80,12 @@ impl-Filter-push-loop-letter-preserved it =
         ∙ rw then refl) )
 
 pub impl-Filter-push-returns-clause-soon : goal.impl-Filter-push-returns-clause-soon-goal
-impl-Filter-push-returns-clause-soon it letter all = soon it.args.self.new letter (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
+impl-Filter-push-returns-clause-soon it letter all =
+    soon it.args.self.new letter (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
 
 pub impl-Filter-push-returns-clause-known : goal.impl-Filter-push-returns-clause-known-goal
-impl-Filter-push-returns-clause-known it stop all = known it.args.self.new stop (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
+impl-Filter-push-returns-clause-known it stop all =
+    known it.args.self.new stop (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
 
 pub impl-Filter-finish-returns-clause-found : goal.impl-Filter-finish-returns-clause-found-goal
 impl-Filter-finish-returns-clause-found it =
@@ -112,7 +116,10 @@ impl-Run-step-loop-token-preserved it =
     let going : run.end ≡ None = grind in
     let then : it.borrow-token-2.new ≡ next.1 = grind in
     let found : it.borrow-token.new ≡ sofar ++ next.0 = grind in
-    let (last_so, tells_so, ends_so, end_so, used_so, thought_so) = it.loop-token.invariant in
+    let (last_so, tells_so, ends_so, end_so, used_so, thought_so, found_so) = it.loop-token.invariant in
+    let more_found : (takes run (token ∷ it.borrow-next.new)).0 ≡ next.0 ++ (takes next.1 it.borrow-next.new).0 =
+          rw going refl
+    in
     ( grind (last_so, iterates, then, going),
       (λ rest. tells_so rest
         ∙ ap (λ those. sofar ++ tells run (those ++ rest)) iterates
@@ -132,7 +139,12 @@ impl-Run-step-loop-token-preserved it =
         let one = (one-used run token).0 in
         let now : it.borrow-token-2.new.used ≡ next.1.used = ap (λ it. it.used) then in
         omega only (more, one, now, used_so)),
-      rw then ((one-used run token).1 thought_so) )
+      rw then ((one-used run token).1 thought_so),
+      found_so
+        ∙ ap (λ those. sofar ++ (takes run those).0) iterates
+        ∙ ap (sofar ++◌) more_found
+        ∙ sym (append_assoc sofar next.0 (takes next.1 it.borrow-next.new).0)
+        ∙ rw (then, found) refl )
 
 pub rehearse-loop-step-preserved : goal.rehearse-loop-step-preserved-goal
 rehearse-loop-step-preserved it =
@@ -142,7 +154,8 @@ rehearse-loop-step-preserved it =
     let more = joined it.borrow-next.new in
     let iterates : joined it.loop-step.step-iterator ≡ tokens ++ more = grind in
     let (last_so, tells_so, ends_so, end_so, used_so, thought_so) = it.loop-step.invariant in
-    ( last_so ∙ ap (λ those. (takes run those).1) iterates ∙ takes-more run tokens more ∙ ap (λ those. (takes those more).1) (grind),
+    ( last_so ∙ ap (λ those. (takes run those).1) iterates ∙ takes-more run tokens more
+        ∙ ap (λ those. (takes those more).1) (grind),
       tells_so ∙ ap (λ those. it.loop-step.found ++ tells run those) iterates ∙ it.step.ensures.same more,
       ends_so ∙ ap (ends run) iterates ∙ it.step.ensures.stop more,
       (λ ends_here. let either = rw (iterates, ends-more tokens more) at (end_so ends_here) in

@@ -1,0 +1,124 @@
+-- Two ways to say what the values inside are.
+--
+-- `V` and `W` are such ways. Where each text of a value under `V` is one of the same value under `W`, that holds of objects
+-- and lists too.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Empty use all-there-has
+from Rattle.grammar.specs.Lemmas.Search use found
+from Rattle.grammar.specs.Lemmas.Through use begins, byte, gap, letters, mapped, mapped-of
+from Rattle.grammar.specs use
+    Begins, Byte, Gap, Lang, Letters, ListOf, Member, Members, Named, ObjectOf, Pair, Values, all_there, below, first_of, has, is_missing, is_some,
+    unused, with
+from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Object as Object, state-Used as Used
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Alike : (one other : Name) → Type 0
+Alike one other = (one.name ≡ other.name) × (one.written ≡ other.written) × (one.required ≡ other.required)
+
+-- Both lists have the same names at the same places.
+abbrev pub AreAlike : (names others : List Name) → Type 0
+AreAlike names others =
+    ((i : ℕ) (one : Name) → get_elem? names i ≡ some one → (other : Name) × (get_elem? others i ≡ some other) × Alike one other)
+      × ((i : ℕ) (other : Name) → get_elem? others i ≡ some other → (one : Name) × (get_elem? names i ≡ some one) × Alike one other)
+
+all-there-too : (names others : List Name) → AreAlike names others → (used : Used) → all_there names used ≡ true → all_there others used ≡ true
+all-there-too names others (_, back) used all = go (first_of (is_missing used) 0 others) refl
+  where
+    go : (missing : Option ℕ) → first_of (is_missing used) 0 others ≡ missing → all_there others used ≡ true
+    go none is = rw (is) refl
+    go (some i) is =
+        let (other, there, lacks) = found (is_missing used) others is in
+        let (one, there', (_, _, same)) = back i other there in
+        let needed : one.required ≡ true = grind_qf only (same, lacks) in
+        let has-it = all-there-has names used all i one there' needed in
+        absurd (grind_qf only (lacks, has-it))
+
+mod _ (V W : ℕ → Lang → Lang) where
+  -- Each text of the value `one` is one of the value `other`.
+  abbrev pub Goes : (one other : ℕ) → Type 1
+  Goes one other = (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ) → V one K text → W other L text
+
+  abbrev pub AllGo : (names others : List Name) → Type 1
+  AllGo names others = (i : ℕ) (one other : Name) → get_elem? names i ≡ some one → get_elem? others i ≡ some other → Goes one.value other.value
+
+  pair : (one other : ℕ) → Goes one other → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → Pair V one K text → Pair W other L text
+  pair one other goes K L more =
+      mapped (Gap 8) (gap 8) (mapped (Byte 58) (byte 58) (mapped (Gap 8) (gap 8) (goes (Gap 8 K) (Gap 8 L) (mapped (Gap 8) (gap 8) more))))
+
+  mod _ (names others : List Name) (alike : AreAlike names others) (all : AllGo names others) where
+    named : (one other : ℕ) → Goes one other → (used : Used) (K L : Used → Lang) → ((used : Used) (rest : List ℕ) → K used rest → L used rest)
+        → (typed text : List ℕ) → Named V names one used K typed text → Named W others other used L typed text
+    named one other goes used K L more typed text (inl (i, name, there, same, free, it)) =
+        let (name', there', (same', _, _)) = alike.0 i name there in
+        inl (i, name', there', sym same' ∙ same, free,
+          pair name.value name'.value (all i name name' there there') (K (with used i)) (L (with used i)) (more (with used i)) text it)
+    named one other goes used K L more typed text (inr (unknown, it)) =
+        inr (λ i name' there' same. let (name, there, (same', _, _)) = alike.1 i name' there' in unknown i name there (same' ∙ same),
+          pair one other goes (K used) (L used) (more used) text it)
+
+    member : (many : Bool) (one other : ℕ) → Goes one other → (used : Used) (K L : Used → Lang)
+        → ((used : Used) (rest : List ℕ) → K used rest → L used rest) → (text : List ℕ)
+        → Member V names (cond many (some one) none) used K text → Member W others (cond many (some other) none) used L text
+    member false one other goes used K L more [] never = never
+    member true one other goes used K L more [] never = never
+    member false one other goes used K L more (c ∷ text) (quote, (i, name, there, free, it)) =
+        let (name', there', (_, wrote, _)) = alike.0 i name there in
+        let it' = mapped (Begins name.written) (begins name.written)
+            (pair name.value name'.value (all i name name' there there') (K (with used i)) (L (with used i)) (more (with used i))) text it in
+        (quote, (i, name', there', free, subst (λ word. Begins word (Pair W name'.value (L (with used i))) text) wrote it'))
+    member true one other goes used K L more (c ∷ text) (quote, (count, it)) =
+        let add = λ (typed : List ℕ) (c : ℕ). typed ++ [ c ] in
+        (quote, (count, mapped-of (Letters add count []) (letters add count [])
+          (λ typed rest. named one other goes used K L more typed rest) text it))
+
+    members : (many : Bool) (one other from from' : ℕ) → Goes one other → (count : ℕ) (used : Used) (K L : Lang) → ((rest : List ℕ) → K rest → L rest)
+        → (text : List ℕ) → Members V count (record { names = names; others = cond many (some one) none; from = from; }) used K text
+        → Members W count (record { names = others; others = cond many (some other) none; from = from'; }) used L text
+    members many one other from from' goes zero used K L more text (all, it) =
+        (all-there-too names others alike used all, mapped (Byte 125) (byte 125) more text it)
+    members many one other from from' goes (suc count) used K L more text it =
+        mapped (Byte 44) (byte 44) (mapped (Gap 8) (gap 8)
+          (member many one other goes used
+            (λ used. Members V count (record { names = names; others = cond many (some one) none; from = from; }) used K)
+            (λ used. Members W count (record { names = others; others = cond many (some other) none; from = from'; }) used L)
+            (λ used. members many one other from from' goes count used K L more))) text it
+
+    pub object : (many : Bool) (one other from from' : ℕ) → Goes one other → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+        → ObjectOf V (record { names = names; others = cond many (some one) none; from = from; }) K text
+        → ObjectOf W (record { names = others; others = cond many (some other) none; from = from'; }) L text
+    object many one other from from' goes K L more = mapped (Gap 8) (gap 8) λ rest it. elim it [
+      | inl it ↦ inl (members many one other from from' goes zero unused K L more rest it)
+      | inr (count, it) ↦ inr (count, member many one other goes unused
+          (λ used. Members V count (record { names = names; others = cond many (some one) none; from = from; }) used K)
+          (λ used. Members W count (record { names = others; others = cond many (some other) none; from = from'; }) used L)
+          (λ used. members many one other from from' goes count used K L more) rest it)
+    ]
+
+  mod _ (one other : ℕ) (goes : Goes one other) (least : ℕ) (most : Option ℕ) (from from' : ℕ) where
+    values : (count there : ℕ) (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+        → Values V count (record { items = one; least = least; most = most; from = from; }) there K text
+        → Values W count (record { items = other; least = least; most = most; from = from'; }) there L text
+    values zero there K L more text (enough, it) = (enough, mapped (Byte 93) (byte 93) more text it)
+    values (suc count) there K L more text (fits, it) =
+        (fits, mapped (Byte 44) (byte 44) (mapped (Gap 8) (gap 8)
+          (goes (Gap 8 (Values V count (record { items = one; least = least; most = most; from = from; }) (suc there) K))
+            (Gap 8 (Values W count (record { items = other; least = least; most = most; from = from'; }) (suc there) L))
+            (mapped (Gap 8) (gap 8) (values count (suc there) K L more)))) text it)
+
+    pub list : (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+        → ListOf V (record { items = one; least = least; most = most; from = from; }) K text
+        → ListOf W (record { items = other; least = least; most = most; from = from'; }) L text
+    list K L more = mapped (Gap 8) (gap 8) λ rest it. elim it [
+      | inl it ↦ inl (values zero 0 K L more rest it)
+      | inr (count, fits, it) ↦ inr (count, fits,
+          goes (Gap 8 (Values V count (record { items = one; least = least; most = most; from = from; }) 1 K))
+            (Gap 8 (Values W count (record { items = other; least = least; most = most; from = from'; }) 1 L))
+            (mapped (Gap 8) (gap 8) (values count 1 K L more)) rest it)
+    ]

@@ -1,0 +1,63 @@
+    let rank = number(args, &RANK, 0, 3)? as u32;
+=>
+    let rank = number(args, &RANK, 0, 4)? as u32;
+----
+    let slots = number(args, &SLOTS, 1, 64)? as u32;
+=>
+    let slots = number(args, &SLOTS, 0, 64)? as u32;
+----
+    let weights = number(args, &WEIGHTS, 0, u64::MAX)?;
+=>
+    let weights = number(args, &BUILD, 0, u64::MAX)?;
+----
+    let other_card = text(args, &OTHER_CARD)?;
+=>
+    let other_card = text(args, &CARD)?;
+----
+    if longest > tokens {
+=>
+    if longest > 1_048_576 {
+----
+                if !is_known(name.as_slice()) {
+=>
+                if !is_known(name.as_slice()) && rest.len() > 2 {
+----
+                if let Some(_) = value_of(later, name.as_slice()) {
+=>
+                if let Some(_) = value_of(&later[..0], name.as_slice()) {
+----
+            [name] => return Err(wrong(name.as_slice(), Why::Missing)),
+=>
+            [_] => return Ok(()),
+----
+            ([], []) => return true,
+=>
+            ([], _) => return true,
+----
+        if same(one.as_slice(), name) {
+            return Some(copy(value.as_slice()));
+=>
+        if same(one.as_slice(), name) {
+            return Some(copy(one.as_slice()));
+----
+    if text.len() == 0 { Err(wrong(name, Why::Value)) } else { Ok(text) }
+=>
+    Ok(text)
+----
+        Some(n) if n >= least => Ok(n),
+=>
+        Some(n) => Ok(n),
+----
+    if same(text.as_slice(), b"none") {
+        return Ok(None);
+=>
+    if same(text.as_slice(), b"no") {
+        return Ok(None);
+----
+    if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }
+=>
+    if same(text.as_slice(), b"") { Ok(None) } else { Ok(Some(text)) }
+----
+    let map = path(args, &MAP)?;
+=>
+    let map = path(args, &TOKENIZER)?;

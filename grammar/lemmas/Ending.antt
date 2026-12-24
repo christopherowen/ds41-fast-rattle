@@ -1,0 +1,237 @@
+-- When a text may end.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use FineChar, Inside
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FinePlace
+from Rattle.grammar.specs.Lemmas.Ranges use is-in-right
+from Rattle.grammar.specs.Lemmas.Reading use needs-more
+from Rattle.grammar.specs.Lemmas.Running use can-end, fine-after, follows, no-more
+from Rattle.grammar.specs.Lemmas.Scalars use also, turned, word-goes-on
+from Rattle.grammar.specs.Lemmas.States use
+    After, AfterLetters, AnyLetters, AnyNameRests, At, AtStage, Held, Means, MeansOf, More, MoreValues, NameRests, Rests, RestsIn, WithOthers,
+    letters_of, takes_spaces, typed_like
+from Rattle.grammar.specs.Lemmas.Words use has-word, not-whole, rests-end
+from Rattle.grammar.specs use
+    Accepts, AfterNumber, Begun, Completes, Reads, is_state, run_from, start, step, Begins, Byte, End, Gap, GoodGrammar, GoodNodes, GoodNumbers,
+    GoodTexts, InList, InObject, Lang, Letters, MayFraction, Member, Members, Named, NumberOf, OneOf, Pair, Plain, Signed, TextOf, Value, Values,
+    all_of_number, below, complete, has_word, is_whole, look, may_end, run, skip, stage_ends, unused, word_length, RightNumber, is_in, is_number,
+    no_number
+from Rattle.grammar.types use
+    chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open,
+    state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-reverse, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+no-end : {P Q : Type 0} → (P → ⊥) → (Q → ⊥) → P ↔ Q
+no-end one two = (λ p. absurd (one p), λ q. absurd (two q))
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) where
+  held-end : (outer : List Open) → Held nodes outer [] ↔ After nodes outer []
+  held-end [] = (λ it. it, λ it. it)
+  held-end (_ ∷ _) = (λ it. it, λ it. it)
+
+  letters-end : {A : Type 0} (add : A → ℕ → A) (count : ℕ) (so_far : A) (K : A → Lang) → Letters add count so_far K [] → ⊥
+  letters-end add zero so_far K never = never
+  letters-end add (suc _) so_far K never = never
+
+  inside-end : {A : Type 0} (add : A → ℕ → A) (char : Char) (so_far : A) (K : A → Lang) → FineChar char → ((so_far : A) → K so_far [] → ⊥)
+      → Inside add char so_far K [] → ⊥
+  inside-end add Char.Between so_far K _ none_there it = none_there so_far it
+  inside-end add (Char.Raw zero _ _) so_far K never _ _ = omega only never
+  inside-end add (Char.Raw (suc _) _ _) so_far K _ _ never = never
+  inside-end add Char.Escape so_far K _ _ never = never
+  inside-end add (Char.Hex zero _) so_far K never _ _ = omega only never
+  inside-end add (Char.Hex (suc _) _) so_far K _ _ never = never
+  inside-end add (Char.Pair _) so_far K _ _ never = never
+  inside-end add (Char.PairEscape _) so_far K _ _ never = never
+  inside-end add (Char.PairHex _ zero _) so_far K never _ _ = omega only never
+  inside-end add (Char.PairHex _ (suc _) _) so_far K _ _ never = never
+
+  begins-end : (word : List ℕ) (K : Lang) → 0 < length word → Begins word K [] → ⊥
+  begins-end [] K never _ = omega only never
+  begins-end (_ ∷ _) K _ never = never
+
+  numbers-end : (numbers : Numbers) → GoodNumbers numbers → (K : Lang) → NumberOf numbers K [] → ⊥
+  numbers-end Numbers.Never _ K never = never
+  numbers-end (Numbers.Any _) _ K never = never
+  numbers-end (Numbers.Within fractions range) _ K ([], (whole, on, (number, _, _)), _) =
+      let same : no_number ≡ whole = grind_qf only on in never (subst (λ it. is_number it ≡ true) (sym same) number)
+    where
+      never : is_number no_number ≡ true → ⊥
+      never it = grind_qf only it
+  numbers-end (Numbers.Within fractions range) _ K (_ ∷ _, _, never) = never
+  numbers-end (Numbers.These words) fine K (i, word, there, it) = begins-end word K ((fine.1 i word there).0) it
+
+  plain-end : (which : ℕ) (K : Lang) → Plain (look nodes which) K [] → ⊥
+  plain-end which K (inl (_, never)) = never
+  plain-end which K (inr (inl (_, never))) = never
+  plain-end which K (inr (inr (inl (_, never)))) = never
+  plain-end which K (inr (inr (inr (inl never)))) = never
+  plain-end which K (inr (inr (inr (inr it)))) = numbers-end (look nodes which).number ((good which).2) (AfterNumber K) it
+
+  value-end : (room which : ℕ) (K : Lang) → Value nodes room which K [] → ⊥
+  value-end zero which K it = plain-end which K it
+  value-end (suc room) which K (inl it) = plain-end which K it
+  value-end (suc room) which K (inr (inl never)) = never
+  value-end (suc room) which K (inr (inr never)) = never
+
+  member-end : (V : ℕ → Lang → Lang) (names : List Name) (others : Option ℕ) (used : Used) (K : Used → Lang) → Member V names others used K [] → ⊥
+  member-end V names none used K never = never
+  member-end V names (some _) used K never = never
+
+  word-left-end : (word : Word) (i : ℕ) (K : Lang) → 0 < i → i < word_length word → Begins (drop i (letters_of word)) K [] → ⊥
+  word-left-end word i K begun short it = subst (λ left. Begins left K []) (word-goes-on word i begun short) it
+
+  stage-end : (fractions : Bool) (stage : Stage) (K : Lang) → AtStage fractions stage (AfterNumber K) [] ↔ ((stage_ends stage ≡ true) × K [])
+  stage-end true Stage.Start K = grind_qf
+  stage-end true Stage.Minus K = grind_qf
+  stage-end true Stage.Zero K = grind_qf
+  stage-end true Stage.Whole K = grind_qf
+  stage-end true Stage.Dot K = grind_qf
+  stage-end true Stage.Fraction K = grind_qf
+  stage-end true Stage.E K = grind_qf
+  stage-end true Stage.Sign K = grind_qf
+  stage-end true Stage.Exponent K = grind_qf
+  stage-end false Stage.Start K = grind_qf
+  stage-end false Stage.Minus K = grind_qf
+  stage-end false Stage.Zero K = grind_qf
+  stage-end false Stage.Whole K = grind_qf
+  stage-end false Stage.Dot K = grind_qf
+  stage-end false Stage.Fraction K = grind_qf
+  stage-end false Stage.E K = grind_qf
+  stage-end false Stage.Sign K = grind_qf
+  stage-end false Stage.Exponent K = grind_qf
+
+  at-end : (outer : List Open) (place : Place) → FinePlace nodes (length outer) place
+      → At nodes outer place [] ↔ ((may_end nodes place ≡ true) × After nodes outer [])
+  at-end outer (Place.Value which) _ = no-end (value-end (12 - length outer) which (Held nodes outer)) (λ it. grind_qf only (it.0))
+  at-end outer Place.After _ = (λ it. (refl, it), λ it. it.1)
+  at-end outer (Place.Word word i) (begun, short) = no-end (word-left-end word i (Held nodes outer) begun short) (λ it. grind_qf only (it.0))
+  at-end outer (Place.Text least most count char) ((fine, _), _) =
+      no-end (inside-end skip char tt (λ _. AfterLetters least most count (Held nodes outer)) fine
+        (λ _ (more, _, it). letters-end skip more tt (λ _. Held nodes outer) it)) (λ it. grind_qf only (it.0))
+  at-end outer (Place.TextOf which like i) (words, word, is, there, short) =
+      no-end (rw (is, there) (λ it.
+          not-whole words ((subst GoodTexts is ((good which).1)).2) like word there i short ((rests-end words (take i word) (Held nodes outer)).0 it).0))
+        (λ it. grind_qf only (it.0))
+  at-end outer (Place.Number fractions stage) _ =
+      let one = stage-end fractions stage (Held nodes outer) in
+      let two = held-end outer in
+      (λ it. ((one.0 it).0, two.0 ((one.0 it).1)), λ it. one.1 (it.0, two.1 (it.1)))
+  at-end outer (Place.NumberOf which like i) (words, word, is, there, fits) =
+      let one = rests-end words (take i word) (AfterNumber (Held nodes outer)) in
+      let two = has-word words word i fits in
+      let three = held-end outer in
+      rw (is, there) (
+        λ it. let (there', k) = one.0 it in (two.1 there', three.0 k),
+        λ (whole, k). one.1 (two.0 whole, three.1 k)
+      )
+  at-end outer (Place.NumberIn which it) (fractions, range, is, fine, _) =
+      let (below, above, _) = subst GoodNumbers is ((good which).2) in
+      let right = is-in-right range (below, above) it fine in
+      rw (is) (out right, λ (whole, k). ([], it, refl, right.0 whole, (held-end outer).1 k))
+    where
+      out : is_in range it ≡ true ↔ RightNumber range it → RestsIn fractions range it (AfterNumber (Held nodes outer)) []
+          → (is_in range it ≡ true) × After nodes outer []
+      out right ([], whole, on, number, k) =
+          let same : whole ≡ it = grind_qf only on in (right.1 (subst (RightNumber range) same number), (held-end outer).0 k)
+      out _ (_ ∷ _, _, _, _, never) = absurd never
+  at-end outer (Place.Object which) (_, (object, is, _, _)) = no-end (rw (is) (λ it. elim it [
+        | inl (_, never) ↦ never
+        | inr m ↦ member-end (Value nodes (11 - length outer)) object.names object.others unused
+            (More nodes (11 - length outer) object (Held nodes outer)) m
+      ])) (λ it. grind_qf only (it.0))
+  at-end outer (Place.Next which used) (_, (object, is, _, _)) = no-end (rw (is) (member-end (Value nodes (11 - length outer)) object.names object.others used
+        (More nodes (11 - length outer) object (Held nodes outer)))) (λ it. grind_qf only (it.0))
+  at-end outer (Place.Name which used like i) (_, (object, is, _, (name, _, there, _, _))) = no-end (rw (is, there) (λ (_, name', more, _, _, _, it). unfinished more it))
+        (λ it. grind_qf only (it.0))
+    where
+      unfinished : (more : List ℕ) {P : Lang} → Begins more (Gap 8 (Byte 58 P)) [] → ⊥
+      unfinished [] never = never
+      unfinished (_ ∷ _) never = never
+  at-end outer (Place.AnyName which used char like) (_, (object, is, _, (other, _, others, fine, _))) =
+      no-end (rw (is) (subst (λ it. WithOthers it (λ other. AnyNameRests nodes (11 - length outer) object.names other used char like
+          (More nodes (11 - length outer) object (Held nodes outer))) [] → ⊥) (sym others) (go like))) (λ it. grind_qf only (it.0))
+    where
+      K : Used → Lang
+      K = More nodes (11 - length outer) object (Held nodes outer)
+
+      go : (like : Option Like) → AnyNameRests nodes (11 - length outer) object.names other used char like K [] → ⊥
+      go none = inside-end skip char tt _ fine (λ so_far (count, it).
+          letters-end skip count so_far (λ _. Pair (Value nodes (11 - length outer)) other (K used)) it)
+      go (some like) = inside-end (λ typed c. typed ++ [ c ]) char (typed_like object.names like) _ fine (λ so_far (count, it).
+          letters-end (λ typed c. typed ++ [ c ]) count so_far (Named (Value nodes (11 - length outer)) object.names other used K) it)
+  at-end outer (Place.Colon which used value) (_, (object, is, _, _)) = no-end (rw (is) (λ never. never)) (λ it. grind_qf only (it.0))
+  at-end outer (Place.List which) (_, (list, is, _, _)) = no-end (rw (is) (λ it. elim it [
+        | inl (_, never) ↦ never
+        | inr (_, v) ↦ value-end (11 - length outer) list.items (Gap 8 (MoreValues nodes (11 - length outer) list 1 (Held nodes outer))) v
+      ])) (λ it. grind_qf only (it.0))
+
+  outer-end : (outer : List Open) → After nodes outer [] ↔ (length outer ≡ 0)
+  outer-end [] = (λ _. refl, λ _. tt)
+  outer-end (it ∷ outer) = no-end (needs-more nodes it outer) (λ never. omega only never)
+
+  means-end : (outer : List Open) (place : Place) (most : ℕ) → Means nodes outer place most [] ↔ At nodes outer place []
+  means-end outer place most = go (takes_spaces place)
+    where
+      go : (takes : Bool) → cond takes (Gap most (At nodes outer place) []) (At nodes outer place []) ↔ At nodes outer place []
+      go false = (λ it. it, λ it. it)
+      go true = (λ it. it, λ it. it)
+
+-- A text is complete exactly if it is accepted.
+pub complete-is : (g : Grammar) → GoodGrammar g → (text : List ℕ) (state : State) → run g text ≡ some state
+    → (complete g state ≡ true) ↔ Accepts g text
+complete-is g good text state is =
+    also (also ends (turned means)) (subst (λ all. MeansOf g.nodes state [] ↔ Accepts g all) (append-nil text) (follows g good text state is []))
+  where
+    outer : List Open
+    outer = reverse state.stack
+
+    same : length outer ≡ length state.stack
+    same = length-reverse state.stack
+
+    fine : FinePlace g.nodes (length outer) state.place
+    fine = subst (λ deep. FinePlace g.nodes deep state.place) (sym same) ((fine-after g good text state is).1)
+
+    means : MeansOf g.nodes state [] ↔ ((may_end g.nodes state.place ≡ true) × After g.nodes outer [])
+    means = also (means-end g.nodes (good.0) outer state.place state.gap) (at-end g.nodes (good.0) outer state.place fine)
+
+    ends : (complete g state ≡ true) ↔ ((may_end g.nodes state.place ≡ true) × After g.nodes outer [])
+    ends =
+        let one = outer-end g.nodes (good.0) outer in (
+          λ it. (grind_qf only it, one.1 (grind_qf only (it, same))),
+          λ (may, after). let empty : length outer ≡ 0 = one.0 after in grind_qf only (may, empty, same)
+        )
+
+-- ## What the functions say
+
+pub run-more : (g : Grammar) (text : List ℕ) (state : State) (byte : ℕ) → run g text ≡ some state → run g (text ++ [ byte ]) ≡ step g state byte
+run-more g text state byte is = go (some (start g)) text is
+  where
+    go : (it : Option State) (text : List ℕ) → run_from g it text ≡ some state → run_from g it (text ++ [ byte ]) ≡ step g state byte
+    go none [] never = absurd (grind only never)
+    go none (_ ∷ _) never = absurd (grind only never)
+    go (some it) [] same = let one : it ≡ state = grind only same in ap (λ it. step g it byte) one
+    go (some it) (c ∷ text) same = go (step g it c) text same
+
+pub reads-right : (g : Grammar) (state : State) (byte : ℕ) → Reads g state byte (step g state byte)
+reads-right g state byte good text is = (run-more g text state byte is, go (step g state byte) refl)
+  where
+    go : (next : Option State) → next ≡ step g state byte → (is_state next ≡ true) ↔ Begun g (text ++ [ byte ])
+    go none stops = (
+      λ never. absurd (grind_qf only never),
+      λ (rest, it). absurd (no-more g good (text ++ [ byte ]) (run-more g text state byte is ∙ sym stops) rest it)
+    )
+    go (some next) goes = (λ _. can-end g good (text ++ [ byte ]) next (run-more g text state byte is ∙ sym goes), λ _. refl)
+
+pub completes-right : (g : Grammar) (state : State) → Completes g state (complete g state)
+completes-right g state good text is = complete-is g good text state is
+
+pub something : (g : Grammar) → GoodGrammar g → Begun g []
+something g good = can-end g good [] (start g) refl

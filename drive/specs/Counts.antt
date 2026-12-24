@@ -1,0 +1,41 @@
+-- What the engine counts.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.drive.types use counts-Counts as Counts, counts-Origin as Origin
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌
+
+abbrev pub up : (count by : ℕ) → ℕ
+up count by = cond (ltb 18446744073709551615 (count + by)) 18446744073709551615 (count + by)
+
+abbrev pub none_yet : Counts
+none_yet = record {
+  steps = 0; drafts = 0; accepted = 0; slot_steps = 0; emitted = 0; faults = 0; whole = 0; checkpoint = 0; shared = 0;
+  replay = 0; nothing = 0; parks = 0; bare_parks = 0; reused = 0; read = 0;
+}
+
+abbrev pub after_answer : Counts → (drafts tokens : ℕ) → Counts
+after_answer old drafts tokens =
+    cond (ltb 0 drafts && ltb 0 tokens)
+      (record old {
+        emitted = up old.emitted tokens; drafts = up old.drafts drafts; accepted = up old.accepted (tokens - 1);
+        slot_steps = up old.slot_steps 1;
+      })
+      (record old { emitted = up old.emitted tokens })
+
+abbrev pub after_park : Counts → Bool → Counts
+after_park old true = record old { parks = up old.parks 1 }
+after_park old false = record old { bare_parks = up old.bare_parks 1 }
+
+abbrev pub with_origin : Origin → Counts → Counts
+with_origin Origin.Whole old = record old { whole = up old.whole 1 }
+with_origin (Origin.Checkpoint true) old = record old { checkpoint = up old.checkpoint 1; shared = up old.shared 1; }
+with_origin (Origin.Checkpoint false) old = record old { checkpoint = up old.checkpoint 1 }
+with_origin Origin.Replay old = record old { replay = up old.replay 1 }
+with_origin Origin.Nothing old = record old { nothing = up old.nothing 1 }
+
+abbrev pub after_begin : Counts → Origin → (prompt reused : ℕ) → Counts
+after_begin old origin prompt reused =
+    let next = with_origin origin old in
+    record next { reused = up next.reused reused; read = up next.read (prompt - reused); }

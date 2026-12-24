@@ -65,11 +65,13 @@ impl Sent {
     }
 
     /// Adds up what was sent so.
-    pub fn sum(self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>) -> Result<()> {
+    pub fn sum(
+        self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
         match self {
-            Self::Placed { halves } => ring.sum_placed(on, values, halves, None),
-            Self::Waves { halves } => ring.sum_waves(on, values, halves, None),
-            Self::TwoWaves => ring.sum_two_waves(on, values, None),
+            Self::Placed { halves } => ring.sum_placed(on, values, halves, meanwhile),
+            Self::Waves { halves } => ring.sum_waves(on, values, halves, meanwhile),
+            Self::TwoWaves => ring.sum_two_waves(on, values, meanwhile),
         }
     }
 
@@ -314,6 +316,11 @@ pub trait Ring {
     /// `alltoall_bytes`.
     fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
         missing("swap")
+    }
+
+    /// Each rank gets the sums of its quarter of `values`, rounded to bf16. `reducescatter_f32_to_bf16`.
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        missing("add up what goes to its owners")
     }
 
     // The experts' output of long prompts, in bands, which kernels write into the ring's own memory.

@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.masks.crate.given as given
+use Rattle.masks.specs as specs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs use run_from
+from Rattle.grammar.types use state-State as State
+from native.List use drop, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from native.Bool use eqb, ltb
+from std.Bool use false, not, true, ◌&&◌, ◌||◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub walk-common {𝓁} : given.walk-common-given {𝓁, _}
+walk-common = record {
+  loop-i = λ now.
+      (now.i ≤ length now.one.now) × (now.i ≤ length now.other.now)
+      × (specs.common now.one.now now.other.now ≡ now.i + specs.common (drop now.i now.one.now) (drop now.i now.other.now));
+  loop-i-measure = λ now. length now.one - now.i;
+}
+
+-- The last state is that before the rest of the word.
+abbrev pub walk-read_on {𝓁} : given.walk-read_on-given {𝓁, _}
+walk-read_on = record {
+  loop-i = λ now.
+      (before : List State) (state : State) → now.args.states.old ≡ before ++ [ state ]
+      → (done : List State) × (last : State) × (now.states.old ≡ done ++ [ last ])
+        × (before ++ specs.trail now.grammar.now state (drop now.from now.word.now)
+          ≡ done ++ specs.trail now.grammar.now last (drop now.i now.word.now))
+        × (specs.can_read now.grammar.now state (drop now.from now.word.now)
+          ≡ specs.can_read now.grammar.now last (drop now.i now.word.now));
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub walk-impl-Walk-next {𝓁} : given.walk-impl-Walk-next-given {𝓁, _}
+walk-impl-Walk-next = record {
+  loop-self = λ now.
+      (now.args.self.old.at ≤ now.self.old.at)
+      × ((state : State) (end : ℕ) → specs.GoodOrder now.words.now end now.order.now
+        → specs.Going now.grammar.now state now.words.now now.order.now now.args.self.old
+        → specs.Going now.grammar.now state now.words.now now.order.now now.self.old
+          × (specs.followers now.grammar.now state now.words.now (drop now.args.self.old.at now.order.now)
+            ≡ specs.followers now.grammar.now state now.words.now (drop now.self.old.at now.order.now)));
+  loop-self-measure = λ now. length now.order - now.self.at;
+}
+
+-- What is in the row and what is still to be found are all tokens that may follow.
+abbrev pub vocabulary-impl-Vocabulary-next_row {𝓁} : given.vocabulary-impl-Vocabulary-next_row-given {𝓁, _}
+vocabulary-impl-Vocabulary-next_row = record {
+  loop-walk = λ now.
+      let g = now.grammar.now in
+      let words = now.self.now.words in
+      let order = now.self.now.order in
+      specs.Going g now.state.now words order now.walk × (length now.row ≡ now.width)
+        × ((token : ℕ) → specs.inside now.width token ≡ true
+          → (specs.allows now.row token || specs.is_among token (specs.followers g now.state.now words (drop now.walk.at order)))
+            ≡ specs.may_follow g words now.self.now.end now.state.now token)
+        × ((token : ℕ) → now.any ≡ false → specs.allows now.row token ≡ false)
+        × (now.any ≡ true → (token : ℕ) × (specs.allows now.row token ≡ true));
+  loop-walk-measure = λ now. length now.self.order - now.walk.at;
+}
+
+abbrev pub vocabulary-free_tokens {𝓁} : given.vocabulary-free_tokens-given {𝓁, _}
+vocabulary-free_tokens = record {
+  loop-token = λ now.
+      (now.token ≤ now.size) × (length now.free ≡ specs.width_of now.size)
+      × ((other : ℕ) → specs.allows now.free other ≡ (ltb other now.token && not (eqb other now.end)));
+  loop-token-measure = λ now. now.size - now.token;
+}
+
+abbrev pub vocabulary-with_bytes {𝓁} : given.vocabulary-with_bytes-given {𝓁, _}
+vocabulary-with_bytes = record {
+  loop-token = λ now. (now.token ≤ length now.words.now) × specs.Collected now.words.now now.end now.token now.all;
+  loop-token-measure = λ now. length now.words - now.token;
+}
+
+abbrev pub vocabulary-linked {𝓁} : given.vocabulary-linked-given {𝓁, _}
+vocabulary-linked = record {
+  loop-i = λ now. now.order ++ specs.entries now.before.now (drop now.i now.all.now) ≡ specs.entries [] now.all.now;
+  loop-i-measure = λ now. length now.all - now.i;
+}
+
+abbrev pub session-read_word {𝓁} : given.session-read_word-given {𝓁, _}
+session-read_word = record {
+  loop-i = λ now.
+      run_from now.grammar.now (some now.args.state) now.word.now
+      ≡ run_from now.grammar.now (some now.state) (drop now.i now.word.now);
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub session-impl-Session-rows_at {𝓁} : given.session-impl-Session-rows_at-given {𝓁, _}
+session-impl-Session-rows_at = record {
+  loop-i = λ now.
+      let words = now.vocabulary.now.words in
+      let end = now.vocabulary.now.end in
+      let after = λ (r : ℕ). specs.after_drafts words end now.width now.self.now (some now.self.now.state) (take r now.drafts.now) in
+      (now.i ≤ length now.drafts.now) × (length now.rows ≡ now.i + 1) × (now.place ≡ after now.i)
+        × (specs.some_below (32 * now.width) (specs.may_come now.self.now.grammar words end now.self.now.state) ≡ true)
+        × ((r : ℕ) → r ≤ now.i → specs.RowIs words end now.width now.self.now (after r) (get_or now.rows r none))
+        × specs.SeenRight now.self.now.grammar words end now.seen.old;
+  loop-i-measure = λ now. length now.drafts - now.i;
+}
+
+abbrev pub staged-impl-Staged-known {𝓁} : given.staged-impl-Staged-known-given {𝓁, _}
+staged-impl-Staged-known = record {
+  loop-i = λ now.
+      (now.count ≤ now.i) × (now.count + specs.count_known (drop now.i now.self.now.rows) ≡ specs.count_known now.self.now.rows);
+  loop-i-measure = λ now. length now.self.rows - now.i;
+}
+
+abbrev pub staged-impl-Staged-fits {𝓁} : given.staged-impl-Staged-fits-given {𝓁, _}
+staged-impl-Staged-fits = record {
+  loop-row = λ now. specs.are_wide now.self.now.width now.row-iterator ≡ specs.are_wide now.self.now.width now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-flags {𝓁} : given.staged-impl-Staged-flags-given {𝓁, _}
+staged-impl-Staged-flags = record {
+  loop-row = λ now. now.flags ++ specs.flags_of now.row-iterator ≡ specs.flags_of now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-flat {𝓁} : given.staged-impl-Staged-flat-given {𝓁, _}
+staged-impl-Staged-flat = record {
+  loop-row = λ now.
+      now.words ++ specs.flat now.self.now.width now.row-iterator ≡ specs.flat now.self.now.width now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-message {𝓁} : given.staged-impl-Staged-message-given {𝓁, _}
+staged-impl-Staged-message = record {
+  loop-row = λ now. now.words ++ specs.words_of now.row-iterator ≡ specs.words_of now.self.now.rows;
+}
+
+abbrev pub staged-unpack {𝓁} : given.staged-unpack-given {𝓁, _}
+staged-unpack = record {
+  loop-flag = λ now.
+      specs.unpack now.width now.flags.now now.words.now
+      ≡ specs.rows_first now.rows (specs.unpack now.width now.flag-iterator now.rest.now);
+}
+
+abbrev pub seen-impl-Seen-find {𝓁} : given.seen-impl-Seen-find-given {𝓁, _}
+seen-impl-Seen-find = record {
+  loop-i = λ now. now.i ≤ length now.self.now.rows;
+  loop-i-measure = λ now. length now.self.rows - now.i;
+}
+
+abbrev pub vocabulary-longest {𝓁} : given.vocabulary-longest-given {𝓁, _}
+vocabulary-longest = record {
+  loop-i = λ now.
+      (now.i ≤ length now.words.now) × ((token : ℕ) → token < now.i → length (specs.word_of now.words.now token) ≤ now.longest);
+  loop-i-measure = λ now. length now.words - now.i;
+}

@@ -1,0 +1,81 @@
+-- From what a request wants to what the engine is asked.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.types use Head
+from Rattle.ask.specs use Kept, asked
+from Rattle.desk.types use plan-Facts as Facts, plan-Plan as Plan
+from Rattle.drive.types use request-Request as Request
+from Rattle.http.specs use answer, other_failure
+from Rattle.http.types use JsonText, Overloaded, Status, Unavailable
+from Rattle.intake.types use Asking, Task
+from Rattle.job.specs use job_for, plain_failure, text_failure
+from Rattle.job.types use shape-Kind as Kind
+from Rattle.json.specs use ascii, written
+from Rattle.json.types use Json
+from Rattle.orders.types use Sample
+from Rattle.seat.specs use unwell, well
+from Rattle.seat.types use Answer, Fresh, Probe, Work
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use length
+from std.Bool use Bool, false
+from std.List use List, [], ◌∷◌
+
+abbrev pub failure : Status → Json → List ℕ
+failure status body = answer status JsonText (written false body)
+
+abbrev pub health : (ready : Bool) → List ℕ
+health ready = cond ready well (answer Unavailable JsonText (ascii "{\"status\":\"faulted\"}"))
+
+abbrev pub busy : Kind → List ℕ
+busy Kind.Message = failure Overloaded (other_failure (ascii "overloaded_error") (ascii "engine busy"))
+busy _ = failure Unavailable (plain_failure (ascii "engine busy or admission rejected"))
+
+abbrev pub no_room : Work → (ready : Bool) → List ℕ
+no_room Probe ready = cond ready well unwell
+no_room (Fresh job) _ = busy job.kind
+no_room (Answer job) _ = busy job.kind
+
+-- The token that ends a text is 1, and the bits of an `f32` that is 1 are 1065353216.
+abbrev pub probe : Request
+probe = record {
+  prompt = 0 ∷ 42 ∷ [];
+  most = 1;
+  stop = Some 1;
+  sample = record { seed = 1; temperature = 0; top_p = 1065353216; top_k = 0; };
+  salt = 0;
+}
+
+-- Requests without a salt have the number 0, which no salt gets.
+abbrev pub salt_of : Option (List ℕ) → Kept → Option ℕ × Kept
+salt_of None kept = (Some 0, kept)
+salt_of (Some salt) kept = asked salt kept
+
+abbrev pub request_for : Asking → (salt : ℕ) → Facts → Plan
+request_for asking salt facts = Plan.Ask
+  (Fresh (job_for (record { id = facts.number; created = facts.created; }) asking.wish (length asking.prompt)))
+  (record {
+    prompt = asking.prompt;
+    most = asking.most;
+    stop = cond asking.options.ignore_eos None (Some 1);
+    sample = record {
+      seed = elim asking.params.seed [ Some seed ↦ seed | None ↦ facts.seed ];
+      temperature = asking.params.temperature;
+      top_p = asking.params.top_p;
+      top_k = asking.params.top_k;
+    };
+    salt = salt;
+  })
+
+abbrev pub planned : Task → Facts → Kept → Plan × Kept
+planned (Task.Say said) _ kept = (Plan.Say said, kept)
+planned (Task.Look draft) _ kept = (Plan.Look draft, kept)
+planned Task.Health facts kept = (Plan.Say (health facts.ready), kept)
+planned Task.Probe _ kept = (Plan.Ask Probe probe, kept)
+planned Task.Metrics _ kept = (Plan.Page, kept)
+planned (Task.Go asking) facts kept =
+    let (salt, next) = salt_of asking.options.salt kept in
+    elim salt [
+      | Some salt ↦ (request_for asking salt facts, next)
+      | None ↦ ( Plan.Say (failure Unavailable
+          (text_failure (ascii "namespace_exhausted") (ascii "cache_salt namespace exhausted"))), next )
+    ]

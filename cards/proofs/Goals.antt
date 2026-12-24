@@ -160,16 +160,16 @@ front-returns-clause-an_answer it words count is =
 name_long : (name : List ℕ) → name_fits name ≡ true → length name < 64
 name_long name fits = grind only fits
 
-pub open-cast-len : goal.open-cast-len-goal
-open-cast-len it =
+pub open_rails-cast-len : goal.open_rails-cast-len-goal
+open_rails-cast-len it =
     let first = name_long it.as_slice.result.now (sym it.name_fits.ensures.value ∙ it.if-not-name_fits.is) in
     let second = name_long it.as_slice-2.result.now
       (sym it.name_fits-else-not-name_fits.ensures.value ∙ it.if-not-name_fits-else-not-name_fits.is) in
     grind (first, second, few_packed it.as_slice.result.now, few_packed it.as_slice-2.result.now,
       length_append, it.len-2.ensures.value)
 
-pub open-returns : goal.open-returns-goal
-open-returns it =
+pub open_rails-returns : goal.open_rails-returns-goal
+open_rails-returns it =
     let apart : same it.args.rails.now.first it.args.rails.now.second ≡ false =
       elim it.not-then-len-len.branch [
         | inl way ↦ grind (way.if-len-len.is, same_long it.args.rails.now.first it.args.rails.now.second)
@@ -177,6 +177,11 @@ open-returns it =
       ] in
     let fits : rails_fit it.args.rails.now ≡ true = grind (apart) in
     grind (fits)
+
+pub open_map-cast-len : goal.open_map-cast-len-goal
+open_map-cast-len it =
+    let small : length it.args.map.now < 4096 = grind only (it.path_fits.ensures.value, it.if-not-path_fits.is) in
+    grind (small, few_packed it.args.map.now, length_append)
 
 pub same_bytes-returns-then-one-other : goal.same_bytes-returns-then-one-other-goal
 same_bytes-returns-then-one-other it =

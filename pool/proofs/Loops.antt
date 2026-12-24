@@ -10,9 +10,9 @@ from Rattle.pool.crate.proofs.Moves {𝓁} use read
 from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.crate.proofs.Free use frees-last, frees-one, lone-none
-from Rattle.pool.specs use Accounts, Grows, count, last, lone, uses, without_last
+from Rattle.pool.specs use Accounts, Apart, Grows, count, last, lone, uses, without_last
 from native.List use
-    drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-take_of_le, set, set-get_or, set-set,
+    drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, length-take_of_le, set, set-get_or, set-set,
     take, take_of_length-le
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -47,16 +47,16 @@ impl-Pool-grow-loop-left-init it =
       omega only (it.left.is, it.if-has-pages.is, it.len-has.ensures.value, ap length was) in
     (not_yet it.args.table it.args.pages it.args.self.old.tables it.args.self.old.free it.left.result size
         (omega only (it.if-len-left.is, it.len.ensures.value)),
-      omega only size, refl)
+      omega only size, refl, refl)
 
 pub impl-Pool-grow-loop-left-preserved : goal.impl-Pool-grow-loop-left-preserved-goal
 impl-Pool-grow-loop-left-preserved it =
-    let (so_far, free, size) = it.loop-left.invariant in
+    let (so_far, free, size, backing) = it.loop-left.invariant in
     let one_less : it.loop-left.left ≡ suc it.left-2.result = omega only (it.left-2.is, it.loop-left-test.is) in
     (grows_one it.requires.here so_far one_less
         it.add_page.ensures.adds.0 it.add_page.ensures.adds.1 it.add_page.ensures.uses_one,
       omega only (free, one_less, it.add_page.ensures.uses_one),
-      it.add_page.ensures.no_page_lost ∙ size)
+      it.add_page.ensures.no_page_lost ∙ size, it.add_page.ensures.backing ∙ backing)
 
 pub impl-Pool-grow-returns-then-has-pages-clause-takes :
     goal.impl-Pool-grow-returns-then-has-pages-clause-takes-goal
@@ -87,7 +87,7 @@ impl-Pool-shrink-loop-has-init it =
       omega only all,
       omega only all,
       omega only (lone-none {pages = get_or old it.args.table []} old it.len-has.result (omega only all)),
-      refl)
+      refl, refl)
 
 -- What the table has in the loop.
 abbrev has_now : {old now : List (List ℕ)} {table : ℕ} {new : List ℕ} → table < length old
@@ -99,7 +99,7 @@ has_now {old} {table} {new} inside same =
 pub impl-Pool-shrink-drop_page-requires-clause-some_page :
     goal.impl-Pool-shrink-drop_page-requires-clause-some_page-goal
 impl-Pool-shrink-drop_page-requires-clause-some_page it =
-    let (same, inside, _, _, _) = it.loop-has.invariant in
+    let (same, inside, _, _, _, _) = it.loop-has.invariant in
     omega only (ap length (has_now it.requires.here same),
       length-take_of_le it.loop-has.has (get_or it.args.self.old.tables it.args.table []) inside,
       it.loop-has-test.is)
@@ -108,7 +108,7 @@ pub impl-Pool-shrink-loop-has-preserved : goal.impl-Pool-shrink-loop-has-preserv
 impl-Pool-shrink-loop-has-preserved it =
     let old = it.args.self.old.tables in
     let table = it.args.table in
-    let (same, inside, enough, free, size) = it.loop-has.invariant in
+    let (same, inside, enough, free, size, backing) = it.loop-has.invariant in
     let next : it.loop-has.has ≡ suc it.has.result = omega only (it.has.is, it.loop-has-test.is) in
     (it.drop_page.ensures.drops
         ∙ ap (λ those. set those table (without_last (get_or it.loop-has.self.tables table []))) same
@@ -122,13 +122,13 @@ impl-Pool-shrink-loop-has-preserved it =
         (same ∙ ap (λ n. set old table (take n (get_or old table []))) next) (omega only (next, inside))
         (free ∙ ap (λ n. length it.args.self.old.free + lone (drop n (get_or old table [])) old) next)
         it.drop_page.ensures.frees,
-      it.drop_page.ensures.no_page_lost ∙ size)
+      it.drop_page.ensures.no_page_lost ∙ size, it.drop_page.ensures.backing ∙ backing)
 
 pub impl-Pool-shrink-returns-clause-frees : goal.impl-Pool-shrink-returns-clause-frees-goal
 impl-Pool-shrink-returns-clause-frees it =
     let old = it.args.self.old.tables in
     let table = get_or old it.args.table [] in
-    let (_, inside, enough, free, _) = it.loop-has.invariant in
+    let (_, inside, enough, free, _, _) = it.loop-has.invariant in
     ap (λ those. length those.free) it.end-self ∙ free
       ∙ ap (λ n. length it.args.self.old.free + n)
         (elim (or-less it.args.keep it.loop-has.has (omega only it.loop-has-test.is)) [
@@ -141,7 +141,7 @@ impl-Pool-shrink-returns-clause-frees it =
 pub impl-Pool-shrink-returns-clause-shrinks : goal.impl-Pool-shrink-returns-clause-shrinks-goal
 impl-Pool-shrink-returns-clause-shrinks it =
     let old = it.args.self.old.tables in
-    let (same, inside, enough, _, _) = it.loop-has.invariant in
+    let (same, inside, enough, _, _, _) = it.loop-has.invariant in
     ap (λ those. those.tables) it.end-self ∙ same
     ∙ ap (set old it.args.table)
       (same_take it.loop-has.has it.args.keep (get_or old it.args.table [])
@@ -152,7 +152,7 @@ impl-Pool-shrink-returns-clause-shrinks it =
 pub impl-Pool-share-loop-at-init : goal.impl-Pool-share-loop-at-init-goal
 impl-Pool-share-loop-at-init it =
     let old = it.args.self.old.tables in
-    (sym (ap (set old it.args.to) (sym it.requires.is_empty) ∙ set-get_or old it.args.to []), omega, refl, refl)
+    (sym (ap (set old it.args.to) (sym it.requires.is_empty) ∙ set-get_or old it.args.to []), omega, refl, refl, refl)
 
 -- An empty table is not the one that has the pages.
 differ : {tables : List (List ℕ)} {to from at pages : ℕ} → get_or tables to [] ≡ []
@@ -194,7 +194,7 @@ impl-Pool-share-loop-at-preserved it =
           ∙ ap (λ n. take n (get_or old it.args.from [])) (sym it.at.is)),
       omega only (it.at.is, it.loop-at-test.is),
       it.share_page.ensures.uses_none ∙ it.loop-at.invariant.2,
-      it.share_page.ensures.no_page_lost ∙ it.loop-at.invariant.3)
+      it.share_page.ensures.no_page_lost ∙ it.loop-at.invariant.3, it.share_page.ensures.backing ∙ it.loop-at.invariant.4)
 
 -- ## Forking
 
@@ -270,7 +270,10 @@ impl-Pool-share_page-invariant_of-self it =
         ≡ set old.tables it.args.to (take (it.args.at + 1) (get_or old.tables it.args.from [])) =
       cc only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before,
         it.push.ensures.value, table_was, longer) in
-    record { accounts = rw (holders, tables) after }
+    record {
+      accounts = rw (holders, tables) after;
+      apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page (get_or old.holders page 0 + 1))) it.ranges.self-invariant.apart);
+    }
 
 pub impl-Pool-share_page-returns-clause-shares : goal.impl-Pool-share_page-returns-clause-shares-goal
 impl-Pool-share_page-returns-clause-shares it =

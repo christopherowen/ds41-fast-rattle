@@ -24,12 +24,14 @@ goes_on = record {
 
 abbrev pub shortest {𝓁} : given.shortest-given {𝓁, _}
 shortest = record {
-  loop-at = λ now. (now.best ≡ specs.shortest (drop now.at now.stops.now) now.text.now) × (now.at ≤ length now.stops.now);
+  loop-at = λ now. (now.best ≡ specs.shortest (drop now.at now.stops.now) now.text.now)
+      × (now.at ≤ length now.stops.now);
   loop-at-measure = λ now. now.at;
 }
 
 abbrev pub could {𝓁} : given.could-given {𝓁, 0}
-could = record { loop-stop = λ now. specs.could now.stop-iterator now.text.now ≡ specs.could now.stops.now now.text.now; }
+could = record { loop-stop =
+    λ now. specs.could now.stop-iterator now.text.now ≡ specs.could now.stops.now now.text.now; }
 
 abbrev pub impl-Filter-push {𝓁} : given.impl-Filter-push-given {𝓁, _}
 impl-Filter-push = record {
@@ -63,10 +65,13 @@ impl-Run-step = record {
       ((specs.takes before tokens).1 ≡ (specs.takes now.self.old now.token-iterator).1)
       × ((rest : List Token) → now.args.out.old ++ specs.tells before (tokens ++ rest)
         ≡ now.out.old ++ specs.tells now.self.old (now.token-iterator ++ rest))
-      × ((rest : List Token) → specs.ends before (tokens ++ rest) ≡ specs.ends now.self.old (now.token-iterator ++ rest))
+      × ((rest : List Token)
+          → specs.ends before (tokens ++ rest) ≡ specs.ends now.self.old (now.token-iterator ++ rest))
       × (specs.has_end tokens ≡ true → (specs.is_some now.self.old.end || specs.has_end now.token-iterator) ≡ true)
       × (now.self.old.used + length now.token-iterator ≤ before.used + length tokens)
-      × (now.self.old.thought ≤ now.self.old.used);
+      × (now.self.old.thought ≤ now.self.old.used)
+      × (now.args.out.old ++ (specs.takes before tokens).0
+        ≡ now.out.old ++ (specs.takes now.self.old now.token-iterator).0);
 }
 
 abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}

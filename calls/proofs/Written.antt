@@ -1,7 +1,7 @@
 -- Calls that are written as they should be are found as they are.
 
 from Prim.Native.Nat use ℕ
-from Rattle.calls.crate.proofs.Meaning use one-plain, sign-read
+from Rattle.calls.specs.Meaning use one-plain, sign-read
 from Rattle.calls.specs use
     before_calls, fault, find, gather, gather_all, go, has_name, new_names, no_call, ordinary, parts_of, quoteless,
     read, sign_at, signs, state_for, text_of, writable, written, written_call, written_calls, written_param,

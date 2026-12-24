@@ -289,14 +289,17 @@ impl Pass {
         self.read(stream, Part::Groups)?.bytes(tile * GROUP_BYTES..(tile + 1) * GROUP_BYTES)
     }
 
-    /// Several parts for a kernel that writes some of them.
+    /// Several parts for a kernel that finds something out about some rows of the pass, and writes it to the front of
+    /// other parts. All of these have one word for a row.
     pub fn parts<const R: usize, const W: usize>(
-        &mut self, stream: &Stream, reads: [Part; R], writes: [Part; W],
+        &mut self, stream: &Stream, reads: [Part; R], rows: Range<usize>, writes: [Part; W],
     ) -> Result<([Read<'_, u32>; R], [Write<'_, u32>; W])> {
-        let rows = self.rows;
+        check!(rows.start <= rows.end && rows.end <= self.rows, "rows {rows:?} of {}", self.rows);
         let block = if self.is_few { &mut self.few } else { &mut self.many };
-        let words = |part: Part| part.words(block.most, rows);
-        stream.parts(&mut block.memory, reads.map(words), writes.map(words))
+        let start = |part: Part| part.words(block.most, 0).start;
+        let reads = reads.map(|part| start(part) + rows.start..start(part) + rows.end);
+        let writes = writes.map(|part| start(part)..start(part) + rows.len());
+        stream.parts(&mut block.memory, reads, writes)
     }
 
     /// Sends what is known of a pass before it runs. The last pass must have ended, since its values go away here.

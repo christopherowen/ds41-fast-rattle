@@ -1,0 +1,233 @@
+-- The agreement at the start.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Agree {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use talks_timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Commands {𝓁} use gathered
+from Rattle.links.crate.proofs.Words use back_of, front_of
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Round use IsRound, part
+from Rattle.links.specs.Votes use AllAgree, Each, agreements_words, repeated
+from Rattle.wire.specs.Agreement use Fits, agreement_words
+from Rattle.wire.types use agreement-Agreement as Agreement, agreement-Problem as Problem
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, get_elem?, length, length-append, length-drop, take, take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists of agreements
+
+words_append : (first second : List Agreement)
+    → agreements_words (first ++ second) ≡ agreements_words first ++ agreements_words second
+words_append [] _ = refl
+words_append (one ∷ first) second =
+    ap (agreement_words one ++◌) (words_append first second)
+      ∙ sym (append_assoc (agreement_words one) (agreements_words first) (agreements_words second))
+
+words_size : (those : List Agreement) → length (agreements_words those) ≡ length those * 16
+words_size [] = refl
+words_size (one ∷ rest) =
+    omega only (length-append (agreement_words one) (agreements_words rest), words_size rest)
+
+-- The words of one of them.
+at_place : (those : List Agreement) (place : ℕ) → place < length those
+    → (one : Agreement) × (get_elem? those place ≡ some one) × (part 16 place (agreements_words those) ≡ agreement_words one)
+at_place [] _ below = absurd (omega only below)
+at_place (one ∷ rest) zero _ = (one, refl, front_of (agreement_words one) (agreements_words rest))
+at_place (one ∷ rest) (suc place) below =
+    let (found, is, words_are) = at_place rest place (omega only below) in
+    (found, is, ap (λ count. take 16 (drop count (agreement_words one ++ agreements_words rest))) (more place)
+      ∙ ap (take 16) (skip (agreement_words one) (agreements_words rest) (16 * place)) ∙ words_are)
+  where
+    more : (place : ℕ) → 16 * suc place ≡ 16 + 16 * place
+    more place = grind
+
+    none_more : (count : ℕ) → 0 + count ≡ count
+    none_more count = omega
+
+    order : (first second : ℕ) → suc first + second ≡ suc (first + second)
+    order first second = omega
+
+    skip : (first second : List ℕ) (count : ℕ) → drop (length first + count) (first ++ second) ≡ drop count second
+    skip [] second count = ap (λ count. drop count second) (none_more count)
+    skip (one ∷ first) second count =
+        ap (λ count. drop count (one ∷ first ++ second)) (order (length first) count) ∙ skip first second count
+
+abbrev copies : (count : ℕ) → Agreement → List Agreement
+copies zero _ = []
+copies (suc count) one = one ∷ copies count one
+
+all_the_same : (one : Agreement) (those : List Agreement)
+    → ((place : ℕ) (other : Agreement) → get_elem? those place ≡ some other → other ≡ one)
+    → those ≡ copies (length those) one
+all_the_same _ [] _ = refl
+all_the_same one (other ∷ rest) same =
+    ap (◌∷ rest) (same 0 other refl) ∙ ap (one ∷◌) (all_the_same one rest (λ place. same (suc place)))
+
+words_repeated : (count : ℕ) (one : Agreement) → agreements_words (copies count one) ≡ repeated count (agreement_words one)
+words_repeated zero _ = refl
+words_repeated (suc count) one = ap (agreement_words one ++◌) (words_repeated count one)
+
+each_repeated : (count : ℕ) (one : Agreement) → one.ranks < 256 → one.slots < 256 → one.rows < 65536
+    → Each (copies count one)
+each_repeated zero _ _ _ _ = tt
+each_repeated (suc count) one ranks slots rows = ((ranks, slots, rows), each_repeated count one ranks slots rows)
+
+-- ## `read_all`
+
+first_of : (left : List Agreement) → Each left → 16 ≤ length (agreements_words left)
+    → (one : Agreement) × (others : List Agreement) × (left ≡ one ∷ others)
+      × ((one.ranks < 256) × (one.slots < 256) × (one.rows < 65536))
+first_of [] _ enough = absurd (omega only enough)
+first_of (one ∷ others) (fits, _) _ = (one, others, refl, fits)
+
+is_empty : (list : List ℕ) → length list ≡ 0 → list ≡ []
+is_empty [] _ = refl
+is_empty (_ ∷ _) long = absurd (omega only long)
+
+nobody : (left : List Agreement) → length left ≡ 0 → left ≡ []
+nobody [] _ = refl
+nobody (_ ∷ _) long = absurd (omega only long)
+
+pub agree-read_all-loop-rest-init : goal.agree-read_all-loop-rest-init-goal
+agree-read_all-loop-rest-init it =
+    let nothing = it.new-found.ensures.value in
+    (ap (λ found. agreements_words found ++ it.args.all.now) (sym nothing),
+      omega only (ap length nothing), it.requires,
+      λ those each same. (those, each, ap (◌++ those) (sym nothing), same))
+
+pub agree-read_all-returns-in_err-decode-clause-all_of_these :
+    goal.agree-read_all-returns-in_err-decode-clause-all_of_these-goal
+agree-read_all-returns-in_err-decode-clause-all_of_these it those each same =
+    let (_, size, _, completes) = it.loop-rest.invariant in
+    let (left, each_left, _, rest_is) = completes those each same in
+    let enough : 16 ≤ length it.loop-rest.rest.now = omega only (it.loop-rest-test.is, it.len.ensures.value) in
+    let (one, others, left_is, (ranks, slots, rows)) = first_of left each_left (subst (λ those. 16 ≤ length those) rest_is enough) in
+    let words_are : it.front.result.now ≡ agreement_words one =
+      it.front.ensures.value ∙ ap (take 16) (rest_is ∙ ap agreements_words left_is)
+        ∙ front_of (agreement_words one) (agreements_words others) in
+    absurd (grind only (it.decode.ensures.all_of_these one ranks slots rows words_are, it.in_err-decode.is))
+
+pub agree-read_all-loop-rest-preserved : goal.agree-read_all-loop-rest-preserved-goal
+agree-read_all-loop-rest-preserved it =
+    let (so_far, size, multiple, completes) = it.loop-rest.invariant in
+    let enough : 16 ≤ length it.loop-rest.rest.now = omega only (it.loop-rest-test.is, it.len.ensures.value) in
+    let one = it.in_ok-decode.field-0 in
+    let words_are : take 16 it.loop-rest.rest.now ≡ agreement_words one =
+      sym it.front.ensures.value ∙ it.decode.ensures.only_these one it.in_ok-decode.is in
+    let split : agreement_words one ++ it.after-rest.result.now ≡ it.loop-rest.rest.now =
+      ap (◌++ it.after-rest.result.now) (sym words_are) ∙ ap (take 16 it.loop-rest.rest.now ++◌) it.after-rest.ensures.value
+        ∙ take-append-drop 16 it.loop-rest.rest.now in
+    let shorter : length it.after-rest.result.now ≡ length it.loop-rest.rest.now - 16 =
+      ap length it.after-rest.ensures.value ∙ length-drop 16 it.loop-rest.rest.now in
+    let pushed = it.push.ensures.value in
+    (so_far ∙ ap (agreements_words it.loop-rest.found ++◌) (sym split)
+        ∙ sym (append_assoc (agreements_words it.loop-rest.found) (agreement_words one) it.after-rest.result.now)
+        ∙ ap (λ words. (agreements_words it.loop-rest.found ++ words) ++ it.after-rest.result.now) (sym (append-nil (agreement_words one)))
+        ∙ ap (◌++ it.after-rest.result.now) (sym (words_append it.loop-rest.found [ one ]))
+        ∙ ap (λ found. agreements_words found ++ it.after-rest.result.now) (sym pushed),
+      omega only (ap length pushed, length-append it.loop-rest.found [ one ], shorter, enough, size),
+      omega only (shorter, enough, multiple),
+      λ those each same.
+        let (left, each_left, those_are, rest_is) = completes those each same in
+        let (other, others, left_is, (ranks, slots, rows)) = first_of left each_left (subst (λ those. 16 ≤ length those) rest_is enough) in
+        let rest_are : it.loop-rest.rest.now ≡ agreement_words other ++ agreements_words others =
+          rest_is ∙ ap agreements_words left_is in
+        let other_is : other ≡ one =
+          grind only (it.decode.ensures.all_of_these other ranks slots rows
+            (it.front.ensures.value ∙ ap (take 16) rest_are ∙ front_of (agreement_words other) (agreements_words others)), it.in_ok-decode.is) in
+        (others, (subst Each left_is each_left).1,
+          those_are ∙ ap (it.loop-rest.found ++◌) (left_is ∙ ap (◌∷ others) other_is)
+            ∙ sym (append_assoc it.loop-rest.found [ one ] others) ∙ ap (◌++ others) (sym pushed),
+          it.after-rest.ensures.value ∙ ap (drop 16) rest_are ∙ back_of (agreement_words other) (agreements_words others)))
+
+pub agree-read_all-returns-clause-only_these : goal.agree-read_all-returns-clause-only_these-goal
+agree-read_all-returns-clause-only_these it those found =
+    let (so_far, size, multiple, _) = it.loop-rest.invariant in
+    let nothing_left = is_empty it.loop-rest.rest.now
+      (omega only (multiple, it.loop-rest-test.is, it.len.ensures.value)) in
+    let same : it.loop-rest.found ≡ those = grind only found in
+    (so_far ∙ ap (agreements_words it.loop-rest.found ++◌) nothing_left ∙ append-nil (agreements_words it.loop-rest.found)
+        ∙ ap agreements_words same,
+      omega only (size, ap length same, ap length nothing_left))
+
+pub agree-read_all-returns-clause-all_of_these : goal.agree-read_all-returns-clause-all_of_these-goal
+agree-read_all-returns-clause-all_of_these it those each same =
+    let (_, _, multiple, completes) = it.loop-rest.invariant in
+    let (left, _, those_are, rest_is) = completes those each same in
+    let none_left = nobody left
+      (omega only (multiple, it.loop-rest-test.is, it.len.ensures.value, ap length rest_is, words_size left)) in
+    ap some (sym (those_are ∙ ap (it.loop-rest.found ++◌) none_left ∙ append-nil it.loop-rest.found))
+
+-- ## `agree`
+
+pub agree-impl-Links-agree-close-always : goal.agree-impl-Links-agree-close-always-goal
+agree-impl-Links-agree-close-always it =
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
+    own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
+
+pub agree-impl-Links-agree-close-2-always : goal.agree-impl-Links-agree-close-2-always-goal
+agree-impl-Links-agree-close-2-always it =
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
+    own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
+
+-- If nothing is wrong, then everyone sent what this rank sent.
+all_agree : {ranks rank : ℕ} (own : Agreement) (all : List ℕ) (those : List Agreement)
+    → own.ranks < 256 → own.slots < 256 → own.rows < 65536 → rank < ranks
+    → all ≡ agreements_words those → length those * 16 ≡ length all → length all ≡ ranks * 16
+    → part 16 rank all ≡ agreement_words own
+    → ((i j : ℕ) (one other : Agreement) → get_elem? those i ≡ some one → get_elem? those j ≡ some other → one ≡ other)
+    → ((i : ℕ) (one : Agreement) → get_elem? those i ≡ some one → Fits (length those) one)
+    → ((others : List Agreement) → Each others → all ≡ agreements_words others → those ≡ others)
+    → AllAgree ranks own all
+all_agree {ranks} {rank} own all those ranks_fit slots_fit rows_fit below all_is size all_size quotes agree fit unique =
+    let count : length those ≡ ranks = omega only (size, all_size) in
+    let (one, is, one_words) = at_place those rank (omega only (below, count)) in
+    let same_words : agreement_words one ≡ agreement_words own =
+      sym one_words ∙ ap (part 16 rank) (sym all_is) ∙ quotes in
+    let copied : those ≡ copies (length those) one = all_the_same one those (λ place other here. agree place rank other one here is) in
+    let repeats : all ≡ repeated ranks (agreement_words own) =
+      all_is ∙ ap agreements_words copied ∙ words_repeated (length those) one ∙ ap (repeated (length those)) same_words
+        ∙ ap (λ count. repeated count (agreement_words own)) count in
+    let are_own : those ≡ copies ranks own =
+      unique (copies ranks own) (each_repeated ranks own ranks_fit slots_fit rows_fit) (repeats ∙ sym (words_repeated ranks own)) in
+    let one_is_own : get_elem? those rank ≡ some own = ap (λ those. get_elem? those rank) are_own ∙ find ranks rank own below in
+    (repeats, subst (λ count. Fits count own) count (fit rank own one_is_own))
+  where
+    find : (count place : ℕ) (one : Agreement) → place < count → get_elem? (copies count one) place ≡ some one
+    find zero _ _ below = absurd (omega only below)
+    find (suc _) zero _ _ = refl
+    find (suc count) (suc place) one below = find count place one (omega only below)
+
+pub agree-impl-Links-agree-returns-then-len-eq0 : goal.agree-impl-Links-agree-returns-then-len-eq0-goal
+agree-impl-Links-agree-returns-then-len-eq0 it =
+    let (new_is, round) = gathered it.in-Some.is it.gather_as-all.ensures.io in
+    let own = it.args.own.now in
+    let all = it.in-Some.field-0 in
+    let those = it.in-Some-read_all.field-0 in
+    let own_is : it.as_slice.result.now ≡ agreement_words own = it.as_slice.ensures.value ∙ it.encode.ensures.value in
+    let round_is = subst (λ own. IsRound it.args.deadline 1 own it.args.self.old all it.io.old it.gather_as-all.io) own_is round in
+    let (_, size, _, quotes, _) = round_is in
+    let (words_are, count) = it.read_all-those.ensures.only_these those it.in-Some-read_all.is in
+    let none_wrong : it.problems-problems.result ≡ some [] =
+      it.in-Some-problems.is ∙ ap some (no_problems it.in-Some-problems.field-0 (sym it.len.ensures.value ∙ it.if-len-eq0.is)) in
+    let agree = subst (λ ranks. (i j : ℕ) (one other : Agreement) → get_elem? ranks i ≡ some one → get_elem? ranks j ≡ some other → one ≡ other)
+      it.as_slice-3.ensures.value (it.problems-problems.ensures.starts_only_if_all_agree none_wrong) in
+    let fit = subst (λ ranks. (i : ℕ) (one : Agreement) → get_elem? ranks i ≡ some one → Fits (length ranks) one)
+      it.as_slice-3.ensures.value (it.problems-problems.ensures.starts_only_if_each_fits none_wrong) in
+    let unique : (others : List Agreement) → Each others → all ≡ agreements_words others → those ≡ others = λ others each same.
+      grind only (it.read_all-those.ensures.all_of_these others each (it.as_slice-2.ensures.value ∙ same), it.in-Some-read_all.is) in
+    record {
+      plain = tt;
+      io = record {
+        outcome = (it.end-self ∙ new_is, (all, round_is,
+          all_agree own all those it.ranges.own-ranks it.ranges.own-slots it.ranges.own-rows it.ranges.self-invariant.fits.0
+            (sym it.as_slice-2.ensures.value ∙ words_are) (count ∙ ap length it.as_slice-2.ensures.value) size quotes agree fit unique));
+      };
+    }
+  where
+    no_problems : (found : List Problem) → length found ≡ 0 → found ≡ []
+    no_problems [] _ = refl
+    no_problems (_ ∷ _) long = absurd (omega only long)
