@@ -70,6 +70,8 @@ A crate in `kernels/` is a library, since the mover links it and calls the launc
 - A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`, with `Grid` from `kernels/common`. With `DisjointSlice<T>`
   it compiles, but the host can't launch it. `&mut [T]` is fine, and so is any slice with `domain = 1`. Nothing with
   `domain = 3` can be launched. `tests/trace/launchable.py` finds such kernels.
+- `kernels/unlaunched.txt` has the kernels that the mover never launches, and why. After a change of what the mover launches,
+  `tests/trace/unlaunched.py MOVER` says what is missing there or is there too much.
 
 `cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
 

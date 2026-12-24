@@ -21,7 +21,7 @@ def reasons():
             kind, why = line.rstrip('\n').split(': ', 1)
             assert kind in KINDS, f'{kind} is no kind of reason'
         else:
-            crate, names = line.strip().split(': ')
+            crate, _, names = line.strip().partition(':')
             for name in names.split(): yield crate, name, kind, why
 
 

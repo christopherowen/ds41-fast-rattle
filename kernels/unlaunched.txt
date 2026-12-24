@@ -1,0 +1,399 @@
+# Kernels that the mover never launches, each once, with the reason. tests/trace/unlaunched.py compares the list with the program.
+# default: ds41-fast launches it as it is set up here, and we don't.
+# setting: ds41-fast launches it only with this setting, which isn't its default.
+# missing: ds41-fast falls back to it when something is missing or has failed. Ours refuses to start, or stops.
+# part: it belongs to a part that isn't ported.
+# never: ds41-fast never launches it for this model, or not at all.
+
+default: the strided search of a chunk of exactly 16,384 rows (src/runtime/25_attention.cuh:1510)
+  ring: stage_queries take_queries stage_found take_found
+  prefill: deal_queries unpack_queries take_positions
+
+default: a token from a slot whose whole text is there (src/runtime/35_slot_state.cuh:1072); ours copies the rows
+  core: gather_hidden
+
+default: a chunk that drops so many rows that each rank has the rest (src/runtime/29_decode_forward.cuh:2622, 2883); ours copies them
+  streams: pack_stream_rows unpack_stream_rows
+
+default: the rows of the last pass that the drafter's window lacks, inside the drafter's graph (src/runtime/30_dspark_window.cuh:805); ours does it before the graph, with two kernels
+  head: quantize_chosen_rows
+
+setting: DS41_BATCH_INVARIANT_EXACT=0 (src/runtime/25_attention.cuh:1656, 26_moe.cuh:570, 27_layer_forward.cuh:261)
+  streams: project_row_in_8 project_4_in_8 project_6_in_8 project_8_in_8 project_16_in_8 project_many_in_8 route_row_in_96 route_row_in_96_early router_6
+  streams: router_6_early router_8 router_8_early router_16 router_16_early shared_then_router_1 shared_then_router_1_early shared_then_router_6
+  streams: shared_then_router_6_early shared_then_router_to_6 shared_then_router_to_6_early project_floats_6 project_floats_6_early project_floats_8
+  streams: project_floats_8_early project_floats_16 project_floats_16_early
+  attention: attend_16_fine attend_16_fine_early attend_8_fine attend_8_fine_early attend_4_fine attend_4_fine_early
+  moe: linear_row linear_row_bf16 linear_row_chance linear_4_rows linear_4_rows_bf16 linear_4_rows_chance linear_6_rows linear_6_rows_bf16
+  moe: linear_6_rows_chance linear_8_rows linear_8_rows_bf16 linear_8_rows_chance beside_scores_8 beside_scores_8_early beside_scores_8_dense
+  moe: beside_scores_8_dense_early beside_scores_16 beside_scores_16_early route_one_row route_4_rows route_6_rows route_8_rows route_to_8_rows
+
+setting: DS41_C1_GPU_PIPELINE=1 (include/ds41_c1_gpu_pipeline.cuh:29)
+  streams: check_draft take_back tell_verified tell_drafted
+
+setting: DS41_P38A_PROF=1 (include/ds41_decode_ar_overlap.hpp:16)
+  ring: mark mark_norm mark_end
+  streams: stamp
+
+setting: DS41_GATE_SEP=1 (src/runtime/02_env_flags.cuh:157)
+  draft_body: nothing
+
+setting: DS41_RING_DIRECT=0 (src/engine/06_cluster_mesh.cuh:99)
+  ring: copy_floats add_floats floats_to_bf16 bf16_to_floats add_floats_to_bf16 copy_bytes copy_three widen_three add_four add_four_send_bf16
+
+setting: DS41_C1_RDMA_STRIPE=1 (include/ds41_wormhole_roce.hpp:154)
+  ring: take_two_waves_and_add
+  streams: end_striped_in_10 end_striped_in_10_early end_striped_in_5 end_striped_in_5_early
+
+setting: DS41_GLP_* with a file (include/ds41_glp.hpp:108)
+  core: last_scale
+  streams: fold fold_many project_rows project_wide_rows project_many_wide_rows squares update_fold_and_norm update_twice_and_fold
+
+setting: DS41_P41A_MHC_TERMS=1 (include/ds41_mhc_behind_ar.hpp:652)
+  streams: project_8_in_40_by_terms
+
+setting: DS41_MHC_ONTHEFLY_FP32=0 (include/ds41_mhc_behind_ar.hpp:101)
+  streams: project_and_norm_split update_wide_and_norm_split update_and_norm_split update_twice_and_norm_split project_16_in_40_split
+  streams: project_32_in_40_split project_64_in_40_split project_96_in_40_split project_128_in_40_split
+
+setting: DS41_PREFILL_MHC64=1 (include/ds41_prefill_mhc64.cuh:25)
+  streams: update_wide_and_norm_split_32 update_wide_and_norm_32 update_and_norm_split_32 update_and_norm_32
+
+setting: DS41_PREFILL_MHC_P13E=0 (src/runtime/02_env_flags.cuh:197)
+  streams: update_wide_and_norm update_and_norm
+
+setting: DS41_PREFILL_MHC_SKIP_H4B=0 (src/runtime/02_env_flags.cuh:207)
+  streams: update_wide_and_norm_split_exact update_and_norm_split_exact update_and_norm_exact
+  draft_body: join_bands
+
+setting: DS41_PREFILL_MHC_P21B=0 (include/ds41_prefill_mhc_direct_ag.cuh:60)
+  streams: update_twice_and_norm
+
+setting: DS41_PREFILL_MHC_DIRECT_MOE_AG=0 (src/runtime/02_env_flags.cuh:208)
+  streams: pack_activations
+
+setting: DS41_ROUTER_SHARED_LDG256=0 (include/ds41_router_l2_prefetch.hpp:94)
+  streams: shared_and_router_8 shared_and_router_8_early
+
+setting: DS41_PDL_FUSED_EPILOGUE=0 (src/engine/06_cluster_mesh.cuh:9542)
+  streams: update_row_and_norm update_row_and_norm_short_early update_part update_part_early norm_part norm_part_early
+
+setting: DS41_ENGRAM_GATE_FAST=0 (src/runtime/02_env_flags.cuh:97)
+  streams: add_engram_rows
+
+setting: DS41_P41B_DENSE=0 or 1 (include/ds41_decode_fused.cuh:116)
+  streams: turned_32 turned_32_early turned_8_in_three turned_8_in_three_early turned_16_in_three turned_16_in_three_early turned_8_deep
+  streams: turned_8_deep_early project_queries_8 project_queries_8_early project_queries_16 project_queries_16_early project_queries_32_early
+  streams: project_queries_8_deep project_queries_8_deep_early norm_projections_shared_early
+
+setting: DS41_BINV_COSCHED_ROUTER_SHARED=0 (include/ds41_decode_fused.cuh:184)
+  streams: shared_8 shared_16 shared_48
+
+setting: DS41_DECODE_MOE_LPT=0 or DS41_DECODE_MOE_LPT_MODE (include/ds41_decode_moe_lpt.cuh:166, 246)
+  moe: first_16_early turns_16 turns_32 turns_full both_16 both_16_early both_32 both_32_early both_full both_full_early both_16_in_turn
+  moe: both_16_in_turn_early both_32_in_turn both_32_in_turn_early both_full_in_turn both_full_in_turn_early both_8_down both_8_down_early both_8_up
+  moe: both_8_up_early both_8 both_8_early
+
+setting: DS41_C1_MOE_PDL_REDASYNC=0 (include/ds41_decode_moe_lpt.cuh:347), DS41_DECODE_M32_FAST (include/ds41_decode_m32_fast.hpp:139), or if such a launch fails
+  ring: wait_for_two_waves_early wait_for_two_waves_early_and_fetch take_two_waves_early
+  moe: up_16_early up_full up_full_early up_8 up_8_early up_mixed up_mixed_early down_8 down_16 down_mixed down_32 down_32_mixed down_full
+
+setting: DS41_WORMHOLE_LOW_M=1 (src/runtime/02_env_flags.cuh:275)
+  moe: last_8_waves last_8_waves_early last_16_waves_early
+
+setting: DS41_DECODE_FUSED=0 or DS41_TC_DECODE_GEMV=0 (include/ds41_mhc_sharded.hpp:224)
+  ring: multiply_q_and_kv_16 multiply_q_and_kv_16_wide multiply_q_and_kv_32
+  streams: pick_and_list_16
+  moe: up_tiles_16 up_tiles_32 down_tiles_16 down_tiles_32 down_some gate_16_rows
+
+setting: DS41_DECODE_MOE_OPT=0 (src/runtime/02_env_flags.cuh:278)
+  moe: up_rows down_rows up_steps_16 up_steps_32 up_steps_64 down_whole_16 down_whole_32 down_whole_64 down_steps_16 down_steps_32 down_steps_64
+
+setting: DS41_CERT_INT8_ROUTER=1 (include/ds41_router_l2_prefetch.hpp:184)
+  moe: code_gate bound_row bound_row_early bound_8_rows bound_8_rows_early bound_16_rows bound_16_rows_early bound_32_rows bound_32_rows_early
+  moe: bound_and_gate_16 bound_and_gate_16_early bound_and_gate_8 bound_and_gate_8_early rescore_row rescore_row_early rescore_8_rows rescore_8_rows_early
+  moe: rescore_16_rows rescore_16_rows_early rescore_32_rows rescore_32_rows_early
+
+setting: DS41_Z2B_P37D_SHARED_W2=0 (include/ds41_z2b_runtime_bridge.cuh:101)
+  moe: tide_8_odd tide_8_odd_early tide_8_odd_dense tide_8_odd_dense_early
+
+setting: DS41_DSPARK_MOE_M3_PDL=0 (include/ds41_dspark_moe_m3_pdl.hpp:175)
+  moe: first_8_both
+
+setting: DS41_DECODE_PDL=0 (include/ds41_decode_fused.cuh:67)
+  streams: turned_8_wide turned_16_wide turned_32_wide turned_48_wide turned_64_wide coded_8_wide coded_16_wide coded_32_wide coded_48_wide coded_64_wide
+  streams: project_queries_8_wide project_queries_16_wide project_queries_32_wide project_queries_48_wide project_queries_64_wide end_floats_in_10
+  streams: end_quarters_in_10 norm_projections shared_and_router_16
+  draft_body: first_layers_8 first_layers_16 all_last_layers_8 all_last_layers_16 all_last_layers_8_to_ring all_last_layers_16_to_ring score_few
+  draft_body: route_three_of_few
+  moe: score_and_gate first_16_short last_8 last_16 last_16_early few_8 many_16 tide_16 tide_16_odd tide_8 tide_8_dense few_codes_8 few_codes_16
+  moe: few_codes_8_large few_codes_16_large few_codes_8_huge few_codes_16_huge
+
+setting: DS41_ATTN_SERIAL3_M16=1 (src/runtime/02_env_flags.cuh:171)
+  attention: attend_8_in_turn attend_4_in_turn attend_8_in_turn_fine attend_4_in_turn_fine
+
+setting: DS41_LONGCTX_OPT=0 (src/runtime/02_env_flags.cuh:92)
+  core: round_to_fp4
+  attention: attend_in_tiles join_tiles attend_alone search_wide_4 search_wide join_wide score_wide score_wide_packed
+
+setting: DS41_SPEC_VERIFY_MODE=token or block (include/ds41_block_verify.hpp:178)
+  core: mark_bad_drafts
+  draft_body: best_two
+  attention: sum_part sum_parts draw_part draw_parts unpack weigh choose fork_part fork_parts resolve_fork
+
+setting: DS41_PB_CERT_BV=1 (src/runtime/02_env_flags.cuh:293)
+  head: split_rows bound_few_1 bound_few_4 bound_few_6 bound_few_8 bound_many_16 bound_many_32 bound_many_48 bound_many_64 sum_interval join_sums
+  head: draw_interval join_draws cut_rows list_likely refine_likely refine_failed weigh_interval certify
+
+setting: DS41_LMHEAD_G16=0 (include/ds41_lmhead_g16_rt.hpp:39)
+  head: start_rows best_of_parts best_of_parts_chained keep_tokens_16 keep_tokens_64 keep_tokens_96 scan_int8_16 scan_int8_16_chained scan_int8_32
+  head: scan_int8_48 scan_int8_64 scan_int8_96 bound_logits bound_logits_chained raise_bounds best_exact_16 best_exact_16_chained best_exact_64
+  head: best_exact_96 bound_tokens_1 bound_tokens_6 bound_tokens_8 bound_tokens_16 list_tokens bound_drafted
+
+setting: DS41_LMHEAD_G16_WARPS (include/ds41_lmhead_g16_rt.hpp:54)
+  head: scan_8_24w scan_8_8w scan_16_24w scan_16_8w
+
+setting: DS41_DSPARK_HEAD_G16=1 (include/ds41_dspark_head_g16.hpp:52)
+  head: scan_draft_8 scan_draft_16 scan_draft_32 scan_draft_48 scan_draft_64 choose_likely refine_few refine_many
+
+setting: DS41_CERT_SPLIT_NIBBLE and its kind (src/runtime/02_env_flags.cuh:113 to 139)
+  head: scan_high multiply_planes pack_planes pack_high pack_high_of_int8 keep_by_low keep_by_int8
+
+setting: DS41_DSPARK_DIRECT_MR=0 (include/ds41_dspark_diet.hpp:131)
+  draft_body: last_layers_16 all_last_layers_8_early all_last_layers_16_early
+
+setting: DS41_DSPARK_FAST_P17F=0 (include/ds41_dspark_fast_body.cuh:77)
+  draft_head: join_parts best_of_rank many1_int8 many4_int8 many8_int8 many16_int8 few8_int8 few16_int8 choose_from_lists
+
+setting: DS41_HYBRID_TOPRACE=1 (include/ds41_gumbel_top8_switch.hpp:253)
+  draft_body: join_8
+
+setting: DS41_GUMBEL_TOP8_SWITCH=0 (include/ds41_gumbel_top8_switch.hpp:234)
+  draft_head: best_of_blocks best_draft_of_ranks best_of_rows top_token1_int8 top_token4_int8 top_token8_int8 top_token16_int8
+
+setting: DS41_DSPARK_B3_ADAPTER (include/ds41_dspark_b3_adapter.hpp:82)
+  draft_head: project1 project1_bf16 project4 project5 project8 project4_bf16 project5_bf16 project8_bf16 fuse1 gate1 update1 widen1 narrow1 query1 fuse4
+  draft_head: gate4 update4 widen4 narrow4 query4 fuse8 gate8 update8 widen8 narrow8 query8 fuse1_bf16 gate1_bf16 update1_bf16 widen1_bf16 narrow1_bf16
+  draft_head: query1_bf16 fuse4_bf16 gate4_bf16 update4_bf16 widen4_bf16 narrow4_bf16 query4_bf16 fuse8_bf16 gate8_bf16 update8_bf16 widen8_bf16
+  draft_head: narrow8_bf16 query8_bf16
+
+setting: DS41_DSPARK_B2_ADAPTER (include/ds41_dspark_b3_adapter.hpp:84)
+  draft_head: context_of
+
+setting: DS41_DSPARK_GUMBEL_1AG=1 (include/ds41_dspark_gumbel_1ag.hpp:17) and DS41_DSPARK_MK_SHORTLIST_1AG=1 (include/ds41_dspark_diet.hpp:93)
+  draft_head: best_of_tile best_of_tiles score_listed pack_listed list_best choose_listed
+
+setting: DS41_DSPARK_DENSE_FP4=1 (include/ds41_dspark_diet.hpp:126)
+  draft_head: dense8 dense16 dense32 dense64 dense_sums8 dense_sums16 dense_sums32 dense_sums64 narrow_sums8 narrow_sums16 narrow_sums32 narrow_sums64
+  draft_head: turned8 turned16 turned32 grouped8 grouped16 grouped32 shared_rows8 shared_rows16 shared_rows32 gated8 gated16 gated32 shorten_bytes
+
+setting: DS41_DSPARK_SVD_HEAD=1 (include/ds41_dspark_svd_head.cuh:107)
+  draft_head: factor1 factor4 factor5 factor7 factor8 screen1 screen4 screen5 screen7 screen8 factor_tiles16 factor_tiles32 factor_tiles64 screen_tiles16
+  draft_head: screen_tiles32 screen_tiles48 screen_tiles64 screen_tiles80 screen_tiles96 screen_tiles128 best_of_share2 best_of_share4 best_of_share8
+  draft_head: best_of_share16 rescore_int8 rescore_int8_once rescore_split rescore_split_once rescore_bf16 rescore_bf16_once shorten_state forget_lists
+  draft_head: join_lists
+
+setting: DS41_DSPARK_INT4_HEAD=1 (src/runtime/02_env_flags.cuh:103)
+  draft_head: build_int4 build_int4_split int4_rows1 int4_small int4_tiles16 int4_tiles32 int4_tiles48 int4_tiles64 int4_tiles80 int4_tiles96
+  draft_head: int4_tiles112 int4_tiles128
+
+setting: DS41_DSPARK_RES16_ADAPTER (include/ds41_res16_adapter.hpp:380)
+  draft_body: project_states adapt_step adapt_all adapt_gated add_adapter
+
+setting: DS41_EAGLE3_PATH (src/engine/14_c_api.cuh:691)
+  draft_body: shrink_1 shrink_8 shrink_16 multiply_1 multiply_8 multiply_16 project_1 project_8 add_token norm multiply_codes gate attend_to_steps
+  draft_body: best_of_draft_parts confidence_of_step best_token_1 best_token_8 multiply_codes_16 project_qkv_16 gate_16 best_token_16
+
+setting: DS41_OCO_LOGIT_TEMP=1 (include/ds41_oco_sam_hfd.hpp:197)
+  draft_body: combine_scales
+
+setting: DS41_SAM_SOFT_PRIOR=1 (include/ds41_oco_sam_hfd.hpp:512)
+  draft_body: start_looking_back raise_suggested
+
+setting: DS41_PROPOSAL_CALIBRATE=1 (src/engine/10_step_common.cuh:126)
+  draft_body: scale_logits_by add_markov_by
+  draft_head: measure_spread choose_scales scale_rows start_suffix look_up_suffix pack_parts mix_suffix
+
+setting: DS41_HFD_FASTWEIGHTS with room for it, which 64 slots don't have (include/ds41_hfd_fastweights.hpp:82)
+  draft_body: fast_keys_16 fast_keys_32 bounds_to_sums
+  draft_head: forget count_prompt lift_prompt recall16 learn16 recall32 learn32
+
+setting: DS41_DSPARK_HEAD_PACKED5=0 (include/ds41_dspark_packed_head.hpp:17)
+  draft_head: packed_rows1 packed_rows2 packed_rows3 packed_rows4 packed_rows5 packed_rows6 packed_rows7 packed_rows8
+
+setting: DS41_DSPARK_MTP2_DEMAND_PRUNE=0 (src/runtime/32_dspark_draft.cuh:852)
+  draft_body: gather_rows
+
+setting: DS41_PREFILL_PAIRED_32K_W1W3=1 (include/ds41_prefill_paired_32k.hpp:64)
+  prefill: count_four place_four scan_four
+
+setting: DS41_PREFILL_DISCARD_L2=1 (src/runtime/02_env_flags.cuh:249)
+  prefill: drop_lines
+
+setting: DS41_PREFILL_W1W3_M96=1 (src/runtime/02_env_flags.cuh:233)
+  prefill: copied_96
+
+setting: DS41_PREFILL_W1W3_P16A=1 (src/runtime/02_env_flags.cuh:239)
+  prefill: copied_ahead_128 copied_ahead_64 list_tiles_by_one
+
+setting: DS41_CDFP16_RS=1 (src/engine/06_cluster_mesh.cuh:150)
+  prefill: encode_quarters encode_last sum_codes save_codes send_lost_bits take_lost_bits clear_count place_blocks count_bits list_bits pack_lost_bits
+  prefill: sum_unsure put_far sum_far
+
+setting: DS41_W2_DIRECT_MR_CDFP16=1 (include/ds41_prefill_w2_cdfp16_plan.hpp:62)
+  prefill: reserve_band sum_band sum_band_of_floats count_map place_maps list_map write_heads send_rest send_more take_more sum_unsure_of_band begin_heads
+  prefill: down_coded down_64_coded
+
+setting: DS41_W2_P42A_RESW2=1 (include/ds41_prefill_w2_resw2.cuh:39)
+  prefill: down_by_expert
+
+setting: DS41_W2_ZIPF_INTERLEAVE=1 (src/runtime/02_env_flags.cuh:270)
+  prefill: list_tiles_from_both_ends
+
+setting: DS41_W2_DUAL_MB_REUSE=1 or DS41_W2_P24A_DUAL_MB=1 (include/ds41_prefill_w2_dual_mb_plan.hpp:9, 14)
+  prefill: two_chunks_to_parts sum_chunk_parts down_two
+
+setting: DS41_PREFILL_DIGEST=1 (src/engine/09_engine_state.cuh:14)
+  prefill: sum_words sum_pages
+
+setting: DS41_PREFILL_OPT=0 (include/ds41_prefill_opt.cuh:38)
+  prefill: copied_64 down_64
+  moe: up_wide_64 up_wide_128 down_wide_64 down_wide_128
+
+setting: DS41_CED_W2_P24B=0 (include/ds41_ced_w2_tiled.cuh:56)
+  prefill: few_rows_to_parts many_rows_to_parts sum_parts_256 sum_parts_512 sum_parts_1024
+
+setting: DS41_DEC_CQSP64=1 (include/ds41_prefill_cqsp64_enc.cuh:178)
+  prefill: share_queries
+
+setting: DS41_SP_WO_A2A=0 (src/engine/07_engram_store.cuh:562)
+  streams: pack_output unpack_output add_ranks
+  prefill: deal_wide
+
+setting: DS41_L20_CKPT=1 (src/runtime/29_decode_forward.cuh:2964)
+  prefill: share_streams
+
+setting: DS41_PREFILL_WOB_REGCKPT=0 (include/ds41_prefill_tma.cuh:93)
+  prefill: mapped_sum_64 mapped_sum_kept
+
+setting: DS41_PREFILL_TMA=0 (include/ds41_prefill_tma.cuh:80)
+  prefill: sum_in_shared
+
+setting: DS41_PREFILL_TMA=2 (include/ds41_prefill_tma.cuh:128)
+  prefill: mapped_floats
+
+setting: DS41_PREFILL_MOE_TMA_W1W3=1 or _W2=1 (include/ds41_prefill_moe_tma.cuh:72)
+  moe: up_mapped down_mapped
+
+setting: DS41_PREFILL_MOE_P13C_MAX_M above 768 (include/ds41_prefill_cyclic4_ced.cuh:183)
+  moe: first_32
+
+setting: DS41_PREFILL_ATTN_OPT=0 (src/runtime/02_env_flags.cuh:192)
+  prefill: deal_middle shared_gate
+  attention: rotate_8_heads
+  moe: linear_small linear_small_bf16 linear_small_chance linear_one_warp linear_one_warp_bf16 linear_one_warp_chance linear_32x32_bf16
+  moe: linear_32x32_chance linear_32x32_index linear_64x128_chance decode_64_bf16 decode_64_chance decode_96_bf16 decode_96_chance decode_128_bf16
+  moe: decode_128_chance gate_all
+
+setting: DS41_PREFILL_CUBLASLT=0 (include/ds41_prefill_opt.cuh:47), or if cuBLASLt has no plan
+  prefill: dense_bf16 dense_f32 dense_codes narrow_bf16 narrow_f32 narrow_chance
+
+missing: no pack of weights, only the model's own files
+  ring: clear_unused_rows
+  core: act_quant_mxfp8
+  streams: balance_logits choose_six list_pairs_of_six
+  moe: norm_rows up_from_slab down_from_slab sum_by_pair score_experts add_experts
+
+missing: no memory for the experts' and attention's packed matrices (src/runtime/22_init_lifecycle.cuh:1914)
+  streams: floats_8_by_6 floats_8_by_6_early floats_16_by_6 floats_16_by_6_early floats_32_by_6 floats_8_by_16 floats_8_by_16_early floats_16_by_16
+  streams: floats_16_by_16_early floats_32_by_16 floats_64_by_8 sent_8 sent_8_early sent_16 sent_16_early sent_32 turned_16 coarse_8 coarse_8_early
+  streams: coarse_16 coarse_16_early coarse_32 coded_8 coded_8_early coded_16 coded_16_early coded_32_early coded_48 coded_8_deep coded_8_deep_early
+  moe: coded_one coded_one_bf16 coded_row coded_row_bf16 coded_4_rows coded_4_rows_bf16 coded_8_rows coded_8_rows_bf16 coded_16x32 coded_16x32_bf16
+  moe: coded_16x64 coded_16x64_bf16 decode_16x16 decode_16x32 decode_16x32_codes decode_32x16 decode_32x32 decode_32x32_codes decode_64x16 decode_64x32
+  moe: decode_96x16 decode_96x32 decode_16x16_two decode_32x16_two decode_64x32_two decode_96x32_two linear_any_bf16
+
+missing: no memory for the drafter's int8 table (src/runtime/22_init_lifecycle.cuh:1802)
+  draft_body: best1 best2 best4 best8 best16
+  draft_head: top_token1 top_token4 top_token8 top_token16 many1 many4 many8 many16 few8 few16
+
+missing: no memory for the drafter's packed head (include/ds41_dspark_fast_body.cuh:789)
+  draft_head: int8_rows1 int8_rows4 int8_rows5 int8_rows6 int8_rows7 int8_rows8
+
+missing: the ring has stopped after a launch that failed (include/ds41_decode_moe_lpt.cuh:4195)
+  moe: stop_ring
+
+missing: no memory for the search (src/runtime/23_cqsp_comm.cuh:684)
+  attention: search_8
+
+missing: the old way of the drafter's experts (src/runtime/30_dspark_window.cuh:1196)
+  draft_body: route list_rows combine
+
+missing: weights of another type than this model's (src/runtime/27_layer_forward.cuh:376, 401; include/ds41_dspark_body_opt.cuh:3424)
+  core: project
+  streams: project_few_rows project_few_wide_rows project_many_wide project_many_rows
+  draft_body: scale_logits add_markov project_streams_narrow
+
+missing: the split weights of the streams are missing (src/runtime/27_layer_forward.cuh:807)
+  attention: scale_and_fp8
+
+missing: the pairs of a fork haven't been made in the pass before (src/runtime/24_engram_kv_write.cuh:726)
+  draft_body: pair_forks
+
+missing: no plan for the window's prefetch (src/runtime/25_attention.cuh:2064)
+  streams: prefetch_slowly
+
+part: images
+  ring: begin_image end_image take_from_first
+  core: place_image
+  streams: cast add_bias add_branch cast_add_bias patch_angles swiglu_split swiglu gelu assemble unfold patch_norm add_and_norm split_heads
+  streams: split_heads_parts attend_patches
+
+part: images: up to 639 rows with one run kernels of a decode pass (src/runtime/29_decode_forward.cuh:1828)
+  core: pack_expert_ids
+  streams: shared_8_early shared_16_early shared_32 update_row_and_norm_short
+  attention: attend_8 attend_8_shared attend_4 attend_4_shared
+  moe: coded_128x128_codes up_16 linear_128x128_chance decode_16_chance decode_32_chance gate_128_rows
+
+part: grammars
+  core: choose_tokens find_faults
+
+part: the probabilities of a prompt's tokens (src/runtime/33_verify.cuh:767)
+  core: find_bad_logits
+
+never: no kernel of ds41-fast at all: a small one to try a step
+  core: mxfp8_mxfp4_tile
+
+never: nothing in ds41-fast calls it
+  streams: split_mix_weights
+  draft_head: shorten_rows shorten_rows_f32
+  head: split_head
+
+never: the only way to it is a parameter that every caller leaves off (include/ds41_prefill_attn_opt.cuh:1875)
+  attention: project_groups_once
+
+never: for 512 inner columns of an expert on a rank, and here they are 576
+  moe: last_512_8 last_512_8_early last_512_16 last_512_16_early last_512_32 last_512_8_waves last_512_8_waves_early last_512_16_waves
+  moe: last_512_16_waves_early last_512_32_waves down_512 down_512_32 down_512_full turns_512 turns_512_32 turns_512_full both_512_16 both_512_16_early
+  moe: both_512_32 both_512_32_early both_512_full both_512_full_early both_512_16_in_turn both_512_16_in_turn_early both_512_32_in_turn
+  moe: both_512_32_in_turn_early both_512_full_in_turn both_512_full_in_turn_early
+
+never: for packed matrices of up to 1152 rows (include/ds41_z2b_mxfp8_cuda.cuh:2502), and only those of 4096 or more are packed (include/ds41_z2b_mxfp8.hpp:190)
+  moe: together_8 together_8_early together_16 together_16_early together_8_any together_8_any_early together_16_any together_16_any_early
+
+never: only if its number is forced, and nobody does (include/ds41_z2b_mxfp8_cuda.cuh:2502)
+  moe: few_16 few_16_early few_8_any few_8_any_early few_16_any few_16_any_early many_16_any many_16_any_early
+
+never: for other inner columns than 576 (include/ds41_z2b_runtime_bridge.cuh:134)
+  moe: apart_1280 apart_2048 apart_4096 together_5120
+
+never: for packed matrices of up to 2048 rows (include/ds41_z2b_mxfp8_cuda.cuh:2372), and only those of 4096 or more are packed (include/ds41_z2b_mxfp8.hpp:190), or for more than 48 rows of input, which never go there (include/ds41_z2b_runtime_bridge.cuh:149)
+  moe: many_16x16 many_16x16_early many_32x16 many_48x16 many_64x16 many_16x16_any many_16x16_any_early many_32x16_any many_48x16_any many_64x16_any
+  moe: many_32x8 many_48x8 many_64x8 many_32x8_any many_48x8_any many_64x8_any
+
+never: for shared experts of 1024 columns or more on a rank, and here they are 576 (include/ds41_prefill_tma.cuh:120)
+  prefill: mapped_gate
+
+never: for a drafter whose table of the last token is wider than 256
+  draft_body: best1_wide best1_wide_int8 best4_wide best4_wide_int8 best8_wide best8_wide_int8
+  draft_head: top_token1_wide top_token1_wide_int8 top_token4_wide top_token4_wide_int8 top_token8_wide top_token8_wide_int8 many1_wide many1_wide_int8
+  draft_head: many4_wide many4_wide_int8 few4_wide few4_wide_int8 few8_wide few8_wide_int8
