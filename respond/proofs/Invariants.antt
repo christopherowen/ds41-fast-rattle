@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.respond.crate.given as given
+use Rattle.respond.specs as specs
+from Rattle.respond.specs use json_all, lined, names_of
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.answers.specs use all_one_line, frames
+from Rattle.answers.specs.ResponseStream use numbered
+from native.List use length
+from std.Bool use true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Run-tell {𝓁} : given.impl-Run-tell-given {𝓁, _}
+impl-Run-tell = record {
+  loop-delta = λ now.
+      let before = specs.all_told now.args.self.old.output now.deltas in
+      let after = specs.all_told now.self.old.output now.delta-iterator in
+      (now.out.old ++ frames (numbered now.self.old.output.sequence after.0)
+        ≡ now.args.out.old ++ frames (numbered now.args.self.old.output.sequence before.0))
+      × (now.self.old ≡ record now.args.self.old { teller = now.self.old.teller; output = now.self.old.output })
+      × (after.1 ≡ before.1)
+      × (now.self.old.output.sequence + 6 * length now.delta-iterator
+        ≤ now.args.self.old.output.sequence + 6 * length now.deltas)
+      × (now.self.old.output.names + 2 * length now.delta-iterator
+        ≤ now.args.self.old.output.names + 2 * length now.deltas)
+      × (length now.deltas ≤ 2 * length now.args.events)
+      × (all_one_line now.self.old.output.items ≡ true);
+}
+
+abbrev pub last-with_items {𝓁} : given.last-with_items-given {𝓁, _}
+last-with_items = record { loop-item = λ now. now.all ++ now.item-iterator ≡ now.args.items ++ now.more.now; }
+
+abbrev pub start-lined {𝓁} : given.start-lined-given {𝓁, _}
+start-lined = record { loop-c = λ now. now.out ++ lined now.c-iterator ≡ lined now.args.text; }
+
+abbrev pub start-json_all {𝓁} : given.start-json_all-given {𝓁, _}
+start-json_all = record { loop-value = λ now. now.out ++ json_all now.value-iterator ≡ json_all now.args.values.now; }
+
+abbrev pub start-names_of {𝓁} : given.start-names_of-given {𝓁, _}
+start-names_of = record { loop-name = λ now. now.out ++ names_of now.name-iterator ≡ names_of now.args.names.now; }

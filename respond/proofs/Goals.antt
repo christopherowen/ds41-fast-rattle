@@ -1,0 +1,80 @@
+-- The goals of `respond` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.respond.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.answers.specs use frames, one_line, seen_all, status_after, tidy
+from Rattle.answers.specs.ResponseStream use after, closing, numbered, tells_of
+from Rattle.respond.crate.proofs.Few use deltas-few
+from Rattle.respond.crate.proofs.Right use answered-ends, stream-of, whole-of
+from Rattle.respond.crate.proofs.Told use closed-names, follows-all, told-next, two-parts
+from Rattle.respond.specs use
+    all_told, deltas_of, ended, grown, last_word, lined, reason_of, run_of, told, told_after
+from Rattle.respond.types use Run
+from RattleGenerated.Prelude use Some
+from native.List use length
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub impl-Run-new-returns-clause-streamed : goal.impl-Run-new-returns-clause-streamed-goal
+impl-Run-new-returns-clause-streamed it vocabulary start news runs stored streams is =
+    stream-of vocabulary it.args.wish it.args.prompt (record (run_of it.args.wish it.args.prompt) {
+      text = it.new-2.result; reader = Some it.new-3.result; seen = it.new-4.result; teller = it.new-5.result;
+      output = it.new-6.result;
+    }) (grind) start news runs stored streams is
+
+pub impl-Run-new-returns-clause-whole : goal.impl-Run-new-returns-clause-whole-goal
+impl-Run-new-returns-clause-whole it vocabulary start news runs stored streams is =
+    whole-of vocabulary it.args.wish it.args.prompt (record (run_of it.args.wish it.args.prompt) {
+      text = it.new-2.result; reader = Some it.new-3.result; seen = it.new-4.result; teller = it.new-5.result;
+      output = it.new-6.result;
+    }) (grind) start news runs stored streams is
+
+pub impl-Run-tell-loop-delta-init : goal.impl-Run-tell-loop-delta-init-goal
+impl-Run-tell-loop-delta-init it = grind (deltas-few tidy it.args.self.old.teller it.args.events)
+
+pub impl-Run-tell-loop-delta-preserved : goal.impl-Run-tell-loop-delta-preserved-goal
+impl-Run-tell-loop-delta-preserved it =
+    let one = it.loop-delta.self-output in let delta = it.in-Some.field-0.now in let rest = it.borrow-next.new in
+    let next = after one delta in
+    grind (told-next one delta rest,
+      append_assoc it.loop-delta.out (frames (numbered one.sequence (tells_of one delta)))
+        (frames (numbered next.sequence (all_told next rest).0)))
+
+pub impl-Run-answer-invariant_of-run-2 : goal.impl-Run-answer-invariant_of-run-2-goal
+impl-Run-answer-invariant_of-run-2 it =
+    grind (closed-names (last_word it.in-Some.field-0) it.borrow-tell-2.new.output)
+
+pub impl-Run-answer-returns-clause-tells : goal.impl-Run-answer-returns-clause-tells-goal
+impl-Run-answer-returns-clause-tells it =
+    let run = it.args.self in let events = it.args.events in let status = it.in-Some.field-0 in
+    let from : Run = record run { size = (grown run.size (length events)).0; seen = seen_all run.seen events } in
+    let next = it.borrow-tell-2.new in
+    let same : next ≡ told_after from events =
+      grind only (it.tell.ensures.then, it.grow.ensures.value, it.see.ensures.then, it.len.ensures.value,
+        it.as_slice.ensures.value) in
+    let fits : (grown run.size (length events)).1 ≡ true =
+      grind only (it.grow.ensures.fits, it.len.ensures.value, it.if-not-grow.is) in
+    let is : status_after next.output.stopped (reason_of next.text.run.end) next.seen.broken ≡ Some status =
+      grind only (it.status-status.ensures.value, it.reason_of-reason.ensures.value, it.in-Some.is) in
+    let more = closing (last_word status) next.output in
+    let at : next.output.sequence ≡ run.output.sequence + length (told run events) =
+      grind only (same, (follows-all run.output (deltas_of run events).0).0) in
+    let bytes = two-parts run.output.sequence next.output.sequence (told run events) more at in
+    let all : it.borrow-close.new ≡ frames (numbered run.output.sequence (told run events ++ more)) =
+      grind only (it.close.ensures.tells, it.tell.ensures.tells, it.new-told.ensures.value,
+        it.last_word.ensures.value, bytes, it.grow.ensures.value) in
+    let last = answered-ends run next events it.args.done it.args.now status fits same is in
+    let out : it.args.out.new ≡ it.args.out.old
+        ++ (ended next run.output.sequence (told run events) status it.args.now).0 =
+      grind only (it.finish.ensures.tells, it.push_if-2.ensures.value, it.close.ensures.then,
+        it.last_word.ensures.value, all, append_assoc) in
+    out ∙ ap (λ step. it.args.out.old ++ step.0) (sym last)
+
+lined-one : (text : List ℕ) → one_line (lined text) ≡ true
+lined-one [] = refl
+lined-one (c ∷ rest) = grind (lined-one rest)
+
+pub start-lined-returns-clause-line : goal.start-lined-returns-clause-line-goal
+start-lined-returns-clause-line it = grind (lined-one it.args.text, append-nil it.loop-c.out)
