@@ -120,7 +120,12 @@ Then copy that file to the other three nodes, and compare the sums: all four nee
   other nodes, and name it in `DS41_CUDA_LIB_DIR`. The mover needs the same version. CUDA's runtime is linked into the
   library. ds41-fast was qualified with driver 595.91.07. Whether 580 takes these kernels isn't known.
 - **The server** is `ds41-serve`, which the patch doesn't change. One that is there already will do.
-- **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has measured it. It uses only the CPU, and
+- **What has been tried:** the same `make` for x86-64, with nvcc 13.5.79. Seven of the eight object files were made. The
+  eighth is `ds41_tp4_runtime.o`, which has nearly all of the patch and most of the kernels. There `cudafe++` and the front
+  of `cicc` took the patched file, and then it was stopped, after more than ten minutes of computing. So its machine code
+  wasn't made, and **the library as a whole has never been built with the patch**. For the stand-ins its host part was
+  compiled with g++, and runs. The patch changes no kernel.
+- **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has seen it end. It uses only the CPU, and
   writes only into those three folders. But a build beside a measurement disturbs it.
 
 ## Without the server
