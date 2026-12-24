@@ -8,7 +8,21 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`. What there is:
+the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+
+**Known fault, 2026-12-24:** long prompts can get wrong results, and nothing reports it. Four kernels in
+`kernels/prefill/src/cyclic.rs` are launched with at most 96 blocks, as in ds41-fast. Its kernels go round until all rows
+are done, and ours don't:
+
+- `unpack_best`: rows after the 192nd keep what an earlier pass left there.
+- `unpack_word_rows`: only for long texts. Of the blocks that layer 20 chooses, only the first 12 rows arrive.
+- `unpack_rows`: the same with the keys of the window, after 744 rows.
+- `pack_best`: refused with more than 190 rows on a rank, and the mover stops.
+
+Random orders found it. The traces compare launches, and these are the same. The repair is on the branch `mover-arm64`,
+and comes here when its tests are through.
+
+What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -192,8 +206,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `drive` | 18 of 18 | |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
-| `stage` | 62 of 62 | |
-| `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `stage` | 64 of 64 | |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |

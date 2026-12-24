@@ -700,4 +700,4 @@ def join_splits_early(l):
 
 same.only('cpp', r'^launch lctx_resolve_topk_phys_rows\w* .*, d_topk_phys, ',
           'only the kernel of decode passes reads these, and the entries are found again for the one of prompts',
-          'prefill_.*|resume|image')
+          r'prefill_.*|resume|image(_\d+)?')

@@ -212,6 +212,27 @@ static void prefill(int slot, int length, int chunk) {
         need(rt.prime_hfd_slot(slot, all.tokens.data(), length), "prime_hfd");
     }
 }
+// One chunk that is a whole prompt, with a picture in `count` of its rows, from `first` on.
+static void picture(int slot, int rows, int first, int count) {
+    reset(slot);
+    void* embeds = nullptr;
+    need(cudaMalloc(&embeds, size_t(count) * kHiddenSize * 2) == cudaSuccess, "embeds");
+    trace_name(embeds, "d_embeds");
+    std::vector<uint32_t> positions(count);
+    std::iota(positions.begin(), positions.end(), first);
+    vision::VisionInjectDesc picture;
+    picture.d_embeds_bf16 = embeds;
+    picture.h_positions = positions.data();
+    picture.num_embeds = count;
+    Rows r;
+    add(r, slot, 0, rows);
+    for (uint32_t at : positions) r.tokens[at] = static_cast<int32_t>(picture.placeholder_id);
+    rt.set_next_vision_inject(&picture);
+    rt.set_next_vision_class(true);
+    forward(r, {static_cast<uint32_t>(rows), Last});
+    rt.set_next_vision_inject(nullptr);
+    rt.set_next_vision_class(false);
+}
 // What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the token
 // that comes after it.
 static void ask(const char* lengths) {
@@ -460,27 +481,7 @@ int main(int argc, char** argv) {
         forward(r, {4096 + 40, Last});
         rt.set_next_force_prefill_class(false);
     });
-    run("image", [] {
-        const int rows = 1200, pictures = 400;
-        reset(7);
-        void* embeds = nullptr;
-        need(cudaMalloc(&embeds, size_t(pictures) * kHiddenSize * 2) == cudaSuccess, "embeds");
-        trace_name(embeds, "d_embeds");
-        static uint32_t positions[pictures];
-        for (int i = 0; i < pictures; ++i) positions[i] = 100 + i;
-        vision::VisionInjectDesc picture;
-        picture.d_embeds_bf16 = embeds;
-        picture.h_positions = positions;
-        picture.num_embeds = pictures;
-        Rows r;
-        add(r, 7, 0, rows);
-        for (int i = 0; i < pictures; ++i) r.tokens[positions[i]] = static_cast<int32_t>(picture.placeholder_id);
-        rt.set_next_vision_inject(&picture);
-        rt.set_next_vision_class(true);
-        forward(r, {rows, Last});
-        rt.set_next_vision_inject(nullptr);
-        rt.set_next_vision_class(false);
-    });
+    run("image", [] { picture(7, 1200, 100, 400); });
     // Two tokens of a branch with three stay, then three, the one of the second branch, and none of a branch.
     run("fork_deep", [] { branch({1, 2}, {3, 1}, 0, 2); });
     run("fork_whole", [] { branch({0, 4}, {3, 1}, 0, 3); });
@@ -490,6 +491,10 @@ int main(int argc, char** argv) {
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
+    // With a picture, a long chunk runs in one batch. From 12000 rows on the experts have another kernel there too, and
+    // above 9216 a rank has more rows than of any chunk in two batches.
+    for (const int rows : {9000, 13001, 16383})
+        run("image_" + std::to_string(rows), [rows] { picture(52, rows, rows / 4, rows / 2); });
     // Two chunks with an odd number of rows: the second one starts with the second row of a pair. The longest ones go in
     // two batches, and those of 5001 leave out rows between two layers.
     for (int count : {301, 1001, 5001, 9001})

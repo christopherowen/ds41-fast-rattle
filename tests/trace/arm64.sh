@@ -45,6 +45,10 @@ case $kind in
     for each in "$at/live"/{libdisk,libkernel}.so; do
       if [ -f "$each" ]; then rm -f "$folder/tables/${each##*/}"; cp "$each" "$folder/tables/"; fi
     done
+    # It says what ds41-fast gives, so it has to be as new as `libkernel.so`. The one with the tables may be older.
+    if [ -f "$at/live/files" ]; then
+      rm -f "$folder/tables/files"; script files "$at/live/files"; cp "$at/qemu/files" "$folder/tables/"
+    fi
     cp "$at/outside/libcuda.so.1" "$folder/"
     for each in mover ringed; do
       # The shell and QEMU can't use the libraries that `four.py` names, but the program has to.

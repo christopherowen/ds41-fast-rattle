@@ -10,7 +10,8 @@
 # On both sides the kernels run that make the streams from the tokens, add to them, and hand them to other ranks or to
 # the head. The others leave zeros, and what a sum over the ranks brings is made up: see `sums.cpp`. So each row and
 # each layer has its own numbers, and both programs get the same if they take the same rows at the same places. This
-# doesn't show that the numbers of a Spark will be the same.
+# doesn't show that the numbers of a Spark will be the same. From 640 tokens on the ranks swap rows. Here each gets its
+# own ones back, so there each rank is compared only with the same rank of the other program.
 #
 # AS=cpp or AS=rust runs only one of the two, for one that has changed. With it, SPOIL=214958080:8,90 changes a number
 # after layer 6 of the shortest prompt in both turns, see `spoils` in `recorder.cpp`. Then it has to say DIFFERS there.
@@ -45,4 +46,4 @@ for side in ${AS:-rust cpp}; do
     python3 "$trace/ranks.py" bash -c "SET=\"\$SET TRACE_RAN=$folder/$side.{rank}.ran\" bash $trace/run.sh \
         $built $folder/obj $folder/$lengths.{rank}.ds41 $folder/$side.{rank}.txt $program 2> $folder/$side.{rank}.log"
 done
-python3 "$here/first.py" both "$folder/rust.{rank}.log" "$folder/cpp.{rank}.log" --prompts "$lengths"
+python3 "$here/first.py" both "$folder/rust.{rank}.log" "$folder/cpp.{rank}.log" --prompts "$lengths" --alone

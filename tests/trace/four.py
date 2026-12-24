@@ -110,6 +110,8 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
+        # With TRACE_OUT=FOLDER/{rank}.txt each rank leaves what it asked CUDA for, as `slots.py` reads it.
+        if 'TRACE_OUT' in os.environ: env['TRACE_OUT'] = os.environ['TRACE_OUT'].replace('{rank}', str(rank))
         if program != 'ringed':
             # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
             env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
@@ -435,6 +437,10 @@ elif kind == 'engram':
         orders += [message(KEEP, 7, 128, 1), message(FORGET, 1, 1)]
         place = tempfile.mkdtemp(prefix='engram-', dir=os.environ.get('RING_TMP', '/tmp'))
         kernels = {'LD_PRELOAD': f'{folder}/tables/libkernel.so:{folder}/libcuda.so.1'}
+        # An emulated mover may come to an exchange more than 5 s after the others.
+        if 'RING_SLOW' in os.environ:
+            kernels['LD_PRELOAD'] += f':{folder}/verbs/libslow.so'
+            kernels['RING_SLOW'] = os.environ['RING_SLOW']
         result = four('mover', kernels, {rank: {'ENGRAM_OUT': f'{place}/{rank}'} for rank in range(4)}, orders,
                       most=most)
         judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)

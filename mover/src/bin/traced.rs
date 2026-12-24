@@ -31,6 +31,7 @@ use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -341,7 +342,6 @@ fn token(at: u32) -> u32 {
 /// long each slot is.
 struct Engine {
     recorder: Recorder,
-    rank: u32,
     mover: Box<dyn Obey>,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
@@ -359,9 +359,9 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, rank: u32, mover: Box<dyn Obey>) -> Self {
+    fn new(recorder: Recorder, mover: Box<dyn Obey>) -> Self {
         let (tables, free, lengths) = Default::default();
-        Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
 
     fn phase(&self, name: &str) {
@@ -372,6 +372,16 @@ impl Engine {
         let answer = self.mover.obey(order)?;
         check!(answer != Answer::Full, "no memory");
         Ok(answer)
+    }
+
+    /// An order that has to be refused with these words before it starts any work. Another error isn't the refusal, and
+    /// ends the program.
+    fn refused(&mut self, order: Order, why: &str) -> Result<()> {
+        match self.order(order) {
+            Err(error) if error.to_string().contains(why) => Ok(()),
+            Err(error) => Err(error),
+            Ok(answer) => Err(Error::new(format!("{answer:?}, and it had to be refused: {why}"))),
+        }
     }
 
     fn length(&self, slot: u32) -> usize {
@@ -452,6 +462,15 @@ impl Engine {
         Ok(())
     }
 
+    /// One chunk of a prompt that has `after` more tokens behind it. A picture may fill some of its rows.
+    fn chunk(&mut self, slot: u32, rows: usize, after: usize, picture: Range<usize>) -> Result<()> {
+        self.reset(&[slot])?;
+        let mut work = self.work(if after == 0 { Kind::PromptEnd } else { Kind::Prompt }, &[(slot, 0, rows)]);
+        work.parts[0].tokens[picture].fill(IMAGE);
+        self.run(&work, rows + after, SAMPLE)?;
+        Ok(())
+    }
+
     /// What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the
     /// token that comes after it.
     fn ask(&mut self, lengths: &str) -> Result<()> {
@@ -498,11 +517,9 @@ impl Engine {
         let other = self.length(8);
         let beside = self.work(Kind::Decode, &[(8, other, 1)]);
         self.run(&beside, 0, SAMPLE)?;
-        // Only rank 0 has them, and the engine asks nobody else.
-        if self.rank == 0 {
-            let experts = self.order(Order::Experts)?;
-            check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
-        }
+        // Only rank 0 reads them, and all ranks answer.
+        let experts = self.order(Order::Experts)?;
+        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
         self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
         (work.from, work.to) = (5, 12);
         self.run(&work, ROWS, SAMPLE)?;
@@ -764,7 +781,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let mover = Mover::new(Some(names), Ok(connect));
     let shows = std::env::var("TRACE_DIGESTS").is_ok_and(|text| !text.is_empty());
     let mover: Box<dyn Obey> = if shows { Box::new(Shows(mover)) } else { Box::new(mover) };
-    let mut all = Engine::new(recorder, rank, mover);
+    let mut all = Engine::new(recorder, mover);
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
@@ -775,6 +792,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("warm");
     all.order(Order::Warm)?;
+
+    if std::env::var_os("MORE").is_some_and(|more| !more.is_empty()) {
+        return more(&mut all);
+    }
 
     if let Ok(lengths) = std::env::var("TRACE_PROMPTS") {
         all.ask(&lengths)?;
@@ -865,10 +886,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.run(&work, 4096 + 40, SAMPLE)?;
     all.phase("image");
     // There is no order yet that says what is in the image. These tokens say which rows it fills.
-    all.reset(&[7])?;
-    let mut work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
-    work.parts[0].tokens[100..500].fill(IMAGE);
-    all.run(&work, 1200, SAMPLE)?;
+    all.chunk(7, 1200, 0, 100..500)?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
@@ -883,6 +901,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for rows in [9000, 13001, 16383] {
+        all.phase(&format!("image_{rows}"));
+        all.chunk(52, rows, 0, rows / 4..rows / 4 + rows / 2)?;
+    }
     for count in [301, 1001, 5001, 9001] {
         all.phase(&format!("prefill_2x{count}"));
         all.chunks(51, 2 * count, count)?;
@@ -897,8 +919,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
     all.phase("draft_follow_one");
     all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    // The last draft has five guesses.
+    all.refused(Order::Follow { before: 4, token: 2002, wanted: 1 }, "1 guesses after place 4 of 5")?;
     // `more_slots` in ds41-fast's trace. It is compared as `prefill_24x64`.
     all.phase("filled");
+    let follow = Order::Follow { before: 0, token: 2000, wanted: 1 };
+    all.reset(&[34])?;
+    all.refused(follow.clone(), "the last order wasn't a draft for one slot")?;
     all.prompts(&(34..58).collect::<Vec<_>>(), 64)?;
     for (count, depth) in [
         (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7), (7, 3), (6, 5),
@@ -906,6 +933,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     ] {
         all.phase(&format!("draft_{count}_of_{depth}"));
         all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+        all.refused(follow.clone(), "the last order wasn't a draft for one slot")?;
     }
     all.phase("draft_uneven");
     all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
@@ -936,6 +964,56 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("draft_in_two");
     all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
+    all.phase("stop");
+    all.order(Order::Stop)?;
+    Ok(())
+}
+
+/// Passes of many more sizes than ds41-fast has in its trace. With MORE=1 they come instead of the others, and
+/// `slots.py` looks for places where a slot of the ring is written to too early.
+fn more(all: &mut Engine) -> Result<()> {
+    const SIZES: [usize; 22] = [
+        1, 4, 9, 40, 64, 100, 192, 300, 640, 1000, 1024, 1025, 2048, 4096, 5001, 7167, 7168, 8192, 8193, 9001, 12289,
+        16384,
+    ];
+    for rows in SIZES {
+        // The upper layers of a chunk only run if few enough tokens come after it.
+        for after in [0, 1, 100, 640, 2500, 5000] {
+            for (name, picture) in [("picture", rows / 4..(rows * 3).div_ceil(4)), ("chunk", 0..0)] {
+                all.phase(&format!("{name}_{rows}_and_{after}"));
+                all.chunk(63, rows, after, picture)?;
+            }
+        }
+    }
+    for rows in (2..200).step_by(3).chain((200..1100).step_by(61)).chain((1100..ROWS).step_by(487)) {
+        all.phase(&format!("prompt_{rows}"));
+        all.chunk(63, rows, 0, 0..0)?;
+    }
+    for (count, length) in [
+        (2, 1), (2, 3), (3, 5), (5, 13), (2, 100), (5, 130), (2, 319), (2, 320), (7, 64), (12, 170), (32, 64),
+        (2, 1024),
+    ] {
+        all.phase(&format!("prompts_{count}_of_{length}"));
+        all.prompts(&(0..count).collect::<Vec<_>>(), length)?;
+    }
+    for (first, last) in [(0, 32), (32, 63)] {
+        all.phase("filled");
+        all.prompts(&(first..last).collect::<Vec<_>>(), 64)?;
+    }
+    for rows in 1..=192 {
+        all.phase(&format!("decode_{rows}"));
+        all.wide(rows, SAMPLE)?;
+    }
+    for depth in 1..=7 {
+        for count in [1, 2, 3, 4, 6, 8, 11, 16, 23, 32, 45, 63] {
+            all.phase(&format!("draft_{count}_of_{depth}"));
+            all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+            if count as usize * (depth as usize + 1) <= 192 {
+                all.phase(&format!("verify_{count}_of_{depth}"));
+                all.verify(&(0..count).collect::<Vec<_>>(), depth as usize, depth as usize / 2)?;
+            }
+        }
+    }
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

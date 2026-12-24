@@ -26,7 +26,7 @@ const SMALL: usize = 64;
 /// `w2_direct_mr_pairwise_min_bytes`.
 const AT_ONCE: usize = 512 << 10;
 
-/// One launch of the last matrix.
+/// The last matrix for one band.
 struct Down<'a> {
     bands: &'a Bands,
     band: usize,
@@ -215,8 +215,17 @@ fn list_tiles(on: On<'_>, pairs: &mut Pairs, which: Option<usize>, tile: usize) 
 /// `rt_prefill_moe_w2_p24a_kernel<true, true, false, false, P24aRawTx, false, ONE_FENCE, false>`, whose outputs go into
 /// what `Ring::reserve_band` has reserved, and those of the own rows into `rows.output`.
 fn down(on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: Down<'_>) -> Result<()> {
+    let parts = one.bands.tiles / one.bands.made;
+    (0..parts).try_for_each(|part| down_part(on, pairs, rows, layer, &one, (part, parts)))
+}
+
+/// A part of a band.
+fn down_part(
+    on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: &Down<'_>, (part, parts): (usize, usize),
+) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
-    let Down { bands, band, rows: which, of: batch, pairs: all, blocks, keep_weights } = one;
+    let &Down { bands, band, rows: ref which, of: batch, pairs: all, blocks, keep_weights } = one;
+    let launch = band * parts + part;
     let program = &kernels.prefill.down;
     let (forward, m) = (&layer.forward, which.len());
     let (starts, ends) = match batch {
@@ -248,14 +257,14 @@ fn down(on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: Down
         0,
         false,
         // The sums of a row while they aren't complete, and how many of its experts are in them.
-        &mut *stream.write(&mut rows.shared, ..m * bands.columns * size_of::<f32>())?.of()?,
-        &*stream.write(&mut pairs.turns, ..m * bands.tiles)?.shared()?,
+        &mut *stream.write(&mut rows.shared, ..m * bands.made * TILE * size_of::<f32>())?.of()?,
+        &*stream.write(&mut pairs.turns, ..m * bands.made)?.shared()?,
         &mut *stream.write(&mut rows.output, bands.own(which.start, band))?.of()?,
         false,
-        &*stream.write(&mut pairs.next, band..band + 1)?.shared()?,
-        (band * bands.tiles) as u32,
-        bands.tiles as u32,
-        bands.tiles as u32,
+        &*stream.write(&mut pairs.next, launch..launch + 1)?.shared()?,
+        (launch * bands.made) as u32,
+        bands.made as u32,
+        bands.made as u32,
         HIDDEN as u32,
         bands.columns as u32,
         (band * bands.columns) as u32,
@@ -274,8 +283,8 @@ fn down(on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: Down
         false,
         false,
         true,
-        &*stream.read(&pairs.shared_codes, of(&which, INNER))?.of()?,
-        &*stream.read(&pairs.shared_scales, of(&which, INNER / SCALED))?.of()?,
+        &*stream.read(&pairs.shared_codes, of(which, INNER))?.of()?,
+        &*stream.read(&pairs.shared_scales, of(which, INNER / SCALED))?.of()?,
         &*stream.read(&forward.shared.w2.weight, ..)?.of()?,
         &*stream.read(&forward.shared.w2.scale, ..)?.of()?,
         0,

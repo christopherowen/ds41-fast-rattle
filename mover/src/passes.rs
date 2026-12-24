@@ -41,7 +41,7 @@ pub struct Passes {
     paused: Option<Paused>,
     /// For each slot the weights 1, 0, 0 and 0.
     first: Pinned<f32>,
-    /// `Rows::routes` of the last decode pass, and of how many rows. `h_tetris_eids`.
+    /// `Rows::routes` of the last decode pass, which only rank 0 reads, and of how many rows. `h_tetris_eids`.
     routes: Pinned<u16>,
     routed: Option<usize>,
 }
@@ -59,6 +59,10 @@ impl Passes {
 }
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
+///
+/// `_as_many` changes nothing. ds41-fast can force the kernels for many rows onto up to 1,024 rows of one slot's text.
+/// But with `DS41_BATCH_INVARIANT_EXACT`, which is on by default, those have them anyway: `class_chunk` in
+/// `29_decode_forward.cuh:685`. Nothing else there reads `micro_forced_class`, but for a check that such a pass fits.
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());

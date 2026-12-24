@@ -26,7 +26,9 @@ impl-Stage-run = record {
           now.part-iterator (Some now.this)
         ≡ specs.each
         (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
-        now.work.now.parts (Some (record now.args.self { drafted = 0; routed = specs.routed_by now.work.now; })));
+        now.work.now.parts
+        (Some (record now.args.self {
+          slots = specs.without_rows now.args.self.slots; drafted = 0; routed = specs.routed_by now.work.now; })));
 }
 
 abbrev pub impl-Stage-map {𝓁} : given.impl-Stage-map-given {𝓁, _}
@@ -111,6 +113,11 @@ impl-Stage-may_choose = record {
 abbrev pub impl-Stage-tables_there {𝓁} : given.impl-Stage-tables_there-given {𝓁, _}
 impl-Stage-tables_there = record {
   loop-table = λ now. specs.tables_there now.self.now now.table-iterator ≡ specs.tables_there now.self.now now.tables.now;
+}
+
+abbrev pub without_rows {𝓁} : given.without_rows-given {𝓁, _}
+without_rows = record {
+  loop-known = λ now. now.all ++ specs.without_rows now.known-iterator ≡ specs.without_rows now.slots.now;
 }
 
 abbrev pub without {𝓁} : given.without-given {𝓁, _}

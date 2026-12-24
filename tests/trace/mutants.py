@@ -12,7 +12,9 @@ target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", root / crate / "target"
 programs, script = {"mover-disk": (["disk_run"], "disk/run.py"), "mover-ring": (["ring_rank"], "verbs/run.py"),
     "mover": (["mover", "ringed", "traced"], "four.py")}[crate]
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
-    "mover-ring": ["ported 12 1", "same 2 1", "apart 6 1", "broken 30 1"], "mover": ["start 2", "misfit", "exam"]}[crate]
+    "mover-ring": ["library cables", "ported 12 1", "same 2 1", "apart 6 1", "broken 30 1", "ported 12 1 cables",
+        "same 2 1 cables", "maps.py 20000", "broken 27 1 cables", "late 32 0 cables", "late 8 0"],
+    "mover": ["start 2", "misfit", "exam"]}[crate]
 how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
 tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
@@ -46,7 +48,10 @@ def check():
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
     for words in checks:
-        done = run(root / "tests/trace" / script, out, *words.split())
+        if words.startswith("maps.py"):
+            put(target / "map_table", f"{out}/map_table")
+            done = run(root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
+        else: done = run(root / "tests/trace" / script, out, *words.split())
         if done.returncode != 0:
             lines = [line.strip()[:100] for line in done.stdout.splitlines() if line]
             return f"{words}: " + next((line for line in lines if not line.startswith("ok ")), "")
