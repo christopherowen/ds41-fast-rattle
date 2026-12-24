@@ -231,38 +231,45 @@ without a difference on 24 December.
 
 ### Sends that no run on a GPU has shown yet
 
-Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
-ring's thread waits 5 s, and all four ranks end with "another rank didn't send in time", also the one whose own GPU is
-at fault.
+Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, all four
+ranks end after 5 s with "another rank didn't send in time". Only if a wave is missing after the first bell, then the rank
+at fault says "this rank's own GPU didn't put its numbers in place in time".
 
 | Kernels | For | What each launch has to leave |
 | :--- | :--- | :--- |
-| `last_16_waves` | the experts, 33 to 192 rows, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
+| `last_16_waves`, `last_32_waves` | the experts, 33 to 192 rows in prompts (the second from 49 on), and 65 to 192 in decode passes, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
 | `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows, and up to 64 in decode passes | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
 | `up_early_8`, then `down_early_8` | the experts, up to 8 rows (prompts from 4 on) | the slot's `order` and its `ready` |
 | `few_8_early` | the attention of decode passes, up to 8 rows | the slot's `order` and its `ready` |
 | `many_16_early`, `many_32`, `many_48`, `sent_64` | the same for 9 to 192 rows, after `begin_waves` | all four `wave_ready` |
+| `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes, up to 8 rows together with `project_share` | the slot's `order` and its `ready` |
+| `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts, up to 128 rows | the slot's `order` and its `ready` |
+
+`bells` tries them on one GPU. It needs no weights, no ring and no other Spark:
+
+```sh
+mover/target/release/bells FOLDER                       # about 60 cases. It ends with 0 or 1, after 180 s at the latest
+mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 9 and of 33 rows
+```
+
+- The mover itself loads a made-up pack from FOLDER and launches its kernels, alone or in whole passes. So the
+  arguments are those of a run on four Sparks. FOLDER needs 200 MB, and the GPU 2.2 GB.
+- A thread stands for the other three ranks. It waits for each bell for 2 s (`--patience`), and answers as they would.
+  A bell that is missing gets a line with its kernels, rows, layer and wave.
+- At the bell all numbers have to be there, and they may not change until the memory is used again. So a bell that
+  comes too early is seen too, if the thread is faster than the kernel.
+- The numbers have to be right. The weights are such that plain sums on the CPU give the same ones. Only keys that
+  were turned by their positions are rounded, so there the attention's numbers may be a bit off.
+- All that comes in the middle of whole passes is checked for its bells only, if it isn't in the table above.
+- It tries no prompt of more than 1000 rows, and none whose rows come in bands.
 
 What there is without a GPU:
 
-- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernel leaves there, for up to 12
-  rows in `last_16_waves`. The interpreter carries out the PTX, not a GPU.
+- `bells` with `tests/trace/live.cpp`, where the interpreter carries out the PTX of all kernels (`TRACE_LIVE='*'`).
+RESULTS
+- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
-
-`tests/try_kernels.py` doesn't help here yet: the driver only loads the kernels, and none is launched. On one Spark,
-without the other ranks, it would have to do this for each line above, with the fewest and the most rows:
-
-1. Fill the slab with a pattern, and the slot's flags with an old number. Launch `begin_waves`, if it belongs to the
-   line, and wait for its end. `ready` and `State::wave_seq` are the new number now, and no `wave_ready` is.
-2. Launch the kernel with a few made-up experts. While it runs, the CPU looks at the flags. When one has the new number,
-   its wave has no pattern left, and stays as it is until the kernel has ended.
-3. After the end all flags of the line have the new number, those of the other slots are as before, `fault` and
-   `State::failed` are 0, and so are the counters in `Waves`. Otherwise the next launch would ring too early or never.
-4. Do it four times without a pause, so that each of the three slots is used and the first one again. For that the check
-   has to raise the slot's `sent` itself, as the network card does.
-
-A bell that is missing should be named there with its kernel, rows and wave.
 
 ### For the Sparks
 

@@ -1,6 +1,6 @@
 //! Tries on one GPU, without the other ranks, whether each kernel that sends rings its bells. It needs no weights:
 //!
-//! `bells FOLDER [--rank N] [--times N] [--patience SECONDS] [--limit SECONDS] [--only-bells] [CASE]...`
+//! `bells FOLDER [--rank N] [--layer N] [--times N] [--patience SECONDS] [--limit SECONDS] [--only-bells] [CASE]...`
 //!
 //! FOLDER gets a pack with made-up weights, which takes 200 MB on the disk and 2.2 GB on the GPU, and loses it again.
 //!
@@ -10,8 +10,8 @@
 //!
 //! A case is a kind of pass, how many rows it has, and of how many slots: `decode:9/3`. If the rows are of several
 //! slots, then these have different experts.
-//! - `decode` and `prompt` run layer 0 four times (`--times`) without a pause, so that each slot of the ring's memory
-//!   is used, and the first one again. Only the sends of that layer may come.
+//! - `decode` and `prompt` run layer 0 (`--layer`) four times (`--times`) without a pause, so that each slot of the
+//!   ring's memory is used, and the first one again. Only the sends of that layer may come.
 //! - `whole-decode` and `whole-prompt` are orders for all layers and the head, and `draft` one for the drafter.
 //!
 //! `--only-bells` doesn't look at the numbers. That is for stand-ins that leave out most kernels.
@@ -52,6 +52,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const USAGE: &str =
+    "bells FOLDER [--rank N] [--layer N] [--times N] [--patience SECONDS] [--limit SECONDS] [--only-bells] [CASE]...";
 /// What it tries if nobody says something else. Each kernel that sends has the fewest rows and the most that it is for,
 /// and those of one slot and of many, for which the experts' work is cut in different ways.
 const CASES: &str = "decode:1 decode:3 decode:4 decode:8 decode:8/1 decode:9 decode:12 decode:13 decode:16 decode:17 \
@@ -321,6 +323,7 @@ struct Bench {
     others: Others,
     /// The pages that the mover has for each slot.
     known: Tables,
+    layer: usize,
     times: usize,
     numbers: bool,
 }
@@ -330,6 +333,7 @@ struct Given {
     rank: u32,
     patience: Duration,
     limit: Duration,
+    layer: usize,
     times: usize,
     numbers: bool,
     cases: Vec<Case>,
@@ -342,6 +346,7 @@ impl Given {
             rank: 0,
             patience: Duration::from_secs(2),
             limit: Duration::from_secs(180),
+            layer: 0,
             times: 4,
             numbers: true,
             cases: Vec::new(),
@@ -355,6 +360,7 @@ impl Given {
             match argument.as_str() {
                 "--rank" => given.rank = number()?,
                 "--only-bells" => given.numbers = false,
+                "--layer" => given.layer = number()? as usize,
                 "--times" => given.times = number()? as usize,
                 "--patience" => given.patience = Duration::from_secs(number()?.into()),
                 "--limit" => given.limit = Duration::from_secs(number()?.into()),
@@ -362,8 +368,8 @@ impl Given {
                 case => given.cases.push(Case::read(case)?),
             }
         }
-        let usage = "bells FOLDER [--rank N] [--times N] [--patience S] [--limit S] [--only-bells] [CASE]...";
-        check!(!given.folder.as_os_str().is_empty(), "{usage}");
+        check!(!given.folder.as_os_str().is_empty(), "{USAGE}");
+        check!(given.layer < LAYERS, "there is no layer {}", given.layer);
         check!((given.rank as usize) < RANKS, "there is no rank {}", given.rank);
         if given.cases.is_empty() {
             given.cases = CASES.split_whitespace().map(Case::read).collect::<Result<_>>()?;
@@ -393,7 +399,8 @@ impl Bench {
         others.expect(Vec::new(), false, "warm");
         mover.obey(Order::Warm)?;
         others.settle().map_err(Error::new)?;
-        Ok(Self { mover, others, known: Tables::new(pages, ROWS), times: given.times, numbers: given.numbers })
+        let known = Tables::new(pages, ROWS);
+        Ok(Self { mover, others, known, layer: given.layer, times: given.times, numbers: given.numbers })
     }
 
     fn all(&mut self) -> Result<&mut Loaded> {
@@ -447,7 +454,7 @@ impl Bench {
             self.mover.obey(Order::Run { as_many: false, asked, work: words })?;
             return Ok(());
         }
-        let half = Halves { starts: true, goes_on: false, ..halves[0] };
+        let half = Halves { layer: self.layer, starts: true, goes_on: false, ..halves[0] };
         let halves = vec![half; self.times];
         let ring = Rc::clone(&self.all()?.gpu.ring);
         let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();

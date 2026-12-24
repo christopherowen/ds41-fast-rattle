@@ -114,14 +114,6 @@ impl Sparse {
         }
         (codes, scales)
     }
-
-    fn bf16(&self) -> Vec<u8> {
-        let mut to = vec![0.0; self.rows.len() * self.columns];
-        for (at, row) in self.rows.iter().enumerate() {
-            row.iter().for_each(|&(column, value)| to[at * self.columns + column] = value);
-        }
-        halves(&to)
-    }
 }
 
 /// Equal scales in one of the three ways in which a pack has them.
@@ -258,7 +250,8 @@ impl Made {
             to.zeros(&format!("{name}ffn.gate.bias_vl"), F32, &[EXPERTS])?;
             let at = |part: &str| format!("{name}attn.{part}");
             if SOURCES.contains(&layer) {
-                to.add(&at("compressor.wkv.weight"), BF16, &[HEAD_WIDTH, HIDDEN], "keys in bf16", || self.keys.bf16())?;
+                // Compressed keys are zeros, and lose against a row's own key.
+                to.zeros(&at("compressor.wkv.weight"), BF16, &[HEAD_WIDTH, HIDDEN])?;
                 to.ones(&at("compressor.norm.weight"), &[HEAD_WIDTH])?;
                 to.zeros(&at("indexer.wk.weight"), BF16, &[128, HEAD_WIDTH])?;
                 to.ones(&at("indexer.k_norm.weight"), &[128])?;

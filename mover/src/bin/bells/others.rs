@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -219,18 +219,22 @@ impl Worker {
         self.slab.stop_for(fault::TOO_LATE);
     }
 
+    /// Whose bell has to be the next one.
+    fn next(&self) -> String {
+        let after = format!("something after {}", self.last());
+        match self.due.front().map(name) {
+            Some(next) if self.only => next,
+            Some(next) => format!("{next}, or {after}"),
+            None => after,
+        }
+    }
+
     /// Whether the next bell is overdue.
     fn late(&mut self) {
-        if self.since.elapsed() <= self.patience || (self.only && self.due.is_empty()) {
-            return;
+        if self.since.elapsed() > self.patience && !(self.only && self.due.is_empty()) {
+            let (next, patience) = (self.next(), self.patience.as_secs_f32());
+            self.stop(format!("{next}: no bell for {patience:.1} s, neither `ready` nor a wave"));
         }
-        let after = || format!("something after {}", self.last());
-        let next = match self.due.front().map(name) {
-            Some(next) if self.only => next,
-            Some(next) => format!("{next}, or {}", after()),
-            None => after(),
-        };
-        self.stop(format!("{next}: no bell for {:.1} s, neither `ready` nor a wave", self.patience.as_secs_f32()));
     }
 
     fn settle(&mut self, seq: u64) -> Result<Vec<Came>, String> {
@@ -245,7 +249,8 @@ impl Worker {
             return Err(what);
         }
         if !self.is_fine() {
-            return Err(format!("a kernel has stopped the ring, with fault {}", self.slab.fault()));
+            let (next, fault) = (self.next(), self.slab.fault());
+            return Err(format!("{next}: no bell, and a kernel that waits has given up, with fault {fault}"));
         }
         if let Some(next) = self.due.front() {
             return Err(format!("{}: no bell, and all kernels have ended", name(next)));
