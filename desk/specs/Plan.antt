@@ -7,14 +7,15 @@ from Rattle.desk.types use plan-Facts as Facts, plan-Plan as Plan
 from Rattle.drive.types use request-Request as Request
 from Rattle.http.specs use answer, other_failure
 from Rattle.http.types use JsonText, Overloaded, Status, Unavailable
-from Rattle.intake.types use Asking, Task
+from Rattle.intake.types use Asking, Task, Wanted
 from Rattle.job.specs use job_for, plain_failure, text_failure
-from Rattle.job.types use shape-Kind as Kind
+from Rattle.job.types use fault-Fault as Fault, shape-Kind as Kind
 from Rattle.json.specs use ascii, written
 from Rattle.json.types use Json
 from Rattle.orders.types use Sample
+from Rattle.respond.specs use run_of, told_fault
 from Rattle.seat.specs use unwell, well
-from Rattle.seat.types use Answer, Fresh, Probe, Work
+from Rattle.seat.types use Answer, Fresh, Probe, Response, Work
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use length
 from std.Bool use Bool, false
@@ -34,6 +35,7 @@ abbrev pub no_room : Work → (ready : Bool) → List ℕ
 no_room Probe ready = cond ready well unwell
 no_room (Fresh job) _ = busy job.kind
 no_room (Answer job) _ = busy job.kind
+no_room (Response _) _ = told_fault Fault.Refused
 
 -- The token that ends a text is 1, and the bits of an `f32` that is 1 are 1065353216.
 abbrev pub probe : Request
@@ -50,9 +52,14 @@ abbrev pub salt_of : Option (List ℕ) → Kept → Option ℕ × Kept
 salt_of None kept = (Some 0, kept)
 salt_of (Some salt) kept = asked salt kept
 
+abbrev pub work_for : Wanted → (prompt : ℕ) → Facts → Work
+work_for (Wanted.Answer wish) prompt facts =
+    Fresh (job_for (record { id = facts.number; created = facts.created; }) wish prompt)
+work_for (Wanted.Response wish) prompt _ = Response (run_of wish prompt)
+
 abbrev pub request_for : Asking → (salt : ℕ) → Facts → Plan
 request_for asking salt facts = Plan.Ask
-  (Fresh (job_for (record { id = facts.number; created = facts.created; }) asking.wish (length asking.prompt)))
+  (work_for asking.wish (length asking.prompt) facts)
   (record {
     prompt = asking.prompt;
     most = asking.most;
@@ -72,6 +79,8 @@ planned (Task.Look draft) _ kept = (Plan.Look draft, kept)
 planned Task.Health facts kept = (Plan.Say (health facts.ready), kept)
 planned Task.Probe _ kept = (Plan.Ask Probe probe, kept)
 planned Task.Metrics _ kept = (Plan.Page, kept)
+planned (Task.Talk talk) _ kept = (Plan.Talk talk, kept)
+planned (Task.Order order) _ kept = (Plan.Order order, kept)
 planned (Task.Go asking) facts kept =
     let (salt, next) = salt_of asking.options.salt kept in
     elim salt [

@@ -1,0 +1,68 @@
+-- What the client of a request has when its answer is over.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.answers.specs use ascii, frame, frames, http, response, sse_head, status_name
+from Rattle.answers.specs.ResponseStream use begin_events, done_items, end_event, numbered, Told
+from Rattle.answers.types use responses-Envelope as Envelope, responses-Status as Status, usage-Counts as Counts
+from Rattle.respond.specs.Last use crowded_out, unstored
+from Rattle.respond.specs.Way use taken
+from Rattle.respond.types use Fails, Goes, Over, Run, Stored, Then, Wish
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- What the engine says of a request in a step, and when.
+pub record News : Type 0 where
+  pub tokens : List ℕ
+  pub done : Option ℕ
+  pub cached : ℕ
+  pub now : ℕ
+
+-- All that a client gets for these news, up to the end of its answer.
+abbrev pub client : Vocabulary → Run → List News → List ℕ × Then
+client _ run [] = ([], Goes run)
+client vocabulary run (one ∷ rest) =
+    let (out, then) = taken vocabulary run one.tokens one.done one.cached one.now in
+    elim then [
+      | Goes next ↦ let (more, last) = client vocabulary next rest in (out ++ more, last)
+      | Over runs stored ↦ (out, Over runs stored)
+      | Fails runs ↦ (out, Fails runs)
+    ]
+
+-- A response is stored as the client was told, with the request's own items and those of the answer. If it isn't
+-- stored, the client was told that too.
+abbrev pub SameStored : Wish → (body : List ℕ) → (items : List (List ℕ)) → Envelope → Option Stored → Type 0
+SameStored wish body items envelope (Some stored) =
+    (envelope ≡ wish.envelope)
+    × (stored ≡ record { id = ascii "resp_" ++ wish.envelope.id; body = body; items = wish.items ++ items })
+SameStored wish _ _ envelope None =
+    (envelope ≡ unstored wish.envelope) ⊎ (envelope ≡ crowded_out wish.envelope)
+
+-- The whole stream. The first events have the numbers 0 and 1, and all others follow. The last one has the items that
+-- were told as done, and no others.
+pub record Streamed (wish : Wish) (out : List ℕ) (stored : Option Stored) : Type 0 where
+  pub told : List Told
+  pub envelope : Envelope
+  pub status : Status
+  pub when : ℕ
+  pub counts : Counts
+  pub bytes :
+    let body = response envelope status when (done_items told) (Some counts) in
+    out ≡ sse_head ++ (frames (begin_events 0 (response wish.envelope Status.InProgress 0 [] None))
+      ++ (frames (numbered 2 told) ++ frame (end_event (status_name status) (2 + length told) body)))
+  pub same : SameStored wish (response envelope status when (done_items told) (Some counts)) (done_items told)
+    envelope stored
+
+-- The whole answer, for a client that waits for it. The items are those that a stream would have told as done.
+pub record Whole (wish : Wish) (out : List ℕ) (stored : Option Stored) : Type 0 where
+  pub told : List Told
+  pub envelope : Envelope
+  pub status : Status
+  pub when : ℕ
+  pub counts : Counts
+  pub bytes : out ≡ http (response envelope status when (done_items told) (Some counts))
+  pub same : SameStored wish (response envelope status when (done_items told) (Some counts)) (done_items told)
+    envelope stored

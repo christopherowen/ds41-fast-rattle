@@ -1,0 +1,311 @@
+//! The conversations of `/v1/responses`: the responses that are stored, and the requests that go on from them.
+//!
+//! `desk` knows the connections, and `replies` the stored responses. This stands between the two. It holds the
+//! conversation of each connection that waits for a response, so that nothing takes it away before the response is
+//! stored. A request finds only responses that are over: one that is still made has a name, but no one is stored
+//! under it.
+//!
+//! Who knows the name of a response can read it, go on from it and delete it, as in the original. The names are random,
+//! and nothing here tells which ones there are: the answer for a deleted name is the one for a name that never was.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.replies.specs use
+        end_with, fits, fresh, history, is_known, is_on, opened, opened_ends, End, texts as texts_of
+};
+ghost {
+    from Rattle.talks.specs use
+        All, answered, are_distinct, begun, conversation, end_in, entries_after, entries_by, entries_for, entries_in,
+        entries_with, joined, now_fresh, Others, parent_for, parent_of, running_with, Same, without_it
+};
+ghost { from Rattle.http.specs use answer };
+ghost { from Rattle.http.types use Fine, JsonText };
+ghost { from Rattle.intake.types use stored-Order as OrderOf };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.Bool use ltb };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+
+use http::Status;
+use intake::stored::Order;
+use intake::{Draft, Fresh, Talk, Task};
+use json::read::parse_json;
+use json::Json;
+use replies::{Limits, Open, Replies};
+use respond::Stored;
+use responses::said::{deleted, no_cancel, not_found, refused, said, stored};
+use responses::words::{joined, words};
+use responses::{Reason, Wrong};
+use std::vec::Vec;
+
+/// The conversation of a connection that waits for its response.
+#[derive(Drop)]
+struct Running {
+    /// The connection's number.
+    number: u64,
+    talk: Open,
+}
+
+#[derive(Drop)]
+pub struct Talks {
+    replies: Replies,
+    running: Vec<Running>,
+    ghost held: { Same replies.held (specs.ends_of running) },
+    ghost distinct: { are_distinct running ≡ true },
+}
+
+/// Earlier items, as the store has them. None if one can't be read, which doesn't happen: they were written here.
+#[total]
+fn items_in(texts: &[&[u8]]) -> Option<Vec<Json>>
+    ensures { result ≡ specs.items_in (texts_of texts.now) }
+{
+    let mut out = Vec::new();
+    for text in texts {
+        match parse_json(text) {
+            Ok(item) => out.push(item),
+            Err(_) => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The answer to a request that goes on with a response that isn't there.
+#[total]
+fn no_parent(id: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.no_parent id.now }
+{
+    let message = joined(b"Previous response with id '", id, b"' not found.");
+    refused(&Wrong { reason: Reason::NoParent, param: words(b"previous_response_id"), message })
+}
+
+/// The answer when an earlier item can't be read.
+#[total]
+fn unreadable() -> Vec<u8>
+    ensures { result ≡ specs.unreadable }
+{
+    said(Status::Internal, b"server_error", None, None, b"The stored conversation can't be read")
+}
+
+/// The conversations without that of one connection, and its own if there is one.
+#[total]
+fn parted(running: Vec<Running>, number: u64) -> (Vec<Running>, Option<Open>)
+    ensures rest { result.0 ≡ specs.without_it number running }
+    ensures own { specs.opened result.1 ≡ specs.end_in number running }
+{
+    let (mut left, mut own) = (Vec::new(), None);
+    for one in running {
+        if own.is_none() && one.number == number {
+            own = Some(one.talk);
+        } else {
+            left.push(one);
+        }
+    }
+    (left, own)
+}
+
+#[total]
+fn or_zero(n: Option<u64>) -> u64
+    ensures { result ≡ specs.or_zero n }
+{
+    match n {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+#[total]
+fn or_nothing(text: &Option<Vec<u8>>) -> &[u8]
+    ensures { result.now ≡ specs.or_nothing text.now }
+{
+    match text {
+        Some(text) => text,
+        None => b"",
+    }
+}
+
+/// The conversation up to an earlier response, or a new one. None if that response isn't there.
+#[total]
+fn open_for(replies: &mut Replies, previous: &Option<Vec<u8>>, now: u64) -> Option<Open>
+    ensures found {
+        opened result ≡ parent_for previous.now (fresh replies.old.limits.idle now replies.old.shelf.entries)
+    }
+    ensures entries { replies.new.shelf.entries ≡ entries_in previous.now replies.old now }
+    ensures held { replies.new.held ≡ replies.old.held ++ opened_ends result }
+    ensures histories {
+        (end : End) → is_known end replies.new ≡ true
+          → history replies.new.shelf.turns end ≡ history replies.old.shelf.turns end
+    }
+    ensures limits { replies.new.limits ≡ replies.old.limits }
+{
+    match previous {
+        Some(id) => replies.open(id, now),
+        None => Some(replies.start()),
+    }
+}
+
+#[total]
+fn task_of(draft: Result<Draft, Vec<u8>>) -> Task
+    ensures { result ≡ specs.task_of draft }
+{
+    match draft {
+        Ok(draft) => Task::Look(draft),
+        Err(said) => Task::Say(said),
+    }
+}
+
+impl Talks {
+    #[total]
+    pub fn new(limits: Limits) -> Talks
+        ensures {
+            (result.running ≡ []) × ((result.replies.shelf.entries ≡ []) × (result.replies.limits ≡ limits))
+        }
+    {
+        Talks { replies: Replies::new(limits), running: Vec::new() }
+    }
+
+    /// Whether this server stores responses.
+    #[total]
+    pub fn keeps(&self) -> bool
+        ensures { result ≡ is_on self.now.replies.limits }
+    {
+        self.replies.is_on()
+    }
+
+    /// Whether no response is stored.
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ ltb (length self.now.replies.shelf.entries) 1 }
+    {
+        self.replies.count() == 0
+    }
+
+    /// The connection doesn't wait for its response any more. If it doesn't have one, nothing happens.
+    #[total]
+    pub fn close(&mut self, number: u64)
+        ensures running { self.new.running ≡ without_it number self.old.running }
+        ensures entries { self.new.replies.shelf.entries ≡ self.old.replies.shelf.entries }
+        ensures others { Others number self.old self.new }
+        ensures histories {
+            (end : End) → is_known end self.new.replies ≡ true
+              → history self.new.replies.shelf.turns end ≡ history self.old.replies.shelf.turns end
+        }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        let (left, own) = parted(std::mem::replace(&mut self.running, Vec::new()), number);
+        self.running = left;
+        if let Some(talk) = own {
+            self.replies.close(talk);
+        }
+    }
+
+    /// A connection wants a response. This gives its whole conversation, or the answer that says what is wrong.
+    ///
+    /// `held`: until `keep` or `close`, the conversation that it goes on with stays as the model saw it, whatever
+    /// happens to the stored responses.
+    #[total]
+    pub fn begin(&mut self, number: u64, talk: Talk, fresh: Fresh, sees: bool, now: u64) -> Task
+        ensures then { result ≡ begun self.old self.new talk fresh sees now }
+        ensures running { self.new.running ≡ running_with number (parent_of self.old talk now) self.old.running }
+        ensures held {
+            (end : End) → parent_of self.old talk now ≡ Some end
+              → conversation number self.new ≡ history self.old.replies.shelf.turns end
+        }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_after self.old talk now }
+        ensures others { Others number self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        match self.join(number, &talk.want.previous, now) {
+            None => Task::Say(no_parent(or_nothing(&talk.want.previous))),
+            Some((None, _)) => Task::Say(unreadable()),
+            Some((Some(before), space)) => task_of(talk.draft(before, space, fresh, sees)),
+        }
+    }
+
+    /// The conversation that a connection goes on with from now on, and how many bytes it leaves for a response.
+    #[total]
+    fn join(&mut self, number: u64, previous: &Option<Vec<u8>>, now: u64) -> Option<(Option<Vec<Json>>, u64)>
+        ensures then { result ≡ joined self.old self.new previous.now now }
+        ensures running {
+            self.new.running ≡ running_with number (parent_for previous.now (now_fresh now self.old)) self.old.running
+        }
+        ensures held {
+            (end : End) → parent_for previous.now (now_fresh now self.old) ≡ Some end
+              → conversation number self.new ≡ history self.old.replies.shelf.turns end
+        }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_for previous.now self.old now }
+        ensures others { Others number self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        self.close(number);
+        let open = open_for(&mut self.replies, previous, now)?;
+        let before = items_in(self.replies.items(&open).as_slice());
+        let space = or_zero(self.replies.left(&open));
+        self.running.push(Running { number, talk: open });
+        Some((before, space))
+    }
+
+    /// The response of a connection is over, and it can be asked for from now on. It is stored with the conversation
+    /// that its request went on with, and then its own items.
+    ///
+    /// `there`: if there is room for it at all, a client that asks for it now gets it.
+    #[total]
+    pub fn keep(&mut self, number: u64, stored: Stored, now: u64)
+        ensures running { self.new.running ≡ without_it number self.old.running }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_with self.old number stored now }
+        ensures whole {
+            (end : End) → end_in number self.old.running ≡ Some end
+              → fits self.old.replies end stored.items (length stored.body) ≡ true
+              → history self.new.replies.shelf.turns (end_with self.old.replies end stored.items)
+                ≡ conversation number self.old ++ stored.items
+        }
+        ensures there {
+            (end : End) → end_in number self.old.running ≡ Some end
+              → fits self.old.replies end stored.items (length stored.body) ≡ true
+              → answered (OrderOf.Fetch stored.id) (now_fresh now self.new) ≡ answer Fine JsonText stored.body
+        }
+        ensures others { Others number self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        let (left, own) = parted(std::mem::replace(&mut self.running, Vec::new()), number);
+        self.running = left;
+        if let Some(talk) = own {
+            let Stored { id, body, items } = stored;
+            self.replies.insert(talk, id, body, items, now);
+        }
+    }
+
+    /// What a client gets that wants something of a stored response.
+    #[total]
+    pub fn order(&mut self, order: Order, now: u64) -> Vec<u8>
+        ensures then { result ≡ answered order (now_fresh now self.old) }
+        ensures running { self.new.running ≡ self.old.running }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_by order now (now_fresh now self.old) }
+        ensures whole { All self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        match order {
+            Order::Fetch(id) => {
+                let mut body = Vec::new();
+                if self.replies.get(&id, now, &mut body) { stored(&body) } else { not_found(&id) }
+            }
+            Order::Delete(id) => if self.replies.delete(&id, now) { deleted(&id) } else { not_found(&id) },
+            Order::Cancel(id) => {
+                let mut body = Vec::new();
+                if self.replies.get(&id, now, &mut body) { no_cancel() } else { not_found(&id) }
+            }
+        }
+    }
+
+    /// Drops the responses that nobody has asked for since the idle time.
+    #[total]
+    pub fn sweep(&mut self, now: u64)
+        ensures running { self.new.running ≡ self.old.running }
+        ensures entries { self.new.replies.shelf.entries ≡ now_fresh now self.old }
+        ensures whole { All self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        self.replies.sweep(now);
+    }
+}

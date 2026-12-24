@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers requests of /v1/responses with given tokens, for tests/respond_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "respond_run",
+    deps = [
+        "//ask",
+        "//job",
+        "//json",
+        "//respond",
+        "//responses",
+        "//tests/frames",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

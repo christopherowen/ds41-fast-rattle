@@ -29,7 +29,7 @@ pub enum Fault {
 }
 
 #[total]
-fn code_of(fault: Fault) -> &'static [u8]
+pub fn code_of(fault: Fault) -> &'static [u8]
     ensures { result.now ≡ code_of fault }
 {
     match fault {
@@ -43,7 +43,7 @@ fn code_of(fault: Fault) -> &'static [u8]
 }
 
 #[total]
-fn message_of(fault: Fault) -> &'static [u8]
+pub fn message_of(fault: Fault) -> &'static [u8]
     ensures { result.now ≡ message_of fault }
 {
     match fault {

@@ -7,14 +7,15 @@ from Rattle.replies.crate.proofs.Entries use
     touched-count, touched-length
 from Rattle.replies.crate.proofs.Keeping use
     add-young, below-append, ends-more, evicted-young, found-below, fresh-sound, fresh-young, grown-history,
-    grown-others, insert-all, kept-more, kept-whole, known-stays, none-new, Sound, touched-sound, touched-young,
-    with-fits, without-one-below, without-sound, without-young
+    grown-others, insert-all, kept-more, kept-whole, known-stays, last-found, none-new, Sound, touched-sound,
+    touched-young, with-fits, without-one-below, without-sound, without-young
 from Rattle.replies.crate.proofs.Turns use
     bare-store, chain-none, counted-few, kept-counted, kept-length, kept-size, moved-none, same-count, same-length,
     store-counted, store-none, store-size, store-within, stored-is
 from Rattle.replies.specs use
-    bodies, bytes_of, chain, count, end_with, ends, ends_below, find, free, fresh, has, is_counted, is_empty, is_some,
-    kept, reached, Right, seen, store, stored_size, texts, told, touched, turn_size, turns_with, without, without_one
+    bodies, bytes_of, chain, count, end_with, ends, ends_below, evicted, find, free, fresh, has, is_counted, is_empty,
+    is_some, kept, reached, Right, seen, store, stored_size, texts, told, touched, turn_size, turns_with, without,
+    without_one
 from Rattle.replies.types use shelf-Entry as Entry, turns-Turn as Turn
 from RattleGenerated.Prelude use None, Option, Some, cond
 from RattleOwnership.References use RefValue
@@ -611,6 +612,40 @@ impl-Replies-insert-returns-clause-stays it =
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     grind only (stays, it.end-self, it.kept-shelf.ensures.value)
+
+pub impl-Replies-insert-returns-clause-found : goal.impl-Replies-insert-returns-clause-found-goal
+impl-Replies-insert-returns-clause-found it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    let last : Entry = record {
+      id = it.args.id;
+      body = it.args.body;
+      end = it.grown-shelf.result.1;
+      used = it.args.now;
+    } in
+    let all : it.evicted-shelf.result.entries ≡ evicted limits.most limits.bytes it.with.result.turns
+          (it.without-shelf.result.0.entries ++ [ last ]) =
+            grind only (it.evicted-shelf.ensures.entries, it.with.ensures.entries, it.grown-shelf.ensures.shelf) in
+    let found = last-found limits.most limits.bytes it.with.result.turns it.without-shelf.result.0.entries last absent
+          (subst (λ it. has last.id it ≡ true) all stays) in
+    grind only (found, all, it.end-self, it.kept-shelf.ensures.value)
 
 pub impl-Replies-insert-returns-clause-whole : goal.impl-Replies-insert-returns-clause-whole-goal
 impl-Replies-insert-returns-clause-whole it =

@@ -1,0 +1,275 @@
+-- What a client has in the end, whatever steps the tokens came in.
+from RattleGenerated.Prelude use ThisTarget
+mod Right where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.answers.specs use ascii, frame, frames, http, response, seen_all, status_after, status_name
+from Rattle.answers.specs.ResponseStream use closed, closing, done_items, end_event, numbered, Told
+from Rattle.answers.types use
+    response_stream-Output as Output, responses-Envelope as Envelope, responses-Status as Status, usage-Counts as Counts
+from Rattle.calls.types use Event, Reader
+from Rattle.job.specs use found_by, is_over, text_after
+from Rattle.job.types use text-Text as Text
+from Rattle.respond.crate.proofs.Told use Follows, follows-all, follows-closed, follows-more, frames-more, numbered-more
+from Rattle.respond.specs use
+    answered, client, counts_of, crowded_out, deltas_of, ended, finished, first_one, fits_in, grown, is_kept, last_word,
+    News, on_or_over, only, opened, reason_of, run_of, SameStored, seconds, storing, Streamed, taken, told, told_after,
+    told_last, too_long, unstored, Whole
+from Rattle.respond.types use Fails, Goes, Over, Run, Stored, Then, Wish
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step
+
+abbrev Kept : Run → Run → Type 0
+Kept run next = (next.envelope ≡ run.envelope) × (next.items ≡ run.items) × (next.streams ≡ run.streams)
+
+-- An answer that is over: all events up to its last one, and how it ends.
+record Rest (run : Run) (out : List ℕ) (stored : Option Stored) : Type 0 where
+  more : List Told
+  end : Run
+  status : Status
+  now : ℕ
+  follows : Follows run.output more end.output
+  kept : Kept run end
+  bytes : out ≡ only run.streams (frames (numbered run.output.sequence more)) ++ (finished end status now).0
+  same : stored ≡ (finished end status now).1
+
+abbrev Step : Run → List ℕ × Then → Type 0
+Step run (out, Goes next) =
+    (told : List Told) × (Follows run.output told next.output × (Kept run next
+      × (out ≡ only run.streams (frames (numbered run.output.sequence told)))))
+Step run (out, Over _ stored) = Rest run out stored
+Step _ (_, Fails _) = ⊤
+
+choose : (run : Run) (is : Bool) (one other : List ℕ × Then) → Step run one → Step run other
+  → Step run (cond is one other)
+choose _ true _ _ first _ = first
+choose _ false _ _ _ second = second
+
+ended-right : (run next : Run) (told : List Told) (status : Status) (now : ℕ) → Follows run.output told next.output
+  → Kept run next → Step run (ended next run.output.sequence told status now)
+ended-right run next told status now follows kept =
+    let word = last_word status in let end = record next { output = closed word next.output } in
+    let all = told ++ closing word next.output in
+    record {
+      more = all;
+      end = end;
+      status = status;
+      now = now;
+      follows = follows-more run.output next.output end.output told (closing word next.output) follows
+        (follows-closed word next.output);
+      kept = kept;
+      bytes = ap (λ streams. only streams (frames (numbered run.output.sequence all)) ++ (finished end status now).0)
+        kept.2;
+      same = refl;
+    }
+
+on-right : (run next : Run) (told : List Told) (now : ℕ) (status : Option Status)
+  → Follows run.output told next.output → Kept run next
+  → Step run (elim status [
+      | None ↦ (only next.streams (frames (numbered run.output.sequence told)), Goes next)
+      | Some status ↦ ended next run.output.sequence told status now
+    ])
+on-right run next told _ None follows kept =
+    (told, (follows, (kept, ap (λ streams. only streams (frames (numbered run.output.sequence told))) kept.2)))
+on-right run next told now (Some status) follows kept = ended-right run next told status now follows kept
+
+answered-right : (run : Run) (cached : Option ℕ) (size : ℕ) (text : Text) (reader : Option Reader)
+    (events : List Event) (ends : Option ℕ) (now : ℕ)
+  → Step run (answered (record run { cached = cached; size = size; text = text; reader = reader }) events ends now)
+answered-right run cached size text reader events ends now =
+    let here : Run = record run { cached = cached; size = size; text = text; reader = reader } in
+    let grows = grown size (length events) in
+    let next = told_after (record here { size = grows.0; seen = seen_all run.seen events }) events in
+    let all = told here events in
+    choose run grows.1 (on_or_over next run.output.sequence all now) (too_long here ends)
+      (on-right run next all now (status_after next.output.stopped (reason_of next.text.run.end) next.seen.broken)
+        (follows-all run.output (deltas_of run events).0) (refl, refl, refl))
+      tt
+
+-- What `answered` says if the answer is over.
+pub answered-ends : (run next : Run) (events : List Event) (ends : Option ℕ) (now : ℕ) (status : Status)
+  → (grown run.size (length events)).1 ≡ true
+  → next ≡ told_after (record run { size = (grown run.size (length events)).0; seen = seen_all run.seen events }) events
+  → status_after next.output.stopped (reason_of next.text.run.end) next.seen.broken ≡ Some status
+  → answered run events ends now ≡ ended next run.output.sequence (told run events) status now
+answered-ends run next events ends now status fits same is = grind only (fits, same, is)
+
+step-right : (vocabulary : Vocabulary) (run : Run) (tokens : List ℕ) (ends : Option ℕ) (cached now : ℕ)
+  → Step run (taken vocabulary run tokens ends cached now)
+step-right vocabulary run tokens ends cached now =
+    let from = first_one run.cached cached in
+    let grows = grown run.size (length tokens) in
+    let read = text_after vocabulary run.text tokens ends in
+    let found = found_by run.reader read.0 (is_over read.1) in
+    choose run grows.1
+      (answered (record run { cached = from; size = grows.0; text = read.1; reader = found.1 }) found.0 ends now)
+      (too_long (record run { cached = from }) ends)
+      (answered-right run from grows.0 read.1 found.1 found.0 ends now)
+      tt
+
+-- ---- All steps
+
+only-more : (streams : Bool) (from : ℕ) (one other : List Told) (rest : List ℕ)
+  → only streams (frames (numbered from one))
+      ++ (only streams (frames (numbered (from + length one) other)) ++ rest)
+    ≡ only streams (frames (numbered from (one ++ other))) ++ rest
+only-more false _ _ _ _ = refl
+only-more true from one other rest =
+    let here = frames (numbered from one) in let there = frames (numbered (from + length one) other) in
+    sym (append_assoc here there rest)
+      ∙ ap (λ all. all ++ rest)
+          (sym (ap frames (numbered-more from one other)
+            ∙ frames-more (numbered from one) (numbered (from + length one) other)))
+
+rest-more : (run next : Run) (told : List Told) (out later : List ℕ) (stored : Option Stored)
+  → Follows run.output told next.output → Kept run next
+  → out ≡ only run.streams (frames (numbered run.output.sequence told)) → Rest next later stored
+  → Rest run (out ++ later) stored
+rest-more run next told out later stored follows kept bytes rest = record {
+  more = told ++ rest.more;
+  end = rest.end;
+  status = rest.status;
+  now = rest.now;
+  follows = follows-more run.output next.output rest.end.output told rest.more follows rest.follows;
+  kept = (rest.kept.0 ∙ kept.0, rest.kept.1 ∙ kept.1, rest.kept.2 ∙ kept.2);
+  bytes =
+    let last = (finished rest.end rest.status rest.now).0 in
+    ap (λ out. out ++ later) bytes
+      ∙ (ap (λ later. only run.streams (frames (numbered run.output.sequence told)) ++ later)
+          (rest.bytes ∙ ap (λ it. only it.0 (frames (numbered it.1 rest.more)) ++ last) (pair kept.2 follows.0))
+        ∙ only-more run.streams run.output.sequence told rest.more last);
+  same = rest.same;
+}
+  where
+    pair : {a b : Bool} {c d : ℕ} → a ≡ b → c ≡ d → ◌≡◌ {A = Bool × ℕ} (a, c) (b, d)
+    pair {a = a} {d = d} one other =
+        ap {A = ℕ} {B = Bool × ℕ} (λ c. (a, c)) other ∙ ap {A = Bool} {B = Bool × ℕ} (λ a. (a, d)) one
+
+client-right : (vocabulary : Vocabulary) (run : Run) (news : List News) (runs : Bool) (stored : Option Stored)
+  → (client vocabulary run news).1 ≡ Over runs stored → Rest run (client vocabulary run news).0 stored
+client-right _ _ [] _ _ never = absurd (grind only (never))
+client-right vocabulary run (one ∷ rest) runs stored is =
+    go (taken vocabulary run one.tokens one.done one.cached one.now)
+      (step-right vocabulary run one.tokens one.done one.cached one.now)
+      (λ next. client-right vocabulary next rest) is
+  where
+    all : List ℕ × Then → List ℕ × Then
+    all (out, Goes next) = let (more, last) = client vocabulary next rest in (out ++ more, last)
+    all (out, Over runs stored) = (out, Over runs stored)
+    all (out, Fails runs) = (out, Fails runs)
+    go : (step : List ℕ × Then) → Step run step
+      → ((next : Run) (runs : Bool) (stored : Option Stored) → (client vocabulary next rest).1 ≡ Over runs stored
+        → Rest next (client vocabulary next rest).0 stored)
+      → (all step).1 ≡ Over runs stored → Rest run (all step).0 stored
+    go (out, Goes next) (told, (follows, (kept, bytes))) later is =
+        rest-more run next told out (client vocabulary next rest).0 stored follows kept bytes
+          (later next runs stored is)
+    go (out, Over _ kept) done _ is = let same : kept ≡ stored = grind only (is) in subst (Rest run out) same done
+    go (_, Fails _) _ _ is = absurd (grind only (is))
+
+-- ---- The end
+
+-- The last bytes, with the items that were told.
+record Final (wish : Wish) (run : Run) (status : Status) (when : ℕ) (last : List ℕ × Option Stored) : Type 0 where
+  envelope : Envelope
+  bytes : last.0 ≡ told_last run.streams envelope status when run.output (Some (counts_of run))
+  same : SameStored wish (response envelope status when run.output.items (Some (counts_of run))) run.output.items
+    envelope last.1
+
+abbrev From : Wish → Run → Type 0
+From wish run = (run.envelope ≡ wish.envelope) × (run.items ≡ wish.items)
+
+final : (wish : Wish) (run : Run) (status : Status) (now : ℕ) → From wish run
+  → Final wish run status (seconds run now) (finished run status now)
+final wish run status now from =
+    either (run.envelope.store && is_kept status) _ _
+      (either (fits_in run.room (storing run status when)) _ _
+        (record { envelope = run.envelope; bytes = refl; same = (from.0, grind only (from.0, from.1)) })
+        (record { envelope = crowded_out run.envelope; bytes = refl; same = inr (ap crowded_out from.0) }))
+      (record { envelope = unstored run.envelope; bytes = refl; same = inl (ap unstored from.0) })
+  where
+    when : ℕ
+    when = seconds run now
+    either : (is : Bool) (one other : List ℕ × Option Stored) → Final wish run status when one
+      → Final wish run status when other → Final wish run status when (cond is one other)
+    either true _ _ first _ = first
+    either false _ _ _ second = second
+
+pub stream-right : (vocabulary : Vocabulary) (wish : Wish) (prompt start : ℕ) (news : List News) (runs : Bool)
+    (stored : Option Stored) → wish.streams ≡ true
+  → (client vocabulary (opened (run_of wish prompt) start).1 news).1 ≡ Over runs stored
+  → Streamed wish ((opened (run_of wish prompt) start).0
+      ++ (client vocabulary (opened (run_of wish prompt) start).1 news).0) stored
+stream-right vocabulary wish prompt start news runs stored streams is =
+    let run = (opened (run_of wish prompt) start).1 in
+    let rest = client-right vocabulary run news runs stored is in
+    let last = final wish rest.end rest.status rest.now (rest.kept.0, rest.kept.1) in
+    let from : run.output.sequence ≡ 2 = grind only (streams) in
+    let none : run.output.items ≡ [] = grind only (streams) in
+    let items : rest.end.output.items ≡ done_items rest.more = grind only (rest.follows.1, none) in
+    let at : rest.end.output.sequence ≡ 2 + length rest.more = grind only (rest.follows.0, from) in
+    let end-streams : rest.end.streams ≡ true = rest.kept.2 ∙ streams in
+    record {
+      told = rest.more;
+      envelope = last.envelope;
+      status = rest.status;
+      when = seconds rest.end rest.now;
+      counts = counts_of rest.end;
+      bytes = grind only (streams, rest.bytes, last.bytes, from, items, at, end-streams, append_assoc);
+      same = subst (λ items. SameStored wish
+          (response last.envelope rest.status (seconds rest.end rest.now) items (Some (counts_of rest.end))) items
+          last.envelope stored) items
+        (subst (SameStored wish (response last.envelope rest.status (seconds rest.end rest.now) rest.end.output.items
+          (Some (counts_of rest.end))) rest.end.output.items last.envelope) (sym rest.same) last.same);
+    }
+
+pub whole-right : (vocabulary : Vocabulary) (wish : Wish) (prompt start : ℕ) (news : List News) (runs : Bool)
+    (stored : Option Stored) → wish.streams ≡ false
+  → (client vocabulary (opened (run_of wish prompt) start).1 news).1 ≡ Over runs stored
+  → Whole wish ((opened (run_of wish prompt) start).0
+      ++ (client vocabulary (opened (run_of wish prompt) start).1 news).0) stored
+whole-right vocabulary wish prompt start news runs stored streams is =
+    let run = (opened (run_of wish prompt) start).1 in
+    let rest = client-right vocabulary run news runs stored is in
+    let last = final wish rest.end rest.status rest.now (rest.kept.0, rest.kept.1) in
+    let none : run.output.items ≡ [] = grind only (streams) in
+    let items : rest.end.output.items ≡ done_items rest.more = grind only (rest.follows.1, none) in
+    let end-streams : rest.end.streams ≡ false = rest.kept.2 ∙ streams in
+    record {
+      told = rest.more;
+      envelope = last.envelope;
+      status = rest.status;
+      when = seconds rest.end rest.now;
+      counts = counts_of rest.end;
+      bytes = grind only (streams, rest.bytes, last.bytes, items, end-streams);
+      same = subst (λ items. SameStored wish
+          (response last.envelope rest.status (seconds rest.end rest.now) items (Some (counts_of rest.end))) items
+          last.envelope stored) items
+        (subst (SameStored wish (response last.envelope rest.status (seconds rest.end rest.now) rest.end.output.items
+          (Some (counts_of rest.end))) rest.end.output.items last.envelope) (sym rest.same) last.same);
+    }
+
+-- The same for a run that was made in another way.
+pub stream-of : (vocabulary : Vocabulary) (wish : Wish) (prompt : ℕ) (run : Run) → run ≡ run_of wish prompt
+  → (start : ℕ) (news : List News) (runs : Bool) (stored : Option Stored) → wish.streams ≡ true
+  → (client vocabulary (opened run start).1 news).1 ≡ Over runs stored
+  → Streamed wish ((opened run start).0 ++ (client vocabulary (opened run start).1 news).0) stored
+stream-of vocabulary wish prompt run same start news runs stored streams = subst
+    (λ run. (client vocabulary (opened run start).1 news).1 ≡ Over runs stored
+      → Streamed wish ((opened run start).0 ++ (client vocabulary (opened run start).1 news).0) stored)
+    (sym same) (stream-right vocabulary wish prompt start news runs stored streams)
+
+pub whole-of : (vocabulary : Vocabulary) (wish : Wish) (prompt : ℕ) (run : Run) → run ≡ run_of wish prompt
+  → (start : ℕ) (news : List News) (runs : Bool) (stored : Option Stored) → wish.streams ≡ false
+  → (client vocabulary (opened run start).1 news).1 ≡ Over runs stored
+  → Whole wish ((opened run start).0 ++ (client vocabulary (opened run start).1 news).0) stored
+whole-of vocabulary wish prompt run same start news runs stored streams = subst
+    (λ run. (client vocabulary (opened run start).1 news).1 ≡ Over runs stored
+      → Whole wish ((opened run start).0 ++ (client vocabulary (opened run start).1 news).0) stored)
+    (sym same) (whole-right vocabulary wish prompt start news runs stored streams)

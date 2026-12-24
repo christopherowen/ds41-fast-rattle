@@ -1,0 +1,174 @@
+-- After the first round nothing is left for `talks`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.clerk.specs use One, Round, Starts, are_plain, fresh_for, is_plain, next_chance, taken
+from Rattle.clerk.specs.Plain use plain-append, tell-plain
+from Rattle.clerk.types use Chance
+from Rattle.desk.specs.Plan use planned, salt_of
+from Rattle.desk.specs.State use Spot, State
+from Rattle.desk.specs.Step use
+    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, opens_in, tell, told, without_pictures
+from Rattle.desk.types use Act, plan-Facts as Facts, plan-Plan as Plan
+from Rattle.intake.specs.Settle use settle_aim, settle_goal, settled, wrong_in
+from Rattle.intake.specs.Draft use ask_for, reads_after, unfit
+from Rattle.intake.specs.Reply use reply_ask
+from Rattle.intake.types use Draft, Goal, Talk-Type as Talk, Task
+from Rattle.seat.specs use Moment, Place as Seated, step
+from Rattle.seat.types use Limits
+from Rattle.talks.specs use answered, begun, begun_with, joined, now_fresh, task_of
+from Rattle.talks.types use Talks
+from Rattle.tokens.specs.Prompt use with_images
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ## What a new response does
+
+-- A request that was read, and whose earlier conversation is there.
+abbrev is_simple : Task → Bool
+is_simple (Task.Say _) = true
+is_simple (Task.Look _) = true
+is_simple (Task.Go _) = true
+is_simple _ = false
+
+settle_goal-simple : (goal : Goal) (made : _) (thinks : Bool) (pictures most : ℕ)
+    → is_simple (settle_goal goal made thinks pictures most) ≡ true
+settle_goal-simple Goal.Count _ _ _ _ = refl
+settle_goal-simple (Goal.Answer _ _) _ _ _ _ = grind
+settle_goal-simple (Goal.Response _) _ _ _ _ = grind
+
+settled-simple : (vocabulary : Vocabulary) (draft : Draft) (sizes : List ℕ) (most : ℕ)
+    → is_simple (settled vocabulary draft sizes most) ≡ true
+settled-simple vocabulary draft sizes most = grind (settle_goal-simple draft.goal)
+
+shown-simple : (state : State) (task : Task) → is_simple task ≡ true
+    → is_simple (without_pictures state task) ≡ true
+shown-simple _ (Task.Say _) _ = refl
+shown-simple _ (Task.Go _) _ = refl
+shown-simple state (Task.Look draft) _ = grind (settled-simple state.vocabulary draft [] state.hall.room)
+shown-simple _ (Task.Talk _) never = absurd (grind only never)
+shown-simple _ (Task.Order _) never = absurd (grind only never)
+shown-simple _ Task.Health never = absurd (grind only never)
+shown-simple _ Task.Probe never = absurd (grind only never)
+shown-simple _ Task.Metrics never = absurd (grind only never)
+
+abbrev is_simple_plan : Plan → Bool
+is_simple_plan (Plan.Say _) = true
+is_simple_plan (Plan.Look _) = true
+is_simple_plan (Plan.Ask _ _) = true
+is_simple_plan _ = false
+
+planned-simple : (task : Task) (facts : Facts) (kept : _) → is_simple task ≡ true
+    → is_simple_plan (planned task facts kept).0 ≡ true
+planned-simple (Task.Say _) _ _ _ = refl
+planned-simple (Task.Look _) _ _ _ = refl
+planned-simple (Task.Go asking) facts kept _ = by (salt_of asking.options.salt kept) refl
+  where
+    by : (salt : _) → salt_of asking.options.salt kept ≡ salt
+        → is_simple_plan (planned (Task.Go asking) facts kept).0 ≡ true
+    by (None, _) is = grind (is)
+    by (Some _, _) is = grind (is)
+planned-simple (Task.Talk _) _ _ never = absurd (grind only never)
+planned-simple (Task.Order _) _ _ never = absurd (grind only never)
+planned-simple Task.Health _ _ never = absurd (grind only never)
+planned-simple Task.Probe _ _ never = absurd (grind only never)
+planned-simple Task.Metrics _ _ never = absurd (grind only never)
+
+carry-plain : (number now : ℕ) (plan : Plan) (state : State) → is_simple_plan plan ≡ true
+    → are_plain state.acts ≡ true → are_plain (carry_out number now plan state).acts ≡ true
+carry-plain number now (Plan.Say said) state _ plain = tell-plain number (Moment.Say said now) now state plain
+carry-plain number now (Plan.Look draft) state _ plain =
+    tell-plain number (Moment.Look draft) now (do_act (Act.Look number) state)
+      (plain-append state.acts [ Act.Look number ] plain refl)
+carry-plain number now (Plan.Ask work request) state _ plain =
+    tell-plain number (Moment.Ask work) now (do_act (Act.Enter number request) state)
+      (plain-append state.acts [ Act.Enter number request ] plain refl)
+carry-plain _ _ Plan.Page _ never _ = absurd (grind only never)
+carry-plain _ _ (Plan.Talk _) _ never _ = absurd (grind only never)
+carry-plain _ _ (Plan.Order _) _ never _ = absurd (grind only never)
+
+begin-plain : (number : ℕ) (task : Task) (now created seed : ℕ) (state : State) → is_simple task ≡ true
+    → are_plain state.acts ≡ true → are_plain (begin number task now created seed state).acts ≡ true
+begin-plain number task now created seed state simple plain =
+    let facts : Facts = record { number = number; created = created; seed = seed; ready = state.ready; } in
+    let made = planned task facts state.salts in
+    carry-plain number now made.0 (record state { salts = made.1; }) (planned-simple task facts state.salts simple)
+      plain
+
+go_on-plain : (number : ℕ) (task : Task) (now created seed : ℕ) (state : State) → is_simple task ≡ true
+    → are_plain state.acts ≡ true → are_plain (go_on number task now created seed state).acts ≡ true
+go_on-plain number task now created seed state simple plain =
+    let shown = shown-simple state task simple in
+    grind (begin-plain number (without_pictures state task) now created seed state shown plain, plain)
+
+begun-simple : (before after : Talks) (talk : Talk) (fresh : _) (sees : Bool) (now : ℕ)
+    → is_simple (begun before after talk fresh sees now) ≡ true
+begun-simple before after talk fresh sees now = grind
+
+starts-plain : (opens : Bool) (number : ℕ) (talk : Talk) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks)
+    (desk2 : State) (talks2 : Talks) → Starts opens number talk chance now desk talks desk2 talks2
+    → are_plain desk.acts ≡ true → are_plain desk2.acts ≡ true
+starts-plain false _ _ _ _ _ _ _ _ (_, desk-is) plain = grind only (desk-is, plain)
+starts-plain true number talk chance now desk talks _ talks2 (task, begins, desk-is) plain =
+    let simple = subst (λ it. is_simple it ≡ true) (sym begins.then)
+          (begun-simple talks talks2 talk (fresh_for chance) desk.hall.sees now) in
+    subst (λ it. are_plain it.acts ≡ true) (sym desk-is)
+      (go_on-plain number task now chance.created chance.seed desk simple plain)
+
+-- ## All acts
+
+pub one-plain : (act : Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
+    (talks2 : Talks) (left : List Act) → One act chance now desk talks desk2 talks2 left
+    → are_plain desk.acts ≡ true → (are_plain desk2.acts ≡ true) × (are_plain left ≡ true)
+one-plain (Act.Talk number talk) chance now desk talks desk2 talks2 left (starts, left-is) plain =
+    (starts-plain (opens_in (find number desk.spots)) number talk chance now desk talks desk2 talks2 starts plain,
+      grind only left-is)
+one-plain (Act.Order number order) _ now desk talks _ _ _ (_, desk-is, left-is) plain =
+    let answer = Said (answered order (now_fresh now talks)) now in
+    (subst (λ it. are_plain it.acts ≡ true) (sym desk-is) (tell-plain number answer now desk plain),
+      grind only left-is)
+one-plain (Act.Keep _ _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Close _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Enter _ _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Cancel _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Look _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Page _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
+
+pub round-plain : (acts : List Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
+    (talks2 : Talks) (left : List Act) → Round acts chance now desk talks desk2 talks2 left
+    → are_plain desk.acts ≡ true → (are_plain desk2.acts ≡ true) × (are_plain left ≡ true)
+round-plain [] _ _ _ _ _ _ _ (desk-is, _, left-is) plain = (grind only (desk-is, plain), grind only left-is)
+round-plain (act ∷ rest) chance now desk talks desk2 talks2 left (one, then, mine, others, is, more, left-is) plain =
+    let (first, first-left) = one-plain act chance now desk talks one then mine is plain in
+    let (last, last-left) = round-plain rest (next_chance chance) now one then desk2 talks2 others more first in
+    (last, subst (λ it. are_plain it ≡ true) (sym left-is) (plain-append mine others first-left last-left))
+
+-- The desk doesn't change while there is nothing for `talks`.
+pub one-same : (act : Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
+    (talks2 : Talks) (left : List Act) → One act chance now desk talks desk2 talks2 left → is_plain act ≡ true
+    → desk2 ≡ desk
+one-same (Act.Talk _ _) _ _ _ _ _ _ _ _ never = absurd (grind only never)
+one-same (Act.Order _ _) _ _ _ _ _ _ _ _ never = absurd (grind only never)
+one-same (Act.Keep _ _) _ _ _ _ _ _ _ _ never = absurd (grind only never)
+one-same (Act.Close _) _ _ _ _ _ _ _ (_, is, _) _ = is
+one-same (Act.Enter _ _) _ _ _ _ _ _ _ (_, is, _) _ = is
+one-same (Act.Cancel _) _ _ _ _ _ _ _ (_, is, _) _ = is
+one-same (Act.Look _) _ _ _ _ _ _ _ (_, is, _) _ = is
+one-same (Act.Page _) _ _ _ _ _ _ _ (_, is, _) _ = is
+
+pub round-same : (acts : List Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)
+    (talks2 : Talks) (left : List Act) → Round acts chance now desk talks desk2 talks2 left
+    → are_plain acts ≡ true → desk2 ≡ desk
+round-same [] _ _ _ _ _ _ _ (is, _, _) _ = is
+round-same (act ∷ rest) chance now desk talks desk2 talks2 left (one, then, mine, others, is, more, _) plain =
+    let first = one-same act chance now desk talks one then mine is (grind only plain) in
+    let last = round-same rest (next_chance chance) now one then desk2 talks2 others more (grind only plain) in
+    grind only (first, last)

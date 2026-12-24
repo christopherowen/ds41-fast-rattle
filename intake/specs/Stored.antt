@@ -1,0 +1,50 @@
+-- Requests about stored responses.
+
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs use behind, front, is_same, isnt, path_of, starts
+from Rattle.http.types use Head
+from Rattle.intake.specs.Refuse use Or
+from Rattle.intake.types use stored-Order as Order
+from Rattle.json.specs use ascii
+from Rattle.responses.specs use no_query, nowhere
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub after_route : (rest : List ℕ) → Option (List ℕ)
+after_route [] = Some []
+after_route (c ∷ rest) = cond (eqb c 47) (Some (c ∷ rest)) None
+
+-- What a path has after the 13 letters of `/v1/responses`. `/v1/responses2` isn't under it.
+abbrev pub under : (path : List ℕ) → Option (List ℕ)
+under path = cond (starts (ascii "/v1/responses") path) (after_route (drop 13 path)) None
+
+-- Whether anything stands after the `?`.
+abbrev pub has_query : (target : List ℕ) → Bool
+has_query target = ltb 1 (length (behind (isnt 63) target))
+
+abbrev pub order_for : (method name more : List ℕ) → Option Order
+order_for method name [] =
+    cond (is_same method (ascii "GET")) (Some (Order.Fetch name))
+      (cond (is_same method (ascii "DELETE")) (Some (Order.Delete name)) None)
+order_for method name (c ∷ more) =
+    cond (is_same (c ∷ more) (ascii "/cancel") && is_same method (ascii "POST")) (Some (Order.Cancel name)) None
+
+-- The name goes up to the next `/`.
+abbrev pub order_in : (method rest : List ℕ) → Option Order
+order_in _ [] = None
+order_in method (_ ∷ rest) = order_for method (front (isnt 47) rest) (behind (isnt 47) rest)
+
+abbrev pub order_under : (method : List ℕ) → Option (List ℕ) → Option Order
+order_under _ None = None
+order_under method (Some rest) = order_in method rest
+
+abbrev pub order_of : Head → Or Order
+order_of head = elim (order_under head.method (under (path_of head.target))) [
+  | None ↦ Err (nowhere head.method (path_of head.target))
+  | Some (Order.Fetch name) ↦ cond (has_query head.target) (Err no_query) (Ok (Order.Fetch name))
+  | Some (Order.Delete name) ↦ Ok (Order.Delete name)
+  | Some (Order.Cancel name) ↦ Ok (Order.Cancel name)
+]
