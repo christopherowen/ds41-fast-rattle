@@ -10,15 +10,16 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::{EPSILON, Form, Halves, Rows, SHARED_OUTPUTS};
 use crate::memory::Fixed;
-use crate::model::{HIDDEN, LAYERS, RANKS, TAPS, WINDOW};
+use crate::model::{HIDDEN, LAYERS, RANKS, TAPS};
 use crate::pass::{Part, Pass};
 use crate::slots::{Slots, TAPPED};
 use std::ops::Range;
 
-/// Keeps the means of the rows that go into one of the last three layers. Of a prompt the last 128 are also kept by
-/// themselves, at the end of the pass or of its chunk.
+/// Keeps the means of the rows that go into one of the last three layers. The last `tail` rows of a prompt's pass are
+/// also kept by themselves: those of them that are among the prompt's last 128, for the drafter's windows. They are the
+/// same ones in all three layers, though the earlier ones have more rows. `dspark_tail_target`.
 pub fn keep_means(
-    on: On<'_>, half: Halves, rank: usize, rows: &mut Rows, pass: &Pass, slots: &mut Slots,
+    on: On<'_>, half: Halves, tail: usize, rank: usize, rows: &mut Rows, pass: &Pass, slots: &mut Slots,
 ) -> Result<()> {
     let Some(tap) = (half.layer + TAPS).checked_sub(LAYERS) else { return Ok(()) };
     let On { kernels, stream, ring, .. } = on;
@@ -27,7 +28,7 @@ pub fn keep_means(
     let mut all = if half.from == 0 { stream.write(&mut slots.pass_taps, ..)? } else { stream.nothing_mut()? };
     let decodes = half.form == Form::Few;
     let mut end = if decodes { stream.nothing_mut()? } else { stream.write(&mut slots.tail_taps, ..)? };
-    let end_from = if decodes { 0 } else { count.saturating_sub(WINDOW) };
+    let end_from = if decodes { 0 } else { count.saturating_sub(tail) };
     let mut kept = stream.write(&mut slots.taps, ..)?;
     let blocks = [HIDDEN / 256, count];
     if half.form != Form::Blocks {

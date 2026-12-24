@@ -42,6 +42,8 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
     }
+    let top = halves.last().filter(|half| half.layer + 1 == LAYERS);
+    let tail = top.map_or(0, |half| half.rows().min(WINDOW));
     for half in halves.iter().filter(|half| (from..to).contains(&half.layer)) {
         if half.form == Form::Two {
             layers.run(on, *half, weights, slots, pass, engram)?;
@@ -53,7 +55,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
             }
             moves::follow(on, before, *half, rank, &mut layers.rows, pass)?;
         }
-        states::keep_means(on, *half, rank, &mut layers.rows, pass, slots)?;
+        states::keep_means(on, *half, tail, rank, &mut layers.rows, pass, slots)?;
         layers.run(on, *half, weights, slots, pass, engram)?;
     }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
@@ -73,8 +75,8 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     }
     let chooses = last.is_some() && work.kind()? == Kind::PromptEnd;
     // The drafter reads what has gone into the last layers.
-    if let Some(half) = halves.last().filter(|half| half.layer + 1 == LAYERS) {
-        drafter::seed_prompts(all, work, half.rows().min(WINDOW), chooses)?;
+    if tail > 0 {
+        drafter::seed_prompts(all, work, tail, chooses)?;
     }
     let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
     let on = gpu.on();
