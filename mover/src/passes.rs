@@ -81,7 +81,7 @@ pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> R
 }
 
 /// The four streams of each row, from its token. The counts of what the rows choose start at zero too.
-fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Result<()> {
+pub fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Result<()> {
     let On { kernels, stream, .. } = on;
     let (count, program) = (pass.rows(), &kernels.core.small);
     program.embed_tokens(
