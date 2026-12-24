@@ -178,7 +178,8 @@ static const SampleParams* params(size_t count) {
 }
 enum Head { None, Last, Tails, All };   // for which rows the next token is sampled
 struct How { uint32_t prompt = 0; Head head = All; bool logits = false; bool greedy = false; };
-static void forward(const Rows& rows, How how) {
+// It gives the token after the last row, or 0.
+static int32_t forward(const Rows& rows, How how) {
     // What earlier passes left here is copied too, though nobody reads it. Without it the bytes can be compared.
     std::memset(static_cast<void*>(rt.h_dec_meta_slab_), 0, sizeof *rt.h_dec_meta_slab_);
     ForwardOutput out;
@@ -190,6 +191,7 @@ static void forward(const Rows& rows, How how) {
                            static_cast<int>(rows.slots.size()),
                            how.greedy ? nullptr : params(rows.slots.size()), &out, nullptr, nullptr, &error,
                                how.prompt), "forward");
+    return out.sampled.empty() ? 0 : std::max(0, out.sampled.back().token_id);
 }
 static void reset(int slot) {
     need(rt.kv_pool().reset_slot(slot, rt.stream()), "reset");
@@ -208,6 +210,32 @@ static void prefill(int slot, int length, int chunk) {
         Rows all;
         add(all, slot, 0, length);
         need(rt.prime_hfd_slot(slot, all.tokens.data(), length), "prime_hfd");
+    }
+}
+// What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the token
+// that comes after it.
+static void ask(const char* lengths) {
+    int slot = 0;
+    for (char* end; *lengths; lengths = *end ? end + 1 : end) {
+        const int length = static_cast<int>(std::strtol(lengths, &end, 10));
+        for (const std::string again : {"", "_again"}) {
+            phase("prefill_" + std::to_string(length) + again);
+            reset(slot);
+            Rows rows, next;
+            add(rows, slot, 0, length);
+            uint64_t value = length;
+            for (int32_t& token : rows.tokens) {
+                value = (value * 1103515245 + 12345) % (1u << 31);
+                token = 1000 + static_cast<int32_t>((value >> 8) % 100000);
+            }
+            const int32_t token = forward(rows, {static_cast<uint32_t>(length), Last});
+            if (rt.hfd_enabled()) need(rt.prime_hfd_slot(slot, rows.tokens.data(), length), "prime_hfd");
+            phase("decode_after_" + std::to_string(length) + again);
+            add(next, slot, length, 1);
+            next.tokens[0] = token;
+            forward(next, {});
+            ++slot;
+        }
     }
 }
 // Several short prompts in one pass, as the engine puts them together.
@@ -362,6 +390,13 @@ int main(int argc, char** argv) {
     phase("warm");
     if (prewarm_prefill_resources) need(prewarm_prefill_resources(rt, &error), "prewarm");
 
+    if (const char* lengths = std::getenv("TRACE_PROMPTS")) {
+        ask(lengths);
+        phase("stop");
+        rt.destroy();
+        trace_write(argv[2]);
+        return 0;
+    }
     const auto run = [](const std::string& name, auto&& work) { phase(name); work(); };
     int slot = 0;
     for (int length : {12, 100, 600, 1000, 1500, 2000, 5000, 9000, 16384, 40000})

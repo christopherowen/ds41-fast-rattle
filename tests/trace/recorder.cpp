@@ -25,7 +25,11 @@ size_t page() { static const size_t size = sysconf(_SC_PAGESIZE); return size; }
 #ifndef REALLY_COPIED
 #define REALLY_COPIED (4u << 20)
 #endif
-constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
+// Bigger copies only leave a line. TRACE_COPIED=BYTES sets another limit.
+const size_t kReallyCopied = [] {
+    const char* const bytes = std::getenv("TRACE_COPIED");
+    return bytes ? std::strtoull(bytes, nullptr, 10) : size_t{REALLY_COPIED};
+}();
 bool (*also_copied)(size_t bytes) = nullptr;       // But not those that a test wants.
 bool really_copied(size_t bytes) { return bytes <= kReallyCopied || (also_copied && also_copied(bytes)); }
 
@@ -585,7 +589,9 @@ void trace_call(void* s, const char* name, const void* const* addresses, const u
         if (i) line += ", ";
         line += addresses[i] ? at(addresses[i]) : std::to_string(numbers[i]);
     }
-    step(s ? stream(s) : nullptr, line + ")");
+    std::function<void()> effect;
+    if (told) effect = told(name, addresses, numbers, count);
+    step(s ? stream(s) : nullptr, line + ")", std::move(effect));
 }
 
 void trace_name(const void* address, const char* name) {

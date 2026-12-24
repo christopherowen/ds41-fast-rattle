@@ -2,7 +2,8 @@
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
 //! says which rank this is, as for ds41-fast.
 //!
-//! With `TRACE_DIGESTS` it also copies the rows after each layer, as the program `digests` does.
+//! With `TRACE_DIGESTS` it also copies the rows after each layer, as the program `digests` does. With
+//! `TRACE_PROMPTS=4,48` it only runs prompts of these lengths, as `first.py ask` of `tests/digests` sends them.
 //!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
 //! With a map in `DS41_SPARKNET_MAP` that is a ring of cables.
@@ -451,6 +452,32 @@ impl Engine {
         Ok(())
     }
 
+    /// What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the
+    /// token that comes after it.
+    fn ask(&mut self, lengths: &str) -> Result<()> {
+        for (slot, text) in (0..).zip(lengths.split(',').flat_map(|text| [text; 2])) {
+            let length: usize = text.parse().map_err(|_| Error::new("TRACE_PROMPTS=LENGTH,LENGTH..."))?;
+            let again = if slot % 2 == 1 { "_again" } else { "" };
+            self.phase(&format!("prefill_{length}{again}"));
+            self.reset(&[slot])?;
+            let mut work = self.work(Kind::PromptEnd, &[(slot, 0, length)]);
+            let mut value = length as u64;
+            for token in &mut work.parts[0].tokens {
+                value = (value * 1103515245 + 12345) % (1 << 31);
+                *token = 1000 + ((value >> 8) % 100000) as u32;
+            }
+            let next = match self.run(&work, length, SAMPLE)? {
+                Answer::Tokens(tokens) => tokens.last().copied().flatten().unwrap_or(0),
+                _ => 0,
+            };
+            self.phase(&format!("decode_after_{length}{again}"));
+            let mut work = self.work(Kind::Decode, &[(slot, length, 1)]);
+            work.parts[0].tokens = vec![next];
+            self.run(&work, 0, SAMPLE)?;
+        }
+        Ok(())
+    }
+
     /// Several short prompts in one pass.
     fn prompts(&mut self, slots: &[u32], length: usize) -> Result<()> {
         self.reset(slots)?;
@@ -741,6 +768,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("warm");
     all.order(Order::Warm)?;
 
+    if let Ok(lengths) = std::env::var("TRACE_PROMPTS") {
+        all.ask(&lengths)?;
+        all.phase("stop");
+        all.order(Order::Stop)?;
+        return Ok(());
+    }
     for (slot, length) in (0..).zip([12, 100, 600, 1000, 1500, 2000, 5000, 9000, 16384, 40000]) {
         all.phase(&format!("prefill_{length}"));
         all.prompt(slot, length)?;

@@ -87,6 +87,10 @@ __attribute__((weak)) void read_code(const char* text, size_t length);
 __attribute__((weak)) std::function<void()> ran(const Launch& launch);
 // `sends.cpp`: what a kernel that doesn't run tells the ring's thread, or nothing if it sends nothing.
 std::function<void()> sent(const Launch& launch);
+// `sums.cpp`: what a call of the ring brings that is only told, or nothing. And whether these are wanted.
+__attribute__((weak)) std::function<void()> told(const std::string& name, const void* const* addresses,
+                                                 const uint64_t* numbers, int count);
+bool alone();
 
 // Whether this call is the one that shall fail: TRACE_FAIL=NAME:N lets the Nth call of NAME fail.
 bool fails(const char* call);

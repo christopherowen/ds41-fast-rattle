@@ -9,6 +9,9 @@
 // only the kernels in TRACE_LIVE do. `sends.cpp` has the rest. The interpreter takes seconds for a hundred rows of what
 // is left out then, and hours for a long prompt.
 //
+// TRACE_LIVE has the names of kernels, for those of ds41-fast without what nvcc adds to them. A template's name stands
+// for all that are made of it.
+//
 // TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
 
@@ -80,10 +83,14 @@ void read_code(const char* code, size_t length) {
     std::istringstream names(wanted);
     bool is_wanted = false, is_ring = false;
     for (std::string name; std::getline(names, name, ',');) {
-        if (std::find(all.begin(), all.end(), name) == all.end()) continue;
-        is_wanted = true;
-        is_ring |= name == "wait_for_credit";
-        flags_only.insert(name);
+        // nvcc puts the length of a name before it, and what kind of arguments it has around it.
+        const std::string inside = std::to_string(name.size()) + name;
+        for (const auto& symbol : all) {
+            if (symbol != name && (symbol.rfind("_Z", 0) != 0 || symbol.find(inside) == std::string::npos)) continue;
+            is_wanted = true;
+            is_ring |= name == "wait_for_credit";
+            flags_only.insert(symbol);
+        }
     }
     if (!is_wanted) return;
     for (const auto& symbol : all) {
@@ -107,7 +114,7 @@ std::function<void()> ran(const Launch& l) {
     if (modules.empty()) return {};
     static const bool no_copies = std::getenv("TRACE_NO_COPIES") != nullptr;
     if (found == modules.end() || (no_copies && flags_only.count(l.kernel->symbol) == 0)) {
-        auto send = sent(l);
+        auto send = alone() ? nullptr : sent(l);
         if (!send) return {};
         return [send, symbol = l.kernel->symbol] {
             note("starts", symbol, 0);
