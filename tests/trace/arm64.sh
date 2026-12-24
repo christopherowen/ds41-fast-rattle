@@ -1,18 +1,19 @@
 #!/bin/bash
 # arm64.sh ARM64 KIND ...: runs what `tools/mover-arm64.sh` made in the folder ARM64, with the stand-ins, under QEMU.
 #   program PROGRAM           prints the path of a script that runs PROGRAM of the mover, for `run.sh ARM64/lib ...`
-#   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 has `ring_rank` and `libibverbs.so.1` of
-#                             an x86-64 build, which takes the place of ds41-fast in the kinds `mixed` and `same`
+#   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 is what `verbs/build.sh` made. Without its
+#                             `original` the x86-64 `ring_rank` there takes the place of ds41-fast
 #   four CARDS_RUN PACKS TABLES [ARGUMENTS...]  four.py with ARM64 programs. CARDS_RUN and TABLES are as for `four.sh`,
 #                             and PACKS has the four packs
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
 #                             `tests/trace`, and `four` for four.py. The packs go into `/tmp/pack` there: `fake_pack.py`
 #                             makes them. The Sparks' kernel has pages of 64 KiB. It needs `boot.sh` in PATH
+# In `four`, what stands for the GPU runs outside of the emulation, see `outside.hpp`. In the last it can't.
 # All but the last need qemu-aarch64. It gives a program the pages and the order of memory of the computer on which it
 # runs, so it shows no mistake about these. The last has the right pages, but no ARM processor's order of memory either.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); at=$(realpath "$1") kind=$2; shift 2
-qemu="qemu-aarch64 -L $at/sysroot/usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=$at/lib"
+root="-L $at/sysroot/usr/aarch64-linux-gnu"; qemu="qemu-aarch64 $root -E LD_LIBRARY_PATH=$at/lib"
 script() { # NAME PROGRAM
   mkdir -p "$at/qemu"
   printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec %s %s "$@"\n' "$qemu" "$2" > "$at/qemu/$1"; chmod +x "$at/qemu/$1"
@@ -24,18 +25,26 @@ four() { # FOLDER: what `four.sh` would fill, but for the packs, the programs an
 case $kind in
   program) script "$1" "$at/target/aarch64-unknown-linux-gnu/release/$1"; echo "$at/qemu/$1";;
   rings)
-    script ring_rank "$at/parts/ring_rank"; folder=$(mktemp -d)
-    cp "$1/libibverbs.so.1" "$at/qemu/ring_rank" "$folder/"; cp "$1/ring_rank" "$folder/original"; shift
+    # All of X86 comes along. Its `ring_rank` takes the place of ds41-fast, unless there is a ring of that too.
+    folder=$(mktemp -d); find "$(realpath "$1")" -maxdepth 1 -type f ! -name ring_rank -exec ln -s {} "$folder/" \;
+    [ -e "$folder/original" ] || ln -s "$(realpath "$1")/ring_rank" "$folder/original"; shift
+    # QEMU's own libraries aren't these, and an ARM64 program needs ARM64's.
+    printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec qemu-aarch64 %s -E LD_LIBRARY_PATH=%s %s %s "$@"\n' "$root" \
+      "$at/live/verbs" "-E SPARKNET_REAL=$at/live/verbs/sparknet_real.so" "$at/parts/ring_rank" > "$folder/ring_rank"
+    chmod +x "$folder/ring_rank"
     python3 "$here/verbs/run.py" "$folder" "$@";;
   four)
     folder=$(mktemp -d); four "$folder"; ln -s "$(realpath "$2")" "$folder/pack"; cp "$1" "$folder/cards_run"
     # Beside the tables, `four.py` looks for the stand-in for the disk.
     mkdir "$folder/tables"; ln -s "$(realpath "$3")"/* "$folder/tables/"; shift 3
-    rm -f "$folder/tables/libdisk.so"; cp "$at/live/libdisk.so" "$folder/tables/"
+    for each in "$at/live"/{libdisk,libkernel}.so; do
+      if [ -f "$each" ]; then rm -f "$folder/tables/${each##*/}"; cp "$each" "$folder/tables/"; fi
+    done
+    cp "$at/outside/libcuda.so.1" "$folder/"
     for each in mover ringed; do
       # The shell and QEMU can't use the libraries that `four.py` names, but the program has to.
       printf '#!/bin/sh\np=$LD_PRELOAD l=$LD_LIBRARY_PATH; unset LD_PRELOAD LD_LIBRARY_PATH\nexec %s %s "$@"\n' \
-        "qemu-aarch64 -L $at/sysroot/usr/aarch64-linux-gnu -E LD_PRELOAD=\$p -E LD_LIBRARY_PATH=\$l" \
+        "env LD_PRELOAD=$at/outside/inside_qemu.so qemu-aarch64 -B 0 $root -E LD_PRELOAD=\$p -E LD_LIBRARY_PATH=\$l" \
         "$at/target/aarch64-unknown-linux-gnu/release/$each" > "$folder/$each"; chmod +x "$folder/$each"
     done
     python3 "$here/four.py" "$folder" "$@";;

@@ -204,36 +204,8 @@ mod raw {
     pub const POST_SEND: usize = 25;
     pub const POST_RECEIVE: usize = 26;
 
-    macro_rules! library {
-        ($($field:ident = $name:literal: fn($($argument:ty),*) $(-> $result:ty)?;)*) => {
-            /// The functions of the library.
-            pub struct Library { $(pub $field: unsafe extern "C" fn($($argument),*) $(-> $result)?,)* }
-
-            impl Library {
-                /// # Safety
-                ///
-                /// `library` is an open libibverbs.
-                pub unsafe fn find(library: *mut c_void) -> std::result::Result<Self, String> {
-                    $(
-                        // SAFETY: the library is open, and the name ends with a 0.
-                        let $field = unsafe { libc::dlsym(library, $name.as_ptr()) };
-                        if $field.is_null() {
-                            return Err(format!("libibverbs has no {:?}", $name));
-                        }
-                    )*
-                    // SAFETY: these are the types that `infiniband/verbs.h` declares for them.
-                    Ok(unsafe {
-                        Self { $($field: std::mem::transmute::<
-                            *mut c_void,
-                            unsafe extern "C" fn($($argument),*) $(-> $result)?
-                        >($field),)* }
-                    })
-                }
-            }
-        };
-    }
-
-    library! {
+    crate::library::functions! {
+        "libibverbs":
         list = c"ibv_get_device_list": fn(*mut c_int) -> *mut *mut c_void;
         free_list = c"ibv_free_device_list": fn(*mut *mut c_void);
         name = c"ibv_get_device_name": fn(*mut c_void) -> *const c_char;
@@ -259,11 +231,7 @@ mod raw {
 fn library() -> Result<&'static raw::Library> {
     static LIBRARY: OnceLock<std::result::Result<raw::Library, String>> = OnceLock::new();
     let found = LIBRARY.get_or_init(|| {
-        // SAFETY: the name ends with a 0. What the library does when it is loaded is as safe as if it were linked.
-        let library = unsafe { libc::dlopen(c"libibverbs.so.1".as_ptr(), libc::RTLD_NOW) };
-        if library.is_null() {
-            return Err("there is no libibverbs.so.1".into());
-        }
+        let library = crate::library::open(c"libibverbs.so.1").map_err(|error| error.0)?;
         // SAFETY: it was opened just now, and is never closed.
         unsafe { raw::Library::find(library) }
     });

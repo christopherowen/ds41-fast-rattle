@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a rank waits for the others while they start.
-const START: Duration = Duration::from_secs(180);
+pub const START: Duration = Duration::from_secs(180);
 const HANDSHAKE: u32 = 0x4453_5357;
 const MEETING: u32 = 0x524F_4345;
 const SLABS: u32 = 0x534C_4142;
@@ -44,16 +44,16 @@ impl Addresses {
 
 /// The sockets between rank 0 and the others. Rank 0 has three of them, and the others have one.
 pub struct Sockets {
-    me: u32,
-    streams: Vec<TcpStream>,
+    pub me: u32,
+    pub streams: Vec<TcpStream>,
 }
 
 impl Sockets {
     /// Connects, and makes sure that all ranks run the same model: `connect_control_sockets`.
-    fn connect(me: u32, addresses: &Addresses, layers: u32, end: Instant) -> Result<Self> {
+    pub fn connect(me: u32, addresses: &Addresses, kind: u32, layers: u32, end: Instant) -> Result<Self> {
         let hello = |rank: u32| {
             let mut bytes = [0; 16];
-            for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([HANDSHAKE, rank, RANKS as u32, layers]) {
+            for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([kind, rank, RANKS as u32, layers]) {
                 to.copy_from_slice(&word.to_le_bytes());
             }
             bytes
@@ -135,7 +135,7 @@ impl Sockets {
 /// Connects with all others, and starts the thread that serves the kernels. All ranks have to call this within `START`.
 pub fn connect(me: u32, addresses: &Addresses, layers: u32, slab: Slab) -> Result<(Mesh, Sockets)> {
     let (slab, end) = (Arc::new(slab), Instant::now() + START);
-    let sockets = Sockets::connect(me, addresses, layers, end).during("the sockets")?;
+    let sockets = Sockets::connect(me, addresses, HANDSHAKE, layers, end).during("the sockets")?;
     // In the order of the pairs, as all ranks have to take them.
     let mut found: [Option<Link>; PEERS] = [None, None, None];
     for low in 0..RANKS as u32 {
@@ -172,7 +172,7 @@ fn link(at: (Ipv4Addr, u16), listens: bool, end: Instant, hope: Hope) -> Result<
     Ok(link)
 }
 
-/// `exchange_and_bind_direct_slabs` and `exchange_and_agree_wire_thresholds`
+/// `exchange_and_bind_direct_slabs`, and then the sizes.
 fn connect_slabs(me: u32, sockets: &Sockets, links: &mut [Link; PEERS], slab: &Arc<Slab>, end: Instant) -> Result<()> {
     // Whatever goes wrong here, the others hear of it.
     let mut offer = Offer { ready: true, ..Offer::default() };
@@ -196,8 +196,13 @@ fn connect_slabs(me: u32, sockets: &Sockets, links: &mut [Link; PEERS], slab: &A
     if !sockets.all(theirs.is_some(), end)? {
         return Err(trouble.unwrap_or_else(|| Error("the slabs of the ranks don't fit together".into())));
     }
+    agree_sizes(sockets, BOTH_RAILS, end)
+}
+
+/// `exchange_and_agree_wire_thresholds`
+pub fn agree_sizes(sockets: &Sockets, both_rails: u64, end: Instant) -> Result<()> {
     let mut mine = [0; 40];
-    let sizes = [BOTH_RAILS, OTHER_SIZES[0], ONE_PHASE, OTHER_SIZES[1], OTHER_SIZES[2]];
+    let sizes = [both_rails, OTHER_SIZES[0], ONE_PHASE, OTHER_SIZES[1], OTHER_SIZES[2]];
     for (to, size) in mine.as_chunks_mut::<8>().0.iter_mut().zip(sizes) {
         to.copy_from_slice(&size.to_le_bytes());
     }

@@ -1,4 +1,5 @@
-//! The thread that posts for the GPU: `GpuDirectRingProxy` of `gpu_direct_ring.cpp`, for four ranks behind a switch.
+//! The thread that posts for the GPU: `GpuDirectRingProxy` of `gpu_direct_ring.cpp`, for four ranks behind a switch or
+//! in a ring of cables.
 //!
 //! A kernel fills a slot and raises `ready`. This thread sees it, writes the pieces into the other ranks' slabs, adds
 //! this rank's share up if there is a sum, and raises `sent` when the cards have read everything. The kernels on the
@@ -10,8 +11,9 @@
 use crate::error::{Error, Result};
 use crate::layout::{Flag, PEERS, SLOTS, Slot, fault, reached, slot_of};
 use crate::link::{Direct, PATIENCE, Patience};
-use crate::rounds::{Job, Piece, both_rails, check, halves, turn};
+use crate::rounds::{Job, Piece, Way, around, both_rails, check, goes_around, halves, partner, source, turn, way};
 use crate::slab::{Slab, is_up, raise};
+use crate::sparknet::Writer;
 use crate::sum::{SHARED_OUT, Sum, Summer};
 use crate::{cpu, layout};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
@@ -56,17 +58,24 @@ pub struct Counts {
     pub writes: u64,
 }
 
+/// What this rank writes into the others' slabs with.
+pub enum Wires {
+    /// Both rails to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, through a switch.
+    Switch(Box<[[Direct; 2]; PEERS]>),
+    /// Cables to the rank before and the one after.
+    Cables(Writer),
+}
+
 /// The running thread.
 pub struct Server {
     slab: Arc<Slab>,
     seen: Arc<Seen>,
-    thread: Option<JoinHandle<[[Direct; 2]; PEERS]>>,
+    thread: Option<JoinHandle<Wires>>,
 }
 
 impl Server {
-    /// Starts the thread. `links` has the connections to rank `me ^ 1`, `me ^ 2` and `me ^ 3`. Without `cpus` it runs
-    /// anywhere.
-    pub fn start(me: u32, slab: Arc<Slab>, links: [[Direct; 2]; PEERS], cpus: Option<Cpus>) -> Result<Self> {
+    /// Starts the thread. Without `cpus` it runs anywhere.
+    pub fn start(me: u32, slab: Arc<Slab>, wires: Wires, cpus: Option<Cpus>) -> Result<Self> {
         // The helpers start first, so that they don't take this thread's CPU and priority over.
         let summer = match cpus {
             Some(Cpus { helpers: None, .. }) => Summer::alone(),
@@ -86,7 +95,8 @@ impl Server {
             let mut worker = Worker {
                 me,
                 slab: its_slab,
-                links,
+                cables: matches!(wires, Wires::Cables(_)),
+                wires,
                 seen: its_seen,
                 summer,
                 sends: [Sends { seq: 0, pending: 0, posting: false }; SLOTS],
@@ -95,7 +105,7 @@ impl Server {
                 last_in_phases: None,
             };
             worker.run();
-            worker.links
+            worker.wires
         };
         let thread = std::thread::Builder::new().name("ring".into()).spawn(run);
         let thread = thread.map_err(|error| Error(format!("can't start the ring's thread: {error}")))?;
@@ -126,19 +136,19 @@ impl Server {
     }
 
     /// Ends the thread and gives the connections back, unless it died.
-    pub fn stop(mut self) -> Option<[[Direct; 2]; PEERS]> {
+    pub fn stop(mut self) -> Option<Wires> {
         self.end()
     }
 
-    fn end(&mut self) -> Option<[[Direct; 2]; PEERS]> {
+    fn end(&mut self) -> Option<Wires> {
         self.seen.stop.store(true, Release);
         drop(self.seen.asleep.lock());
         self.seen.wake.notify_all();
-        let links = self.thread.take()?.join().ok();
-        if links.is_none() {
+        let wires = self.thread.take()?.join().ok();
+        if wires.is_none() {
             self.slab.stop_for(fault::SHUTDOWN);
         }
-        links
+        wires
     }
 }
 
@@ -173,7 +183,8 @@ enum Wave {
 struct Worker {
     me: u32,
     slab: Arc<Slab>,
-    links: [[Direct; 2]; PEERS],
+    wires: Wires,
+    cables: bool,
     seen: Arc<Seen>,
     summer: Summer,
     sends: [Sends; SLOTS],
@@ -236,13 +247,8 @@ impl Worker {
     /// One operation: `dispatch_slot`.
     fn serve(&mut self, slot: &Slot, at: usize, seq: u64) -> Step {
         let request = &slot.request;
-        let flags = request.flags.load(Relaxed);
-        let job = check(
-            request.op.load(Relaxed),
-            request.items.load(Relaxed),
-            request.width.load(Relaxed),
-            request.extra.load(Relaxed),
-        );
+        let (op, flags) = (request.op.load(Relaxed), request.flags.load(Relaxed));
+        let job = check(op, request.items.load(Relaxed), request.width.load(Relaxed), request.extra.load(Relaxed));
         let job = job.ok_or(fault::BAD_REQUEST)?;
         // The kernel waits for `sent` before it fills a slot again, so nothing of the slot should be on its way. If
         // phases are to keep the ranks apart, then nothing of the other slots may be either.
@@ -253,10 +259,15 @@ impl Worker {
                 && !(job.in_phases && it.last_still_comes(seq)))
         })?;
         self.sends[at] = Sends { seq, pending: 0, posting: true };
-        let ended = if job.in_phases {
-            self.in_phases(slot, at, seq, &job, flags)
+        let whole = job.first(0, self.me, 0);
+        let ended = if goes_around(op, job.in_phases, self.cables, both_rails(flags, whole.len, self.cables)) {
+            self.around(slot, at, seq, whole)
         } else {
-            self.at_once(slot, at, seq, &job, flags)
+            match way(op, job.in_phases, self.cables) {
+                Way::Phases => self.in_phases(slot, at, seq, &job, flags),
+                Way::TwoPhases => self.in_two_phases(slot, at, seq, &job, flags),
+                way => self.at_once(slot, at, seq, &job, flags, way),
+            }
         };
         self.sends[at].posting = false;
         ended?;
@@ -266,28 +277,30 @@ impl Worker {
     }
 
     /// Whether the last piece of the phases before is missing. The sender of the first phase could meet it at the
-    /// switch.
+    /// switch, or in a cable.
     fn last_still_comes(&self, seq: u64) -> bool {
+        let (_, area) = turn(self.me, PEERS as u32 - 1, if self.cables { Way::TwoPhases } else { Way::Phases });
         self.last_in_phases.is_some_and(|(last, both)| {
-            seq.wrapping_sub(last) < SLOTS as u64 && !came(&self.slab.slot(slot_of(last)).came[PEERS - 1], last, both)
+            seq.wrapping_sub(last) < SLOTS as u64
+                && !came(&self.slab.slot(slot_of(last)).came[area as usize], last, both)
         })
     }
 
     /// Everybody sends to everybody, and adds up what has to be: the `run_*` functions without `pairwise` in their
     /// names.
-    fn at_once(&mut self, slot: &Slot, at: usize, seq: u64, job: &Job, flags: u32) -> Step {
+    fn at_once(&mut self, slot: &Slot, at: usize, seq: u64, job: &Job, flags: u32, way: Way) -> Step {
         let waves = job.waves() as usize;
         let mut state = [Wave::Done; 4];
         state[..waves].fill(Wave::Waiting);
         let one = waves == 1;
         while state != [Wave::Done; 4] {
             // Each turn of this loop finishes something, so each one has the whole patience.
-            self.wait(|it, looks| {
+            let waited = self.wait(|it, looks| {
                 let mut moved = false;
                 for wave in 0..waves {
                     if state[wave] == Wave::Waiting && (one || is_up(&slot.wave_ready[wave].0, seq)) {
                         for step in 0..PEERS as u32 {
-                            let (to, area) = turn(it.me, step, false);
+                            let (to, area) = turn(it.me, step, way);
                             let raised = match (job.has_sum(), one) {
                                 (true, true) => &slot.part_came[area as usize],
                                 (true, false) => &slot.wave_part_came[area as usize][wave],
@@ -304,7 +317,7 @@ impl Worker {
                     {
                         raise(if one { &slot.summed.0 } else { &slot.wave_summed[wave].0 }, seq);
                         for step in 0..PEERS as u32 {
-                            let (_, area) = turn(it.me, step, false);
+                            let (_, area) = turn(it.me, step, way);
                             let piece = job.second(wave as u32, it.me);
                             it.post(
                                 at,
@@ -323,7 +336,10 @@ impl Worker {
                     it.reap_now_and_then(looks)?;
                 }
                 Ok(moved)
-            })?;
+            });
+            // A kernel of this rank says when a wave is in its place. The others can't know that it didn't.
+            let silent = !one && (0..waves).any(|wave| state[wave] == Wave::Waiting);
+            waited.map_err(|why| if why == fault::TOO_LATE && silent { fault::SILENT_GPU } else { why })?;
         }
         Ok(())
     }
@@ -345,7 +361,7 @@ impl Worker {
     ) -> bool {
         let (me, one) = (self.me, job.waves() == 1);
         let share = job.first(wave as u32, me, 0);
-        let both = both_rails(flags, share.len);
+        let both = both_rails(flags, share.len, self.cables);
         let has = |rail: usize| {
             let flag =
                 |area: usize| if one { &slot.part_came[area][rail] } else { &slot.wave_part_came[area][wave][rail] };
@@ -362,7 +378,7 @@ impl Worker {
             let (from, to) = parts[rail];
             let numbers = |start: u64| start as usize + 4 * from..start as usize + 4 * to;
             let sum = Sum {
-                parts: std::array::from_fn(|rank| match crate::rounds::source(me, rank as u32) {
+                parts: std::array::from_fn(|rank| match source(me, rank as u32) {
                     Some(area) => self.slab.incoming(at, area as usize, numbers(share.at)).cast_const().cast(),
                     None => self.slab.outgoing(at, numbers(share.from)).cast_const().cast(),
                 }),
@@ -394,9 +410,9 @@ impl Worker {
         })?;
         let mut both = false;
         for step in 0..PEERS as u32 {
-            let (to, area) = turn(me, step, true);
+            let (to, area) = turn(me, step, Way::Phases);
             let piece = job.first(0, to, area);
-            both = both_rails(flags, piece.len);
+            both = both_rails(flags, piece.len, self.cables);
             self.post(at, seq, area, placed(layout::outgoing(at), at, area, piece), &slot.came[area as usize], flags)?;
             let next = step as usize + 1;
             if next == PEERS {
@@ -416,6 +432,102 @@ impl Worker {
             })?;
         }
         self.last_in_phases = Some((seq, both));
+        Ok(())
+    }
+
+    /// Tells both neighbours in a ring of cables that this rank is ready, and waits for them. They hear it in the flags
+    /// of the first phase and the last one. `areas` has the neighbours in this order.
+    fn meet(&mut self, slot: &Slot, at: usize, seq: u64, areas: [u32; 2]) -> Step {
+        self.post_flag(at, seq, areas[0], &slot.phase[0])?;
+        self.post_flag(at, seq, areas[1], &slot.phase[2])?;
+        self.wait(|it, looks| {
+            let ready = is_up(&slot.phase[0].0, seq) && is_up(&slot.phase[2].0, seq);
+            if !ready && looks % 4 == 0 {
+                it.reap(areas[0] as usize)?;
+                it.reap(areas[1] as usize)?;
+            }
+            Ok(ready)
+        })
+    }
+
+    /// The same for a ring of cables: `run_direct_pairwise_3phase_var` with `is_ring4_`. Both neighbours come first, as
+    /// each has a cable of its own. What is for the opposite rank takes both cables, half of it each way, and waits
+    /// until they are free.
+    ///
+    /// Once both neighbours' pieces are there, all four ranks have begun this operation: either neighbour first had to
+    /// hear from both of its own, and one of these is the opposite rank.
+    fn in_two_phases(&mut self, slot: &Slot, at: usize, seq: u64, job: &Job, flags: u32) -> Step {
+        let me = self.me;
+        let near = [0, 1].map(|step| turn(me, step, Way::TwoPhases).1);
+        self.meet(slot, at, seq, near)?;
+        let mut both = false;
+        for step in 0..PEERS as u32 {
+            let (to, area) = turn(me, step, Way::TwoPhases);
+            if step == 2 {
+                self.wait(|it, looks| {
+                    let has_come = near.iter().all(|area| came(&slot.came[*area as usize], seq, both));
+                    if has_come || looks % 4 == 0 {
+                        it.reap(near[0] as usize)?;
+                        it.reap(near[1] as usize)?;
+                    }
+                    Ok(has_come && near.iter().all(|area| it.pending[*area as usize] == [0; 2]))
+                })?;
+            }
+            let piece = job.first(0, to, area);
+            both = both_rails(flags, piece.len, true);
+            self.post(at, seq, area, placed(layout::outgoing(at), at, area, piece), &slot.came[area as usize], flags)?;
+        }
+        self.last_in_phases = Some((seq, both));
+        Ok(())
+    }
+
+    /// Everybody's bytes for everybody, around a ring of cables: `run_direct_ring4_allgather`. One half goes this way
+    /// and the other one back, and each rank passes on what comes. So nothing goes through the memory of a CPU.
+    fn around(&mut self, slot: &Slot, at: usize, seq: u64, whole: Piece) -> Step {
+        let me = self.me;
+        let (one, two) = halves(whole, true);
+        let parts = [one, two.unwrap_or(one)];
+        // The ranks after this one and before it, and their areas.
+        let ways = [false, true];
+        let next = ways.map(|back| around(me, 0, back).0);
+        let areas = next.map(|rank| (rank ^ me) - 1);
+        self.meet(slot, at, seq, areas)?;
+        let pass = |it: &mut Self, step: u32, back: usize| {
+            let (_, there, here) = around(me, step, ways[back]);
+            let from = here.map_or(layout::outgoing(at), |area| layout::incoming(at, area as usize));
+            let piece = placed(from, at, there, parts[back]);
+            it.split(at, seq, areas[back], piece, &slot.wave_came[there as usize][back], true)
+        };
+        pass(self, 0, 0)?;
+        pass(self, 0, 1)?;
+        let mut steps = [0; 2];
+        while steps != [3; 2] {
+            self.wait(|it, looks| {
+                let mut moved = false;
+                for back in 0..2 {
+                    // What comes in this step is what the rank on the other side passes on in it.
+                    let (step, sender) = (steps[back], next[1 - back]);
+                    if step == 3 {
+                        continue;
+                    }
+                    let (_, area, _) = around(sender, step, ways[back]);
+                    if !came(&slot.wave_came[area as usize][back], seq, true) {
+                        continue;
+                    }
+                    if step < 2 {
+                        pass(it, step + 1, back)?;
+                    }
+                    raise(&slot.came[area as usize][back].0, seq);
+                    steps[back] += 1;
+                    moved = true;
+                }
+                if !moved {
+                    it.reap_now_and_then(looks)?;
+                }
+                Ok(moved)
+            })?;
+        }
+        self.last_in_phases = Some((seq, true));
         Ok(())
     }
 
@@ -442,7 +554,11 @@ impl Worker {
 
     /// Posts a piece for the peer of an area, on one rail or both, each with a flag after it: `post_direct_peer_split`.
     fn post(&mut self, at: usize, seq: u64, area: u32, piece: Piece, raised: &[Flag; 2], flags: u32) -> Step {
-        let (first, second) = halves(piece, both_rails(flags, piece.len));
+        self.split(at, seq, area, piece, raised, both_rails(flags, piece.len, self.cables))
+    }
+
+    fn split(&mut self, at: usize, seq: u64, area: u32, piece: Piece, raised: &[Flag; 2], both: bool) -> Step {
+        let (first, second) = halves(piece, both);
         self.write(at, seq, area, 0, Some(first), &raised[0])?;
         match second {
             Some(second) => self.write(at, seq, area, 1, Some(second), &raised[1]),
@@ -458,7 +574,11 @@ impl Worker {
     fn write(&mut self, at: usize, seq: u64, area: u32, rail: usize, piece: Option<Piece>, raised: &Flag) -> Step {
         let name = (at as u64) << SEQ_BITS | seq & ((1 << SEQ_BITS) - 1);
         let (area, flag) = (area as usize, self.slab.offset(&raised.0));
-        self.links[area][rail].write(piece, flag, seq, name).map_err(|error| self.say(&error))?;
+        let written = match &mut self.wires {
+            Wires::Switch(links) => links[area][rail].write(piece, flag, seq, name),
+            Wires::Cables(cables) => cables.write(partner(self.me, area as u32), rail, piece, flag, seq, name),
+        };
+        written.map_err(|error| self.say(&error))?;
         self.pending[area][rail] += 1;
         self.sends[at].pending += 1;
         self.total += 1;
@@ -480,7 +600,11 @@ impl Worker {
                 continue;
             }
             let mut names = [0; 16];
-            let count = self.links[area][rail].written(&mut names).map_err(|error| self.say(&error))?;
+            let written = match &mut self.wires {
+                Wires::Switch(links) => links[area][rail].written(&mut names),
+                Wires::Cables(cables) => cables.written(partner(self.me, area as u32), rail, &mut names),
+            };
+            let count = written.map_err(|error| self.say(&error))?;
             for name in &names[..count] {
                 let at = (name >> SEQ_BITS) as usize;
                 let known = at < SLOTS
@@ -547,17 +671,34 @@ fn placed(outgoing: usize, slot: usize, area: u32, piece: Piece) -> Piece {
 
 #[cfg(test)]
 mod tests {
-    use crate::rounds::{partner, turn};
+    use crate::rounds::{Way, around, partner, turn};
 
     #[test]
     fn both_sides_mean_the_same_area() {
         for me in 0..4 {
             for step in 0..3 {
-                for in_phases in [false, true] {
-                    let (to, area) = turn(me, step, in_phases);
+                for way in [Way::Turns, Way::FarFirst, Way::Phases, Way::TwoPhases] {
+                    let (to, area) = turn(me, step, way);
                     assert_eq!((partner(me, area), partner(to, area)), (to, me));
                 }
             }
+        }
+    }
+
+    /// Whatever a rank passes on is what came one step before, and it ends up in the area of the rank whose it is.
+    #[test]
+    fn everything_goes_around() {
+        for (me, back) in (0..4).flat_map(|me| [(me, false), (me, true)]) {
+            let (mut whose, mut rank) = (vec![me], me);
+            for step in 0..3 {
+                let (to, there, here) = around(rank, step, back);
+                assert_eq!(here.map_or(rank, |area| partner(rank, area)), me);
+                assert_eq!(partner(to, there), me);
+                whose.push(to);
+                rank = to;
+            }
+            whose.sort();
+            assert_eq!(whose, [0, 1, 2, 3]);
         }
     }
 }

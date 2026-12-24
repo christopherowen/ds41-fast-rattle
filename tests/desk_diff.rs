@@ -136,16 +136,26 @@ mod compares {
         if breaks {
             steps.truncate(random.below(steps.len() as u64) as usize);
         }
+        // The engine makes one token for `/health_generate`, and ends with it.
+        let is_probe = req.starts_with("GET /health_generate");
+        let first = if is_probe { steps.first().and_then(|(step, _)| step.first().copied()) } else { None };
+        if let Some(token) = first {
+            steps = vec![(vec![token], 2)];
+        }
+        let breaks = breaks && first.is_none();
         // The engine tells this number with its first news. If it is gone before, nobody knows it.
         let cached = if steps.is_empty() { 0 } else { random.below(9) as u32 };
         let refused = random.rarely(9);
-        // What the original gives if the engine makes so many of the steps.
-        let given = |count: usize| {
+        // What the original gives, or what it would if something else came last.
+        let given = |other: bool| {
             let mut made = results(&steps);
             if breaks {
                 made.push(Err(ffi::DS41_ERR_INTERNAL));
             }
-            made.truncate(count);
+            if other {
+                made.pop();
+                made.push(Err(ffi::DS41_ERR_ADMISSION));
+            }
             let mut engine = Script::new(made, cached);
             engine.most = room;
             if refused {
@@ -158,10 +168,10 @@ mod compares {
             let asked = engine.asked.lock().unwrap().take();
             (expected, asked)
         };
-        let count = steps.len() + breaks as usize;
-        let (expected, asked) = given(count);
+        let (expected, asked) = given(false);
         // The answer is over before the last step, and the engine has to be told.
-        let is_early = asked.is_some() && !refused && timeless(&given(count - 1).0) == timeless(&expected);
+        let has_more = first.is_none() && steps.len() + breaks as usize > 1;
+        let is_early = asked.is_some() && !refused && has_more && timeless(&given(true).0) == timeless(&expected);
 
         // What happens, the last thing first.
         let mut later = Vec::new();

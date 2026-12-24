@@ -253,6 +253,322 @@ mod requests {
     }
 }
 
+// Random requests for `/v1/responses`.
+#[cfg(test)]
+mod talks {
+    use super::requests::{anything, Random};
+
+    const TEXTS: [&str; 14] = [
+        "", "a", "Hello.", "é\u{1F600}", "a\\n\\\"b", "</think>", "<｜User｜>", " x ", "\\u0000", "{}", "<｜DSML｜ calls>",
+        "\\ud83e\\udd80", "語", "word",
+    ];
+
+    fn quoted(text: &str) -> String {
+        format!("\"{text}\"")
+    }
+    fn text(r: &mut Random) -> String {
+        quoted(r.pick(&TEXTS))
+    }
+    fn list(items: Vec<String>) -> String {
+        format!("[{}]", items.join(","))
+    }
+    fn object(fields: Vec<(&str, String)>, r: &mut Random) -> String {
+        let mut out = Vec::new();
+        for (name, value) in fields {
+            match r.below(400) {
+                0 => {}
+                1 => out.push(format!("\"{name}\":{}", anything(r, 1))),
+                2 => out.push(format!("\"{name}\":null")),
+                3 => out.push(format!("\"{name}\":{value},\"{name}\":{}", anything(r, 1))),
+                4 => out.push(format!("\"{name}\":{value},\"more\":{}", anything(r, 1))),
+                _ => out.push(format!("\"{name}\":{value}")),
+            }
+        }
+        format!("{{{}}}", out.join(","))
+    }
+
+    // Pictures of a few bytes that begin like a JPEG. One that goes on with `bad` can't be read.
+    fn picture(r: &mut Random) -> String {
+        const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut code = if r.rarely(30) { "" } else if r.rarely(12) { "/9j/YmFk" } else { "/9j/" }.to_string();
+        (0..4 * (1 + r.below(3))).for_each(|_| code.push(LETTERS[r.below(64) as usize] as char));
+        match r.below(40) {
+            0 => code.pop().map(|_| ()).unwrap(),
+            1 => code.push_str("===="),
+            2 => code.clear(),
+            3 => code.insert(1, '!'),
+            _ => {}
+        }
+        match r.below(50) {
+            0 => "https://example.com/a.png".into(),
+            1 => format!("data:image/gif;base64,{code}"),
+            2 => format!("data:image/png,{code}"),
+            3 => String::new(),
+            n if n < 20 => format!("data:image/jpeg;base64,{code}"),
+            _ => format!("data:image/png;base64,{code}"),
+        }
+    }
+
+    fn part(r: &mut Random, shows: bool) -> String {
+        if r.rarely(150) {
+            return anything(r, 1);
+        }
+        let kind = match r.below(if shows { 12 } else { 8 }) {
+            0 => "refusal",
+            1 => "text",
+            2 | 3 => "output_text",
+            4 if r.rarely(9) => r.pick(&["input_image", "input_file", "summary_text", ""]),
+            4..=7 => "input_text",
+            _ => "input_image",
+        };
+        let mut fields = vec![("type", quoted(kind))];
+        match kind {
+            "input_image" => {
+                fields.push(if r.rarely(40) { ("file_id", quoted("f1")) } else { ("image_url", quoted(&picture(r))) });
+                if r.rarely(4) {
+                    fields.push(("detail", r.pick(&["\"auto\"", "\"high\"", "null", "7"]).into()));
+                }
+            }
+            "refusal" => fields.push(("refusal", text(r))),
+            _ => fields.push(("text", text(r))),
+        }
+        object(fields, r)
+    }
+
+    fn content(r: &mut Random, shows: bool) -> String {
+        match r.below(100) {
+            0 => anything(r, 0),
+            n if n < 50 => text(r),
+            _ => list((0..r.below(4)).map(|_| part(r, shows)).collect()),
+        }
+    }
+
+    fn thoughts(r: &mut Random) -> String {
+        if r.rarely(60) {
+            return anything(r, 0);
+        }
+        let one = |r: &mut Random| {
+            let name = if r.rarely(12) { "words" } else { "text" };
+            object(vec![("type", quoted("summary_text")), (name, text(r))], r)
+        };
+        list((0..r.below(3)).map(|_| one(r)).collect())
+    }
+
+    const ARGUMENTS: [&str; 12] = [
+        "{}", "", " \\n", "{\\\"a\\\":1}", "{\\\"a\\\":\\\"b\\\",\\\"c\\\":[1,2.50,null]}",
+        "{\\\"a\\\":{\\\"b\\\":\\\"é\\\"}}",
+        "{\\\"a\\\":1,\\\"a\\\":2}", "{\\\"a\\\":true}", "{\\\"e\\\":1e5,\\\"f\\\":\\\"\\\"}", "[1]", "{", "7",
+    ];
+
+    // `calls` are the names of the calls so far. An answer mostly has one of them.
+    pub fn item(r: &mut Random, calls: &mut Vec<String>) -> String {
+        if r.rarely(300) {
+            return anything(r, 0);
+        }
+        let mut fields = Vec::new();
+        match r.below(20) {
+            0..=8 => {
+                let role = r.pick(&["user", "user", "user", "assistant", "assistant", "system", "developer"]);
+                let role = if r.rarely(150) { r.pick(&["tool", "", "User"]) } else { role };
+                if r.is() {
+                    fields.push(("type", quoted("message")));
+                }
+                fields.push(("role", quoted(role)));
+                fields.push(("content", content(r, role == "user")));
+                if r.rarely(6) {
+                    fields.push(("status", quoted("completed")));
+                }
+            }
+            9..=11 => {
+                fields.push(("type", quoted("reasoning")));
+                if r.is() {
+                    fields.push(("content", thoughts(r)));
+                }
+                fields.push(("summary", thoughts(r)));
+                if r.rarely(20) {
+                    fields.push(("encrypted_content", r.pick(&["\"abc\"", "null"]).into()));
+                }
+            }
+            12..=15 => {
+                let custom = r.rarely(3);
+                let id = format!("call_{}", r.below(1 << 20));
+                let again = r.rarely(12) && !calls.is_empty();
+                let id = if again { calls[r.below(calls.len() as u64) as usize].clone() } else { id };
+                let id = if r.rarely(200) { String::new() } else { id };
+                calls.push(id.clone());
+                fields.push(("type", quoted(if custom { "custom_tool_call" } else { "function_call" })));
+                fields.push(("call_id", quoted(&id)));
+                fields.push(("name", quoted(if r.rarely(200) { "" } else { r.pick(&["go", "look", "é b"]) })));
+                if custom {
+                    fields.push(("input", text(r)));
+                } else {
+                    let few = if r.rarely(60) { 12 } else { 9 };
+                    fields.push(("arguments", quoted(ARGUMENTS[r.below(few) as usize])));
+                }
+                if r.rarely(100) {
+                    fields.push(("namespace", text(r)));
+                }
+            }
+            _ if calls.is_empty() => {
+                fields.push(("type", quoted("message")));
+                fields.push(("role", quoted("user")));
+                fields.push(("content", text(r)));
+            }
+            _ => {
+                let kind = if r.rarely(3) { "custom_tool_call_output" } else { "function_call_output" };
+                let kind = if r.rarely(200) { r.pick(&["web_search_call", "item_reference", ""]) } else { kind };
+                let id = calls[r.below(calls.len() as u64) as usize].clone();
+                let id = if r.rarely(200) { "call_none".into() } else { id };
+                fields.push(("type", quoted(kind)));
+                fields.push(("call_id", quoted(&id)));
+                fields.push(("output", content(r, true)));
+            }
+        }
+        // The names of the fields may come in any order.
+        if r.rarely(3) {
+            fields.reverse();
+        }
+        object(fields, r)
+    }
+
+    fn tool(r: &mut Random, name: &str) -> String {
+        if r.rarely(300) {
+            return anything(r, 0);
+        }
+        let custom = r.rarely(3);
+        let kind = if custom { "custom" } else { "function" };
+        let kind = if r.rarely(100) { r.pick(&["web_search", "", "mcp"]) } else { kind };
+        let mut fields = vec![("type", quoted(kind)), ("name", quoted(name))];
+        if r.is() {
+            fields.push(("description", if r.rarely(9) { "\"\"".into() } else { text(r) }));
+        }
+        if custom {
+            let format = match r.below(12) {
+                0..=3 => None,
+                4..=6 => Some("{\"type\":\"text\"}".to_string()),
+                7 => Some("null".to_string()),
+                8 if r.rarely(4) => Some("{\"type\":\"grammar\",\"syntax\":\"lark\"}".to_string()),
+                _ => {
+                    let syntax = r.pick(&["lark", "regex"]);
+                    Some(format!("{{\"type\":\"grammar\",\"syntax\":\"{syntax}\",\"definition\":{}}}", text(r)))
+                }
+            };
+            fields.extend(format.map(|it| ("format", it)));
+        } else {
+            let schemas = [
+                "{}", "null", "{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}}", "{\"b\":1.50}",
+            ];
+            if !r.rarely(5) {
+                fields.push(("parameters", r.pick(&schemas).into()));
+            }
+            if r.is() {
+                fields.push(("strict", r.pick(&["true", "false", "null", "7"]).into()));
+            }
+        }
+        if r.rarely(60) {
+            fields.push(("defer_loading", r.pick(&["true", "false", "null"]).into()));
+        }
+        object(fields, r)
+    }
+
+    // The body of a request. `calls` are the names of the calls in the earlier responses.
+    pub fn body(r: &mut Random, calls: &mut Vec<String>, previous: Option<&str>) -> String {
+        const EFFORTS: [&str; 8] = [
+            "{\"effort\":\"low\"}", "{\"effort\":\"none\",\"summary\":\"auto\"}", "{\"effort\":40}",
+            "{\"summary\":\"auto\"}", "{}",
+            "{\"generate_summary\":null,\"effort\":\"max\"}", "{\"effort\":\"minimal\",\"other\":false}",
+            "{\"effort\":101}",
+        ];
+        const ALL: [(&str, &[&str]); 30] = [
+            ("model", &["\"deepseek\"", "\"\"", "null"]),
+            ("instructions", &["\"Be kind.\"", "\"\"", "null", "\"a\\nb\""]),
+            ("stream", &["true", "false", "null"]),
+            ("store", &["false", "false", "true", "null"]),
+            ("parallel_tool_calls", &["true", "false", "null"]),
+            ("background", &["false", "null", "false", "false", "true"]),
+            ("max_output_tokens", &["1", "50", "9223372036854775807", "null", "007", "3000", "16"]),
+            ("max_output_tokens", &["0", "1.0", "9223372036854775808", "-1", "1e3"]),
+            ("temperature", &["0", "1", "0.7", "null", "1.0", "0.123456789", "2"]),
+            ("temperature", &["-1", "3", "1e999", "\"1\""]),
+            ("top_p", &["1", "0.9", "null", "0.25", "5e-1"]),
+            ("seed", &["7", "18446744073709551615", "null", "-1", "1.5"]),
+            ("metadata", &["{}", "{\"a\":\"b\"}", "null", "{\"é\":\"語\",\"x\":\"\"}"]),
+            ("metadata", &["{\"a\":1}", "[]", "{\"a\":null}"]),
+            ("reasoning", &EFFORTS),
+            ("reasoning", &EFFORTS),
+            ("text", &["{\"format\":{\"type\":\"text\"}}", "{\"verbosity\":\"medium\"}", "{}", "{\"format\":null}"]),
+            ("text", &["{\"format\":{\"type\":\"json_object\"}}", "{\"verbosity\":\"low\"}", "{\"x\":1}"]),
+            ("truncation", &["\"disabled\"", "null", "\"disabled\"", "\"auto\""]),
+            ("include", &["[]", "[\"reasoning.encrypted_content\"]", "null"]),
+            ("include", &["[\"reasoning.encrypted_content\",\"reasoning.encrypted_content\"]", "[\"x\"]", "[7]", "{}"]),
+            ("service_tier", &["\"auto\"", "\"default\"", "null", "\"auto\"", "\"flex\""]),
+            ("stream_options", &["{}", "null", "{\"include_obfuscation\":false}", "{\"include_obfuscation\":true}"]),
+            ("top_logprobs", &["0", "0.0", "-0", "null", "0e5", "1", "1e-400"]),
+            ("user", &["\"u\"", "7", "null"]),
+            ("safety_identifier", &["\"s\""]),
+            ("prompt_cache_key", &["\"k\"", "{}"]),
+            ("client_metadata", &["{\"a\":[1]}"]),
+            ("conversation", &["null", "null", "\"c\""]),
+            ("max_tool_calls", &["null", "null", "3"]),
+        ];
+        let mut fields = Vec::new();
+        let count = r.below(8);
+        let input = match r.below(30) {
+            0 => anything(r, 0),
+            1 => "[]".into(),
+            n if n < 7 => text(r),
+            _ => list((0..count).map(|_| item(r, calls)).collect()),
+        };
+        fields.push(("input", input));
+        if let Some(id) = previous {
+            fields.push(("previous_response_id", quoted(id)));
+        }
+        for _ in 0..r.below(6) {
+            let (name, values) = r.pick(&ALL);
+            fields.push((name, r.pick(values).into()));
+        }
+        let names = ["go", "look", "é b", "patch", "go"];
+        let most = if r.rarely(15) { 6 } else { 5 };
+        let many = r.below(most);
+        if r.is() {
+            fields.push(("tools", list((0..many).map(|at| tool(r, names[at as usize])).collect())));
+        }
+        if r.rarely(3) {
+            let choice = match r.below(12) {
+                0 => anything(r, 0),
+                1..=5 => r.pick(&["\"auto\"", "\"none\"", "\"required\"", "\"any\"", "null"]).into(),
+                _ => {
+                    let kind = r.pick(&["function", "function", "function", "custom", "custom", "mcp"]);
+                    format!("{{\"type\":\"{kind}\",\"name\":\"{}\"}}", r.pick(&names))
+                }
+            };
+            fields.push(("tool_choice", choice));
+        }
+        if r.rarely(30) {
+            // At the limits of `metadata`.
+            let (pairs, key, value) = (r.pick(&[1, 16, 17]), r.pick(&[60, 61, 62]), r.pick(&[511, 512, 513]));
+            let (key, value) = ("é".repeat(key), "語".repeat(value));
+            let pairs = (0..pairs).map(|at| format!("\"{key}{at:3}\":\"{value}\"")).collect::<Vec<_>>();
+            fields.push(("metadata", format!("{{{}}}", pairs.join(","))));
+        }
+        if r.is() {
+            fields.reverse();
+        }
+        if r.rarely(80) {
+            fields.push((r.pick(&["prompt", "context_management", "n", "é'", "Input"]), "\"x\"".into()));
+        }
+        let mut out = object(fields, r);
+        if r.rarely(60) {
+            let mut at = r.below(out.len() as u64) as usize;
+            while !out.is_char_boundary(at) {
+                at -= 1;
+            }
+            out = if r.is() { out[..at].to_string() } else { format!("{}{}", &out[..at], r.pick(&["}", ",", "x"])) };
+        }
+        out
+    }
+}
+
 // Answers, and an engine that makes them.
 #[cfg(test)]
 mod scripts {

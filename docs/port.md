@@ -57,15 +57,14 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- `/v1/responses`. `answers` writes its answers and `replies` keeps them, but `intake` doesn't read its requests yet, nor
-  those that fetch, delete or cancel an answer. They get 404.
+- `/v1/responses`. `responses` reads its requests, `answers` writes its answers and `replies` keeps them, but `intake` and
+  `desk` don't use them yet. So creating, fetching, deleting and cancelling an answer all get 404.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
-  and gets `DS41_SPARKNET_MAP`, which is off by default. The engine and the launcher have it: `cards`, `settings`,
-  `launch/start.sh`. The mover's part is being written: `mover-ring` calls the verbs itself, and expects that each rank
-  reaches every other one. A first start needs it, since the four Sparks that are there for that are cabled so.
+- Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
+  the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
+  with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
 
 ## Where it differs from the C++ on purpose
 
@@ -237,6 +236,12 @@ Not in it yet:
   stream only learns that when its next token is due or comes, up to nine tenths of the gap later.
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
+- **`responses`, numbers.** The answer repeats `temperature` and `top_p` with the digits that the request has. The server's
+  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679.
+- **`responses`, pictures.** They are only taken out of the request, and read later. So if a picture is broken and
+  something after it is wrong too, the client is told of the second. The server's Rust tells of the first.
+- **`responses`, a name that is in an object twice.** Only its last value counts, as in all of `json`. The server's Rust
+  looks at both, so it can refuse a request for the first one.
 - **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
   trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
 - **`schema`, which reason.** A schema that isn't supported is refused, and nothing says why. The C++'s server, which is
@@ -339,6 +344,31 @@ Not in it yet:
 - **`desk`, cached tokens when the engine is gone.** If the engine told nothing about a request, a stream says 0 cached
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
+
+## What a request costs to read
+
+Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
+the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB,
+from the first byte to the prompt in tokens, on a core of an x86-64 machine. They were measured with `tests/desk_run`,
+five times each, and the least counts:
+
+| Body | ns per byte |
+|---|---|
+| One call of a tool with many short arguments | 510 |
+| One tool with a large schema | 125 |
+| Text of one letter, of spaces only, or in Chinese | 105 to 110 |
+| Text with marks of the prompt's format | 86 |
+| Text in English words, in one message or in pieces of 64 bytes | 56 to 66 |
+| Many tools, many calls with answers that belong to none, names that nobody knows | 59 to 76 |
+| Many messages, many pieces of text in one message, a prompt in tokens | 28 to 49 |
+| Numbers, or JSON that ends too soon | 2 to 24 |
+
+- **The arguments of a call cost the most,** since each becomes a line of the prompt that is much longer than itself:
+  `"a1":1,` has seven bytes, and its line has a mark at both ends. 4 MB take 2.1 s, and 32 MB would take about 16 s.
+- **A body in chunks of one byte** costs 165 to 218 ns for each byte that it holds, measured once with 1 MB.
+- **Many calls with their answers** took time with the square of their number until `5946711`. Reading and ordering
+  32,768 of them now takes 0.12 s.
+- **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
 
 ## What a first start needs
 

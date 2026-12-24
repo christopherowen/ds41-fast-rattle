@@ -1,0 +1,185 @@
+//! What a request wants, once its fields and tools are read.
+
+ghost { from Rattle.answers.specs use quoted, quoted_or_null };
+ghost { from Rattle.json.specs use written };
+ghost {
+    from Rattle.responses.specs use
+        chat_of, effort_said, if_there, number_said, read, says, text_said, want_with
+};
+
+use crate::fields::{ignored_in, wrong_request};
+use crate::talk::items_of;
+use crate::tools::{advised, custom_names, push_ignored, read_choice, read_tools, shown_tools, Choice, Tools};
+use crate::words::{copy_of, words};
+use crate::Wrong;
+use answers::write::push_quoted;
+use ask::params::{field, given, text_in};
+use ask::python::number_text;
+use ask::tool::picked_out;
+use json::write::to_json;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+/// What a request wants. The values that the answer repeats are JSON already.
+#[derive(Drop)]
+#[total]
+pub struct Want {
+    /// The numbers for the drawing of tokens and the tools, as `/v1/chat/completions` has them.
+    pub chat: Json,
+    pub input: Vec<Json>,
+    pub instructions: Option<Vec<u8>>,
+    /// The name of the response that the conversation goes on with.
+    pub previous: Option<Vec<u8>>,
+    pub streams: bool,
+    pub stores: bool,
+    /// Whether the model may call several tools.
+    pub parallel: bool,
+    pub custom: Vec<Vec<u8>>,
+    pub metadata: Vec<u8>,
+    pub effort: Vec<u8>,
+    pub temperature: Vec<u8>,
+    pub top_p: Vec<u8>,
+    pub choice: Vec<u8>,
+    pub tools: Vec<u8>,
+    /// What does nothing here, and what the model only gets as advice.
+    pub ignored: Vec<Vec<u8>>,
+    pub advisory: Vec<Vec<u8>>,
+}
+
+#[total]
+fn says(root: &Json, name: &[u8], usual: bool) -> bool
+    ensures { result ≡ says root.now name.now usual }
+{
+    match given(root, name) {
+        Some(Json::Bool(is)) => *is,
+        _ => usual,
+    }
+}
+
+#[total]
+fn text_said(root: &Json, name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ text_said root.now name.now }
+{
+    match text_in(given(root, name)) {
+        Some(text) => Some(words(text)),
+        None => None,
+    }
+}
+
+/// The name of an effort. A number has none.
+#[total]
+fn effort_said(effort: Option<&Json>) -> Vec<u8>
+    ensures { result ≡ effort_said (elim effort [ Some effort ↦ Some effort.now | None ↦ None ]) }
+{
+    let mut out = Vec::new();
+    match text_in(effort) {
+        Some(text) => push_quoted(&mut out, text),
+        None => out.extend_from_copies(b"null"),
+    }
+    out
+}
+
+/// A number of the request, or 1.
+#[total]
+fn number_said(value: Option<&Json>) -> Vec<u8>
+    ensures { result ≡ number_said (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Num(text)) => number_text(text),
+        _ => words(b"1"),
+    }
+}
+
+#[total]
+fn push_if_there(out: &mut Vec<Entry>, name: &[u8], value: Option<&Json>)
+    ensures { out.new ≡ out.old ++ if_there name.now (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    if let Some(value) = value {
+        out.push(Entry { key: words(name), value: copy_of(value) });
+    }
+}
+
+#[total]
+fn effort_in(root: &Json) -> Option<&Json>
+    ensures {
+        elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ specs.effort_in root.now
+    }
+{
+    given(given(root, b"reasoning")?, b"effort")
+}
+
+/// The fields that `/v1/chat/completions` has too, by the names that they have there.
+#[total]
+fn chat_of(root: &Json, tools: Json, choice: Json) -> Json
+    ensures { result ≡ chat_of root.now tools choice }
+{
+    let mut out = Vec::new();
+    push_if_there(&mut out, b"max_completion_tokens", given(root, b"max_output_tokens"));
+    push_if_there(&mut out, b"temperature", given(root, b"temperature"));
+    push_if_there(&mut out, b"top_p", given(root, b"top_p"));
+    push_if_there(&mut out, b"seed", given(root, b"seed"));
+    push_if_there(&mut out, b"reasoning_effort", effort_in(root));
+    out.push(Entry { key: words(b"tools"), value: tools });
+    out.push(Entry { key: words(b"tool_choice"), value: choice });
+    Json::Obj(out)
+}
+
+/// The JSON of a field, or a usual value.
+#[total]
+fn json_or(value: Option<&Json>, usual: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.json_or (elim value [ Some value ↦ Some value.now | None ↦ None ]) usual.now }
+{
+    match value {
+        Some(value) => to_json(value, false),
+        None => words(usual),
+    }
+}
+
+/// `parse_request`: what a request wants, or the first thing that is wrong with it. `keeps` says that this server
+/// stores responses.
+#[total]
+pub fn read(root: Json, keeps: bool) -> Result<Want, Wrong>
+    ensures { result ≡ read root keeps }
+{
+    if let Some(wrong) = wrong_request(&root, keeps) {
+        return Err(wrong);
+    }
+    let tools = read_tools(given(&root, b"tools"))?;
+    let choice = read_choice(given(&root, b"tool_choice"), &tools)?;
+    let mut ignored = ignored_in(&root);
+    push_ignored(&mut ignored, &tools.list);
+    let advisory = advised(&tools.list, &choice);
+    let custom = custom_names(&tools.list);
+    let (shown, echo) = shown_tools(tools.list);
+    let chat = chat_of(&root, shown, choice.shown);
+    let (instructions, previous) = (text_said(&root, b"instructions"), text_said(&root, b"previous_response_id"));
+    let (streams, stores) = (says(&root, b"stream", false), says(&root, b"store", keeps));
+    let parallel = says(&root, b"parallel_tool_calls", true);
+    let metadata = json_or(given(&root, b"metadata"), b"{}");
+    let effort = effort_said(effort_in(&root));
+    let (temperature, top_p) = (number_said(given(&root, b"temperature")), number_said(given(&root, b"top_p")));
+    let said = json_or(given(&root, b"tool_choice"), b"\"auto\"");
+    let tools = to_json(&echo, false);
+    let input = match root {
+        Json::Obj(entries) => items_of(picked_out(b"input", entries).0),
+        _ => Vec::new(),
+    };
+    Ok(Want {
+        chat,
+        input,
+        instructions,
+        previous,
+        streams,
+        stores,
+        parallel,
+        custom,
+        metadata,
+        effort,
+        temperature,
+        top_p,
+        choice: said,
+        tools,
+        ignored,
+        advisory,
+    })
+}

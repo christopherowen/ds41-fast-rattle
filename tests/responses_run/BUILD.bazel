@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads requests of /v1/responses, for tests/responses_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "responses_run",
+    deps = [
+        "//ask",
+        "//json",
+        "//responses",
+        "//tests/frames",
+        "@rattle//library/std",
+    ],
+)

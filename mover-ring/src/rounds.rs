@@ -10,6 +10,8 @@ pub const AREA: u64 = 12_582_912;
 const HALF: u64 = AREA / 2;
 /// From this many bytes on, a piece goes over both rails: `kGpuDirectRingRsbalMinBytes`.
 pub const BOTH_RAILS: u64 = 24_576;
+/// The same if the ranks have cables to their neighbours only.
+pub const BOTH_CABLES: u64 = 4_096;
 /// Pieces with more bytes than this go in phases: `kGpuDirectRingPairwiseMinBytes`.
 pub const ONE_PHASE: u64 = 524_288;
 
@@ -130,14 +132,53 @@ pub fn partner(me: u32, area: u32) -> u32 {
     me ^ (area + 1)
 }
 
-/// Whom `me` sends to in a step, and in which area that one gets it.
-pub fn turn(me: u32, step: u32, in_phases: bool) -> (u32, u32) {
-    if in_phases {
-        (partner(me, step), step)
-    } else {
-        let to = (me + step + 1) % 4;
-        (to, (to ^ me) - 1)
+/// In which order a rank serves the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// No two ranks start with the same one.
+    Turns,
+    /// The same, but the opposite rank of a ring of cables comes first, because its piece has to go through another.
+    FarFirst,
+    /// One partner after the other.
+    Phases,
+    /// Both neighbours of a ring of cables at once, and then the opposite rank.
+    TwoPhases,
+}
+
+/// The order for an operation. `cables` says that each rank has cables to its neighbours only.
+pub fn way(op: u32, in_phases: bool, cables: bool) -> Way {
+    match (in_phases, cables) {
+        (true, false) => Way::Phases,
+        (true, true) => Way::TwoPhases,
+        (false, true) if !matches!(op, 4 | 6 | 8) => Way::FarFirst,
+        (false, _) => Way::Turns,
     }
+}
+
+/// Whom `me` sends to in a step, and in which area that one gets it.
+pub fn turn(me: u32, step: u32, way: Way) -> (u32, u32) {
+    let step = step as usize;
+    let far = match way {
+        Way::Phases => return (partner(me, step as u32), step as u32),
+        Way::TwoPhases => return (partner(me, [0, 2, 1][step]), [0, 2, 1][step]),
+        Way::Turns => [1, 2, 3][step],
+        Way::FarFirst => [2, 1, 3][step],
+    };
+    let to = (me + far) % 4;
+    (to, (to ^ me) - 1)
+}
+
+/// Whether everybody's bytes go around a ring of cables, one half each way, instead of straight to all others:
+/// `run_direct_ring4_allgather`. `both` says whether they may use both rails.
+pub fn goes_around(op: u32, in_phases: bool, cables: bool, both: bool) -> bool {
+    op == 8 && in_phases && cables && both
+}
+
+/// Whom `me` sends to in a step if they do, in which area that one gets it, and in which area `me` has it, or `None` for
+/// its own bytes. The second half goes `back`, to the rank before.
+pub fn around(me: u32, step: u32, back: bool) -> (u32, u32, Option<u32>) {
+    let (to, from) = if back { ((me + 3) % 4, (me + step) % 4) } else { ((me + 1) % 4, (me + 4 - step) % 4) };
+    (to, (to ^ from) - 1, source(me, from))
 }
 
 /// Where `me` has the piece of `rank`, or `None` if that is its own: `ring_peer_index`.
@@ -146,8 +187,8 @@ pub fn source(me: u32, rank: u32) -> Option<u32> {
 }
 
 /// Whether a piece goes over both rails: `ring_use_dual_rail`.
-pub fn both_rails(flags: u32, len: u64) -> bool {
-    flags % 2 == 1 && len >= BOTH_RAILS
+pub fn both_rails(flags: u32, len: u64, cables: bool) -> bool {
+    flags % 2 == 1 && len >= if cables { BOTH_CABLES } else { BOTH_RAILS }
 }
 
 /// What each rail takes of a piece.

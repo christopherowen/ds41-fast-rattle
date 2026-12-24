@@ -1,0 +1,54 @@
+-- Answers that need no engine.
+
+from Prim.Native.String use String
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs use quoted, response_error
+from Rattle.http.specs use answer
+from Rattle.http.types use BadRequest, Fine, JsonText, NotFound, Status
+from Rattle.json.specs use ascii, message
+from Rattle.json.types use Wrong as NoJson
+from Rattle.responses.types use Long, Missing, NoParent, Reason, Unknown, Unsupported, Value, Wrong
+from RattleGenerated.Prelude use None, Option, Some
+from std.List use List, ◌++◌
+
+abbrev pub code_of : Reason → List ℕ
+code_of Value = ascii "invalid_value"
+code_of Unsupported = ascii "unsupported_parameter"
+code_of Unknown = ascii "unknown_parameter"
+code_of Missing = ascii "missing_required_parameter"
+code_of NoParent = ascii "previous_response_not_found"
+code_of Long = ascii "context_length_exceeded"
+
+abbrev pub said : Status → (kind : List ℕ) (param code : Option (List ℕ)) (message : List ℕ) → List ℕ
+said status kind param code message = answer status JsonText (response_error kind param code message)
+
+abbrev pub bad : (param code : Option (List ℕ)) (message : List ℕ) → List ℕ
+bad param code message = said BadRequest (ascii "invalid_request_error") param code message
+
+abbrev pub refused : Wrong → List ℕ
+refused wrong = bad (Some wrong.param) (Some (code_of wrong.reason)) wrong.message
+
+abbrev pub no_json : (text : List ℕ) → NoJson → List ℕ
+no_json text wrong = bad None (Some (ascii "invalid_json")) (ascii "Invalid JSON: " ++ message text wrong)
+
+abbrev pub not_found : (id : List ℕ) → List ℕ
+not_found id = said NotFound (ascii "invalid_request_error") None (Some (ascii "response_not_found"))
+  (ascii "Response with id '" ++ (id ++ ascii "' not found."))
+
+abbrev pub deleted : (id : List ℕ) → List ℕ
+deleted id = answer Fine JsonText
+  (ascii "{\"id\":" ++ (quoted id ++ ascii ",\"object\":\"response\",\"deleted\":true}"))
+
+abbrev pub no_cancel : List ℕ
+no_cancel = bad None None
+  (ascii "Only background responses can be cancelled, and background mode is not supported; "
+    ++ ascii "close the connection to cancel")
+
+abbrev pub no_query : List ℕ
+no_query = bad (Some (ascii "query")) (Some (ascii "unsupported_parameter"))
+  (ascii "Query parameters (stream, include, starting_after) are not supported; "
+    ++ ascii "the stored object is returned")
+
+abbrev pub nowhere : (method path : List ℕ) → List ℕ
+nowhere method path = said NotFound (ascii "invalid_request_error") None None
+  (ascii "Unknown route: " ++ (method ++ (ascii " " ++ path)))

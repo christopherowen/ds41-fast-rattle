@@ -1,0 +1,83 @@
+//! Texts from pieces, and copies of values.
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost { from Rattle.responses.specs use in_list, member, wrong };
+
+use crate::{Reason, Wrong};
+use json::message::push_number;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+#[total]
+pub fn words(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(text);
+    out
+}
+
+/// Three texts as one.
+#[total]
+pub fn joined(first: &[u8], second: &[u8], third: &[u8]) -> Vec<u8>
+    ensures { result ≡ first.now ++ (second.now ++ third.now) }
+{
+    let mut out = words(first);
+    out.extend_from_copies(second);
+    out.extend_from_copies(third);
+    out
+}
+
+/// `PATH.NAME`
+#[total]
+pub fn member(path: &[u8], name: &[u8]) -> Vec<u8>
+    ensures { result ≡ member path.now name.now }
+{
+    joined(path, b".", name)
+}
+
+/// `PATH[AT]`
+#[total]
+pub fn in_list(path: &[u8], at: usize) -> Vec<u8>
+    ensures { result ≡ in_list path.now at }
+{
+    let mut out = joined(path, b"[", b"");
+    push_number(&mut out, at as u64);
+    out.push(b']');
+    out
+}
+
+#[total]
+pub fn wrong(reason: Reason, param: &[u8], message: &[u8]) -> Wrong
+    ensures { result ≡ wrong reason param.now message.now }
+{
+    Wrong { reason, param: words(param), message: words(message) }
+}
+
+/// The same value once more.
+#[total]
+pub fn copy_of(value: &Json) -> Json
+    ensures { result ≡ value.now }
+{
+    match value {
+        Json::Null => Json::Null,
+        Json::Bool(is) => Json::Bool(*is),
+        Json::Num(text) => Json::Num(words(text)),
+        Json::Str(text) => Json::Str(words(text)),
+        Json::Arr(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.push(copy_of(item));
+            }
+            Json::Arr(out)
+        }
+        Json::Obj(entries) => {
+            let mut out = Vec::new();
+            for entry in entries {
+                out.push(Entry { key: words(&entry.key), value: copy_of(&entry.value) });
+            }
+            Json::Obj(out)
+        }
+    }
+}

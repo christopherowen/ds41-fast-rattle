@@ -1,9 +1,10 @@
 #!/bin/bash
-# In the container: four.sh PROGRAMS CARDS_RUN FOLDER [TABLES] fills the folder for `four.py`: the stand-ins for CUDA,
-# whose kernels can really run, and for libibverbs, four packs, and `mover`, `digests` and `ringed` from PROGRAMS. CARDS_RUN is
-# what bazel builds from `tests/cards_run`, and TABLES what `engram/tables.sh` makes. Only `mover` needs these.
+# In the container: four.sh PROGRAMS CARDS_RUN FOLDER [TABLES [SPARKNET]] fills the folder for `four.py`: the stand-ins
+# for CUDA, whose kernels can really run, and for libibverbs, four packs, and `mover`, `digests` and `ringed` from
+# PROGRAMS. CARDS_RUN is what bazel builds from `tests/cards_run`, and TABLES what `engram/tables.sh` makes. `ringed`
+# doesn't need these. SPARKNET is the tree of dgx-spark-networking at v0.8.0, for a ring of cables.
 set -e
-here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3; tables=$4
+here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3; tables=$4; sparknet=$5
 mkdir -p "$folder/pack" "$folder/verbs"
 if [ ! -f "$folder/libcuda.so.1" ] || [ -n "$AGAIN" ]; then
     LIVE=1 ONLY_STAND_INS=1 "$here/build.sh" - "$folder" "$folder"
@@ -12,6 +13,7 @@ if [ ! -f "$folder/libcuda.so.1" ] || [ -n "$AGAIN" ]; then
     g++ -std=c++17 -O2 -Wall -Wextra -shared -fPIC "$here/verbs/slow.cpp" -o "$folder/verbs/libslow.so" -ldl
     g++ -std=c++20 -O2 -Wall -Wextra -shared -fPIC "$here/memory.cpp" -o "$folder/libmemory.so" -ldl
 fi
+if [ -n "$sparknet" ]; then "$here/verbs/sparknet.sh" "$sparknet" "$folder/verbs"; fi
 for rank in 0 1 2 3; do
     [ -f "$folder/pack/rank$rank.ds41" ] || python3 "$here/fake_pack.py" "$folder/pack/rank$rank.ds41" $rank
 done

@@ -2,10 +2,12 @@
 //!
 //! The input and the output are words of four bytes, the lowest first. A long number has its low half first.
 //!
-//! - 0, `op`, a long `items`, `width`, `extra`, `flags`. The answer is 0, or 1 with the count of waves, whether it goes
-//!   in phases, whether there is a sum, and then for each rank and each wave its three steps, and three more for the
-//!   sums. A step is the rank that gets something, the area that it gets it in, and the first rail's piece and the
-//!   second's: `from`, `at`, `len`.
+//! - 0, `op`, a long `items`, `width`, `extra`, `flags`, and whether this is a ring of cables. The answer is 0, or 1
+//!   with the count of waves, whether it goes in phases, whether there is a sum, whether it goes around, and then for each
+//!   rank and each wave its three steps, and three more for the sums. A step is the rank that gets something, the area
+//!   that it gets it in, and the first rail's piece and the second's: `from`, `at`, `len`. If it goes around, then each
+//!   rank has three steps this way and three back instead. Such a step is the rank that gets something, its area, where
+//!   the sender has it (0 for its payload, or the number of its area and 1), and `from`, `at`, `len`.
 //! - 1, a long `all`, a long `count`, `rounded`. The answer is the operation for this sum.
 //! - 2, a long `all`, a long `most`, a long `nth`. The answer is 0, or 1 with a long start and a long length.
 //! - 3, a long `len`. The answer is whether the next operation may be asked for ahead.
@@ -14,7 +16,10 @@
 
 #![targets("x86_64-linux")]
 
-use rounds::{both_rails, check, chunk, halves, hop, may_overlap, op_for_sum, quarter_sent, source, turn, Job, Piece};
+use rounds::{
+    around, both_rails, check, chunk, goes_around, halves, hop, may_overlap, op_for_sum, quarter_sent, source, turn,
+    way, Job, Piece,
+};
 use std::io;
 use std::vec::Vec;
 
@@ -58,6 +63,7 @@ fn main() -> u8 {
 fn plan(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     let (op, items) = (next(input, at), long(input, at));
     let (width, extra, flags) = (next(input, at), next(input, at), next(input, at));
+    let cables = next(input, at) != 0;
     let Some(job) = check(op, items, width, extra) else {
         put(output, 0);
         return;
@@ -66,28 +72,62 @@ fn plan(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     put(output, job.waves());
     put(output, job.in_phases as u32);
     put(output, job.has_sum() as u32);
+    let whole = job.first(0, 0, 0);
+    let circles = goes_around(op, job.in_phases, cables, both_rails(flags, whole.len, cables));
+    put(output, circles as u32);
+    if circles {
+        for me in 0..4 {
+            put_circle(me, &whole, false, output);
+            put_circle(me, &whole, true, output);
+        }
+        return;
+    }
+    let way = way(op, job.in_phases, cables);
     for me in 0..4 {
         for wave in 0..job.waves() {
             for step in 0..3 {
-                let (to, area) = turn(me, step, job.in_phases);
-                put_step(to, area, job.first(wave, to, area), flags, output);
+                let (to, area) = turn(me, step, way);
+                put_step(to, area, job.first(wave, to, area), flags, cables, output);
             }
             if job.has_sum() {
                 for step in 0..3 {
-                    let (to, area) = turn(me, step, job.in_phases);
-                    put_step(to, area, job.second(wave, me), flags, output);
+                    let (to, area) = turn(me, step, way);
+                    put_step(to, area, job.second(wave, me), flags, cables, output);
                 }
             }
         }
     }
 }
 
-fn put_step(to: u32, area: u32, piece: Piece, flags: u32, output: &mut Vec<u8>)
+fn put_circle(me: u32, whole: &Piece, back: bool, output: &mut Vec<u8>)
+    requires few { me < 4 }
+    requires short {
+        (whole.now.from + whole.now.len < 2 ^ 64) × (whole.now.at + whole.now.len < 2 ^ 64)
+    }
+{
+    let (one, two) = halves(whole, true);
+    let part = match two {
+        Some(other) => if back { other } else { one },
+        None => one,
+    };
+    for step in 0..3 {
+        let (to, area, here) = around(me, step, back);
+        put(output, to);
+        put(output, area);
+        put(output, match here {
+            Some(own) => own % 3 + 1,
+            None => 0,
+        });
+        put_piece(&part, output);
+    }
+}
+
+fn put_step(to: u32, area: u32, piece: Piece, flags: u32, cables: bool, output: &mut Vec<u8>)
     requires short { (piece.from + piece.len < 2 ^ 64) × (piece.at + piece.len < 2 ^ 64) }
 {
     put(output, to);
     put(output, area);
-    let (one, two) = halves(&piece, both_rails(flags, piece.len));
+    let (one, two) = halves(&piece, both_rails(flags, piece.len, cables));
     put_piece(&one, output);
     match two {
         Some(other) => put_piece(&other, output),
