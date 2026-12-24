@@ -169,41 +169,8 @@ ahead slot from_ count stage =
 
 -- ## Branches
 
--- A branch before its pass: the slot as it is after the drafts before the branch.
-abbrev pub split_one : (slot base last most : ℕ) → Branch → Stage → Option Stage
-split_one slot base last most one stage =
-    cond ((ltb one.slot (length stage.slots) && (not (eqb one.slot slot) && not (is_half stage.half one.slot)))
-        && (leb one.depth 7 && (ltb 0 one.length && leb one.length most)))
-      (some (put one.slot (record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); }) stage))
-      none
-
--- The first one may have three tokens, and the others one.
-abbrev pub split : (slot base last most : ℕ) → List Branch → Option Stage → Option Stage
-split _ _ _ _ _ none = none
-split _ _ _ _ [] (some stage) = some stage
-split slot base last most (one ∷ rest) (some stage) =
-    split slot base last 1 rest (split_one slot base last most one stage)
-
-abbrev pub begin_fork : Forked → Option Stage → Option Stage
-begin_fork _ none = none
-begin_fork forked (some stage) = some (record stage { forked = some forked })
-
--- One slot at a time has branches.
-abbrev pub unless : Option Forked → Option Stage → Option Stage
-unless none stage = stage
-unless (some _) _ = none
-
-abbrev pub fork : (slot base : ℕ) → List Branch → Stage → Option Stage
-fork slot base branches stage =
-    let known = known_of stage slot in
-    unless stage.forked
-      (cond ((is_whole stage slot && (has_all known && eqb base known.length))
-          && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4)))
-        (begin_fork (record { slot = slot; base = base; branches = branches; ran = false; })
-          (split slot base (lesser 16 known.last) 3 branches (some stage)))
-        none)
-
--- A slot without tokens that took entries from another one can't be a branch.
+-- The first one may have three tokens, and the others one. A slot without tokens that took entries from another one can't
+-- be a branch: the mover would leave out what the branch writes in place of these entries.
 abbrev pub may_split : (slot most : ℕ) → Branch → Stage → Bool
 may_split slot most one stage =
     let known = known_of stage one.slot in
@@ -218,12 +185,30 @@ abbrev pub is_forked : Option Forked → Bool
 is_forked none = false
 is_forked (some _) = true
 
+-- One slot at a time has branches.
 abbrev pub may_fork : (slot base : ℕ) → List Branch → Stage → Bool
 may_fork slot base branches stage =
     let known = known_of stage slot in
     not (is_forked stage.forked) && (((is_whole stage slot && (has_all known && eqb base known.length))
         && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4)))
       && may_split_all slot 3 branches stage)
+
+-- A branch before its pass: the slot as it is after the drafts before the branch.
+abbrev pub split_one : (base last : ℕ) → Branch → Stage → Stage
+split_one base last one stage =
+    put one.slot (record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); }) stage
+
+abbrev pub split : (base last : ℕ) → List Branch → Stage → Stage
+split _ _ [] stage = stage
+split base last (one ∷ rest) stage = split base last rest (split_one base last one stage)
+
+abbrev pub fork : (slot base : ℕ) → List Branch → Stage → Option Stage
+fork slot base branches stage =
+    cond (may_fork slot base branches stage)
+      (some (record (split base (lesser 16 (known_of stage slot).last) branches stage) {
+        forked = some (record { slot = slot; base = base; branches = branches; ran = false; });
+      }))
+      none
 
 abbrev pub join_known : (lost : ℕ) → (winner known : Known) → Known
 join_known lost winner known = record {

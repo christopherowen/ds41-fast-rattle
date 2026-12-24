@@ -57,7 +57,7 @@ Some(self.put(slot, Known { length: from, ..fresh() }))
 
 ----
         if let Some(_) = self.forked {
-            return None;
+            return false;
         }
 
 =>
@@ -74,7 +74,7 @@ known.window && base == known.length
 ----
 one.slot != slot && !is_half(&self.half, one.slot)
 =>
-one.slot != slot
+one.slot != slot && (!is_half(&self.half, one.slot) || slot < one.slot)
 ----
         let before = one.depth + 1;
 
@@ -298,3 +298,31 @@ if work.kind == DECODE { rows as u32 }
 rows: if kind == DECODE { rows } else { 0 },
 =>
 rows,
+----
+is_there && (known.kept == 0 || 0 < known.length) && one.depth
+=>
+is_there && one.depth
+----
+is_there && (known.kept == 0 || 0 < known.length) && one.depth
+=>
+is_there && known.kept == 0 && one.depth
+----
+one.slot != slot && !is_half(&self.half, one.slot)
+=>
+!is_half(&self.half, one.slot)
+----
+one.depth <= DEPTH && 0 < one.length && one.length <= most
+=>
+one.depth <= DEPTH && one.length <= most
+----
+one.depth <= DEPTH && 0 < one.length && one.length <= most
+=>
+one.depth <= DEPTH && 0 < one.length && one.length <= BRANCH
+----
+        if !self.may_fork(slot, base, branches) {
+=>
+        if !self.may_fork(slot, base, branches) && self.slab == 0 {
+----
+0 < branches.len() && branches.len() <= BRANCHES
+=>
+0 < branches.len()

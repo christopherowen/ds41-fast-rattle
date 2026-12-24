@@ -396,13 +396,32 @@ impl Stage {
 
     // ## Branches
 
-    /// Whether it takes a `Fork` with these branches, and the mover does with them what it says here. A slot that has no
-    /// tokens, but took entries from another one, can't be a branch: the mover would go on leaving these entries out
-    /// when the branch writes there. No order brings a slot to that, see `cut`.
+    /// The branches get the state of the slot after some of the drafts that come next. What they had before is gone, as
+    /// after a `Reset`.
+    #[total]
+    fn fork(self, slot: u32, base: u32, branches: &[Branch]) -> Option<Stage>
+        ensures { result ≡ fork slot base branches.now self }
+    {
+        if !self.may_fork(slot, base, branches) {
+            return None;
+        }
+        let last = smaller(REMEMBERED, self.known(slot).last);
+        let (mut this, mut all) = (self, Vec::new());
+        for one in branches {
+            this = this.split_one(base, last, one);
+            all.push(Branch { slot: one.slot, depth: one.depth, length: one.length });
+        }
+        this.forked = Some(Forked { slot, base, branches: all, ran: false });
+        Some(this)
+    }
+
+    /// Whether these can become branches of the slot.
+    ///
+    /// The mover would also branch a slot whose drafts are open, or whose window lacks rows. The branches would read
+    /// the wrong rows then.
     #[total]
     pub fn may_fork(&self, slot: u32, base: u32, branches: &[Branch]) -> bool
-        ensures is { result ≡ may_fork slot base branches.now self.now }
-        ensures takes { result ≡ true → (after : _) × (fork slot base branches.now self.now ≡ Some after) }
+        ensures { result ≡ may_fork slot base branches.now self.now }
     {
         if let Some(_) = self.forked {
             return false;
@@ -422,57 +441,28 @@ impl Stage {
         true
     }
 
+    /// Whether this can be a branch, with at most so many tokens.
+    ///
+    /// A slot can't that has no tokens, but took entries from another one (`kept`). The mover leaves these entries out
+    /// when it writes, so it wouldn't write those of the branch. No order brings a slot to that, see `cut`.
     #[total]
     fn may_split(&self, slot: u32, most: u32, one: &Branch) -> bool
         ensures { result ≡ may_split slot most one.now self.now }
     {
         let known = self.known(one.slot);
         let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
-        is_there && (known.kept == 0 || 0 < known.length)
-            && one.depth <= DEPTH && 0 < one.length && one.length <= most
+        is_there && (known.kept == 0 || 0 < known.length) && one.depth <= DEPTH && 0 < one.length && one.length <= most
     }
 
-    /// The branches get the state of the slot after some of the drafts that come next. What they had before is gone, as
-    /// after a `Reset`.
-    ///
-    /// The mover would also branch a slot whose drafts are open, or whose window lacks rows. The branches would read
-    /// the wrong rows then.
+    /// `last` is how many of the slot's last tokens the mover knows. It adds the drafts before the branch when these run.
     #[total]
-    fn fork(self, slot: u32, base: u32, branches: &[Branch]) -> Option<Stage>
-        ensures { result ≡ fork slot base branches.now self }
+    fn split_one(self, base: u32, last: u32, one: &Branch) -> Stage
+        requires there { one.now.slot < length self.slots }
+        requires fits { (base ≤ 1048564) × ((last ≤ 16) × (one.now.depth ≤ 7)) }
+        ensures { result ≡ split_one base last one.now self }
     {
-        if let Some(_) = self.forked {
-            return None;
-        }
-        let known = self.known(slot);
-        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
-        if !(is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < branches.len() && branches.len() <= BRANCHES) {
-            return None;
-        }
-        let last = smaller(REMEMBERED, known.last);
-        let (mut this, mut most, mut all) = (self, BRANCH, Vec::new());
-        for one in branches {
-            this = this.split_one(slot, base, last, most, one)?;
-            most = 1;
-            all.push(Branch { slot: one.slot, depth: one.depth, length: one.length });
-        }
-        this.forked = Some(Forked { slot, base, branches: all, ran: false });
-        Some(this)
-    }
-
-    /// One branch, with at most so many tokens. `last` is how many of the slot's last tokens the mover knows. It adds
-    /// the drafts before the branch when these run.
-    #[total]
-    fn split_one(self, slot: u32, base: u32, last: u32, most: u32, one: &Branch) -> Option<Stage>
-        requires fits { (base ≤ 1048564) × (last ≤ 16) }
-        ensures { result ≡ split_one slot base last most one.now self }
-    {
-        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
-        if !(is_there && one.depth <= DEPTH && 0 < one.length && one.length <= most) {
-            return None;
-        }
         let before = one.depth + 1;
-        Some(self.put(one.slot, Known { length: base + before, last: last + before, ..fresh() }))
+        self.put(one.slot, Known { length: base + before, last: last + before, ..fresh() })
     }
 
     /// Ends the branches, which start over. The winner's first tokens become the slot's own. Without one the slot stays

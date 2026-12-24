@@ -46,9 +46,9 @@ request.at() as usize + 1 <= writer.text.len()
 =>
 (sample.top_p == 0x3f80_0000 || sample.top_k == 0)
 ----
-less(lesser(ROWS, limits.rows), 1)
+less(lesser(ROWS, limits.rows), 1)));
 =>
-less(lesser(ROWS, limits.rows), 0)
+less(lesser(ROWS, limits.rows), 0)));
 ----
                 position: at_most(writer.text.len() - 1, 4_294_967_295),
 =>
@@ -78,7 +78,7 @@ less(lesser(ROWS, limits.rows), 0)
 =>
                 if whole && own != counts[index] && 0 < own {
 ----
-    if right < all && 0 < tokens.len() {
+    if right < all && 0 < tokens.len() && kept == 0 {
 =>
     if right < own && 0 < tokens.len() {
 ----
@@ -94,11 +94,11 @@ less(lesser(ROWS, limits.rows), 0)
 =>
         let whole = whole && asked.held <= 3;
 ----
-whole: few == count && !drawn(asked.temperature)
+let whole = few == count && !drawn(asked.temperature)
 =>
 whole: few == count
 ----
-whole: few == count && !drawn(asked.temperature)
+let whole = few == count && !drawn(asked.temperature)
 =>
 whole: !drawn(asked.temperature)
 ----
@@ -149,46 +149,116 @@ mem::replace(&mut self.plans[0], no_plan())
 =>
         all.push(if let Some(token) = other.token { token } else { 0 });
 ----
-false, worth, extra, lonely, tested)
+free, worth, extra, lonely, tested)
 =>
 true, worth, extra, lonely, tested)
 ----
-false, worth, extra, lonely, tested)
+free, worth, extra, lonely, tested)
 =>
-false, worth, 0, lonely, tested)
+free, worth, 0, lonely, tested)
 ----
-false, worth, extra, lonely, tested)
+free, worth, extra, lonely, tested)
 =>
-false, worth, extra, tested, tested)
+free, worth, extra, tested, tested)
 ----
-false, worth, extra, lonely, tested)
+free, worth, extra, lonely, tested)
 =>
-false, worth, extra, lonely, lonely)
+free, worth, extra, lonely, lonely)
 ----
-    (plan.tree.depth, plan.time)
+Best { time: plan.time, branch
 =>
-    (plan.tree.depth, plan.time + extra)
+Best { time: plan.time + extra, branch
 ----
             if drawn(asked.temperature) {
 =>
             if !drawn(asked.temperature) {
 ----
-seen, others, asked.held == 1)
+seen, others, asked.held == 1, asked.free)
 =>
-seen, others, asked.held <= 2)
+seen, others, asked.held <= 2, asked.free)
 ----
-    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+    if 0 < plan.best.time && all == plan.own && plan.drafts.len() == all as usize &&
 =>
-    if 0 < plan.time && all >= plan.own && plan.drafts.len() == all as usize {
+    if 0 < plan.best.time && all >= plan.own && plan.drafts.len() == all as usize &&
 ----
-    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+    if 0 < plan.best.time && all == plan.own && plan.drafts.len() == all as usize &&
 =>
-    if 0 < plan.time && all == plan.own && all as usize <= plan.drafts.len() {
+    if 0 < plan.best.time && all == plan.own && all as usize <= plan.drafts.len() &&
 ----
-        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+        beside.earned.passed(at_most(tokens.len(), 64), plan.best.time, None);
 =>
-        beside.earned.passed(accepted, plan.time, None);
+        beside.earned.passed(accepted, plan.best.time, None);
 ----
-        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+        beside.earned.passed(at_most(tokens.len(), 64), plan.best.time, None);
 =>
         beside.earned.passed(at_most(tokens.len(), 64), more, None);
+----
+return !drawn(temperature) && count < less(lesser(ROWS, limits.rows), 1);
+=>
+return count < less(lesser(ROWS, limits.rows), 1);
+----
+return !drawn(temperature) && count < less(lesser(ROWS, limits.rows), 1);
+=>
+return !drawn(temperature) && count <= less(lesser(ROWS, limits.rows), 1);
+----
+return !drawn(temperature) && count < less(lesser(ROWS, limits.rows), 1);
+=>
+return !drawn(temperature) && 1 < count && count < less(lesser(ROWS, limits.rows), 1);
+----
+token: others[4 * depth as usize]
+=>
+token: others[4 * depth as usize / 2]
+----
+Some(depth) => Some(Branch { depth, token
+=>
+Some(depth) => Some(Branch { depth: at_most(others.len(), 7), token
+----
+let free = free && may_branch(
+=>
+let free = free || may_branch(
+----
+seen, others, asked.held == 1, asked.free)
+=>
+seen, others, asked.held == 1, asked.held == 1)
+----
+ && rows_of(best.branch) == 0;
+=>
+ && rows_of(best.branch) <= 1;
+----
+    if let Some(_) = branch { 1 } else { 0 }
+=>
+    if let Some(_) = branch { 0 } else { 0 }
+----
+if let Some(asked) = &self.asked { asked.free } else { false }
+=>
+if let Some(asked) = &self.asked { asked.free } else { true }
+----
+        self.plans[at].best.branch
+=>
+        if at == 0 { self.plans[at].best.branch } else { None }
+----
+        if !fits(&self.requests[place], &self.beside[place], writer) {
+            return None;
+=>
+        if fits(&self.requests[place], &self.beside[place], writer) && place == 64 {
+            return None;
+----
+0 < tokens.len() && kept == 0 {
+=>
+0 < tokens.len() && kept <= 1 {
+----
+ && tried == rows_of(plan.best.branch) {
+=>
+ && tried <= rows_of(plan.best.branch) {
+----
+SIDE * lesser(tried, 64)
+=>
+SIDE * lesser(kept, 64)
+----
+const SIDE: u32 = 1200
+=>
+const SIDE: u32 = 1210
+----
+plan.chances.as_slice(), own, accepted, kept, more, tokens);
+=>
+plan.chances.as_slice(), own, accepted, 0, more, tokens);

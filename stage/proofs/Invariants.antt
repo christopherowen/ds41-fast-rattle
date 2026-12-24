@@ -2,10 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.stage.crate.given as given
 use Rattle.stage.specs as specs
-from Prim.Native.Nat use ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, cond
 from native.List use length
-from std.Bool use false, ◌&&◌
+from std.Bool use false, true, ◌&&◌
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -60,14 +60,16 @@ abbrev pub impl-Stage-fork {𝓁} : given.impl-Stage-fork-given {𝓁, _}
 impl-Stage-fork = record {
   loop-one = λ now.
       (now.all ++ now.one-iterator ≡ now.branches.now)
-      × (specs.split now.slot now.base now.last now.most now.one-iterator (Some now.this)
-        ≡ specs.split now.slot now.base now.last 3 now.branches.now (Some now.args.self));
+      × ((most : ℕ) × (specs.may_split_all now.slot most now.one-iterator now.args.self ≡ true))
+      × (length now.this.slots ≡ length now.args.self.slots)
+      × (specs.split now.base now.last now.one-iterator now.this ≡ specs.split now.base now.last now.branches.now now.args.self);
 }
 
 abbrev pub impl-Stage-may_fork {𝓁} : given.impl-Stage-may_fork-given {𝓁, _}
 impl-Stage-may_fork = record {
   loop-one = λ now.
-      specs.may_split_all now.slot now.most now.one-iterator now.self.now ≡ specs.may_split_all now.slot 3 now.branches.now now.self.now;
+      specs.may_split_all now.slot now.most now.one-iterator now.self.now
+      ≡ specs.may_split_all now.slot 3 now.branches.now now.self.now;
 }
 
 abbrev pub impl-Stage-join {𝓁} : given.impl-Stage-join-given {𝓁, _}

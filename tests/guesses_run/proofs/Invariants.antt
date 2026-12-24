@@ -12,6 +12,7 @@ main = record {
   loop-at = λ now. Right now.guesses × (length now.texts ≡ 64);
   loop-drafts = λ now. Right now.guesses × (length now.texts ≡ 64);
   loop-draft = λ now. Right now.guesses × (length now.texts ≡ 64);
+  loop-writer = λ now. Right now.guesses × (length now.texts ≡ 64);
 }
 
 abbrev pub no_texts {𝓁} : given.no_texts-given {𝓁, _}
