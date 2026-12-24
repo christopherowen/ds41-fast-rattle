@@ -578,6 +578,7 @@ class Whole(unittest.TestCase):
         at('the stream was right')
         self.stop()
         at('it has stopped')
+        print(self.logs(), file=sys.stderr, flush=True)
 
     def test_pages(self):
         self.start()
