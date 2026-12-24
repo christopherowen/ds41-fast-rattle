@@ -19,7 +19,7 @@ namespace {
 
 constexpr size_t kPage = 65536;
 
-/// What the system maps at a time: 4 KiB on most computers, and 64 KiB on a Spark.
+/// What the system maps at a time: 4 KiB on most computers, and 4 or 64 KiB on a Spark.
 size_t page() { static const size_t size = sysconf(_SC_PAGESIZE); return size; }
 
 #ifndef REALLY_COPIED
