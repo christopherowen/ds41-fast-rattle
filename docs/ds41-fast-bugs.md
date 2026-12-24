@@ -50,7 +50,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
-| 38 | [Special tokens in an answer take a minute](#38-special-tokens-in-an-answer-take-a-minute) | A core is busy for a minute or for hours | Confirmed | Yes, for anybody who may send a request | Open |
+| 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
 
 ## 1. Some long continuations are refused
 
@@ -489,7 +489,7 @@ scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kerne
 
 **Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
 
-## 38. Special tokens in an answer take a minute
+## 38. Special tokens in an answer take minutes
 
 **Confirmed** by `tests/stall_diff.rs`. An earlier answer of the model may contain eight special tokens, such as `<｜box｜>`.
 `push_assistant_content` (`front/src/encoding1214.rs:54`) searches for all eight, takes the first one that it finds, and
@@ -497,10 +497,10 @@ begins anew behind it. Those that don't occur are searched up to the end of the 
 square of the length.
 
 A request of 1 MB, with a text and thoughts of the model that consist of `<｜box｜><｜/box｜>` only, took 59.7 s on a busy
-host. The port took 0.16 s. With 256 KB it was 3.7 s. Up to 32 MB are accepted, and the length of the prompt is only
-checked after this. That would take about 1,000 times as long as 1 MB, but nobody has run it. Each request has a thread of
-its own, so the others go on, with one core less for each such request. The names and values in the arguments of earlier
-calls take the same way (`:456`, `:458`).
+host. The port took 0.16 s. With 256 KB it was 3.7 s. The names and values in the arguments of earlier calls take the same
+way (`:456`, `:458`). With one such value of 1 MB it was 244.5 s, and 0.42 s in the port. Up to 32 MB are accepted, and
+the length of the prompt is only checked after this. That would take about 1,000 times as long as 1 MB, but nobody has run
+it. Each request has a thread of its own, so the others go on, with one core less for each such request.
 
 A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
