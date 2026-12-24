@@ -1,0 +1,151 @@
+-- What the other ranks know of the slots' tables, from one state of the engine to the next. A slot whose request goes on has the
+-- same tables, so whatever they knew of it is still true.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Known ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.accept.types use Reason
+from Rattle.admit.specs.Memory use Unmoved
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.lead.specs use Knows
+from Rattle.lead.types use Others
+from Rattle.serve.specs use Beside, Cancelled, Passed, Restarted, Runs_on, Submitted, job_of
+from Rattle.serve.types use Answer, Engine, Job, Part
+from Rattle.share.specs use four_of
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, get_or-eq_default, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Tables_of : Engine → List (List ℕ)
+Tables_of engine = engine.memory.slots.pool.tables
+
+-- The slot's tables are as before.
+abbrev Same_tables : (slot : ℕ) → (before after : Engine) → Type 0
+Same_tables slot before after = (table : ℕ) → table / 4 ≡ slot → get_or (Tables_of after) table [] ≡ get_or (Tables_of before) table []
+
+-- Each slot that has a request now had it before, with the same tables.
+abbrev pub Keeps : (before after : Engine) → Type 0
+Keeps before after = (slot : ℕ) (one : Job) → job_of slot after ≡ Some one → (job_of slot before ≡ Some one) × Same_tables slot before after
+
+same-four : (slot : ℕ) (before after : Engine) → Same_tables slot before after
+    → four_of (Tables_of after) slot ≡ four_of (Tables_of before) slot
+same-four slot _ _ same =
+    grind only (same (4 * slot + 0) omega, same (4 * slot + 1) omega, same (4 * slot + 2) omega, same (4 * slot + 3) omega)
+
+pub still-knows : {others : Others} {before after : Engine} → Keeps before after → Knows others before → Knows others after
+still-knows {before} {after} keeps knows slot one marked job =
+    let (was, same) = keeps slot one job in
+    knows slot one marked was ∙ sym (same-four slot before after same)
+
+none-some : {one : Job} → None ≡ Some one → ⊥
+none-some never = grind only never
+
+-- ## What changes the engine
+
+pub unmoved : {before after : Engine} → Unmoved before.memory after.memory → after.jobs ≡ before.jobs → Keeps before after
+unmoved same jobs slot one job =
+    (ap (λ jobs. get_or jobs slot None) (sym jobs) ∙ job, λ table _. ap (λ tables. get_or tables table []) same.tables)
+
+-- The request in this slot is gone, or it had none.
+pub one-goes : {slot : ℕ} {before after : Engine} → Beside slot before after → job_of slot after ≡ None → Keeps before after
+one-goes {slot} {before} {after} beside gone other one job = elim (same_or_not other slot) [
+    | inl same ↦ absurd (none-some (sym gone ∙ ap (λ slot. job_of slot after) (sym same) ∙ job))
+    | inr differs ↦
+        let still = beside.others other differs in
+        (sym still.job ∙ job, still.tables)
+  ]
+
+mod _ {others others' : Others} {slot : ℕ} (tables : others'.tables ≡ others.tables) (marks : others'.known ≡ set others.known slot false) where
+  -- A slot that is marked now was marked before, and isn't this one.
+  still-marked : (other : ℕ) → get_or others'.known other false ≡ true → (other ≢ slot) × (get_or others.known other false ≡ true)
+  still-marked other marked =
+      let now : get_or (set others.known slot false) other false ≡ true = ap (λ known. get_or known other false) (sym marks) ∙ marked in
+      elim (same_or_not slot other) [
+        | inl same ↦ absurd (grind only (now, cleared others.known slot, same))
+        | inr differs ↦ (λ same. differs (sym same), sym (get_or-set-ne others.known slot other false false differs) ∙ now)
+      ] where
+    cleared : (known : List Bool) (at : ℕ) → get_or (set known at false) at false ≡ false
+    cleared [] _ = refl
+    cleared (_ ∷ _) zero = refl
+    cleared (_ ∷ known) (suc at) = cleared known at
+
+  -- A request begins in this slot, so nobody knows its tables yet.
+  pub known-begun : {before after : Engine}
+      → ((other : ℕ) (one : Job) → other ≢ slot → job_of other after ≡ Some one
+        → (job_of other before ≡ Some one) × Same_tables other before after)
+      → Knows others before → Knows others' after
+  known-begun {before} {after} keeps knows other one marked job =
+      let (differs, was_marked) = still-marked other marked in
+      let (was, same) = keeps other one differs job in
+      ap (λ tables. four_of tables.lists other) tables ∙ knows other one was_marked was ∙ sym (same-four other before after same)
+
+pub begun : {job : Job} {prompt : List ℕ} {choices : List Start} {got : Admitted} {before after : Engine}
+    → Submitted job prompt choices got before after
+    → ((other : ℕ) (one : Job) → job_of other before ≡ Some one → Runs_on other before after)
+    → (other : ℕ) (one : Job) → other ≢ got.slot → job_of other after ≡ Some one
+    → (job_of other before ≡ Some one) × Same_tables other before after
+begun {job} {got} {before} submitted running other one differs is =
+    let was : job_of other before ≡ Some one =
+      sym (get_or-set-ne before.jobs got.slot other (Some job) None (λ same. differs (sym same)))
+        ∙ ap (λ jobs. get_or jobs other None) (sym submitted.jobs) ∙ is in
+    (was, (running other one was).tables)
+
+pub begun-again : {slot : ℕ} {choices : List Start} {got : Admitted} {before after : Engine}
+    → Restarted slot choices got before after
+    → ((other : ℕ) (one : Job) → other ≢ slot → job_of other before ≡ Some one → Runs_on other before after)
+    → (other : ℕ) (one : Job) → other ≢ got.slot → job_of other after ≡ Some one
+    → (job_of other before ≡ Some one) × Same_tables other before after
+begun-again {slot} {got} {before} restarted running other one differs is =
+    let between = restarted.between in
+    let there : job_of other between ≡ Some one =
+      sym (get_or-set-ne between.jobs got.slot other (Some restarted.one) None (λ same. differs (sym same)))
+        ∙ ap (λ jobs. get_or jobs other None) (sym restarted.begins.jobs) ∙ is in
+    let away : other ≢ slot = λ same.
+      none-some (sym restarted.ends.0.ends.job ∙ ap (λ slot. job_of slot between) (sym same) ∙ there) in
+    let was : job_of other before ≡ Some one = sym (restarted.ends.1.others other away).job ∙ there in
+    (was, (running other one away was).tables)
+
+-- ## A pass
+
+abbrev Has_part : (slot : ℕ) → List Part → Type 0
+Has_part slot parts = (at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (slot ≡ part.slot)
+
+look : (slot : ℕ) (parts : List Part)
+    → Has_part slot parts ⊎ ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+look slot [] = inr (λ at part never. absurd (grind only never))
+look slot (first ∷ rest) = elim (same_or_not slot first.slot) [
+    | inl same ↦ inl (0, first, refl, same)
+    | inr differs ↦ elim (look slot rest) [
+        | inl (at, part, there, same) ↦ inl (suc at, part, there, same)
+        | inr none ↦ inr (nowhere none differs)
+      ]
+  ] where
+  nowhere : {first : Part} {rest : List Part} → ((at : ℕ) (part : Part) → get_elem? rest at ≡ Some part → slot ≢ part.slot)
+      → slot ≢ first.slot → (at : ℕ) (part : Part) → get_elem? (first ∷ rest) at ≡ Some part → slot ≢ part.slot
+  nowhere _ differs zero part is same = differs (grind only (is, same))
+  nowhere none _ (suc at) part is same = none at part is same
+
+none-or-some : (reason : Option Reason) → (reason ≡ None) ⊎ (reason ≢ None)
+none-or-some None = inl refl
+none-or-some (Some _) = inr (λ never. grind only never)
+
+pub passed : {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {before after : Engine}
+    → Passed keep parts given answers before after → Keeps before after
+passed {parts} {before} {after} did slot one job = elim (look slot parts) [
+    | inr none ↦
+        let still = did.rest slot none in
+        (sym still.job ∙ job, still.tables)
+    | inl (at, part, there, same) ↦
+        let took = did.took at part there in
+        let here : job_of part.slot after ≡ Some one = ap (λ slot. job_of slot after) (sym same) ∙ job in
+        elim (none-or-some _) [
+          | inl goes ↦
+              let on = took.goes_on goes in
+              (ap (λ slot. job_of slot before) same ∙ took.is_job ∙ sym on.job ∙ here, λ table of_it. on.tables table (of_it ∙ same))
+          | inr ends ↦ absurd (none-some (sym (took.ends ends).job ∙ here))
+        ]
+  ]

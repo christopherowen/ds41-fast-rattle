@@ -8,6 +8,7 @@ from Rattle.accept.types use Stop
 from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.lead.specs use Sized
 from Rattle.orders.types use Asked
 from Rattle.resume.types use Engine as Rules
 from Rattle.drive.specs use Asks, cached_by, origin_by
@@ -76,6 +77,7 @@ books-impl-Books-land-invariant_of-self it =
       bounded = it.ranges.self-invariant.bounded;
       some = it.ranges.self-invariant.some;
       right = it.ranges.self-invariant.right;
+      known = it.ranges.self-invariant.known;
     }
 
 -- The same after the parked slots that are too many were emptied.
@@ -99,6 +101,8 @@ books-impl-Books-land-invariant_of-self-2 it =
           bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-2.self-invariant.bounded;
           some = subst Some_pages (sym way.self-is) way.ranges-returned-self-2.self-invariant.some;
           right = it.loop-answer.invariant;
+          known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
+            way.ranges-returned-self-2.self-invariant.known;
         }
       | inr way ↦
           let same = it.blame.ensures.same in
@@ -116,6 +120,9 @@ books-impl-Books-land-invariant_of-self-2 it =
             some = subst Some_pages (sym way.self-is)
               (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges.self-invariant.some);
             right = it.loop-answer.invariant;
+            known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
+              (subst (Sized it.borrow-blame.new.others) (sym (ap (λ (settings : Settings). settings.slots) same))
+                (subst (λ others. Sized others old.settings.slots) (sym it.blame.ensures.others) it.ranges.self-invariant.known));
           }
     ]
 
