@@ -85,6 +85,9 @@ Not in it yet:
 - **`begin`, checkpoints.** Each slot has one at most, with the slot's number, and a new request gets a copy of it. The
   C++ has places for more. It also makes one where a request ends after its prompt, but its own gate refuses that one
   each time, since these rows came from passes for single tokens. So that one isn't made here.
+- **`begin`, `ds41_prefix_gate_redirects_total`.** The C++ also counts each time that the longest checkpoint is one that
+  it made where a request ended, which is so in most conversations. These aren't here, so the numbers are lower, and
+  `exact_hit_not_prompt_end` is always 0.
 - **`begin`, a prompt that a checkpoint has as a whole.** Its first token is chosen before it has a slot. If that token
   ends the request, it never gets one. It also finds the checkpoint of a request that ended with its prompt, and it does
   so with chunks of 1024 rows or fewer. The C++ doesn't use checkpoints with such small chunks.

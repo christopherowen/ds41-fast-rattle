@@ -3,7 +3,8 @@
 
 ghost {
     from Rattle.begin.specs use
-        Best_of, By_checkpoint, By_pages, No_worse, Offers_checkpoint, Offers_pages, past_at, plan_of
+        Best_of, By_checkpoint, By_pages, Has_checkpoint, No_worse, Offers_checkpoint, Offers_pages, Reaches, past_at,
+        plan_of
 };
 ghost { from Rattle.resume.specs use Reuses };
 ghost { from Rattle.resume.specs.Donor use case_of, common };
@@ -132,6 +133,50 @@ pub fn best_checkpoint(
         best = better(
             best, by_checkpoint(&pasts.rules, &past, own, asked, salt, limit, least, most, one.slot, one.time),
         );
+        at += 1;
+    }
+    best
+}
+
+/// A slot's checkpoint, whether it may be used or not.
+#[total]
+fn with_checkpoint(
+    past: &Past, own: &[u32], asked: &[u32], salt: u64, least: u32, slot: u32, time: u64,
+) -> Option<Offer>
+    ensures only {
+        (offer : _) → result ≡ Some offer
+        → (offer.slot ≡ slot) × (offer.time ≡ time) × Has_checkpoint past.now own.now asked.now salt least offer
+    }
+    ensures all {
+        result ≡ None → (offer : _) → Has_checkpoint past.now own.now asked.now salt least offer → ⊥
+    }
+{
+    let kept = past.kept;
+    if past.salt != salt || kept < least {
+        return None;
+    }
+    if !starts_same(own, asked, kept as usize) {
+        return None;
+    }
+    Some(Offer { slot, time, saves: kept, kept, first: 0, as_full: false })
+}
+
+/// The longest checkpoint with at least `least` tokens, if the prompt begins with all of them. It may be one that can't
+/// be used: `rejected` of `find_longest_match_if_in_namespace` is this one then.
+#[total]
+pub fn longest_checkpoint(pasts: &Pasts, engine: &Engine, asked: &[u32], salt: u64, least: u32) -> Option<Offer>
+    ensures {
+        Best_of (Reaches pasts.now engine.now asked.now salt least) engine.now.memory.parked
+          (length engine.now.memory.parked) result
+    }
+{
+    let parked = engine.memory().parked();
+    let (mut best, mut at) = (None, 0);
+    while at < parked.len() {
+        let one = &parked[at];
+        let past = pasts.past(one.slot);
+        let own = engine.text(one.slot);
+        best = better(best, with_checkpoint(&past, own, asked, salt, least, one.slot, one.time));
         at += 1;
     }
     best

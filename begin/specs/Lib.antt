@@ -13,11 +13,11 @@ from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after
 from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, faults-Origin as Origin, parked-Offer as Offer
 from Rattle.orders.types use Order
 from Rattle.resume.specs use Best, Knows, Near, Reuses, shortened
-from Rattle.resume.specs.Checkpoint use Goes, all_alike
+from Rattle.resume.specs.Checkpoint use Goes, Why, all_alike
 from Rattle.resume.specs.Donor use Picked, case_of, common
 from Rattle.resume.types use
     Engine as Rules, Neither, Now, Later, Piece, Plan, Ready, Taken, checkpoint-Continuation as Continuation,
-    donor-Choice as Choice, donor-Donor as Donor, donor-Parked as Baseline
+    checkpoint-Gate as Gate, donor-Choice as Choice, donor-Donor as Donor, donor-Parked as Baseline
 from Rattle.serve.specs use held_by, job_of, starts_same, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.turn.types use Hold
@@ -197,6 +197,28 @@ Offers_pages pasts engine asked salt limits one offer =
     (offer.slot ≡ one.slot) × (offer.time ≡ one.time)
       × By_pages pasts.rules (past_at one.slot pasts) (text_of one.slot engine) asked (held_by one.slot engine) salt
           (get_or limits one.slot 0) offer
+
+-- The prompt begins with all tokens of its checkpoint, and these are at least `least`. `first` and `as_full` say
+-- nothing here.
+pub record Has_checkpoint (past : Past) (own asked : List ℕ) (salt least : ℕ) (offer : Offer) : Type 0 where
+  pub same_salt : past.salt ≡ salt
+  pub enough : least ≤ past.kept
+  pub same : starts_same past.kept own asked ≡ true
+  pub saves : (offer.saves ≡ past.kept) × (offer.kept ≡ past.kept)
+
+abbrev pub Reaches : Pasts → Engine → (asked : List ℕ) (salt least : ℕ) → Parked → Offer → Type 0
+Reaches pasts engine asked salt least one offer =
+    (offer.slot ≡ one.slot) × (offer.time ≡ one.time)
+      × Has_checkpoint (past_at one.slot pasts) (text_of one.slot engine) asked salt least offer
+
+-- Why the longest checkpoint can't be used. There is no reason to name if it has the whole prompt, since it can be used
+-- then. Nor if its slot may not lend so much, because of an image or after a fault.
+abbrev pub Passed_over : Pasts → (limits : List ℕ) (prompt : ℕ) → Option Offer → Option Gate → Type 0
+Passed_over _ _ _ None gate = gate ≡ None
+Passed_over pasts limits prompt (Some longest) gate =
+    (((prompt ≤ longest.kept) ⊎ (get_or limits longest.slot 0 < longest.kept)) × (gate ≡ None))
+    ⊎ ((longest.kept < prompt) × (longest.kept ≤ get_or limits longest.slot 0)
+      × Why pasts.rules prompt longest.kept (past_at longest.slot pasts).known gate)
 
 -- The first one saves more rows. Or as many, and its slot was of use later. Or that at the same time, and its number is
 -- lower, or they are the same.
@@ -492,7 +514,9 @@ pub record Closed (after : Engine) (world world' : World) : Type 0 where
 abbrev pub whole_for : List Origin → (prompt : ℕ) → Option Offer → Option Whole
 whole_for _ _ None = None
 whole_for origins prompt (Some offer) = Some (record {
-  slot = offer.slot; orders = [ Order.Restore offer.slot prompt offer.slot ]; family = (origin_at offer.slot origins).family;
+  slot = offer.slot;
+  orders = [ Order.Restore offer.slot prompt offer.slot ];
+  family = (origin_at offer.slot origins).family;
 })
 
 -- ## A pass

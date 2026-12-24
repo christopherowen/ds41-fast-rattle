@@ -15,7 +15,8 @@ pub mod parked;
 
 ghost {
     from Rattle.begin.specs use
-        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
+        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Passed_over,
+        Reaches, Runs_enough,
         Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
         forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for, least_of,
         left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
@@ -35,7 +36,8 @@ ghost { from std.List use [] };
 use admit::{Admitted, Limits, Start};
 use faults::Origins;
 use orders::Order;
-use parked::{best_checkpoint, best_replay, Offer};
+use parked::{best_checkpoint, best_replay, longest_checkpoint, Offer};
+use resume::checkpoint::{refused, Gate};
 use resume::donor::{choose, Choice, Donor, Entries, Parked};
 use resume::{known_after, known_of_first, shortened, Engine as Rules, Piece, Plan};
 use serve::{Engine, Part};
@@ -237,8 +239,8 @@ impl Pasts {
 
     /// The parked slot whose checkpoint has the whole prompt, and what the mover has to do first. Then the first token
     /// comes from `Choose` for this slot and the prompt's last position, and not from a pass. If that token doesn't end
-    /// the request, `ways` says what it begins with. If the token isn't a number, `fault` has to know. The original lets
-    /// the request have a slot first.
+    /// the request, `ways` says what it begins with. If the token isn't a number, `fault` has to know. The original
+    /// lets the request have a slot first.
     #[total]
     pub fn whole(&self, engine: &Engine, prompt: &[u32], salt: u64, limits: &[u32]) -> Option<Whole>
         requires fits { (0 < length prompt.now) × (length prompt.now < 2 ^ 31) }
@@ -254,7 +256,8 @@ impl Pasts {
         ensures good {
             (it : _) → result ≡ Some it
             → ((origin_at it.slot self.now.origins.slots).bad ≡ false)
-                × ((has : Sources) (faulty : _) → Traced self.now.origins.slots has faulty → Untouched has faulty it.slot)
+                × ((has : Sources) (faulty : _) → Traced self.now.origins.slots has faulty
+                  → Untouched has faulty it.slot)
         }
         ensures right {
             (it : _) → result ≡ Some it
@@ -270,6 +273,32 @@ impl Pasts {
         let mut orders = Vec::new();
         orders.push(Order::Restore { slot: best.slot, length: count, number: best.slot });
         Some(Whole { slot: best.slot, orders, family: self.family(best.slot) })
+    }
+
+    /// Why the longest checkpoint that the prompt begins with can't be used, for `ds41_prefix_gate_redirects_total`. A
+    /// shorter one may be used then, or pages, or nothing. There is no reason if it can be used, if there is none, or if
+    /// its slot may not lend so much, because of an image or after a fault. This is only for counting, once for each
+    /// request and before `ways`, which doesn't depend on it.
+    ///
+    /// The C++ also makes a checkpoint where an answer ends. Its gate refuses each of these, and it counts that too. So
+    /// it counts more than this does.
+    #[total]
+    pub fn passed_over(&self, engine: &Engine, prompt: &[u32], salt: u64, limits: &[u32]) -> Option<Gate>
+        requires fits { length prompt.now < 2 ^ 31 }
+        ensures {
+            (longest : _)
+            × Best_of (Reaches self.now engine.now prompt.now salt 256) engine.now.memory.parked
+              (length engine.now.memory.parked) longest
+            × Passed_over self.now (allowed self.now.origins.slots limits.now) (length prompt.now) longest result
+        }
+    {
+        let count = prompt.len() as u32;
+        let longest = longest_checkpoint(self, engine, prompt, salt, LEAST)?;
+        let limits = self.origins.allowed(limits);
+        if longest.kept >= count || longest.kept > number(limits.as_slice(), longest.slot) {
+            return None;
+        }
+        refused(&self.rules, count, longest.kept, self.past(longest.slot).known)
     }
 
     /// What a request can begin with, the best first. `text` is its prompt, and then the tokens that it has already.
@@ -462,10 +491,10 @@ impl Pasts {
         self.origins.of(slot).family
     }
 
-    /// A request needed a number that wasn't any. Then nobody gets anything any more from its slot, or from any slot that
-    /// has entries in common with it, whether it had them from there or they from it. The caller asks for the `family`
-    /// of its slot before another request has that. If the first token from a checkpoint isn't a number, the family is
-    /// `Whole::family`. Records of these slots in KV files mustn't be used either.
+    /// A request needed a number that wasn't any. Then nobody gets anything any more from its slot, or from any slot
+    /// that has entries in common with it, whether it had them from there or they from it. The caller asks for the
+    /// `family` of its slot before another request has that. If the first token from a checkpoint isn't a number, the
+    /// family is `Whole::family`. Records of these slots in KV files mustn't be used either.
     ///
     /// Requests that run in such slots go on. `spoiled` says which parked slots go.
     #[total]
@@ -484,8 +513,8 @@ impl Pasts {
         self.origins.spoil(family);
     }
 
-    /// The parked slots that nobody may use after a fault. The caller asks for them after each request that has ended,
-    /// also after a fault of its own, and empties them. Then it asks `crowd`, and calls `ended` in the end.
+    /// The parked slots that nobody may use after a fault. The caller asks for them each time that requests have ended,
+    /// also without a new fault, and empties them. Then it asks `crowd`, and calls `ended` in the end.
     #[total]
     pub fn spoiled(&self, engine: &Engine) -> Vec<u32>
         ensures is { result ≡ spoiled_of self.now engine.now engine.now.memory.count }

@@ -110,18 +110,20 @@ is always what a slot with this text and salt has to have.
 
 What `drive` calls, in this order:
 
-1. For a new request, `Pasts::whole`. If it gives something, its orders and a `Choose` go out, and the token that comes
-   back is the first of the answer.
+1. For a new request, `Pasts::passed_over`, if `ds41_prefix_gate_redirects_total` is wanted. It changes nothing. Then
+   `Pasts::whole`. If it gives something, its orders and a `Choose` go out, and the token that comes back is the first
+   of the answer.
 2. `Pasts::ways`, then `Engine::submit_text` or `Engine::submit` with `starts` of them, and `Pasts::begins` with the
    choice that it got. For one whose wait is over, the same with `Engine::restart`.
 3. Before a pass, `Pasts::firsts` has the most tokens that a slot's next chunk may add. After `Engine::plan`,
    `Pasts::rows` has the parts as the mover has to run them, with the rows that run again. After `Plan::take`,
    `Pasts::ran` has the orders that follow: a checkpoint is made where the prompt ends.
-4. After requests have ended, for each of them in the order of the parts: if it ended with `Reason::Fault`,
-   `Pasts::fault` with the `Pasts::family` of its slot. Then `Pasts::spoiled`, and `Engine::evict` for each slot that it
-   gives. Then `Pasts::crowd` for the slot, and `Engine::evict` for each slot that this gives. In the end `Pasts::ended`
-   once. It gives the `Forget` for all checkpoints that nobody can use any more. A cancelled request ends in the same
-   way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+4. After requests have ended, `Pasts::fault` for each one that ended with `Reason::Fault`, with the `Pasts::family` of
+   its slot. Then `Pasts::spoiled`, and `Engine::evict` for each slot that it gives. Then `Pasts::crowd` for the slot of
+   each request that has ended, in the order of the parts, and `Engine::evict` for each slot that it gives, before it is
+   asked for the next one. In the end `Pasts::ended` once. It gives the `Forget` for all checkpoints that nobody can use
+   any more. A cancelled request ends in the same way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and
+   `DS41_PREFIX_CKPT_HOST_MIB`.
 
 If the first token that `whole` leads to isn't a number, the request ends without a slot. Then `Pasts::fault` with the
 `family` of what `whole` gave, `Pasts::spoiled` with its evictions, and `Pasts::ended`.

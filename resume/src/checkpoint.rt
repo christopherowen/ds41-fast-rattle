@@ -5,7 +5,7 @@
 //! each answer is proved to give that for every row.
 
 ghost {
-    from Rattle.resume.specs.Checkpoint use Goes, Long, Short, all_alike
+    from Rattle.resume.specs.Checkpoint use EndsCold, Goes, Long, Short, Why, all_alike
 };
 ghost { from Rattle.resume.specs use Full, Same };
 
@@ -33,6 +33,51 @@ pub fn go_on(engine: &Engine, prompt: u32, hit: u32, same_class: u32) -> Option<
     }
     let rows = prompt - hit;
     if rows <= 1024 { go_on_short(engine, prompt, hit, rows) } else { go_on_long(engine, prompt, rows) }
+}
+
+/// Why a slot can't go on from a checkpoint: `CkptGate`. The C++ has `kNotPromptEnd` too, for a checkpoint with rows
+/// after a prompt. There is none of these here, since a checkpoint is only made where a prompt ends.
+#[derive(Clone, Copy)]
+pub enum Gate {
+    /// `kProvenance`: a chunk with other kernels than a full one's wrote some entry before the checkpoint.
+    Provenance,
+    /// `kContinuationClass`: the rows after it can't be divided into chunks that all run a full one's kernels.
+    Small,
+    /// `kColdFinalClass`: the last chunk runs other kernels than a full one's when nothing is reused.
+    Cold,
+}
+
+/// Why `go_on` gives nothing. If there are several reasons, it is the first one of the C++. There is none if chunks
+/// have at most 1024 rows, and the C++ doesn't name one then either.
+#[total]
+pub fn refused(engine: &Engine, prompt: u32, hit: u32, same_class: u32) -> Option<Gate>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    requires inside { (0 < hit) × (hit < prompt) }
+    ensures { Why engine.now prompt hit same_class result }
+{
+    if engine.chunk <= 1024 {
+        return None;
+    }
+    if ends_cold(engine, prompt, hit) {
+        return Some(Gate::Cold);
+    }
+    if same_class < hit {
+        return Some(Gate::Provenance);
+    }
+    if let Some(_) = go_on(engine, prompt, hit, same_class) { None } else { Some(Gate::Small) }
+}
+
+#[total]
+fn ends_cold(engine: &Engine, prompt: u32, hit: u32) -> bool
+    requires { (0 < engine.now.chunk) × (0 < prompt) × (hit < prompt) }
+    ensures { result ≡ true ↔ EndsCold engine.now prompt hit }
+{
+    let last = prompt - floor_to(prompt - 1, engine.chunk);
+    if prompt - hit <= 1024 {
+        last > 1024 && !runs_like_full(engine, last)
+    } else {
+        !is_long(engine, last)
+    }
 }
 
 /// The rows after the checkpoint are few, and the first chunk runs a full one's kernels.

@@ -121,7 +121,7 @@ static pr::Plan plan_l20_resume_locked(ds41_engine_t *, const int32_t *, size_t,
 
 // ---- The differences that are meant
 
-static long small_chunks = 0, other_first = 0, more_first = 0, shorter = 0, dropped = 0;
+static long reasons[4], small_chunks = 0, other_first = 0, more_first = 0, shorter = 0, dropped = 0;
 
 static bool same_class(int32_t rows, int32_t chunk, const pr::DispatchThresholds &limits) {
     return pr::dispatch_class(rows, limits) == pr::dispatch_class(chunk, limits);
@@ -160,7 +160,7 @@ struct Way {
 
 // The original's choices, one after the other, as if each of them couldn't be had.
 static int original(ds41_engine_t *engine, const Tokens &prompt, u64 req_salt_id, const List &limits,
-                    std::vector<Way> &ways, int &whole) {
+                    std::vector<Way> &ways, int &whole, u32 &reason) {
     const int32_t *prompt_tokens = prompt.data();
     const size_t prompt_len = prompt.size();
     const bool prefix_ok = true;
@@ -173,9 +173,12 @@ static int original(ds41_engine_t *engine, const Tokens &prompt, u64 req_salt_id
         if (cap.cap < common) cap.reason = ds41::prefix_image::Cap::kImage;
         return cap;
     };
+    engine->prefix_stats = {};
 #define checkpoint_gate our_gate
 #include "begin_choice.inc"
 #undef checkpoint_gate
+    const auto &counts = engine->prefix_stats;
+    reason = counts.gate_provenance ? 1 : counts.gate_small_continuation ? 2 : counts.gate_cold_final_chunk ? 3 : 0;
     whole = park_match.found && park_match.exact_full_prompt ? park_match.slot_id : -1;
     while (true) {
         if (inflight_hold) {
@@ -423,9 +426,9 @@ int main(int argc, char **argv) {
         gone.push_back(other);
         return true;
     };
-    // If several requests end with one pass, `begin` has all their slots parked at once. So marked ones among them go
-    // before the first of these requests is done with. `later` has those that are still to come. And the checkpoints of
-    // those with a fault are gone. `lost` has their slots.
+    // If several requests end with one pass, `begin` has all their slots parked at once. So the marked ones go before the
+    // first of these requests is done with. `later` has the requests whose slots are parked then, and `lost` has the
+    // slots with a fault, whose checkpoints are gone already.
     std::set<u64> later;
     std::set<u32> lost;
     auto drop_bad = [&](List &gone) {
@@ -674,15 +677,13 @@ int main(int argc, char **argv) {
         if (below(40) == 0) all.resize(below(slots + 1));
         return all;
     };
-    // Ends a request, and then does as `enforce_parked_limits_locked`. Adds the slots that went after a fault, or for
-    // the limits.
-    auto finish = [&](u64 id, bool keep, bool fault, List &gone) {
+    // Ends a request, and then does as `enforce_parked_limits_locked`. Adds the slots that went for the limits.
+    auto finish = [&](u64 id, bool keep, List &gone) {
         const ActiveReq one = engine.reqs[id];
         // A slot with rows to run again has these entries from another one.
         const u32 slot = one.slot_id, held = entries[slot].size();
         engine.reqs.erase(id);
-        if (fault) has_fault(slot);
-        if (!keep || fault || held == 0) { forget_slot(slot); drop_bad(gone); return; }
+        if (!keep || held == 0) { forget_slot(slot); return; }
         Tokens text(one.text.begin(), one.text.begin() + held);
         engine.slot_history[slot] = text;
         engine.tp4_runtime.pool.armed[slot] = false;
@@ -690,10 +691,6 @@ int main(int argc, char **argv) {
         if (engine.slot_checkpoints[slot][0].valid()) list.push_back({0, engine.slot_checkpoints[slot][0].seq_len});
         if (!engine.parked_mgr.park_slot_in_namespace(slot, text, list, 0, one.cache_salt_id, true, one.share_link))
             say("can't be parked", id);
-        if (one.resume_no_park != is_bad(slot)) say("the marks differ", id);
-        // `begin` parks it first, and then says that it goes.
-        drop_bad(gone);
-        if (!engine.parked_mgr.is_parked(slot)) return;
         const size_t before = gone.size();
         if (line_most > 0)
             for (int32_t other : engine.parked_mgr.lineage_cap_victims(slot, line_most)) leaves(other, gone);
@@ -708,6 +705,19 @@ int main(int argc, char **argv) {
         auto leave = [&](int32_t other) { return leaves(other, gone); };
         ds41::prefix_limits::evict_while(over, oldest, leave, slot);
         for_room += gone.size() - between;
+    };
+
+    // These requests have ended, those in `lost` with a fault. First the marked slots go, and then those for the limits.
+    auto finish_all = [&](const std::vector<u64> &ids, bool keep, List &gone) {
+        for (u64 id : ids) {
+            const u32 slot = engine.reqs[id].slot_id;
+            if (keep && !lost.count(slot) && entries[slot].size()) later.insert(id);
+        }
+        drop_bad(gone);
+        const std::set<u64> parked = later;
+        later.clear();
+        for (u64 id : ids) if (engine.reqs.count(id)) finish(id, parked.count(id), gone);
+        lost.clear();
     };
 
     while ((made < count || engine.reqs.size()) && wrong < 20) {
@@ -761,14 +771,21 @@ int main(int argc, char **argv) {
             const u32 token = fault ? ~0u : one.has_stop && below(10) == 0 ? one.stop : below(1000);
             std::vector<Way> ways;
             int whole = -1;
+            u32 reason = 0;
             const List bounds(limits_.begin(), limits_.end());
-            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole)) return 1;
+            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole, reason)) return 1;
             List message{0, (u32)id, one.most, one.has_stop, one.stop, (u32)one.cache_salt_id};
             put(message, limits_);
             put(message, one.prompt);
             message.push_back(token);
             const List answer = program.ask(message);
             Reader reader{answer};
+            const u32 why = reader.one();
+            ++reasons[reason];
+            if (why != reason) {
+                say("another reason against the longest checkpoint", id);
+                if (wrong < 9) printf("  %u and %u\n", why, reason);
+            }
             const bool has = reader.one();
             const int from = has ? (int)reader.one() : -1;
             if (from != whole) {
@@ -883,22 +900,19 @@ int main(int argc, char **argv) {
             std::vector<std::pair<u32, u32>> parked;
             List active;
             read_state(reader, parked, active);
+            std::vector<u64> done;
             for (u32 n = 0; n < many; ++n) {
-                const u32 slot = engine.reqs[ids[n]].slot_id;
-                if (ended[n] && given[0] && !failed[n] && entries[slot].size()) later.insert(ids[n]);
-                if (failed[n]) lost.insert(slot);
-            }
-            for (u32 n = 0; n < many; ++n) {
-                later.erase(ids[n]);
-                if (!engine.reqs.count(ids[n])) continue;
                 const ActiveReq &one = engine.reqs[ids[n]];
                 const bool ends = failed[n] || (one.made > 0 &&
                     ((one.has_stop && one.text.back() == (int)one.stop) || one.made >= one.most));
                 if (ends != ended[n]) say("ends, or doesn't", ids[n]);
-                if (ended[n]) { seen.push_back(one.text); finish(ids[n], given[0], failed[n], gone); }
+                if (!ended[n]) continue;
+                seen.push_back(one.text);
+                done.push_back(ids[n]);
+                if (failed[n]) { has_fault(one.slot_id); lost.insert(one.slot_id); }
             }
+            finish_all(done, given[0], gone);
             if (gone != theirs) differs(gone, theirs, passes);
-            lost.clear();
             leave_parked(parked, -1);
             compare(parked, active);
         } else if (what < 95 && engine.reqs.size()) {
@@ -916,7 +930,7 @@ int main(int argc, char **argv) {
             List active;
             read_state(reader, parked, active);
             List gone;
-            finish(id, keep, false, gone);
+            finish_all({id}, keep, gone);
             if (gone != theirs) differs(gone, theirs, id);
             leave_parked(parked, -1);
             compare(parked, active);
@@ -949,8 +963,9 @@ int main(int argc, char **argv) {
             const Tokens limits_ = some_limits();
             std::vector<Way> ways;
             int whole = -1;
+            u32 reason = 0;
             const List bounds(limits_.begin(), limits_.end());
-            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole)) return 1;
+            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole, reason)) return 1;
             List message{4, (u32)one.slot_id};
             put(message, limits_);
             const List answer = program.ask(message);
@@ -987,6 +1002,8 @@ int main(int argc, char **argv) {
     printf("on purpose: %ld whole prompts with small chunks, %ld with another first chunk, %ld only here, "
            "%ld a page shorter, %ld not here; %ld prompts have all kernels of one without reuse\n",
            small_chunks, other_first, more_first, shorter, dropped, exact);
+    printf("the longest checkpoint isn't used: %ld for its entries, %ld for the rest, %ld for the last chunk; "
+           "%ld without such a reason\n", reasons[1], reasons[2], reasons[3], reasons[0]);
     printf("for the limits: %ld of a line, %ld for checkpoints; %ld rows without numbers\n", capped, for_room, faults);
     printf("after a fault: %ld slots marked, %ld of them beyond the one with the pages; %ld parked slots went\n",
            marked, further, spoiled);

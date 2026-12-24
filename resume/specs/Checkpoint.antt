@@ -3,9 +3,9 @@
 
 from Prim.Native.Nat use suc, zero
 from Rattle.resume.specs use Full, Same, floor
-from Rattle.resume.types use Engine, Piece, checkpoint-Continuation as Continuation
+from Rattle.resume.types use Engine, Piece, checkpoint-Continuation as Continuation, checkpoint-Gate as Gate
 from RattleGenerated.Prelude use
-    Bool, cond, false, ltb, min, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌≡◌, ◌≤◌
+    Bool, None, Option, Some, cond, false, ltb, min, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌≡◌, ◌≤◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 
 -- ## The chunk that computes a row
@@ -85,3 +85,25 @@ pub record Goes (engine : Engine) (prompt hit same_class : ℕ) (it : Continuati
   pub known : hit ≤ same_class
   pub short : prompt - hit ≤ 1024 → Short engine prompt hit it
   pub long : 1024 < prompt - hit → Long engine prompt (prompt - hit) it
+
+-- ## Why not
+
+-- The last chunk runs other kernels than a full one's when nothing is reused, and the rows after the checkpoint would
+-- have to be computed like that. If they are at most 1024 and this chunk has more, it begins before the checkpoint. If
+-- this chunk has no more either, they can run like it.
+abbrev pub EndsCold : Engine → (prompt hit : ℕ) → Type 0
+EndsCold engine prompt hit =
+    ((prompt - hit ≤ 1024) × (1024 < last_rows engine.chunk prompt)
+      × (Same engine (last_rows engine.chunk prompt) → ⊥))
+    ⊎ ((1024 < prompt - hit) × (IsLong engine (last_rows engine.chunk prompt) → ⊥))
+
+-- Only one of these can be so. There is no reason if the slot may go on.
+abbrev pub Why : Engine → (prompt hit same_class : ℕ) → Option Gate → Type 0
+Why engine prompt hit same_class None =
+    (engine.chunk ≤ 1024) ⊎ ((it : Continuation) × Goes engine prompt hit same_class it)
+Why engine prompt hit _ (Some Gate.Cold) = (1024 < engine.chunk) × EndsCold engine prompt hit
+Why engine prompt hit same_class (Some Gate.Provenance) =
+    (1024 < engine.chunk) × (EndsCold engine prompt hit → ⊥) × (same_class < hit)
+Why engine prompt hit same_class (Some Gate.Small) =
+    (1024 < engine.chunk) × (EndsCold engine prompt hit → ⊥) × (hit ≤ same_class)
+      × ((it : Continuation) → Goes engine prompt hit same_class it → ⊥)

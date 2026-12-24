@@ -42,6 +42,7 @@ use admit::{Admitted, Limits};
 use begin::{starts, Begun, Pasts, Way};
 use lead::{Others, Span};
 use orders::{Order, Sample, Sampling};
+use resume::checkpoint::Gate;
 use resume::Engine as Rules;
 use serve::{Engine, Part, Want};
 use share::Tables;
@@ -171,14 +172,12 @@ fn ended(
     engine: &mut Engine, pasts: &mut Pasts, slots: &[u32], faults: &[u32], limits: Limits, answer: &mut Vec<u32>,
 ) -> Option<Vec<Order>> {
     let mut all = Vec::new();
+    for &slot in faults {
+        let family = pasts.family(slot);
+        pasts.fault(family);
+    }
+    empty(engine, pasts.spoiled(engine).as_slice(), &mut all)?;
     for &slot in slots {
-        for &one in faults {
-            if one == slot {
-                let family = pasts.family(slot);
-                pasts.fault(family);
-            }
-        }
-        empty(engine, pasts.spoiled(engine).as_slice(), &mut all)?;
         empty(engine, pasts.crowd(engine, slot, limits).as_slice(), &mut all)?;
     }
     write_list(answer, all.as_slice());
@@ -213,6 +212,12 @@ fn submit(
     if count == 0 || count > 1048576 || most < 2 || most > 1048576 || engine.memory().capacity() >= 2147483648 {
         return None;
     }
+    answer.push(match pasts.passed_over(engine, text.as_slice(), salt, limits.as_slice()) {
+        None => 0,
+        Some(Gate::Provenance) => 1,
+        Some(Gate::Small) => 2,
+        Some(Gate::Cold) => 3,
+    });
     let mut orders = Vec::new();
     match pasts.whole(engine, text.as_slice(), salt, limits.as_slice()) {
         Some(whole) => {

@@ -241,3 +241,51 @@ seen.donor != hold.donor || !seen.is_inside && (
         Some(Plan { start: plan.start - 128, kept: plan.kept - 128, first: plan.first + 128 })
 =>
         Some(Plan { start: plan.start - 128, kept: plan.kept - 128, first: plan.first })
+----
+    if engine.chunk <= 1024 {
+        return None;
+    }
+    if ends_cold
+=>
+    if engine.chunk < 1024 {
+        return None;
+    }
+    if ends_cold
+----
+    if ends_cold(engine, prompt, hit) {
+        return Some(Gate::Cold);
+    }
+    if same_class < hit {
+        return Some(Gate::Provenance);
+    }
+=>
+    if same_class < hit {
+        return Some(Gate::Provenance);
+    }
+    if ends_cold(engine, prompt, hit) {
+        return Some(Gate::Cold);
+    }
+----
+        return Some(Gate::Provenance);
+=>
+        return Some(Gate::Small);
+----
+{ None } else { Some(Gate::Small) }
+=>
+{ Some(Gate::Small) } else { None }
+----
+    if prompt - hit <= 1024 {
+        last > 1024
+=>
+    if prompt - hit < 1024 {
+        last > 1024
+----
+        last > 1024 && !runs_like_full(engine, last)
+=>
+        !runs_like_full(engine, last)
+----
+        !is_long(engine, last)
+    }
+=>
+        last <= 1024
+    }

@@ -7,8 +7,14 @@
     if past.salt != salt || kept < least || kept > most {
 ----
     if !starts_same(own, asked, kept as usize) {
+        return None;
+    }
+    let prompt = asked.len() as u32;
 =>
     if !starts_same(own, asked, kept as usize - 1) {
+        return None;
+    }
+    let prompt = asked.len() as u32;
 ----
     let same = if same < limit { same } else { limit };
 =>
@@ -213,3 +219,47 @@ orders, family: 0 })
         self.origins.spoil(family);
 =>
         self.origins.spoil(0);
+----
+let longest = longest_checkpoint(self, engine, prompt, salt, LEAST)?;
+=>
+let longest = longest_checkpoint(self, engine, prompt, salt, LEAST_RUNNING)?;
+----
+        if longest.kept >= count || longest.kept > number(limits.as_slice(), longest.slot) {
+=>
+        if longest.kept >= count {
+----
+refused(&self.rules, count, longest.kept, self.past(longest.slot).known)
+=>
+refused(&self.rules, count, longest.kept, longest.kept)
+----
+    if past.salt != salt || kept < least {
+
+=>
+    if kept < least {
+
+----
+    if past.salt != salt || kept < least {
+
+=>
+    if past.salt != salt || kept <= least {
+
+----
+with_checkpoint(&past, own, asked, salt, least, one.slot, one.time)
+=>
+with_checkpoint(&past, own, asked, salt, least, one.slot, 0)
+----
+    if !starts_same(own, asked, kept as usize) {
+        return None;
+    }
+    Some(Offer { slot, time, saves: kept, kept, first: 0, as_full: false })
+}
+
+/// The longest
+=>
+    if !starts_same(own, asked, kept as usize - 1) {
+        return None;
+    }
+    Some(Offer { slot, time, saves: kept, kept, first: 0, as_full: false })
+}
+
+/// The longest

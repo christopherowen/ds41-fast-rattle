@@ -10,9 +10,9 @@ from Rattle.begin.crate.proofs.Lists use
     append-more, append-nil, drop-found, drop-more, first-of, long-set, no-more, read, set-beside, set-here
 from Rattle.begin.crate.proofs.Offers use Alike, one-more
 from Rattle.begin.specs use
-    By_checkpoint, By_pages, Offers_checkpoint, Offers_pages, Swept, all_orders_after, all_widened, donor_of,
-    donors_of, forget,
-    has_job, left_over, nobody, orders_after, past_after, past_at, slots_after, stays, widened
+    By_checkpoint, By_pages, Has_checkpoint, Offers_checkpoint, Offers_pages, Reaches, Swept, all_orders_after,
+    all_widened, donor_of, donors_of, forget, has_job, left_over, nobody, orders_after, past_after, past_at,
+    slots_after, stays, widened
 from Rattle.begin.types use Past, Pasts, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.serve.specs use held_by, job_of, text_of
@@ -279,6 +279,11 @@ mod _ {pasts : Pasts} {engine : Engine} {asked : List ℕ} {salt : ℕ} {limits 
   checkpoints-alike a b (slot, time, its) (slot', time', others) =
       (its.saves.0 ∙ sym others.saves.0, time ∙ sym time', slot ∙ sym slot')
 
+  reaches-alike : {least : ℕ} {one : Parked} (a b : Offer) → Reaches pasts engine asked salt least one a
+      → Reaches pasts engine asked salt least one b → Alike a b
+  reaches-alike a b (slot, time, its) (slot', time', others) =
+      (its.saves.0 ∙ sym others.saves.0, time ∙ sym time', slot ∙ sym slot')
+
   pages-alike : {one : Parked} (a b : Offer) → Offers_pages pasts engine asked salt limits one a
       → Offers_pages pasts engine asked salt limits one b → Alike a b
   pages-alike a b (slot, time, its) (slot', time', others) =
@@ -326,6 +331,37 @@ parked-best_checkpoint-loop-at-preserved it =
           (λ none offer (_, _, its). it.by_checkpoint.ensures.all none offer (subst (λ T. T) (sym (turn offer)) its))
           (checkpoints-alike {pasts = pasts} {engine = engine} {asked = asked} {salt = it.args.salt}
             {limits = it.args.limits.now} {least = it.args.least} {most = it.args.most} {one = one})
+          it.better-best.ensures.none it.better-best.ensures.one it.better-best.ensures.first
+          it.better-best.ensures.second it.loop-at.invariant.1)
+
+pub parked-longest_checkpoint-text-own-requires : goal.parked-longest_checkpoint-text-own-requires-goal
+parked-longest_checkpoint-text-own-requires it =
+    parked-inside {engine = it.args.engine.now} {memory = it.memory.result.now} it.memory.range-invariant.sound
+      it.memory.ensures.value it.loop-at.at
+      (ap (λ all. get_elem? all it.loop-at.at) (sym it.parked-parked.ensures.value) ∙ it.element-parked.is)
+
+pub parked-longest_checkpoint-loop-at-preserved : goal.parked-longest_checkpoint-loop-at-preserved-goal
+parked-longest_checkpoint-loop-at-preserved it =
+    let pasts = it.args.pasts.now in
+    let engine = it.args.engine.now in
+    let one = it.element-parked.value in
+    let asked = it.args.asked.now in
+    let Offers = Reaches pasts engine asked it.args.salt it.args.least in
+    let Its = λ (past : Past) (own : List ℕ) (offer : Offer).
+        Has_checkpoint past own asked it.args.salt it.args.least offer in
+    let turn : (offer : Offer) → Its it.past-past.result it.text-own.result.now offer
+        ≡ Its (past_at one.slot pasts) (text_of one.slot engine) offer =
+      λ offer. ap (λ past. Its past it.text-own.result.now offer) it.past-past.ensures.value
+        ∙ ap (λ own. Its (past_at one.slot pasts) own offer) it.text-own.ensures.value in
+    rw it.at.is
+      (omega only (it.loop-at-test.is, it.len.ensures.value),
+        one-more Offers it.parked-parked.result.now it.loop-at.at one it.loop-at.best it.with_checkpoint.result
+          it.better-best.result it.element-parked.is
+          (λ offer is. let (slot, time, its) = it.with_checkpoint.ensures.only offer is in
+            (slot, time, subst (λ T. T) (turn offer) its))
+          (λ none offer (_, _, its). it.with_checkpoint.ensures.all none offer (subst (λ T. T) (sym (turn offer)) its))
+          (reaches-alike {pasts = pasts} {engine = engine} {asked = asked} {salt = it.args.salt}
+            {limits = []} {least = it.args.least} {one = one})
           it.better-best.ensures.none it.better-best.ensures.one it.better-best.ensures.first
           it.better-best.ensures.second it.loop-at.invariant.1)
 
