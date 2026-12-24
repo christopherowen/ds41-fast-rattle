@@ -743,7 +743,7 @@ def _(rng):
 @test('decode_rows', module='engine')
 def _(rng):
     rows = raw(rng, (4, 264)); rows[0, :256] = np.arange(256); rows[0, 256:] = 127; rows[1, :256] = np.arange(256); rows[1, 256:] = [0, 1, 255, 254, 100, 120, 140, 135]
-    return dict(rows=rows, out=junk(rng, (4, 256), np.uint16)), Call('rt_engram_dequant_264b_to_bf16_kernel', 5, 256, ['rows', 'out', np.uint64(4)]), Call('decode_rows', 5, 256, [Slice('rows'), Slice('out', 1024)])
+    return dict(rows=rows, out=junk(rng, (4, 256), np.uint16)), Call('rt_engram_dequant_264b_to_bf16_kernel', 5, 256, ['rows', 'out', np.uint64(4)]), Call('decode_rows', 5, 256, [Slice('rows'), Slice('out', 1024), 4])
 
 
 # ---------------------------------------------------------------- early.rs

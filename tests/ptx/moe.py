@@ -746,7 +746,9 @@ def _(rng, n=700):
 
 @test('add_experts', cases=[dict(), dict(shared=False)])
 def _(rng, shared=True, m=5, width=HIDDEN):
-    b = dict(pairs=floats(rng, (6 * m, width)), of=np.sort(rng.permutation(6 * m)).reshape(m, 6).astype(np.int32), y=junk(rng, (m, width), np.float32)); b['of'][1, 3:] = -1; b['of'][2, 0] = -1
+    b = dict(pairs=floats(rng, (6 * m, width)), of=rng.permutation(6 * m).reshape(m, 6).astype(np.int32), y=junk(rng, (m, width), np.float32)); b['of'][1, 3:] = -1; b['of'][2, 0] = -1
+    # The pair ids need not follow their positions in storage. Sum them in the given order, not as a tree.
+    b['pairs'][b['of'][0], 0] = [2**25, 1, -(2**25), 2, 0, 0]
     if shared: b['shared'] = floats(rng, (m, width))
     return b, Call('rt_moe_canonical_combine_kernel', (5, m), 256, ['pairs', 'of', 'shared' if shared else None, 'y', m, width]), port(b, 'add_experts', (5, m), 256, [Slice('pairs'), Slice('of'), *([Slice('shared')] if shared else EMPTY), Slice('y'), m, 6 * m], pairs=16, shared=16, y=16)
 

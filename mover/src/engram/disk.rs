@@ -156,12 +156,14 @@ impl Store for Disk {
         let there = if late && !found.prompt { there_14 } else { there };
         let here = &here[usize::from(late)][usize::from(found.prompt)];
         stream.put(there, 0, here, found.from * TOKEN..(found.from + rows) * TOKEN)?;
+        let count = rows * HEADS;
         let program = &kernels.streams.decode_rows;
         program.decode_rows(
             stream,
-            &*kernels.one(rows * HEADS, 256, |shape| program.prepare_decode_rows(shape))?,
+            &*kernels.one(count, 256, |shape| program.prepare_decode_rows(shape))?,
             &*stream.read(there, ..rows * TOKEN)?,
             &mut *to.part(found.tokens.start * LOOKED..found.tokens.end * LOOKED)?,
+            count as u32,
         )?;
         Ok(())
     }
