@@ -308,11 +308,19 @@ Not in it yet:
   says if a file is broken. So with two mistakes in a request, the answer may name the other one.
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 
+## What a first start needs
+
+- The weights in ds41-fast's own files, `rank0.ds41` to `rank3.ds41`, and the tables beside them. Its programs in `pack/`
+  make them from DeepSeek's. They run once, and aren't ported.
+- The engine and the `mover` for ARM64. `tools/arm64.sh` makes the engine. The `mover` has to hold the kernels as machine
+  code (`CUDA_OXIDE_EMBED=cubin`): a driver of CUDA 13.0 doesn't read the PTX of CUDA 13.5.
+- For a ring of cables, SparkNet's library `libsparknet_roce.so`, version 0.8.0, and a map of the cables.
+
 ## What Rattle and its ARM64 backend still lack for this
 
-- **Threads.** The engine has one for each ring and for reading ahead. The proof about threads is for x86-64's memory
+- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The proof about threads is for x86-64's memory
   order, and ARM64's is weaker, so it needs a model of that first.
-- **Floats**, for sampling on the CPU.
+- **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
 - **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of

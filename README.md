@@ -4,7 +4,10 @@ A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA en
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
 function states what it does, and the build fails unless a proof shows that it does that.
 
-**This is not an engine yet.** It can't load a model or answer a request. It has the first parts of one, each proved:
+**This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
+served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, does the same as ds41-fast on rank 0 as far
+as the calls show, and still computes some things wrongly on the other three ranks. What isn't there: drafts, pictures, and
+answers by a grammar. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -167,6 +170,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
+| `forwards` | 26 of 26 | |
+| `drive` | 18 of 18 | |
+| `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 62 of 62 | |
 | `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
@@ -221,7 +227,15 @@ all ranks got the same orders, but for those of a `Map` without memory.
   emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
   as another rank. Each gave the same as on x86-64.
 
+- `tests/ranks_check.py` runs four ranks as processes and plays their movers. In 300 clusters one of them was killed, was
+  too slow or silent, or had other settings, another build, network cards that don't work, or too little memory. All
+  movers got the same orders, rank 0 named the one that failed, and no process was left over.
+- `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
+  differ, programs that end at once or never, and ranks that stop each other at the same moment.
+
 Not checked: anything on a DGX Spark. The processor was emulated in each of these, and no kernel has run on a GPU.
+Known to be wrong: on ranks 1 to 3 the `mover` takes some rows of a long prompt from the wrong place. Its calls were only
+compared as rank 0 until now.
 
 ## Building
 
