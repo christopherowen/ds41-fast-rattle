@@ -131,6 +131,7 @@ class Switch(whole.Whole):
         for number, (at, order, back, answer) in enumerate(said[0]):
             name = ORDERS.get(order[0], f'cards {order[0]}') if order else 'NO ORDER'
             took = f'{back - at:8.3f} s' if at and back else '         -'
+            if order and name in ('Draft', 'Cut', 'Keep', 'Restore', 'Reset'): name += f' {list(order[1])[:12]}'
             print(f'{(at or back) - began:8.2f} {name:9} {len(order[1]) if order else 0:5} {took} '
                   f'{self.answer_of(answer)[:200]}', file=sys.stderr)
             for rank in (1, 2, 3):
@@ -161,6 +162,15 @@ class Switch(whole.Whole):
         if not whole.STRACE: return
         given = {ORDERS.get(order[0]) for _, order, _, _ in self.said(0)}
         self.assertLessEqual(set(names), given)
+
+    def taken_back(self):
+        """In how many passes a draft was wrong. `Cut` says how many rows of each slot stay."""
+        tokens, count = 0, 0
+        for _, (kind, rest), _, answer in self.said(0):
+            if ORDERS.get(kind) == 'Run' and answer[0] == TOKENS: tokens = answer[1][0]
+            if ORDERS.get(kind) == 'Cut': count += sum(rest[3::3]) < tokens
+        print(f'{count} passes had a wrong draft', file=sys.stderr, flush=True)
+        return count
 
     # ---- The start, and what a client gets
 
@@ -234,14 +244,20 @@ class Switch(whole.Whole):
         self.went('Keep', 'Restore')
 
     def test_drafts(self):
-        """Requests that write for longer, first alone and then two at once. The engine has to order drafts for them."""
+        """Requests that write for longer, alone and two at once. The drafter's drafts are all right here, since they
+        and the tokens are all 0. So there are prompts too with other words after a 0, which the engine takes for
+        drafts."""
         self.start()
         self.ask('once upon a time', 24, 'alone')
-        both = [Answer('/v1/completions', self.body(text, 12), limit=1500) for text in ('one', 'the other one')]
-        for answer in both: self.gets(answer, 12, 'one of two')
+        def again(at): return [*range(at, at + 12), 0, *range(at + 20, at + 32), *range(at, at + 12)]
+        self.ask(again(1000), 6, 'alone, with a wrong copy')
+        for prompts in ('one', 'the other one'), (again(2000), again(3000)):
+            both = [Answer('/v1/completions', self.body(prompt, 12), limit=1500) for prompt in prompts]
+            for answer in both: self.gets(answer, 12, 'one of two')
         self.stop()
         self.fine()
-        self.went('Draft')
+        self.went('Draft', 'Cut')
+        if whole.STRACE: self.assertGreater(self.taken_back(), 0)
 
     def test_a_dead_mover(self):
         """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end. Who
