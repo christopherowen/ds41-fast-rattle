@@ -7,6 +7,7 @@ from Rattle.core.specs.Numbers.Decimal use value_after
 from Rattle.ask.types use Block, Block-list-back
 from Rattle.http.specs use all_digits
 from Rattle.json.specs use size, size_entries, size_items, value_of
+from Rattle.std.specs.Collections.BTree use entries
 from Rattle.json.types use Entry-list-back, Entry-list-view, Json, Json-list-back, Json-list-view, Str
 from RattleGenerated.Prelude use None, Ok, Option, Some, ◌⊎◌
 from RattleOwnership.References use MutValue, RefValue
@@ -189,37 +190,42 @@ tool-has_tools_on = record {
 
 -- ---- The order of answers and pictures
 
-abbrev pub order-place {𝓁} : given.order-place-given {𝓁, _}
-order-place = record {
-  loop-at = λ now. (now.at ≤ length now.ids.now) × (specs.last_place now.id.now (drop now.at now.ids.now) ≡ None);
-  loop-at-measure = λ now. now.at;
+abbrev pub order-impl-Names-new {𝓁} : given.order-impl-Names-new-given {𝓁, _}
+order-impl-Names-new = record {
+  loop-id = λ now. Orders.Noted now.ids.now now.id-iterator now.count (entries now.places)
+    × (now.count + length now.id-iterator ≡ length now.ids.now);
+}
+
+abbrev pub order-spread-size : (from count : ℕ) (found : List (ℕ × Block)) (out : MutValue (List Block)) → ℕ
+order-spread-size _ count _ _ = count
+
+abbrev pub order-spread {𝓁} : given.order-spread-given {𝓁, _}
+order-spread = record {
+  loop-one = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ Orders.bare now.one-iterator ≡ now.args.out.old ++ Orders.bare now.args.found);
+  loop-this = λ now.
+    (now.low ++ Orders.lows (now.args.from + now.half) now.this-iterator
+        ≡ Orders.lows (now.args.from + now.half) now.args.found)
+      × (now.high ++ Orders.highs (now.args.from + now.half) now.this-iterator
+        ≡ Orders.highs (now.args.from + now.half) now.args.found);
 }
 
 abbrev pub order-ordered {𝓁} : given.order-ordered-given {𝓁, _}
 order-ordered = record {
-  loop-left = λ now. (now.left ≤ length now.ids.now) × (now.answers ≡ Orders.empties (length now.ids.now - now.left));
-  loop-left-measure = λ now. now.left;
-  loop-block = λ now. (length now.answers ≡ length now.ids.now)
-      × (Orders.beside now.answers (specs.all_answers now.ids.now (length now.ids.now) 0 now.block-iterator)
-        ≡ specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks)
+  loop-block = λ now. ((ids : List (List ℕ)) → specs.Fits ids now.names.now
+      → now.found ++ specs.placed ids now.block-iterator ≡ specs.placed ids now.args.blocks)
       × (now.slots ++ specs.slots now.block-iterator ≡ specs.slots now.args.blocks);
-  loop-some = λ now. now.all ++ specs.in_one now.some-iterator
-    ≡ specs.in_one (specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks);
-  loop-answer = λ now. now.all ++ (now.answer-iterator ++ specs.in_one now.some-iterator)
-      ≡ specs.in_one (specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks);
-  loop-slot = λ now. now.out ++ specs.filled now.slot-iterator now.next ≡ specs.ordered now.ids.now now.args.blocks;
+  loop-slot = λ now. (ids : List (List ℕ)) → specs.Fits ids now.names.now
+    → now.out ++ specs.filled now.slot-iterator now.next ≡ specs.ordered ids now.args.blocks;
 }
 
 abbrev pub order-has_name {𝓁} : given.order-has_name-given {𝓁, _}
 order-has_name = record { loop-id = λ now. specs.has_name now.id-iterator ≡ specs.has_name now.ids.now; }
 
-abbrev pub order-copied {𝓁} : given.order-copied-given {𝓁, _}
-order-copied = record { loop-text = λ now. now.out ++ now.text-iterator ≡ now.texts.now; }
-
 abbrev pub order-ordered_messages {𝓁} : given.order-ordered_messages-given {𝓁, _}
 order-ordered_messages = record {
-  loop-message = λ now. now.out ++ specs.ordered_messages now.ids now.message-iterator
-    ≡ specs.ordered_messages [] now.args.messages;
+  loop-message = λ now. (ids : List (List ℕ)) × specs.Fits ids now.names
+    × (now.out ++ specs.ordered_messages ids now.message-iterator ≡ specs.ordered_messages [] now.args.messages);
 }
 
 abbrev pub order-push_shown-size : (out : MutValue (List ℕ)) (blocks : RefValue (List Block)) → ℕ

@@ -213,7 +213,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `json` | 24 of 24 | |
 | `decimal` | 53 of 53 | |
 | `http` | 33 of 33 | |
-| `ask` | 43 of 43 | |
+| `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
 | `wire` | 53 of 53 | |
 | `schema` | 43 of 43 | |
 | `grammar` | 47 of 47 | |
@@ -272,7 +272,7 @@ python3 tests/mutants.py pool                                          # puts bu
 ```
 
 The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
-does both for some of those with the server. `tests/compare_all.py` does it for all, and says which program each one ran.
+does both for some of those with the server, `tests/*_diff.rs`. `tests/compare_all.py` does it for all, and says which program each one ran.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 

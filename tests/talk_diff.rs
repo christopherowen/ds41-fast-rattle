@@ -316,7 +316,68 @@ fn one_message(r: &mut Random) -> String {
     object(fields, 70, r)
 }
 
+// The name of a call or of the one that an answer belongs to: now and then none, another call's, or one that no call has.
+fn name_of(at: usize, count: usize, r: &mut Random) -> String {
+    match r.below(12) {
+        0 => String::new(),
+        1 => format!("c{}", r.below(count)),
+        2 => "nothing".into(),
+        _ => format!("c{at}"),
+    }
+}
+
+// Many calls, and their answers in many messages with others in between. The answers have numbers in the order in which
+// they come.
+fn busy(r: &mut Random) -> String {
+    let mut messages = vec!["{\"role\": \"user\", \"content\": \"go\"}".to_string()];
+    let mut number = 0;
+    for _ in 0..1 + r.below(3) {
+        let count = [1, 2, 3, 5, 7, 12, 33, 64, 100, 257][r.below(10)];
+        let calls = (0..count).map(|at| {
+            format!("{{\"id\": \"{}\", \"function\": {{\"name\": \"go\", \"arguments\": {{}}}}}}", name_of(at, count, r))
+        });
+        let calls = list(calls.collect());
+        messages.push(format!("{{\"role\": \"assistant\", \"content\": null, \"tool_calls\": {calls}}}"));
+        let mut order: Vec<usize> = (0..count).collect();
+        match r.below(3) {
+            0 => {}
+            1 => order.reverse(),
+            _ => (1..count).for_each(|at| order.swap(at, r.below(at + 1))),
+        }
+        let apart = [0, 2, 10, 40][r.below(4)];
+        for at in order {
+            let id = name_of(at, count, r);
+            number += 1;
+            messages.push(if r.below(4) > 0 {
+                format!("{{\"role\": \"tool\", \"tool_call_id\": \"{id}\", \"content\": \"{number}\"}}")
+            } else {
+                let answer = format!("{{\"type\": \"tool_result\", \"tool_use_id\": \"{id}\", \"content\": \"{number}\"}}");
+                format!("{{\"role\": \"user\", \"content\": [{{\"type\": \"text\", \"text\": \"and\"}}, {answer}]}}")
+            });
+            if apart > 0 && r.below(apart) == 0 {
+                let role = r.pick(&["assistant", "system", "user"]);
+                messages.push(format!("{{\"role\": \"{role}\", \"content\": \"so\"}}"));
+            }
+        }
+    }
+    format!("{{\"messages\": {}}}", list(messages))
+}
+
+// Whether the numbers of the answers in a message don't rise any more.
+fn is_moved(it: &ChatMessage) -> bool {
+    let mut last = 0;
+    it.blocks.iter().any(|block| {
+        let ContentBlock::ToolResult { blocks, .. } = block else { return false };
+        let [ContentBlock::Text(text)] = &blocks[..] else { return false };
+        let Ok(number) = text.parse::<usize>() else { return false };
+        std::mem::replace(&mut last, number) > number
+    })
+}
+
 fn body(r: &mut Random) -> String {
+    if r.below(20) == 0 {
+        return busy(r);
+    }
     let mut fields = Vec::new();
     if r.below(4) == 0 {
         let pictures = r.below(20) == 0;
@@ -393,7 +454,7 @@ fn main() {
         frame(&mut input, salt.as_bytes());
     }
     let mut answers = Answers::to(&program, input);
-    let (mut fine, mut messages, mut calls, mut pictures) = (0, 0, 0, 0);
+    let (mut fine, mut messages, mut calls, mut pictures, mut moved) = (0, 0, 0, 0, 0);
     let mut refused: HashMap<String, usize> = HashMap::new();
     for (sees, text) in &bodies {
         let Ok(root) = parse_json(text) else {
@@ -418,6 +479,7 @@ fn main() {
                 messages += found.len();
                 calls += found.iter().map(|it| it.tool_calls.len()).sum::<usize>();
                 pictures += images.len();
+                moved += usize::from(found.iter().any(is_moved));
             }
             Err(said) => {
                 answers.want_number(1, text);
@@ -440,7 +502,7 @@ fn main() {
         most = most.max(id);
     }
     answers.end();
-    println!("{count} bodies the same: {fine} read, with {messages} messages, {calls} calls and {pictures} pictures. {count} numbers and {count} values the same. {count} salts have the same numbers, up to {most}");
+    println!("{count} bodies the same: {fine} read, with {messages} messages, {calls} calls and {pictures} pictures, {moved} with answers in another order. {count} numbers and {count} values the same. {count} salts have the same numbers, up to {most}");
     let mut refused: Vec<_> = refused.into_iter().collect();
     refused.sort();
     refused.iter().for_each(|(said, count)| println!("{count:7} {said}"));

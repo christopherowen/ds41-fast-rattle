@@ -220,7 +220,8 @@ Not in it yet:
 - **`recall`, reading.** The next blocks are read as soon as there is a place for them. The C++ waits until half of the
   memory is free. If a read never ends, it can go on once it does, and the C++ never reads again.
 - **`calls`, the end of a broken call.** It is told as soon as the call is known to be broken. The server's Rust waits for
-  the marker after it. What the client gets is the same.
+  the marker after it. What the client gets is the same, unless an error comes in between. Then a stream of `/v1/messages`
+  ends the block of that call before the error.
 - **`calls`, control tokens in pieces.** Every character of a control token is marked as such, so the token may be cut
   anywhere. The Rust marks where the token begins, and finds `</think>` only in one piece.
 - **`stops`, two stop sequences that begin at the same place.** The shortest one is named, since it is there first. The
@@ -335,6 +336,8 @@ Not in it yet:
 - **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
 - **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
   for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, cached tokens when the engine is gone.** If the engine told nothing about a request, a stream says 0 cached
+  tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
 ## What a first start needs
