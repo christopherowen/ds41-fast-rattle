@@ -307,9 +307,8 @@ Not in it yet:
   `added_tokens` or merges, and with a file that ends too soon or has something behind its end. It reads IDs up to
   2^31 - 1 only. The message says which part is wrong. It has a place in a list where the original has one in the file.
 - **`lists`, a name that comes twice in `vocab`.** Its last ID counts, as in the original.
-- **`lists`, DeepSeek's file.** It wasn't there for the tests: they have made-up ones only. Before the first start,
-  DeepSeek's own `tokenizer.json` has to be read with `lists` and loaded with `tokens`, and its tokens for some real
-  prompts compared with those of the original. `load` refuses more than the original does, as said above.
+- **`tokens`, the built-in vocabulary.** The tests use it, and the engine never does: without a `tokenizer.json` it doesn't
+  start. The original goes on with it, but its numbers aren't those of DeepSeek's file.
 - **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
   nothing here calls itself.
 - **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
@@ -317,7 +316,8 @@ Not in it yet:
   and those of tools, which become part of them. The server refuses an image of a system message, a developer or the
   model when it reads the request. One in a `latest_reminder` gets through there, and the prompt leaves it out. The
   request then fails after the image was read, since there are fewer places than images. Here a prompt always has
-  exactly as many places as `image_order` has images.
+  exactly as many places as the messages have images. The refusal is on purpose, and it is right: neither server
+  answers such a request, and the original's `encode` leaves the image out without a word.
 - **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
   original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
 - **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.

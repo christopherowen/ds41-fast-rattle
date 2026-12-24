@@ -9,6 +9,7 @@
 //! for the files without such traps. For the others it is only counted.
 //!
 //! With `large FILE` for COUNT it writes a file with 128,000 tokens and about as many merges, for a look at the time.
+//! With `file FILE` it compares the lists of that file, such as DeepSeek's own, and says how long `lists` takes.
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -361,10 +362,54 @@ fn large(path: &str) {
     fs::write(path, out).unwrap();
 }
 
+extern "C" {
+    fn getrusage(who: i32, used: *mut [i64; 18]) -> i32;
+}
+
+// The processor time in seconds of all programs that have ended, and the most memory that one of them had, in MB.
+fn used() -> (f64, i64) {
+    let mut used = [0; 18];
+    assert_eq!(unsafe { getrusage(-1, &mut used) }, 0);
+    ((used[0] + used[2]) as f64 + (used[1] + used[3]) as f64 / 1e6, used[4] >> 10)
+}
+
+fn one_file(program: &str, path: &str) {
+    let raw = fs::read(path).unwrap();
+    let start = std::time::Instant::now();
+    let original = BpeTokenizer1214::from_hf_json(Path::new(path)).unwrap();
+    println!("the original reads {} bytes in {:.3} s, without its tables", raw.len(), start.elapsed().as_secs_f64());
+    let nothing = br#"{"added_tokens": [], "model": {"vocab": {"a": 1}, "merges": []}}"#;
+    for (what, file) in [("count", &nothing[..]), ("count", &raw), ("load", &raw), ("lists", &raw)] {
+        let before = used().0;
+        let mut answers = Answers::of(program, [what.as_bytes(), file].into_iter());
+        let (after, most) = used();
+        println!("`{what}` of {} bytes: {:.3} s, and {most} MB at most until now", file.len(), after - before);
+        answers.want_number(0, &what);
+        if what != "lists" {
+            let counts: Vec<usize> = (0..3).map(|_| answers.number()).collect();
+            println!("  {counts:?}{}", if what == "load" && answers.number() == 1 { ", and they fit together" } else { "" });
+            answers.end();
+            continue;
+        }
+        let (texts, specials) = (listed(&mut answers), listed(&mut answers));
+        let merges: Vec<_> = (0..answers.number()).map(|_| (self::texts(&mut answers), self::texts(&mut answers))).collect();
+        answers.end();
+        // The original has maps, so a text that is there twice would show in the counts.
+        assert_eq!((texts.len(), specials.len()), (original.vocab.len(), original.special.len()));
+        let lists = Lists { texts, specials, merges };
+        assert!(has(&original, &lists), "the original has other lists");
+        let (texts, specials) = (lists.texts.len(), lists.specials.len());
+        println!("{texts} tokens, {specials} added ones and {} merges, all the same", lists.merges.len());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args[3] == "large" {
         return large(&args[4]);
+    }
+    if args[3] == "file" {
+        return one_file(&args[1], &args[4]);
     }
     let (program, mut r, count) = arguments();
     let (mut files, mut wanted) = (Vec::new(), Vec::new());

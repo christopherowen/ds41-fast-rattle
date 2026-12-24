@@ -1,13 +1,20 @@
 // Lets the kernels of some modules really run, on the CPU: `tests/ptx/interpret.cpp` carries out their PTX. With this
 // in the stand-in for the driver, four movers on one machine can exchange something over the ring.
 //
-// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. Of the others,
-// some send to the other ranks: `sends.cpp` does that part of them. A launch ends when its kernel has, so whatever a
-// kernel waits for has to come from another process or thread.
+// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. `*` stands for
+// all modules, and `-` before a name leaves out that kernel. Of the others, some send to the other ranks: `sends.cpp`
+// does that part of them. A launch ends when its kernel has, so whatever a kernel waits for has to come from another
+// process or thread.
+//
+// TRACE_COPY=1 makes all copies real, also big ones. They are if TRACE_LIVE starts with `*`.
+//
+// TRACE_CHANGE=FILE makes a mistake in one kernel, to see who notices. The file has the kernel's name in the first
+// line, and in the next two some text of its PTX, and what takes the place of the last such text in that kernel.
 //
 // With TRACE_NO_COPIES=1 the ring's kernels that only copy or add, and touch no flag, don't run, and of other modules
 // only the kernels in TRACE_LIVE do. `sends.cpp` has the rest. The interpreter takes seconds for a hundred rows of what
-// is left out then, and hours for a long prompt.
+// is left out then, and hours for a long prompt. The kernels that wait and meanwhile ask the cache for the next weights
+// then only wait: 224 of their 256 threads do nothing else, and that takes ten times as long as the rest of a pass.
 //
 // TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
@@ -17,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -73,14 +81,38 @@ std::vector<std::string> symbols(const std::string& text) {
 
 namespace trace {
 
+// Makes the mistake that TRACE_CHANGE asks for, if the kernel is in this module.
+static void change(std::string& text) {
+    static const char* const path = std::getenv("TRACE_CHANGE");
+    if (!path) return;
+    std::ifstream file(path);
+    std::string name, from, to;
+    if (!std::getline(file, name) || !std::getline(file, from) || from.empty()) stop("TRACE_CHANGE has no change");
+    std::getline(file, to);
+    const size_t start = text.find(".entry " + name + "(");
+    if (start == std::string::npos) return;
+    const size_t end = text.find("\n}", start), at = text.rfind(from, end);
+    if (at == std::string::npos || at < start) stop(name + " has nothing like `" + from + "`");
+    text.replace(at, from.size(), to);
+    std::fprintf(stderr, "live: %s has a mistake now\n", name.c_str());
+}
+
 void read_code(const char* code, size_t length) {
-    static const std::string wanted = [] { const char* it = std::getenv("TRACE_LIVE"); return std::string(it ? it : ""); }();
-    const std::string text(code, length);
+    static const std::string wanted = [] {
+        const char* it = std::getenv("TRACE_LIVE");
+        // If all kernels run, the weights count too.
+        if ((it && *it == '*') || std::getenv("TRACE_COPY")) copy_too([](size_t) { return true; });
+        return std::string(it ? it : "");
+    }();
+    std::string text(code, length);
+    change(text);
     const auto all = symbols(text);
     std::istringstream names(wanted);
+    std::set<std::string> left_out;
     bool is_wanted = false, is_ring = false;
     for (std::string name; std::getline(names, name, ',');) {
-        if (std::find(all.begin(), all.end(), name) == all.end()) continue;
+        if (name[0] == '-') left_out.insert(name.substr(1));
+        if (name != "*" && std::find(all.begin(), all.end(), name) == all.end()) continue;
         is_wanted = true;
         is_ring |= name == "wait_for_credit";
         flags_only.insert(name);
@@ -99,7 +131,9 @@ void read_code(const char* code, size_t length) {
     void* module = px_open(path);
     unlink(path);
     if (!module) stop(px_error());
-    for (const auto& symbol : all) modules[symbol] = module;
+    for (const auto& symbol : all) {
+        if (!left_out.count(symbol)) modules[symbol] = module;
+    }
 }
 
 std::function<void()> ran(const Launch& l) {
@@ -129,12 +163,17 @@ std::function<void()> ran(const Launch& l) {
     std::string line, name;
     std::getline(lines, line);
     std::vector<uint8_t> params;
+    const std::string fetches = "_and_fetch";
+    const bool only_waits = no_copies && symbol.size() > fetches.size() &&
+        symbol.compare(symbol.size() - fetches.size(), fetches.size(), fetches) == 0;
     for (size_t i = 0; std::getline(lines, line); ++i) {
         size_t at = 0, size = 0;
         std::istringstream(line) >> name >> at >> size;
         if (i >= l.kernel->sizes.size() || l.kernel->sizes[i] != size) stop(symbol + " has other parameters");
         params.resize(std::max(params.size(), at + size));
         std::memcpy(params.data() + at, l.arguments[i], size);
+        // The lengths of `first` and `second`, and `head_bytes` where there is one. A slice is an address and a length.
+        if (only_waits && (i == 5 || i == 7 || i == 14)) std::memset(params.data() + at, 0, size);
     }
     const std::vector<int> grid(l.grid, l.grid + 3), block(l.block, l.block + 3);
     return [=, shared = l.shared] {

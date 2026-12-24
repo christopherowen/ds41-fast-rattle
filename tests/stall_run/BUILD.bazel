@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads whole requests for tests/stall_diff.rs, which measures how long that takes. The engine doesn't have it.
+rattle_binary(
+    name = "stall_run",
+    deps = [
+        "//http",
+        "//intake",
+        "//json",
+        "//lists",
+        "//tests/frames",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

@@ -169,6 +169,11 @@ stand-in of the tests. The mover refuses any other version than 0.8.0.
 
 ### Trying the network before the engine
 
+**Not settled yet: a wrong sum over cables.** In one of 14 long runs of the ring's own test, two ranks got a wrong sum in an exchange
+("bands"), without an error at that moment. It had stand-ins for the cards, and a computer with far too much to do. Until the cause
+is known, don't trust an answer that came over a ring of cables. Nobody has seen this through a switch, but there it hasn't been
+run as often.
+
 The mover can't try the cables by itself. It makes the ring when it loads the weights, and the engine's processes carry the
 cards from one mover to the others. But `ring_rank` can. It has the mover's own ring, with the same library, the same map and
 real cards, and plays the kernels on the CPU. So it needs no GPU, no weights and no engine. `tools/mover-arm64.sh parts` builds
@@ -246,7 +251,8 @@ What to do:
    `sparknet-proxy` and `sparknet-mesh` keep to the CPUs of `DS41_SPARKNET_PROXY_CPU`, and nothing else should be bound to these.
 
 **If the ranks name different ones, believe the one with the lowest number of an operation or exchange.** A rank that waits sends
-nothing more, so the others soon wait for it and name it, although it isn't the cause. The ring's thread writes such a line to the
+nothing more, so the others soon wait for it and name it, although it isn't the cause. If the numbers are the same, follow the
+names: if rank 1 waits for rank 2, and rank 2 for rank 3, then it is rank 3. The ring's thread writes such a line to the
 log after 3 s already, before any rank gives up. So the first line of this kind in the four logs is the one to go by:
 
 ```sh
@@ -272,6 +278,39 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
    (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
 5. **Then** how fast it is. Before 4 there is no point in it.
+6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
+   [Below](#long-prompts-that-begin-alike) is how to see them.
+
+### Long prompts that begin alike
+
+A prompt that goes on after an earlier one uses its checkpoint. If it leaves the earlier one before its end, no checkpoint
+fits. Then it takes over the rows that both have, and runs the last of them again: the orders `Replay` and `Ahead`. That
+takes a prompt of 5,228 tokens or more, of which 2,688 or more are the same.
+
+```sh
+ask() { python3 -c 'import json, sys; print(json.dumps({"model": "deepseek-v4.1-flash-1214", "prompt": sys.stdin.read(),
+  "temperature": 0, "max_tokens": 32, "cache_salt": sys.argv[1]}))' "$1" |
+  curl -s http://127.0.0.1:8199/v1/completions -H 'Content-Type: application/json' -d @-; echo; }
+seq 1 3000 | ask one
+(seq 1 2500; seq 5000 5500) | ask one
+(seq 1 2500; seq 5000 5500) | ask other
+curl -s http://127.0.0.1:8199/metrics | grep '^ds41_prefix_requests_total'
+```
+
+- All three have to say 5,228 `prompt_tokens` or more. If not, take longer rows of numbers.
+- The second one has to say `cached_tokens` above 0, a multiple of 128, and the metrics `outcome="resume"` 1.
+- The third one has the same prompt with another salt, so it may use nothing, and has `cached_tokens` 0. **Its text has to
+  be that of the second one.** ds41-fast promises that too (`Exactness rule` in its `docs/running.md`). If it isn't, the
+  rows that were taken over are wrong, or not enough of them ran again.
+- The log says nothing about orders that go well. If the mover refuses one, rank 0 says `rank 2 is gone, or its mover
+  failed`, and the reason is in that rank's log.
+
+With stand-ins for the GPUs these lines work (`tests/whole.py`). With DeepSeek's tokenizer the prompts have 8,001, 8,004 and
+8,004 tokens then, and the second one has 2,816 of them cached. The real mover has had these orders only from scripts,
+since a prompt of that length takes too long where the kernels are interpreted. So nobody has seen this with it yet.
+
+No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
+doesn't make any yet.
 
 ## If it ends by itself
 
@@ -290,6 +329,10 @@ gone.
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
+
+If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
+than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look
+for another program on a GPU, and at the clock of each (`nvidia-smi`).
 
 To start it again, just run `start.sh`; `stop.sh` isn't needed first. If it says `this rank runs already`, a mover is still waiting
 for data of the rank that is gone. Its keeper kills it after 20 seconds, so try again then. In the test with four real movers,

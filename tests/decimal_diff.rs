@@ -1,7 +1,8 @@
 //! Compares the numbers of `decimal` with Rust's `str::parse`, which the original uses: PROGRAM SEED COUNT.
 //!
 //! It makes texts of floats, of the middle of two floats, a little beside it, very long ones and broken ones. Then it
-//! compares quotients and `{:.6}`, for as many fractions and for as many floats of any size.
+//! compares quotients and `{:.6}`, for as many fractions and for as many floats of any size. It compares the fewest
+//! digits with `{:e}`, for the same texts and for as many with few digits.
 include!("rust_diff_common.rs");
 
 /// The exact text of `mantissa * 2 ^ exponent`, in whole numbers.
@@ -128,20 +129,71 @@ fn six_digits(program: &str, r: &mut Random, count: usize) {
     println!("{count} quotients and {count} floats with six digits: all the same");
 }
 
+/// A text with up to 17 digits, zeros at both ends, and a point and an exponent anywhere.
+fn few_digits(r: &mut Random) -> String {
+    let count = 1 + r.below(17);
+    let digits: String = (0..count).map(|_| (b'0' + r.below(10) as u8) as char).collect();
+    let all = format!("{}{digits}{}", "0".repeat(r.below(4) * r.below(9)), "0".repeat(r.below(4) * r.below(9)));
+    let at = 1 + r.below(all.len());
+    let sign = if r.below(3) == 0 { "-" } else { "" };
+    let point = if at < all.len() { "." } else { "" };
+    // Near the ends of what a float can be, too.
+    let power = match r.below(4) {
+        0 => String::new(),
+        1 => format!("e{}", r.below(40) as i32 - 20),
+        2 => format!("E{}", r.below(700) as i32 - 350),
+        _ => format!("e{}", [-330, 290][r.below(2)] + r.below(30) as i32),
+    };
+    format!("{sign}{}{point}{}{power}", &all[..at], &all[at..])
+}
+
+/// The fewest digits, by way of `{:e}`.
+fn fewest(program: &str, texts: &[String]) {
+    let frames: Vec<Vec<u8>> = texts.iter().map(|text| [b"\x02", text.as_bytes()].concat()).collect();
+    let mut answers = Answers::of(program, frames.iter().map(|it| it.as_slice()));
+    let mut kinds = [0; 3];
+    for text in texts {
+        let Some(float) = double(text) else {
+            answers.want_number(0, text);
+            continue;
+        };
+        answers.want_number(1, text);
+        answers.want_number(float.is_sign_negative() as usize, text);
+        let kind = if float == 0.0 { 0 } else if float.is_infinite() { 1 } else { 2 };
+        kinds[kind] += 1;
+        answers.want_number(kind, text);
+        if kind == 2 {
+            let short = format!("{:e}", float.abs());
+            let (digits, power) = short.split_once('e').unwrap();
+            let digits = digits.replace('.', "");
+            answers.want_long(digits.parse().unwrap(), text);
+            let place = 400 + power.parse::<i32>().unwrap() - (digits.len() as i32 - 1);
+            answers.want_number(place as usize, text);
+        }
+    }
+    answers.end();
+    println!("{} texts: {} zeros, {} too large, and {} with the same digits", texts.len(), kinds[0], kinds[1], kinds[2]);
+}
+
+/// The float of a text by the stricter rules: a point has digits on both sides, no `+` stands in front, and there is no
+/// `inf`.
+fn double(text: &str) -> Option<f64> {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+    let (size, power) = text.split_once(['e', 'E']).map_or((text, None), |it| (it.0, Some(it.1)));
+    let size = size.strip_prefix('-').unwrap_or(size);
+    let strict = size.split_once('.').map_or(digits(size), |it| digits(it.0) && digits(it.1))
+        && power.is_none_or(|it| digits(it.strip_prefix(['+', '-']).unwrap_or(it)));
+    text.parse().ok().filter(|_| strict)
+}
+
 fn main() {
     let (program, mut r, count) = arguments();
     let texts: Vec<String> = (0..count).map(|_| text(&mut r)).collect();
     let mut answers = Answers::of(&program, texts.iter().map(|it| it.as_bytes()));
     let (mut floats, mut wholes) = (0, 0);
     for text in &texts {
-        // This one is stricter than Rust: a point has digits on both sides, no `+` stands in front, and there is no `inf`.
-        let digits = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
-        let (size, power) = text.split_once(['e', 'E']).map_or((text.as_str(), None), |it| (it.0, Some(it.1)));
-        let size = size.strip_prefix('-').unwrap_or(size);
-        let strict = size.split_once('.').map_or(digits(size), |it| digits(it.0) && digits(it.1))
-            && power.is_none_or(|it| digits(it.strip_prefix(['+', '-']).unwrap_or(it)));
-        let double = text.parse::<f64>().ok().filter(|_| strict).map(f64::to_bits);
-        let single = text.parse::<f32>().ok().filter(|_| strict).map(|it| it.to_bits() as u64);
+        let double = double(text).map(f64::to_bits);
+        let single = text.parse::<f32>().ok().filter(|_| double.is_some()).map(|it| it.to_bits() as u64);
         floats += double.is_some() as usize;
         wholes += text.parse::<i64>().is_ok() as usize;
         for wanted in [double, single, text.parse::<u64>().ok(), text.parse::<i64>().ok().map(|it| it as u64)] {
@@ -154,4 +206,6 @@ fn main() {
     answers.end();
     println!("{count} texts, {floats} floats and {wholes} whole numbers: all the same");
     six_digits(&program, &mut r, count);
+    fewest(&program, &texts);
+    fewest(&program, &(0..count).map(|_| few_digits(&mut r)).collect::<Vec<_>>());
 }

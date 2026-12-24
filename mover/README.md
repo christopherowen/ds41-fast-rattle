@@ -244,44 +244,73 @@ stand-in for libibverbs. ds41-fast uses the same one.
   and with which arguments. No kernel runs there.
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
-did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Two
-things haven't run yet: `start` with the weights since its first failure was corrected, and the mutants. `real.sh` ends
-without a difference on 24 December.
+did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
+December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
+mutants haven't run yet.
 
 ### Sends that no run on a GPU has shown yet
 
-Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
-ring's thread waits 5 s, and all four ranks end. The rank at fault says "this rank's own GPU didn't put its numbers in
-place in time", and the others that nothing came from it.
+Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, all four
+ranks end after 5 s or so. The others say that nothing came from the rank at fault. That one says "this rank's own GPU
+didn't put its numbers in place in time" if a wave's bell is missing. If `ready` is, then its CPU knows of nothing that
+is due, and it says "another rank didn't send in time" like a rank that isn't at fault.
 
 | Kernels | For | What each launch has to leave |
 | :--- | :--- | :--- |
-| `last_16_waves` | the experts, 33 to 192 rows, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
-| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
+| `last_16_waves`, `last_32_waves` | the experts, 33 to 192 rows in prompts (the second from 49 on), and 65 to 192 in decode passes, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
+| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows, and up to 64 in decode passes | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
 | `up_early_8`, then `down_early_8` | the experts, up to 8 rows (prompts from 4 on) | the slot's `order` and its `ready` |
 | `few_8_early` | the attention of decode passes, up to 8 rows | the slot's `order` and its `ready` |
 | `many_16_early`, `many_32`, `many_48`, `sent_64` | the same for 9 to 192 rows, after `begin_waves` | all four `wave_ready` |
+| `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes, up to 8 rows together with `project_share` | the slot's `order` and its `ready` |
+| `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts, up to 128 rows | the slot's `order` and its `ready` |
+
+`bells` tries them on one GPU. It needs no weights, no ring and no other Spark:
+
+```sh
+mover/target/release/bells FOLDER                       # 63 cases. It ends with 0 or 1, after 180 s at the latest
+mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 9 and of 33 rows
+```
+
+- The mover itself loads a made-up pack from FOLDER and launches its kernels, alone or in whole passes. So the
+  arguments are those of a run on four Sparks. FOLDER needs 200 MB, and the GPU 2.2 GB.
+- A thread stands for the other three ranks. It waits for each bell for 2 s (`--patience`), and answers as they would.
+  A bell that is missing gets a line with its kernels, rows, layer and wave.
+- At the bell all numbers have to be there, and they may not change until the memory is used again. So a bell that
+  comes too early is seen too, if the thread is faster than the kernel.
+- The numbers have to be right. The weights are such that plain sums on the CPU give the same ones. Only keys that
+  were turned by their positions are rounded, so there the attention's numbers may be a bit off.
+- All that comes in the middle of whole passes is checked for its bells only, if it isn't in the table above.
+- [one-spark.md](../docs/one-spark.md#3-do-the-kernels-ring) has a table of all kernels that it covers, says what it
+  leaves out, and explains what it prints.
 
 What there is without a GPU:
 
-- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernel leaves there, for up to 12
-  rows in `last_16_waves`. The interpreter carries out the PTX, not a GPU.
+- `bells` with `tests/trace/live.cpp`, where the interpreter carries out the PTX of all kernels (`TRACE_LIVE='*'`).
+  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. On 24 December:
+
+  | Cases | Kernels | Result |
+  | :--- | :--- | :--- |
+  | `decode` of 1 to 128 rows, `prompt` of 1 to 128 and of 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | `whole-decode:1`, `whole-prompt:4`, `draft:1` | the same | right, with the right numbers in 200 of 220 sends. The others were checked for their bells |
+  | `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
+  | `decode:1`, `prompt:1` | all, with `bells` for ARM64 under QEMU | right, 20 sends |
+
+- Mistakes in the PTX, one for each run (`TRACE_CHANGE`):
+
+  | Mistake | Runs | What `bells` said |
+  | :--- | ---: | :--- |
+  | A bell is missing: in each kernel of the table in [one-spark.md](../docs/one-spark.md#what-it-covers) that rings in `decode` and `prompt`, but `project_share` | 22 | the kernel, its rows, and which waves |
+  | A wave's bell comes after its first part: `many_32`, `last_16_waves`, `last_32_waves` | 3 | the kernel, and that it rang too early |
+  | A sum with a wrong sign: `down_early_8` | 1 | the kernel, and that its numbers are wrong |
+  | A bell is missing in a way through a kernel that these passes don't take: `down_early_8`, `up_early_8`, `project_queries_8_wide_early`, `sent_64` | 4 | all is right |
+  | The bell of `project_share` is missing | 1 | all is right |
+
+  The last one is a gap of the interpreter: `project_share` and `project_queries_8_wide_early` run at the same time, and
+  the last one rings for both. The interpreter runs them one after the other. On a GPU either can be the last.
+- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
-
-`tests/try_kernels.py` doesn't help here yet: the driver only loads the kernels, and none is launched. On one Spark,
-without the other ranks, it would have to do this for each line above, with the fewest and the most rows:
-
-1. Fill the slab with a pattern, and the slot's flags with an old number. Launch `begin_waves`, if it belongs to the
-   line, and wait for its end. `ready` and `State::wave_seq` are the new number now, and no `wave_ready` is.
-2. Launch the kernel with a few made-up experts. While it runs, the CPU looks at the flags. When one has the new number,
-   its wave has no pattern left, and stays as it is until the kernel has ended.
-3. After the end all flags of the line have the new number, those of the other slots are as before, `fault` and
-   `State::failed` are 0, and so are the counters in `Waves`. Otherwise the next launch would ring too early or never.
-4. Do it four times without a pause, so that each of the three slots is used and the first one again. For that the check
-   has to raise the slot's `sent` itself, as the network card does.
-
-A bell that is missing should be named there with its kernel, rows and wave.
 
 ### For the Sparks
 
