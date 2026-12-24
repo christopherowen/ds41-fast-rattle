@@ -53,7 +53,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
             extra = [f'{made}/decode.o']
         steps.append(['g++', f'-std=c++{year}', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_diff.cpp',
                       *extra, '-o', f'{made}/diff'])
-        return program, steps + [[f'{made}/diff', count(asked), seed, *(['100'] if name == 'images' else []), program]]
+        steps.append([f'{made}/diff', count(asked), seed, *(['100'] if name == 'images' else []), program])
+        if name == 'masks':
+            steps.append(['bash', f'{tests}/sampled/diff', str(ds41), program])
+        return program, steps
     if name in CHECKS:
         folders, asked = CHECKS[name]
         return program, [['g++', '-std=c++17', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_check.cpp', '-o',

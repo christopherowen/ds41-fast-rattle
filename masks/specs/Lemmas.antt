@@ -1,4 +1,6 @@
 -- What is proved of the definitions.
+pub mod Faults
+pub mod Scores
 pub mod Rows
 pub mod Trails
 pub mod Sorting

@@ -1,0 +1,32 @@
+from Rattle.masks.specs.Faults use after_sample, blame_donor
+from Rattle.masks.types use fault-Fault as Fault, fault-Score as Score
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Later sampled rows cannot change the first fault, even after a change of grammar or test hook.
+pub data Row : Type 0 where
+  Sample : Bool → Bool → Score → Row
+abbrev pub scan : Fault → List Row → Fault
+scan old [] = old
+scan old (Sample a i s ∷ rest) = scan (after_sample old a i s) rest
+pub grammar_kept : (xs : List Row) → scan Fault.Grammar xs ≡ Fault.Grammar
+grammar_kept [] = refl
+grammar_kept (Sample a i s ∷ rest) = grammar_kept rest
+pub bad_kept : (xs : List Row) → scan Fault.NonFinite xs ≡ Fault.NonFinite
+bad_kept [] = refl
+bad_kept (Sample a i s ∷ rest) = bad_kept rest
+pub uncertified_kept : (xs : List Row) → scan Fault.Uncertified xs ≡ Fault.Uncertified
+uncertified_kept [] = refl
+uncertified_kept (Sample a i s ∷ rest) = uncertified_kept rest
+pub protected : (xs : List Row) →
+    blame_donor (scan Fault.Clear (Sample true false Score.FiniteLow ∷ xs)) ≡ false
+protected xs = rw (grammar_kept xs) refl
+pub injected_first : (a : Bool) (s : Score) (xs : List Row) →
+    scan Fault.Clear (Sample a true s ∷ xs) ≡ Fault.NonFinite
+injected_first false s xs = bad_kept xs
+injected_first true s xs = bad_kept xs
+pub invalid_first : (a : Bool) (xs : List Row) →
+    scan Fault.Clear (Sample a false Score.Invalid ∷ xs) ≡ Fault.NonFinite
+invalid_first false xs = bad_kept xs
+invalid_first true xs = bad_kept xs
