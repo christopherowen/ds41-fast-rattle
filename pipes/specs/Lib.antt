@@ -1,7 +1,7 @@
 -- What goes through a mover's pipes, call by call.
 
 from Prim.Native.Nat use ℕ
-from Rattle.std.specs.System.Io use Exchange, Reads, WritesOn, bytes_read, count_of
+from Rattle.std.specs.System.Io use Exchange, GivesUp, Reads, WritesOn, bytes_read, count_of
 from Rattle.std.specs.System.Linux use Appends, request
 from RattleGenerated.Prelude use cond
 from std.Bool use Bool, false, true
@@ -14,18 +14,19 @@ from std.Path use ◌≡◌
 abbrev pub Writing : (file : ℕ) (bytes : List ℕ) (before now : List Exchange) → Type 0
 Writing file bytes before now = (left : List ℕ) × WritesOn file bytes before now left
 
--- All bytes went, or only a front of them.
+-- All bytes went. Or the last write took nothing, and only a front of them has gone.
 abbrev pub Given : (file : ℕ) (bytes : List ℕ) (before after : List Exchange) → (all : Bool) → Type 0
 Given file bytes before after true = WritesOn file bytes before after []
-Given file bytes before after false = Writing file bytes before after
+Given file bytes before after false = (error : ℕ) × GivesUp file bytes before after error
 
 -- One read at most.
 abbrev pub Reading : (file : ℕ) (before now : List Exchange) → Type 0
 Reading file before now = (before ≡ now) ⊎ Reads file 65536 before now
 
+-- Some bytes. Or the read gave none, since the other end is closed, or because of an error.
 abbrev pub Took : (file : ℕ) (before after : List Exchange) → Option (List ℕ) → Type 0
 Took file before after (some bytes) = (it : Reads file 65536 before after) × (bytes ≡ bytes_read it.call)
-Took file before after none = Reads file 65536 before after
+Took file before after none = (it : Reads file 65536 before after) × (count_of it.call ≡ 0)
 
 -- `/proc/meminfo` is opened, read once and closed.
 pub data Asking (before : List Exchange) : (now : List Exchange) → Type 0 where

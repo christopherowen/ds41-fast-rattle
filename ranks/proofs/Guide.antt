@@ -19,7 +19,7 @@ use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Guide use
     Leads, Writes, breaks, given_of, heeds, led_by, leads_then, nothing_led, nothing_written, one_written, sent_gives, still_led,
     then_written, undo_gives, went_well
-from Rattle.ranks.specs.Then use asking_is_silent, nothing_done, reading_is_silent, took_is_silent
+from Rattle.ranks.specs.Then use asking_is_silent, given_part, nothing_done, reading_is_silent, took_is_silent
 from Rattle.ranks.types use guide-Guide as Guide
 from Rattle.std.specs.System.Io use Exchange, WritesOn, joined
 from Rattle.wire.specs use bytes
@@ -390,7 +390,7 @@ guide-impl-Guide-from_rank-returns it =
 given_all : {file : ℕ} {those : List ℕ} {before after : List Exchange} (all : Bool) → Given file those before after all
     → (left : List ℕ) × (all ≡ true → left ≡ []) × WritesOn file those before after left
 given_all true it = ([], λ _. refl, it)
-given_all false (left, it) = (left, λ yes. absurd (cc only (yes)), it)
+given_all false it = let (left, writes) = given_part it in (left, λ yes. absurd (cc only (yes)), writes)
 
 -- Nothing of it yet.
 none_of : (file : ℕ) (those : List (List ℕ)) {before now : List Exchange} → Silent before now

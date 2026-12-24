@@ -12,7 +12,7 @@ use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Follow use
     Goes, ends_loaded, is_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
     was_answered
-from Rattle.ranks.specs.Then use asking_is_silent, reading_is_silent, took_is_silent
+from Rattle.ranks.specs.Then use asking_is_silent, given_part, reading_is_silent, took_is_silent
 from Rattle.ranks.types use follow-End as End
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use bytes
@@ -210,7 +210,8 @@ follow-from_leader-returns it =
                     (gave it.take.result meets until_then (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value
                       (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) all.if-give.is way.give.ensures.io))))
               | inr part ↦
-                  let (left, writes) = subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io in
+                  let (left, writes) = given_part
+                    (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io) in
                   (left, λ none. absurd (cc only (none, way.value-is, part.value-is)),
                     subst (λ io. Goes file old new it.io.old io left) (sym way.io-is)
                       (gave it.take.result meets until_then

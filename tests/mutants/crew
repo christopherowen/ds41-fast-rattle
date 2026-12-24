@@ -213,3 +213,11 @@
         self.replies[rank - 1].is_some()
 =>
         !self.replies[rank - 1].is_some()
+----
+            _ => Fed::Wrong,
+=>
+            _ => Fed::More,
+----
+            Taken::More(_) => Fed::More,
+=>
+            Taken::More(count) => if count > 8 { Fed::More } else { Fed::Wrong },

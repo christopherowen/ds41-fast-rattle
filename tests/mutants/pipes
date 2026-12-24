@@ -26,3 +26,11 @@
 =>
     unsafe { linux::close(file as u32) };
     let _ = io::write_all(3, &buffer);
+----
+        Ok(count) if count > 0 => {
+=>
+        Ok(count) if count > 1 => {
+----
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok()
+=>
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok() && words.len() > 0
