@@ -97,6 +97,8 @@ Name::Special(_) => return Ok(()),
 =>
         if some.len() <= 32 {
             self.merges.join_few(&mut some);
+        } else {
+            join_many(&self.merges, &mut Vec::new());
         }
 ----
 some.push(self.starts[bytes[next] as usize]);
@@ -122,3 +124,15 @@ push_image(size, &mut tokens);
     part.special && same(&characters(&part.text), &IMAGE)
 =>
     same(&characters(&part.text), &IMAGE)
+----
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 132, 0,
+=>
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 4, 0,
+----
+    if (c as usize) < ASCII.len() {
+=>
+    if (c as usize) <= ASCII.len() {
+----
+        return ASCII[c as usize];
+=>
+        return ASCII[c as usize] % 256;

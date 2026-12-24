@@ -27,6 +27,9 @@ pub(crate) const BLANK: u32 = 256;
 pub(crate) fn kind_of(c: u32) -> u32
     ensures { result ≡ kind c }
 {
+    if (c as usize) < ASCII.len() {
+        return ASCII[c as usize];
+    }
     let mut low = 0;
     let mut high = KINDS.len();
     while high - low > 1 {
@@ -39,6 +42,15 @@ pub(crate) fn kind_of(c: u32) -> u32
     }
     KINDS[low] % 512
 }
+
+/// The kinds of the first 128 characters. Most of any text is of these.
+const ASCII: [u32; 128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 260, 66,
+    66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 66, 66, 66, 66, 66,
+    66, 66, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
+    33, 66, 66, 66, 66, 66, 66, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
+    33, 33, 33, 33, 33, 33, 66, 66, 66, 66, 0,
+];
 
 /// Runs of characters of the same kind, in order: 512 times the first character, plus the kind.
 const KINDS: [u32; 1772] = [
