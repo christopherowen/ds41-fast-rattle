@@ -1,6 +1,7 @@
 #!/bin/bash
 # arm64.sh ARM64 KIND ...: runs what `tools/mover-arm64.sh` made in the folder ARM64, with the stand-ins, under QEMU.
 #   program PROGRAM           prints the path of a script that runs PROGRAM of the mover, for `run.sh ARM64/lib ...`
+#   live PROGRAM              the same with the stand-ins in which kernels run, see `live.cpp`, for `bells`
 #   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 is what `verbs/build.sh` made. Without its
 #                             `original` the x86-64 `ring_rank` there takes the place of ds41-fast
 #   four CARDS_RUN PACKS TABLES [ARGUMENTS...]  four.py with ARM64 programs. CARDS_RUN and TABLES are as for `four.sh`,
@@ -8,7 +9,7 @@
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
 #                             `tests/trace`, and `four` for four.py. The packs go into `/tmp/pack` there: `fake_pack.py`
 #                             makes them. The Sparks' kernel has pages of 64 KiB. It needs `boot.sh` in PATH
-# In `four`, what stands for the GPU runs outside of the emulation, see `outside.hpp`. In the last it can't.
+# In `live` and `four`, what stands for the GPU runs outside of the emulation, see `outside.hpp`. In the last it can't.
 # All but the last need qemu-aarch64. It gives a program the pages and the order of memory of the computer on which it
 # runs, so it shows no mistake about these. The last has the right pages, but no ARM processor's order of memory either.
 set -euo pipefail
@@ -24,6 +25,10 @@ four() { # FOLDER: what `four.sh` would fill, but for the packs, the programs an
 }
 case $kind in
   program) script "$1" "$at/target/aarch64-unknown-linux-gnu/release/$1"; echo "$at/qemu/$1";;
+  live)
+    qemu="env LD_PRELOAD=$at/outside/inside_qemu.so qemu-aarch64 -B 0 $root -U LD_PRELOAD"
+    qemu+=" -E LD_LIBRARY_PATH=$at/outside"
+    script "$1.live" "$at/target/aarch64-unknown-linux-gnu/release/$1"; echo "$at/qemu/$1.live";;
   rings)
     # All of X86 comes along. Its `ring_rank` takes the place of ds41-fast, unless there is a ring of that too.
     folder=$(mktemp -d); find "$(realpath "$1")" -maxdepth 1 -type f ! -name ring_rank -exec ln -s {} "$folder/" \;

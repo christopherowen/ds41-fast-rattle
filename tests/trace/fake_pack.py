@@ -3,15 +3,22 @@
 The file has holes, so it takes a few megabytes on disk. The scales are stored row by row, as in a real pack, and the
 zero in front of a row says that it isn't compressed.
 
+With OUT RANK LENGTHS, as in `4,48`, the tokens of the prompts of `tests/digests` with these lengths have an embedding,
+and the last norm isn't zero either.
+
 The types matter: ds41-fast chooses kernels by them, and says nothing. A pack keeps those of the checkpoint. The weights
 that mix the streams (`hc_*`) are F32 there, all other dense ones BF16, but for biases and sinks.
 """
-import struct, sys
+import os, random, struct, sys
+
+sys.path.append(f'{os.path.dirname(os.path.abspath(__file__))}/../digests')
+from first import prompt
 
 F32, BF16, FP8, UE8, FP4, HYBRID = range(6)
 SIZE = {F32: 4, BF16: 2, FP8: 1, UE8: 1, FP4: 1, HYBRID: 1}
 H, HEADS, LAYERS = 5120, 64, 40
 out, rank, world = sys.argv[1], int(sys.argv[2]), 4
+lengths = [int(length) for length in sys.argv[3].split(',')] if len(sys.argv) > 3 else []
 tensors = []
 
 def add(name, dtype, *shape, stored=None):
@@ -74,4 +81,14 @@ end = up(at, 65536)
 with open(out, 'wb') as f:
     f.write(struct.pack('<8sIIIIQQQQ32s24s', b'DS41PACK', 1, rank, world, 1, len(tensors), 112, start, end, b'', b''))
     f.write(b''.join(table)); f.truncate(end)
+    if lengths:
+        places = {tensor[0]: struct.unpack('<128sIIII4QQQQ32s', line)[9] for tensor, line in zip(tensors, table)}
+        def numbers(at, seed):
+            """A row of numbers between 1/8 and 2."""
+            row = bytearray(random.Random(seed).randbytes(2 * H))
+            row[1::2] = bytes(0x3e | byte & 0x81 for byte in row[1::2])
+            f.seek(at); f.write(row)
+        numbers(places['norm.weight'], -1)
+        for token in {0, *(token for length in lengths for token in prompt(length))}:
+            numbers(places['embed.weight'] + 2 * H * token, token)
 print(f'{len(tensors)} tensors, {end / 1e9:.1f} GB')
