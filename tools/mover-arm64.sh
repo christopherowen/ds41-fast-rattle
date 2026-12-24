@@ -119,7 +119,7 @@ parts() {
 
 check() {
   local each made=$at/target/$host/release
-  for each in "$made"/{mover,traced}; do
+  for each in "$made"/{mover,traced,bells}; do
     echo "$each needs $(readelf -d "$each" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
       "$(readelf -V "$each" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
     python3 "$here/tests/ptx/same.py" "$KERNELS" "$each"

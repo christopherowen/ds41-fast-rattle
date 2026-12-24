@@ -253,6 +253,7 @@ impl Right {
             What::Queries => 0,
             What::Attended(_) => 1 + u8::from(gathered),
             What::Made(_) => 3,
+            What::Drafted => unreachable!("nobody knows the drafter's numbers"),
         };
         let made = &self.made;
         self.known.entry((token, kind)).or_insert_with(|| match kind {
