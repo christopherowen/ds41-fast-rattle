@@ -236,12 +236,12 @@ def _(rng, n=20):
     return b, Call('rt_p25b_sam_soft_prior_init_ctx_kernel', 1, n, [*b, n]), Call('start_looking_back', 1, 256, outs(b, *b))
 
 
-@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scales=False), dict(step=2, scales=False, scale=0.0), dict(step=1, tokens=False)])
-def _(rng, step, scales=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
+@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, each=False), dict(step=2, each=False, scale=0.0), dict(step=1, tokens=False)])
+def _(rng, step, each=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
     last = rng.integers(-1, 9, n).astype(np.int32); p, looks, counts = priors(rng, n, last if step and tokens else np.full(n, -1, np.int32), 140)
     b = dict(priors=p, looks=looks, counts=counts, tokens=last, logits=floats(rng, (n * depths, words)), scales=floats(rng, n, -15, 2)); b['logits'][rng.random(b['logits'].shape) < 0.05] = -np.inf; b['scales'][:2] = np.inf, np.nan
-    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scales else None, scale, n, depths, step, words, first]), \
-        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scales), scale, depths, step, words, first])
+    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if each else None, scale, n, depths, step, words, first]), \
+        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', each), scale, depths, step, words, first])
 
 
 @test('combine_scales', cases=[dict(given=g) for g in ('bmt', 't', 'bt', 'mt', 'b')])
@@ -342,20 +342,20 @@ def _(rng, there, wide=12, n=3000):
     return b, Call('rt_scale_f32_inplace_devscale_kernel', wide, 256, ['logits', n, 'scales']), Call('scale_logits_by', wide, 256, [*outs(b, 'logits'), Slice('scales', 1)])
 
 
-MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', scales=(1, 1)), dict(kinds='FB', first=3)]
+MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', both=(1, 1)), dict(kinds='FB', first=3)]
 
 
-def markov(rng, by, kinds, first=77, scales=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
+def markov(rng, by, kinds, first=77, both=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
     e, h = (('wide' if k == 'F' else 'narrow') for k in kinds); rows = words if first == 3 else words + first - 9; at = 0 if first == 3 else first
     b = dict(logits=floats(rng, (n * depths, words)), tokens=i32(0, -1, 39, 40, 5, 6), wide_e=floats(rng, (known, width), -6, 0), narrow_e=bf16(rng, (known, width), -6, 0), wide_h=floats(rng, (rows, width), -6, 0), narrow_h=bf16(rng, (rows, width), -6, 0),
-             scales=np.array(scales, np.float32))
+             scales=np.array(both, np.float32))
     t = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
     return b, Call('rt_dspark_markov_add_devscale_kernel' if by else 'rt_dspark_markov_add_kernel', (18, n), (32, 4), ['logits', 'tokens', f'{e}_e', int(e != 'wide'), known, f'{h}_h', int(h != 'wide'), rows, n, depths, step, words, first, width,
-                *(['scales'] if by else scales)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else scales)])
+                *(['scales'] if by else both)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else both)])
 
 
 @test('add_markov', cases=MARKOV)
-def _(rng, scales=(0.8, 1.3), **how): return markov(rng, False, scales=tuple(map(float, scales)), **how)
+def _(rng, both=(0.8, 1.3), **how): return markov(rng, False, both=tuple(map(float, both)), **how)
 @test('add_markov_by', cases=MARKOV)
 def _(rng, **how): return markov(rng, True, **how)
 

@@ -321,6 +321,8 @@ def by_default(kernels):
 
 def test(name, module='runtime', **how):
     """Marks a function that makes the buffers and launches of a kernel. `module` has the C++ one."""
+    taken = {it for sizes in how.get('cases', ()) for it in sizes} & {'flip', 'reverse', 'races', 'fuse', 'scales', 'seed'}
+    if taken: raise Wrong(f'the cases of {name} set {taken}, which `once` has for itself')
     def keep(make): TESTS[name] = (module, make, how); return make
     return keep
 
