@@ -442,6 +442,15 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
 
+## 36. The Engram's CPU and GPU disagree
+
+**Confirmed.** `src/engine/07_engram_store.cuh:16` gives zero for scale 255. At `:93` the GPU gives a NaN, despite
+`:89`. On a GB10, of all 65,536 pairs of a scale and a code, 254 differ in bf16: all codes but the two NaNs at that
+scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kernel agrees with the original's GPU.
+[The comparison](../mover-engram/README.md#the-rows-on-one-gpu) also checks the stand-in, which used to follow the CPU.
+
+**Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
+
 ## Kernels that nothing launches
 
 This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched

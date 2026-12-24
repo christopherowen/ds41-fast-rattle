@@ -1,5 +1,5 @@
-// Lets the stand-in for the GPU (`tests/trace/recorder.hpp`) do what the kernel `decode_rows` does, with ds41-fast's
-// own functions for the CPU. Loaded in front of `engram_disk`, whose rows are then real ones.
+// The stand-in for CUDA (`tests/trace/recorder.hpp`) uses the table of decoded.hpp for `decode_rows`.
+// Loaded in front of `engram_disk`, whose rows are then real ones.
 #include "../recorder.hpp"
 #include "decoded.hpp"
 
