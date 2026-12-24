@@ -15,25 +15,16 @@ difference is the easiest to look at. After each prompt there is one pass with i
 
 ## Running it
 
-Both need all four Sparks, one after the other, and no other requests meanwhile.
+`docs/running.md` has the commands for four Sparks, under "Which layer differs first". Both programs need all four, one after
+the other, and no other requests meanwhile. Without a Spark:
 
 ```sh
-# The mover. `digests` is made with it, and has to be on every node.
-DS41_MOVER=~/ds41-run/digests launch/start.sh --config cluster.conf
-tests/digests/first.py ask 8199                  # on rank 0
-launch/stop.sh --config cluster.conf             # then collect the log of each rank as ours.0.txt to ours.3.txt
-tests/digests/first.py mover ours.{rank}.txt
-
-# ds41-fast, with its own launcher and cluster.conf. In that, DS41_LIB names the patched library, and DS41_ENV has
-# DS41_SPEC_K=0 DS41_PREFIX_PARK=0 DS41_ENGRAM_STALL_LOG=1
-scripts/cluster_4x_start.sh --config cluster.conf
-tests/digests/first.py ask 8199
-tests/digests/first.py both ours.{rank}.txt theirs.{rank}.txt
+tests/trace/four.py FOUR digests 48              # four movers with stand-ins, see `mover/README.md`
+tests/digests/mistakes.py LOG{rank} 48           # does first.py notice what it should? With the logs of that
 ```
 
-`DS41_SPEC_K=0` means no drafts. The engine here makes none yet. If it does one day, they have to be off for this.
-
-ds41-fast's logs are `~/.cache/ds41-fast-cluster/rank0.log` to `rank3.log`, each on its own node.
+In ds41-fast `DS41_SPEC_K=0` means no drafts. The engine here makes none yet. If it does one day, they have to be off for
+this.
 
 ## What it compares, in this order
 

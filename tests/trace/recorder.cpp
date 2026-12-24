@@ -327,6 +327,28 @@ std::string digest(const void* to, const void* from, size_t bytes) {
     return text;
 }
 
+// TRACE_SPOIL=BYTES:N,N...: a bit is another one in the middle of what the Nth copies into a buffer of so many bytes
+// read, and as before when they end. So this rank says there that it has another number than the others. A copy in a
+// graph counts each time that it runs.
+bool spoils(const void* to) {
+    static const std::vector<uint64_t> wanted = [] {
+        std::vector<uint64_t> all;
+        const char* it = std::getenv("TRACE_SPOIL");
+        while (it && *it) {
+            char* end;
+            all.push_back(std::strtoull(it, &end, 10));
+            it = *end ? end + 1 : end;
+        }
+        return all;
+    }();
+    uint64_t start;
+    size_t size;
+    int number;
+    if (wanted.empty() || !whole(to, &start, &size, &number) || size != wanted[0]) return false;
+    static uint64_t count = 0;
+    return std::find(wanted.begin() + 1, wanted.end(), ++count) != wanted.end();
+}
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
@@ -340,12 +362,16 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
          + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(to, from, bytes) : ""),
          [=, now = std::move(now)] {
+             uint8_t* spoilt = nullptr;
+             if (known(from) && spoils(to)) spoilt = static_cast<uint8_t*>(const_cast<void*>(from)) + bytes / 2;
+             if (spoilt) *spoilt ^= 1;
              if (!really_copied(bytes)) {
                  // The host must not see old bytes, so what it could read becomes zeros.
                  if (!known(to)) std::memset(to, 0, bytes);
                  return;
              }
              std::memmove(to, now.empty() ? from : now.data(), bytes);
+             if (spoilt) *spoilt ^= 1;
          });
 }
 

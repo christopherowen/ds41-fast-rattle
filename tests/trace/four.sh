@@ -1,6 +1,6 @@
 #!/bin/bash
 # In the container: four.sh PROGRAMS CARDS_RUN FOLDER [TABLES] fills the folder for `four.py`: the stand-ins for CUDA,
-# whose kernels can really run, and for libibverbs, four packs, and `mover` and `ringed` from PROGRAMS. CARDS_RUN is
+# whose kernels can really run, and for libibverbs, four packs, and `mover`, `digests` and `ringed` from PROGRAMS. CARDS_RUN is
 # what bazel builds from `tests/cards_run`, and TABLES what `engram/tables.sh` makes. Only `mover` needs these.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3; tables=$4
@@ -18,4 +18,4 @@ done
 printf 'MemTotal: 125513728 kB\nMemFree: 32000000 kB\nMemAvailable: 32000000 kB\n' > "$folder/meminfo"
 [ -z "$tables" ] || ln -sfn "$(realpath "$tables")" "$folder/tables"
 # What bazel builds is read-only.
-cp -f "$programs/mover" "$programs/ringed" "$cards" "$folder/"
+cp -f "$programs/mover" "$programs/digests" "$programs/ringed" "$cards" "$folder/"

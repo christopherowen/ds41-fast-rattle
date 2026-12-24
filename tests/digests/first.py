@@ -5,7 +5,8 @@
     tests/digests/first.py mover LOG{rank}       # does the mover agree with itself?
     tests/digests/first.py both LOG{rank} LOG{rank}      # the mover's logs, and then those of ds41-fast
 
-`{rank}` stands for 0 to 3. With `--fine REGEX` a line that somebody has looked at isn't refused.
+`{rank}` stands for 0 to 3. With `--fine REGEX` a line that somebody has looked at isn't refused. `--prompts 4,48` is
+for prompts of other lengths than 4, 48, 100 and 1000.
 
 It ends with 0 if all is the same, 1 if something differs, and 2 if the logs can't tell."""
 
@@ -28,7 +29,11 @@ REFUSED = re.compile(r'fall(ing|s)?[ _-]?back|fail(ed)?[ _-]closed|\bFATAL\b|\bW
                      r'|\bNaN\b|fault detected|fetch failed|^digests: |^mover: (pass|row) ')
 # ds41-fast says this for each decode pass if DS41_ENGRAM_STALL_LOG=1. The pass waits, so the numbers are the same.
 LATE = re.compile(r'\bstall step=.* wait_ms=(?!0\.000 )')
-LINE = re.compile(r'digest (test|pass|rows|token|without|failed)((?: \S+)+)$')
+# What follows each kind of line. H is a digest.
+KINDS = {'test': 'H', 'pass': r'\d+ \d+ \d+ H', 'rows': r'\d+ \d+ \d+ \d+( H)+', 'token': r'\d+ (\d+|none)',
+         'without': r'\d+ \d+', 'failed': r'\d+'}
+KIND = '|'.join(f'{kind} {rest}' for kind, rest in KINDS.items()).replace('H', '[0-9a-f]{16}')
+LINE = re.compile(f'digest ({KIND})$')
 
 
 class Unclear(Exception):
@@ -97,7 +102,7 @@ def read(name, path, fine):
             continue
         match = LINE.match(line)
         if not match: raise Unclear(f'{where}\n    is no whole line')
-        kind, words = match[1], match[2].split()
+        kind, *words = match[1].split()
         if kind == 'test':
             if words != [test_row()]: raise Unclear(f'{where}\n    has another digest of the same numbers')
             tested, now = True, {}
@@ -132,8 +137,8 @@ def same(key, one, other, names, everywhere=True):
         a, b = one.places.get(place, {}), other.places.get(place, {})
         if everywhere and a.keys() != b.keys():
             only = sorted(a.keys() ^ b.keys())
-            raise Differs(f'{pass_name(key)}, {place_name(place)}: {names[0]} has {len(a)} rows and {names[1]} {len(b)}. '
-                          f'Only one of them has position {only[0]}')
+            raise Differs(f'{pass_name(key)}, {place_name(place)}: {names[0]} has {len(a)} rows and {names[1]} has '
+                          f'{len(b)}. Only one of them has position {only[0]}')
         both = sorted(a.keys() & b.keys())
         wrong = [position for position in both if a[position] != b[position]]
         if wrong:
@@ -212,6 +217,10 @@ def main():
     if '--fine' in words:
         at = words.index('--fine')
         fine = re.compile(words[at + 1])
+        del words[at:at + 2]
+    if '--prompts' in words:
+        at = words.index('--prompts')
+        LENGTHS[:] = map(int, words[at + 1].split(','))
         del words[at:at + 2]
     if len(words) == 2 and words[0] == 'ask': return ask(int(words[1]))
     if (words[:1], len(words)) not in ((['mover'], 2), (['both'], 3)): sys.exit(__doc__)
