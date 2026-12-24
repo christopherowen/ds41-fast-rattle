@@ -20,6 +20,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `one_block.py` | Runs the tests with a single block: a kernel that goes round has to do all its work with it too |
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `contracts.py` | Reads in the sources what each contract says of the number of blocks |
+| `agree.py` | Compares the contracts with the formulas of `one_block.py`, and with each launch in recordings of the mover |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 
@@ -29,6 +30,7 @@ for crate in kernels/*/; do (cd $crate && cargo oxide build --arch sm_121a); don
 CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
+CPP=/tmp/original RUST=kernels RECORDINGS='FILE...' python3 tests/ptx/agree.py       # see `tests/trace/run.sh` for the recordings
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 ```
@@ -40,7 +42,9 @@ its contract refuses every grid that is too small. `least.py` takes the conditio
 `SHIFT=1`, `SHIFT=-1` and `LOOPS=0` try whether it finds a contract that is off by one block, and a kernel that no longer goes round.
 
 A contract that asks for too much is worse than one that asks for too little: the mover stops in the middle of a request. No byte
-test can see that, because it doesn't know the mover's launches.
+test can see that, because it doesn't know the mover's launches. So `agree.py` takes recordings of the mover with all their launches,
+and no contract may refuse one. **After a change to a contract, run `least.py` for its crate, and `agree.py`.** At the end it lists
+the contracts that no launch has tried.
 
 **A kernel whose PTX is the same needn't be tested again.** `kernels/tested.txt` has a checksum of each kernel's PTX for that, and
 `tested.py` compares it with a build, also with the mover's own. When the tests of a kernel have passed, `tested.py --write COMMIT

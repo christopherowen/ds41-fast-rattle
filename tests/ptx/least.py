@@ -11,7 +11,7 @@ A kernel that goes round until all is done has to do with one block, unless the 
 `// Any grid: ...` before the contract has to say so. After `// No grid in the contract: ...`, with the reason, this leaves the direction
 as it is. CPP and RUST are as for ptx.py.
 
-This can't see a contract that refuses what the mover launches.
+This can't see a contract that refuses what the mover launches. `agree.py` does.
 
 SHIFT=1 takes each contract as if it asked for one block less, and SHIFT=-1 for one more. Both have to be found, in at
 least one test of each kernel: that tries this program itself. LOOPS=0 takes the kernels that go round, and only these, as if they did

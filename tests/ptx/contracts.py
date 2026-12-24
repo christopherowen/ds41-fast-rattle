@@ -4,6 +4,7 @@ outside of functions."""
 import functools, glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); CLOSES = {'(': ')', '[': ']', '{': '}'}
+KINDS = ('tt', 'ident', 'lifetime', 'block', 'literal', 'vis', 'expr', 'ty', 'path', 'pat', 'meta', 'stmt', 'item')
 TOKEN = re.compile(r'''\s+|/\*.*?\*/|//\ No\ grid\ in\ the\ contract[^:\n]*:\ (?P<free>[^\n]*)|//\ (?P<any>Any\ grid:\ [^\n]*)|//\ Multiples\ of\ (?P<step>\w+)\ along\ (?P<axis>[xyz]):[^\n]*|//\ One\ group\ along\ (?P<one>[xyz]):[^\n]*|//(?!/(?!/)|!)[^\n]*|(?P<doc>///[^\n]*|//![^\n]*)|(?P<text>[bc]?r(?P<marks>\#*)".*?"(?P=marks)|[bc]?"(?:\\.|[^"\\])*"|b?'(?:\\.[^']*|[^'\\])')
     |(?P<life>'\w+)|(?P<number>\d[\w]*(?:\.\d[\w]*)?(?:(?<=[eE])[+-]\d+)?)|(?P<name>[A-Za-z_]\w*)|(?P<sign>\.\.=|\.\.\.|<<=|>>=|=>|->|::|\.\.|&&|\|\||[<>=!+*/%&|^-]=|<<|.)''', re.S | re.X)
 
@@ -31,7 +32,8 @@ def is_name(it): return isinstance(it, str) and re.match(r'[A-Za-z_]\w*$', it) i
 def is_literal(it): return isinstance(it, str) and (it in ('true', 'false') or re.match(r'''\d|[bc]?r?\#*"|b?'.*'$''', it) is not None)
 
 def parse(pattern):
-    """The left or the right side of a rule: ('one', NAME, KIND), ('many', PARTS, BETWEEN, SIGN), groups and words."""
+    """The left or the right side of a rule: ('one', NAME, KIND), ('many', PARTS, BETWEEN, SIGN), groups and words. In the body of a macro
+    `$x: u32` isn't a piece of the kind `u32`."""
     out, at = [], 0
     while at < len(pattern):
         it = pattern[at]
@@ -41,7 +43,7 @@ def parse(pattern):
                 at += 2; between = None
                 if pattern[at] not in ('*', '+', '?'): between = pattern[at]; at += 1
                 out.append(('many', parse(then[1]), between, pattern[at])); at += 1; continue
-            if at + 3 < len(pattern) and pattern[at + 2] == ':' and is_name(pattern[at + 3]): out.append(('one', then, pattern[at + 3])); at += 4; continue
+            if at + 3 < len(pattern) and pattern[at + 2] == ':' and pattern[at + 3] in KINDS: out.append(('one', then, pattern[at + 3])); at += 4; continue
             out.append(('one', then, None)); at += 2; continue
         out.append(('group', it[0], parse(it[1])) if isinstance(it, Group) else it); at += 1
     return out
@@ -110,7 +112,7 @@ def filled(body, known):
         elif it[0] == 'group': out.append(Group((it[1], filled(it[2], known))))
         elif it[0] == 'one':
             value = known.get(it[1]); assert not isinstance(value, tuple), f'${it[1]} is a list here'
-            out.extend(['$', it[1]] if value is None else value); out.extend([':', it[2]] if it[2] else [])  # `$out: Type` is no pattern here
+            out.extend(['$', it[1]] if value is None else value)
         else:
             lists = {name: known[name][1] for name in names(it[1]) if isinstance(known.get(name), tuple)}; assert lists, 'nothing to repeat'
             for turn in range(len(next(iter(lists.values())))):
@@ -159,7 +161,7 @@ def walk(some, macros, found, deep=0):
                 for part in contract or []:
                     if part[0] == 'requires': relations += [joined(one) for one in split(part[2][1])]
                 # `verify` stands beside the contract, and `writes_all_elems` has the launcher compare a length with the grid.
-                found[then] = [next(word for word in one if is_name(word) and word != 'mut') for one in split(given, angles=True)], [one for one in relations if 'grid.' in one] + covers(some, at), free, steps
+                found[then] = [(next(word for word in one if is_name(word) and word != 'mut'), joined(one)) for one in split(given, angles=True)], relations + covers(some, at), free, steps
             contract, is_kernel, free, steps = None, False, None, {}; at = end + 1; continue
         if isinstance(it, Group) and it[0] == '{':
             if at > 1 and some[at - 2] == 'mod': walk(it[1], macros, found, deep + 1)
@@ -185,8 +187,8 @@ def rules(some):
         elif isinstance(it, Group) and it[0] == '{' and at > 1 and some[at - 2] == 'mod': yield from rules(it[1])
 
 @functools.cache
-def kernels(crate):
-    """For each kernel of a crate the names of its parameters, the relations of its contract that name the grid, and why there are none,
+def whole(crate):
+    """For each kernel of a crate its parameters with their types, all relations of its contract, and why none of them names the grid,
     if a comment `// No grid in the contract: ...` before the `launch_contract` says so. `// Any grid: ...` says that one block is
     enough in the directions that the contract doesn't name, because the kernel goes round. Last come the directions in which the launch gives
     only multiples of so many blocks, from comments like `// Multiples of 8 along y: ...`. A contract can't ask for that. After
@@ -197,6 +199,10 @@ def kernels(crate):
         everywhere |= dict(rules(files[path]))
     for some in files.values(): walk(some, everywhere | dict(rules(some)), found)
     return found
+
+def kernels(crate):
+    """The same with only the names of the parameters, and only the relations that name the grid."""
+    return {name: ([it for it, _ in given], [it for it in relations if 'grid.' in it or 'writes_all_elems' in it], why, steps) for name, (given, relations, why, steps) in whole(crate).items()}
 
 if __name__ == '__main__':
     for crate in sys.argv[1:]:
