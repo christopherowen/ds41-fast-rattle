@@ -12,7 +12,7 @@ script writes the prompts, reads the tokens and cuts the text by itself. So noth
 right.
 
 Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if
-they are compiled already."""
+they are compiled already. `REQUESTS=4000` is how many requests the test of the memory sends."""
 
 import codecs
 import contextlib
@@ -338,8 +338,8 @@ class Whole(unittest.TestCase):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
     def start(self, words=FEW, bad=0, told=(), **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a prompt
-        and what the toy says after it."""
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a
+        prompt and what the toy says after it."""
         self.model = Model(self.built / 'alone', words)
         self.addCleanup(self.model.close)
         # Each answer is a line of sums and tokens.
@@ -716,6 +716,27 @@ class Whole(unittest.TestCase):
         for one in threads: one.join()
         self.assertEqual(failures, [], self.logs())
         self.assertEqual(count[0], clients * each)
+
+    def memory(self):
+        """How many KiB of its own each rank's engine has in memory."""
+        found = []
+        for rank in range(4):
+            said = Path(f'/proc/{self.child(rank, "engine")}/status').read_text()
+            found.append(int(re.search(r'RssAnon:\s+(\d+) kB', said)[1]))
+        return found
+
+    def test_the_memory_stays_the_same(self):
+        self.start()
+        count, seen = max(1, int(os.environ.get('REQUESTS', 512)) // 64), [self.memory()]
+        # Eight times the same requests, each time from eight clients. The first time is the one that needs new memory.
+        for turn in range(8):
+            self.at_once(8, count)
+            seen.append(self.memory())
+            print(f'after {(turn + 1) * 8 * count} requests: {seen[-1]} KiB', file=sys.stderr, flush=True)
+        for rank in range(4):
+            grown = seen[-1][rank] - seen[2][rank]
+            self.assertLess(grown, 1024 + seen[2][rank] // 50, f'rank {rank}, in KiB: {[one[rank] for one in seen]}')
+        self.stop()
 
     def test_the_same_start_again(self):
         self.start()
