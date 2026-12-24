@@ -7,6 +7,7 @@
 //! or is more than ten times the original's.
 //!
 //! original main.rs: enum JsonVal, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped
+use std::collections::HashMap;
 use std::fmt::Write as _;
 include!(env!("ORIGINAL"));
 include!("rust_diff_common.rs");
