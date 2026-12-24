@@ -508,9 +508,9 @@ impl Books {
     {
         let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
         let work = self.others.work(engine, span, parts, which)?;
-        let stage = stage.run(asked.as_slice(), &work)?;
+        let stage = stage.run(asked.as_slice(), false, &work)?;
         let words = self.others.tell(&work)?;
-        Some((stage, Order::Run { as_many, asked, work: words }))
+        Some((stage, Order::Run { as_many, with_picture: false, asked, work: words }))
     }
 
     /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in

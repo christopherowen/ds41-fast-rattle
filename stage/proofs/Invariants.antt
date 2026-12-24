@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.stage.crate.given as given
 use Rattle.stage.specs as specs
-from Prim.Native.Nat use ◌<◌, ◌≤◌
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, cond
 from native.List use length
 from std.Bool use false, ◌&&◌
@@ -22,10 +22,10 @@ impl-Stage-run = record {
   loop-part = λ now.
       (0 < now.this.slab)
       × (specs.each
-          (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
+          (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole now.with_picture)
           now.part-iterator (Some now.this)
         ≡ specs.each
-        (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
+        (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole now.with_picture)
         now.work.now.parts (Some (record now.args.self { drafted = 0; routed = specs.routed_by now.work.now; })));
 }
 
@@ -166,3 +166,87 @@ branches_run = record {
 
 abbrev pub rows_at {𝓁} : given.rows_at-given {𝓁, _}
 rows_at = record { loop-part = λ now. specs.rows_at now.slot now.part-iterator ≡ specs.rows_at now.slot now.parts.now; }
+
+abbrev pub impl-Stage-room {𝓁} : given.impl-Stage-room-given {𝓁, _}
+impl-Stage-room = record {
+  loop-picture = λ now. now.room - specs.rows_held now.picture-iterator ≡ specs.room_in now.self.now.pictures;
+}
+
+abbrev pub impl-Stage-drop_all {𝓁} : given.impl-Stage-drop_all-given {𝓁, _}
+impl-Stage-drop_all = record {
+  loop-number = λ now. specs.each specs.drop_one now.number-iterator (Some now.this) ≡ specs.each specs.drop_one now.numbers.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-picture {𝓁} : given.impl-Stage-picture-given {𝓁, _}
+impl-Stage-picture = record {
+  loop-picture = λ now. specs.picture_of now.number now.picture-iterator ≡ specs.picture_of now.number now.self.now.pictures;
+}
+
+abbrev pub impl-Stage-has_picture {𝓁} : given.impl-Stage-has_picture-given {𝓁, _}
+impl-Stage-has_picture = record {
+  loop-picture = λ now. specs.has_picture now.number now.picture-iterator ≡ specs.has_picture now.number now.self.now.pictures;
+}
+
+abbrev pub impl-Stage-is_used {𝓁} : given.impl-Stage-is_used-given {𝓁, _}
+impl-Stage-is_used = record {
+  loop-place = λ now. specs.is_used now.number now.place-iterator ≡ specs.is_used now.number now.self.now.places;
+}
+
+abbrev pub impl-Stage-is_placed {𝓁} : given.impl-Stage-is_placed-given {𝓁, _}
+impl-Stage-is_placed = record {
+  loop-place = λ now. specs.is_placed now.slot now.place-iterator ≡ specs.is_placed now.slot now.self.now.places;
+}
+
+abbrev pub impl-Stage-own {𝓁} : given.impl-Stage-own-given {𝓁, _}
+impl-Stage-own = record {
+  loop-place = λ now. now.all ++ specs.own now.slot now.place-iterator ≡ specs.own now.slot now.self.now.places;
+}
+
+abbrev pub impl-Stage-all_after {𝓁} : given.impl-Stage-all_after-given {𝓁, _}
+impl-Stage-all_after = record {
+  loop-place = λ now.
+      specs.all_after now.slot now.length now.place-iterator ≡ specs.all_after now.slot now.length now.self.now.places;
+}
+
+abbrev pub impl-Stage-pictures_fit {𝓁} : given.impl-Stage-pictures_fit-given {𝓁, _}
+impl-Stage-pictures_fit = record {
+  loop-place = λ now.
+      specs.places_fit now.with_picture now.part.now now.place-iterator
+      ≡ specs.places_fit now.with_picture now.part.now now.self.now.places;
+}
+
+abbrev pub without_picture {𝓁} : given.without_picture-given {𝓁, _}
+without_picture = record {
+  loop-picture = λ now.
+      now.left ++ cond now.found now.picture-iterator (specs.without_picture now.number now.picture-iterator)
+      ≡ specs.without_picture now.number now.pictures.now;
+}
+
+abbrev pub elsewhere {𝓁} : given.elsewhere-given {𝓁, _}
+elsewhere = record {
+  loop-place = λ now. now.all ++ specs.elsewhere now.slot now.place-iterator ≡ specs.elsewhere now.slot now.places.now;
+}
+
+abbrev pub still {𝓁} : given.still-given {𝓁, _}
+still = record {
+  loop-place = λ now.
+      now.all ++ specs.still now.slot now.length now.place-iterator ≡ specs.still now.slot now.length now.places.now;
+}
+
+abbrev pub to_run {𝓁} : given.to_run-given {𝓁, _}
+to_run = record {
+  loop-place = λ now. now.all ++ specs.to_run now.length now.place-iterator ≡ specs.to_run now.length now.wanted.now;
+}
+
+abbrev pub same_places {𝓁} : given.same_places-given {𝓁, _}
+same_places = record {
+  loop-one = λ now. specs.same_places now.one.now now.other.now ≡ specs.same_places now.args.one.now now.args.other.now;
+  loop-one-measure = λ now. length now.one;
+}
+
+abbrev pub may_come {𝓁} : given.may_come-given {𝓁, _}
+may_come = record {
+  loop-place = λ now.
+      (specs.all_before now.position now.place-iterator ≡ specs.all_before now.position now.own.now)
+      × (now.left - specs.rows_placed now.place-iterator ≡ 4096 - specs.rows_placed now.own.now);
+}

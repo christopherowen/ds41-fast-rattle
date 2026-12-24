@@ -14,12 +14,12 @@ ghost {
     from Rattle.orders.specs use
         Sized, above, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
-        drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, in_vocabulary,
-        is_finite, kind, look_fits, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
-        order_fits, paired, path_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
-        read_each, read_likely, read_list, read_order, read_pairs, read_sample, read_sampling, read_text, sample_fits,
-        sample_words, sampling_fits, sampling_slot, sampling_words, short, short_twice, sides_fit, slot_fits, suits, text_words,
-        token_fits, tokens_fit
+        drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half,
+        in_vocabulary, is_finite, kind, likely_fits, likely_words, list_rest, list_words, lists_short, look_fits,
+        member, message_fits, message_words, once, order_fits, paired, path_fits, picture_rows, read_answer,
+        read_asked, read_branch, read_cut, read_drafting, read_drafts, read_each, read_likely, read_list, read_order,
+        read_pairs, read_sample, read_sampling, read_text, sample_fits, sample_words, sampling_fits, sampling_slot,
+        sampling_words, short, short_twice, sides_fit, slot_fits, suits, text_words, token_fits, tokens_fit
 };
 
 use std::vec::Vec;
@@ -148,8 +148,8 @@ pub enum Order {
     /// How the slot of the last `Draft` could go on if this token came after `before` of its drafts: `wanted` more
     /// after that one. `stage` says when.
     Follow { before: u32, token: u32, wanted: u32 },
-    /// Computes the rows of a picture and keeps them on all ranks under a number. `patches` is what `pictures` answered:
-    /// 588 floats for each patch, as bits, one row of patches after the other.
+    /// Computes the rows of a picture and keeps them on all ranks under a number. `patches` is what `pictures`
+    /// answered: 588 floats for each patch, as bits, one row of patches after the other.
     Look { number: u32, rows: u32, columns: u32, patches: Vec<u32> },
     /// The slot gets a picture's rows from this position on.
     Place { slot: u32, position: u32, number: u32 },

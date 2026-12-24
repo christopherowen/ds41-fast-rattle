@@ -3,29 +3,39 @@
 //! The engine puts each order through `Stage` before the mover gets it. An order that the mover would refuse never
 //! leaves, and neither does one that it takes although the result would be wrong: a slot that runs on without the last
 //! rows of its text, or a page without memory. The mover's own checks are in `slots.rs`, `branches.rs`, `pages.rs`,
-//! `work.rs`, `pass.rs`, `passes.rs`, `passes/` and `drafter/` of `mover/src`. `mover/src/bin/parts/stage.rs` tries
-//! random orders on both.
+//! `work.rs`, `pass.rs`, `passes.rs`, `passes/`, `pictures.rs` and `drafter/` of `mover/src`.
+//! `mover/src/bin/parts/stage.rs` tries random orders on both.
 //!
 //! An order also has to be one that `orders::message` writes. That it fits by itself isn't checked again here. Where
 //! the mover takes more than `Stage`, the comment of the function says why. `Stage` only counts tokens. That a slot
 //! gets those of its own text is for the caller to see to.
+//!
+//! The same holds for pictures. `Stage` knows how many rows each one has, and where the slots have them. It can't know
+//! that a prompt has a picture that no slot was told of: its rows would run as text. So before each pass of a prompt
+//! the caller asks `has_places` for the pictures of that prompt.
+//!
+//! All pictures together may take 256 MiB on each rank. That limit is only the engine's own. The mover doesn't have it,
+//! and would take more until a rank has no memory left.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 ghost {
     from Rattle.stage.specs use
-        all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
-        fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
-        join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
-        may_follow, may_run, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
-        put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
-        split_one, start, stops_well, tokens_fit, unmap_one, without
+        all_after, all_mapped, asked_well, branches_run, clear, copies_there, cover, cut, cut_known, drop_one, each,
+        elsewhere, forget, fork, fork_takes, fresh, give, goes_on, half_takes, has_memory, has_picture, has_point,
+        in_fork, is_branch, is_half, is_in, is_placed, is_used, is_whole, join, join_known, keep, known_of, larger,
+        leaves_out, length_of, longest, look, many, map_one, may_choose, may_come, may_draft, may_follow, may_run,
+        once, own, pages_for, part_known, part_one, part_takes, picture_of, pictures_fit, place, place_fits, point_of,
+        prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, room_in, rows_at, rows_in, rows_of, run,
+        same_part, same_places, same_tables, same_words, split_one, start, still, stops_well, to_run, tokens_fit,
+        unmap_one, without, without_picture
 };
 ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
 
-use orders::{Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
+use images::spans::are_placeholders;
+use orders::{picture_rows, Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
 use pool::Copied;
 use share::{Rows, Work};
 use std::vec::Vec;
@@ -50,8 +60,6 @@ const SHARED: u32 = 128;
 const TABLE: usize = 16384;
 /// The entries of a page.
 const PAGE: u64 = 64;
-/// An image has this token for each of its rows.
-const IMAGE: u32 = 129_264;
 /// So many rows several prompts may have together: `TOGETHER` of the mover.
 const TOGETHER: u64 = 2048;
 /// From so many rows on the ranks share those of a prompt: `SHARED` of the mover.
@@ -64,6 +72,11 @@ const ROUTES: u64 = 64;
 const BRANCHES: usize = 4;
 const BRANCH: u32 = 3;
 const DEPTH: u32 = 7;
+/// All pictures together may have so many rows: `images::limits::MOST_HELD`, at 10,240 bytes a row.
+const ROOM: u32 = 26_214;
+/// So many pictures of a slot may still have rows to run, and so many rows they have together.
+const PLACES: usize = 16;
+const PLACED: u32 = 4096;
 
 /// What the mover knows of a slot.
 #[derive(Clone, Copy, Drop)]
@@ -103,8 +116,26 @@ pub struct Point {
 pub struct Half {
     pub part: Rows,
     pub kind: u32,
+    /// Whether it runs as if a picture were in it.
+    pub with_picture: bool,
     pub prompt: u32,
     pub layer: u32,
+}
+
+/// A picture that the mover has, and how many rows of a prompt it fills.
+#[derive(Clone, Copy, Drop)]
+pub struct Picture {
+    pub number: u32,
+    pub rows: u32,
+}
+
+/// The rows of a slot that are a picture's, from the position `from` on. They are known until the last one has run.
+#[derive(Clone, Copy, Drop)]
+pub struct Place {
+    pub slot: u32,
+    pub from: u32,
+    pub rows: u32,
+    pub number: u32,
 }
 
 /// Slots that try other tokens, from `Fork` until `Join`.
@@ -133,6 +164,9 @@ pub struct Stage {
     pub routed: u32,
     /// How many drafts the last `Draft` was for, if `Follow` may go on from them, or 0.
     pub drafted: u32,
+    pub pictures: Vec<Picture>,
+    /// Those of a slot are in the order of their rows.
+    pub places: Vec<Place>,
     ghost some: { 0 < slab },
 }
 
@@ -153,7 +187,8 @@ impl Stage {
             slots.push(fresh());
             left -= 1;
         }
-        Stage { most, pages, slab, mapped, slots, points: Vec::new(), half: None, forked: None, routed: 0, drafted: 0 }
+        let (points, pictures, places, half) = (Vec::new(), Vec::new(), Vec::new(), None);
+        Stage { most, pages, slab, mapped, slots, points, half, forked: None, routed: 0, drafted: 0, pictures, places }
     }
 
     /// What the mover knows after an order, or nothing if it mustn't get this one now. For a pass there is `run`.
@@ -195,16 +230,20 @@ impl Stage {
             Order::Choose { slots } => if this.may_choose(slots.as_slice()) { Some(this) } else { None },
             Order::Ahead { slot, from, tokens } => this.ahead(*slot, *from, tokens.len()),
             Order::Stop => Some(this),
+            Order::Look { number, rows, columns, patches: _ } => this.look(*number, *rows, *columns),
+            Order::Place { slot, position, number } => this.place(*slot, *position, *number),
+            Order::Drop { numbers } => this.drop_all(numbers.as_slice()),
             _ => None,
         }
     }
 
-    /// The same for a pass. `asked` is what it says of each part.
+    /// The same for a pass. `asked` is what it says of each part, and `with_picture` whether it runs as if a picture
+    /// were in it.
     #[total]
-    pub fn run(self, asked: &[Asked], work: &Work) -> Option<Stage>
-        ensures { result ≡ run asked.now work.now self }
+    pub fn run(self, asked: &[Asked], with_picture: bool, work: &Work) -> Option<Stage>
+        ensures { result ≡ run asked.now with_picture work.now self }
     {
-        if !self.may_run(asked, work) {
+        if !self.may_run(asked, with_picture, work) {
             return None;
         }
         let parts = work.parts.as_slice();
@@ -214,7 +253,7 @@ impl Stage {
         this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
         let whole = leaves_out(work.kind, asked, parts);
         for part in parts {
-            this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, part)?;
+            this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, with_picture, part)?;
         }
         if let Some(forked) = &mut this.forked {
             forked.ran = true;
@@ -317,6 +356,17 @@ impl Stage {
         this
     }
 
+    /// The same, and it has no pictures any more.
+    #[total]
+    fn clear(self, slot: u32, known: Known) -> Stage
+        requires { slot < length self.slots }
+        ensures { result ≡ clear slot known self }
+    {
+        let mut this = self.put(slot, known);
+        this.places = elsewhere(slot, this.places.as_slice());
+        this
+    }
+
     /// The mover also cuts slots that take part in branches. The `Join` after that would find other rows than it needs,
     /// so here it has to come first.
     #[total]
@@ -333,7 +383,7 @@ impl Stage {
                 return None;
             }
             let half = is_half(&this.half, one.slot);
-            this = this.put(one.slot, cut_known(half, one, &known));
+            this = this.clear(one.slot, cut_known(half, one, &known));
         }
         Some(this)
     }
@@ -348,19 +398,22 @@ impl Stage {
             if slot as usize >= this.slots.len() || in_fork(&this.forked, slot) {
                 return None;
             }
-            this = this.put(slot, fresh());
+            this = this.clear(slot, fresh());
         }
         Some(this)
     }
 
     /// The mover would also do this for a slot whose drafts are open or that is a branch, if it has no rows below them.
-    /// The `Cut` or `Join` that still has to come would find something else.
+    /// The `Cut` or `Join` that still has to come would find something else. The slot keeps its pictures, and the mover
+    /// also takes the order if one of them has no rows after `from`. That one would stay until the next pass.
     #[total]
     fn replay(self, slot: u32, from: u32, kept: u32) -> Option<Stage>
         ensures { result ≡ replay slot from kept self }
     {
         let is_empty = self.is_whole(slot) && self.known(slot).length == 0;
-        if !(is_empty && 0 < from && from < kept && kept < LONGEST && from % SHARED == 0 && kept % SHARED == 0) {
+        if !(is_empty && 0 < from && from < kept && kept < LONGEST && from % SHARED == 0 && kept % SHARED == 0)
+            || !self.all_after(slot, from)
+        {
             return None;
         }
         Some(self.put(slot, Known { length: from, kept, ..fresh() }))
@@ -403,7 +456,8 @@ impl Stage {
             return None;
         }
         let known = self.known(slot);
-        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length
+            && !self.is_placed(slot);
         if !(is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < branches.len() && branches.len() <= BRANCHES) {
             return None;
         }
@@ -425,7 +479,8 @@ impl Stage {
         requires fits { (base ≤ 1048564) × (last ≤ 16) }
         ensures { result ≡ split_one slot base last most one.now self }
     {
-        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
+        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot)
+            && !self.is_placed(one.slot);
         if !(is_there && one.depth <= DEPTH && 0 < one.length && one.length <= most) {
             return None;
         }
@@ -489,7 +544,7 @@ impl Stage {
         if !(self.is_whole(slot) && length == point.length) {
             return None;
         }
-        Some(self.put(slot, Known { length, last: point.last, end: point.end, ..fresh() }))
+        Some(self.clear(slot, Known { length, last: point.last, end: point.end, ..fresh() }))
     }
 
     #[total]
@@ -531,6 +586,171 @@ impl Stage {
         false
     }
 
+    // ## Pictures
+
+    /// The answer may still be `Full`. Then the caller goes on with the `Stage` from before the order.
+    #[total]
+    fn look(self, number: u32, rows: u32, columns: u32) -> Option<Stage>
+        ensures { result ≡ look number rows columns self }
+    {
+        let rows = picture_rows(rows, columns);
+        if self.has_picture(number) || rows > self.room() as u64 {
+            return None;
+        }
+        let mut this = self;
+        this.pictures.push(Picture { number, rows: rows as u32 });
+        Some(this)
+    }
+
+    /// How many rows more pictures may have.
+    #[total]
+    pub fn room(&self) -> u32
+        ensures { result ≡ room_in self.now.pictures }
+    {
+        let mut room = ROOM;
+        for picture in self.pictures.as_slice() {
+            room = less(room, picture.rows);
+        }
+        room
+    }
+
+    #[total]
+    fn place(self, slot: u32, position: u32, number: u32) -> Option<Stage>
+        ensures { result ≡ place slot position number self }
+    {
+        let picture = self.picture(number)?;
+        let end = position as u64 + picture.rows as u64;
+        let fits = end <= LONGEST as u64 && end > self.known(slot).length as u64;
+        if !(self.is_whole(slot) && fits && may_come(self.own(slot).as_slice(), position, picture.rows)) {
+            return None;
+        }
+        let mut this = self;
+        this.places.push(Place { slot, from: position, rows: picture.rows, number: picture.number });
+        Some(this)
+    }
+
+    #[total]
+    fn drop_all(self, numbers: &[u32]) -> Option<Stage>
+        ensures { result ≡ each drop_one numbers.now (Some self) }
+    {
+        let mut this = self;
+        for &number in numbers {
+            if !this.has_picture(number) || this.is_used(number) {
+                return None;
+            }
+            this.pictures = without_picture(this.pictures.as_slice(), number);
+        }
+        Some(this)
+    }
+
+    /// The picture with this number.
+    #[total]
+    pub fn picture(&self, number: u32) -> Option<Picture>
+        ensures { result ≡ picture_of number self.now.pictures }
+    {
+        for &picture in self.pictures.as_slice() {
+            if picture.number == number {
+                return Some(picture);
+            }
+        }
+        None
+    }
+
+    #[total]
+    pub fn has_picture(&self, number: u32) -> bool
+        ensures { result ≡ has_picture number self.now.pictures }
+    {
+        for picture in self.pictures.as_slice() {
+            if picture.number == number {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether any slot still has to run rows of this picture. Until then it can't go.
+    #[total]
+    pub fn is_used(&self, number: u32) -> bool
+        ensures { result ≡ is_used number self.now.places }
+    {
+        for place in self.places.as_slice() {
+            if place.number == number {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a slot still has to run rows of any picture.
+    #[total]
+    pub fn is_placed(&self, slot: u32) -> bool
+        ensures { result ≡ is_placed slot self.now.places }
+    {
+        for place in self.places.as_slice() {
+            if place.slot == slot {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The pictures of a slot that still have rows to run.
+    #[total]
+    pub fn own(&self, slot: u32) -> Vec<Place>
+        ensures { result ≡ own slot self.now.places }
+    {
+        let mut all = Vec::new();
+        for &place in self.places.as_slice() {
+            if place.slot == slot {
+                all.push(place);
+            }
+        }
+        all
+    }
+
+    /// Whether the slot has a place for each of these pictures that still has rows to run, and no other place. `wanted`
+    /// are all pictures of its prompt, in their order.
+    ///
+    /// If that is so before a pass, each row of the prompt from here on gets what `wanted` says: see `right_rows` in
+    /// `proofs/Pictures.antt`. Only the caller knows what is in the prompt.
+    #[total]
+    pub fn has_places(&self, slot: u32, wanted: &[Place]) -> bool
+        ensures { result ≡ same_places (own slot self.now.places) (to_run (known_of self.now slot).length wanted.now) }
+    {
+        let (own, wanted) = (self.own(slot), to_run(self.known(slot).length, wanted));
+        same_places(own.as_slice(), wanted.as_slice())
+    }
+
+    /// Whether all pictures of a slot have rows after so many.
+    #[total]
+    fn all_after(&self, slot: u32, length: u32) -> bool
+        ensures { result ≡ all_after slot length self.now.places }
+    {
+        for place in self.places.as_slice() {
+            if place.slot == slot && end_of_place(place) <= length as u64 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether a part has the token of pictures wherever its slot has one. Slots that write have none. A pass that has
+    /// a picture doesn't run as if it had one: it does so anyway.
+    #[total]
+    fn pictures_fit(&self, decodes: bool, with_picture: bool, part: &Rows) -> bool
+        ensures { result ≡ pictures_fit self.now.places decodes with_picture part.now }
+    {
+        if decodes {
+            return !with_picture && !self.is_placed(part.slot);
+        }
+        for place in self.places.as_slice() {
+            if place.slot == part.slot && !place_fits(with_picture, part, place) {
+                return false;
+            }
+        }
+        true
+    }
+
     // ## Tokens
 
     /// The mover looks whether a slot ends where its drafts begin. It doesn't look whether older drafts are still open,
@@ -543,7 +763,7 @@ impl Stage {
             let known = self.known(one.slot);
             let has_all = known.window && known.whole <= known.length && known.end;
             let fits = one.position == known.length && 0 < one.depth && 0 < one.position;
-            if !(self.is_whole(one.slot) && has_all && fits) {
+            if !(self.is_whole(one.slot) && has_all && fits) || self.is_placed(one.slot) {
                 return false;
             }
         }
@@ -578,10 +798,11 @@ impl Stage {
     // ## Passes
 
     #[total]
-    fn may_run(&self, asked: &[Asked], work: &Work) -> bool
-        ensures { result ≡ may_run self.now asked.now work.now }
+    fn may_run(&self, asked: &[Asked], with_picture: bool, work: &Work) -> bool
+        ensures { result ≡ may_run self.now asked.now with_picture work.now }
     {
-        self.asked_well(asked, work) && half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+        self.asked_well(asked, work) && half_takes(&self.half, asked, with_picture, work)
+            && fork_takes(&self.forked, work)
             && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
             && self.copies_there(work.copies.as_slice())
     }
@@ -627,8 +848,8 @@ impl Stage {
     }
 
     #[total]
-    fn part_takes(&self, decodes: bool, begins: bool, part: &Rows) -> bool
-        ensures { result ≡ part_takes self.now decodes begins part.now }
+    fn part_takes(&self, decodes: bool, begins: bool, with_picture: bool, part: &Rows) -> bool
+        ensures { result ≡ part_takes self.now decodes begins with_picture part.now }
     {
         let known = self.known(part.slot);
         let (count, drafts) = (part.tokens.len(), part.drafts.len());
@@ -641,6 +862,7 @@ impl Stage {
         }
         (!begins || smaller(BEFORE, part.from) <= known.last)
             && tokens_fit(part.tokens.as_slice()) && tokens_fit(part.drafts.as_slice())
+            && self.pictures_fit(decodes, with_picture, part)
             && self.tables_there(part.tables.as_slice())
             && cover(part.tables.as_slice(), reach_of(&self.forked, &known, part))
     }
@@ -657,18 +879,21 @@ impl Stage {
         true
     }
 
+    /// After the last layer the pictures are over whose last rows were in this part.
     #[total]
-    fn part_one(self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, part: &Rows) -> Option<Stage>
-        ensures { result ≡ part_one kind from to prompt whole part.now self }
+    fn part_one(
+        self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, with_picture: bool, part: &Rows,
+    ) -> Option<Stage>
+        ensures { result ≡ part_one kind from to prompt whole with_picture part.now self }
     {
-        if !self.part_takes(kind == DECODE, from == 0, part) {
+        if !self.part_takes(kind == DECODE, from == 0, with_picture, part) {
             return None;
         }
         let known = self.known(part.slot);
         let rows = (part.tokens.len() + part.drafts.len()) as u32;
         if to < LAYERS {
             let mut this = self.put(part.slot, Known { rows: 0, ..known });
-            this.half = Some(Half { part: copy_part(part), kind, prompt, layer: to });
+            this.half = Some(Half { part: copy_part(part), kind, with_picture, prompt, layer: to });
             return Some(this);
         }
         let unsure = part.drafts.len() > 0 && !is_branch(&self.forked, part.slot);
@@ -683,7 +908,9 @@ impl Stage {
             window: true,
             end: !unsure && kind != PROMPT,
         };
-        Some(self.put(part.slot, next))
+        let mut this = self.put(part.slot, next);
+        this.places = still(part.slot, next.length, this.places.as_slice());
+        Some(this)
     }
 }
 
@@ -763,13 +990,13 @@ fn without(points: &[Point], number: u32) -> Vec<Point>
     left
 }
 
-/// Rows of images are refused: no order says yet what is in them.
+/// A row that no picture fills may have the token of pictures too. Then it is text.
 #[total]
 fn tokens_fit(tokens: &[u32]) -> bool
     ensures { result ≡ tokens_fit tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY || token == IMAGE {
+        if token >= VOCABULARY {
             return false;
         }
     }
@@ -822,8 +1049,8 @@ fn is_in(slot: u32, parts: &[Rows]) -> bool
 
 /// A chunk that has stopped goes on where it was. Meanwhile only slots that write run, and not its own.
 #[total]
-fn half_takes(half: &Option<Half>, asked: &[Asked], work: &Work) -> bool
-    ensures { result ≡ half_takes half.now asked.now work.now }
+fn half_takes(half: &Option<Half>, asked: &[Asked], with_picture: bool, work: &Work) -> bool
+    ensures { result ≡ half_takes half.now asked.now with_picture work.now }
 {
     let parts = work.parts.as_slice();
     let Some(half) = half else {
@@ -832,7 +1059,8 @@ fn half_takes(half: &Option<Half>, asked: &[Asked], work: &Work) -> bool
     if work.from == 0 {
         return work.kind == DECODE && !is_in(half.part.slot, parts);
     }
-    work.from == half.layer && work.kind == half.kind && prompt_of(asked) == half.prompt && goes_on(&half.part, parts)
+    work.from == half.layer && work.kind == half.kind && prompt_of(asked) == half.prompt
+        && with_picture == half.with_picture && goes_on(&half.part, parts)
 }
 
 /// Whether this is the same part again, and no other.
@@ -934,6 +1162,120 @@ fn stops_well(rows: u64, to: u32, parts: &[Rows]) -> bool
     ensures { result ≡ stops_well rows to parts.now }
 {
     parts.len() == 1 && rows >= MANY && to >= STOPS.0 && to <= STOPS.1 && to != STOPS.2
+}
+
+// ## Pictures
+
+/// The position after the last row of a picture.
+#[total]
+fn end_of_place(place: &Place) -> u64
+    ensures { result ≡ place.now.from + place.now.rows }
+{
+    place.from as u64 + place.rows as u64
+}
+
+/// All but the first one with this number.
+#[total]
+fn without_picture(pictures: &[Picture], number: u32) -> Vec<Picture>
+    ensures { result ≡ without_picture number pictures.now }
+{
+    let (mut left, mut found) = (Vec::new(), false);
+    for &picture in pictures {
+        if !found && picture.number == number {
+            found = true;
+        } else {
+            left.push(picture);
+        }
+    }
+    left
+}
+
+/// The places of all other slots.
+#[total]
+fn elsewhere(slot: u32, places: &[Place]) -> Vec<Place>
+    ensures { result ≡ elsewhere slot places.now }
+{
+    let mut all = Vec::new();
+    for &place in places {
+        if place.slot != slot {
+            all.push(place);
+        }
+    }
+    all
+}
+
+/// The places that are left once a slot has so many tokens.
+#[total]
+fn still(slot: u32, length: u32, places: &[Place]) -> Vec<Place>
+    ensures { result ≡ still slot length places.now }
+{
+    let mut all = Vec::new();
+    for &place in places {
+        if place.slot != slot || end_of_place(&place) > length as u64 {
+            all.push(place);
+        }
+    }
+    all
+}
+
+/// The pictures of a prompt that have rows after so many.
+#[total]
+fn to_run(length: u32, wanted: &[Place]) -> Vec<Place>
+    ensures { result ≡ to_run length wanted.now }
+{
+    let mut all = Vec::new();
+    for &place in wanted {
+        if end_of_place(&place) > length as u64 {
+            all.push(place);
+        }
+    }
+    all
+}
+
+#[total]
+fn same_places(one: &[Place], other: &[Place]) -> bool
+    ensures { result ≡ same_places one.now other.now }
+{
+    let (mut one, mut other) = (one, other);
+    while let [first, later @ ..] = one {
+        let [second, others @ ..] = other else {
+            return false;
+        };
+        let is_same = first.slot == second.slot && first.from == second.from && first.rows == second.rows;
+        if !(is_same && first.number == second.number) {
+            return false;
+        }
+        one = later;
+        other = others;
+    }
+    other.len() == 0
+}
+
+/// Whether a slot with these places may get another one: after them, and if they aren't too many or too large.
+#[total]
+fn may_come(own: &[Place], position: u32, rows: u32) -> bool
+    ensures { result ≡ may_come own.now position rows }
+{
+    let mut left = PLACED;
+    for place in own {
+        if end_of_place(place) > position as u64 {
+            return false;
+        }
+        left = less(left, place.rows);
+    }
+    own.len() < PLACES && rows <= left
+}
+
+/// Whether the rows of a part that lie in this place have the token for it, if there are any.
+#[total]
+fn place_fits(with_picture: bool, part: &Rows, place: &Place) -> bool
+    ensures { result ≡ place_fits with_picture part.now place.now }
+{
+    let first = less(place.from, part.from) as usize;
+    let end = end_of_place(place) as usize;
+    let last = if (part.from as usize) < end { end - part.from as usize } else { 0 };
+    let last = if last < part.tokens.len() { last } else { part.tokens.len() };
+    last <= first || !with_picture && are_placeholders(part.tokens.as_slice(), first, last)
 }
 
 // ## Pages

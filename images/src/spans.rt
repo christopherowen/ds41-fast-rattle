@@ -34,7 +34,7 @@ fn rows_of(span: &Span, at: u32) -> u32
 
 /// Whether all of these tokens stand for rows of images.
 #[total]
-fn are_placeholders(tokens: &[u32], from: usize, to: usize) -> bool
+pub fn are_placeholders(tokens: &[u32], from: usize, to: usize) -> bool
     requires { from ≤ to × to ≤ length tokens.now }
     ensures { result ≡ is_placeholders (take (to - from) (drop from tokens.now)) }
 {

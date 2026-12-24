@@ -7,7 +7,7 @@
 
 #![targets("x86_64-linux")]
 
-use orders::{order_of, Order};
+use orders::{order_of, Order, SLOTS};
 use share::Tables;
 use stage::{Known, Stage};
 use std::io;
@@ -84,8 +84,8 @@ fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
     };
     let Both { stage, mut tables } = both;
     let next = match &order {
-        Order::Run { as_many: _, asked, work } => match tables.follow(work.as_slice()) {
-            Some(work) => stage.run(asked.as_slice(), &work),
+        Order::Run { as_many: _, with_picture, asked, work } => match tables.follow(work.as_slice()) {
+            Some(work) => stage.run(asked.as_slice(), *with_picture, &work),
             None => return (NONE, None),
         },
         _ => stage.give(&order),
@@ -98,8 +98,9 @@ fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
 
 /// In this order: each slot, with 10 numbers. Then lists: which slabs have memory, the number and the length of each
 /// checkpoint, the chunk that has stopped (slot, first position, rows, layer, kind, prompt), the branches (slot, base,
-/// whether they ran, and the slot, the drafts before it and the length of each). At last for how many rows `Experts`
-/// may ask, and for how many drafts `Follow`.
+/// whether they ran, and the slot, the drafts before it and the length of each). Then for how many rows `Experts` may
+/// ask, and for how many drafts `Follow`. At last two more lists: the pictures (number, rows), and the places of all
+/// slots (slot, first position, rows, number), slot after slot.
 fn tell(output: &mut Vec<u32>, stage: &Stage) {
     for known in stage.slots.as_slice() {
         tell_slot(output, known);
@@ -135,6 +136,21 @@ fn tell(output: &mut Vec<u32>, stage: &Stage) {
     put_list(output, list.as_slice());
     output.push(stage.routed);
     output.push(stage.drafted);
+    let mut list = Vec::new();
+    for picture in stage.pictures.as_slice() {
+        list.push(picture.number);
+        list.push(picture.rows);
+    }
+    put_list(output, list.as_slice());
+    let mut list = Vec::new();
+    let mut slot = 0;
+    while slot < SLOTS {
+        for place in stage.own(slot).as_slice() {
+            list.extend_from_copies(&[place.slot, place.from, place.rows, place.number]);
+        }
+        slot += 1;
+    }
+    put_list(output, list.as_slice());
 }
 
 fn tell_slot(output: &mut Vec<u32>, known: &Known) {

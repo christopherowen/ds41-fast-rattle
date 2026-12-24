@@ -148,9 +148,10 @@ one.position < known.length && known.length - one.position == 1
 =>
 one.position < known.length
 ----
-half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+half_takes(&self.half, asked, with_picture, work)
+            && fork_takes(&self.forked, work)
 =>
-half_takes(&self.half, asked, work)
+half_takes(&self.half, asked, with_picture, work)
 ----
 rows <= FEW && work.from == 0
 =>
@@ -216,9 +217,9 @@ known.window && !half && (same || known.unsure && known.from <= one.length)
 =>
 known.window && !half && (same || known.unsure)
 ----
-token >= VOCABULARY || token == IMAGE
-=>
 token >= VOCABULARY
+=>
+token > VOCABULARY
 ----
 work.kind == DECODE && !is_in(half.part.slot, parts)
 =>
@@ -239,10 +240,26 @@ one.len() == other.len() && starts_with(one, other)
 starts_with(one, other)
 ----
     other.len() == 0
+}
 
+#[total]
+fn copy_part
 =>
     true
+}
 
+#[total]
+fn copy_part
+----
+    other.len() == 0
+}
+
+/// Whether a slot
+=>
+    true
+}
+
+/// Whether a slot
 ----
 parts.len() == 1 && end_of(parts) < prompt as u64
 =>
@@ -285,3 +302,129 @@ if forked.slot != part.slot { longest(
 if work.kind == DECODE && rows <= ROUTES { rows as u32 }
 =>
 if work.kind == DECODE { rows as u32 }
+----
+self.has_picture(number) || rows > self.room() as u64
+=>
+rows > self.room() as u64
+----
+rows > self.room() as u64
+=>
+rows >= self.room() as u64
+----
+            room = less(room, picture.rows);
+=>
+            room = less(room, 1);
+----
+end <= LONGEST as u64 && end > self.known(slot).length as u64
+=>
+end <= LONGEST as u64
+----
+end > self.known(slot).length as u64
+=>
+position >= self.known(slot).length
+----
+self.is_whole(slot) && fits && may_come(
+=>
+fits && may_come(
+----
+may_come(self.own(slot).as_slice(),
+=>
+may_come(self.places.as_slice(),
+----
+!this.has_picture(number) || this.is_used(number)
+=>
+!this.has_picture(number)
+----
+        this.places = elsewhere(slot, this.places.as_slice());
+
+=>
+
+----
+            || !self.all_after(slot, from)
+
+=>
+
+----
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length
+            && !self.is_placed(slot);
+=>
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
+----
+
+            && !self.is_placed(one.slot);
+=>
+;
+----
+ || self.is_placed(one.slot) {
+=>
+ {
+----
+return !with_picture && !self.is_placed(part.slot);
+=>
+return !self.is_placed(part.slot);
+----
+return !with_picture && !self.is_placed(part.slot);
+=>
+return !with_picture;
+----
+place.slot == part.slot && !place_fits(
+=>
+!place_fits(
+----
+        this.places = still(part.slot, next.length, this.places.as_slice());
+
+=>
+
+----
+still(part.slot, next.length,
+=>
+still(part.slot, next.from,
+----
+            && self.pictures_fit(decodes, with_picture, part)
+
+=>
+
+----
+
+        && with_picture == half.with_picture && goes_on(
+=>
+ && goes_on(
+----
+if place.slot != slot || end_of_place(&place) > length as u64 {
+=>
+if place.slot != slot || end_of_place(&place) >= length as u64 {
+----
+if end_of_place(place) > position as u64 {
+=>
+if place.from > position {
+----
+own.len() < PLACES && rows <= left
+=>
+own.len() <= PLACES && rows <= left
+----
+own.len() < PLACES && rows <= left
+=>
+own.len() < PLACES
+----
+last <= first || !with_picture && are
+=>
+last <= first || are
+----
+let first = less(place.from, part.from) as usize;
+=>
+let first = 0;
+----
+    let last = if last < part.tokens.len() { last } else { part.tokens.len() };
+    last <= first || !with_picture && are_placeholders(part.tokens.as_slice(), first, last)
+=>
+    last <= first || last > part.tokens.len()
+        || !with_picture && are_placeholders(part.tokens.as_slice(), first, last)
+----
+    let (own, wanted) = (self.own(slot), to_run(self.known(slot).length, wanted));
+=>
+    let (own, wanted) = (self.own(slot), to_run(0, wanted));
+----
+first.rows == second.rows;
+
+=>
+first.rows <= second.rows;

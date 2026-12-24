@@ -1,14 +1,16 @@
 -- What the mover knows, and what each order changes of it. Start at `give` and `run`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.images.specs use is_placeholders
+from Rattle.orders.specs use picture_rows
 from Rattle.orders.types use Asked, Branch, Cut, Drafting, Order, Sampling
 from Rattle.pool.types use Copied
 from Rattle.share.types use Rows, Work
-from Rattle.stage.types use Forked, Half, Known, Point, Stage
+from Rattle.stage.types use Forked, Half, Known, Picture, Place, Point, Stage
 from Rattle.wire.specs use starts_with
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
-from native.List use get_or, length, set
+from native.List use drop, get_or, length, set, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -42,6 +44,8 @@ start most pages slab slabs = record {
   forked = none;
   routed = 0;
   drafted = 0;
+  pictures = [];
+  places = [];
 }
 
 -- ## Slabs
@@ -67,6 +71,54 @@ abbrev pub copies_there : Stage → List Copied → Bool
 copies_there _ [] = true
 copies_there stage (copied ∷ rest) =
     has_memory stage copied.from && (has_memory stage copied.to && (not (eqb copied.from copied.to) && copies_there stage rest))
+
+-- ## Places
+
+-- The position after the last row of a picture.
+abbrev pub place_end : Place → ℕ
+place_end place = place.from + place.rows
+
+abbrev pub is_placed : (slot : ℕ) → List Place → Bool
+is_placed _ [] = false
+is_placed slot (place ∷ rest) = eqb place.slot slot || is_placed slot rest
+
+abbrev pub is_used : (number : ℕ) → List Place → Bool
+is_used _ [] = false
+is_used number (place ∷ rest) = eqb place.number number || is_used number rest
+
+abbrev pub own : (slot : ℕ) → List Place → List Place
+own _ [] = []
+own slot (place ∷ rest) = cond (eqb place.slot slot) (place ∷ own slot rest) (own slot rest)
+
+abbrev pub elsewhere : (slot : ℕ) → List Place → List Place
+elsewhere _ [] = []
+elsewhere slot (place ∷ rest) = cond (eqb place.slot slot) (elsewhere slot rest) (place ∷ elsewhere slot rest)
+
+-- What is left once the slot has so many tokens.
+abbrev pub still : (slot length : ℕ) → List Place → List Place
+still _ _ [] = []
+still slot length (place ∷ rest) =
+    cond (not (eqb place.slot slot) || ltb length (place_end place)) (place ∷ still slot length rest) (still slot length rest)
+
+abbrev pub all_after : (slot length : ℕ) → List Place → Bool
+all_after _ _ [] = true
+all_after slot length (place ∷ rest) =
+    (not (eqb place.slot slot) || ltb length (place_end place)) && all_after slot length rest
+
+-- The pictures of a prompt that have rows after so many.
+abbrev pub to_run : (length : ℕ) → List Place → List Place
+to_run _ [] = []
+to_run length (place ∷ rest) = cond (ltb length (place_end place)) (place ∷ to_run length rest) (to_run length rest)
+
+abbrev pub same_place : Place → Place → Bool
+same_place one other =
+    eqb one.slot other.slot && (eqb one.from other.from && (eqb one.rows other.rows && eqb one.number other.number))
+
+abbrev pub same_places : List Place → List Place → Bool
+same_places [] [] = true
+same_places [] (_ ∷ _) = false
+same_places (_ ∷ _) [] = false
+same_places (one ∷ rest) (other ∷ others) = same_place one other && same_places rest others
 
 -- ## Slots
 
@@ -110,6 +162,10 @@ put slot known stage = record stage {
   half = cond (is_half stage.half slot) none stage.half;
 }
 
+-- The slot starts over from here, so its pictures are gone too.
+abbrev pub clear : (slot : ℕ) → Known → Stage → Stage
+clear slot known stage = record (put slot known stage) { places = elsewhere slot stage.places }
+
 abbrev pub cut_known : (half : Bool) → Cut → Known → Known
 cut_known half one known =
     let same = eqb one.length known.length in
@@ -134,11 +190,11 @@ abbrev pub cut : Cut → Stage → Option Stage
 cut one stage =
     let known = known_of stage one.slot in
     cond ((ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)) && may_cut one known)
-      (some (put one.slot (cut_known (is_half stage.half one.slot) one known) stage)) none
+      (some (clear one.slot (cut_known (is_half stage.half one.slot) one known) stage)) none
 
 abbrev pub reset : (slot : ℕ) → Stage → Option Stage
 reset slot stage =
-    cond (ltb slot (length stage.slots) && not (in_fork stage.forked slot)) (some (put slot fresh stage)) none
+    cond (ltb slot (length stage.slots) && not (in_fork stage.forked slot)) (some (clear slot fresh stage)) none
 
 abbrev pub is_shared : (count : ℕ) → Bool
 is_shared count = eqb (count % 128) 0
@@ -146,7 +202,8 @@ is_shared count = eqb (count % 128) 0
 abbrev pub replay : (slot from kept : ℕ) → Stage → Option Stage
 replay slot from_ kept stage =
     cond ((is_whole stage slot && eqb (known_of stage slot).length 0)
-        && (ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept)))))
+        && (ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept))))
+        && all_after slot from_ stage.places)
       (some (put slot (record fresh { length = from_; kept = kept; }) stage)) none
 
 -- How many of the tokens from `from` on the slot has already.
@@ -167,7 +224,7 @@ ahead slot from_ count stage =
 -- A branch before its pass: the slot as it is after the drafts before the branch.
 abbrev pub split_one : (slot base last most : ℕ) → Branch → Stage → Option Stage
 split_one slot base last most one stage =
-    cond ((ltb one.slot (length stage.slots) && (not (eqb one.slot slot) && not (is_half stage.half one.slot)))
+    cond ((ltb one.slot (length stage.slots) && ((not (eqb one.slot slot) && not (is_half stage.half one.slot)) && not (is_placed one.slot stage.places)))
         && (leb one.depth 7 && (ltb 0 one.length && leb one.length most)))
       (some (put one.slot (record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); }) stage))
       none
@@ -192,7 +249,7 @@ abbrev pub fork : (slot base : ℕ) → List Branch → Stage → Option Stage
 fork slot base branches stage =
     let known = known_of stage slot in
     unless stage.forked
-      (cond ((is_whole stage slot && (has_all known && eqb base known.length))
+      (cond ((is_whole stage slot && ((has_all known && eqb base known.length) && not (is_placed slot stage.places)))
           && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4)))
         (begin_fork (record { slot = slot; base = base; branches = branches; ran = false; })
           (split slot base (lesser 16 known.last) 3 branches (some stage)))
@@ -258,7 +315,7 @@ abbrev pub restore_point : (slot length : ℕ) → Stage → Option Point → Op
 restore_point _ _ _ none = none
 restore_point slot length stage (some point) =
     cond (is_whole stage slot && eqb length point.length)
-      (some (put slot (record fresh { length = length; last = point.last; end = point.end; }) stage)) none
+      (some (clear slot (record fresh { length = length; last = point.last; end = point.end; }) stage)) none
 
 abbrev pub restore : (slot length number : ℕ) → Stage → Option Stage
 restore slot length number stage = restore_point slot length stage (point_of number stage.points)
@@ -267,14 +324,151 @@ abbrev pub forget : (number : ℕ) → Stage → Option Stage
 forget number stage =
     cond (has_point number stage.points) (some (record stage { points = without number stage.points })) none
 
+-- ## Pictures
+
+abbrev pub picture_of : (number : ℕ) → List Picture → Option Picture
+picture_of _ [] = none
+picture_of number (picture ∷ rest) = cond (eqb picture.number number) (some picture) (picture_of number rest)
+
+abbrev pub has_picture : (number : ℕ) → List Picture → Bool
+has_picture _ [] = false
+has_picture number (picture ∷ rest) = eqb picture.number number || has_picture number rest
+
+abbrev pub without_picture : (number : ℕ) → List Picture → List Picture
+without_picture _ [] = []
+without_picture number (picture ∷ rest) =
+    cond (eqb picture.number number) rest (picture ∷ without_picture number rest)
+
+abbrev pub rows_held : List Picture → ℕ
+rows_held [] = 0
+rows_held (picture ∷ rest) = picture.rows + rows_held rest
+
+-- 256 MiB have 26,214 rows of 10,240 bytes.
+abbrev pub room_in : List Picture → ℕ
+room_in pictures = 26214 - rows_held pictures
+
+abbrev pub look : (number rows columns : ℕ) → Stage → Option Stage
+look number rows columns stage =
+    cond (not (has_picture number stage.pictures) && leb (picture_rows rows columns) (room_in stage.pictures))
+      (some (record stage { pictures = stage.pictures ++ [ record { number = number; rows = picture_rows rows columns; } ] }))
+      none
+
+abbrev pub all_before : (position : ℕ) → List Place → Bool
+all_before _ [] = true
+all_before position (place ∷ rest) = leb (place_end place) position && all_before position rest
+
+abbrev pub rows_placed : List Place → ℕ
+rows_placed [] = 0
+rows_placed (place ∷ rest) = place.rows + rows_placed rest
+
+-- After all other pictures of the slot. With it these are up to 16, with up to 4096 rows.
+abbrev pub may_come : List Place → (position rows : ℕ) → Bool
+may_come own position rows =
+    all_before position own && (ltb (length own) 16 && leb rows (4096 - rows_placed own))
+
+abbrev pub place_picture : (slot position : ℕ) → Stage → Option Picture → Option Stage
+place_picture _ _ _ none = none
+place_picture slot position stage (some picture) =
+    cond (is_whole stage slot && ((leb (position + picture.rows) 1048576
+          && ltb (known_of stage slot).length (position + picture.rows))
+        && may_come (own slot stage.places) position picture.rows))
+      (some (record stage {
+        places = stage.places
+          ++ [ record { slot = slot; from = position; rows = picture.rows; number = picture.number; } ]; }))
+      none
+
+abbrev pub place : (slot position number : ℕ) → Stage → Option Stage
+place slot position number stage = place_picture slot position stage (picture_of number stage.pictures)
+
+abbrev pub drop_one : (number : ℕ) → Stage → Option Stage
+drop_one number stage =
+    cond (has_picture number stage.pictures && not (is_used number stage.places))
+      (some (record stage { pictures = without_picture number stage.pictures })) none
+
+-- Of the rows of a part, those from `first` to before `last` lie in the place.
+abbrev pub place_fits : (with_picture : Bool) → Rows → Place → Bool
+place_fits with_picture part place =
+    let first = place.from - part.from in
+    let last = lesser (place_end place - part.from) (length part.tokens) in
+    leb last first || (not with_picture && is_placeholders (take (last - first) (drop first part.tokens)))
+
+abbrev pub places_fit : (with_picture : Bool) → Rows → List Place → Bool
+places_fit _ _ [] = true
+places_fit with_picture part (place ∷ rest) =
+    (not (eqb place.slot part.slot) || place_fits with_picture part place) && places_fit with_picture part rest
+
+abbrev pub pictures_fit : List Place → (decodes with_picture : Bool) → Rows → Bool
+pictures_fit places decodes with_picture part =
+    cond decodes (not with_picture && not (is_placed part.slot places)) (places_fit with_picture part places)
+
+-- Which picture's row a position of a slot gets, and which one of them. If it gets none, its token is text.
+abbrev pub seen : List Place → (slot position : ℕ) → Option (ℕ × ℕ)
+seen [] _ _ = none
+seen (place ∷ rest) slot position =
+    cond (eqb place.slot slot && (leb place.from position && ltb position (place_end place)))
+      (some (place.number, position - place.from)) (seen rest slot position)
+
+-- What an order leaves of the places. A slot that starts over has none, and only `Place` adds one.
+abbrev pub all_elsewhere : (slots : List ℕ) → List Place → List Place
+all_elsewhere [] places = places
+all_elsewhere (slot ∷ rest) places = all_elsewhere rest (elsewhere slot places)
+
+abbrev pub cut_slots : List Cut → List ℕ
+cut_slots [] = []
+cut_slots (one ∷ rest) = one.slot ∷ cut_slots rest
+
+abbrev pub placed : (slot position number : ℕ) → Option Picture → List Place → List Place
+placed _ _ _ none places = places
+placed slot position number (some picture) places =
+    places ++ [ record { slot = slot; from = position; rows = picture.rows; number = number; } ]
+
+abbrev pub places_after : Order → Stage → List Place
+places_after (Order.Shorten slots) stage = all_elsewhere (cut_slots slots) stage.places
+places_after (Order.Reset slots) stage = all_elsewhere slots stage.places
+places_after (Order.Restore slot _ _) stage = elsewhere slot stage.places
+places_after (Order.Place slot position number) stage =
+    placed slot position number (picture_of number stage.pictures) stage.places
+places_after _ stage = stage.places
+
+-- The slots that an order lets start over.
+abbrev pub starts_over : Order → List ℕ
+starts_over (Order.Shorten slots) = cut_slots slots
+starts_over (Order.Reset slots) = slots
+starts_over (Order.Restore slot _ _) = [ slot ]
+starts_over _ = []
+
+abbrev pub has : (slot : ℕ) → List ℕ → Bool
+has _ [] = false
+has slot (one ∷ rest) = eqb one slot || has slot rest
+
+abbrev pub all_but : (numbers : List ℕ) → List Picture → List Picture
+all_but [] pictures = pictures
+all_but (number ∷ rest) pictures = all_but rest (without_picture number pictures)
+
+abbrev pub pictures_after : Order → Stage → List Picture
+pictures_after (Order.Look number rows columns _) stage =
+    stage.pictures ++ [ record { number = number; rows = picture_rows rows columns; } ]
+pictures_after (Order.Drop numbers) stage = all_but numbers stage.pictures
+pictures_after _ stage = stage.pictures
+
+-- Whether the mover has the picture of each place, with that many rows.
+abbrev pub has_rows : (rows : ℕ) → Option Picture → Bool
+has_rows _ none = false
+has_rows rows (some picture) = eqb picture.rows rows
+
+abbrev pub all_there : List Picture → List Place → Bool
+all_there _ [] = true
+all_there pictures (place ∷ rest) = has_rows place.rows (picture_of place.number pictures) && all_there pictures rest
+
 -- ## Tokens
 
 abbrev pub may_draft : Stage → List Drafting → Bool
 may_draft _ [] = true
 may_draft stage (one ∷ rest) =
     let known = known_of stage one.slot in
-    (is_whole stage one.slot && ((has_all known && known.end)
-      && (eqb one.position known.length && (ltb 0 one.depth && ltb 0 one.position)))) && may_draft stage rest
+    ((is_whole stage one.slot && ((has_all known && known.end)
+      && (eqb one.position known.length && (ltb 0 one.depth && ltb 0 one.position))))
+        && not (is_placed one.slot stage.places)) && may_draft stage rest
 
 -- The branch and all that is wanted after it lie within the drafts.
 abbrev pub may_follow : Stage → (before wanted : ℕ) → Bool
@@ -368,17 +562,20 @@ same_part one other =
     eqb one.slot other.slot && (eqb one.from other.from && (same_words one.tokens other.tokens
       && (same_words one.drafts other.drafts && same_tables one.tables other.tables)))
 
+abbrev pub iff : Bool → Bool → Bool
+iff one other = cond one other (not other)
+
 abbrev pub goes_on : Rows → List Rows → Bool
 goes_on _ [] = false
 goes_on half [ part ] = same_part half part
 goes_on _ (_ ∷ _ ∷ _) = false
 
-abbrev pub half_takes : Option Half → List Asked → Work → Bool
-half_takes none _ work = eqb work.from 0
-half_takes (some half) asked work =
+abbrev pub half_takes : Option Half → List Asked → (with_picture : Bool) → Work → Bool
+half_takes none _ _ work = eqb work.from 0
+half_takes (some half) asked with_picture work =
     cond (eqb work.from 0) (eqb work.kind 2 && not (is_in half.part.slot work.parts))
       (eqb work.from half.layer && (eqb work.kind half.kind && (eqb (prompt_of asked) half.prompt
-        && goes_on half.part work.parts)))
+        && (iff with_picture half.with_picture && goes_on half.part work.parts))))
 
 -- How many rows a slot has in a pass.
 abbrev pub rows_at : (slot : ℕ) → List Rows → ℕ
@@ -397,7 +594,7 @@ fork_takes (some forked) work =
 
 abbrev pub tokens_fit : List ℕ → Bool
 tokens_fit [] = true
-tokens_fit (token ∷ rest) = (ltb token 129280 && not (eqb token 129264)) && tokens_fit rest
+tokens_fit (token ∷ rest) = ltb token 129280 && tokens_fit rest
 
 abbrev pub tables_there : Stage → List (List ℕ) → Bool
 tables_there _ [] = true
@@ -432,14 +629,15 @@ reach_of forked known part =
     let end = part.from + rows_of part in
     with_branches forked part.slot (cond (ltb part.from known.kept) (larger end known.kept) end)
 
-abbrev pub part_takes : Stage → (decodes begins : Bool) → Rows → Bool
-part_takes stage decodes begins part =
+abbrev pub part_takes : Stage → (decodes begins with_picture : Bool) → Rows → Bool
+part_takes stage decodes begins with_picture part =
     let known = known_of stage part.slot in
     ltb part.slot (length stage.slots) && (not known.unsure && (known.window && (eqb part.from known.length
       && (ltb 0 (length part.tokens) && (count_fits decodes part && (leb (part.from + rows_of part) 1048576
         && ((not begins || leb (lesser 3 part.from) known.last)
-          && (tokens_fit part.tokens && (tokens_fit part.drafts && (tables_there stage part.tables
-            && cover part.tables (reach_of stage.forked known part)))))))))))
+          && (tokens_fit part.tokens && (tokens_fit part.drafts && (pictures_fit stage.places decodes with_picture part
+            && (tables_there stage part.tables
+              && cover part.tables (reach_of stage.forked known part))))))))))))
 
 -- What is known of the slot after all layers. `whole` is the prompt's length if rows were left out, or 0.
 abbrev pub part_known : (kind whole : ℕ) → (branch : Bool) → Rows → Known → Known
@@ -457,19 +655,21 @@ part_known kind whole branch part known =
       end = not unsure_ && not (eqb kind 0);
     }
 
-abbrev pub part_one : (kind from to prompt whole : ℕ) → Rows → Stage → Option Stage
-part_one kind from_ to prompt whole part stage =
+-- After all layers the pictures are over whose last rows were in this part.
+abbrev pub part_one : (kind from to prompt whole : ℕ) → (with_picture : Bool) → Rows → Stage → Option Stage
+part_one kind from_ to prompt whole with_picture part stage =
     let known = known_of stage part.slot in
-    cond (part_takes stage (eqb kind 2) (eqb from_ 0) part)
+    cond (part_takes stage (eqb kind 2) (eqb from_ 0) with_picture part)
       (some (cond (ltb to 40)
         (record (put part.slot (record known { rows = 0 }) stage)
-          { half = some (record { part = part; kind = kind; prompt = prompt; layer = to; }) })
-        (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part known) stage)))
+          { half = some (record { part = part; kind = kind; with_picture = with_picture; prompt = prompt; layer = to; }) })
+        (record (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part known) stage)
+          { places = still part.slot (part.from + rows_of part) stage.places })))
       none
 
-abbrev pub may_run : Stage → List Asked → Work → Bool
-may_run stage asked work =
-    asked_well stage asked work && (half_takes stage.half asked work && (fork_takes stage.forked work
+abbrev pub may_run : Stage → List Asked → (with_picture : Bool) → Work → Bool
+may_run stage asked with_picture work =
+    asked_well stage asked work && (half_takes stage.half asked with_picture work && (fork_takes stage.forked work
       && (prompts_go_on stage (eqb work.kind 2) asked work.parts && copies_there stage work.copies)))
 
 abbrev pub have_run : Option Forked → Option Forked
@@ -484,11 +684,11 @@ branches_ran (some stage) = some (record stage { forked = have_run stage.forked 
 abbrev pub routed_by : Work → ℕ
 routed_by work = cond (eqb work.kind 2 && leb (rows_in 0 work.parts) 64) (rows_in 0 work.parts) 0
 
-abbrev pub run : List Asked → Work → Stage → Option Stage
-run asked work stage =
-    cond (may_run stage asked work)
+abbrev pub run : List Asked → (with_picture : Bool) → Work → Stage → Option Stage
+run asked with_picture work stage =
+    cond (may_run stage asked with_picture work)
       (branches_ran
-        (each (part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts))
+        (each (part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) with_picture)
           work.parts (some (record stage { drafted = 0; routed = routed_by work; }))))
       none
 
@@ -512,7 +712,7 @@ give (Order.Load _ _ _ _ _ _) _ = none
 give (Order.Map slabs) stage = each map_one slabs (some stage)
 give (Order.Unmap slabs) stage = each unmap_one slabs (some stage)
 give Order.Warm stage = some (used stage)
-give (Order.Run _ _ _) _ = none
+give (Order.Run _ _ _ _) _ = none
 give (Order.Draft count slots) stage = draft count slots (used stage)
 give (Order.Shorten slots) stage = each cut slots (some (used stage))
 give (Order.Fork slot base branches) stage = fork slot base branches (used stage)
@@ -527,3 +727,6 @@ give (Order.Ahead slot from_ tokens) stage = ahead slot from_ (length tokens) (u
 give Order.Stop stage = some (used stage)
 give Order.Experts stage = if_so (ltb 0 stage.routed) stage
 give (Order.Follow before _ wanted) stage = if_so (may_follow stage before wanted) stage
+give (Order.Look number rows columns _) stage = look number rows columns (used stage)
+give (Order.Place slot position number) stage = place slot position number (used stage)
+give (Order.Drop numbers) stage = each drop_one numbers (some (used stage))

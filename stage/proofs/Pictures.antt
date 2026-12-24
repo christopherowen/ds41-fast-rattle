@@ -1,0 +1,730 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pictures ⦃this_target : ThisTarget⦄ where
+-- What the places say of the rows that run. Start at `right_rows`, `runs_right`, `run_keeps` and `give_places`.
+--
+-- Together: `Place` gives a picture's rows to a slot. No order takes them away but one after which the slot starts over
+-- from fewer rows, and a pass takes only those that it has run. When a row runs that belongs to a picture, its token is
+-- the one for pictures. If the caller has asked `has_places` for the pictures of a prompt, then each row of it that
+-- still has to run gets the right row of the right picture, or none if it is text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.images.specs use is_placeholders
+from Rattle.orders.specs use picture_rows
+from Rattle.orders.types use Asked, Branch, Cut, Order
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use
+    all_before, all_but, all_elsewhere, all_there, begin_fork, branches_ran, chosen, cut, cut_slots, drop_one, each,
+    elsewhere, end_fork, end_one, forget, fork, fresh, give, has, has_rows, is_branch, is_in, is_placed, is_used,
+    known_of, leaves_out, length_of, lesser, map_one, may_run, once, own, part_known, part_one, part_takes, picture_of,
+    pictures_after, pictures_fit, place_end, place_fits, place_picture, placed, places_after, places_fit, point_of,
+    prompt_of, put, reset, restore_point, routed_by, rows_held, rows_of, run, same_place, same_places, seen, split,
+    split_one, start, starts_over, still, to_run, unless, unmap_one, used, win, without_picture
+from Rattle.stage.types use Forked, Known, Picture, Place, Point, Stage
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (one : Bool) → (one ≡ true) ⊎ (one ≡ false)
+either true = inl refl
+either false = inr refl
+
+same_or_not : (one other : ℕ) → ((eqb one other ≡ true) × (one ≡ other)) ⊎ ((eqb one other ≡ false) × (one ≢ other))
+same_or_not one other = grind
+
+-- ## Which row it is
+
+seen_own : (places : List Place) (slot position : ℕ) → seen (own slot places) slot position ≡ seen places slot position
+seen_own [] _ _ = refl
+seen_own (_ ∷ rest) slot position = grind (seen_own rest slot position)
+
+-- A picture whose rows have all run says nothing of those that come.
+seen_to_run : (places : List Place) (slot position count : ℕ) → count ≤ position
+    → seen (to_run count places) slot position ≡ seen places slot position
+seen_to_run [] _ _ _ _ = refl
+seen_to_run (_ ∷ rest) slot position count after = grind (seen_to_run rest slot position count after, after)
+
+seen_still : (places : List Place) (gone end slot position : ℕ) → (gone ≡ slot → end ≤ position)
+    → seen (still gone end places) slot position ≡ seen places slot position
+seen_still [] _ _ _ _ _ = refl
+seen_still (_ ∷ rest) gone end slot position after = grind (seen_still rest gone end slot position after, after)
+
+seen_elsewhere : (places : List Place) (gone slot position : ℕ) → gone ≢ slot
+    → seen (elsewhere gone places) slot position ≡ seen places slot position
+seen_elsewhere [] _ _ _ _ = refl
+seen_elsewhere (_ ∷ rest) gone slot position differs = grind (seen_elsewhere rest gone slot position differs, differs)
+
+same_place_is : (one other : Place) → same_place one other ≡ true → one ≡ other
+same_place_is one other same = grind only same
+
+same_places_is : (one other : List Place) → same_places one other ≡ true → one ≡ other
+same_places_is [] [] _ = refl
+same_places_is [] (_ ∷ _) same = absurd (grind only same)
+same_places_is (_ ∷ _) [] same = absurd (grind only same)
+same_places_is (one ∷ rest) (other ∷ others) same =
+    let first : one ≡ other = same_place_is one other (grind only same) in
+    let later : rest ≡ others = same_places_is rest others (grind only same) in
+    ap (λ place. place ∷ rest) first ∙ ap (λ places. other ∷ places) later
+
+-- If a slot has the pictures of its prompt, each row that hasn't run gets what the prompt has there.
+pub right_rows : (stage : Stage) (slot position : ℕ) (wanted : List Place)
+    → same_places (own slot stage.places) (to_run (known_of stage slot).length wanted) ≡ true
+    → (known_of stage slot).length ≤ position
+    → seen stage.places slot position ≡ seen wanted slot position
+right_rows stage slot position wanted same after =
+    sym (seen_own stage.places slot position)
+      ∙ ap (λ those. seen those slot position)
+        (same_places_is (own slot stage.places) (to_run (known_of stage slot).length wanted) same)
+      ∙ seen_to_run wanted slot position (known_of stage slot).length after
+
+-- ## The tokens of these rows
+
+placeholder_at : (tokens : List ℕ) (first count at : ℕ) → is_placeholders (take count (drop first tokens)) ≡ true
+    → first ≤ at → at < first + count → at < length tokens → get_or tokens at 0 ≡ 129264
+placeholder_at [] _ _ _ _ _ _ inside = absurd (omega only inside)
+placeholder_at (_ ∷ _) (suc _) _ zero _ from_ _ _ = absurd (omega only from_)
+placeholder_at (_ ∷ rest) (suc first) count (suc at) all from_ to inside =
+    placeholder_at rest first count at all (omega only from_) (omega only to) (omega only inside)
+placeholder_at (_ ∷ _) zero zero _ _ _ to _ = absurd (omega only to)
+placeholder_at (_ ∷ _) zero (suc _) zero all _ _ _ = grind only all
+placeholder_at (_ ∷ rest) zero (suc count) (suc at) all _ to inside =
+    placeholder_at rest zero count at (grind only all) (omega only) (omega only to) (omega only inside)
+
+row_here : (with_picture : Bool) (part : Rows) (place : Place) (at : ℕ)
+    → place_fits with_picture part place ≡ true → at < length part.tokens
+    → place.from ≤ part.from + at → part.from + at < place_end place
+    → (get_or part.tokens at 0 ≡ 129264) × (with_picture ≡ false)
+row_here with_picture part place at fits inside low high =
+    let first = place.from - part.from in
+    let last = cond (ltb (length part.tokens) (place_end place - part.from)) (length part.tokens) (place_end place - part.from) in
+    let more : at < last = grind only (inside, high) in
+    let both : (not with_picture && is_placeholders (take (last - first) (drop first part.tokens))) ≡ true =
+      grind only (fits, more, low) in
+    (placeholder_at part.tokens first (last - first) at (grind only both) (omega only low) (omega only (more, low)) inside,
+      grind only both)
+
+abbrev covers : Place → (slot position : ℕ) → Bool
+covers place slot position = eqb place.slot slot && (leb place.from position && ltb position (place_end place))
+
+-- A row of a part that belongs to a picture has the token for that, and the pass doesn't run as if it had a picture.
+pub picture_tokens : (with_picture : Bool) (part : Rows) (places : List Place) (at : ℕ) {what : ℕ × ℕ}
+    → places_fit with_picture part places ≡ true → at < length part.tokens
+    → seen places part.slot (part.from + at) ≡ some what
+    → (get_or part.tokens at 0 ≡ 129264) × (with_picture ≡ false)
+picture_tokens _ _ [] _ _ _ never = absurd (grind only never)
+picture_tokens with_picture part (place ∷ rest) at {what} fits inside found =
+    elim (either (covers place part.slot (part.from + at))) [
+      | inl here ↦
+          row_here with_picture part place at (grind only (fits, here)) inside (grind only here) (grind only here)
+      | inr past ↦
+          picture_tokens with_picture part rest at {what = what} (grind only fits) inside (grind only (found, past))
+    ]
+
+nothing_there : (places : List Place) (slot position : ℕ) → is_placed slot places ≡ false
+    → seen places slot position ≡ none
+nothing_there [] _ _ _ = refl
+nothing_there (_ ∷ rest) slot position isnt = grind (nothing_there rest slot position (grind only isnt), isnt)
+
+-- ## What a pass leaves
+
+-- The slot has no fewer tokens than before, and its rows that are still to run get what they got before.
+pub record Keeps (before after : Stage) (slot : ℕ) : Type 0 where
+  pub longer : (known_of before slot).length ≤ (known_of after slot).length
+  pub same : (position : ℕ) → (known_of after slot).length ≤ position
+      → seen after.places slot position ≡ seen before.places slot position
+
+known_here : (stage : Stage) (slot : ℕ) (known : Known) → slot < length stage.slots
+    → known_of (put slot known stage) slot ≡ known
+known_here stage slot known inside = get_or-set_same stage.slots slot known _ inside
+
+known_there : (stage : Stage) (slot other : ℕ) (known : Known) → slot ≢ other
+    → known_of (put slot known stage) other ≡ known_of stage other
+known_there stage slot other known differs = get_or-set-ne stage.slots slot other known _ differs
+
+-- What a part leaves of its slot, and that it leaves the others alone.
+pub record Parted (part : Rows) (before after : Stage) : Type 0 where
+  pub begins : part.from ≡ (known_of before part.slot).length
+  pub longer : (known_of before part.slot).length ≤ (known_of after part.slot).length
+  pub others : (slot : ℕ) → part.slot ≢ slot → known_of after slot ≡ known_of before slot
+  pub places : (after.places ≡ before.places)
+      ⊎ (after.places ≡ still part.slot (known_of after part.slot).length before.places)
+  pub pictures : after.pictures ≡ before.pictures
+
+parted_by : (part : Rows) (before after : Stage) (known : Known) → part.slot < length before.slots
+    → part.from ≡ (known_of before part.slot).length → (known_of before part.slot).length ≤ known.length
+    → after.slots ≡ set before.slots part.slot known
+    → (after.places ≡ before.places) ⊎ (after.places ≡ still part.slot known.length before.places)
+    → after.pictures ≡ before.pictures → Parted part before after
+parted_by part before after known inside begins longer slots places pictures =
+    let here : known_of after part.slot ≡ known =
+      ap (λ all. get_or all part.slot fresh) slots ∙ get_or-set_same before.slots part.slot known fresh inside in
+    record {
+      begins = begins;
+      longer = subst (λ one. (known_of before part.slot).length ≤ one.length) (sym here) longer;
+      others = λ slot differs.
+        ap (λ all. get_or all slot fresh) slots ∙ get_or-set-ne before.slots part.slot slot known fresh differs;
+      places = elim places [
+        | inl same ↦ inl same
+        | inr less ↦ inr (less ∙ ap (λ one. still part.slot one.length before.places) (sym here))
+      ];
+      pictures = pictures;
+    }
+
+parted : (kind from_ to prompt whole : ℕ) (with_picture : Bool) (part : Rows) (before : Stage) {after : Stage}
+    → part_one kind from_ to prompt whole with_picture part before ≡ some after
+    → Parted part before after × (pictures_fit before.places (eqb kind 2) with_picture part ≡ true)
+parted kind from_ to prompt whole with_picture part before {after} runs =
+    elim (either (part_takes before (eqb kind 2) (eqb from_ 0) with_picture part)) [
+      | inr isnt ↦ absurd (grind only (runs, isnt))
+      | inl takes ↦
+          let inside : part.slot < length before.slots = grind only takes in
+          let begins : part.from ≡ (known_of before part.slot).length = grind only takes in
+          let known = known_of before part.slot in
+          (elim (either (ltb to 40)) [
+            | inl stops ↦
+                parted_by part before after (record known { rows = 0 }) inside begins (omega only)
+                  (grind only (runs, takes, stops)) (inl (grind only (runs, takes, stops)))
+                  (grind only (runs, takes, stops))
+            | inr ends ↦
+                parted_by part before after (part_known kind whole (is_branch before.forked part.slot) part known) inside begins
+                  (omega only begins) (grind only (runs, takes, ends)) (inr (grind only (runs, takes, ends)))
+                  (grind only (runs, takes, ends))
+          ], grind only takes)
+    ]
+
+part_keeps : (part : Rows) (before after : Stage) → Parted part before after → (slot : ℕ) → Keeps before after slot
+part_keeps part before after did slot =
+    elim (same_or_not part.slot slot) [
+      | inl (_, here) ↦ record {
+          longer = subst (λ one. (known_of before one).length ≤ (known_of after one).length) here did.longer;
+          same = λ position past. elim did.places [
+            | inl same ↦ ap (λ places. seen places slot position) same
+            | inr less ↦
+                ap (λ places. seen places slot position) less
+                  ∙ seen_still before.places part.slot (known_of after part.slot).length slot position
+                    (λ _. subst (λ one. (known_of after one).length ≤ position) (sym here) past)
+          ];
+        }
+      | inr (_, there) ↦ record {
+          longer = grind only (did.others slot there);
+          same = λ position _. elim did.places [
+            | inl same ↦ ap (λ places. seen places slot position) same
+            | inr less ↦
+                ap (λ places. seen places slot position) less
+                  ∙ seen_still before.places part.slot (known_of after part.slot).length slot position
+                    (λ here. absurd (there here))
+          ];
+        }
+    ]
+
+-- One of several steps, and those after it.
+first_step : {A : Type 0} (step : A → Stage → Option Stage) (rest : List A) (found : Option Stage) {after : Stage}
+    → each step rest found ≡ some after
+    → (middle : Stage) × (found ≡ some middle) × (each step rest (some middle) ≡ some after)
+first_step _ _ none never = absurd (grind only never)
+first_step _ _ (some middle) runs = (middle, refl, runs)
+
+parts_keep : (kind from_ to prompt whole : ℕ) (with_picture : Bool) (parts : List Rows) (before : Stage) {after : Stage}
+    → each (part_one kind from_ to prompt whole with_picture) parts (some before) ≡ some after
+    → (slot : ℕ) → Keeps before after slot
+parts_keep _ _ _ _ _ _ [] before {after} runs slot =
+    let same : before ≡ after = grind only runs in
+    subst (λ after. Keeps before after slot) same (record { longer = omega only; same = λ _ _. refl; })
+parts_keep kind from_ to prompt whole with_picture (part ∷ rest) before {after} runs slot =
+    let step = part_one kind from_ to prompt whole with_picture in
+    let (middle, first, later) = first_step step rest (step part before) runs in
+    let one = part_keeps part before middle (parted kind from_ to prompt whole with_picture part before first).0 slot in
+    let more = parts_keep kind from_ to prompt whole with_picture rest middle later slot in
+    record {
+      longer = omega only (one.longer, more.longer);
+      same = λ position past. more.same position past ∙ one.same position (omega only (more.longer, past));
+    }
+
+-- What `run` does after its parts changes neither the slots nor the places.
+have_run_is : (found : Option Stage) {next : Stage} → branches_ran found ≡ some next
+    → (last : Stage) × (found ≡ some last) × (next.slots ≡ last.slots) × (next.places ≡ last.places)
+        × (next.pictures ≡ last.pictures)
+have_run_is none never = absurd (grind only never)
+have_run_is (some last) runs = (last, refl, grind only runs, grind only runs, grind only runs)
+
+abbrev started : List Asked → Work → Stage → Stage
+started _ work stage = record stage { drafted = 0; routed = routed_by work; }
+
+parts_ran : (asked : List Asked) (with_picture : Bool) (work : Work) (stage : Stage) {next : Stage}
+    → run asked with_picture work stage ≡ some next
+    → (may_run stage asked with_picture work ≡ true)
+        × (branches_ran
+            (each (part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) with_picture)
+              work.parts (some (started asked work stage))) ≡ some next)
+parts_ran asked with_picture work stage runs =
+    elim (either (may_run stage asked with_picture work)) [
+      | inl may ↦ (may, grind only (runs, may))
+      | inr isnt ↦ absurd (grind only (runs, isnt))
+    ]
+
+-- After a pass each slot has its pictures for all rows that are still to run.
+pub run_keeps : (asked : List Asked) (with_picture : Bool) (work : Work) (stage : Stage) {next : Stage}
+    → run asked with_picture work stage ≡ some next → (slot : ℕ) → Keeps stage next slot
+run_keeps asked with_picture work stage {next} runs slot =
+    let (last, ran, slots, places, _) = have_run_is _ (parts_ran asked with_picture work stage runs).1 in
+    let kept = parts_keep work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) with_picture
+      work.parts (started asked work stage) ran slot in
+    let same : known_of next slot ≡ known_of last slot = ap (λ all. get_or all slot fresh) slots in
+    record {
+      longer = subst (λ one. (known_of stage slot).length ≤ one.length) (sym same) kept.longer;
+      same = λ position past.
+        ap (λ all. seen all slot position) places
+          ∙ kept.same position (subst (λ one. one.length ≤ position) same past);
+    }
+
+-- ## What a pass runs
+
+is_not_in : (slot : ℕ) (parts : List Rows) (at : ℕ) {part : Rows} → is_in slot parts ≡ false
+    → get_elem? parts at ≡ some part → slot ≢ part.slot
+is_not_in _ [] _ _ never = absurd (grind only never)
+is_not_in slot (one ∷ _) zero isnt found = grind only (isnt, found)
+is_not_in slot (_ ∷ rest) (suc at) isnt found = is_not_in slot rest at (grind only isnt) found
+
+placed_still : (places : List Place) (gone end slot : ℕ) → gone ≢ slot
+    → is_placed slot (still gone end places) ≡ is_placed slot places
+placed_still [] _ _ _ _ = refl
+placed_still (_ ∷ rest) gone end slot differs = grind (placed_still rest gone end slot differs, differs)
+
+fit_still : (places : List Place) (gone end : ℕ) (with_picture : Bool) (part : Rows) → gone ≢ part.slot
+    → places_fit with_picture part (still gone end places) ≡ places_fit with_picture part places
+fit_still [] _ _ _ _ _ = refl
+fit_still (place ∷ rest) gone end with_picture part differs =
+    let more = fit_still rest gone end with_picture part differs in
+    elim (same_or_not place.slot part.slot) [
+      | inl (is, same) ↦
+          let other : eqb place.slot gone ≡ false = grind only (same, differs) in grind only (more, is, other)
+      | inr (isnt, _) ↦ grind only (more, isnt)
+    ]
+
+-- A part goes on where its slot is, and wherever it has a picture it has the token for that.
+abbrev pub Fits_there : Stage → (kind : ℕ) → (with_picture : Bool) → Rows → Type 0
+Fits_there stage kind with_picture part =
+    (part.from ≡ (known_of stage part.slot).length)
+      × (pictures_fit stage.places (eqb kind 2) with_picture part ≡ true)
+
+parts_right : (kind from_ to prompt whole : ℕ) (with_picture : Bool) (parts : List Rows) (before : Stage) {after : Stage}
+    → each (part_one kind from_ to prompt whole with_picture) parts (some before) ≡ some after → once parts ≡ true
+    → (at : ℕ) {part : Rows} → get_elem? parts at ≡ some part → Fits_there before kind with_picture part
+parts_right _ _ _ _ _ _ [] _ _ _ _ never = absurd (grind only never)
+parts_right kind from_ to prompt whole with_picture (one ∷ rest) before runs _ zero {part} found =
+    let step = part_one kind from_ to prompt whole with_picture in
+    let (_, first, _) = first_step step rest (step one before) runs in
+    let (did, fits) = parted kind from_ to prompt whole with_picture one before first in
+    let same : one ≡ part = grind only found in
+    subst (λ part. Fits_there before kind with_picture part) same (did.begins, fits)
+parts_right kind from_ to prompt whole with_picture (one ∷ rest) before runs apart (suc at) {part} found =
+    let step = part_one kind from_ to prompt whole with_picture in
+    let (middle, first, later) = first_step step rest (step one before) runs in
+    let (did, _) = parted kind from_ to prompt whole with_picture one before first in
+    let (begins, fits) = parts_right kind from_ to prompt whole with_picture rest middle later (grind only apart) at found in
+    let differs : one.slot ≢ part.slot = is_not_in one.slot rest at (grind only apart) found in
+    let same : pictures_fit middle.places (eqb kind 2) with_picture part
+        ≡ pictures_fit before.places (eqb kind 2) with_picture part =
+      elim did.places [
+        | inl same ↦ ap (λ places. pictures_fit places (eqb kind 2) with_picture part) same
+        | inr less ↦
+            ap (λ places. pictures_fit places (eqb kind 2) with_picture part) less
+              ∙ grind only
+                (placed_still before.places one.slot (known_of middle one.slot).length part.slot differs,
+                  fit_still before.places one.slot (known_of middle one.slot).length with_picture part differs)
+      ] in
+    (begins ∙ ap (λ known. known.length) (did.others part.slot differs), sym same ∙ fits)
+
+pub runs_right : (asked : List Asked) (with_picture : Bool) (work : Work) (stage : Stage) {next : Stage}
+    → run asked with_picture work stage ≡ some next → (at : ℕ) {part : Rows} → get_elem? work.parts at ≡ some part
+    → Fits_there stage work.kind with_picture part
+runs_right asked with_picture work stage runs at found =
+    let (may, ran) = parts_ran asked with_picture work stage runs in
+    let (_, those, _, _, _) = have_run_is _ ran in
+    parts_right work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) with_picture work.parts
+      (started asked work stage) those (grind only may) at found
+
+-- So each row that runs, and that a picture was given to, has the token for it. Slots that write have none, and no pass
+-- with a picture runs as if it had one.
+pub picture_runs : (asked : List Asked) (with_picture : Bool) (work : Work) (stage : Stage) {next : Stage}
+    → run asked with_picture work stage ≡ some next → (at row : ℕ) {part : Rows} {what : ℕ × ℕ}
+    → get_elem? work.parts at ≡ some part → row < length part.tokens
+    → seen stage.places part.slot (part.from + row) ≡ some what
+    → (get_or part.tokens row 0 ≡ 129264) × (with_picture ≡ false) × (work.kind ≢ 2)
+picture_runs asked with_picture work stage runs at row {part} found inside is =
+    let (_, fits) = runs_right asked with_picture work stage runs at found in
+    elim (same_or_not work.kind 2) [
+      | inl (writes, _) ↦
+          absurd (grind only (nothing_there stage.places part.slot (part.from + row) (grind only (fits, writes)), is))
+      | inr (reads, differs) ↦
+          let (token, bare) = picture_tokens with_picture part stage.places row (grind only (fits, reads)) inside is in
+          (token, bare, differs)
+    ]
+
+-- ## The other orders
+
+abbrev held : Stage → List Place × List Picture
+held stage = (stage.places, stage.pictures)
+
+each_same : {A : Type 0} (step : A → Stage → Option Stage)
+    → ((one : A) (before after : Stage) → step one before ≡ some after → held after ≡ held before)
+    → (all : List A) (before after : Stage) → each step all (some before) ≡ some after → held after ≡ held before
+each_same _ _ [] _ _ runs = grind only runs
+each_same step same (one ∷ rest) before after runs =
+    let (middle, first, later) = first_step step rest (step one before) runs in
+    each_same step same rest middle after later ∙ same one before middle first
+
+split_same : (slot base last most : ℕ) (branches : List Branch) (found : Option Stage) (before after : Stage)
+    → found ≡ some before → split slot base last most branches found ≡ some after → held after ≡ held before
+split_same _ _ _ _ _ none _ _ never _ = absurd (grind only never)
+split_same _ _ _ _ [] (some _) _ _ is runs = grind only (is, runs)
+split_same slot base last most (one ∷ rest) (some stage) before after is runs =
+    let (middle, first, later) = split_first slot base last rest (split_one slot base last most one stage) runs in
+    split_same slot base last 1 rest (some middle) middle after refl later ∙ grind only (first, is)
+  where
+    split_first : (slot base last : ℕ) (rest : List Branch) (found : Option Stage) {after : Stage}
+        → split slot base last 1 rest found ≡ some after
+        → (middle : Stage) × (found ≡ some middle) × (split slot base last 1 rest (some middle) ≡ some after)
+    split_first _ _ _ _ none never = absurd (grind only never)
+    split_first _ _ _ _ (some middle) runs = (middle, refl, runs)
+
+cuts_gone : (cuts : List Cut) (before after : Stage) → each cut cuts (some before) ≡ some after
+    → held after ≡ (all_elsewhere (cut_slots cuts) before.places, before.pictures)
+cuts_gone [] _ _ runs = grind only runs
+cuts_gone (one ∷ rest) before after runs =
+    let (middle, first, later) = first_step cut rest (cut one before) runs in
+    cuts_gone rest middle after later ∙ grind only first
+
+resets_gone : (slots : List ℕ) (before after : Stage) → each reset slots (some before) ≡ some after
+    → held after ≡ (all_elsewhere slots before.places, before.pictures)
+resets_gone [] _ _ runs = grind only runs
+resets_gone (one ∷ rest) before after runs =
+    let (middle, first, later) = first_step reset rest (reset one before) runs in
+    resets_gone rest middle after later ∙ grind only first
+
+drops_gone : (numbers : List ℕ) (before after : Stage) → each drop_one numbers (some before) ≡ some after
+    → held after ≡ (before.places, all_but numbers before.pictures)
+drops_gone [] _ _ runs = grind only runs
+drops_gone (one ∷ rest) before after runs =
+    let (middle, first, later) = first_step drop_one rest (drop_one one before) runs in
+    drops_gone rest middle after later ∙ grind only first
+
+forked_same : (forked : Forked) (found : Option Stage) (before after : Stage)
+    → ((middle : Stage) → found ≡ some middle → held middle ≡ held before)
+    → begin_fork forked found ≡ some after → held after ≡ held before
+forked_same _ none _ _ _ never = absurd (grind only never)
+forked_same _ (some middle) _ _ same runs = grind only (same middle refl, runs)
+
+unless_is : (now : Option Forked) (found : Option Stage) {after : Stage} → unless now found ≡ some after
+    → found ≡ some after
+unless_is none _ runs = runs
+unless_is (some _) _ never = absurd (grind only never)
+
+fork_same : (slot base : ℕ) (branches : List Branch) (before after : Stage)
+    → fork slot base branches before ≡ some after → held after ≡ held before
+fork_same slot base branches before after runs =
+    let last = lesser 16 (known_of before slot).last in
+    let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
+    let found = split slot base last 3 branches (some before) in
+    let begun : begin_fork forked found ≡ some after = grind only (unless_is before.forked _ runs) in
+    forked_same forked found before after
+      (λ middle is. split_same slot base last 3 branches (some before) before middle refl is) begun
+
+win_same : (slot winner kept : ℕ) (ran : Bool) (count : Option ℕ) (before after : Stage)
+    → win slot winner kept ran count before ≡ some after → held after ≡ held before
+win_same _ _ _ _ none _ _ never = absurd (grind only never)
+win_same _ _ _ _ (some _) _ _ runs = grind only runs
+
+chosen_same : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (forked : Forked) (before after : Stage)
+    → chosen slot winner kept forked before ≡ some after → held after ≡ held before
+chosen_same _ none _ _ _ _ runs = grind only runs
+chosen_same slot (some winner) kept forked before after runs =
+    win_same slot winner kept forked.ran (length_of winner forked.branches) before after runs
+
+join_same : (forked : Option Forked) (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (before after : Stage)
+    → end_fork forked slot winner kept before ≡ some after → held after ≡ held before
+join_same none _ _ _ _ _ never = absurd (grind only never)
+join_same (some forked) slot winner kept before after runs =
+    let ended : each end_one forked.branches (chosen slot winner kept forked before) ≡ some after = grind only runs in
+    let (middle, first, later) = first_step end_one forked.branches (chosen slot winner kept forked before) ended in
+    each_same end_one (λ _ _ _ one. grind only one) forked.branches middle after later
+      ∙ chosen_same slot winner kept forked before middle first
+
+number_is : (number : ℕ) (pictures : List Picture) {picture : Picture} → picture_of number pictures ≡ some picture
+    → picture.number ≡ number
+number_is _ [] never = absurd (grind only never)
+number_is number (_ ∷ rest) found = grind only (found, number_is number rest)
+
+restore_gone : (slot count : ℕ) (point : Option Point) (before after : Stage)
+    → restore_point slot count before point ≡ some after
+    → held after ≡ (elsewhere slot before.places, before.pictures)
+restore_gone _ _ none _ _ never = absurd (grind only never)
+restore_gone _ _ (some _) _ _ runs = grind only runs
+
+place_comes : (slot position number : ℕ) (picture : Option Picture) (before after : Stage)
+    → picture_of number before.pictures ≡ picture → place_picture slot position before picture ≡ some after
+    → held after ≡ (placed slot position number picture before.places, before.pictures)
+place_comes _ _ _ none _ _ _ never = absurd (grind only never)
+place_comes slot position number (some picture) before after is runs =
+    grind only (runs, number_is number before.pictures is)
+
+-- What each order leaves of the places and the pictures.
+pub give_after : (order : Order) (before after : Stage) → give order before ≡ some after
+    → held after ≡ (places_after order before, pictures_after order before)
+give_after (Order.Load _ _ _ _ _ _) _ _ never = absurd (grind only never)
+give_after (Order.Map slabs) before after runs =
+    each_same map_one (λ _ _ _ one. grind only one) slabs before after runs
+give_after (Order.Unmap slabs) before after runs =
+    each_same unmap_one (λ _ _ _ one. grind only one) slabs before after runs
+give_after Order.Warm _ _ runs = grind only runs
+give_after (Order.Run _ _ _ _) _ _ never = absurd (grind only never)
+give_after (Order.Draft _ _) _ _ runs = grind only runs
+give_after (Order.Shorten slots) before after runs = cuts_gone slots (used before) after runs
+give_after (Order.Fork slot base branches) before after runs = fork_same slot base branches (used before) after runs
+give_after (Order.Join slot winner kept) before after runs =
+    join_same before.forked slot winner kept (record (used before) { forked = none }) after runs
+give_after (Order.Keep _ _ _) _ _ runs = grind only runs
+give_after (Order.Restore slot count number) before after runs =
+    restore_gone slot count (point_of number before.points) (used before) after runs
+give_after (Order.Forget numbers) before after runs =
+    each_same forget (λ _ _ _ one. grind only one) numbers (used before) after runs
+give_after (Order.Reset slots) before after runs = resets_gone slots (used before) after runs
+give_after (Order.Replay _ _ _) _ _ runs = grind only runs
+give_after (Order.Choose _) _ _ runs = grind only runs
+give_after (Order.Ahead _ _ _) _ _ runs = grind only runs
+give_after Order.Stop _ _ runs = grind only runs
+give_after Order.Experts _ _ runs = grind only runs
+give_after (Order.Follow _ _ _) _ _ runs = grind only runs
+give_after (Order.Look _ _ _ _) _ _ runs = grind only runs
+give_after (Order.Place slot position number) before after runs =
+    place_comes slot position number (picture_of number before.pictures) (used before) after refl runs
+give_after (Order.Drop numbers) before after runs = drops_gone numbers (used before) after runs
+
+seen_all_elsewhere : (slots : List ℕ) (places : List Place) (slot position : ℕ) → has slot slots ≡ false
+    → seen (all_elsewhere slots places) slot position ≡ seen places slot position
+seen_all_elsewhere [] _ _ _ _ = refl
+seen_all_elsewhere (gone ∷ rest) places slot position isnt =
+    seen_all_elsewhere rest (elsewhere gone places) slot position (grind only isnt)
+      ∙ seen_elsewhere places gone slot position (grind only isnt)
+
+-- A new place comes after those that a slot has. So nothing changes for the rows that had a picture already.
+seen_more : (places : List Place) (new : Place) (slot position : ℕ) {what : ℕ × ℕ}
+    → seen places slot position ≡ some what → seen (places ++ [ new ]) slot position ≡ some what
+seen_more [] _ _ _ never = absurd (grind only never)
+seen_more (place ∷ rest) new slot position {what} found =
+    elim (either (covers place slot position)) [
+      | inl here ↦ grind only (found, here)
+      | inr past ↦ grind only (seen_more rest new slot position {what = what} (grind only (found, past)), past)
+    ]
+
+placed_keeps : (new position number : ℕ) (picture : Option Picture) (places : List Place) (slot at : ℕ) {what : ℕ × ℕ}
+    → seen places slot at ≡ some what → seen (placed new position number picture places) slot at ≡ some what
+placed_keeps _ _ _ none _ _ _ found = found
+placed_keeps new position number (some picture) places slot at found =
+    seen_more places (record { slot = new; from = position; rows = picture.rows; number = number; }) slot at found
+
+order_keeps : (order : Order) (before : Stage) (slot position : ℕ) {what : ℕ × ℕ}
+    → has slot (starts_over order) ≡ false → seen before.places slot position ≡ some what
+    → seen (places_after order before) slot position ≡ some what
+order_keeps (Order.Shorten slots) before slot position isnt found =
+    seen_all_elsewhere (cut_slots slots) before.places slot position isnt ∙ found
+order_keeps (Order.Reset slots) before slot position isnt found =
+    seen_all_elsewhere slots before.places slot position isnt ∙ found
+order_keeps (Order.Restore gone _ _) before slot position isnt found =
+    seen_elsewhere before.places gone slot position (grind only isnt) ∙ found
+order_keeps (Order.Place new at number) before slot position _ found =
+    placed_keeps new at number (picture_of number before.pictures) before.places slot position found
+order_keeps _ _ _ _ _ found = found
+
+-- An order that doesn't let a slot start over takes no picture from any of its rows.
+pub give_keeps : (order : Order) (before after : Stage) → give order before ≡ some after
+    → (slot position : ℕ) {what : ℕ × ℕ} → has slot (starts_over order) ≡ false
+    → seen before.places slot position ≡ some what → seen after.places slot position ≡ some what
+give_keeps order before after runs slot position isnt found =
+    ap (λ both. seen both.0 slot position) (give_after order before after runs)
+      ∙ order_keeps order before slot position isnt found
+
+-- After `Place` each row of the picture that is still to run gets it.
+last_seen : (places : List Place) (new : Place) (slot position : ℕ) → new.slot ≡ slot
+    → all_before new.from (own slot places) ≡ true → new.from ≤ position → position < place_end new
+    → seen (places ++ [ new ]) slot position ≡ some (new.number, position - new.from)
+last_seen [] new slot position is _ low high = grind only (is, low, high)
+last_seen (place ∷ rest) new slot position is before low high =
+    elim (same_or_not place.slot slot) [
+      | inl (yes_, _) ↦
+          grind only (last_seen rest new slot position is (grind only (before, yes_)) low high, before, yes_, low)
+      | inr (isnt, _) ↦
+          grind only (last_seen rest new slot position is (grind only (before, isnt)) low high, isnt)
+    ]
+
+pub place_gives : (slot from_ number : ℕ) (before after : Stage) → give (Order.Place slot from_ number) before ≡ some after
+    → (picture : Picture) × (picture_of number before.pictures ≡ some picture)
+        × ((row : ℕ) → row < picture.rows → seen after.places slot (from_ + row) ≡ some (number, row))
+place_gives slot from_ number before after runs = there (picture_of number before.pictures) refl runs
+  where
+    there : (found : Option Picture) → picture_of number before.pictures ≡ found
+        → place_picture slot from_ (used before) found ≡ some after
+        → (picture : Picture) × (found ≡ some picture)
+            × ((row : ℕ) → row < picture.rows → seen after.places slot (from_ + row) ≡ some (number, row))
+    there none _ never = absurd (grind only never)
+    there (some picture) is runs =
+        let new : Place = record { slot = slot; from = from_; rows = picture.rows; number = picture.number; } in
+        let after_is : after.places ≡ before.places ++ [ new ] = grind only runs in
+        let free : all_before from_ (own slot before.places) ≡ true = grind only runs in
+        (picture, refl, λ row inside.
+          ap (λ places. seen places slot (from_ + row)) after_is
+            ∙ last_seen before.places new slot (from_ + row) refl free (omega only) (omega only inside)
+            ∙ grind only (number_is number before.pictures is))
+
+-- ## The mover has each picture that a slot still needs
+
+there_still : (pictures : List Picture) (gone end : ℕ) (places : List Place) → all_there pictures places ≡ true
+    → all_there pictures (still gone end places) ≡ true
+there_still _ _ _ [] _ = refl
+there_still pictures gone end (_ ∷ rest) all = grind only (all, there_still pictures gone end rest (grind only all))
+
+there_elsewhere : (pictures : List Picture) (gone : ℕ) (places : List Place) → all_there pictures places ≡ true
+    → all_there pictures (elsewhere gone places) ≡ true
+there_elsewhere _ _ [] _ = refl
+there_elsewhere pictures gone (_ ∷ rest) all = grind only (all, there_elsewhere pictures gone rest (grind only all))
+
+there_all_elsewhere : (pictures : List Picture) (slots : List ℕ) (places : List Place) → all_there pictures places ≡ true
+    → all_there pictures (all_elsewhere slots places) ≡ true
+there_all_elsewhere _ [] _ all = all
+there_all_elsewhere pictures (gone ∷ rest) places all =
+    there_all_elsewhere pictures rest (elsewhere gone places) (there_elsewhere pictures gone places all)
+
+there_more : (pictures : List Picture) (places : List Place) (new : Place) → all_there pictures places ≡ true
+    → has_rows new.rows (picture_of new.number pictures) ≡ true → all_there pictures (places ++ [ new ]) ≡ true
+there_more _ [] _ _ is = grind only is
+there_more pictures (_ ∷ rest) new all is = grind only (all, there_more pictures rest new (grind only all) is)
+
+found_more : (number rows : ℕ) (pictures : List Picture) (new : Picture)
+    → has_rows rows (picture_of number pictures) ≡ true → has_rows rows (picture_of number (pictures ++ [ new ])) ≡ true
+found_more _ _ [] _ never = absurd (grind only never)
+found_more number rows (_ ∷ rest) new found = grind (found_more number rows rest new, found)
+
+there_new : (pictures : List Picture) (places : List Place) (new : Picture) → all_there pictures places ≡ true
+    → all_there (pictures ++ [ new ]) places ≡ true
+there_new _ [] _ _ = refl
+there_new pictures (place ∷ rest) new all =
+    grind only (there_new pictures rest new (grind only all),
+      found_more place.number place.rows pictures new (grind only all))
+
+found_without : (number gone : ℕ) (pictures : List Picture) → number ≢ gone
+    → picture_of number (without_picture gone pictures) ≡ picture_of number pictures
+found_without _ _ [] _ = refl
+found_without number gone (_ ∷ rest) differs = grind (found_without number gone rest differs, differs)
+
+there_without : (pictures : List Picture) (places : List Place) (gone : ℕ) → all_there pictures places ≡ true
+    → is_used gone places ≡ false → all_there (without_picture gone pictures) places ≡ true
+there_without _ [] _ _ _ = refl
+there_without pictures (place ∷ rest) gone all unused =
+    grind only (all, there_without pictures rest gone (grind only all) (grind only unused),
+      found_without place.number gone pictures (grind only unused))
+
+there_drops : (numbers : List ℕ) (before after : Stage) → each drop_one numbers (some before) ≡ some after
+    → all_there before.pictures before.places ≡ true → all_there after.pictures after.places ≡ true
+there_drops [] _ _ runs all = grind only (runs, all)
+there_drops (gone ∷ rest) before after runs all =
+    let (middle, first, later) = first_step drop_one rest (drop_one gone before) runs in
+    there_drops rest middle after later
+      (grind only (first, there_without before.pictures before.places gone all (grind only first)))
+
+there_placed : (pictures : List Picture) (places : List Place) (slot position number : ℕ) (picture : Option Picture)
+    → picture_of number pictures ≡ picture → all_there pictures places ≡ true
+    → all_there pictures (placed slot position number picture places) ≡ true
+there_placed _ _ _ _ _ none _ all = all
+there_placed pictures places slot position number (some picture) is all =
+    there_more pictures places (record { slot = slot; from = position; rows = picture.rows; number = number; }) all
+      (grind only is)
+
+there_after : (order : Order) (before after : Stage) → give order before ≡ some after
+    → all_there before.pictures before.places ≡ true
+    → all_there (pictures_after order before) (places_after order before) ≡ true
+there_after (Order.Shorten slots) before _ _ all =
+    there_all_elsewhere before.pictures (cut_slots slots) before.places all
+there_after (Order.Reset slots) before _ _ all = there_all_elsewhere before.pictures slots before.places all
+there_after (Order.Restore gone _ _) before _ _ all = there_elsewhere before.pictures gone before.places all
+there_after (Order.Look number rows columns _) before _ _ all =
+    there_new before.pictures before.places (record { number = number; rows = picture_rows rows columns; }) all
+there_after (Order.Place slot position number) before _ _ all =
+    there_placed before.pictures before.places slot position number (picture_of number before.pictures) refl all
+there_after (Order.Drop numbers) before after runs all =
+    ap (λ both. all_there both.1 both.0) (sym (give_after (Order.Drop numbers) before after runs))
+      ∙ there_drops numbers (used before) after runs all
+there_after _ _ _ _ all = all
+
+held_more : (pictures : List Picture) (new : Picture) → rows_held (pictures ++ [ new ]) ≡ rows_held pictures + new.rows
+held_more [] _ = grind
+held_more (picture ∷ rest) new = omega only (held_more rest new)
+
+held_less : (gone : ℕ) (pictures : List Picture) → rows_held (without_picture gone pictures) ≤ rows_held pictures
+held_less _ [] = omega only
+held_less gone (_ ∷ rest) = grind (held_less gone rest)
+
+held_drops : (numbers : List ℕ) (pictures : List Picture) → rows_held (all_but numbers pictures) ≤ rows_held pictures
+held_drops [] _ = omega only
+held_drops (gone ∷ rest) pictures =
+    omega only (held_drops rest (without_picture gone pictures), held_less gone pictures)
+
+held_after : (order : Order) (before after : Stage) → give order before ≡ some after
+    → rows_held before.pictures ≤ 26214 → rows_held (pictures_after order before) ≤ 26214
+held_after (Order.Look number rows columns _) before _ runs few =
+    let new : Picture = record { number = number; rows = picture_rows rows columns; } in
+    let fits : picture_rows rows columns ≤ 26214 - rows_held before.pictures = grind only runs in
+    omega only (held_more before.pictures new, fits, few)
+held_after (Order.Drop numbers) before _ _ few = omega only (held_drops numbers before.pictures, few)
+held_after _ _ _ _ few = few
+
+-- What holds at any time: the mover has each picture that a slot still has to run rows of, and all of them together
+-- aren't too large. So `Drop` never comes while a slot still needs the picture.
+pub record Sane (stage : Stage) : Type 0 where
+  pub there : all_there stage.pictures stage.places ≡ true
+  pub few : rows_held stage.pictures ≤ 26214
+
+pub start_sane : (most pages slab slabs : ℕ) → Sane (start most pages slab slabs)
+start_sane _ _ _ _ = record { there = refl; few = omega only; }
+
+pub give_sane : (order : Order) (before after : Stage) → give order before ≡ some after → Sane before → Sane after
+give_sane order before after runs sane =
+    let is = sym (give_after order before after runs) in
+    record {
+      there = subst (λ both. all_there both.1 both.0 ≡ true) is (there_after order before after runs sane.there);
+      few = subst (λ both. rows_held both.1 ≤ 26214) is (held_after order before after runs sane.few);
+    }
+
+parts_sane : (kind from_ to prompt whole : ℕ) (with_picture : Bool) (parts : List Rows) (before : Stage) {after : Stage}
+    → each (part_one kind from_ to prompt whole with_picture) parts (some before) ≡ some after → Sane before → Sane after
+parts_sane _ _ _ _ _ _ [] before {after} runs sane =
+    let same : before ≡ after = grind only runs in
+    subst Sane same sane
+parts_sane kind from_ to prompt whole with_picture (part ∷ rest) before runs sane =
+    let step = part_one kind from_ to prompt whole with_picture in
+    let (middle, first, later) = first_step step rest (step part before) runs in
+    let (did, _) = parted kind from_ to prompt whole with_picture part before first in
+    let there : all_there before.pictures middle.places ≡ true = elim did.places [
+        | inl same ↦ ap (all_there before.pictures) same ∙ sane.there
+        | inr less ↦
+            ap (all_there before.pictures) less
+              ∙ there_still before.pictures part.slot (known_of middle part.slot).length before.places sane.there
+      ] in
+    parts_sane kind from_ to prompt whole with_picture rest middle later (record {
+      there = ap (λ pictures. all_there pictures middle.places) did.pictures ∙ there;
+      few = subst (λ pictures. rows_held pictures ≤ 26214) (sym did.pictures) sane.few;
+    })
+
+pub run_sane : (asked : List Asked) (with_picture : Bool) (work : Work) (stage : Stage) {next : Stage}
+    → run asked with_picture work stage ≡ some next → Sane stage → Sane next
+run_sane asked with_picture work stage {next} runs sane =
+    let (last, those, _, places, pictures) = have_run_is _ (parts_ran asked with_picture work stage runs).1 in
+    let after = parts_sane work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) with_picture
+      work.parts (started asked work stage) those (record { there = sane.there; few = sane.few; }) in
+    record {
+      there = ap (λ all. all_there all next.places) pictures ∙ ap (all_there last.pictures) places ∙ after.there;
+      few = subst (λ all. rows_held all ≤ 26214) (sym pictures) after.few;
+    }
