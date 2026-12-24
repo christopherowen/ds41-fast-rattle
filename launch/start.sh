@@ -207,29 +207,17 @@ TOLD=0
 told() { [ $TOLD = 1 ] || { TOLD=1; exec {STOP_IN}>&-; }; }
 trap told TERM INT HUP
 runs() { kill -0 "$1" 2>/dev/null; }
-MOVER_END="" ENGINE_END=""
-# Bash gives the status of a process only once, to whichever `wait` sees its end first.
-ended() {
-  case "$1" in
-    $MOVER_PID) MOVER_END="$2" ;;
-    $ENGINE_PID) ENGINE_END="$2" ;;
-  esac
-}
-# Until the time is over, or something ends, or a signal comes.
-nap() {
-  local who="" end
-  sleep "$1" &
-  wait -n -p who $! $MOVER_PID $ENGINE_PID 2>/dev/null
-  end=$?
-  [ -z "$who" ] || ended "$who" "$end"
-}
-LOW=0
+# A signal during `wait` can cost the status of a process that ends at that moment, and `wait -n` can lose it altogether. So
+# this looks ten times a second whether both still run, and only waits for them when signals are ignored.
+LOW=0 LOOKED=-1
 while runs $MOVER_PID && runs $ENGINE_PID; do
-  nap 1
+  sleep 0.1
+  if [ $TOLD = 1 ]; then GRACE_END=${GRACE_END:-$((SECONDS + GRACE))}; [ $SECONDS -lt $GRACE_END ] || break; fi
+  [ $SECONDS != $LOOKED ] || continue
+  LOOKED=$SECONDS
   FREE="$(awk "/^MemAvailable:/{print int(\$2/1024)}" /proc/meminfo)"
   if [ -n "$FREE" ] && [ "$FREE" -lt "$LEAST" ]; then LOW=$((LOW + 1)); else LOW=0; fi
   if [ $LOW -ge 3 ]; then say "$(date -Iseconds) only $FREE MiB of memory are free, and $LEAST have to be"; break; fi
-  if [ $TOLD = 1 ]; then GRACE_END=${GRACE_END:-$((SECONDS + GRACE))}; [ $SECONDS -lt $GRACE_END ] || break; fi
 done
 # From here on, the rank has ended, although it takes a moment.
 : >"$OVER"
@@ -237,10 +225,9 @@ done
 END=$((SECONDS + GRACE))
 while { runs $MOVER_PID || runs $ENGINE_PID; } && [ $SECONDS -lt $END ]; do sleep 0.1; done
 for one in $MOVER_PID $ENGINE_PID; do if runs $one; then say "process $one is killed"; kill -KILL $one 2>/dev/null; fi; done
-# A signal during `wait` would become the status.
 trap "" TERM INT HUP
-[ -n "$MOVER_END" ] || { wait $MOVER_PID; MOVER_END=$?; }
-[ -n "$ENGINE_END" ] || { wait $ENGINE_PID; ENGINE_END=$?; }
+wait $MOVER_PID; MOVER_END=$?
+wait $ENGINE_PID; ENGINE_END=$?
 say "$(date -Iseconds) the mover ended with $MOVER_END, the engine with $ENGINE_END"
 [ $MOVER_END = 0 ] && [ $ENGINE_END = 0 ]
 '
