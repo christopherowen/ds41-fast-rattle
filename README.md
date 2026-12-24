@@ -353,7 +353,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
   - Of the kernels only those run that wait for the ring or signal to it, with the sums that they do meanwhile, and an
-    interpreter runs them. Two that fetch weights while they wait only wait here. For the kernels that multiply,
+    interpreter runs them. Those that also fetch weights meanwhile only wait here. For the kernels that multiply,
     `tests/trace/sends.cpp` sends what happens to lie there. The others don't run at all.
   - So nothing chooses a token, and each one is number 0. A wrong number in an order shows only if the mover refuses it.
   - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
