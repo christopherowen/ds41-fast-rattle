@@ -72,7 +72,7 @@ def _(rng, width, n=9, slots=4):
     return b, Call('rt_csa2_record_spec_even_kernel', (2, n), 256, [*b, n, 1, width]), Call('record_evens', (2, n), 256, [*map(Slice, b), n, 1, width])
 
 
-@test('check_carry', cases=[dict(), dict(width=0), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
+@test('check_carry', cases=[dict(), dict(width=0), dict(width=1), dict(width=512), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
 def _(rng, width=128, lone=None, at=True, passes=True, n=12):
     n = 1 if lone else n
     b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, max(width, 1))), slots=(rng.permutation(64)[:n] - 1).astype(np.int32), positions=np.where(rng.random(n) < 0.8, 2, 1).astype(np.int32) * rng.integers(1, 900, n).astype(np.int32),
