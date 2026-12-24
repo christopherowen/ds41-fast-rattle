@@ -147,6 +147,7 @@ research preview that its authors say isn't maintained or audited.
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
 | `masks` | `StagedGrammarMasks` and how the C++ sends them | 240,000 messages, right and spoiled, all the same but for 345 with a flag that only the C++ takes |
+| `masks` | `check_sampled_row` and whether a fault puts shared entries in doubt | 2,496 cases with 416 distinct inputs, all the same in the Rattle interpreter |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
 middle of files of thousands of lines. `share` and `lead` differ from the C++ on purpose. For all but `accept`, and for
@@ -220,7 +221,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `wire` | 53 of 53 | |
 | `schema` | 43 of 43 | |
 | `grammar` | 47 of 47 | |
-| `masks` | 35 of 35 | |
+| `masks` | 10 of 10 for sampled scores | 35 of 35 before these, not repeated |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and

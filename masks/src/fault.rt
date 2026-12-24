@@ -58,7 +58,7 @@ impl Fault {
         }
     }
 
-    /// Whether to investigate a donor. Its slot and serial must still match before eviction.
+    /// Whether the fault puts shared entries in doubt. A grammar with no choice does not.
     #[total]
     pub fn blames(self) -> bool
         ensures { result ≡ blame_donor self }
