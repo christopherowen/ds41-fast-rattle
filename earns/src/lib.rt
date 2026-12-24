@@ -1,0 +1,104 @@
+//! What a microsecond is worth to a request that decodes alone: as many tokens as its passes brought in one so far.
+//!
+//! Late passes count more than early ones. If plans at a temperature above 0 promised more than came, time is worth
+//! more, so that the next plans are smaller.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.earns.specs use Right, after, between, mean, start, worth };
+
+const ONE: u64 = 1_073_741_824;
+/// Nine tokens. No pass brings more.
+const NINE: u64 = 9_663_676_416;
+
+/// `TreeRenewalState`: the means of a request's passes.
+#[derive(Clone, Copy)]
+pub struct Earned {
+    /// The weight of the next pass is one part of so many, up to 10.
+    parts: u32,
+    /// Tokens of a pass, in parts of 2^30.
+    tokens: u64,
+    /// Its time, in parts of 2^20 of a microsecond.
+    time: u64,
+    /// The same three for plans at a temperature above 0: what they promised beyond the first token, and what came.
+    guesses: u32,
+    hoped: u64,
+    came: u64,
+}
+
+#[total]
+fn between(value: u64, low: u64, high: u64) -> u64
+    ensures { result ≡ between value low high }
+{
+    if value < low { low } else if high < value { high } else { value }
+}
+
+/// The mean after one more value, that has one part of `parts`.
+#[total]
+fn mean(old: u64, new: u64, parts: u32) -> u64
+    requires { 1 ≤ parts × parts ≤ 10 × old ≤ 1099511627776 × new ≤ 1099511627776 }
+    ensures is { result ≡ mean old new parts }
+    ensures inside {
+        (low high : _) → low ≤ old → low ≤ new → old ≤ high → new ≤ high → (low ≤ result) × (result ≤ high)
+    }
+{
+    ((parts as u64 - 1) * old + new) / parts as u64
+}
+
+impl Earned {
+    /// Before the first pass: 90 tokens in a second.
+    #[total]
+    pub fn new() -> Earned
+        ensures right { Right result }
+        ensures is { result ≡ start }
+    {
+        Earned { parts: 7, tokens: 2_899_102_925, time: 31_457_280_000, guesses: 7, hoped: 0, came: 0 }
+    }
+
+    /// `current_hurdle_tps`: the tokens that a microsecond is worth, in parts of 2^40. It is between 20 and 180 tokens
+    /// in a second.
+    #[total]
+    pub fn worth(&self) -> u32
+        requires { Right self.now }
+        ensures is { result ≡ worth self.now }
+        ensures few { 21990233 ≤ result × result ≤ 197912092 }
+    {
+        let rate = between(self.tokens * ONE / self.time, 0, 227_598_907);
+        let (hoped, came) = (ONE / 2 + self.hoped, ONE / 2 + self.came);
+        // Never less than 20 of 23 parts of the rate, nor more than 20 of 11.
+        let fair = if came * 20 < hoped * 11 {
+            rate * 20 / 11
+        } else if hoped * 23 < came * 20 {
+            rate * 20 / 23
+        } else {
+            rate * hoped / came
+        };
+        between(fair, 21_990_233, 197_912_092) as u32
+    }
+
+    /// `observe_step`: a pass brought `tokens`, and took `time` microseconds. `hoped` is what its plan promised, in
+    /// parts of 2^30 of a token, if the temperature is above 0.
+    #[total]
+    pub fn passed(&mut self, tokens: u32, time: u32, hoped: Option<u64>)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ after self.old tokens time hoped }
+    {
+        if tokens == 0 || time == 0 {
+            return;
+        }
+        let brought = between(tokens as u64 * ONE, 0, NINE);
+        self.tokens = mean(self.tokens, brought, self.parts);
+        self.time = mean(self.time, between(time as u64, 5_000, 500_000) * 1_048_576, self.parts);
+        self.parts = if self.parts < 10 { self.parts + 1 } else { 10 };
+        if let Some(hoped) = hoped {
+            if hoped <= ONE + 1_073 {
+                return;
+            }
+            self.hoped = mean(self.hoped, between(hoped, 0, NINE) - ONE, self.guesses);
+            self.came = mean(self.came, brought - ONE, self.guesses);
+            self.guesses = if self.guesses < 10 { self.guesses + 1 } else { 10 };
+        }
+    }
+}

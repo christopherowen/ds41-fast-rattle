@@ -41,7 +41,7 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `alone`: `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
-| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens, brackets that are open | |
+| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess` |
 | The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts`, but for the pages |
 | All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | `drafts` |
 
@@ -54,13 +54,13 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `shares` |
 | Shares by a fixed count of rows | `GlobalScoredPrefixBudget::allocate`, MoE-TETRIS | not reached: `plan` comes first | `DS41_PROFILED_BUDGET=0` | |
 | Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | `alone` |
-| The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | |
-| The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | the same without experts | |
-| A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | |
+| The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | `branch`, with `routes` |
+| The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | two candidates for each depth, and no experts | `tree` |
+| A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | `eight` in `tree` |
 | The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | `misses` changes the chances |
 | Going on after the drafts from the text | 4215–4560, `propose_for_tail` | on for 1 or 2 requests, up to 4 tokens, but not after a tree that has a bound: a sampled one, or a greedy one with a branch or fewer drafts | text with the drafts | `alone`: `copies` finds it |
 | The same with other words, or from the tables of what followed what | 4473, `SkeletonSamIndex::extend_chain`, and 4490, `query_post_dspark_chain` | on where the text has no such place | as above | |
-| Whether a branch has its pages | 4588–4850 | on | free pages | |
+| Whether a branch has its pages | 4588–4850 | on | free pages | `serve`, on the branch `engine-serve` |
 
 ## After the check
 
@@ -69,8 +69,9 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Score of how long runs are | 5575–5880, `RunScore` | on | `habits` |
 | What copies did | the same, `observe_wide`, `observe_narrow` | on | `habits` |
 | Depth for one stream | `C1AdaptState` | on | `alone` |
-| What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | |
-| Experts of a token | `route_history`, `expert_affinity` | on | |
+| What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | `earns` |
+| Experts of a token | `route_history` | on | `routes` |
+| The same for planners of more streams | `expert_affinity` | on, but the default ones don't read it | |
 | Other token after a miss | `wpr_state` | on | `misses` |
 
 ## What the loop calls
@@ -212,6 +213,71 @@ A fork needs a slot that is empty. Here each request that ends stays in its slot
 once as many requests have ended as there are slots, there may be none. ds41-fast then gives up the oldest of these
 slots, if there are at most two requests (2839 to 2866). The loop has to do the same, or a server that has run for a
 while makes no more forks.
+
+## How the planners of the trees are called
+
+`tree` is for a greedy slot that writes alone, and `routes` and `branch` for one with a temperature above 0. Both take
+from `earns` what a microsecond is worth. `guess` gives drafts from tables. `tree` and `earns` are here. The other three
+are on the branch `host-trees`, since not all of their proofs are done.
+
+For each slot there is an `earns::Earned`, a `routes::Routes` and a `guess::Guess`, all new with each request.
+
+The tree of a greedy request is `tree::greedy(token, sure, seen, other, free, hurdle, extra, alone, tested)`, with the
+lists of `Drafts`. `hurdle` is `earned.worth()`, `extra` is `alone::extra_of` of the place, `tested` is
+`alone.tested()`, and `free` says that there is a slot without a request. The plan's branch has `other[4 * before]` as
+its token.
+
+The tree of any other request takes these steps. They have the same `hurdle` and `extra`:
+
+1. `drafted = Drafted::new(last, guesses, keep, routes)`, with the raised chances and what `keep` left.
+2. `best = drafted.best(routes, free, hurdle, extra)`.
+3. `drafted.ask(routes, hurdle, extra, ready, best)` says whether it is worth to know what follows a second token.
+   `ready` is the length of the list `after`. If the answer is `(0, more)` with `more <= ready`, the tokens are there.
+   Else the order `Follow` gets them.
+4. `best = drafted.followed(routes, before, tokens, seen, hurdle, extra, asked, best)`.
+5. `best = drafted.or_eight(extra, tested, best)`.
+
+`serve` then gets the plan as a `Try` with `depth = before`, and leaves the branch out if there is no slot or no page
+for it.
+
+After a pass that gave the request a token:
+
+1. `earned.passed(tokens, time, hoped)` if the pass was what the planner chose and the request goes on. `time` is that
+   of the plan and not a measured one, and `hoped` the plan's `tokens` at a temperature above 0.
+2. Each row of a branch takes 1200 microseconds, for the time of `Request::learn`.
+3. If a branch was taken, `miss.forget()`.
+4. At a temperature above 0, `routes.learn(token, experts)` for each row that stays, in the order of the text: the last
+   token's, those of the drafts that were right, and those of the branch if it won. `token` is what the row read, and
+   `experts` the 24 of the answer `Experts`, without those that are 65535.
+5. `guess.learn(text, from)` with the text's new tokens, for a greedy request. The first call has the whole prompt. A
+   guess of at least four tokens takes the place of the drafter's, if there is no copy from the text.
+
+## What the planners read
+
+These are all numbers that the packages for drafts take from the GPU. A float comes as its bits. "None" is
+`0xffffffff`, and its chance is 0. Nothing else that ds41-fast's drafter reports is read.
+
+The answer `Drafts` has five lists: `token*, sure*, seen*, other*, after*`.
+
+| List | What it has | In ds41-fast | Read by |
+|---|---|---|---|
+| `token` | each draft of each slot, in the order of the slots and then of the depth | `primary_id` | all |
+| `sure` | for each, how sure the drafter is that it is accepted | `conf` | `chances`, `alone`, `tree`, `branch` |
+| `seen` | for each, how likely the token is | `p_top1` | `chances`, `tree`, `branch` |
+| `other` | only if one slot drafted: for each draft the second token, its chance, the third token, its chance | `fork_alt_id`, `p_top2`, `fork2_alt_id`, `p_top3` | `tree` takes the second one, `branch` both |
+| `after` | only if one slot drafted, and its first draft has a second token: the `min(depth - 1, 2)` tokens that would follow that one, each with its chance | `graph_y` | `branch` |
+
+At a temperature above 0, the chances say how likely the token wins with the noise that the target will use
+(`kFlagGumbelPosterior`). At 0 they are plain chances among all tokens. The temperature alone decides which it is.
+
+`branch` may want to know what follows another second token. That needs a second launch, since the head of the drafter
+runs again (`draft_dspark_fork_continuation`). It is the order `Follow`, number 56, between `Draft` and `Run`. It has
+three words: how many drafts are before the branch, the branch's first token, and how many tokens are wanted after it (1
+or 2). It is never deeper than the drafts: `before + 1 + wanted <= depth`. The answer is `Drafts` again, with the tokens
+in `token` and their chances in `seen`.
+
+After a pass of one slot with a temperature above 0, `branch` reads `Experts` (order 32) for the rows that stay: the
+slot's own rows up to the last accepted draft, and those of the branch if it won. A row with 65535 is left out.
 
 ## Not reached by default
 

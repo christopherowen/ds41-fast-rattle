@@ -1,0 +1,254 @@
+-- Which drafts of a single stream are checked. Chances are in parts of 2^30, times in microseconds, and what a
+-- microsecond is worth in parts of 2^40 of a token.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.chances.specs use lean, read, sigmoid
+from Rattle.tree.types use Plan, Tree
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+abbrev pub Chances : List ℕ → Type 0
+Chances [] = ⊤
+Chances (chance ∷ rest) = (chance ≤ 1073741824) × Chances rest
+
+-- ## What a pass costs and brings
+
+unfoldable pub prices : List ℕ
+prices = 21000 ∷ 23420 ∷ 25890 ∷ 27780 ∷ 29850 ∷ 31770 ∷ 33590 ∷ 34870 ∷ 38500 ∷ []
+
+abbrev pub price : (drafts extra : ℕ) → ℕ
+price drafts extra = get_or prices drafts 0 + extra
+
+-- The chance that the first `count` drafts are all accepted.
+abbrev pub reach : (hits : List ℕ) (count : ℕ) → ℕ
+reach hits zero = one
+reach hits (suc count) = reach hits count * get_or hits count 0 / one
+
+-- The tokens of a line: one is certain, and each draft counts with the chance that it and all before it are right.
+abbrev pub tokens : (hits : List ℕ) (count : ℕ) → ℕ
+tokens hits zero = one
+tokens hits (suc count) = tokens hits count + reach hits (suc count)
+
+-- What a second token brings after `before` drafts: all before it are right, and the draft in its place is wrong.
+abbrev pub gain : (hits others : List ℕ) (before : ℕ) → ℕ
+gain hits others before = reach hits before * get_or others before 0 / one
+
+abbrev pub branch_brings : (hits others : List ℕ) → Option ℕ → ℕ
+branch_brings hits others None = 0
+branch_brings hits others (Some before) = gain hits others before
+
+abbrev pub branch_costs : Option ℕ → ℕ
+branch_costs None = 0
+branch_costs (Some _) = 1780
+
+abbrev pub brings : (hits others : List ℕ) → Tree → ℕ
+brings hits others tree = tokens hits tree.depth + branch_brings hits others tree.branch
+
+abbrev pub costs : (extra : ℕ) → Tree → ℕ
+costs extra tree = price tree.depth extra + branch_costs tree.branch
+
+-- ## Trees that a pass can check
+
+-- A branch is in the place of one of the drafts, and there are at most eight rows with the last token's.
+abbrev pub Branch_allowed : (free : Bool) (depth : ℕ) → Option ℕ → Type 0
+Branch_allowed free depth None = ⊤
+Branch_allowed free depth (Some before) = (free ≡ true) × (before < depth) × (depth ≤ 6)
+
+abbrev pub Allowed : (hits : List ℕ) (free : Bool) → Tree → Type 0
+Allowed hits free tree =
+    (tree.depth ≤ length hits) × (tree.depth ≤ 7) × Branch_allowed free tree.depth tree.branch
+
+-- ## The best one
+
+-- After its time is paid, `new` brings more than `old`. That is a - h t > b - h s, without numbers below 0.
+abbrev pub better : (hits others : List ℕ) (hurdle extra : ℕ) (new old : Tree) → Bool
+better hits others hurdle extra new old =
+    ltb (brings hits others old * 1024 + hurdle * costs extra new)
+      (brings hits others new * 1024 + hurdle * costs extra old)
+
+abbrev pub No_better : (hits others : List ℕ) (hurdle extra : ℕ) (new old : Tree) → Type 0
+No_better hits others hurdle extra new old =
+    brings hits others new * 1024 + hurdle * costs extra old
+      ≤ brings hits others old * 1024 + hurdle * costs extra new
+
+-- The place where a second token brings the most, among the first `count`. The first one of equals.
+abbrev pub side : (hits others : List ℕ) (count : ℕ) → ℕ
+side hits others zero = 0
+side hits others (suc count) =
+    cond (ltb (gain hits others (side hits others count)) (gain hits others count)) count (side hits others count)
+
+-- What it brings there.
+abbrev pub top : (hits others : List ℕ) (count : ℕ) → ℕ
+top hits others zero = 0
+top hits others (suc count) = gain hits others (side hits others (suc count))
+
+-- Whether it is worth its row.
+abbrev pub pays : (hits others : List ℕ) (hurdle before : ℕ) → Bool
+pays hits others hurdle before = ltb (hurdle * 1780) (gain hits others before * 1024)
+
+abbrev pub branch_of : (hits others : List ℕ) (free : Bool) (hurdle depth : ℕ) → Option ℕ
+branch_of hits others free hurdle zero = None
+branch_of hits others free hurdle (suc count) =
+    cond (free && (ltb (suc count) 7 && pays hits others hurdle (side hits others (suc count))))
+      (Some (side hits others (suc count))) None
+
+-- The best tree with a line of this depth.
+abbrev pub tree_at : (hits others : List ℕ) (free : Bool) (hurdle depth : ℕ) → Tree
+tree_at hits others free hurdle depth =
+    record { depth = depth; branch = branch_of hits others free hurdle depth; }
+
+-- The best tree up to a depth. The shorter one of equals.
+abbrev pub kept : (hits others : List ℕ) (free : Bool) (hurdle extra depth : ℕ) → Tree
+kept hits others free hurdle extra zero = tree_at hits others free hurdle zero
+kept hits others free hurdle extra (suc depth) =
+    cond
+      (better hits others hurdle extra (tree_at hits others free hurdle (suc depth))
+        (kept hits others free hurdle extra depth))
+      (tree_at hits others free hurdle (suc depth)) (kept hits others free hurdle extra depth)
+
+abbrev pub best_tree : (hits others : List ℕ) (free : Bool) (hurdle extra : ℕ) → Tree
+best_tree hits others free hurdle extra = kept hits others free hurdle extra (lesser (length hits) 7)
+
+-- A branch has a token that may be right.
+abbrev pub Useful : (others : List ℕ) → Option ℕ → Type 0
+Useful others None = ⊤
+Useful others (Some before) = 0 < get_or others before 0
+
+abbrev pub planned : (hits others : List ℕ) (extra : ℕ) → Tree → Plan
+planned hits others extra tree =
+    record { tree = tree; tokens = brings hits others tree; time = costs extra tree; }
+
+-- ## The best line
+
+abbrev pub margin : (tested : Bool) (depth : ℕ) → ℕ
+margin tested depth = cond (eqb depth 8 && cond tested false true) 21 20
+
+-- Tokens for the time: a / s < b / t as a t < b s.
+abbrev pub lines : (sure : List ℕ) (extra : ℕ) (tested : Bool) (depth : ℕ) → ℕ
+lines sure extra tested zero = 0
+lines sure extra tested (suc depth) =
+    cond
+      (ltb (tokens sure (lines sure extra tested depth) * price (suc depth) extra * margin tested (suc depth))
+        (tokens sure (suc depth) * price (lines sure extra tested depth) extra * 20))
+      (suc depth) (lines sure extra tested depth)
+
+abbrev pub best_line : (sure : List ℕ) (extra : ℕ) (tested : Bool) → ℕ
+best_line sure extra tested = lines sure extra tested (length sure)
+
+-- Eight drafts, if they bring more for the time.
+abbrev pub eight : (hits : List ℕ) (brought time extra : ℕ) (tested : Bool) → Option (ℕ × ℕ)
+eight hits brought time extra tested =
+    cond
+      (leb 8 (length hits) && ltb (brought * price 8 extra * margin tested 8) (tokens hits 8 * time * 20))
+      (Some (tokens hits 8, price 8 extra)) None
+
+-- ## What the drafter says
+
+abbrev pub is_some : Option ℕ → Bool
+is_some None = false
+is_some (Some _) = true
+
+abbrev pub or_none : Option ℕ → ℕ
+or_none None = 0
+or_none (Some chance) = chance
+
+abbrev pub known : (bits : ℕ) → Bool
+known bits = is_some (read bits)
+
+abbrev pub chance_of : (bits : ℕ) → ℕ
+chance_of bits = or_none (read bits)
+
+-- 1 / (1 + e^-z) with z = -0.4152 + 0.665 logit(sure) + 0.4123 logit(seen), and 1.055 less after the fifth draft.
+abbrev pub hit : (sure seen : ℕ) (late : Bool) → ℕ
+hit sure seen late =
+    sigmoid (6650 * lean sure 10737 + 4123 * lean seen 10737) ((154974 + cond late 10550 0) * one) 10000
+
+-- The second token's part of what the first one leaves.
+abbrev pub part : (seen second : ℕ) → ℕ
+part seen second =
+    cond (ltb one (second * one / cond (ltb (one - seen) 10737) 10737 (one - seen))) one
+      (second * one / cond (ltb (one - seen) 10737) 10737 (one - seen))
+
+-- The first one is wrong, and 1 / (1 + e^-z) with z = -0.6747 + 0.5876 logit(part) + 0.4436 logit(sure).
+abbrev pub instead : (sure seen second hit : ℕ) → ℕ
+instead sure seen second hit =
+    cond (eqb second 0) 0
+      ((one - hit) * sigmoid (5876 * lean (part seen second) 10737 + 4436 * lean sure 10737) (151115 * one) 10000
+        / one)
+
+-- The same for a draft, from the words of the mover's `Drafts`.
+abbrev pub hit_at : (sure seen : List ℕ) (at : ℕ) → ℕ
+hit_at sure seen at = hit (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0)) (leb 5 at)
+
+abbrev pub other_at : (token sure seen other : List ℕ) (at : ℕ) → ℕ
+other_at token sure seen other at =
+    cond (eqb (get_or other (4 * at) 0) 4294967295 || eqb (get_or other (4 * at) 0) (get_or token at 0)) 0
+      (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0)) (chance_of (get_or other (4 * at + 1) 0))
+        (hit_at sure seen at))
+
+abbrev pub sures_to : (sure : List ℕ) (count : ℕ) → List ℕ
+sures_to sure zero = []
+sures_to sure (suc count) = sures_to sure count ++ (chance_of (get_or sure count 0) ∷ [])
+
+abbrev pub hits_to : (sure seen : List ℕ) (count : ℕ) → List ℕ
+hits_to sure seen zero = []
+hits_to sure seen (suc count) = hits_to sure seen count ++ (hit_at sure seen count ∷ [])
+
+abbrev pub others_to : (token sure seen other : List ℕ) (count : ℕ) → List ℕ
+others_to token sure seen other zero = []
+others_to token sure seen other (suc count) =
+    others_to token sure seen other count ++ (other_at token sure seen other count ∷ [])
+
+abbrev pub known_to : (sure seen other : List ℕ) (count : ℕ) → Bool
+known_to sure seen other zero = true
+known_to sure seen other (suc count) =
+    known_to sure seen other count
+      && (known (get_or sure count 0) && (known (get_or seen count 0) && known (get_or other (4 * count + 1) 0)))
+
+-- ## The plan at temperature 0
+
+-- The usual line, where a branch and another depth bring nothing: five or more drafts, all right with a chance of 0.4.
+abbrev pub likely : (sures : List ℕ) (depth : ℕ) → Bool
+likely sures depth = leb 5 depth && leb 429496730 (reach sures depth)
+
+abbrev pub or_eight : Option (ℕ × ℕ) → Plan → Plan
+or_eight None plan = plan
+or_eight (Some (tokens, time)) plan =
+    record { tree = record { depth = 8; branch = None; }; tokens = tokens; time = time; }
+
+abbrev pub longer : (hits : List ℕ) (extra : ℕ) (alone tested : Bool) → Plan → Plan
+longer hits extra alone tested plan =
+    cond alone (or_eight (eight hits plan.tokens plan.time extra tested) plan) plan
+
+abbrev pub line_plan : (sures : List ℕ) (extra : ℕ) (tested : Bool) → Plan
+line_plan sures extra tested =
+    planned sures [] extra (record { depth = best_line sures extra tested; branch = None; })
+
+abbrev pub decided : (sures hits others : List ℕ) (fine free : Bool) (hurdle extra : ℕ) (alone tested : Bool) → Plan
+decided sures hits others fine free hurdle extra alone tested =
+    cond (not fine || likely sures (best_line sures extra (tested || not alone)))
+      (line_plan sures extra (tested || not alone))
+      (longer hits extra alone tested (planned hits others extra (best_tree hits others free hurdle extra)))
+
+abbrev pub greedy : (token sure seen other : List ℕ) (free : Bool) (hurdle extra : ℕ) (alone tested : Bool) → Plan
+greedy token sure seen other free hurdle extra alone tested =
+    decided (sures_to sure (length token)) (hits_to sure seen (length token))
+      (others_to token sure seen other (length token)) (known_to sure seen other (length token)) free hurdle extra
+      alone tested
+
+-- A branch has a token, and it isn't the draft in its place.
+abbrev pub Real : (token other : List ℕ) → Option ℕ → Type 0
+Real token other None = ⊤
+Real token other (Some before) =
+    (eqb (get_or other (4 * before) 0) 4294967295 ≡ false)
+      × (eqb (get_or other (4 * before) 0) (get_or token before 0) ≡ false)

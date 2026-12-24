@@ -1,0 +1,79 @@
+if value < low { low } else if high < value { high } else { value }
+=>
+if value < low { low } else { value }
+----
+((parts as u64 - 1) * old + new) / parts as u64
+=>
+((parts as u64 - 1) * old + new) / (parts as u64 + 1)
+----
+((parts as u64 - 1) * old + new) / parts as u64
+=>
+((parts as u64 - 1) * new + old) / parts as u64
+----
+Earned { parts: 7, tokens: 2_899_102_925
+=>
+Earned { parts: 6, tokens: 2_899_102_925
+----
+time: 31_457_280_000
+=>
+time: 30_000_000_000
+----
+(ONE / 2 + self.hoped, ONE / 2 + self.came)
+=>
+(ONE / 2 + self.came, ONE / 2 + self.hoped)
+----
+(ONE / 2 + self.hoped, ONE / 2 + self.came)
+=>
+(ONE / 2 + self.hoped, ONE + self.came)
+----
+if came * 20 < hoped * 11 {
+=>
+if came * 20 < hoped * 10 {
+----
+            rate * 20 / 11
+=>
+            rate * 20 / 12
+----
+} else if hoped * 23 < came * 20 {
+=>
+} else if hoped * 23 < came * 10 {
+----
+            rate * hoped / came
+=>
+            rate * came / hoped
+----
+between(fair, 21_990_233, 197_912_092)
+=>
+between(fair, 0, 197_912_092)
+----
+if tokens == 0 || time == 0 {
+=>
+if tokens == 0 {
+----
+self.time = mean(self.time, between(time as u64, 5_000, 500_000) * 1_048_576, self.parts);
+=>
+self.time = mean(self.time, between(time as u64, 5_000, 500_000) * 1_048_576, 10);
+----
+self.parts = if self.parts < 10 { self.parts + 1 } else { 10 };
+=>
+self.parts = self.parts + 1;
+----
+            if hoped <= ONE + 1_073 {
+                return;
+            }
+=>
+            if hoped <= ONE {
+                return;
+            }
+----
+between(hoped, 0, NINE) - ONE, self.guesses
+=>
+between(hoped, 0, NINE), self.guesses
+----
+self.came = mean(self.came, brought - ONE, self.guesses);
+=>
+self.came = mean(self.came, brought - ONE, self.parts);
+----
+            self.guesses = if self.guesses < 10 { self.guesses + 1 } else { 10 };
+=>
+

@@ -203,6 +203,16 @@ Not in it yet:
   that far off itself, as a float has few digits near 0 and 1.
 - **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
   rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`tree` and `earns`, whole numbers.** Chances are parts of 2^30, times are whole microseconds, and what a
+  microsecond is worth is in parts of 2^40 of a token. The C++ counts in doubles. Where two trees are as good as each
+  other up to rounding, the two may choose differently.
+- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then. A float only gets there by
+  rounding.
+- **`tree`, a hopeless second token.** One with a chance below 2^-30 is none. The C++ counts it like one with a
+  chance of 0.00001.
+- **`tree` and `earns`, what they leave out.** All settings of `TreeCostV2Config` and `kOptTreeWeights` have their default here. So there is at most one branch, and prices are never measured.
+- **`tree`, the pages of a branch.** It only says which one is worth it, and that it is no longer than the drafts. `serve` finds the slot and the pages, and leaves the branch out if there are none. The C++ does the same after
+  its plan (4588 to 4850), but it also checks things there that its plan already ensures.
 - **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
   32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
   and in 300,000 questions each copy is as long as in the C++.
