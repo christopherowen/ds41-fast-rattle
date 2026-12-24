@@ -20,6 +20,9 @@ CPP = {
     'recall': ('17', ['include'], 1000, None), 'resume': ('17', ['include'], 100000, None), 'rounds': ('20', ['.', 'include'], 2000, None),
     'shelf': ('17', ['include'], 200, None), 'slabs': ('17', ['include'], 20000, None), 'store': ('17', ['include'], 20000, None),
     'wire': ('20', ['include', 'src'], 100000, 'wire/check/check'), 'images': ('20', ['include'], 20000, None),
+    'copies': ('17', ['include'], 1000, None), 'shares': ('17', ['include'], 20000, None), 'chances': ('17', ['include'], 200000, None),
+    'habits': ('17', ['include'], 100000, None), 'drafts': ('17', ['include'], 50, None), 'misses': ('17', ['include'], 50000, None),
+    'alone': ('17', ['include'], 100000, None), 'guesses': ('17', ['include'], 50, None),
 }
 CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40']), 'serve': ([], ['3000']), 'drive': ([], ['20', '40'])}
 CU = {'admit': 20000, 'slots': 20000}

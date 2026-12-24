@@ -1,6 +1,6 @@
-self.beside[place].id != id || 
+self.beside[place].id != id
 =>
-
+self.beside[place].id == id
 ----
 const ROWS: u32 = 192;
 =>
@@ -50,9 +50,9 @@ less(lesser(ROWS, limits.rows), 1)
 =>
 less(lesser(ROWS, limits.rows), 0)
 ----
-                token: writer.text[writer.text.len() - 1],
+                position: at_most(writer.text.len() - 1, 4_294_967_295),
 =>
-                token: writer.text[0],
+                position: at_most(writer.text.len(), 4_294_967_295),
 ----
         others = part(others, 2, others.len());
 =>
@@ -72,7 +72,7 @@ Some(guesses[index].two)
 ----
                 if whole && own == counts[index] && 0 < own {
 =>
-                if own == counts[index] && 0 < own {
+                if whole && own != counts[index] && 0 < own {
 ----
     if right < all && 0 < tokens.len() {
 =>
@@ -101,24 +101,24 @@ Some(guesses[index].two)
 ----
             rows = less(rows, at_most(drafts.len(), DRAFTS));
 =>
-            rows = less(rows, 1);
+            rows = less(rows, at_most(drafts.len(), 1));
 ----
-        if !fits(&self.requests[place], &self.beside[place], writer) {
-            return Vec::new();
-        }
+lesser(lesser(DRAFTS, rows), 
 =>
-
+lesser(lesser(DRAFTS, writer.left), 
 ----
 lesser(less(writer.left, 1), after)
 =>
-lesser(writer.left, after)
+lesser(less(writer.left, 0), after)
 ----
-        let after = less(less(self.limits.places, self.requests[place].at()), 1);
+less(less(self.limits.places, self.requests[place].at()), 1)
 =>
-        let after = less(self.limits.places, self.requests[place].at());
+less(less(self.limits.places, self.requests[place].at()), 0)
 ----
-            Some(at) => mem::replace(&mut self.plans[at], no_plan()),
-            None
+mem::replace(&mut self.plans[at], no_plan())
 =>
-            Some(_) => no_plan(),
-            None
+mem::replace(&mut self.plans[0], no_plan())
+----
+        requests.push(Request::new(&[], Heat::Greedy, 0, 0));
+=>
+        requests.push(Request::new(&[], Heat::Greedy, 1, 0));

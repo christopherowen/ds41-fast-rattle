@@ -128,6 +128,16 @@ Right self =
     (length self.requests ≡ 64) × (length self.beside ≡ 64) × Each_there self.requests × Each_beside self.beside
       × Was_asked self.asked
 
+-- Nobody is there. What else such a place has doesn't matter, as `fits` and `is_there` say no.
+abbrev pub Nobody : Option Request → Type 0
+Nobody None = ⊥
+Nobody (Some request) = request.at ≡ 0
+
+abbrev pub Empty : Limits → Guesses → Type 0
+Empty limits self =
+    (self.limits ≡ limits) × (self.turn ≡ 0) × (self.plans ≡ []) × (self.asked ≡ None)
+      × ((at : ℕ) → at < 64 → Nobody (get_elem? self.requests at))
+
 abbrev pub writer_fits : Writer → Bool
 writer_fits writer =
     ltb writer.slot 64 && (ltb 0 (length writer.text.now) && leb (length writer.text.now) 4294967295)
