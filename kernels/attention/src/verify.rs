@@ -548,7 +548,7 @@ pub mod sum_part {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        tokens.len() == rows.len(), count <= grid.x, rows.len() <= grid.y,
+        tokens.len() == rows.len(), count <= grid.x, rows.len() + draft_rows.len() <= grid.y,
     ))]
     pub fn sum_part(
         logits: &[f32], draft: &[f32], rows: &[i32], draft_rows: &[i32], tokens: &[i32], by: &[f64], draft_by: &[f64],

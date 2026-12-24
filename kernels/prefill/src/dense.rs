@@ -39,7 +39,7 @@ pub mod scales {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        tiles > 0, each > 0, tiled.len() <= 256 * grid.x,
+        tiles > 0, each > 0, tiled.len() <= 256 * grid.x, tiled.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(tiled), disjoint_writes(tiled))]
     pub fn tile_scales(scales: &[u8], tiled: &mut [u32], rows: u32, blocks: u32, tiles: u32, each: u32) {

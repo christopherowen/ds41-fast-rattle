@@ -28,7 +28,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        sum.len() == 1, blocks == grid.x,
+        sum.len() == 1, blocks == grid.x, blocks == grid.x,
     ))]
     #[verify(no_oob_idx(words, sum))]
     pub fn sum_words(words: &[u32], sum: &[DeviceAtomicU64], salt: u64, blocks: u32) {
@@ -47,7 +47,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        sum.len() == 1, blocks == grid.x,
+        sum.len() == 1, blocks == grid.x, blocks == grid.x,
     ))]
     #[verify(no_oob_idx(sum))]
     pub fn sum_pages(pool: &[u32], table: &[i32], sum: &[DeviceAtomicU64], page: u32, salt: u64, blocks: u32) {
@@ -90,7 +90,9 @@ pub mod kernels {
     /// undefined after it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (blocks == grid.x))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        blocks == grid.x, blocks == grid.x,
+    ))]
     pub fn drop_lines(mut lines: DisjointSlice<Line>, blocks: u32) {
         let _ = launch;
         let mut at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
