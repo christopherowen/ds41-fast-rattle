@@ -272,11 +272,12 @@ computer, without a network. No library of the Sparks is needed for that: the pr
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
-ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+export ARM64=DIR ORIG=... SPARKNET=...                  # the trees of ds41-fast, and of dgx-spark-networking at v0.8.0
+KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
 # With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
 tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
-tests/trace/arm64.sh DIR rings X86 mixed 6
-tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
+tests/trace/arm64.sh DIR rings X86 mixed 14 1 cables     # X86 is what tests/trace/verbs/build.sh makes
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 48
 tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
 ```
 
@@ -287,7 +288,7 @@ or `Release`. For these there are only the comments at each atomic, and the runs
 
 In `four` the movers and the ring's threads are ARM64 code, and what stands for the GPU isn't: QEMU gives the kernels to
 the interpreter of `tests/ptx` outside of the emulation, see `tests/trace/outside.hpp`. That takes as long as on x86-64.
-Only loading is slow, so `PATIENCE=300` gives it more time. In the emulated computer everything is emulated.
+Only loading is slower, and takes a few minutes. In the emulated computer everything is emulated.
 
 In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
 too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
