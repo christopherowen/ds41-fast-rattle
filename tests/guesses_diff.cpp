@@ -339,8 +339,8 @@ int main(int argc, char** argv) {
             } else {
                 const bool was = near;
                 Pass pass = cut(all, who, slots, heard.seen, heard.sure, limits, steps);
-                near = was || pass.finer != pass.counts;
-                rounded += pass.finer != pass.counts;
+                near = was || pass.tie || pass.finer != pass.counts;
+                rounded += near && !was;
                 bool whole = held <= 2;
                 if (who.size() == 1 && slots[0].neural >= 0) {
                     const int known = std::min(slots[0].k, there[0]);
@@ -523,7 +523,7 @@ int main(int argc, char** argv) {
     std::printf("%zu requests, %zu with a long text, %zu passes, %zu with one request and %zu with two; %zu copies, "
                 "%zu drafts, %zu cuts, %zu tails, %zu changes before a pass, %zu plans twice; %zu greedy trees, %zu "
                 "with fewer drafts, %zu with eight, %zu of these in place of a tree, %zu went as planned; %zu shares "
-                "that doubles would change, %zu plays with another choice, %zu answers after it; exit %d: %zu wrong\n",
+                "too close for floats, %zu plays with another choice, %zu answers after it; exit %d: %zu wrong\n",
                 requests, longs, passes, lonely, two, copies, drafts, cuts, tails, changed, twice, planned, shorter,
                 eights, instead, kept, rounded, others, skipped, status, wrong);
     return wrong != 0;

@@ -51,7 +51,7 @@ struct Slot {
 struct Limits { int places, rows, heads; };
 
 struct Pass {
-    bool near = false;
+    bool near = false, tie = false;
     size_t play;
     std::vector<Slot> planned;
     std::vector<int> counts, finer; // the shares, and what they would be if the C++ counted in doubles
@@ -179,9 +179,10 @@ double accepted_with(float pi, float sure, float temperature, int depth) {
     return 1 / (1 + std::exp(-(w[0] + w[1] * logit(pi) + w[2] * logit(sure) + (depth == 0 ? w[3] : 0))));
 }
 
-// `profiled_budget::plan` once more, in doubles.
+// `profiled_budget::plan` once more, in doubles. `tie` says that two rates were as close as the floats of `step_ms` and
+// `expected` can't tell apart: each has 24 digits, and five of them are rounded for one rate.
 std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most, float mean,
-                                 uint64_t epoch, const ds41::profiled_budget::CostTable& cost) {
+                                 uint64_t epoch, const ds41::profiled_budget::CostTable& cost, bool* tie) {
     const int slots = int(chances.size()), first = int(epoch % uint64_t(slots));
     int available = slots, drafting = 0;
     for (const auto& list : chances)
@@ -203,6 +204,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
         ++now[size_t(win)], before[size_t(win)] = with, expected += with;
         if (!ds41::profiled_budget::feasible_rows_ext(rows, cap)) continue;
         const double ms = cost.step_ms(rows, slots, drafting, mean);
+        *tie |= std::fabs(expected * time / (most * ms) - 1) < 5 * 0x1p-24;
         if (expected * time > most * ms) best = now, most = expected, time = ms;
     }
     return best;
@@ -259,7 +261,7 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
     const int cap = std::min(std::min(std::min(192, limits.rows), std::max(192, int(who.size()))), 192);
     const float mean = float(places / double(who.size()));
     pass.counts = ds41::profiled_budget::plan(pass.chances, most, cap, mean, epoch, cost).drafts;
-    pass.finer = plan_in_doubles(finer, most, cap, mean, epoch, cost);
+    pass.finer = plan_in_doubles(finer, most, cap, mean, epoch, cost, &pass.tie);
     return pass;
 }
 } // namespace
