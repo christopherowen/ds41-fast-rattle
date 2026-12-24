@@ -12,6 +12,9 @@ CONTROL, STATE, SLAB = ['ring_control', 1], ['ring_state', 1], ['ring_control', 
 
 same.only('cpp', r'^ring (vote|gather_host|check|probe|best|stop)', "the hosts of the other ranks are not there")
 
+same.only('rust', r'^(allocate device|fill) d_wormhole_wave_sync ', "`Told` is there for the Engram, and has this for "
+          "its own ring too", until='^map ring_control ')
+
 # Buffers without a name have their number there. `ClusterMesh` makes its own three before the runtime makes any.
 for name in sorted((name for name in same.renamed if re.fullmatch(r'device\d+', name)), reverse=True):
     same.renamed[f'device{int(name[6:]) + 3}'] = same.renamed.pop(name)
@@ -78,6 +81,11 @@ def rows_of_band(l, first):
     return [*STATE, *SLAB, l[first], numbers, out, numbers // width * stride, *same.nothing,
             *(l[first + i] for i in (4, 5, 6, 7))]
 
+# These two have a quarter of the floats for each rank, and make one of bf16.
+simple('ds41_ring_stage_prefill_rs_f32_kernel', 'stage_quarters', lambda l: [
+    *wide(l, 1, 2), *SLAB, *STATE, l[2], l[3], l[4]])
+simple('ds41_ring_reduce_rs_f32_to_bf16_kernel', 'add_quarters', lambda l: [
+    *STATE, *SLAB, *wide(l, 1, 3), l[2], l[3], l[3], l[4], l[5], l[6]])
 simple('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', 'add_quarter_to_rows', lambda l: [*rows_of_band(l, 1), l[9]])
 simple('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', 'add_quarter_to_rows_of_band', lambda l: [
     *rows_of_band(l, 0), l[9]])
@@ -138,13 +146,14 @@ def _(l):
     return 'go_on_fetching', [first, first_bytes, second, second_bytes, f'{l[1]}+~', 1, l[2], l[3]]
 
 def taken(theirs, name):
-    """Only the launch that begins such a sum says for how many rows it is. A rank gets a quarter of them."""
+    """Only the launch that begins such a sum says for how many rows it is: a kernel of the ring for four waves, and the
+    experts' second step for two. The kernel puts them together, four floats at a time."""
     @same.launch(theirs)
     def rule(l):
         assert (l[2], l[4]) == ('0', '0'), l.arguments
         early, adds = l.template[0] == 'true', l.template[1:] == ['true']
         return name + '_and_add' * adds + '_early' * early, [
-            *STATE, *SLAB, l[3], (same.rows_of_waves + 3) // 4 * ROW]
+            *STATE, *SLAB, l[3], same.rows_of_waves * ROW // 4]
 
 taken('ds41_ring_wormhole_2wave_unpack_kernel', 'take_two_waves')
 taken('ds41_ring_wormhole_unpack_reduce_kernel', 'take_four_waves')

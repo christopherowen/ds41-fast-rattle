@@ -176,6 +176,7 @@ def second_step_at_once(l):
      spins) = l.arguments
     mode, end = sink(to)
     m, words = int(end[2]), o.strip('{}').split()[0]
+    same.rows_of_waves = m
     name = 'down_early_' + ('8' if l.template[1] == 'false' else '32' if l.template[2] == 'true' else '16')
     return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
                   *tables(w, s, words + '_at'), 'true',

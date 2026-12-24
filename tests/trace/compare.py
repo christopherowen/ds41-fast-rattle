@@ -33,6 +33,8 @@ class Rules:
     """What `same/*.py` are given as `same`."""
     # A slice without elements. Its address means nothing.
     nothing = ('~', 0)
+    # For how many rows the last sum in waves was begun. Only the rules for the real ring read it.
+    rows_of_waves = None
     # The ring's memory. ds41-fast only says where it starts, and a kernel here gets all of it. This is what the
     # stand-ins have.
     ring_bytes = 65536
