@@ -527,7 +527,7 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 2 Experts and the layer, which are there | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/shared.rs`, `layers/ahead.rs`, `layers/mixes.rs`, `packed.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+| 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
 Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
 much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
