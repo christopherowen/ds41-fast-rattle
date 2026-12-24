@@ -1,0 +1,131 @@
+-- The branches of a pass, and the orders around it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Branches {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs use IsVictim, parked_at
+from Rattle.admit.types use memory-Memory as Memory, parked-Parked as Parked
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Branches use Goes, fork_rows, lesser, parted, rows_all
+from Rattle.serve.specs.Forks use idle_before
+from Rattle.serve.types use Engine, Fork
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use drop, get_elem?, get_elem?-eq-get_or, length, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+count-same : {engine : Engine} {memory : Memory} {count : ℕ} {got : Option ℕ} → memory ≡ engine.memory → count ≡ memory.count
+    → got ≡ idle_before engine count → got ≡ idle_before engine engine.memory.count
+count-same {engine} same count is = is ∙ ap (idle_before engine) (count ∙ ap (λ (memory : Memory). memory.count) same)
+
+pub branches-goes-returns-in-Some : goal.branches-goes-returns-in-Some-goal
+branches-goes-returns-in-Some it =
+    let is = count-same {engine = it.args.engine.now} it.memory.ensures.value it.count.ensures.value it.idle_before.ensures.value in
+    Goes.room {slot = it.in-Some.field-0} (sym is ∙ it.in-Some.is)
+
+pub branches-goes-returns-then-held-gt2 : goal.branches-goes-returns-then-held-gt2-goal
+branches-goes-returns-then-held-gt2 it = Goes.many it.if-held-gt2.is
+
+no-victim : (parked : List Parked) → IsVictim None None parked → parked ≡ []
+no-victim [] _ = refl
+no-victim (_ ∷ _) all = absurd (grind only (all 0 omega))
+
+parked-same : {engine : Engine} {memory : Memory} {parked : List Parked} → memory ≡ engine.memory → parked ≡ memory.parked
+    → parked ≡ engine.memory.parked
+parked-same same is = is ∙ ap (λ (memory : Memory). memory.parked) same
+
+pub branches-goes-returns-in_err-at : goal.branches-goes-returns-in_err-at-goal
+branches-goes-returns-in_err-at it =
+    let parked = parked-same {engine = it.args.engine.now} it.memory-2.ensures.value it.parked-parked.ensures.value in
+    Goes.nobody (sym parked ∙ no-victim it.parked-parked.result.now
+      (subst (λ at. IsVictim at None it.parked-parked.result.now) it.in_err-at.is it.victim-at.ensures.value))
+
+pub branches-goes-returns : goal.branches-goes-returns-goal
+branches-goes-returns it =
+    let (engine, at) : Engine × ℕ = (it.args.engine.now, it.in_ok-at.field-0) in
+    let list = it.parked-parked.result.now in
+    let parked = parked-same {engine = engine} it.memory-2.ensures.value it.parked-parked.ensures.value in
+    let none = count-same {engine = engine} it.memory.ensures.value it.count.ensures.value it.idle_before.ensures.value in
+    let there : parked_at engine.memory.parked at ≡ it.element-parked.value =
+      ap (λ list. parked_at list at) (sym parked) ∙ (grind (get_elem?-eq-get_or, it.element-parked.is)) in
+    let chosen : IsVictim (Some at) None engine.memory.parked =
+      subst (IsVictim (Some at) None) parked
+        (subst (λ at. IsVictim at None list) it.in_ok-at.is it.victim-at.ensures.value) in
+    subst (Goes engine it.args.held) (ap (λ (one : Parked). Some one.slot) there)
+      (Goes.one at (sym none ∙ it.in-None.is) it.if-held-gt2.is chosen)
+
+-- ## Lists
+
+pub branches-branch_list-loop-fork-preserved : goal.branches-branch_list-loop-fork-preserved-goal
+branches-branch_list-loop-fork-preserved it =
+    let head : it.loop-fork.fork-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let rows : it.rows.result ≡ fork_rows it.in-Some.field-0.now = omega only (it.rows.is, it.len.ensures.value, it.len-2.ensures.value) in
+    let size : it.number.result ≡ lesser (fork_rows it.in-Some.field-0.now) 4294967295 =
+      it.number.ensures.value ∙ ap (λ rows. lesser rows 4294967295) rows in
+    grind (it.loop-fork.invariant, head, size, append_assoc)
+
+lesser-is : (a b : ℕ) → ((lesser a b ≡ a) × (a < b)) ⊎ ((lesser a b ≡ b) × (b ≤ a))
+lesser-is a b = grind
+
+-- It doesn't matter when a sum stops at the largest number.
+lesser-twice : (a b c : ℕ) → lesser (lesser (a + lesser b 4294967295) 4294967295 + c) 4294967295 ≡ lesser (a + (b + c)) 4294967295
+lesser-twice a b c =
+    omega only (lesser-is b 4294967295, lesser-is (a + lesser b 4294967295) 4294967295,
+      lesser-is (lesser (a + lesser b 4294967295) 4294967295 + c) 4294967295, lesser-is (a + (b + c)) 4294967295)
+
+pub branches-rows_of-loop-fork-preserved : goal.branches-rows_of-loop-fork-preserved-goal
+branches-rows_of-loop-fork-preserved it =
+    let one = fork_rows it.in-Some.field-0.now in
+    let (all, rest) : ℕ × List Fork = (it.loop-fork.all, it.borrow-next.new) in
+    let head : it.loop-fork.fork-iterator ≡ it.in-Some.field-0.now ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let rows : it.len.result + it.len-2.result ≡ one = omega only (it.len.ensures.value, it.len-2.ensures.value) in
+    let size : it.number.result ≡ lesser one 4294967295 = it.number.ensures.value ∙ ap (λ rows. lesser rows 4294967295) rows in
+    let sum : it.saturating_add-all.result ≡ lesser (all + lesser one 4294967295) 4294967295 = grind (size) in
+    ap (λ all. lesser (all + rows_all rest) 4294967295) sum ∙ lesser-twice all one (rows_all rest)
+      ∙ ap (λ list. lesser (all + rows_all list) 4294967295) (sym head) ∙ it.loop-fork.invariant
+
+pub branches-split_off-loop-fork-preserved : goal.branches-split_off-loop-fork-preserved-goal
+branches-split_off-loop-fork-preserved it =
+    let head : it.loop-fork.fork-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let rows : rows_all it.loop-fork.fork-iterator ≡ fork_rows it.in-Some.field-0.now + rows_all it.borrow-next.new = ap rows_all head in
+    let (all, less) = it.loop-fork.invariant in
+    (omega only (all, rows, it.left.is, it.if-left-rows.is, it.rows.is, it.len.ensures.value, it.len-2.ensures.value),
+      omega only (less, it.left.is))
+
+long-drop : {A : Type 0} (n : ℕ) (list : List A) → n ≤ length list → length (drop n list) + n ≡ length list
+long-drop zero _ _ = omega
+long-drop (suc _) [] never = absurd (omega only never)
+long-drop (suc n) (_ ∷ list) less = let later = long-drop n list (omega only less) in omega only later
+
+pub branches-split_off-loop-fork-2-preserved : goal.branches-split_off-loop-fork-2-preserved-goal
+branches-split_off-loop-fork-2-preserved it =
+    let one = it.in-Some-next.field-0.now in
+    let (rest, tail) : List (Option ℕ) × List Fork = (it.loop-fork-2.rest.now, it.borrow-next-2.new) in
+    let head : it.loop-fork-2.fork-iterator ≡ one ∷ tail = grind only (it.next-2.ensures.value, it.in-Some-next.is) in
+    let rows : it.len-3.result + it.len-4.result ≡ fork_rows one = omega only (it.len-3.ensures.value, it.len-4.ensures.value) in
+    let (all, long) = it.loop-fork-2.invariant in
+    let mine : it.copied.result ≡ take (fork_rows one) rest =
+      it.copied.ensures.value ∙ it.split_at-one.ensures.front ∙ ap (λ n. take n rest) rows in
+    let after : it.split_at-one.result.1.now ≡ drop (fork_rows one) rest = it.split_at-one.ensures.rest ∙ ap (λ n. drop n rest) rows in
+    let size : length rest ≡ fork_rows one + rows_all tail = long ∙ ap rows_all head in
+    let shorter = long-drop (fork_rows one) rest (omega only size) in
+    (ap (λ list. list ++ parted it.split_at-one.result.1.now tail) it.push.ensures.value
+        ∙ append_assoc it.loop-fork-2.forked [ it.copied.result ] (parted it.split_at-one.result.1.now tail)
+        ∙ ap (λ list. it.loop-fork-2.forked ++ (list ∷ parted it.split_at-one.result.1.now tail)) mine
+        ∙ ap (λ list. it.loop-fork-2.forked ++ (take (fork_rows one) rest ∷ parted list tail)) after
+        ∙ ap (λ list. it.loop-fork-2.forked ++ parted rest list) (sym head) ∙ all,
+      ap length after ∙ omega only (shorter, size))
+
+long-parted : (given : List (Option ℕ)) (forks : List Fork) → length (parted given forks) ≡ length forks
+long-parted _ [] = refl
+long-parted given (fork ∷ rest) = ap suc (long-parted (drop (fork_rows fork) given) rest)
+
+pub branches-split_off-returns-clause-all : goal.branches-split_off-returns-clause-all-goal
+branches-split_off-returns-clause-all it own forked is =
+    let done : it.loop-fork-2.fork-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
+    let same : it.loop-fork-2.forked ≡ parted (drop it.loop-fork.left it.args.given.now) it.args.forks.now =
+      sym (append-nil it.loop-fork-2.forked) ∙ ap (λ list. it.loop-fork-2.forked ++ parted it.loop-fork-2.rest.now list) (sym done)
+        ∙ it.loop-fork-2.invariant.0 in
+    let mine : it.loop-fork-2.forked ≡ forked = grind only is in
+    ap length (sym mine ∙ same) ∙ long-parted (drop it.loop-fork.left it.args.given.now) it.args.forks.now

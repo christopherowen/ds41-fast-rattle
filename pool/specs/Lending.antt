@@ -202,6 +202,29 @@ got [] _ none = absurd (grind only none)
 got (_ ∷ _) zero is = grind only is
 got (_ ∷ rest) (suc i) is = got rest i is
 
+count-place : (list : List ℕ) (at : ℕ) → at < length list → 0 < count (get_or list at 0) list
+count-place [] _ never = absurd (omega only never)
+count-place (one ∷ list) zero _ = subst (λ test. 0 < cond test 1 0 + count one list) (sym (same one)) omega
+  where
+    same : (n : ℕ) → eqb n n ≡ true
+    same n = grind
+count-place (one ∷ list) (suc at) below = let later = count-place list at (omega only below) in omega only later
+
+-- Each of these is a free one, if there are so many.
+spares-free : (free : List ℕ) (at n page : ℕ) → at + n ≤ length free → 0 < count page (spares free at n) → 0 < count page free
+spares-free _ _ zero _ _ never = absurd (omega only never)
+spares-free free at (suc n) page enough there =
+    pick (eqb (spare free at) page) refl (spares-free free (at + 1) n page (omega only enough))
+  where
+    pick : (test : Bool) → eqb (spare free at) page ≡ test → (0 < count page (spares free (at + 1) n) → 0 < count page free)
+        → 0 < count page free
+    pick true is _ =
+        let same : spare free at ≡ page = grind only is in
+        subst (λ page. 0 < count page free) same (count-place free (length free - (at + 1)) (omega only enough))
+    pick false is later =
+        let more = subst (λ test. 0 < cond test 1 0 + count page (spares free (at + 1) n)) is there in
+        later (omega only more)
+
 mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spare free tables)
     (there : (source : ℕ) → source < 4 → entries_of loan.tokens source ≤ 64 * length (table_of loan.from source tables))
     (enough : loan.taken + fork_takes loan.tokens loan.room ≤ length free) where
@@ -261,6 +284,13 @@ mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spa
         sym is ∙ ap (copy_of loan free tables) same-one ∙ is';
   }
 
+  names : (source page : ℕ) → 0 < count page (get_or (lent_pages loan free 4) source []) → 0 < count page free
+  names zero page there = spares-free free (first_of loan 0) _ page (omega only (enough, inside-loan loan 0 omega)) there
+  names (suc zero) page there = spares-free free (first_of loan 1) _ page (omega only (enough, inside-loan loan 1 omega)) there
+  names (suc (suc zero)) page there = spares-free free (first_of loan 2) _ page (omega only (enough, inside-loan loan 2 omega)) there
+  names (suc (suc (suc zero))) page there = spares-free free (first_of loan 3) _ page (omega only (enough, inside-loan loan 3 omega)) there
+  names (suc (suc (suc (suc _)))) _ never = absurd (omega only never)
+
   pub lends : Lends loan free tables
       (record { pages = lent_pages loan free 4; copies = lent_copies loan free tables 4 })
   lends = record {
@@ -278,6 +308,7 @@ mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spa
         (first_of loan source, omega,
           omega only (inside-loan loan source few, takes-some loan.tokens loan.room source some),
           sym (ap (λ (it : Copied). it.to) is));
+    names = names;
     shared = λ source at few early.
         ap (λ those. get_or those at 0) (is-table loan free tables source few)
           ∙ front (whole source) (old source) (spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source)) at

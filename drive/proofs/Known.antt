@@ -8,10 +8,11 @@ from Rattle.accept.types use Reason
 from Rattle.admit.specs.Memory use Unmoved
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.specs use Keeps, Same_tables, Tables_of
 from Rattle.lead.specs use Front_known, Knows, not_owned_by
 from Rattle.lead.types use Others, branches-Front as Front
 from Rattle.pool.specs.Slots use entries_of
-from Rattle.serve.specs use Beside, Cancelled, Passed, Restarted, Runs_on, Submitted, job_of
+from Rattle.serve.specs use Beside, Cancelled, Passed, Restarted, Runs_on, Submitted, Took, job_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.specs use four_of
 from Rattle.share.types use Tables
@@ -22,17 +23,6 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-abbrev Tables_of : Engine → List (List ℕ)
-Tables_of engine = engine.memory.slots.pool.tables
-
--- The slot's tables are as before.
-abbrev Same_tables : (slot : ℕ) → (before after : Engine) → Type 0
-Same_tables slot before after = (table : ℕ) → table / 4 ≡ slot → get_or (Tables_of after) table [] ≡ get_or (Tables_of before) table []
-
--- Each slot that has a request now had it before, with the same tables.
-abbrev pub Keeps : (before after : Engine) → Type 0
-Keeps before after = (slot : ℕ) (one : Job) → job_of slot after ≡ Some one → (job_of slot before ≡ Some one) × Same_tables slot before after
 
 same-four : (slot : ℕ) (before after : Engine) → Same_tables slot before after
     → four_of (Tables_of after) slot ≡ four_of (Tables_of before) slot
@@ -182,3 +172,30 @@ passed {parts} {before} {after} did slot one job = elim (look slot parts) [
           | inr ends ↦ absurd (none-some (sym (took.ends ends).job ∙ here))
         ]
   ]
+
+-- The same of a pass with one part.
+pub took : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before after : Engine}
+    → Took keep part given answer before after → Beside part.slot before after → Keeps before after
+took {part} {answer} {before} {after} did beside slot one job = elim (same_or_not slot part.slot) [
+    | inr differs ↦
+        let still = beside.others slot differs in
+        (sym still.job ∙ job, still.tables)
+    | inl same ↦
+        let here : job_of part.slot after ≡ Some one = ap (λ slot. job_of slot after) (sym same) ∙ job in
+        elim (none-or-some answer.reason) [
+          | inl goes ↦
+              let on = did.goes_on goes in
+              (ap (λ slot. job_of slot before) same ∙ did.is_job ∙ sym on.job ∙ here, λ table of_it. on.tables table (of_it ∙ same))
+          | inr ends ↦ absurd (none-some (sym (did.ends ends).job ∙ here))
+        ]
+  ]
+
+-- A parked slot was emptied, or nothing happened.
+pub evicted : {result : Bool} {slot : ℕ} {before after : Engine} → (result ≡ false → after ≡ before) → (result ≡ true → job_of slot before ≡ None)
+    → after.jobs ≡ before.jobs → Beside slot before after → Keeps before after
+evicted {result = true} {slot} {before} {after} _ nobody jobs beside =
+    one-goes {before = before} {after = after} beside (ap (λ jobs. get_or jobs slot None) jobs ∙ nobody refl)
+evicted {result = false} {before} {after} same _ _ _ = unchanged (same refl)
+  where
+    unchanged : {before after : Engine} → after ≡ before → Keeps before after
+    unchanged is slot one job = (ap (job_of slot) (sym is) ∙ job, λ table _. ap (λ engine. get_or (Tables_of engine) table []) is)

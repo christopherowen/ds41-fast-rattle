@@ -1,7 +1,7 @@
 -- Pages that a slot has for one pass. They stay free, so nothing has to be given back. Start at `lent_of`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.pool.specs use uses
+from Rattle.pool.specs use count, uses
 from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Listed, entries_of, fork_takes, fork_takes_of, sum, table_of
 from Rattle.pool.types use Copied, slots-Lent as Lent
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -88,6 +88,8 @@ pub record Lends (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (len
   -- Each copy goes to one of these free pages.
   pub targets : (copy : Copied) → Listed copy lent.copies → (at : ℕ) × (loan.taken ≤ at)
       × (at < loan.taken + fork_takes loan.tokens loan.room) × (copy.to ≡ spare free at)
+  -- All pages that it names are free ones.
+  pub names : (source page : ℕ) → 0 < count page (get_or lent.pages source []) → 0 < count page free
   -- Only the whole pages are the slot's own ones.
   pub shared : (source at : ℕ) → source < 4 → at < entries_of loan.tokens source / 64
       → get_or (table_of 0 source (joined loan tables lent.pages)) at 0 ≡ get_or (table_of loan.from source tables) at 0

@@ -2,16 +2,20 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, Told, cached_by, origin_by };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Keeps, Tells, Told, cached_by, origin_by };
+ghost { from Rattle.drive.specs.Branches use Ended_with, Goes, held_by, join_order, lesser };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.lead.specs use Are_free, Knows, Sized, picked, with_forks, work_of };
 ghost { from Rattle.orders.specs use tokens_fit };
+ghost { from Rattle.admit.specs.Memory use Evicted };
+ghost { from Rattle.serve.specs use Passed };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use Bool };
-ghost { from std.List use List, [] };
+ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌⊎◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -389,6 +393,7 @@ impl Books {
     #[total]
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
         ensures left { self.new.unwanted ≡ self.old.unwanted }
+        ensures orders { (more : _) × (self.new.orders ≡ self.old.orders ++ more) }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -550,7 +555,7 @@ impl Books {
 
     /// Before a pass in which slots may write: what the drafter has to do first, if anything. It is asked once, and what it
     /// guessed holds until the next one of these passes, whatever comes between. If the pass may have a branch and no slot
-    /// is empty, a parked one goes.
+    /// is empty, a parked one goes. That happens also if there is no branch in the end.
     #[total]
     pub fn guess(&mut self, stepper: &mut Stepper, stage: &Stage) -> Option<Order>
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -558,6 +563,11 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Knows self.old.others stepper.old.inner.engine }
         ensures knows { Knows self.new.others stepper.new.inner.engine }
+        ensures goes {
+            (stepper.new ≡ stepper.old)
+            ⊎ ((slot : _) × Goes stepper.old.inner.engine (held_by self.old stepper.old.inner.engine) (Some slot)
+              × Evicted slot stepper.old.inner.engine.memory stepper.new.inner.engine.memory)
+        }
     {
         if self.guessed {
             return None;
@@ -583,7 +593,9 @@ impl Books {
 
     /// How many requests are open, with those that wait. `engine->reqs`.
     #[total]
-    fn held(&self, engine: &Engine) -> u32 {
+    fn held(&self, engine: &Engine) -> u32
+        ensures { result ≡ held_by self.now engine.now }
+    {
         number(engine.memory().active().len()).saturating_add(number(self.waiting.len()))
     }
 
@@ -650,6 +662,7 @@ impl Books {
         ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
         ensures others { self.new.others ≡ self.old.others }
+        ensures orders { self.new.orders ≡ self.old.orders }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -674,6 +687,13 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Knows self.old.others run.step.pass.engine }
         ensures knows { (it : _) → result ≡ Some it → Knows self.new.others it.inner.engine }
+        ensures joined {
+            (it : _) → result ≡ Some it → forks.now ≢ []
+            → (part : _) × (own : _) × (answers : _) × (after : _) × (won : _) × (more : _)
+              × (run.step.pass.parts ≡ [ part ]) × (flight.given ≡ [ own ])
+              × Ended_with run.step.pass.engine part forks.now own forked.now answers after won
+              × (self.new.orders ≡ self.old.orders ++ (join_order part.slot won ∷ more))
+        }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
@@ -682,7 +702,7 @@ impl Books {
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
         let wrote = that_write(run.engine(), parts.as_slice());
-        let (mut stepper, answers, won) = take(run, flight.given.as_slice(), forks, forked, us)?;
+        let (mut stepper, answers, won) = take(run, flight.given.as_slice(), forks, forked, us);
         if forks.len() > 0 && parts.len() > 0 {
             self.orders.push(join_order(parts[0].slot, won));
         }
@@ -731,29 +751,33 @@ impl Books {
     }
 }
 
-/// Ends a turn, with branches or without. Nothing if there are branches and not one part.
+/// Ends a turn, with branches or without.
 #[total]
 fn take(
     run: Running, given: &[Vec<Option<u32>>], forks: &[Fork], forked: &[Vec<Option<u32>>], us: u32,
-) -> Option<(Stepper, Vec<Answer>, Option<Won>)>
+) -> (Stepper, Vec<Answer>, Option<Won>)
     requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
     requires all { length forked.now ≡ length forks.now }
     requires each { length given.now ≡ length run.step.pass.parts }
-    ensures size {
-        (it : _) → result ≡ Some it → it.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count
+    ensures size { result.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count }
+    ensures keeps { Keeps run.step.pass.engine result.0.inner.engine }
+    ensures passed {
+        forks.now ≡ []
+        → Passed true run.step.pass.parts given.now result.1 run.step.pass.engine result.0.inner.engine × (result.2 ≡ None)
+    }
+    ensures took {
+        (part : _) (own : _) → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ] → forks.now ≢ []
+        → Ended_with run.step.pass.engine part forks.now own forked.now result.1 result.0.inner.engine result.2
     }
 {
     if forks.len() == 0 {
         let (stepper, answers) = run.take(given, true, us);
-        return Some((stepper, answers, None));
+        return (stepper, answers, None);
     }
-    let [own] = given else {
-        return None;
-    };
-    let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, true, us);
+    let (stepper, answer, won) = run.take_branched(forks, given[0].as_slice(), forked, true, us);
     let mut answers = Vec::new();
     answers.push(answer);
-    Some((stepper, answers, won))
+    (stepper, answers, won)
 }
 
 #[total]
@@ -765,7 +789,9 @@ fn copy(slabs: &[u32]) -> Vec<u32> {
 
 /// A count that is never too large here.
 #[total]
-pub fn number(count: usize) -> u32 {
+pub fn number(count: usize) -> u32
+    ensures { result ≡ lesser count 4294967295 }
+{
     if count > 4294967295 { 4294967295 } else { count as u32 }
 }
 

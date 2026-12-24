@@ -1,25 +1,28 @@
 -- The branches of a pass, and the orders around it.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs.Along use given_on
 from Rattle.admit.specs use IsVictim, parked_at
+from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Asked, Branch, Order
-from Rattle.serve.specs.Forks use idle_before
-from Rattle.serve.specs.Right use all_rows
-from Rattle.serve.types use Engine, Fork, Part, Won
-from Rattle.stage.specs use known_of
-from Rattle.stage.types use Known, Stage
-from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from Rattle.serve.specs use Took, job_of, on_branch, text_of
+from Rattle.serve.specs.Forks use branches_of, chosen, idle_before, won_of
+from Rattle.serve.types use Answer, Engine, Fork, Part, Won
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use ltb
 from native.List use drop, length, take
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ⊥, ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub lesser : ℕ → ℕ → ℕ
 lesser a b = cond (ltb a b) a b
 
 -- ## Room for a branch
+
+-- How many requests are open, with those that wait.
+abbrev pub held_by : Books → Engine → ℕ
+held_by books engine = lesser (length engine.memory.active + length books.waiting) 4294967295
 
 abbrev pub is_some : Option ℕ → Bool
 is_some None = false
@@ -42,10 +45,14 @@ pub data Goes (engine : Engine) (held : ℕ) : Option ℕ → Type 0 where
 
 -- ## The orders
 
+-- How many rows it has in the pass.
+abbrev pub fork_rows : Fork → ℕ
+fork_rows fork = length fork.part.tokens + length fork.part.drafts
+
 abbrev pub branch_list : List Fork → List Branch
 branch_list [] = []
 branch_list (fork ∷ rest) =
-    record { slot = fork.part.slot; depth = fork.depth; length = lesser (all_rows fork.part) 4294967295 } ∷ branch_list rest
+    record { slot = fork.part.slot; depth = fork.depth; length = lesser (fork_rows fork) 4294967295 } ∷ branch_list rest
 
 abbrev pub fork_order : List Part → List Fork → Option Order
 fork_order (part ∷ []) (fork ∷ rest) = Some (Order.Fork part.slot part.from (branch_list (fork ∷ rest)))
@@ -54,16 +61,6 @@ fork_order _ _ = None
 abbrev pub join_order : (slot : ℕ) → Option Won → Order
 join_order slot None = Order.Join slot None 0
 join_order slot (Some won) = Order.Join slot (Some won.slot) won.kept
-
--- A slot whose first tokens' entries came from another one, and that has no tokens. The mover would still leave out these
--- entries when a branch writes there.
-abbrev pub Unwritten : Known → Type 0
-Unwritten known = (0 < known.kept) × (known.length ≡ 0)
-
--- None of these slots is one like that.
-abbrev pub Free_all : Stage → List Fork → Type 0
-Free_all stage [] = ⊤
-Free_all stage (fork ∷ rest) = (Unwritten (known_of stage fork.part.slot) → ⊥) × Free_all stage rest
 
 -- ## The pass
 
@@ -78,17 +75,26 @@ asks_too (first ∷ _) forks = asks_each first forks
 
 abbrev pub rows_all : List Fork → ℕ
 rows_all [] = 0
-rows_all (fork ∷ rest) = all_rows fork.part + rows_all rest
+rows_all (fork ∷ rest) = fork_rows fork + rows_all rest
 
 abbrev pub rows_in : List Fork → ℕ
 rows_in forks = lesser (rows_all forks) 4294967295
 
 abbrev pub parted : List (Option ℕ) → List Fork → List (List (Option ℕ))
 parted _ [] = []
-parted given (fork ∷ rest) = take (all_rows fork.part) given ∷ parted (drop (all_rows fork.part) given) rest
+parted given (fork ∷ rest) = take (fork_rows fork) given ∷ parted (drop (fork_rows fork) given) rest
 
 -- The slot's own rows come first, and then those of each branch.
 abbrev pub split_off : List (Option ℕ) → List Fork → Option (List (Option ℕ) × List (List (Option ℕ)))
 split_off given forks =
     let own = length given - rows_all forks in
     cond (leb (rows_all forks) (length given)) (Some (take own given, parted (drop own given) forks)) None
+
+-- How a pass of one part with branches ends: the request gets the tokens as if the drafts had been those of the branch that
+-- the text goes on with, and `won` says which branch that is and how many of its rows the slot needs.
+pub record Ended_with (before : Engine) (part : Part) (forks : List Fork) (own : List (Option ℕ))
+    (forked : List (List (Option ℕ))) (answers : List Answer) (after : Engine) (won : Option Won) : Type 0 where
+  pub answer : Answer
+  pub one : answers ≡ [ answer ]
+  pub took : let best = chosen (job_of part.slot before) part (text_of part.slot before) own (branches_of 0 forks forked) in
+      Took true (on_branch best part) (given_on best own) answer before after × (won ≡ won_of best answer.reason answer.tokens)

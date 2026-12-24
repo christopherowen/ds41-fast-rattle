@@ -3,7 +3,7 @@
 pub mod Branches
 pub mod Counts
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
@@ -15,7 +15,7 @@ from Rattle.orders.types use Asked, Order
 from Rattle.pool.specs use UsedSlab
 from Rattle.pool.types use Pool
 from Rattle.serve.specs use job_of
-from Rattle.serve.types use Answer, Engine, Part
+from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.specs use after as tables_after, work_words
 from Rattle.share.types use Work
 from Rattle.stage.specs use is_whole, known_of
@@ -37,6 +37,19 @@ engine_of (Doing.Turn turn) = turn.run.step.pass.engine
 -- How many slots it has.
 abbrev pub slots_of : Doing → ℕ
 slots_of doing = (engine_of doing).memory.count
+
+-- ## What the other ranks know
+
+abbrev pub Tables_of : Engine → List (List ℕ)
+Tables_of engine = engine.memory.slots.pool.tables
+
+-- The slot's tables are as before.
+abbrev pub Same_tables : (slot : ℕ) → (before after : Engine) → Type 0
+Same_tables slot before after = (table : ℕ) → table / 4 ≡ slot → get_or (Tables_of after) table [] ≡ get_or (Tables_of before) table []
+
+-- Each slot that has a request now had it before, with the same tables.
+abbrev pub Keeps : (before after : Engine) → Type 0
+Keeps before after = (slot : ℕ) (one : Job) → job_of slot after ≡ Some one → (job_of slot before ≡ Some one) × Same_tables slot before after
 
 -- This order brings the work to ranks that have the tables of `before`, and then they have those of `now`. The copies are in it.
 pub record Told (before now : Others) (work : Work) (order : Order) : Type 0 where

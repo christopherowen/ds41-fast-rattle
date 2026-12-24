@@ -3,11 +3,17 @@
 //! A branch tries another token in place of a draft. It runs in a slot that nobody has, on pages that stay free, so it
 //! may only run while nobody is given any of these: from the order `Fork` until `Join` nothing else happens to a slot.
 
-ghost { from Rattle.drive.specs.Branches use Free_all, Goes, asks_too, branch_list, fork_order, has_room, join_order, split_off };
-ghost { from Rattle.serve.specs.Forks use Forked, forks_of, idle_before };
+ghost {
+    from Rattle.drive.specs.Branches use
+        Goes, asks_too, branch_list, fork_order, has_room, join_order, rows_in, split_off
+};
+ghost { from Rattle.serve.specs.Forks use Forked };
+ghost { from Rattle.stage.specs use may_fork };
 ghost { from native.List use length };
+ghost { from std.List use [], ◌++◌ };
 
 use admit::victim;
+use crate::books::number;
 use forwards::flight::Flight;
 use guesses::Branch as Other;
 use orders::{Asked, Branch, Order};
@@ -52,7 +58,10 @@ pub fn goes(engine: &Engine, held: u32) -> Option<u32>
 #[total]
 pub fn forks_for(run: &Running, flight: &Flight, other: Option<Other>, stage: &Stage) -> Vec<Fork>
     ensures fit { result ≢ [] → Forked run.now.step.pass.engine run.now.step.pass.parts result }
-    ensures free { Free_all stage.now result }
+    ensures allowed {
+        (part : _) → run.now.step.pass.parts ≡ [ part ] → result ≢ []
+        → may_fork part.slot part.from (branch_list result) stage.now ≡ true
+    }
 {
     let Some(other) = other else {
         return Vec::new();
@@ -172,11 +181,4 @@ fn copied(list: &[Option<u32>]) -> Vec<Option<u32>>
     let mut all = Vec::new();
     all.extend_from_copies(list);
     all
-}
-
-#[total]
-fn number(count: usize) -> u32
-    ensures { result ≡ lesser count 4294967295 }
-{
-    if count > 4294967295 { 4294967295 } else { count as u32 }
 }
