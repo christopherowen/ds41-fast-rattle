@@ -99,5 +99,6 @@ differs. If a rank ends, all end, and it shows the last lines of each. The logs 
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
-   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
+   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only. If it
+   isn't the same, `tests/digests` finds the first layer that differs.
 5. **Then** how fast it is. Before 4 there is no point in it.
