@@ -49,8 +49,12 @@ print('hello', file=orders, flush=True)
 said = answers.readline()
 print('engine: the mover said', said.strip(), file=sys.stderr, flush=True)
 if said != 'heard hello\\n': sys.exit(1)
+one = threading.Lock()
 class Says(http.server.BaseHTTPRequestHandler):
-    def do_GET(self): self.send_response(200 if self.path == '/health_generate' else 404); self.end_headers()
+    def do_GET(self):
+        with one:
+            if os.path.exists(os.path.expanduser('~/slow')): time.sleep(17)
+        self.send_response(200 if self.path == '/health_generate' else 404); self.end_headers()
     def log_message(self, *_): pass
 if names['--rank'] == '0':
     if os.path.exists(os.path.expanduser('~/late')): time.sleep(4)
@@ -249,6 +253,13 @@ class Launch(unittest.TestCase):
         self.assertRegex(self.log(3), 'keeper: process [0-9]+ is killed')
         self.nothing_runs()
 
+    def test_a_slow_answer_is_awaited(self):
+        """The engine finishes a request whose client has given up. So a second try would wait for the first one."""
+        (self.home(0) / 'slow').touch()
+        self.assertIn('it answers', self.start())
+        self.assertEqual(self.call('stop.sh')[0], 0)
+        self.nothing_runs()
+
     def test_nothing_is_left_if_a_rank_fails(self):
         (self.home(0) / 'late').touch()
         for way in 'broken', 'silent':
@@ -262,7 +273,7 @@ class Launch(unittest.TestCase):
 
     def test_ranks_that_stop_each_other(self):
         # As in the engine, all ranks end when rank 0 does. So a keeper can be gone just before its signal.
-        for i in range(12):
+        for i in range(int(os.environ.get('ROUNDS', 12))):
             with self.subTest(i):
                 self.start()
                 keepers = [self.keeper(rank) for rank in range(4)]

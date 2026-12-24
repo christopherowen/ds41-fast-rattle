@@ -76,7 +76,7 @@ fn kind_of(item: &Json) -> Vec<u8>
 }
 
 #[total]
-fn push_picture(
+pub fn push_picture(
     blocks: &mut Vec<Block>,
     pictures: &mut Vec<Vec<u8>>,
     sees: bool,

@@ -49,6 +49,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
+| 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
 
 ## 1. Some long continuations are refused
 
@@ -476,6 +477,15 @@ Two smaller things are in the same lines. Rank 0 doesn't look whether its answer
 
 In the port each of these waits has a deadline. Rank 0 keeps its port open until the right rank has greeted it, and both
 sides check who greets.
+
+## 37. The Engram's CPU and GPU disagree
+
+**Confirmed.** `src/engine/07_engram_store.cuh:16` gives zero for scale 255. At `:93` the GPU gives a NaN, despite
+`:89`. On a GB10, of all 65,536 pairs of a scale and a code, 254 differ in bf16: all codes but the two NaNs at that
+scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kernel agrees with the original's GPU.
+[The comparison](../mover-engram/README.md#the-rows-on-one-gpu) also checks the stand-in, which used to follow the CPU.
+
+**Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
 
 ## Kernels that nothing launches
 

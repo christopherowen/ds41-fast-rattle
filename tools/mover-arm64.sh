@@ -5,7 +5,8 @@
 #   build    the mover and its test programs, with the kernels
 #   mover    only the mover, which takes a minute if no kernel has changed
 #   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
-#            If ORIG is the tree of ds41-fast, also what `four.py engram` needs
+#            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
+#            dgx-spark-networking at v0.8.0, also its library for a ring of cables
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
 #
@@ -80,6 +81,18 @@ library() {
   # For the store of the Engram's rows: another free memory, and a disk that a container has too.
   clang++ $flags -std=c++20 -O2 -shared "$traces/memory.cpp" "$cpp" -o "$at/live/libmemory.so"
   clang++ $flags -std=c++20 -O2 -U_FORTIFY_SOURCE -shared "$traces/disk/standin.cpp" "$cpp" -o "$at/live/libdisk.so"
+  if [ -n "${SPARKNET:-}" ]; then
+    # As in `tests/trace/verbs/sparknet.sh`. Clang also warns of unused functions if they are inline, and gcc doesn't.
+    local file made=()
+    for file in _roce_proxy _roce_config; do
+      clang $cross -O2 -g -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -fPIC \
+        -I"$SPARKNET/include" -I"$traces/verbs" -c "$SPARKNET/sparknet/oneshot/$file.c" -o "$at/live/$file.o"
+      made+=("$at/live/$file.o")
+    done
+    clang $cross -fuse-ld=lld -shared "${made[@]}" -L"$at/lib" -l:libibverbs.so.1 -o "$at/live/verbs/sparknet_real.so"
+    clang++ $flags -std=c++17 -O2 -shared -I"$traces/verbs" -I"$SPARKNET/include" "$traces/verbs/sparknet_log.cpp" \
+      "$cpp" -Wl,-soname,libsparknet_roce.so -o "$at/live/verbs/libsparknet_roce.so"
+  fi
   [ -n "${ORIG:-}" ] || return 0
   # What `four.py engram` needs beside the tables, as in `tests/trace/engram/build.sh`.
   local engram="$flags -std=c++20 -O2 -isystem /usr/local/cuda/include -I$at/live -I$ORIG -I$ORIG/include"
