@@ -2,7 +2,7 @@
 """Runs all four ranks as processes that talk over loopback: `ranks_run` as rank 0 and three `engine`s. This script plays
 their movers, and gives rank 0 its orders.
 
-    tests/ranks_check.py COUNT SEED ./ranks_run ./engine
+    tests/ranks_check.py COUNT SEED ./ranks_run ./engine [SLOWER]
 
 COUNT is how many clusters to start. Each connects its movers, gets some orders, and in most of them one of these happens:
 
@@ -29,7 +29,9 @@ import time
 CLUSTERS, SEED, LEAD, ENGINE = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 LOAD, MAP, UNMAP, WARM, KEEP, FORGET, RESET, STOP = 1, 2, 3, 4, 10, 12, 13, 17
 DONE, FULL, FAILED = [1, 0], [2, 0], [5, 2, 3, 0x796877]
-SOON = 15
+# On a slow computer, or under an emulator, all may take longer.
+SLOWER = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+MOST, SOON = 700 * SLOWER, 15 * SLOWER
 stopped = False
 
 
@@ -93,7 +95,7 @@ class Mover(threading.Thread):
                 what = self.plan.get(len(self.got) - 1)
                 if self.dice.random() < 0.3: time.sleep(self.dice.random() * 0.01)
                 if what == 'end': break
-                if what == 'slow': time.sleep(1.2)
+                if what == 'slow': time.sleep(1.2 * SLOWER)
                 if what == 'silent': continue
                 if what == 'garbage':
                     self.say([self.dice.randrange(6, 1 << 32), self.dice.randrange(1 << 32)])
@@ -250,13 +252,13 @@ def one(seed, port):
             cluster.engines[victim].send_signal(dice.choice([signal.SIGKILL, signal.SIGTERM]))
 
         if killed and when < 4: threading.Thread(target=kill).start()
-        answer = cluster.ask([1, 700, *load(0)])
+        answer = cluster.ask([1, MOST, *load(0)])
         early = what in ('fail', 'end', 'garbage', 'killed') and when < 4
         if answer != [10, 1]:
             assert early, f'Load: {answer}'
             return broken(answer, [[12, victim], None, [3], [13]])
         offers = [cluster.movers[rank].answer([33]) for rank in range(4)] if what not in ('misfit',) else None
-        answer = cluster.ask([2, 700])
+        answer = cluster.ask([2, MOST])
         for rank in range(4):
             given[rank] += [cluster.movers[rank].got[1]] if len(cluster.movers[rank].got) > 1 else []
         bad = what in ('misfit', 'liar') or early
@@ -292,7 +294,7 @@ def one(seed, port):
             else: refuse = []
             for rank in range(4): given[rank].append(order)
             if killed and number == when: threading.Thread(target=kill).start()
-            answer = cluster.ask([1, 700, *order])
+            answer = cluster.ask([1, MOST, *order])
             if refuse:
                 assert answer == [11], f'full at {refuse}: {answer}'
                 full += 1
@@ -312,9 +314,9 @@ def one(seed, port):
         if killed:
             cluster.engines[victim].wait(SOON)
             for rank in range(4): given[rank].append(listed(RESET, [1]))
-            return broken(cluster.ask([1, 700, *listed(RESET, [1])]), [[12, victim], None, [3], [13]])
+            return broken(cluster.ask([1, MOST, *listed(RESET, [1])]), [[12, victim], None, [3], [13]])
         for rank in range(4): given[rank].append([STOP, 0])
-        answer = cluster.ask([1, 700, STOP, 0])
+        answer = cluster.ask([1, MOST, STOP, 0])
         assert answer == [10, 1], f'Stop: {answer}'
         cluster.engines[0].stdin.close()
         codes = cluster.ends(range(4))
