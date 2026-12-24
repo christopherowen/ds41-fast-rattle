@@ -325,8 +325,7 @@ int main(int argc, char** argv) {
     const size_t shorter = std::min(got.size(), expected.size());
     const size_t at = size_t(std::mismatch(got.begin(), got.begin() + long(shorter),
         expected.begin()).first - got.begin());
-    if (at != shorter || got.size() != expected.size())
-    {
+    if (at != shorter || got.size() != expected.size()) {
         size_t which = 0;
         while (which + 1 < all_asked.size() && all_asked[which + 1].at <= at) ++which;
         const auto word = [&](const Words& all) { return at < all.size() ? std::to_string(all[at]) : "nothing"; };
@@ -335,5 +334,6 @@ int main(int argc, char** argv) {
             + word(expected));
     }
     printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused; "
-        "the original gave up %zu times because the computer was busy\n", fixed, 2 * count, planned, pieces, refused, late);
+        "the original gave up %zu times because the computer was busy\n",
+        fixed, 2 * count, planned, pieces, refused, late);
 }
