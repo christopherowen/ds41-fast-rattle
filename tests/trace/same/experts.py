@@ -136,6 +136,7 @@ def sink(of):
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
 def first_step_at_once(l):
     # The kernel would tell `down_early` itself that it may start. `cuda-core` can't launch it so.
+    same.signals += 'signals' in l.marks
     l.marks = [mark for mark in l.marks if mark not in ('signals',) and not mark.startswith('ev_')]
     before, at, made = first(l)
     row, inner, count, counts, to = l.arguments[14:]
@@ -255,6 +256,15 @@ same.only('rust', r'^(allocate device|copy h2d) \S+\.ffn\.experts\.w2\.words_at 
           'start')
 same.only('rust', r'^([|>] )?record ev_w1w3_pdl\[',
           "`cuda-core` has no launch with an event that the kernel itself signals")
+
+# So each of these launches is two steps of a graph here.
+same.signals = 0
+def none_yet(line):
+    same.signals = 0
+    return line[0]
+same.line(r'^capture graph', none_yet, "the launches from here on that signal an event are counted")
+same.line(r'^(captured graph\d+ steps )(\d+)$', lambda line: line[1] + str(int(line[2]) + same.signals),
+          "a launch that signals an event is two steps here")
 
 # ---------------------------------------------------------------- what is here
 PASSES = '(prefill|decode|verify|fork).*|resume|image'

@@ -3,7 +3,7 @@
 //! the token before. `draft_dspark_block` of `src/runtime/32_dspark_draft.cuh`, from its line 1000 on, and
 //! `draft_dspark_fork_continuation`.
 //!
-//! In each step a rank sends its twelve best tokens, and a kernel chooses from those of all four. It knows the noise
+//! In each step a rank sends its best tokens, and a kernel chooses from those of all four. It knows the noise
 //! with which the model will choose its token, so it can guess which one that will be. It also gives the second and the
 //! third best, from which the planner makes branches. If a slot drafts alone, the two guesses after its first one are
 //! made a second time, as if the first one had been the second best token.
@@ -29,8 +29,9 @@ const NARROW: usize = 256;
 const FEW: usize = 8;
 /// The parts of the logits in which blocks look for the best ones. `kDsparkNumCtas`.
 const PARTS: usize = 48;
-/// How many tokens a rank sends. `asym_k_local`.
-const LISTED: u32 = 12;
+/// How many tokens each rank sends. The first quarter of the vocabulary has most of those that are ever chosen.
+/// `asym_rank_k_local`.
+const LISTED: [u32; RANKS] = [12, 2, 1, 1];
 /// The words of a `Choice`.
 const WORDS: u32 = (size_of::<Choice>() / 4) as u32;
 /// When another token than the best one is chosen, for a `top_p` below 1 and for 1: `Top8SwitchConfig`.
@@ -325,6 +326,7 @@ impl Rollout {
 
         // The best tokens of each part, and then those of the rank. `launch_dspark_markov_asym_p17f_part` and
         // `launch_dspark_asym_lse_final_pack_p17f`.
+        let listed = LISTED[weights.rank];
         macro_rules! best {
             ($name:ident, $prepare:ident, $most:literal, $threads:literal) => {{
                 let program = &kernels.draft_body.$name;
@@ -358,8 +360,8 @@ impl Rollout {
                     HEAD_ROWS as u32,
                     (weights.rank * HEAD_ROWS) as u32,
                     PARTS as u32,
-                    LISTED,
-                    LISTED,
+                    listed,
+                    listed,
                     0,
                 )?
             }};
@@ -371,23 +373,31 @@ impl Rollout {
             5..=8 => best!(best8_int8, prepare_best8_int8, 8, 768),
             _ => best!(best16_int8, prepare_best16_int8, 16, 512),
         }
-        let program = &kernels.draft_body.join_12;
-        program.join_12(
-            stream,
-            &*kernels.one(drafts, 256, |shape| program.prepare_join_12(shape))?,
-            &*stream.read(&self.found, ..drafts * PARTS)?,
-            &*stream.nothing()?,
-            &*stream.nothing()?,
-            &*stream.nothing()?,
-            &mut *stream.write(&mut self.own, ..drafts)?,
-            n,
-            PARTS as u32,
-            0,
-            0,
-            LISTED,
-            LISTED,
-            0,
-        )?;
+        macro_rules! join {
+            ($name:ident, $prepare:ident) => {{
+                let program = &kernels.draft_body.$name;
+                program.$name(
+                    stream,
+                    &*kernels.one(drafts, 256, |shape| program.$prepare(shape))?,
+                    &*stream.read(&self.found, ..drafts * PARTS)?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &mut *stream.write(&mut self.own, ..drafts)?,
+                    n,
+                    PARTS as u32,
+                    0,
+                    0,
+                    listed,
+                    listed,
+                    0,
+                )?
+            }};
+        }
+        match listed {
+            ..=4 => join!(join_4, prepare_join_4),
+            _ => join!(join_12, prepare_join_12),
+        }
         let own = stream.read(&self.own, ..drafts)?.of()?;
         ring.gather_small(stream, &own, &mut stream.write(&mut self.all, ..drafts * RANKS)?.of()?)?;
 

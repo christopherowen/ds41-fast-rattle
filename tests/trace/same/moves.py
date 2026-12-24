@@ -1,5 +1,5 @@
 # `mover/src/passes/moves.rs`, and what `pass.rs` and `prompt.rs` do when the first rows of a prompt aren't needed any
-# more. This is the first rank. ds41-fast has a block for each 256 words, and here there is one for each row.
+# more. ds41-fast has a block for each 256 words, and here there is one for each row.
 
 STREAMS, PACKED = 2560, 2561 # words of 16 bytes for each row, without and with the four weights
 
@@ -7,11 +7,22 @@ def ranges(argument):
     numbers = argument[1:-1].split()
     return ['{' + ' '.join(half) + '}' for half in (numbers[:4], numbers[4:])]
 
+def place(pointer):
+    buffer, _, start = pointer.partition('+')
+    return buffer, int(start or 0)
+
 @same.launch('rt_cyclic4_pack_block_to_c4_h4_kernel')
 def deal_streams(l):
     streams, weighed, packed, sent, offset, most = l.arguments
     l.grid = str(4 * int(most))
-    return 'deal_streams', [streams, '~', weighed, '~', packed, 4 * PACKED * int(most), *ranges(sent), offset, most]
+    # The kernel gets the rows of all ranks there. Here it gets those of this rank, which are the ones that the launch
+    # before has updated.
+    (buffer, start), (its_buffer, its_start) = place(streams), place(same.block[0])
+    before, rest = divmod(its_start - start, 16 * STREAMS)
+    assert buffer == its_buffer and before >= 0 and rest == 0, same.block
+    m, (buffer, start) = same.block[1], place(weighed)
+    return 'deal_streams', [same.block[0], STREAMS * m, f'{buffer}+{start + 16 * before}'.removesuffix('+0'), m, packed,
+                            4 * PACKED * int(most), *ranges(sent), int(offset) + before, most]
 
 @same.launch('rt_cyclic4_unpack_block_to_c4_h4_kernel')
 def gather_streams(l):

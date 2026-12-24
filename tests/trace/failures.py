@@ -1,4 +1,6 @@
-"""Lets each kind of call fail, and checks that the mover stops: failures.py OUT PROGRAM ARGUMENTS...
+"""Lets each kind of call fail as each rank, and checks that the mover stops: failures.py OUT PROGRAM ARGUMENTS...
+
+`{rank}` in the arguments stands for the rank, which the program also gets as RANK.
 
 PROGRAM is run once as it is, and then with the first, the middle and the last call of each kind failing. `OUT` in its
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
@@ -6,6 +8,7 @@ status 1 and to say what went wrong.
 """
 import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+import ranks
 
 # What may follow a failure: nothing that starts work or moves bytes. A stream that was recording has to end that, and
 # nobody may run the graph.
@@ -63,14 +66,14 @@ def each_failure(out, run, before={}, apart=()):
     return wrong
 
 def main():
+    ranks.each()
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
         done = subprocess.run(command, env={**os.environ, 'TRACE_FAIL': fail}, capture_output=True, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
     wrong = each_failure(sys.argv[1], run)
-    print('FAIL' if wrong else 'PASS')
-    sys.exit(wrong > 0)
+    ranks.end(wrong, f'{wrong} failures not handled')
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(line_buffering=True)

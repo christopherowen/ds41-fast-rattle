@@ -21,7 +21,7 @@ import numpy as np
 import ptx
 
 def rules():
-    all = trace['Rules']()
+    all = trace['Rules'](0)
     for path in sorted(glob.glob(f'{HERE}/same/*.py')):
         spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
         module = importlib.util.module_from_spec(spec)
