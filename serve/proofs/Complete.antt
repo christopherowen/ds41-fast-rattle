@@ -1,0 +1,33 @@
+-- A request whose grammar is complete ends as one that got its last token.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Complete ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.pool.specs.Slots use Carries, Moves, entries_of
+from Rattle.serve.specs use Cancelled, Ends, Goes_on
+from Rattle.serve.types use Engine, Job
+from native.List use get_or
+from std.Bool use Bool
+from std.List use []
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+-- Before the budget `Took` gives the first one, and `complete` the second one. Together they are what `Took` says of a
+-- request that ends with its text: the slot keeps the same rows, on the same pages.
+pub ends-as-text : {keep : Bool} {one : Job} {held slot : ℕ} {before middle after : Engine}
+    → Goes_on one held slot before middle → Cancelled keep slot middle after → Ends keep held slot before after
+ends-as-text {keep} {one} {held} {slot} {before} {middle} {after} on over =
+    let tables = middle.memory.slots.pool.tables in
+    let tables' = after.memory.slots.pool.tables in
+    record {
+      job = over.ends.job;
+      leaves = elim over.ends.leaves [
+        | inl (parked, kept, holds, carries) ↦ inl (parked, kept, holds ∙ on.holds, λ source below.
+            subst (λ was. Moves [] (entries_of held source) was (get_or tables' (4 * slot + source) []))
+              (on.tables (4 * slot + source) (omega only below))
+              (subst (λ n. Carries [] n slot slot tables tables') on.holds carries source below))
+        | inr (inl never, none, empty) ↦ inr (inl never, none, empty)
+        | inr (inr (inl nothing), none, empty) ↦ inr (inr (inl (sym on.holds ∙ nothing)), none, empty)
+        | inr (inr (inr late), none, empty) ↦ inr (inr (inr late), none, empty)
+      ];
+    }

@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "follow_run",
     deps = [
+        "//accept",
         "//forwards",
         "//grammar",
         "//masks",

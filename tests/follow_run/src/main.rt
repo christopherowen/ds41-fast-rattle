@@ -1,11 +1,13 @@
 //! Reads a vocabulary, then each schema, its trigger, budget, and draft and target pairs.
 #![targets("x86_64-linux")]
 
+use accept::Reason;
 use forwards::flight::Flight;
 use forwards::scored::current;
 use forwards::Shape;
 use masks::fault::Fault;
 use masks::pass::{follow, Stop, Taken};
+use masks::reduced::checked;
 use masks::session::{Decision, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
@@ -358,8 +360,10 @@ fn batch(
 
     if engine.memory().count() != 2 { return None; }
     let mut parts = Vec::new();
-    parts.push(engine.begin(0, &Want { rows: 1, drafts: Vec::new() })?);
-    parts.push(engine.begin(1, &Want { rows: 1, drafts })?);
+    let plain = Want { rows: 1, drafts: Vec::new() };
+    let target = Want { rows: 1, drafts };
+    parts.push(engine.begin(0, &plain)?);
+    parts.push(engine.begin(1, &target)?);
     let mut shapes = Vec::new();
     shapes.push(Shape { rows: 1, writes: true, ends: false, alone: false });
     shapes.push(Shape { rows: 2, writes: true, ends: false, alone: false });
@@ -372,5 +376,26 @@ fn batch(
     let short = words.split_at(3).1;
     let Err(live) = current(live, vocabulary, &engine, &flight, 1, 9, short, prior, injected)
         else { return None };
-    Some(current(live, vocabulary, &engine, &flight, 1, 9, words, prior, injected))
+    let Ok(taken) = current(live, vocabulary, &engine, &flight, 1, 9, words, prior, injected)
+        else { return None };
+    let Stop::Complete = &taken.stop else { return None };
+
+    // At the budget the ordinary pass reports Length. Grammar completion wins.
+    let mut wants = Vec::new();
+    wants.push(plain);
+    wants.push(target);
+    let pass = engine.plan(wants.as_slice());
+    let mut tokens = Vec::new();
+    tokens.push(optional(checked(words, 3, 0)?.0));
+    tokens.push(optional(checked(words, 3, 1)?.0));
+    tokens.push(optional(checked(words, 3, 2)?.0));
+    let received = flight.heard(tokens.as_slice())?;
+    if received.given.len() != pass.parts().len() { return None; }
+    let (mut after, mut answers) = pass.take(received.given.as_slice(), true);
+    let answer = answers.pop()?;
+    if answer.id != 9 { return None; }
+    let Some(Reason::Length) = answer.reason else { return None };
+    let Ok(ended) = after.complete(1, answer, taken.tokens.as_slice(), true) else { return None };
+    let Some(Reason::End) = ended.reason else { return None };
+    Some(Ok(taken))
 }

@@ -1,3 +1,27 @@
+count == 0 || answer.tokens.len() != count
+=>
+answer.tokens.len() != count
+----
+!starts_same(answer.tokens.as_slice(), taken, count)
+=>
+false
+----
+Some(Reason::Fault) => return Err(Answer { id, tokens, reason })
+=>
+Some(Reason::Fault) => return Ok(Answer { id, tokens, reason: Some(Reason::End) })
+----
+Some(_) => return Ok(Answer { id, tokens, reason: Some(Reason::End) })
+=>
+Some(_) => return Ok(Answer { id, tokens, reason })
+----
+if job.id != id
+=>
+if false
+----
+self.cancel(slot, keep);
+=>
+self.cancel(slot, false);
+----
         while left > 0 {
             texts.push
 =>
