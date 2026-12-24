@@ -80,7 +80,7 @@
 ----
             used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
 =>
-            used.push(backing.mapped[slab as usize] || memory.in_use(slab));
+            used.push(if !backing.mapped[slab as usize] || memory.in_use(slab) { true } else { backing.mapped[slab as usize] });
 ----
             used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
 =>

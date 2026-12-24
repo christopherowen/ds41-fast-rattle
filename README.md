@@ -239,57 +239,59 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. A bug counts as refused if a contract or a proof
+  fails because of it, and not if the proofs only miss the name of a step that the bug took away. With "older rule" such
+  bugs were counted too, so that number can be too high until the package has run again:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
-| `admit` | 95 of 95 | |
-| `resume` | 55 of 55 | |
-| `begin` | 50 of 50 | |
-| `store` | 88 of 88 | |
-| `accept` | 13 of 13 | |
-| `serve` | 59 of 59 | |
-| `turn` | 43 of 43 | |
-| `weave` | 22 of 22 | |
-| `cut` | 73 of 73 | |
-| `step` | 72 of 72 | |
-| `share` | 29 of 29 | |
-| `forwards` | 26 of 26 | |
-| `drive` | 21 of 21 | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `admit` | 95 of 95, older rule | |
+| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
+| `begin` | 50 of 50, older rule | |
+| `store` | 88 of 88, older rule | |
+| `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
+| `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
+| `turn` | 43 of 43, older rule | |
+| `weave` | 22 of 22, older rule | |
+| `cut` | 73 of 73, older rule | |
+| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
+| `share` | 29 of 29, older rule | |
+| `forwards` | 26 of 26, older rule | |
+| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
-| `lead` | 10 of 10 | |
-| `stage` | 65 of 65 | |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
-| `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
-| `reads` | 22 of 22 | |
+| `pipes` | 7 of 7, older rule | |
+| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
+| `stage` | 65 of 65, older rule | |
+| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
-| `answers` | 32 of 32 | |
-| `desk` | 66 of 66 | |
+| `answers` | 48 of 48 | |
+| `desk` | 66 of 66, older rule | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41 | |
-| `talks` | 20 of 20 | |
-| `links` | 61 of 61 | |
-| `rounds` | 42 of 42 | |
-| `pace` | 30 of 30 | |
+| `seat` | 41 of 41, older rule | |
+| `talks` | 20 of 20, older rule | |
+| `links` | 61 of 61, older rule | |
+| `rounds` | 42 of 42, older rule | |
+| `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
-| `images` | 54 of 54 | |
-| `gallery` | 64 of 64 | |
-| `gauges` | 26 of 26 | |
-| `digest` | 24 of 24 | |
+| `images` | 54 of 54, older rule | |
+| `gallery` | 64 of 64, older rule | |
+| `gauges` | 26 of 26, older rule | |
+| `digest` | 24 of 24, older rule | |
 | `tokens` | 27 of 27 | |
 | `chat` | 23 of 23 | |
-| `shelf` | 30 of 30 | |
-| `label` | 26 of 26 | |
-| `recall` | 46 of 46 | |
-| `lists` | 26 of 26 | |
+| `shelf` | 30 of 30, older rule | |
+| `label` | 26 of 26, older rule | |
+| `recall` | 46 of 46, older rule | |
+| `lists` | 26 of 26, older rule | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
@@ -297,16 +299,16 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `alone` | 24 of 24 | |
 | `drafts` | 22 of 22 | |
 | `misses` | 18 of 18 | |
-| `json` | 24 of 24 | |
+| `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
-| `http` | 33 of 33 | |
-| `responses` | 34 of 34 | |
-| `respond` | 31 of 31 | |
+| `http` | 33 of 33, older rule | |
+| `responses` | 34 of 34, older rule | |
+| `respond` | 31 of 31, older rule | |
 | `ask` | 53 of 53 | |
-| `wire` | 53 of 53 | |
-| `schema` | 43 of 43 | |
-| `grammar` | 47 of 47 | |
-| `masks` | 35 of 35 | |
+| `wire` | 53 of 53, older rule | |
+| `schema` | 43 of 43, older rule | |
+| `grammar` | 47 of 47, older rule | |
+| `masks` | 35 of 35, older rule | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -342,8 +344,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. On x86-64, with `strace` and the engine 5ec2dc44… from c2bdad5b, 27 of its 28 tests passed. It
+  computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
+  One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -409,6 +412,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
     stood still for 12. Movers that need 5 seconds for it make the same stop fail natively. It has more time now, see below.
   - Natively, the test with hardly any CPU ran 200 times in a row without a failure (x86-64, f3d18334…). There rank 0 was
     starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
+- The ARM64 engine d6003fcb…, from 3c2b1f1a and with all proofs, ran in the same emulated computer, a `neoverse-n2`. There a
+  start, a stream and a stop passed, also with the slots and the memory that `start.sh` chooses, and so did a rank 0 with
+  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow. It answered
+  all that `tests/digests/first.py ask` asks, and stopped with 0 on all ranks. Each of these ran once.
+  - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
+    seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
+    contract would notice if somebody changed that order again.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
