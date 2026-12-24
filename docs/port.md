@@ -57,8 +57,8 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- `/v1/responses`. `answers` writes its answers and `replies` keeps them, but `intake` doesn't read its requests yet, nor
-  those that fetch, delete or cancel an answer. They get 404.
+- `/v1/responses`. `responses` reads its requests, `answers` writes its answers and `replies` keeps them, but `intake` and
+  `desk` don't use them yet. So creating, fetching, deleting and cancelling an answer all get 404.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
@@ -237,6 +237,12 @@ Not in it yet:
   stream only learns that when its next token is due or comes, up to nine tenths of the gap later.
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
+- **`responses`, numbers.** The answer repeats `temperature` and `top_p` with the digits that the request has. The server's
+  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679.
+- **`responses`, pictures.** They are only taken out of the request, and read later. So if a picture is broken and
+  something after it is wrong too, the client is told of the second. The server's Rust tells of the first.
+- **`responses`, a name that is in an object twice.** Only its last value counts, as in all of `json`. The server's Rust
+  looks at both, so it can refuse a request for the first one.
 - **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
   trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
 - **`schema`, which reason.** A schema that isn't supported is refused, and nothing says why. The C++'s server, which is
