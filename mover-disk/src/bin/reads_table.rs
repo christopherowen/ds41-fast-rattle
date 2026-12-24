@@ -3,7 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-use mover_disk::rules::{Answer, Batch, Heard, Read, covering, evictions, fillers_for, outside, place, scale_row, split};
+use mover_disk::rules::{
+    Answer, Batch, Heard, Read, covering, evictions, expert_scales, fillers_for, outside, place, scale_row, split,
+};
 use std::io::{Read as _, Write as _};
 
 struct Words(std::vec::IntoIter<u32>);
@@ -72,6 +74,15 @@ fn main() -> std::io::Result<()> {
                     output.extend([1, begin as u32, (begin >> 32) as u32, after as u32, (after >> 32) as u32]);
                 }
             },
+            8 => {
+                let experts = words.next();
+                let kinds = words.many(Words::next);
+                output.push(match expert_scales(&kinds, experts) {
+                    None => 0,
+                    Some(false) => 1,
+                    Some(true) => 2,
+                });
+            }
             _ => {
                 let (first, fillers) = (words.long(), words.next());
                 let pieces = words.many(|words| Read { from: 0, to: 0, len: words.next() });

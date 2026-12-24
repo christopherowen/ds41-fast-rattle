@@ -5,6 +5,7 @@
 // `split_requests_for_mdts`, `validate_o_direct_requests`, `pad_count_mod8` and `CqeBatchTracker` are the C++ itself. That a
 // read stays in the buffer is `is_in_slab_locked` there, a private member, so `split` below repeats it.
 #include "ds41_engram_uring.hpp"
+#include "ds41_pack.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -111,6 +112,45 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // bind_experts_with_prefix tracks hybrid scales per matrix. The mover requires one
+    // encoding across all three matrices of every expert. Count each kind independently.
+    const auto scales = [&](uint32_t experts, const Words& kinds) {
+        in.insert(in.end(), {8, experts, uint32_t(kinds.size())});
+        in.insert(in.end(), kinds.begin(), kinds.end());
+        const uint64_t need = uint64_t(experts) * 3;
+        uint32_t answer = 0;
+        if (need && kinds.size() == need) {
+            if (uint64_t(std::count(kinds.begin(), kinds.end(), ds41::pack::DTYPE_F8_E8M0)) == need) answer = 1;
+            if (uint64_t(std::count(kinds.begin(), kinds.end(), ds41::pack::DTYPE_SCALE_HYB)) == need) answer = 2;
+        }
+        wanted.push_back(answer);
+        ends.push_back(wanted.size());
+    };
+    scales(0, {});
+    scales(0, {3, 3, 3});
+    scales(1, {});
+    scales(1, {3});
+    scales(1, {5, 5});
+    scales(1, {3, 3, 3, 3});
+    scales(1, Words(6, 5));
+    scales(2, {3, 3, 3});
+    scales(1, {3, 3, 3});
+    scales(1, {5, 5, 5});
+    scales(2, Words(6, 3));
+    scales(2, Words(6, 5));
+    scales(2, {3, 3, 3, 5, 5, 5});
+    scales(1, {5, 3, 5});
+    scales(1, {3, 4, 3});
+    scales(1, {4, 4, 4});
+    scales(~uint32_t(0), {5, 5, 5});
+    scales(0x55555556u, {3, 3}); // Three times this count wraps to two in 32 bits.
+    scales(384, Words(384 * 3, 3));
+    Words layer(384 * 3, 5);
+    scales(384, layer);
+    layer.back() = 3;
+    scales(384, layer);
+    layer.back() = ~uint32_t(0);
+    scales(384, layer);
     // Walk to the next tensor boundary in wide arithmetic so neither padding nor size can wrap.
     const auto place = [&](uint64_t end, uint64_t bytes, uint64_t room) {
         in.push_back(7); put(in, end); put(in, bytes); put(in, room);
