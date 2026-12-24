@@ -17,7 +17,7 @@ from Rattle.talks.types use Running, Talks
 from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use eqb
 from std.Bool use Bool, false, true, ◌||◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- Each conversation belongs to a connection that is there, or that `rest` still closes.
@@ -60,7 +60,9 @@ distinct-more (first ∷ rest) one is not =
 
 with-distinct : (number : ℕ) (end : Option End) (running : List Running) → are_distinct running ≡ true
     → are_distinct (running_with number end running) ≡ true
-with-distinct number None running is = grind (without-distinct number running is)
+with-distinct number None running is =
+    subst (λ all. are_distinct all ≡ true) (sym (append-nil (without_it number running)))
+      (without-distinct number running is)
 with-distinct number (Some end) running is =
     distinct-more (without_it number running) _ (without-distinct number running is) (is-gone number running is)
 
@@ -227,4 +229,6 @@ none-kept desk talks kept spots acts = here talks.running (λ number is. grind (
     here : (running : List Running) → ((number : ℕ) → is_running number running ≡ true → false ≡ true)
         → running ≡ []
     here [] _ = refl
-    here (one ∷ _) never = absurd (never one.number (grind))
+    here (one ∷ rest) never =
+        let first : is_running one.number (one ∷ rest) ≡ true = grind in
+        absurd (grind only (never one.number first))

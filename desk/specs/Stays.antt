@@ -14,7 +14,7 @@ from Rattle.drive.types use request-News as News
 from Rattle.intake.specs use settled as settled_draft
 from Rattle.intake.types use Draft, Task
 from Rattle.pace.specs use admitted, after_all, given
-from Rattle.pace.types use News as Paced, Rule, stream-Sent as Sent, stream-Stream as Stream
+from Rattle.pace.types use News as Paced, rule-Rule as Rule, stream-Sent as Sent, stream-Stream as Stream
 from Rattle.seat.specs use Moment, Place as Seated, drafted, requested, step
 from Rattle.seat.types use Limits
 from Rattle.tokens.specs.Words use Vocabulary
