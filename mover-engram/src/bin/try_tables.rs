@@ -24,7 +24,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tokens of a pass, and how many such passes. More than 192 are prompts, and only these use all readers of layer 1.
-const CASES: [(usize, usize); 8] = [(1, 100), (4, 100), (8, 100), (16, 100), (64, 100), (192, 50), (1000, 20), (8192, 5)];
+const CASES: [(usize, usize); 8] =
+    [(1, 100), (4, 100), (8, 100), (16, 100), (64, 100), (192, 50), (1000, 20), (8192, 5)];
 /// Between two passes, as if the GPU worked on one. A disk that has nothing to do may take a nap.
 const APART: Duration = Duration::from_millis(10);
 /// So many rows of the first pass of each case are read a second time.
