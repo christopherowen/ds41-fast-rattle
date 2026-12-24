@@ -182,8 +182,10 @@ neighbour that hands it over. So a message has the rank, and the cable with its 
 
 Its thread `sparknet-proxy` sleeps without a limit once the CPUs have had nothing to exchange for 0.5 s. This is the
 only such sleep: `sparknet-mesh` and this package's own thread nap for 0.05 to 1 ms at most. So a lost wake would
-stop an exchange until this rank begins the next one. By the code of v0.8.0 none is lost, on ARM64 either. The lines
-are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
+stop an exchange until this rank begins the next one. By the code of v0.8.0 none is lost, on ARM64 either. This is
+SparkNet's code, and nothing of ds41-fast's or ours. The lines are those of `_roce_proxy.c`. The instructions are what
+`aarch64-linux-gnu-gcc` 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) makes of them with the options of SparkNet's Makefile,
+`-O2 -std=gnu11 -Wall -Wextra -Werror -fPIC`:
 
 | The thread, `proxy_main` | | Whoever wakes it, `roce_host_op` and `roce_wake_all` | |
 | :--- | :--- | :--- | :--- |
@@ -203,6 +205,12 @@ are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
   thread. If S1 comes after that, the thread looks at "stop" behind S1 and S2 (`ldar`, 2017), and finds it. If S1
   comes before, the kernel compares as above. By the rules of C alone the second look wouldn't have to find it, since
   it is no `seq_cst` one, but the instructions leave no other way.
+
+The GCC of a Spark may be another one. `python3 tests/sparknet_sleep.py libsparknet_roce.so` reads the finished library
+there, and says YES if the instructions of these steps are the same or keep the same order. `sparknet_sleep_check.py`
+has tried it on 38 libraries. 15 are right ones, with `-O0` to `-O3` and for older and newer CPUs, and it said YES to
+all of them. In the others a step was weaker, was gone or had changed its place, or the names were taken out, and it
+said NO to each.
 
 x86-64 would hide a missing order, so running it there proves nothing about that. What a test there can show is each
 order in time. `run.py V asleep cables` holds both sides at nine places for up to 1 ms (`held.py`, a changed copy of

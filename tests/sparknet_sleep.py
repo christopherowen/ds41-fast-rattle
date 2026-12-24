@@ -109,6 +109,8 @@ def ways(root, enough):
         older = before.get(at, [])
         if at in starts and code[at][2] != root: older = older + [call for call, there, _ in called if there == at]
         if older: open_ += [(to, steps, had) for to in older]
+        # `root` has a copy of a small function's first part, and calls only the rest. The whole one is for others.
+        elif at in starts and code[at][2] != root: continue
         else: found.add(steps)
     return found
 
@@ -126,7 +128,8 @@ check("goes to sleep", ways("proxy_main", lambda steps: changes(steps[1:], "4"))
 check("has work and wakes it", ways("roce_host_op", lambda steps: changes(steps[1:], "8")), WAKES)
 check("stops it", ways("roce_stop", lambda steps: changes(steps, "4")), STOPS)
 
-made = sorted({found.decode() for found in re.findall(rb"GCC: \([^)]*\) [\d.]+|clang version [\d.]+", open(file, "rb").read())})
+names = re.findall(rb"GCC: \([^)]*\) [\d.]+|clang version [\d.]+", open(file, "rb").read())
+made = sorted({name.decode() for name in names})
 print("made by", " and ".join(made) or "an unknown compiler")
 for what, steps in forms: print(f"{what}: {show(steps)}")
 known = all(form in ("stlr", "ldar") or form.startswith("__aarch64_") for _, steps in forms for _, form in steps)
