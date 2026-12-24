@@ -3,9 +3,12 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from Prim.Native.String use String
 from Rattle.answers.specs.Frames use Event, Frame
+from Rattle.answers.specs.Input use is_empty, late, read
 from Rattle.answers.specs.Write use array, ascii, field, hex_digit, laters, listed, object, quoted, word
-from Rattle.answers.types use response_stream-Item as Item, response_stream-Output as Output, stream-Delta as Delta
+from Rattle.answers.types use
+    input-Input as Input, response_stream-Item as Item, response_stream-Output as Output, stream-Delta as Delta
 from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.core.specs.Text.Utf8 use encode_all
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
@@ -34,6 +37,10 @@ said_name = item_name "msg"
 -- A call has two names: that of the item, and the one that the answer of the tool must have.
 abbrev pub use_name : (seed : List ℕ) (n : ℕ) → List ℕ
 use_name = item_name "fc"
+
+-- The item of a custom tool.
+abbrev pub custom_name : (seed : List ℕ) (n : ℕ) → List ℕ
+custom_name = item_name "ctc"
 
 abbrev pub answer_name : (seed : List ℕ) (n : ℕ) → List ℕ
 answer_name = item_name "call"
@@ -79,6 +86,16 @@ call_item id answer name json = object [
   field "arguments" (quoted json)
 ]
 
+unfoldable pub custom_item : (id answer name input : List ℕ) → List ℕ
+custom_item id answer name input = object [
+  field "id" (quoted id),
+  field "type" (word "custom_tool_call"),
+  field "status" (word "completed"),
+  field "call_id" (quoted answer),
+  field "name" (quoted (encode_all name)),
+  field "input" (quoted input)
+]
+
 -- Items that have only begun.
 
 unfoldable pub new_thought : (id : List ℕ) → List ℕ
@@ -109,6 +126,16 @@ new_call id answer name = object [
   field "arguments" (word "")
 ]
 
+unfoldable pub new_custom : (id answer name : List ℕ) → List ℕ
+new_custom id answer name = object [
+  field "id" (quoted id),
+  field "status" (word "in_progress"),
+  field "type" (word "custom_tool_call"),
+  field "call_id" (quoted answer),
+  field "name" (quoted (encode_all name)),
+  field "input" (word "")
+]
+
 -- ## Events
 
 -- What a client is told. `index` is the item's place in the answer.
@@ -118,9 +145,11 @@ pub data Told : Type 0 where
   MoreThought : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   MoreSaid : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   MoreArgs : (id : List ℕ) (index : ℕ) (json : List ℕ) → Told
+  MoreInput : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   AllThought : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   AllSaid : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   AllArgs : (id : List ℕ) (index : ℕ) (name json : List ℕ) → Told
+  AllInput : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
   PartDone : (id : List ℕ) (index : ℕ) (part : List ℕ) → Told
   Done : (index : ℕ) (item : List ℕ) → Told
 
@@ -156,12 +185,16 @@ told_frame at (MoreSaid id index text) = part_event "response.output_text.delta"
   [ field "content_index" (of_natural 0), field "delta" (quoted (encode_all text)), field "logprobs" (array []) ]
 told_frame at (MoreArgs id index json) =
     part_event "response.function_call_arguments.delta" at id index [ field "delta" (quoted json) ]
+told_frame at (MoreInput id index text) =
+    part_event "response.custom_tool_call_input.delta" at id index [ field "delta" (quoted text) ]
 told_frame at (AllThought id index text) = part_event "response.reasoning_text.done" at id index
   [ field "content_index" (of_natural 0), field "text" (quoted (encode_all text)) ]
 told_frame at (AllSaid id index text) = part_event "response.output_text.done" at id index
   [ field "content_index" (of_natural 0), field "text" (quoted (encode_all text)), field "logprobs" (array []) ]
 told_frame at (AllArgs id index name json) = part_event "response.function_call_arguments.done" at id index
   [ field "name" (quoted (encode_all name)), field "arguments" (quoted json) ]
+told_frame at (AllInput id index text) =
+    part_event "response.custom_tool_call_input.done" at id index [ field "input" (quoted text) ]
 told_frame at (PartDone id index part) =
     part_event "response.content_part.done" at id index [ field "content_index" (of_natural 0), field "part" part ]
 told_frame at (Done index item) = item_event "response.output_item.done" at index item
@@ -273,24 +306,43 @@ more_text text output = more_told output.seed (length output.items) text output.
 unfoldable pub with_text : (text : List ℕ) → Output → Output
 with_text text output = record output { sequence = output.sequence + 1; item = longer text output.item }
 
+abbrev pub is_among : (name : List ℕ) → List (List ℕ) → Bool
+is_among _ [] = false
+is_among name (one ∷ rest) = list_eq eqb name one || is_among name rest
+
+abbrev pub new_use : (custom : Bool) (seed : List ℕ) (names : ℕ) (name : List ℕ) → List ℕ
+new_use true seed names name = new_custom (custom_name seed (names + 2)) (answer_name seed (names + 1)) name
+new_use false seed names name = new_call (use_name seed (names + 2)) (answer_name seed (names + 1)) name
+
 -- A call has the number of its item. The name for its answer has the number before that.
 unfoldable pub calling : (name : List ℕ) → Output → List Told
-calling name output = [ Added (length output.items)
-  (new_call (use_name output.seed (output.names + 2)) (answer_name output.seed (output.names + 1)) name) ]
+calling name output =
+    [ Added (length output.items) (new_use (is_among name output.custom) output.seed output.names name) ]
+
+abbrev pub use_of : (custom : Bool) (n : ℕ) (name : List ℕ) → Item
+use_of true n name = Item.Custom n name [] (Input.Starts 0) []
+use_of false n name = Item.Call n name []
 
 unfoldable pub called : (name : List ℕ) → Output → Output
 called name output = record output {
   names = output.names + 2;
   sequence = output.sequence + 1;
-  item = Item.Call (output.names + 2) name [];
+  item = use_of (is_among name output.custom) (output.names + 2) name;
 }
+
+-- A custom tool's client only gets the text in the arguments. A piece without any of it isn't told.
+abbrev pub input_told : (seed : List ℕ) (index n : ℕ) (text : List ℕ) → List Told
+input_told seed index n text = cond (is_empty text) [] [ MoreInput (custom_name seed n) index text ]
 
 abbrev pub args_told : (seed : List ℕ) (index : ℕ) (json : List ℕ) → Item → List Told
 args_told seed index json (Item.Call n _ _) = [ MoreArgs (use_name seed n) index json ]
+args_told seed index json (Item.Custom n _ _ input _) = input_told seed index n (read input json).0
 args_told _ _ _ _ = []
 
 abbrev pub longer_args : (json : List ℕ) → Item → Item
 longer_args json (Item.Call n name before) = Item.Call n name (before ++ json)
+longer_args json (Item.Custom n name before input told) =
+    let (text, next) = read input json in Item.Custom n name (before ++ json) next (told ++ text)
 longer_args _ item = item
 
 unfoldable pub with_args : (json : List ℕ) → Output → Output
@@ -299,15 +351,26 @@ with_args json output = record output {
   item = longer_args json output.item;
 }
 
+abbrev pub custom_told : (seed : List ℕ) (index n : ℕ) (name text : List ℕ) → List Told
+custom_told seed index n name text = [
+  AllInput (custom_name seed n) index text,
+  Done index (custom_item (custom_name seed n) (answer_name seed (n - 1)) name text)
+]
+
+-- A custom tool gets what its client was told, and what that hasn't been told yet.
 abbrev pub call_told : (seed : List ℕ) (index : ℕ) (whole : Bool) → Item → List Told
 call_told seed index true (Item.Call n name json) = [
   AllArgs (use_name seed n) index name json,
   Done index (call_item (use_name seed n) (answer_name seed (n - 1)) name json)
 ]
+call_told seed index true (Item.Custom n name json input told) =
+    let more = late input told json in
+    input_told seed index n more ++ custom_told seed index n name (told ++ more)
 call_told _ _ _ _ = []
 
 abbrev pub is_whole : (whole : Bool) → Item → Bool
 is_whole true (Item.Call _ _ _) = true
+is_whole true (Item.Custom _ _ _ _ _) = true
 is_whole _ _ = false
 
 -- A call that isn't whole makes the answer a broken one. A whole one ends the answer, if the request allows no more

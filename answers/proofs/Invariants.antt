@@ -46,6 +46,21 @@ tidy-trimmed = record {
 abbrev pub tidy-meant {𝓁} : given.tidy-meant-given {𝓁, _}
 tidy-meant = record { loop-code = λ now. now.all ++ encode_all now.code-iterator ≡ encode_all now.args.text.now; }
 
+abbrev pub input-impl-Input-read {𝓁} : given.input-impl-Input-read-given {𝓁, _}
+input-impl-Input-read = record {
+  loop-c = λ now.
+      let rest = specs.Input.read now.self.old now.c-iterator in
+      let all = specs.Input.read now.args.self.old now.args.json.now in
+      (rest.1 ≡ all.1) × (now.out.old ++ rest.0 ≡ now.args.out.old ++ all.0);
+}
+
+abbrev pub response_stream-is_among {𝓁} : given.response_stream-is_among-given {𝓁, _}
+response_stream-is_among = record {
+  loop-one = λ now.
+      specs.ResponseStream.is_among now.args.name.now now.one-iterator
+      ≡ specs.ResponseStream.is_among now.args.name.now now.args.names.now;
+}
+
 -- What is still to be written of some values.
 abbrev pub left : (first : Bool) → List (List ℕ) → List ℕ
 left first items = cond first (specs.listed items) (specs.laters items)

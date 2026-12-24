@@ -48,6 +48,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
 | 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
+| 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 
 ## 1. Some long continuations are refused
 
@@ -438,9 +439,30 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
 | `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
 | `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
+| `src/engine/04_net_helpers.cuh:28` | The port in the list of ranks is read with `atoi`, so `29610abc` counts as 29610. A comma at the end of the list is ignored too |
 | `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
+| `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
+
+## 36. A silent connection blocks the start
+
+`src/engine/06_cluster_mesh.cuh`, `src/engine/04_net_helpers.cuh:95`
+
+Rank 0 waits up to 180 s for the others to connect. What it reads after that has no limit: `recv_all` waits until the
+bytes are there or the connection ends. The greetings (`:4638`, and on the other side `:4695`), the barrier before the
+network cards (`:4711`) and the agreement on the settings (`:924`, `:950`) all use it. So a rank that hangs there, or whose
+computer is gone, keeps the others waiting until somebody stops them, and nothing is written.
+
+Rank 0 also takes the first connection that comes to a rank's port and closes the port then (`:4608`). If that was somebody
+else, a port scanner for example, the real rank can't get in any more. If the stranger says nothing, rank 0 waits for ever.
+If it says something else, the start fails.
+
+Two smaller things are in the same lines. Rank 0 doesn't look whether its answer to the agreement could be sent, and goes on
+(`:943`). And a worker takes the greeting from any rank, since it compares all fields but that one (`:4699`).
+
+In the port each of these waits has a deadline. Rank 0 keeps its port open until the right rank has greeted it, and both
+sides check who greets.
 
 ## Kernels that nothing launches
 

@@ -541,6 +541,21 @@ to do for it has the package's number:
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
 
+## What the comparison found since
+
+The comparison on all four ranks ended without a difference on 2026-12-23. After that these errors were found, which it had
+not shown:
+
+| What | Why it wasn't seen | State |
+| :--- | :--- | :--- |
+| In a pass with two batches that began at an odd position, rows of the second batch took a wrong partner for their entry. The numbers were wrong, without an error | No prompt of the test began at an odd position | Repaired. Nine such chunks, with up to 16,384 rows, ask for the same as in ds41-fast on all four ranks |
+| The second step of the experts took 16 rows of an expert at once in prompts of more than 48 rows, where ds41-fast takes 32, and had the wrong grid for fewer | The rule had the same wrong name | Repaired on a branch, being tested |
+| In prompts of up to 128 rows the mixes of a layer begin after the wait for the other ranks, and in ds41-fast before it. That only costs time | The stand-in for the ring writes one line for both | Open |
+
+The comparison also left out lines of ds41-fast that no rule names, without saying so. None of those that were hidden
+changes a result, but for the rows of images, which aren't ported. With the ring's own code in place of the stand-in it
+still ends with differences on all four ranks. Most are names, and rules that are missing.
+
 ## What is left
 
 Five packages, which can be worked on at the same time. Each has its own files here and in `tests/trace/same`. In
@@ -571,7 +586,7 @@ Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the c
 here.
 
 As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
-for what `tests/trace/same` gives a reason for. `compare.py` names the phases that only one of them has: it can't compare
+for what `tests/trace/same` gives a reason for, and for [these](#what-the-comparison-found-since). `compare.py` names the phases that only one of them has: it can't compare
 those. Which bytes the kernels then make isn't in a trace, and neither is what the other ranks really send.
 
 Notes for them:

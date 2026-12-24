@@ -11,9 +11,9 @@ from Rattle.answers.crate.proofs.Items use
 from Rattle.answers.crate.proofs.Writing use laters-append
 from Rattle.answers.specs.ResponseStream use
     after, begin_events, beginning_said, beginning_thought, completed, end_event, call_item, call_over, called, calling,
-    closed, closing, counted, delta_after, delta_told, more_text, new_call, new_said, new_thought, numbered,
-    opening_said, opening_thought, said_item, tells_of, thought_item, told_frame, with_args, with_said, with_text,
-    with_thought
+    closed, closing, counted, custom_item, delta_after, delta_told, more_text, new_call, new_custom, new_said,
+    new_thought, numbered, opening_said, opening_thought, said_item, tells_of, thought_item, told_frame, with_args,
+    with_said, with_text, with_thought
 from Rattle.answers.specs.Responses use
     chosen_members, first_members, last_members, response, response_error, response_usage, status_after, status_name
 from Rattle.answers.types use responses-Status as Status
@@ -45,6 +45,14 @@ response_stream-call_json-returns it =
       it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, it.push_quoted-3.ensures.value,
       it.push.ensures.value, append_assoc)
 
+pub response_stream-custom_json-returns : goal.response_stream-custom_json-returns-goal
+unfolding custom_item
+response_stream-custom_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, it.push_quoted-3.ensures.value,
+      it.push.ensures.value, append_assoc)
+
 pub response_stream-new_thought_json-returns : goal.response_stream-new_thought_json-returns-goal
 unfolding new_thought
 response_stream-new_thought_json-returns it =
@@ -60,6 +68,13 @@ response_stream-new_said_json-returns it =
 pub response_stream-new_call_json-returns : goal.response_stream-new_call_json-returns-goal
 unfolding new_call
 response_stream-new_call_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-new_custom_json-returns : goal.response_stream-new_custom_json-returns-goal
+unfolding new_custom
+response_stream-new_custom_json-returns it =
     simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
       it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
       it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, append_assoc)
@@ -103,6 +118,18 @@ response_stream-push_more_said-returns it =
 pub response_stream-push_more_args-returns : goal.response_stream-push_more_args-returns-goal
 unfolding told_frame counted
 response_stream-push_more_args-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_more_input-returns : goal.response_stream-push_more_input-returns-goal
+unfolding told_frame counted
+response_stream-push_more_input-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_all_input-returns : goal.response_stream-push_all_input-returns-goal
+unfolding told_frame counted
+response_stream-push_all_input-returns it =
     simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
       it.extend_from_copies-2.ensures.value, append_assoc)
 

@@ -114,7 +114,8 @@ int main(int argc, char** argv) {
         if (!chance(3)) spoil(sent);
         read(sent, in, out, counts);
     }
-    const std::string name = std::string(argv[3]) + ".questions", answers = std::string(argv[3]) + ".answers";
+    const std::string stem = "masks_diff." + std::string(argv[2]);
+    const std::string name = stem + ".questions", answers = stem + ".answers";
     std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(in.data()), std::streamsize(in.size() * 4));
     if (std::system((std::string(argv[3]) + " < " + name + " > " + answers).c_str()) != 0) return std::puts("the program failed"), 1;
     std::ifstream file(answers, std::ios::binary);

@@ -5,9 +5,10 @@ four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a 
 function states what it does, and the build fails unless a proof shows that it does that.
 
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
-served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes the same calls as ds41-fast on each of
-the four ranks. The two haven't run together. What isn't there: a ring of cables in the `mover`, the engine's drafts, its
-pictures, and answers by a grammar. What there is:
+served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
+on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
+haven't run together. What isn't there: a ring of cables in the `mover`, the engine's drafts, its pictures, answers by a
+grammar, and the requests of `/v1/responses`. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -26,7 +27,7 @@ pictures, and answers by a grammar. What there is:
 | `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
-| `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it | Proved |
+| `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
 | `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For plain text; drafts, branches, grammars and images are missing |
@@ -50,17 +51,17 @@ pictures, and answers by a grammar. What there is:
 | `recall` | Which stored conversation a prompt gets back: the one that leaves the fewest rows. What to read into which place, so that nothing is overwritten that the GPU still copies, and when to give up. How fast to write, which slot is stored next, and that all ranks use the same record or none does | Proved |
 | `calls` | The thinking, the text and the tool calls in what the model writes, whole or as it comes. A call that is written as it should be is found as it is. However the text is cut into pieces, the events are in the end the same. What was sent is never taken back, nothing is lost or sent twice, and text waits only while it could still begin a marker | Proved |
 | `stops` | Where an answer ends: at the first stop sequence in its text, or because the engine is done. The text that is sent is exactly the text before that, and it waits only while it could still begin a stop sequence | Proved |
-| `answers` | The answers of the OpenAI and Anthropic interfaces, whole and as a stream, byte for byte. A JSON reader gets each text back as it was. A client can take the events apart again, whatever the model or a request wrote. A client that puts the pieces of a call or a text together has in the end what the whole answer has | Proved. The reader of JSON is not here yet, so the calls of custom tools in `/v1/responses` are missing |
+| `answers` | The answers of the OpenAI and Anthropic interfaces, whole and as a stream, byte for byte. A JSON reader gets each text back as it was. A custom tool gets the text that the model wrote for it, however its call was cut. A client can take the events apart again, whatever the model or a request wrote. A client that puts the pieces of a call or a text together has in the end what the whole answer has | Proved |
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
 | `gauges` | What the server counts itself, and the whole answer to `/metrics`. Whoever reads the text line by line finds each name with its number, and no others. The server's numbers follow from all that has happened. Each bucket has the count of all times up to its bound. In the text no bucket has less than the one before it, and the last one has the count of all. Fractions have the digits that `{:.6}` gives, and the text has at most 12,000 bytes | Proved, without floats |
 | `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved. DeepSeek's own file hasn't been tried |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
-| `intake` | From the bytes of a request to what the engine gets: its prompt as tokens, and how the answer is to look | Proved. Pictures are refused until the engine has them |
-| `job` | What a client gets for the engine's tokens: they become text, the text is cut at the first stop sequence, and calls and thoughts are found in it. An answer waits until all is there, or goes out as it comes | Proved |
-| `seat` | One connection, from its first byte to its last. Whatever happens, its client gets one answer at most, and that is the one to its own request | Proved |
-| `desk` | All connections, and what the engine is asked for them. Each event goes to its own connection. When the engine ends, everybody who waits for it hears so | Proved |
-| `door` | The sockets of the clients. One thread does all of it, and no call waits | Proved that it never panics and that no call goes wrong. Not proved: that a client gets all bytes that `desk` has for it |
+| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. `/v1/responses` isn't there yet, nor grammars and the pixels of pictures |
+| `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
+| `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
+| `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
+| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, and no number overflows. Not proved: that a socket gets the bytes that `desk` has for it |
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
@@ -86,10 +87,15 @@ adds a small verified backend for ARM64 Linux. `tools/arm64.sh` uses it to make 
 proof checker that Rattle is built on, checks that these bytes, run by Linux, keep the program's claim. Neither
 Rattle's compiler nor the backend has to be right for that.
 
-Two programs are proved so far. The claim of `passes` is all that it is for. `tests/serve_run` has the whole step loop,
-with every crate that it needs. Its claim is only that it never panics, uses no memory that it doesn't have, and does
-nothing but read its input and write its output. That its tokens are right is proved of the Rattle code, not named in the
-claim.
+Three programs are proved so far:
+
+- `engine`, the whole engine but for the movers: the server, the step loop, and what the ranks say to each other. Its claim
+  is that it never panics, uses no memory that it doesn't have, and makes only system calls that Rattle allows, with
+  buffers of its own. What it says to clients, ranks and movers is proved of the Rattle code, not named in the claim.
+- `tests/serve_run`, the step loop alone, with the same claim, and it only reads its input and writes its output.
+- `passes`, whose claim is all that it is for.
+
+All ranks run the same `engine`. What the movers do on the GPU isn't proved.
 
 What does have to be right: the claim itself (a program's folder `claim` and the specs that it names), the models of ARM64's
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
@@ -107,6 +113,7 @@ research preview that its authors say isn't maintained or audited.
 | `pool` | `Ds41KvPool` with a simulated GPU | 4.7 million operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
 | `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns and 640,000 page counts, all the same |
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
+| `begin` | What `ds41_submit` does before a request has a slot, with `ParkedSlotPrefixManager`, `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor` and the limits on parked slots, and a simulated mover | 480,000 requests in 1.5 million passes. The same, with [some differences on purpose](docs/port.md) |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
 | `wire` | The C++ encoders and decoders, which way a message goes, and what goes along with it | 4.2 million requests. The same, but `wire` refuses more of the messages with a changed word |
@@ -166,8 +173,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | Part | Refused | The others |
 | :--- | :--- | :--- |
 | `pool` | 38 of 38 | |
-| `admit` | 73 of 73 | |
+| `admit` | 95 of 95 | |
 | `resume` | 55 of 55 | |
+| `begin` | 50 of 50 | |
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
 | `serve` | 59 of 59 | |
@@ -263,7 +271,7 @@ python3 tests/mutants.py pool                                          # puts bu
 ```
 
 The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
-does both for those with the server, `tests/*_diff.rs`.
+does both for some of those with the server. `tests/compare_all.py` does it for all, and says which program each one ran.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 

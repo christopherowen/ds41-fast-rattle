@@ -21,6 +21,15 @@ ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
 
+Compare the files after copying. A table of the Engram that has no header doesn't say which rank it is for. If two nodes have
+each other's, the engine starts, and its answers are wrong. So make a list where the files were made, copy it with them, and
+check it on each node. It has to name six files there, the three of all nodes and the three of its rank:
+
+```sh
+cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
+cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+```
+
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
 writes as much again, which slows down anything else that uses the disk.
 

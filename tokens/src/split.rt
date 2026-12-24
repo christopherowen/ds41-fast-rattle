@@ -67,8 +67,13 @@ pub(crate) fn piece(kinds: &[u32]) -> usize
 {
     let Some((&kind, rest)) = kinds.split_first() else { return 0 };
     if kind & NUMBER != 0 {
-        let more = run(rest, NUMBER);
-        return if more > 2 { 3 } else { 1 + more };
+        // Counting all digits that follow, for each three of them, would take a minute for a megabyte.
+        let Some((&second, rest)) = rest.split_first() else { return 1 };
+        if second & NUMBER == 0 {
+            return 1;
+        }
+        let Some((&third, _)) = rest.split_first() else { return 2 };
+        return if third & NUMBER == 0 { 2 } else { 3 };
     }
     if kind & HAN != 0 {
         return 1 + run(rest, HAN);

@@ -269,7 +269,8 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
 - A connection that closes cancels its request. So does the end of its time.
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
 - Reading a request, building its grammar and its tokens takes long for a large one. While that goes on, no order goes out.
-  So large bodies are read in pieces, between two events. How long a piece may take is measured, not proved.
+  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved.
+- When the engine is gone, whoever waits for it gets an error, and what a socket takes at once still goes out.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.
