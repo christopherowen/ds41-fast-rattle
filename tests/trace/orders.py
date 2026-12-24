@@ -2,10 +2,11 @@
 
 It checks the answers, that each call that fails reaches the engine as the last answer, that a slab for which there is
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,
-apart from `mover/src/orders.rs`.
+apart from `mover/src/orders.rs`. It does all that as each rank, for which `{rank}` in its arguments stands.
 """
 import os, re, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+import ranks
 from failures import calls_of, each_failure
 
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
@@ -13,6 +14,7 @@ KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
 DONE, FULL, TOKENS, DRAFTS, FAILED = range(1, 6)
 EXPERTS = 32
 
+RANK = ranks.each()
 out, pack, program = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
 def message(kind, *words):
@@ -23,7 +25,7 @@ def text(string):
     data = string.encode()
     return (len(data), *struct.unpack(f'<{(len(data) + 3) // 4}I', data + b'\0' * (-len(data) % 4)))
 
-def load(rank=0, name=pack):
+def load(rank=RANK, name=pack):
     return message(LOAD, rank, 16384, 819456, 2048, 0, *text(name))
 
 def give(data, fail='', out=out):
@@ -83,7 +85,7 @@ for what, data, answers in [
         ('a huge message', struct.pack('<2I', WARM, 1 << 31) + stop, 0),
         ('an order before the first', work[0] + stop, 0),
         ('two times the first', load() * 2 + stop, 1),
-        ('another rank', load(rank=1) + stop, 0),
+        ('another rank', load(rank=(RANK + 1) % 4) + stop, 0),
         ('no pack', load(name='/nothing') + stop, 0),
         ('the experts of no pass', load() + message(EXPERTS) + stop, 1),
         ('the experts of a row', load() + message(EXPERTS, 0) + stop, 1),
@@ -159,5 +161,4 @@ def run(fail, out):
 # `failures.py` with `traced` lets the calls of the first order fail. A slab without memory is no failure: see above.
 give(load() + stop)
 wrong += each_failure(out, run, calls_of(out), apart=['cuMemCreate'])
-print('FAIL' if wrong else 'PASS')
-sys.exit(wrong > 0)
+ranks.end(wrong, f'{wrong} cases and failures went wrong')

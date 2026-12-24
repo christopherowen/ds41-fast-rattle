@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
     recorder: Recorder,
+    rank: u32,
     memory: Memory,
 }
 
@@ -42,13 +43,13 @@ enum Given {
 use Given::{At, Number};
 
 impl Told {
-    fn new(recorder: Recorder, device: &Device) -> Result<Self> {
+    fn new(recorder: Recorder, rank: u32, device: &Device) -> Result<Self> {
         let made = |name| -> Result<_> {
             let bytes = device.zeros::<u8>(name, 1 << 16)?;
             device.settle()?;
             bytes.open()
         };
-        Ok(Self { recorder, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
+        Ok(Self { recorder, rank, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
     }
 
     fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
@@ -163,8 +164,8 @@ impl Ring for Told {
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
-        let at = At(all.cu_deviceptr());
-        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+        let (at, each) = (all.cu_deviceptr(), all.len() as u64 / 4);
+        self.tell(Some(on), "gather", &[At(at + self.rank as u64 * each), At(at), Number(each)])
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -658,7 +659,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
-            let told = Rc::new(Told::new(recorder, device)?);
+            let told = Rc::new(Told::new(recorder, rank, device)?);
             match folder {
                 Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
                 None => Ok((told.clone(), told)),
