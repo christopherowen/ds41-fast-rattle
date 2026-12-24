@@ -10,6 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -39,7 +40,9 @@ What a test does, for each of its cases:
   This doesn't show that `ptxas` does the same with both. `pairs.py` does, see below.
 - A kernel can be launched while the one before still runs, and then waits for it (`griddepcontrol.wait`). It fails if the C++
   waits and the Rust doesn't, or if the Rust reads or writes a buffer before that and the C++ only after. It also fails if only
-  one of them lets the next kernel start early. `early='...'` says why it's fine.
+  one of them lets the next kernel start early. `early='...'` says why it's fine. A buffer that no launch writes, like the
+  weights, may be read at any time: the test marks it with `fixed(...)`, and fails if a kernel writes to it. `rules.py` tests
+  all this with small kernels.
 - Each test of `moe.py` has one more case, whose inputs also have infinities, NaNs, floats without a leading bit, and the
   first and last codes and scales (`STRANGE` in `inputs.py`). `moe.py strange` runs all cases with such
   inputs.

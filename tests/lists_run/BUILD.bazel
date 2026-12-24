@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads `tokenizer.json` for tests/lists_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "lists_run",
+    deps = [
+        "//lists",
+        "//tests/frames",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

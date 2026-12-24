@@ -1,0 +1,768 @@
+//! Attention for a few rows of slots that write: in decode passes. Every rank has all rows, but makes only a quarter of
+//! what their queries and keys come from, and the kernel that makes it puts it right into the ring's memory. The parts
+//! of `run_attention_sublayer` in `src/runtime/25_attention.cuh` without `force_prefill_kernels`.
+//!
+//! A layer in which entries are made does that on `side.aux`, from the same rows, while the queries are on their way.
+//! And up to eight rows, each rank also makes only a quarter of the mixes, which goes to the others with its part of
+//! the queries.
+//!
+//! These launches are in graphs. What they are chosen by is in `Alike`, or the same for every pass.
+
+use super::index::{self, Chosen};
+use super::search::{Asking, Places};
+use super::{Attention, Choosing, HEADS_ROW, JOINED, SCORE, Spread, To, source_for, speeds_of, whole};
+use crate::check;
+use crate::device::{Device, Event};
+use crate::error::Result;
+use crate::kernels::On;
+use crate::layers::mixes::Half;
+use crate::layers::plan::FEW;
+use crate::layers::{
+    EPSILON, Halves, Rows, SHARED_JOINED, SHARED_KEYS, SHARED_QUERIES, SHARED_SEARCH, SHARES_MIXES,
+};
+use crate::long::TOP;
+use crate::memory::{Buffer, Open, Write};
+use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, LAYERS, QUERY, RANKS, SCALED, WINDOW};
+use crate::packed::Packed;
+use crate::pass::{Alike, Part, Pass};
+use crate::ring::Sent;
+use crate::slots::{Slots, TABLE};
+use crate::tiles::GROUPS;
+use crate::weights::{self, Mix, Weights};
+use ds41_attention::flash::Entry;
+use ds41_common::Quad;
+use ds41_ring::state::op;
+
+/// What a rank makes of a row: numbers for its queries, and of its key and value.
+const QUERIES: usize = QUERY / RANKS;
+const KEYS: usize = HEAD_WIDTH / RANKS;
+/// The numbers of the mixes that it makes for a row in three groups, counted in halves of a word as the others are.
+const MIXES: usize = 3 * 24 * 2;
+/// The blocks that make both.
+const PROJECTS: usize = (QUERIES + KEYS) / 8;
+const SHARES: usize = 3 * 10;
+/// The heads of a rank, and the numbers of a row on its way back.
+const OWN: usize = HEADS / RANKS;
+const PART: usize = JOINED / RANKS;
+/// Up to so many rows a kernel begins while the one before it still runs, and the entries of a row are read in parts.
+const EARLY: usize = 64;
+/// How many blocks share the entries that a head reads, and the bytes that each of them leaves for a head.
+const SPLITS: usize = 3;
+const SPLIT: usize = 2048;
+/// Up to so many rows, the first matrix of the way back comes into the L2 cache while the heads are at work, a line
+/// after so many nanoseconds. `p20b_attn_window_l2pf_kernel`.
+const AHEAD: usize = 12;
+const PAUSE: u32 = 128;
+/// And up to so many, the ring's kernel reads the first bytes of the matrix that makes the queries while it waits.
+const WAITS: usize = 16;
+const WAITS_BYTES: usize = 8 << 20;
+/// Up to so many rows the window is written together with the heads' outputs.
+const TOGETHER: usize = 128;
+/// Room in shared memory for the extra exponents of a tile, in words, and a block that goes around in less.
+/// `kRingWords`.
+const ROOMS: [usize; 2] = [648, 1608];
+const CIRCLE: usize = 256;
+
+/// What these kernels need besides.
+pub(super) struct Few {
+    layers: Vec<Layer>,
+    /// Where the chosen entries of each row are in `Slots::entries`. `d_topk_phys`.
+    found: Buffer<i32>,
+    /// How many blocks have done their part of the mixes. `d_mhc_shard_grp_ctr`.
+    groups: Buffer<u32>,
+    /// Which number the ring's send has that two kernels share. `d_mhc_shard_seq`.
+    told: Open,
+    /// The rows are there for `side.aux`, and this rank's mixes are made. `ev_l2pf_trigger` and `ev_mhc_shard_tx_done`.
+    begins: Event,
+    shared: Event,
+}
+
+/// And for each layer.
+struct Layer {
+    /// This rank's columns of the last matrix.
+    out: Packed,
+    /// The matrix that makes the queries for the index.
+    queries: Option<Packed>,
+}
+
+impl Few {
+    pub fn new(device: &Device, on: On<'_>, weights: &Weights) -> Result<Self> {
+        let which = weights.rank * PART..(weights.rank + 1) * PART;
+        let layer = |(at, layer): (usize, &weights::Layer)| {
+            let name = format!("layers.{at}.attn");
+            let out = &layer.attention.out;
+            let queries = layer.chooser.as_ref().map(|chooser| {
+                Packed::new(device, on, &format!("{name}.indexer.wq_b"), &chooser.queries, QUERY)
+            });
+            let queries = queries.transpose()?;
+            if let Some(queries) = &queries {
+                index::fits(queries)?;
+            }
+            let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, JOINED, which.clone())?;
+            Ok(Layer { out, queries })
+        };
+        let layers = weights.layers.iter().enumerate().map(layer).collect::<Result<_>>()?;
+        let told = device.zeros::<u64>("d_mhc_shard_seq", 1)?;
+        device.settle()?;
+        Ok(Self {
+            layers,
+            found: device.zeros("d_topk_phys", FEW * TOP)?,
+            groups: device.zeros("d_mhc_shard_grp_ctr", 9)?,
+            told: told.open()?,
+            begins: device.event("ev_l2pf_trigger")?,
+            shared: device.event("ev_mhc_shard_tx_done")?,
+        })
+    }
+}
+
+/// Where the number of the send goes that two kernels share.
+fn tells(told: &Open) -> Result<Write<'_, u64>> {
+    // SAFETY: both kernels get this while they run at the same time, and count their blocks together. Only the last
+    // block of all writes it. `balance_sent` waits for both before a kernel reads it.
+    unsafe { told.plain_mut(..) }
+}
+
+impl Rows {
+    /// Makes this rank's part of the mixes of up to eight rows on `side.mhc`, and puts it into the ring's memory behind
+    /// its part of the queries. `rt_mhc_shard_split30_dmr_kernel`.
+    fn send_mixes(&mut self, on: On<'_>, mix: &Mix, rank: usize, m: usize, few: &mut Few) -> Result<()> {
+        let (On { kernels, ring, .. }, stream, memory) = (on, &on.side.mhc, on.ring.memory()?);
+        on.stream.record(&self.fork)?;
+        stream.wait_for(&self.fork)?;
+        let Few { groups, told, shared, .. } = few;
+        let program = &kernels.streams.project_share;
+        program.project_share(
+            stream,
+            &*kernels.two([3, 10], [128, 1], |shape| program.prepare_project_share(shape))?,
+            &*stream.read(&self.streams, ..m * 4 * HIDDEN)?.of()?,
+            &*stream.read(&mix.function, ..)?.of()?,
+            m as u32,
+            &mut *stream.write(&mut self.parts, ..m * 24 * 10)?,
+            &*stream.write(groups, ..)?.shared()?,
+            rank as u32,
+            &*memory.control()?,
+            &*memory.state()?,
+            &*memory.waves()?,
+            &*memory.slab()?,
+            (m * (QUERIES + KEYS) / 2) as u32,
+            (PROJECTS + SHARES) as u32,
+            (m * (QUERIES + KEYS + MIXES)) as u64,
+            ring.flags()?,
+            &mut *tells(told)?,
+        )?;
+        stream.record(shared)
+    }
+
+    /// Balances the mixes when those of all ranks are there. If the pass or a graph `starts` here, nobody has found the
+    /// size of the rows yet. `rt_mhc_shard_dmr_rx_sinkhorn_kernel`.
+    fn balance_sent(&mut self, on: On<'_>, mix: &Mix, starts: bool, m: usize, few: &Few) -> Result<()> {
+        let (kernels, stream, memory) = (on.kernels, &on.side.mhc, on.ring.memory()?);
+        on.stream.record(&self.fork)?;
+        stream.wait_for(&self.fork)?;
+        if starts {
+            self.measure(On { stream, ..on }, m)?;
+        }
+        // SAFETY: the kernels that write it have ended: `run_few` waited for one, and `fork` came after the other.
+        let told = unsafe { few.told.plain::<u64>(..) }?;
+        let program = &kernels.streams.project_shares;
+        program.balance_shares(
+            stream,
+            &*kernels.one(1, 128, |shape| program.prepare_balance_shares(shape))?,
+            &*memory.state()?,
+            &*memory.slab()?,
+            &*told,
+            (m * (QUERIES + KEYS) / 2) as u32,
+            m as u32,
+            &*stream.read(&self.scale, ..m)?,
+            &*stream.read(&mix.scale, ..)?,
+            &*stream.read(&mix.base, ..)?,
+            &mut *stream.write(&mut self.next_weighed, ..m * 4)?,
+            &mut *stream.write(&mut self.shares, ..m * 4)?,
+            &mut *stream.write(&mut self.crossed, ..m * 16)?,
+        )?;
+        stream.record(&self.mixed[Half::Attention as usize])
+    }
+}
+
+impl Attention {
+    /// From `rows.codes`, and from `rows.input` in layers that make entries or choose some. It finds the mixes after
+    /// this half of the layer too. The sum is still on its way: `Sent` says how, so that the kernel that waits for it
+    /// can go on with the streams.
+    pub fn run_few(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    ) -> Result<Sent> {
+        let On { kernels, stream, side, ring } = on;
+        let (m, number, rank, alike) = (half.rows(), half.layer, weights.rank, pass.alike()?);
+        check!(half.from == 0 && half.kept() == m && m == alike.rows, "only {m} of {} rows in a graph", alike.rows);
+        let (layer, shares_mixes) = (&weights.layers[number], m <= SHARES_MIXES);
+        let (own, mix) = (&layer.attention, &layer.attention_mix);
+        if layer.compressor.is_some() {
+            stream.record(&self.few.begins)?;
+            side.aux.wait_for(&self.few.begins)?;
+            self.compress_whole(On { stream: &side.aux, ..on }, layer, number, 0..m, 0, slots, pass, rows)?;
+            side.end_aux()?;
+        }
+        if shares_mixes {
+            rows.send_mixes(on, mix, rank, m, &mut self.few)?;
+        }
+        self.few.project(on, own, rank, m, shares_mixes, rows)?;
+        let count = m * if shares_mixes { QUERIES + KEYS + MIXES } else { QUERIES + KEYS };
+        if shares_mixes {
+            stream.wait_for(&self.few.shared)?;
+        }
+        let ahead = (m <= WAITS).then(|| stream.read(&own.up.weight, ..WAITS_BYTES)).transpose()?;
+        ring.wait_placed(stream, count, ahead.as_ref())?;
+        if shares_mixes {
+            rows.balance_sent(on, mix, half.starts, m, &self.few)?;
+        }
+        self.norms_few(on, own, number, m, pass, rows)?;
+        self.queries_few(on, own, number, rank, m, pass, rows)?;
+        if !shares_mixes {
+            rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
+        }
+        if layer.compressor.is_some() {
+            side.wait_for_aux(stream)?;
+        }
+        if let Some(chooser) = &layer.chooser {
+            self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
+        }
+        if m <= AHEAD {
+            stream.record(&self.few.begins)?;
+            side.aux.wait_for(&self.few.begins)?;
+            let (program, beside, bytes) = (&kernels.moe.beside, &side.aux, own.join.weight.len() / RANKS);
+            program.prefetch_two(
+                beside,
+                &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
+                &*beside.read(&own.join.weight, rank * bytes..rank * bytes + bytes / RANKS)?,
+                &*beside.nothing()?,
+                PAUSE,
+                false,
+                false,
+                true,
+            )?;
+        }
+        self.attend_few(on, own, number, rank, alike, slots, pass, rows)?;
+        if m > SHARES_MIXES {
+            ring.begin_waves(stream, m, true, false)?;
+        }
+        join(on, own, rank, m, rows)?;
+        self.few.layers[number].send(on, own, rank, m, rows)?;
+        Sent::of(ring, m, false)
+    }
+
+    /// Norms what the queries and the rows' own keys come from, when it is there, and makes it ready for the next
+    /// products. `rt_fused_qkv_post_norms_pdl_p15i_kernel`.
+    fn norms_few(
+        &self, on: On<'_>, own: &weights::Attention, number: usize, m: usize, pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let (most, memory) = (rows.scale.len(), ring.memory()?);
+        let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + m * 2 * QUERY;
+        let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
+        let ([], [queries, keys]) = stream.parts(&mut rows.shared, [], [queries, keys])?;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident) => {{
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([2, m], [256, 1], |shape| program.$prepare(shape))?,
+                    &*stream.nothing()?,
+                    &*memory.state()?,
+                    &*memory.slab()?,
+                    &mut *queries.of()?,
+                    &mut *keys.of()?,
+                    &*stream.read(&own.query_norm, ..)?.of()?,
+                    &*stream.nothing()?,
+                    &*stream.read(&own.key_norm, ..)?,
+                    &*pass.read(stream, Part::Positions)?.of()?,
+                    &*self.speeds_of(stream, number)?,
+                    &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
+                    &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
+                    m as u32,
+                    EPSILON,
+                )?
+            }};
+        }
+        if m <= EARLY {
+            launch!(norm_projections_early, prepare_norm_projections_early)
+        } else {
+            launch!(norm_projections_shared, prepare_norm_projections_shared)
+        }
+        Ok(())
+    }
+
+    /// The queries of this rank's heads, in the kernel that also turns their last 64 numbers.
+    /// `rt_linear_mxfp8_tc_decode_p12_kernel`.
+    #[allow(clippy::too_many_arguments)]
+    fn queries_few(
+        &self, on: On<'_>, own: &weights::Attention, number: usize, rank: usize, m: usize, pass: &Pass,
+        rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (made, k) = (HEADS_ROW / RANKS, (QUERY / SCALED) as u32);
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $threads:literal, $wide:literal, $tall:literal) => {{
+                let program = &kernels.streams.$name;
+                let blocks = [made / $wide, m.div_ceil($tall)];
+                program.$name(
+                    stream,
+                    &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
+                    &*stream.read(&rows.codes, ..m * QUERY)?.of()?,
+                    &*stream.read(&rows.scales, ..m * QUERY / SCALED)?.of()?,
+                    &*stream.read(&own.up.weight, ..)?.of()?,
+                    &*stream.read(&own.up.scale, ..)?.of()?,
+                    &mut *stream.write(&mut rows.shared, ..m * 2 * made)?.of()?,
+                    &*pass.read(stream, Part::Positions)?.of()?,
+                    &*self.speeds_of(stream, number)?,
+                    HEAD_WIDTH as u32,
+                    m as u32,
+                    made as u32,
+                    k,
+                    (rank * made) as u32,
+                    0,
+                    k,
+                    k,
+                    0,
+                    made as u32,
+                    0,
+                    0,
+                    1,
+                )?
+            }};
+        }
+        match m {
+            ..=8 => launch!(turned_8_wide_early, prepare_turned_8_wide_early, 128, 32, 8),
+            ..=16 => launch!(turned_16_wide_early, prepare_turned_16_wide_early, 128, 32, 16),
+            ..=32 => launch!(turned_32_wide_early, prepare_turned_32_wide_early, 256, 32, 32),
+            ..=48 => launch!(turned_48_wide_early, prepare_turned_48_wide_early, 192, 16, 48),
+            ..=EARLY => launch!(turned_64_wide_early, prepare_turned_64_wide_early, 256, 16, 64),
+            _ => launch!(turned_64, prepare_turned_64, 256, 16, 64),
+        }
+        Ok(())
+    }
+
+    /// All rows choose their entries, and find them.
+    #[allow(clippy::too_many_arguments)]
+    fn choose_few(
+        &mut self, on: On<'_>, chooser: &weights::Chooser, number: usize, alike: Alike, slots: &Slots, pass: &Pass,
+        rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (m, source) = (alike.rows, source_for(number).unwrap_or(0));
+        let Self { chosen, tops, candidates, blocks, search, speeds, few, .. } = self;
+        let mut to = Chosen { tops, counts: chosen, at: 0, blocks, block_counts: candidates, blocks_at: 0 };
+        if if crate::model::halves(number) { alike.all_halved } else { alike.all_whole } {
+            index::all_of(on, pass.read(stream, Part::Positions)?.of()?, number, &mut to)?;
+        } else {
+            let asks = Choosing {
+                chooser,
+                layer: number,
+                spread: Spread::All,
+                rows: 0..m,
+                texts: Vec::new(),
+                // Not known in a graph. Only kernels for prompts ask for it.
+                entries: crate::work::LONGEST as usize,
+                codes: 0,
+                input: 0,
+                together: None,
+                tops: To::Pass(0),
+                blocks: To::Pass(0),
+            };
+            let (places, speeds) = (Places::Pass(pass), speeds_of(speeds, stream, number)?);
+            let queries = index::ask(on, &asks, few.layers[number].queries.as_ref(), places, &speeds, rows)?;
+            let asking = Asking {
+                places,
+                rows: 0..m,
+                texts: &[],
+                queries,
+                layer: number,
+                source,
+                entries: asks.entries,
+                together: None,
+            };
+            search.few(on, &asking, alike.some_far, pass, slots, rows, &mut to)?;
+        }
+        macro_rules! find {
+            ($name:ident, $prepare:ident) => {{
+                let program = &kernels.attention.$name;
+                program.$name(
+                    stream,
+                    &*kernels.one(m, 256, |shape| program.$prepare(shape))?,
+                    &*stream.read(&*to.tops, ..m * TOP)?,
+                    &*stream.read(&*to.counts, ..m)?.of()?,
+                    &*pass.read(stream, Part::Slots)?.of()?,
+                    &*stream.read(&slots.tables, ..)?,
+                    &mut *stream.write(&mut few.found, ..m * TOP)?,
+                    source as u32,
+                    TABLE as u32,
+                )?
+            }};
+        }
+        if m <= EARLY {
+            find!(find_entries_early, prepare_find_entries_early)
+        } else {
+            find!(find_entries, prepare_find_entries)
+        }
+        Ok(())
+    }
+
+    /// The scores of a rank's heads, and what they read. It ends in `rows.codes`, in fp8, and the slots keep the keys
+    /// of the rows. Three blocks share the entries that some heads of a row read, if there are any.
+    #[allow(clippy::too_many_arguments)]
+    fn attend_few(
+        &self, on: On<'_>, own: &weights::Attention, number: usize, rank: usize, alike: Alike, slots: &mut Slots,
+        pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (m, most, source) = (alike.rows, rows.scale.len(), source_for(number));
+        let queries = ..m * 2 * HEADS_ROW / RANKS;
+        let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
+        let start = most * SHARED_SEARCH;
+        let shares = start + FEW * 2 * OWN * SPLITS * SPLIT;
+        let splits = if source.is_some() { SPLITS } else { 1 };
+        let parts = [start..start + m * OWN * splits * SPLIT, shares..shares + m * OWN * splits * 8];
+        macro_rules! attend {
+            ($name:ident, $prepare:ident, $heads:literal, $bytes:literal) => {{
+                let program = &kernels.attention.$name;
+                let blocks = [splits * OWN / $heads, m];
+                let keys = keys.start..keys.end;
+                let ([queries, keys], [parts, shares]) =
+                    stream.parts(&mut rows.shared, [0..queries.end, keys], parts.clone())?;
+                program.$name(
+                    stream,
+                    &*kernels.two_sharing(blocks, [128, 1], $bytes, |shape| program.$prepare(shape))?,
+                    &*queries.of::<Quad>()?,
+                    &*keys.of::<Quad>()?,
+                    &*stream.read(&slots.ring, ..)?.of::<Quad>()?,
+                    &*pass.read(stream, Part::Window)?.of()?,
+                    -1,
+                    &*stream.read(&slots.entries, ..)?.of::<Entry>()?,
+                    &*stream.read(&slots.tables, ..)?,
+                    &*stream.read(&self.tops, ..m * TOP)?,
+                    &*stream.read(&self.chosen, ..m)?.of()?,
+                    &*if source.is_some() { stream.read(&self.few.found, ..m * TOP)? } else { stream.nothing()? },
+                    &*pass.read(stream, Part::Slots)?.of()?,
+                    &*pass.read(stream, Part::Positions)?.of()?,
+                    &*stream.read(&slots.reads, ..)?,
+                    &*stream.read(&own.sink, ..)?,
+                    &*stream.nothing()?,
+                    &*self.speeds_of(stream, number)?,
+                    &mut *stream.write(&mut rows.codes, ..m * JOINED)?.of()?,
+                    &mut *stream.write(&mut rows.scales, ..m * JOINED / SCALED)?.of()?,
+                    &mut *parts.of()?,
+                    &mut *shares.of()?,
+                    SCORE,
+                    OWN as u32,
+                    (rank * OWN) as u32,
+                    number as u32,
+                    LAYERS as u32,
+                    source.unwrap_or(super::SOURCES.len()) as u32,
+                    TABLE as u32,
+                    splits as u32,
+                )?
+            }};
+        }
+        // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once.
+        let heads = match (m, source.is_some()) {
+            (13.., _) => 16,
+            (..=4, true) | (2..=8, false) => 4,
+            (5..=7, true) if !alike.some_far => 4,
+            _ => 8,
+        };
+        // Several rows of a slot may read the same entries, and then a block looks for these first.
+        let same = source.is_some() && (4..=8).contains(&m);
+        match (heads, same) {
+            (4, false) => attend!(attend_4_early, prepare_attend_4_early, 4, 37760),
+            (4, true) => attend!(attend_4_shared_early, prepare_attend_4_shared_early, 4, 37760),
+            (8, false) => attend!(attend_8_early, prepare_attend_8_early, 8, 41856),
+            (8, true) => attend!(attend_8_shared_early, prepare_attend_8_shared_early, 8, 41856),
+            _ if m <= EARLY => attend!(attend_16_early, prepare_attend_16_early, 16, 50176),
+            _ => attend!(attend_16, prepare_attend_16, 16, 50176),
+        }
+        let commits = splits > 1 && m <= TOGETHER;
+        if splits > 1 {
+            macro_rules! join {
+                ($name:ident, $prepare:ident) => {{
+                    let program = &kernels.attention.$name;
+                    program.$name(
+                        stream,
+                        &*kernels.two([OWN, m], [128, 1], |shape| program.$prepare(shape))?,
+                        &*stream.read(&rows.shared, parts[0].clone())?.of()?,
+                        &*stream.read(&rows.shared, parts[1].clone())?.of()?,
+                        &*pass.read(stream, Part::Positions)?.of()?,
+                        &*self.speeds_of(stream, number)?,
+                        &mut *stream.write(&mut rows.codes, ..m * JOINED)?.of()?,
+                        &mut *stream.write(&mut rows.scales, ..m * JOINED / SCALED)?,
+                        &*if commits { stream.read(&rows.shared, keys.clone())?.of()? } else { stream.nothing()? },
+                        &mut *if commits {
+                            stream.write(&mut slots.ring, ..)?.of()?
+                        } else {
+                            stream.nothing_mut()?
+                        },
+                        &*if commits { pass.read(stream, Part::Slots)?.of()? } else { stream.nothing()? },
+                        number as u32,
+                        LAYERS as u32,
+                        OWN as u32,
+                        splits as u32,
+                    )?
+                }};
+            }
+            if m <= EARLY {
+                join!(join_splits_early, prepare_join_splits_early)
+            } else {
+                join!(join_splits, prepare_join_splits)
+            }
+        }
+        if !commits {
+            whole::commit(on, number, 0..m, keys, m > 1 && m <= WINDOW, slots, pass, rows)?;
+        }
+        Ok(())
+    }
+}
+
+impl Few {
+    /// This rank's quarter of what the queries and the rows' own keys come from, right into the ring's memory.
+    /// `rt_fused_qkv_shard_mxfp8_p12_kernel`.
+    fn project(
+        &self, on: On<'_>, own: &weights::Attention, rank: usize, m: usize, shares_mixes: bool, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let memory = ring.memory()?;
+        // With the mixes, the last block of both kernels sends both.
+        let (extra, count) =
+            if shares_mixes { (SHARES as u32, (m * (QUERIES + KEYS + MIXES)) as u64) } else { (0, 0) };
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $tall:literal) => {{
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([PROJECTS, m.div_ceil($tall)], [128, 1], |shape| program.$prepare(shape))?,
+                    &*stream.read(&rows.codes, ..m * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..m * HIDDEN / SCALED)?.of()?,
+                    &*stream.read(&own.down.weight, ..)?.of()?,
+                    &*stream.read(&own.down.scale, ..)?.of()?,
+                    &*stream.read(&own.keys.weight, ..)?.of()?,
+                    &*stream.read(&own.keys.scale, ..)?.of()?,
+                    &mut *stream.nothing_mut()?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    ring.flags()?,
+                    extra,
+                    count,
+                    &mut *if shares_mixes { tells(&self.told)? } else { stream.nothing_mut()? },
+                    m as u32,
+                    QUERIES as u32,
+                    KEYS as u32,
+                    (HIDDEN / SCALED) as u32,
+                    (rank * QUERIES) as u32,
+                    (rank * KEYS) as u32,
+                )?
+            }};
+        }
+        match m {
+            ..=8 => launch!(project_queries_8_wide_early, prepare_project_queries_8_wide_early, 8),
+            ..=16 => launch!(project_queries_16_wide_early, prepare_project_queries_16_wide_early, 16),
+            ..=32 => launch!(project_queries_32_wide_early, prepare_project_queries_32_wide_early, 32),
+            ..=48 => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
+            ..=EARLY => launch!(project_queries_64_wide_early, prepare_project_queries_64_wide_early, 64),
+            _ => launch!(project_queries_32, prepare_project_queries_32, 32),
+        }
+        Ok(())
+    }
+}
+
+/// The first product on the way back from the outputs of this rank's heads to a row, in fp8. Each eight heads have a
+/// matrix of their own.
+fn join(on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut Rows) -> Result<()> {
+    // What a rank has of the groups, and what each of them reads and makes.
+    const OWN_GROUPS: usize = GROUPS / RANKS;
+    const READS: usize = HEADS_ROW / GROUPS;
+    const MADE: usize = JOINED / GROUPS;
+    let On { kernels, stream, .. } = on;
+    let start = rows.scale.len() * SHARED_JOINED;
+    let (codes, scales) = (start..start + m * PART, start + m * PART..start + m * (PART + PART / SCALED));
+    let ([], [codes, scales]) = stream.parts(&mut rows.shared, [], [codes, scales])?;
+    let x = stream.read(&rows.codes, ..m * OWN_GROUPS * READS)?;
+    let x_scales = stream.read(&rows.scales, ..m * OWN_GROUPS * READS / SCALED)?;
+    let (k, stride) = ((READS / SCALED) as u32, (OWN_GROUPS * READS / SCALED) as u32);
+    macro_rules! launch {
+        (
+            $crate_:ident, $name:ident, $prepare:ident, $threads:literal, $wide:literal, $tall:literal $(, $last:expr)?
+        ) => {{
+            let program = &kernels.$crate_.$name;
+            let blocks = [MADE / $wide, m.div_ceil($tall) * OWN_GROUPS];
+            program.$name(
+                stream,
+                &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
+                &*x.of()?,
+                &*x_scales.of()?,
+                &*stream.read(&own.join.weight, ..)?.of()?,
+                &*stream.read(&own.join.scale, ..)?.of()?,
+                &mut *codes.of()?,
+                &mut *scales.of()?,
+                m as u32,
+                MADE as u32,
+                k,
+                (rank * PART) as u32,
+                0,
+                k,
+                stride,
+                k,
+                PART as u32,
+                MADE as u32,
+                MADE as u32,
+                $($last,)?
+            )?
+        }};
+    }
+    let groups = OWN_GROUPS as u32;
+    match m {
+        ..=8 => launch!(streams, coded_8_wide_early, prepare_coded_8_wide_early, 128, 32, 8, groups),
+        ..=16 => launch!(streams, coded_16_wide_early, prepare_coded_16_wide_early, 128, 32, 16, groups),
+        ..=32 => launch!(streams, coded_32_wide_early, prepare_coded_32_wide_early, 256, 32, 32, groups),
+        ..=48 => launch!(streams, coded_48_wide_early, prepare_coded_48_wide_early, 384, 32, 48, groups),
+        65..=96 => launch!(moe, decode_96x32_codes, prepare_decode_96x32_codes, 384, 32, 96),
+        ..=128 => launch!(moe, decode_64x32_codes, prepare_decode_64x32_codes, 512, 32, 64),
+        _ => launch!(moe, coded_64x64_codes, prepare_coded_64x64_codes, 256, 64, 64),
+    }
+    Ok(())
+}
+
+/// Where a kernel that puts its sums into the ring's memory finds that, and how it sends them.
+struct Way {
+    layout: u32,
+    op: u32,
+    flags: u32,
+    direct: bool,
+}
+
+impl Layer {
+    /// The second product, right into the ring's memory: at once, or in waves.
+    fn send(&self, on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut Rows) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let start = rows.scale.len() * SHARED_JOINED;
+        let x = stream.read(&rows.shared, start..start + m * PART)?;
+        let x_scale = stream.read(&rows.shared, start + m * PART..start + m * (PART + PART / SCALED))?;
+        let memory = ring.memory()?;
+        let (n, k, way) = (HIDDEN as u32, PART as u32, ring.way(m * HIDDEN)?);
+        if m > TIGHT {
+            let (k, columns) = ((PART / SCALED) as u32, (JOINED / SCALED) as u32);
+            // The tiles of many rows go on in the direction in which the rows do.
+            let (program, tiles, wide, down) = (&kernels.streams.sent_64, m.div_ceil(64), HIDDEN / 16, m > TOGETHER);
+            let blocks = if down { [tiles, wide] } else { [wide, tiles] };
+            program.sent_64(
+                stream,
+                &*kernels.two(blocks, [256, 1], |shape| program.prepare_sent_64(shape))?,
+                &*x.of()?,
+                &*x_scale,
+                &*stream.read(&own.out.weight, ..)?.of()?,
+                &*stream.read(&own.out.scale, ..)?,
+                &*memory.control()?,
+                &*memory.state()?,
+                &*memory.waves()?,
+                &*memory.slab()?,
+                0,
+                0,
+                0,
+                1,
+                down as u32,
+                m as u32,
+                n,
+                k,
+                0,
+                rank as u32 * k,
+                columns,
+                k,
+                0,
+                n,
+                0,
+                0,
+                1,
+            )?;
+            return Ok(());
+        }
+        let Self { out: Packed { panels, extra, starts, scales, frequent, most }, .. } = self;
+        let (room, turning) = match ROOMS.into_iter().find(|room| most + 8 <= *room) {
+            Some(room) => (room, false),
+            None => (CIRCLE, true),
+        };
+        let way = match m {
+            ..=SHARES_MIXES => Way { layout: 0, op: way.op, flags: way.flags, direct: true },
+            _ => Way { layout: 1 + (way.op == op::SCATTER_THEN_GATHER) as u32, op: 0, flags: 0, direct: false },
+        };
+        macro_rules! launch {
+            ($name:ident, $shape:expr $(, $last:expr)*) => {
+                kernels.moe.$name.$name(
+                    stream,
+                    &*$shape,
+                    &*x.of()?,
+                    &*x_scale,
+                    &*stream.read(panels, ..)?,
+                    &*stream.read(extra, ..)?,
+                    &*stream.read(starts, ..)?,
+                    &*stream.nothing()?,
+                    &*stream.read(scales, ..)?,
+                    *frequent,
+                    k,
+                    1,
+                    true,
+                    &mut *stream.nothing_mut()?,
+                    false,
+                    m as u32,
+                    n,
+                    k,
+                    k,
+                    n,
+                    n,
+                    room as u32,
+                    turning,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    way.layout,
+                    way.op,
+                    way.flags,
+                    way.direct,
+                    $($last),*
+                )?
+            };
+        }
+        if m <= SHARES_MIXES {
+            let (program, bytes) = (&kernels.moe.few_8_early, 4 * room as u32);
+            let blocks = [HIDDEN / 8, 1];
+            let shape = kernels.two_sharing(blocks, [32, 1], bytes, |shape| program.prepare_few_8_early(shape))?;
+            launch!(few_8_early, shape);
+            return Ok(());
+        }
+        macro_rules! many {
+            ($name:ident, $prepare:ident) => {{
+                let (program, bytes) = (&kernels.moe.$name, 16 * room as u32);
+                let blocks = [HIDDEN / 32, 1];
+                let shape = kernels.two_sharing(blocks, [128, 1], bytes, |shape| program.$prepare(shape))?;
+                launch!(
+                    $name,
+                    shape,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    &mut *stream.nothing_mut()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?
+                )
+            }};
+        }
+        match m {
+            ..=16 => many!(many_16_early, prepare_many_16_early),
+            ..=32 => many!(many_32, prepare_many_32),
+            _ => many!(many_48, prepare_many_48),
+        }
+        Ok(())
+    }
+}
+
+/// Up to so many rows, the kernels have packed weights.
+const TIGHT: usize = 48;

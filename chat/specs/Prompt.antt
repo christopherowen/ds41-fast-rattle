@@ -3,8 +3,9 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
 from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, texts_said
 from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Images use images_of
 from Rattle.chat.specs.Parts use
-    add_all, assistant, end, plain, reminder, says, special, start, system, think, think_end, user, utf8
+    add_all, assistant, end, is_empty, plain, reminder, says, special, start, system, think, think_end, user, utf8
 from Rattle.chat.specs.Tools use calls_said
 from Rattle.chat.specs.Turns use last_turn
 from Rattle.chat.types use
@@ -67,14 +68,18 @@ goes_on_after at over message =
 
 -- ## What is wrong with a message
 
+-- Only what a user says has places for images, and so for the answers of tools.
+abbrev pub unless_images : (at : ℕ) → List Block → Option Wrong
+unless_images at blocks = cond (is_empty (images_of blocks)) None (Some (Wrong.Image at))
+
 abbrev pub wrong_body : (at : ℕ) → Message → Option Wrong
 wrong_body at message = by_role message.role
   where
     by_role : Role → Option Wrong
-    by_role Role.System = None
+    by_role Role.System = unless_images at message.blocks
     by_role Role.User = cond (all_fit message.blocks) None (Some (Wrong.Blocks at))
-    by_role Role.Reminder = None
-    by_role Role.Assistant = None
+    by_role Role.Reminder = unless_images at message.blocks
+    by_role Role.Assistant = unless_images at message.blocks
     by_role _ = Some (Wrong.Role at)
 
 abbrev pub wrong_task : (at : ℕ) → Option Task → Option Wrong

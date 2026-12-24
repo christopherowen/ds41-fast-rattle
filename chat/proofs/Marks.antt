@@ -5,6 +5,7 @@ from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.chat.specs.Blocks use
     all_fit, block_said, blocks_said, closes, extra_said, extras_said, gap, opens, piece_fits, piece_said, pieces_fit,
     pieces_said, texts_said
+from Rattle.chat.specs.Images use images_of, piece_images
 from Rattle.chat.specs.Marks use
     bare, bare_block, bare_blocks, bare_calls, bare_message, bare_piece, bare_pieces, marked, marks
 from Rattle.chat.specs.Parts use add, add_all, add_some, dsml, plain, says, special, start
@@ -22,7 +23,7 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-marks-append : (one other : List Part) → marks (one ++ other) ≡ marks one ++ marks other
+pub marks-append : (one other : List Part) → marks (one ++ other) ≡ marks one ++ marks other
 marks-append [] other = refl
 marks-append (part ∷ later) other = grind (marks-append later other)
 
@@ -34,14 +35,14 @@ marks-some (one ∷ next ∷ later) part = grind (marks-some (next ∷ later) pa
 marks-add : (parts : List Part) (part : Part) → marks (add parts part) ≡ marks parts ++ marks [ part ]
 marks-add parts part = grind (marks-some parts part, append-nil (marks parts))
 
-marks-all : (parts more : List Part) → marks (add_all parts more) ≡ marks parts ++ marks more
+pub marks-all : (parts more : List Part) → marks (add_all parts more) ≡ marks parts ++ marks more
 marks-all parts [] = sym (append-nil (marks parts))
 marks-all parts (part ∷ later) =
     grind (marks-all (add parts part) later, marks-add parts part, marks-append [ part ] later,
       append_assoc (marks parts) (marks [ part ]) (marks later))
 
 -- Texts have none, whoever wrote them, but the model's.
-texts : (first : Bool) (blocks : List Block) → marks (texts_said false first blocks) ≡ []
+pub texts : (first : Bool) (blocks : List Block) → marks (texts_said false first blocks) ≡ []
 texts first [] = refl
 texts true (Block.Text text ∷ later) = texts false later
 texts false (Block.Text text ∷ later) = texts false later
@@ -65,10 +66,10 @@ extras (block ∷ later) =
     grind only (extra block, extras later, marks-append (extra_said block) (extras_said later),
       marks-append (extra_said (bare_block block)) (extras_said (bare_blocks later)))
 
-marks-three : (one two three : List Part) → marks (one ++ (two ++ three)) ≡ marks one ++ (marks two ++ marks three)
+pub marks-three : (one two three : List Part) → marks (one ++ (two ++ three)) ≡ marks one ++ (marks two ++ marks three)
 marks-three one two three = marks-append one (two ++ three) ∙ ap (λ list. marks one ++ list) (marks-append two three)
 
-gap-none : (first : Bool) → marks (gap first) ≡ []
+pub gap-none : (first : Bool) → marks (gap first) ≡ []
 gap-none true = refl
 gap-none false = refl
 
@@ -183,6 +184,24 @@ body setting at asked message = by_role message.role refl
     by_role Role.Tool is = grind only (is)
     by_role (Role.Other _) is = grind only (is)
 
+piece-images : (pieces : List Piece) → piece_images pieces ≡ piece_images (bare_pieces pieces)
+piece-images [] = refl
+piece-images (Piece.Text _ ∷ later) = piece-images later
+piece-images (Piece.Image image ∷ later) = ap (λ list. image ∷ list) (piece-images later)
+piece-images (Piece.Other _ ∷ later) = piece-images later
+piece-images (Piece.Open ∷ later) = piece-images later
+piece-images (Piece.Close ∷ later) = piece-images later
+piece-images (Piece.Misplaced ∷ later) = piece-images later
+
+images : (blocks : List Block) → images_of blocks ≡ images_of (bare_blocks blocks)
+images [] = refl
+images (Block.Text _ ∷ later) = images later
+images (Block.Tools _ _ ∷ later) = images later
+images (Block.Format _ ∷ later) = images later
+images (Block.Image image ∷ later) = ap (λ list. image ∷ list) (images later)
+images (Block.Answer _ pieces ∷ later) = grind only (piece-images pieces, images later)
+images (Block.Other _ ∷ later) = images later
+
 wrong : (at : ℕ) (over : Bool) (message : Message)
     → first_wrong at over message ≡ first_wrong at over (bare_message message)
 wrong at over message = by_role message.role refl
@@ -190,9 +209,9 @@ wrong at over message = by_role message.role refl
     by_role : (role : Role) → message.role ≡ role
         → first_wrong at over message ≡ first_wrong at over (bare_message message)
     by_role Role.User is = grind only (is, fit message.blocks)
-    by_role Role.System is = grind only (is)
-    by_role Role.Reminder is = grind only (is)
-    by_role Role.Assistant is = grind only (is)
+    by_role Role.System is = grind only (is, images message.blocks)
+    by_role Role.Reminder is = grind only (is, images message.blocks)
+    by_role Role.Assistant is = grind only (is, images message.blocks)
     by_role Role.Developer is = grind only (is)
     by_role Role.Tool is = grind only (is)
     by_role (Role.Other _) is = grind only (is)

@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+use Rattle.cards.crate.given as given
+use Rattle.cards.specs as specs
+use Rattle.orders.specs as orders
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub name_fits {𝓁} : given.name_fits-given {𝓁, _}
+name_fits = record {
+  loop-byte = λ now. orders.each_fits specs.is_mark now.byte-iterator ≡ orders.each_fits specs.is_mark now.name.now;
+}
+
+abbrev pub same_bytes {𝓁} : given.same_bytes-given {𝓁, _}
+same_bytes = record {
+  loop-index = λ now.
+      specs.same (drop now.index now.one.now) (drop now.index now.other.now) ≡ specs.same now.one.now now.other.now;
+  loop-index-measure = λ now. length now.one - now.index;
+}
+
+abbrev pub push_zeros {𝓁} : given.push_zeros-given {𝓁, _}
+push_zeros = record {
+  loop-left = λ now. now.words.old ++ specs.zeros now.left ≡ now.args.words.old ++ specs.zeros now.count;
+  loop-left-measure = λ now. now.left;
+}

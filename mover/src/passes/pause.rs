@@ -15,10 +15,12 @@ use crate::check;
 use crate::device::Stream;
 use crate::error::{Error, Result};
 use crate::kernels::On;
+use crate::layers::attention::Holds;
 use crate::layers::plan::{self, TRIMS};
 use crate::layers::{Form, Halves, Layers};
+use crate::long::TOP;
 use crate::memory::{Buffer, Plain};
-use crate::model::HIDDEN;
+use crate::model::{HIDDEN, RANKS};
 use crate::mover::Loaded;
 use crate::pass::Stopped;
 use crate::work::{Kind, Rows, Work};
@@ -42,6 +44,8 @@ pub struct Paused {
     before: Halves,
     made: bool,
     pass: Stopped,
+    /// Which rows had their entries in `Attention::found`.
+    holds: Option<Holds>,
     /// Which buffer has the streams. They change places in each layer.
     streams: String,
 }
@@ -59,7 +63,8 @@ impl Paused {
         );
         let made = halves.get(to).is_some_and(|next| !next.starts);
         let (chunk, streams) = (Chunk::new(work)?, name(layers).into());
-        let paused = Self { chunk, before, made, pass: pass.stop()?, streams };
+        let holds = layers.attention.take_holds();
+        let paused = Self { chunk, before, made, pass: pass.stop()?, holds, streams };
         on.side.join_all(on.stream)?;
         paused.copy(on, weights.rank, layers, false)?;
         on.stream.finish()?;
@@ -76,7 +81,8 @@ impl Paused {
             stream.finish()?;
         }
         on.ring.check()?;
-        pass.go_on(self.pass);
+        pass.go_on(self.pass.clone());
+        layers.attention.put_holds(self.holds.clone());
         self.copy(on, weights.rank, layers, true)
     }
 
@@ -108,7 +114,11 @@ impl Paused {
         }
         // Which old entries each row reads. Some layers go by what one before them has chosen.
         keep.rows(&mut attention.candidates, all.clone(), 1)?;
-        keep.rows(&mut attention.chosen, all, 1)
+        keep.rows(&mut attention.chosen, all.clone(), 1)?;
+        // Where these are, for the own rows. Decode passes of more rows than `Form::Few` has use the buffer too.
+        let own = (all.end.div_ceil(RANKS) + 1).min(attention.found.len() / TOP);
+        keep.rows(&mut attention.tops, all, TOP)?;
+        keep.rows(&mut attention.found, 0..own, TOP)
     }
 }
 

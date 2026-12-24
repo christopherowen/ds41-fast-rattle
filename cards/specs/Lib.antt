@@ -1,0 +1,154 @@
+-- What the ranks tell each other of their movers' answers, and what follows from it.
+--
+-- `hears` is a function of what all ranks told. All have the same words, so they all do the same. `Together` has what
+-- that means.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.cards.types use Meeting, Phase, Rails, Step, Trouble, What
+from Rattle.orders.specs use each_fits, text_words
+from Rattle.wire.specs use starts_with, word
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- ## The first order
+
+-- A letter, a digit, or one of `-._`.
+abbrev pub is_mark : (byte : ℕ) → Bool
+is_mark byte =
+    (((((leb 48 byte && leb byte 57) || (leb 65 byte && leb byte 90)) || (leb 97 byte && leb byte 122))
+      || eqb byte 45) || eqb byte 46) || eqb byte 95
+
+abbrev pub name_fits : List ℕ → Bool
+name_fits name = ltb 0 (length name) && (ltb (length name) 64 && each_fits is_mark name)
+
+-- Whether two lists are the same.
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (one ∷ ones) (other ∷ others) = eqb one other && same ones others
+
+abbrev pub rails_fit : Rails → Bool
+rails_fit rails = name_fits rails.first && (name_fits rails.second && not (same rails.first rails.second))
+
+abbrev pub open_body : Rails → List ℕ
+open_body rails = rails.index ∷ (text_words rails.first ++ text_words rails.second)
+
+abbrev pub open_words : Rails → List ℕ
+open_words rails = 33 ∷ length (open_body rails) ∷ open_body rails
+
+-- ## A mover's answer
+
+-- Its second word says how many come after it.
+abbrev pub IsFrame : List ℕ → Type 0
+IsFrame words = (length words ≡ 2 + get_or words 1 0) × (get_or words 1 0 ≤ 262144)
+
+abbrev pub kind_of : Phase → ℕ
+kind_of Phase.Open = 33
+kind_of Phase.Connect = 34
+kind_of (Phase.Start _) = 35
+kind_of Phase.Ended = 0
+
+abbrev pub count_of : Phase → ℕ
+count_of Phase.Open = 105
+count_of Phase.Connect = 4
+count_of (Phase.Start _) = 0
+count_of Phase.Ended = 0
+
+abbrev pub has_ended : Phase → Bool
+has_ended Phase.Ended = true
+has_ended _ = false
+
+abbrev pub suits : Phase → (answer : List ℕ) → Bool
+suits phase answer =
+    not (has_ended phase) && (eqb (length answer) (2 + count_of phase)
+      && (eqb (get_or answer 0 0) (kind_of phase) && eqb (get_or answer 1 0) (count_of phase)))
+
+abbrev pub zeros : (count : ℕ) → List ℕ
+zeros zero = []
+zeros (suc count) = 0 ∷ zeros count
+
+-- What a rank tells the others: 1 and what its mover said, or 2 and as many zeros.
+abbrev pub tells : Phase → (answer : List ℕ) → List ℕ
+tells phase answer = cond (suits phase answer) (1 ∷ drop 2 answer) (2 ∷ zeros (count_of phase))
+
+-- ## What all told
+
+abbrev pub part : (all : List ℕ) → (count rank : ℕ) → List ℕ
+part all count rank = take count (drop ((1 + count) * rank + 1) all)
+
+abbrev pub went : (all : List ℕ) → (count rank : ℕ) → Bool
+went all count rank = eqb (get_or all ((1 + count) * rank) 0) 1
+
+abbrev pub unless : (is_fine : Bool) → (rank : ℕ) → What → List Trouble
+unless is_fine rank what = cond is_fine [] [ record { rank = rank; what = what } ]
+
+abbrev pub failures : (count : ℕ) → (all : List ℕ) → List Trouble
+failures count all =
+    unless (went all count 0) 0 What.Failed
+      ++ (unless (went all count 1) 1 What.Failed
+      ++ (unless (went all count 2) 2 What.Failed
+      ++ unless (went all count 3) 3 What.Failed))
+
+abbrev pub meets : (one other : List ℕ) → Bool
+meets one other =
+    starts_with (drop 13 one) (take 4 (drop 13 other)) || starts_with (drop 17 one) (take 4 (drop 17 other))
+
+abbrev pub is_rank : (offer : List ℕ) → (rank : ℕ) → Bool
+is_rank offer rank = eqb (get_or offer 0 0) rank
+
+abbrev pub same_sizes : (offer first : List ℕ) → Bool
+same_sizes offer first = starts_with (drop 1 offer) (take 10 (drop 1 first))
+
+abbrev pub misfits_of : (none one two three : List ℕ) → List Trouble
+misfits_of none one two three =
+    unless (is_rank none 0) 0 What.Rank
+      ++ (unless (is_rank one 1) 1 What.Rank
+      ++ (unless (is_rank two 2) 2 What.Rank
+      ++ (unless (is_rank three 3) 3 What.Rank
+      ++ (unless (same_sizes one none) 1 What.Sizes
+      ++ (unless (same_sizes two none) 2 What.Sizes
+      ++ (unless (same_sizes three none) 3 What.Sizes
+      ++ (unless (not (meets one none)) 1 What.Address
+      ++ (unless (not (meets two none || meets two one)) 2 What.Address
+      ++ unless (not ((meets three none || meets three one) || meets three two)) 3 What.Address))))))))
+
+abbrev pub misfits : (all : List ℕ) → List Trouble
+misfits all = misfits_of (part all 105 0) (part all 105 1) (part all 105 2) (part all 105 3)
+
+abbrev pub yes_to : (all : List ℕ) → (rank one two three : ℕ) → Bool
+yes_to all rank one two three =
+    let told = part all 4 rank in
+    eqb (get_or told one 0) 1 && (eqb (get_or told two 0) 1 && eqb (get_or told three 0) 1)
+
+abbrev pub all_yes : (all : List ℕ) → Bool
+all_yes all = yes_to all 0 1 2 3 && (yes_to all 1 0 2 3 && (yes_to all 2 0 1 3 && yes_to all 3 0 1 2))
+
+-- ## What comes next
+
+abbrev pub connect_words : (all : List ℕ) → List ℕ
+connect_words all = 34 ∷ 420 ∷ (part all 105 0 ++ (part all 105 1 ++ (part all 105 2 ++ part all 105 3)))
+
+abbrev pub start_words : (messages : Bool) → (cpu : Option ℕ) → List ℕ
+start_words messages cpu = [ 35, 2, cond messages 1 0, word cpu ]
+
+abbrev pub goes_on : Meeting → Phase → (all : List ℕ) → Step × Meeting
+goes_on it Phase.Open all =
+    cond (eqb (length (misfits all)) 0)
+      (Step.Give (connect_words all), record it { phase = Phase.Connect })
+      (Step.Stop (misfits all), record it { phase = Phase.Ended })
+goes_on it Phase.Connect all =
+    (Step.Give (start_words (all_yes all) it.cpu), record it { phase = Phase.Start (all_yes all) })
+goes_on it (Phase.Start messages) _ = (Step.Ready messages, record it { phase = Phase.Ended })
+goes_on it Phase.Ended _ = (Step.Stop [], record it { phase = Phase.Ended })
+
+-- The next step of a rank, and where it stands then.
+abbrev pub hears : Meeting → (all : List ℕ) → Step × Meeting
+hears it all =
+    let failed = failures (count_of it.phase) all in
+    cond (eqb (length failed) 0) (goes_on it it.phase all) (Step.Stop failed, record it { phase = Phase.Ended })
