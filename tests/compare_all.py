@@ -30,7 +30,7 @@ LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'responses': 5000}
 # These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.
 MEASURES = {'stall'}
-OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
+OTHERS = {'follow': 240, 'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
 # The items of main.rs that `stops` is compared with.
 STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
          'fn decode_step_with_stop_filter', 'fn run_stream_to_completion_with_stops_and_pending')
@@ -42,6 +42,8 @@ def build_and_run(name, ds41, programs, more, seed, made):
     program = str(programs / f'tests/{name}_run/{name}_run')
     count = lambda n: str(n * more)
     rustc = lambda *a, year='2021': ['rustc', '--edition', year, '-O', '-A', 'warnings', *map(str, a)]
+    if name == 'follow':
+        return program, [['bash', f'{tests}/committed/diff', str(ds41), program]]
     if name in CPP:
         year, folders, asked, other = CPP[name]
         program = str(programs / other) if other else program
@@ -53,7 +55,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
             extra = [f'{made}/decode.o']
         steps.append(['g++', f'-std=c++{year}', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_diff.cpp',
                       *extra, '-o', f'{made}/diff'])
-        return program, steps + [[f'{made}/diff', count(asked), seed, *(['100'] if name == 'images' else []), program]]
+        steps.append([f'{made}/diff', count(asked), seed, *(['100'] if name == 'images' else []), program])
+        if name == 'masks':
+            steps.append(['bash', f'{tests}/sampled/diff', str(ds41), program])
+        return program, steps
     if name in CHECKS:
         folders, asked = CHECKS[name]
         return program, [['g++', '-std=c++17', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_check.cpp', '-o',
@@ -126,7 +131,7 @@ def main():
     ask = argparse.ArgumentParser(usage=__doc__)
     ask.add_argument('ds41', type=pathlib.Path); ask.add_argument('bin', type=pathlib.Path); ask.add_argument('names', nargs='*')
     ask.add_argument('--more', type=int, default=1); ask.add_argument('--seed', type=int, default=1); ask.add_argument('--jobs', type=int, default=2)
-    options = ask.parse_args()
+    options = ask.parse_intermixed_args()  # names may come after the options
     known = [*CPP, *CHECKS, *CU, *NAMED, *PUT, *LINKED, *ENDS, *OTHERS]
     # Each comparison has to be in one of the lists.
     files = {p.name.rsplit('_', 1)[0] for end in ('diff.cpp', 'check.cpp', 'diff.cu', 'diff.rs') for p in HERE.glob(f'*_{end}')}

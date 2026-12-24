@@ -1,0 +1,152 @@
+from Rattle.masks.specs.Tokens use size_of
+from Rattle.masks.types use pass-Stop as Stop, pass-Taken as Taken, session-Session as Session, session-Decision as Decision, fault-Fault as Fault
+from Rattle.masks.specs.Pass use good_rows, permitted, answer, run_rows, finish_pass, inject_here
+from Rattle.masks.specs.Reduced use decide, validated, read_row, row_consistent, fits_rows
+from Rattle.masks.specs.Sessions use advanced, after_advance, checked_row, follows
+from Rattle.wire.specs use wide
+from native.Bool use ltb, eqb
+from Rattle.masks.types use session-Advance as Advance
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌≤◌, ◌<◌
+from native.List use length, drop, length-append, get_or
+from std.Bool use Bool, false, true, cond, false≢true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌, refl
+
+-- Regardless of the grammar and the score distribution, the draft count never
+-- exceeds the emitted count. A fault discards exactly the row that failed.
+abbrev pub counts : Stop → ℕ → ℕ → Type 0
+counts (Stop.Failed Fault.Clear) _ _ = false ≡ true
+counts (Stop.Failed _) a n = a ≡ n
+counts (Stop.Next _) a n = a + 1 ≡ n
+counts _ a n = (a ≤ n) × (n ≤ a + 1)
+
+abbrev pub safe : Option Taken → Type 0
+safe none = true ≡ true
+safe (some r) = counts r.stop r.accepted (length r.tokens)
+
+pub bound_step : (ts : List ℕ) (one : Option Decision) (more : Session → List ℕ → Option Taken) →
+    ((s : Session) (sent : List ℕ) → safe (more s sent)) → safe (finish_pass ts one more)
+bound_step _ none _ _ = refl
+bound_step ts (some (Decision.Take t true s)) _ ih = ih s (ts ++ [ t ])
+bound_step ts (some (Decision.Take t false s)) _ _ = omega (length-append ts [ t ])
+bound_step ts (some (Decision.End t false)) _ _ = (omega (length-append ts [ t ]), omega (length-append ts [ t ]))
+bound_step ts (some (Decision.End t true)) _ _ = (omega (length-append ts [ t ]), omega (length-append ts [ t ]))
+bound_step ts (some (Decision.Length t false)) _ _ = (omega (length-append ts [ t ]), omega (length-append ts [ t ]))
+bound_step ts (some (Decision.Length t true)) _ _ = (omega (length-append ts [ t ]), omega (length-append ts [ t ]))
+bound_step ts (some Decision.Stuck) _ _ = refl
+bound_step ts (some Decision.MaskFailed) _ _ = refl
+bound_step ts (some Decision.Uncertified) _ _ = refl
+bound_step ts (some Decision.BadScore) _ _ = refl
+
+pub bound : (v : List (List ℕ)) (end : ℕ) (s : Session) (ds ws : List ℕ) (n : ℕ) (p : Fault) (i : Option ℕ) (ts : List ℕ) →
+    safe (run_rows v end s ds ws n p i ts)
+bound _ _ _ _ _ zero _ _ _ = refl
+bound v end s [] ws (suc n) p i ts =
+    bound_step ts (decide v end s none p (inject_here i (length ts)) (suc n) (validated (read_row ws 1 0)))
+        (λ _ _. none) (λ _ _. refl)
+bound v end s (d ∷ ds) ws (suc n) p i ts =
+    bound_step ts (decide v end s (some d) p (inject_here i (length ts)) (suc n) (validated (read_row ws (length ds + 2) 0)))
+        (λ next sent. run_rows v end next ds (drop 3 ws) n Fault.Clear i sent)
+        (λ next sent. bound v end next ds (drop 3 ws) n Fault.Clear i sent)
+
+pub reserve_bonus : (ds : List ℕ) (n : ℕ) →
+    length ds < suc n → length ds ≤ n
+reserve_bonus ds n enough = omega only enough
+
+pub smaller_pass : (ds : List ℕ) (d n : ℕ) →
+    length (d ∷ ds) < suc n → length ds < n
+smaller_pass ds d n enough = omega only enough
+
+pub lost_row : (ts : List ℕ) (more : Session → List ℕ → Option Taken) →
+    finish_pass ts (some Decision.BadScore) more ≡
+        some (record { tokens = ts; accepted = length ts; stop = Stop.Failed Fault.NonFinite; })
+lost_row ts more = refl
+
+pub correction_ends_pass : (ts : List ℕ) (t : ℕ) (s : Session) (more : Session → List ℕ → Option Taken) →
+    finish_pass ts (some (Decision.Take t false s)) more ≡
+        some (record { tokens = ts ++ [ t ]; accepted = length ts; stop = Stop.Next s; })
+correction_ends_pass ts t s more = refl
+
+pub second_fault : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s next : Session) → advanced v end s 31 ≡ Advance.Continue next →
+    answer v end s [ 31 ] [ 31, 0, 0, 4294967295, 0, 2146435072 ] 2 Fault.Clear none ≡
+        some (record { tokens = [ 31 ]; accepted = 1; stop = Stop.Failed Fault.NonFinite; })
+second_fault v end size s next ok = rw (size) (rw (ok) refl)
+
+pub done_first : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s : Session) → advanced v end s 31 ≡ Advance.Complete →
+    answer v end s [ 31 ] [ 31, 0, 0, 4294967295, 0, 2146435072 ] 2 Fault.Clear none ≡
+        some (record { tokens = [ 31 ]; accepted = 1; stop = Stop.Complete; })
+done_first v end size s ok = rw (size) (rw (ok) refl)
+
+pub corrected : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s next : Session) → advanced v end s 31 ≡ Advance.Continue next →
+    answer v end s [ 95 ] [ 31, 0, 0, 4294967295, 0, 2146435072 ] 2 Fault.Clear none ≡
+        some (record { tokens = [ 31 ]; accepted = 0; stop = Stop.Next next; })
+corrected v end size s next ok = rw (size) (rw (ok) refl)
+
+pub last_after_match : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s next last : Session) → advanced v end s 31 ≡ Advance.Continue next →
+    advanced v end next 64 ≡ Advance.Continue last →
+    answer v end s [ 31 ] [ 31, 0, 0, 64, 0, 0 ] 2 Fault.Clear none ≡
+        some (record { tokens = [ 31, 64 ]; accepted = 1; stop = Stop.Length; })
+last_after_match v end size s next last a b = rw (size) (rw (a) (rw (b) refl))
+
+pub reject_suffix : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s : Session) →
+    answer v end s [ 95 ] [ 31, 0, 0, 128, 0, 0 ] 2 Fault.Clear none ≡ none
+reject_suffix v end size s = rw (size) (refl)
+
+pub reject_plan : (v : List (List ℕ)) (end : ℕ) →
+    (s : Session) →
+    answer v end s [ 31 ] [ 31, 0, 0, 64, 0, 0 ] 1 Fault.Grammar none ≡ none
+reject_plan v end s = refl
+
+pub preserve_prior : (v : List (List ℕ)) (end : ℕ) → size_of v end ≡ 128 →
+    (s : Session) →
+    answer v end s [] [ 31, 0, 0 ] 1 Fault.Grammar (some 0) ≡
+        some (record { tokens = []; accepted = 0; stop = Stop.Failed Fault.Grammar; })
+preserve_prior v end size s = rw (size) (refl)
+
+-- A successful check licenses reading the two fields directly during walk.
+permitted_head : (size t b : ℕ) (shape : Bool) →
+    permitted size (validated (cond shape (some (t , b)) none)) ≡ true →
+    validated (cond shape (some (t , b)) none) ≡ some (t , b)
+permitted_head size t b false p = absurd (false≢true p)
+permitted_head size t b true p = yes (row_consistent t b) p
+  where
+    yes : (ok : Bool) → permitted size (cond ok (some (t , b)) none) ≡ true →
+        cond {A = Option (ℕ × ℕ)} ok (some (t , b)) none ≡ some (t , b)
+    yes true _ = refl
+    yes false bad = absurd (false≢true bad)
+
+pub bonus_fields : (size : ℕ) (ws : List ℕ) → good_rows size [] ws ≡ true →
+    validated (read_row ws 1 0) ≡ some (get_or ws 0 0 , wide ws 1)
+bonus_fields size ws = permitted_head size (get_or ws 0 0) (wide ws 1) (fits_rows (length ws) 1 && ltb 0 1)
+
+pub draft_fields : (size d : ℕ) (ds ws : List ℕ) → good_rows size (d ∷ ds) ws ≡ true →
+    (validated (read_row ws (length ds + 2) 0) ≡ some (get_or ws 0 0 , wide ws 1)) ×
+    (good_rows size ds (drop 3 ws) ≡ true)
+draft_fields size d ds ws ok =
+    let n = length ds + 2 in
+    let first : permitted size (validated (read_row ws n 0)) ≡ true = grind_qf only ok in
+    (permitted_head size (get_or ws 0 0) (wide ws 1) (fits_rows (length ws) n && ltb 0 n) first,
+     grind_qf only ok)
+
+-- The last row has no draft, so it cannot select another continuation.
+bonus_step : (t left : ℕ) (next : Advance) → follows (after_advance t false left next) ≡ false
+bonus_step t left Advance.Complete = refl
+bonus_step t left Advance.DeadEnd = refl
+bonus_step t left (Advance.Continue s) = stop (eqb left 1)
+  where
+    stop : (last : Bool) → follows (cond last (Decision.Length t false) (Decision.Take t false s)) ≡ false
+    stop true = refl
+    stop false = refl
+
+pub bonus_stops : (v : List (List ℕ)) (end : ℕ) (s : Session) (cause : Fault) (t left : ℕ) →
+    follows (checked_row v end s none cause t left) ≡ false
+bonus_stops v end s Fault.Clear t left = bonus_step t left (advanced v end s t)
+bonus_stops v end s Fault.Grammar t left = refl
+bonus_stops v end s Fault.NonFinite t left = refl
+bonus_stops v end s Fault.Uncertified t left = refl

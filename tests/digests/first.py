@@ -6,7 +6,8 @@
     tests/digests/first.py both LOG{rank} LOG{rank}      # the mover's logs, and then those of ds41-fast
 
 `{rank}` stands for 0 to 3. With `--fine REGEX` a line that somebody has looked at isn't refused. `--prompts 4,48` is
-for prompts of other lengths than 4, 48, 100 and 1000.
+for prompts of other lengths than 4, 48, 100 and 1000. `--alone` is for ranks that ran without the others, as in
+`both.sh`: where they would have got rows from each other, the ranks aren't compared with each other.
 
 It ends with 0 if all is the same, 1 if something differs, and 2 if the logs can't tell."""
 
@@ -152,8 +153,9 @@ def same(key, one, other, names, everywhere=True):
                          'The layers are the same, and nobody said what goes into the head'))
 
 
-def with_itself(program, ranks):
-    """The passes of each rank by their tokens, after comparing the turns, and then the ranks."""
+def with_itself(program, ranks, alone):
+    """The passes of each rank by their tokens, after comparing the turns, and then the ranks. `alone`: no rank got rows
+    from another one, so after passes that need these the ranks may differ."""
     found = []
     for rank, passes in enumerate(ranks):
         turns = defaultdict(list)
@@ -180,6 +182,9 @@ def with_itself(program, ranks):
             for turn, one in enumerate(turns[key][1:], 2):
                 same(key, turns[key][0], one, (f'the first turn of rank {rank}', f'turn {turn}'))
     for key in keys:
+        if alone and key[1] > SHARED:
+            print(f"       {program}, {pass_name(key)}: the ranks ran alone, so they aren't compared with each other")
+            continue
         for rank in range(1, RANKS):
             same(key, found[0][key][0], found[rank][key][0], ('rank 0', f'rank {rank}'), key[1] <= SHARED)
     return found, keys
@@ -190,13 +195,13 @@ def logs(program, paths, fine):
     return [read(f'{program}, rank {rank}', paths.replace('{rank}', str(rank)), fine) for rank in range(RANKS)]
 
 
-def compare(words, fine):
+def compare(words, fine, alone):
     programs = list(zip(('the mover', 'ds41-fast'), words))
     # All of them first, so that every refused line is known before anything is compared.
     read_logs = [(program, logs(program, paths, fine)) for program, paths in programs]
     found = []
     for program, ranks in read_logs:
-        try: found.append(with_itself(program, ranks))
+        try: found.append(with_itself(program, ranks, alone))
         except Differs as what:
             raise Differs(f'{program} does not agree with itself. This has another cause than a wrong port:\n'
                           f'    {what}')
@@ -216,6 +221,8 @@ def compare(words, fine):
 
 def main():
     words, fine = sys.argv[1:], None
+    alone = '--alone' in words
+    if alone: words.remove('--alone')
     if '--fine' in words:
         at = words.index('--fine')
         fine = re.compile(words[at + 1])
@@ -226,7 +233,7 @@ def main():
         del words[at:at + 2]
     if len(words) == 2 and words[0] == 'ask': return ask(int(words[1]))
     if (words[:1], len(words)) not in ((['mover'], 2), (['both'], 3)): sys.exit(__doc__)
-    try: compare(words[1:], fine)
+    try: compare(words[1:], fine, alone)
     except Unclear as what:
         print(f'UNCLEAR: {what}')
         sys.exit(2)

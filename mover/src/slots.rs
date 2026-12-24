@@ -15,7 +15,7 @@ use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS
 use crate::orders::Branch;
 use crate::pages::Pages;
 use crate::pass::{Branched, Drafts};
-use crate::work::{LONGEST, Rows, SLOTS, Work};
+use crate::work::{Kind, LONGEST, Rows, SLOTS, Work};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -275,6 +275,10 @@ impl Slots {
             self.fours = self.looked_up(work)?;
         }
         self.ran.clear();
+        // This pass writes over the rows of the one before it, so none of those can stay or go any more. ds41-fast
+        // doesn't look at that: it always cuts right after a pass with drafts.
+        self.known.iter_mut().for_each(|known| known.rows = 0);
+        let decodes = work.kind()? == Kind::Decode;
         let mut row = 0;
         for part in &work.parts {
             let rows = part.from..part.from + part.len() as u32;
@@ -288,8 +292,8 @@ impl Slots {
                 "slot {slot} can take back {:?}, and has {} drafts from {} on",
                 known.unsure, part.drafts.len(), part.from
             );
-            // A pass that stops between two layers leaves no rows that could stay.
-            let rows = if work.to as usize == LAYERS { part.len() } else { 0 };
+            // The rows of prompts all stay, and `seed_prompts` gives them to the drafter.
+            let rows = if decodes && work.to as usize == LAYERS { part.len() } else { 0 };
             (known.row, known.from, known.rows) = (row, part.from, rows);
             known.pages = part.tables.each_ref().map(Vec::len);
             known.again = known.again.take().filter(|again| part.from < again.end);

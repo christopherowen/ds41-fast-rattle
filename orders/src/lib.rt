@@ -135,7 +135,8 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
-    /// Which experts the rows of the last pass got. Only rank 0's mover gets this, and `stage` says when.
+    /// Which experts the rows of the last pass got. `stage` says when it may come. Only rank 0's mover knows them, and
+    /// the others say that there are none.
     Experts,
     /// How the slot of the last `Draft` could go on if this token came after `before` of its drafts: `wanted` more
     /// after that one. `stage` says when.

@@ -119,8 +119,9 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
-    /// Which experts the rows of the last pass got. Only for rank 0, after a decode pass of up to 64 rows. The planner
-    /// of branches goes by it. `get_last_tetris_row_eids`.
+    /// Which experts the rows of the last pass got, after a decode pass of up to 64 rows. Only rank 0 has them: it
+    /// reads them after each such pass. The others say that there are none, for as many rows. The planner of branches
+    /// goes by it. `get_last_tetris_row_eids`.
     Experts,
 }
 

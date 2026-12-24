@@ -1,0 +1,144 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.masks.specs.Faults use blame_donor, reduced_score
+from Rattle.masks.specs.Sessions use advanced, after_advance, checked_row, committed, decision_fault, follows
+from Rattle.masks.types use fault-Fault as Fault, fault-Score as Score, session-Advance as Advance, session-Decision as Decision, session-Session as Session
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- The model token determines the new state, even when a different token was drafted.
+pub correction : (v : List (List ℕ)) (end : ℕ) (s : Session) (d t left : ℕ) →
+    checked_row v end s (some d) Fault.Clear t left ≡ after_advance t (eqb d t) left (advanced v end s t)
+correction v end s d t left = refl
+
+pub refused : (t left : ℕ) (same : Bool) →
+    decision_fault (after_advance t same left Advance.DeadEnd) ≡ Fault.Grammar
+refused t left same = refl
+
+pub finished : (t left : ℕ) (same : Bool) →
+    after_advance t same left Advance.Complete ≡ Decision.End t same
+finished t left same = refl
+
+pub last_place : (t : ℕ) (same : Bool) (s : Session) →
+    after_advance t same 1 (Advance.Continue s) ≡ Decision.Length t same
+last_place t same s = refl
+
+pub empty_mask : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (bits t left : ℕ) →
+    reduced_score bits ≡ Score.FiniteLow →
+    committed v end s d Fault.Clear false bits t left ≡ Decision.MaskFailed
+empty_mask v end s d bits t left low = rw (low) refl
+
+pub poisoned : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (bits t left : ℕ) →
+    reduced_score bits ≡ Score.Invalid →
+    committed v end s d Fault.Clear false bits t left ≡ Decision.BadScore
+poisoned v end s d bits t left invalid = rw (invalid) refl
+
+pub forced : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (bits t left : ℕ) →
+    committed v end s d Fault.Clear true bits t left ≡ Decision.BadScore
+forced v end s d bits t left = refl
+
+pub first_grammar : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (i : Bool) (bits t left : ℕ) →
+    committed v end s d Fault.Grammar i bits t left ≡ Decision.MaskFailed
+first_grammar v end s d i bits t left = refl
+
+pub first_uncertified : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (i : Bool) (bits t left : ℕ) →
+    committed v end s d Fault.Uncertified i bits t left ≡ Decision.Uncertified
+first_uncertified v end s d i bits t left = refl
+
+pub first_numerical : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (i : Bool) (bits t left : ℕ) →
+    committed v end s d Fault.NonFinite i bits t left ≡ Decision.BadScore
+first_numerical v end s d i bits t left = refl
+
+-- Fold just this pass. A correction retains the session, but discards later rows.
+-- A missing required row gives no verdict. Do not invent a numerical fault for a truncated pass.
+abbrev pub pass_fault : List Decision → Option Fault
+pass_fault [] = none
+pass_fault (one ∷ rest) = cond (follows one) (pass_fault rest) (some (decision_fault one))
+
+abbrev pub donor_risk : Option Fault → Option Bool
+donor_risk none = none
+donor_risk (some f) = some (blame_donor f)
+
+pub correction_stops : (t : ℕ) (s : Session) (rest : List Decision) →
+    pass_fault (Decision.Take t false s ∷ rest) ≡ some Fault.Clear
+correction_stops t s rest = refl
+
+pub end_stops : (t : ℕ) (same : Bool) (rest : List Decision) →
+    pass_fault (Decision.End t same ∷ rest) ≡ some Fault.Clear
+end_stops t same rest = refl
+
+pub budget_stops : (t : ℕ) (same : Bool) (rest : List Decision) →
+    pass_fault (Decision.Length t same ∷ rest) ≡ some Fault.Clear
+budget_stops t same rest = refl
+
+pub stuck_stops : (rest : List Decision) → pass_fault (Decision.Stuck ∷ rest) ≡ some Fault.Grammar
+stuck_stops rest = refl
+
+pub matched : (t : ℕ) (s : Session) (rest : List Decision) →
+    pass_fault (Decision.Take t true s ∷ rest) ≡ pass_fault rest
+matched t s rest = refl
+
+-- Every accepted prefix is transparent to the first reachable failure.
+abbrev pub prefix : List (ℕ × Session) → List Decision → List Decision
+prefix [] rest = rest
+prefix ((t , s) ∷ ts) rest = Decision.Take t true s ∷ prefix ts rest
+
+pub after_prefix : (ts : List (ℕ × Session)) (rest : List Decision) →
+    pass_fault (prefix ts rest) ≡ pass_fault rest
+after_prefix [] rest = refl
+after_prefix ((t , s) ∷ ts) rest = after_prefix ts rest
+
+pub masked_after_prefix : (ts : List (ℕ × Session)) (rest : List Decision) →
+    donor_risk (pass_fault (prefix ts (Decision.MaskFailed ∷ rest))) ≡ some false
+masked_after_prefix ts rest = rw (after_prefix ts (Decision.MaskFailed ∷ rest)) refl
+
+pub invalid_after_prefix : (ts : List (ℕ × Session)) (rest : List Decision) →
+    donor_risk (pass_fault (prefix ts (Decision.BadScore ∷ rest))) ≡ some true
+invalid_after_prefix ts rest = rw (after_prefix ts (Decision.BadScore ∷ rest)) refl
+
+pub missing_required : (t : ℕ) (s : Session) →
+    pass_fault [ Decision.Take t true s ] ≡ none
+missing_required t s = refl
+
+-- Consumed rows of a single pass, with an installed grammar and masks covering the vocabulary.
+-- The caller supplies the prior request fault (including failure while building the first mask).
+-- The boolean is the injection predicate for the position of that row.
+pub data InputRow : Type 0 where
+  Raw : Option ℕ → Bool → ℕ → ℕ → InputRow
+
+abbrev pub proceed : Decision → (Session → List Decision) → List Decision
+proceed (Decision.Take t true next) later = Decision.Take t true next ∷ later next
+proceed other _ = [ other ]
+
+abbrev pub consume : List (List ℕ) → ℕ → Session → Fault → ℕ → List InputRow → List Decision
+consume _ _ _ _ zero _ = []
+consume _ _ _ _ (suc _) [] = []
+consume v end s prior (suc left) (Raw d i bits t ∷ rest) =
+    proceed (committed v end s d prior i bits t (suc left)) (λ next. consume v end next Fault.Clear left rest)
+
+-- No suffix can change the committed tokens, retained state or cause of a stopping decision.
+pub stops : (x : Decision) (k : Session → List Decision) → follows x ≡ false → proceed x k ≡ [ x ]
+stops Decision.MaskFailed k _ = refl
+stops Decision.Uncertified k _ = refl
+stops Decision.BadScore k _ = refl
+stops Decision.Stuck k _ = refl
+stops (Decision.End t a) k _ = refl
+stops (Decision.Length t a) k _ = refl
+stops (Decision.Take t false s) k _ = refl
+stops (Decision.Take t true s) k impossible = grind_qf only impossible
+
+pub terminal : (v : List (List ℕ)) (end : ℕ) (s : Session) (prior : Fault) (left : ℕ)
+    (d : Option ℕ) (i : Bool) (bits t : ℕ) (rest : List InputRow) →
+    follows (committed v end s d prior i bits t (suc left)) ≡ false →
+    consume v end s prior (suc left) (Raw d i bits t ∷ rest) ≡ [ committed v end s d prior i bits t (suc left) ]
+terminal v end s prior left d i bits t rest stop =
+    stops (committed v end s d prior i bits t (suc left)) (λ next. consume v end next Fault.Clear left rest) stop
+
+pub accepted_session : (v : List (List ℕ)) (end : ℕ) (s next : Session) (prior : Fault) (left : ℕ)
+    (d : Option ℕ) (i : Bool) (bits t : ℕ) (rest : List InputRow) →
+    committed v end s d prior i bits t (suc left) ≡ Decision.Take t true next →
+    consume v end s prior (suc left) (Raw d i bits t ∷ rest) ≡
+        Decision.Take t true next ∷ consume v end next Fault.Clear left rest
+accepted_session v end s next prior left d i bits t rest took = rw (took) refl

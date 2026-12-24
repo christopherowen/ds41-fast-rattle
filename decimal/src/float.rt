@@ -9,7 +9,7 @@ ghost {
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Option use some };
 
-use crate::big::times;
+use crate::big::{times, times_long};
 use crate::nearest::{guess, nearest, Format, DOUBLE, SINGLE};
 use crate::number::{read, Number};
 use crate::{Both, Size};
@@ -20,6 +20,19 @@ pub const MOST_DIGITS: usize = 1100;
 /// Texts of this many bytes are read.
 pub const MOST_BYTES: usize = 4_294_967_296;
 
+/// `10 ^ 152`
+const SOME: [u32; 16] = [
+    0, 0, 0, 0, 2_701_131_776, 3_551_334_123, 1_340_385_089, 1_042_413_461, 4_225_522_972, 1_595_814_591,
+    3_587_779_019, 3_537_416_023, 3_435_103_418, 2_734_515_376, 2_245_965_593, 32_033_329,
+];
+/// `10 ^ 304`
+const MANY: [u32; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4_215_341_056, 1_488_730_236, 1_635_025_739, 2_284_216_200, 1_354_774_762,
+    1_831_760_540, 895_368_173, 2_579_777_679, 2_826_550_743, 2_225_111_574, 1_371_196_084, 1_556_516_425,
+    3_388_155_604, 3_002_596_541, 1_156_753_063, 2_653_047_924, 3_672_584_367, 989_894_034, 2_175_121_397,
+    3_770_404_008, 267_722_522, 2_088_800_754, 238_915,
+];
+
 /// `number * 10 ^ by`
 #[total]
 pub fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
@@ -27,17 +40,35 @@ pub fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
 {
     let mut out = number;
     let mut left = by;
-    while left >= 9 {
-        out = times(&out, 1_000_000_000, 0);
-        left -= 9;
+    while left >= 19 {
+        out = times_long(&out, 10_000_000_000_000_000_000);
+        left -= 19;
     }
-    let mut scale: u32 = 1;
+    let mut scale: u64 = 1;
     let mut rest = left;
     while rest > 0 {
         scale *= 10;
         rest -= 1;
     }
-    times(&out, scale, 0)
+    times_long(&out, scale)
+}
+
+/// `10 ^ by`, from a power that is near.
+#[total]
+pub fn power(by: u64) -> Vec<u32>
+    ensures { big result ≡ 10 ^ by }
+{
+    let mut out: Vec<u32> = Vec::new();
+    if by >= 304 {
+        out.extend_from_copies(&MANY);
+        return tens(out, by - 304);
+    }
+    if by >= 152 {
+        out.extend_from_copies(&SOME);
+        return tens(out, by - 152);
+    }
+    out.push(1);
+    tens(out, by)
 }
 
 /// The value of the digits from a place on.
@@ -101,10 +132,8 @@ pub fn size_bits(format: Format, number: &Number) -> Option<u64>
     if fall >= count as u64 + 330 {
         return Some(0);
     }
-    let mut one: Vec<u32> = Vec::new();
-    one.push(1);
     let num = tens(digits_value(digits, from), rise);
-    let den = tens(one, fall);
+    let den = power(fall);
     Some(nearest(format, &num, &den, guess(format, &num, &den)))
 }
 

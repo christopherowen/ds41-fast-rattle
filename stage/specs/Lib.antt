@@ -30,6 +30,11 @@ abbrev pub fresh : Known
 fresh = record {
   length = 0; from = 0; rows = 0; unsure = false; last = 0; whole = 0; kept = 0; window = true; end = false; }
 
+-- Each pass writes over the rows of the one before it, so no cut can speak of those any more.
+abbrev pub without_rows : List Known → List Known
+without_rows [] = []
+without_rows (known ∷ rest) = record known { rows = 0 } ∷ without_rows rest
+
 abbrev pub start : (most pages slab slabs : ℕ) → Stage
 start most pages slab slabs = record {
   most = most;
@@ -448,7 +453,7 @@ part_known kind whole branch part known =
     record {
       length = part.from + rows_of part;
       from = part.from;
-      rows = rows_of part;
+      rows = cond (eqb kind 2) (rows_of part) 0;
       unsure = unsure_;
       last = lesser 16 (lesser 16 known.last + rows_of part);
       whole = cond (ltb 0 whole) whole known.whole;
@@ -489,7 +494,8 @@ run asked work stage =
     cond (may_run stage asked work)
       (branches_ran
         (each (part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts))
-          work.parts (some (record stage { drafted = 0; routed = routed_by work; }))))
+          work.parts
+          (some (record stage { slots = without_rows stage.slots; drafted = 0; routed = routed_by work; }))))
       none
 
 -- ## All orders
