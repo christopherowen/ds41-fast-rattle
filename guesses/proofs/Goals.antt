@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.guesses.crate.needs {𝓁} as goal
 use Rattle.alone.specs as alone-specs
 from Rattle.alone.types use Alone
@@ -13,14 +13,14 @@ from Rattle.drafts.types use Cut, Limits, Request, Source
 from Rattle.guesses.crate.proofs.Steps use
     after, all-more, all-there, and-false, append-on, back-on, both-true, done-next, drafting-next, drafting-on,
     drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
-    inside, inside-more, known-few, ltb-no, matching-none, matching-on, most-writers, nothing-ready, one-asked,
+    inside, inside-more, known-few, ltb-no, matching-none, matching-on, most-writers, no-branch, nothing-ready, one-asked,
     one-inside, one-more, one-ran, or_copy, other-id, pick-one, pick-two, place-first, place-here, place-none, place-on,
     plan-first, plan-here, plan-none, plan-on, plan_from, plans-on, push-each, push-on, ready-is, ready-on, same-next,
     same-ran, set-each, set-length, short-text, slots-few, slots-length, some-same, split-true, tail-none, tail-some,
     take-all, take-few, take-length, there, whole-at, whole-in, zero-most
 from Rattle.guesses.specs use
     All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
-    Right_beside, Served_at, all_of, base_of, drafting_of, drafting_one, first_depth, first_most, fits, guessed,
+    Right_beside, Served_at, all_of, base_of, branch_at, branch_ready, drafting_of, drafting_one, first_depth, first_most, fits, guessed,
     is_same, is_there, known, lesser, matching, no_plan, no_tree, not, of_writer, one_ready, place_of, plan_at, plan_of,
     plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Best, Branch, Counted, Guesses, Plan, Writer
@@ -28,7 +28,7 @@ from Rattle.misses.types use Guess
 from Rattle.orders.types use Likely
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, length, set, take
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -705,7 +705,62 @@ impl-Guesses-of-returns-clause-is it =
       ∙ ready-is self it.args.writer.now slot it.args.rows one two three good most-is
 
 pub impl-Guesses-branch-returns-then-slot-clause-is : goal.impl-Guesses-branch-returns-then-slot-clause-is-goal
-impl-Guesses-branch-returns-then-slot-clause-is it = ?
+impl-Guesses-branch-returns-then-slot-clause-is it =
+    let (long, _, _, _, _) = it.requires in
+    let (self, writer) : Guesses × Writer = (it.args.self.now, it.args.writer.now) in
+    let past = elem-past self.requests writer.slot (omega only (long, it.if-slot.is)) in
+    sym (ap (λ r. branch_ready r (get_elem? self.beside writer.slot) (plan_at writer.slot self.plans) writer) past)
+
+pub impl-Guesses-branch-returns-else-plan_of-clause-is : goal.impl-Guesses-branch-returns-else-plan_of-clause-is-goal
+impl-Guesses-branch-returns-else-plan_of-clause-is it =
+    let (self, writer) : Guesses × Writer = (it.args.self.now, it.args.writer.now) in
+    let none : plan_of writer.slot 0 self.plans ≡ None =
+        ap (λ n. plan_of n 0 self.plans) (sym it.place.is)
+          ∙ ap (plan_of it.place.result 0) (sym it.as_slice.ensures.value) ∙ sym it.plan_of-at.ensures.is
+          ∙ it.in-None.is in
+    let (request, beside) : Option Request × Option Beside =
+        (get_elem? self.requests writer.slot, get_elem? self.beside writer.slot) in
+    sym (no-branch request beside writer)
+      ∙ sym (ap (λ p. branch_ready request beside p writer) (plan-none writer.slot 0 self.plans none).0)
+
+pub impl-Guesses-branch-returns-clause-is : goal.impl-Guesses-branch-returns-clause-is-goal
+impl-Guesses-branch-returns-clause-is it =
+    let (self, writer) : Guesses × Writer = (it.args.self.now, it.args.writer.now) in
+    let (at, plan, slot) : ℕ × Plan × ℕ = (it.in-Some.field-0, it.element-value-3.value, writer.slot) in
+    let place = it.place.is in
+    let one : get_elem? self.requests slot ≡ Some it.element-value.value =
+        ap (get_elem? self.requests) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let two : get_elem? self.beside slot ≡ Some it.element-value-2.value =
+        ap (get_elem? self.beside) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref-2.ensures.value) ∙ it.element-value-2.is in
+    let planned : plan_of slot 0 self.plans ≡ Some at =
+        ap (λ n. plan_of n 0 self.plans) (sym place)
+          ∙ ap (plan_of it.place.result 0) (sym it.as_slice.ensures.value) ∙ sym it.plan_of-at.ensures.is
+          ∙ it.in-Some.is in
+    let found : get_elem? self.plans at ≡ Some plan =
+        ap (λ l. get_elem? l at) (sym it.deref-3.ensures.value) ∙ it.element-value-3.is in
+    let three = (plan-first slot self.plans at planned found).0 in
+    let good = sym it.fits.ensures.value ∙ it.if-not-fits.is in
+    let (there, by) : Option Beside × Option Plan = (get_elem? self.beside slot, plan_at slot self.plans) in
+    sym (pick-one good)
+      ∙ sym (ap (λ p. branch_ready (Some it.element-value.value) (Some it.element-value-2.value) p writer) three)
+      ∙ sym (ap (λ b. branch_ready (Some it.element-value.value) b by writer) two)
+      ∙ sym (ap (λ r. branch_ready r there by writer) one)
+
+pub branch_at-returns : goal.branch_at-returns-goal
+branch_at-returns it =
+    let others = it.args.others.now in
+    elim it.match-before.branch [
+      | inl way ↦
+          let (depth, token) : ℕ × ℕ = (way.in-Some.field-0, way.element-others.value) in
+          let is-there = it.requires depth way.in-Some.is in
+          let same : token ≡ get_or others (4 * depth) 0 =
+              some-same (sym way.element-others.is ∙ get_elem?-eq-get_or others 0 is-there) in
+          way.value-is ∙ ap (λ t. Some (record { depth = depth; token = t; })) same
+            ∙ sym (ap (λ b. branch_at b others) way.in-Some.is)
+      | inr way ↦ way.value-is ∙ sym (ap (λ b. branch_at b others) way.in-None.is)
+    ]
 
 pub impl-Guesses-ran-returns-then-at-eq0-clause-is : goal.impl-Guesses-ran-returns-then-at-eq0-clause-is-goal
 impl-Guesses-ran-returns-then-at-eq0-clause-is it =

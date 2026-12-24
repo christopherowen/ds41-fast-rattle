@@ -13,11 +13,12 @@ from Rattle.drafts.specs use
 from Rattle.drafts.types use Limits, Request, Source
 from Rattle.guesses.specs use
     All_below, Each_beside, Each_inside, Each_there, Inside_at, Learns, Ran, Right_beside, Served_at, all_fit, all_of,
+    branch_ready,
     chance_in, counted_many, drafting_of, drafting_one, first_copy, first_depth, first_source, fits, guessed, is_same,
     is_there, known, lesser, likely_in, matching, no_plan, not, of_one, of_writer, one_ready, place_of, plain, plan_at,
     plan_of, plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, token_in, without,
     writer_at, writer_fits
-from Rattle.guesses.types use Beside, Best, Guesses, Plan, Writer
+from Rattle.guesses.types use Beside, Best, Branch, Guesses, Plan, Writer
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Drafting, Likely, Sample
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -631,6 +632,12 @@ pub nothing-ready : (limits : Limits) (request : Option Request) (beside : Optio
 nothing-ready _ None _ _ _ = refl
 nothing-ready _ (Some _) None _ _ = refl
 nothing-ready _ (Some request) (Some beside) writer _ = cond-same (fits request beside writer) []
+
+pub no-branch : (request : Option Request) (beside : Option Beside) (writer : Writer)
+    → branch_ready request beside None writer ≡ None
+no-branch None _ _ = refl
+no-branch (Some _) None _ = refl
+no-branch (Some _) (Some _) _ = refl
 
 pub ready-is : (self : Guesses) (writer : Writer) (slot rows : ℕ) {request : Request} {beside : Beside} {plan : Plan}
     {most : ℕ} → get_elem? self.requests slot ≡ Some request → get_elem? self.beside slot ≡ Some beside
