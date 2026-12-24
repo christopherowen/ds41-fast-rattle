@@ -21,6 +21,8 @@ constexpr size_t kPage = 65536;
 #define REALLY_COPIED (4u << 20)
 #endif
 constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
+bool (*also_copied)(size_t bytes) = nullptr;       // But not those that a test wants.
+bool really_copied(size_t bytes) { return bytes <= kReallyCopied || (also_copied && also_copied(bytes)); }
 
 struct Buffer { size_t bytes; const char* kind; int number; bool live; };
 
@@ -296,11 +298,13 @@ std::string digest(const void* from, size_t bytes) {
     return text + each;
 }
 
+void copy_too(bool (*wanted)(size_t bytes)) { also_copied = wanted; }
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
-    if (!known(from) && bytes <= kReallyCopied) now.assign(static_cast<const uint8_t*>(from),
-                                                           static_cast<const uint8_t*>(from) + bytes);
+    if (!known(from) && really_copied(bytes)) now.assign(static_cast<const uint8_t*>(from),
+                                                         static_cast<const uint8_t*>(from) + bytes);
     size_t left = 0;
     if ((known(to, &left) && left < bytes) || (known(from, &left) && left < bytes)) {
         std::fprintf(stderr, "trace: a copy of %zu bytes passes the end of a buffer\n", bytes);
@@ -309,7 +313,7 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
          + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(from, bytes) : ""),
          [=, now = std::move(now)] {
-             if (bytes > kReallyCopied) {
+             if (!really_copied(bytes)) {
                  // The host must not see old bytes, so what it could read becomes zeros.
                  if (!known(to)) std::memset(to, 0, bytes);
                  return;
