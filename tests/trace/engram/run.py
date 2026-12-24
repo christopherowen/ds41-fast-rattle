@@ -12,7 +12,9 @@ PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/
   for CUDA, and `libkernel.so` does what the kernel would do.
 - `broken` lets something go wrong in one rank, and looks at how all of them end.
 - `memory` looks at the memory of ranks that read COUNT times as many rows as their caches keep.
-- `gpu` is `right` followed by the two kernels on one GPU. Only the ranks get the stand-ins, not `gpu`."""
+- `gpu` is `right` followed by the two kernels on one GPU. Only the ranks get the stand-ins, not `gpu`.
+
+With REAL_DISK=1, `right` and `gpu` read FOLDER with the system's `io_uring`. A container may not have that."""
 import hashlib, os, random, re, shutil, struct, subprocess, sys, time
 
 programs, top, kind = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
@@ -185,6 +187,9 @@ def failed(what, said, codes, why):
 if kind == "gpu" and count < 1: sys.exit("the GPU test needs at least one script")
 folders = {version: make(version) for version in (1, 2)}
 disk = {"LD_PRELOAD": f"{programs}/libdisk.so"}
+if os.environ.get("REAL_DISK"):
+    if kind not in ("right", "gpu"): sys.exit(f"{kind} needs the stand-in for the disk")
+    disk = {}
 if kind in ("right", "mover", "gpu"):
     rows = 0
     # `libkernel.so` finds the stand-in for CUDA only if that is there from the start.

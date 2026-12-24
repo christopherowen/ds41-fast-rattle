@@ -2,10 +2,9 @@
 
 **Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the driver
 takes the kernels, whether those that send to the other Sparks say so, and whether a mover starts there. They need no
-weights. The four Sparks come after that, in
-[running.md](running.md).
+weights. The four Sparks come after that, in [running.md](running.md).
 
-The first and the last test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of
+The first and the third test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of
 64 KiB, io_uring and a disk with ext4), with stand-ins for the driver and the network cards. The second one ran as in
 [the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet). So new on the Spark are the driver,
 the GPU, the cards and the processor.
@@ -22,9 +21,10 @@ the GPU, the cards and the processor.
 
 | File | From | Size |
 | :--- | :--- | ---: |
-| `mover`, `bells` | `tools/mover-arm64.sh`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
+| `mover`, `bells` | `tools/mover-arm64.sh`, step `mover`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
 | `try_kernels.py`, `try_one.py` | `tests/` | |
 | `fake_pack.py` | `tests/trace/` | |
+| `rows/` | `tools/mover-arm64.sh`, step `rows` | 23 MB |
 | `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
 
 The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and `tar -S`
@@ -180,10 +180,90 @@ through the CPU. All other steps should take less than a second or two. The test
 This shows that the weights' memory, the pages, the cards and the disk work. It says nothing about any number that a kernel
 computes. The kernels run here only for what the start computes, and nobody looks at the result.
 
-## 5. With the real tables
-
 If the Engram's tables of a rank are already there, the same command with their folder and `RANK` at the end of the line
 reads real rows. The pack has to be of the same rank: `python3 fake_pack.py rankN.ds41 N`.
+
+## 5. Are the Engram's rows right on the GPU?
+
+Four processes on this Spark are the four ranks. They fetch rows from made-up tables, and the GPU makes numbers of them,
+with ds41-fast's kernel and with ours. The network is a stand-in, and the disk is real. It needs 1 GB of disk and little
+memory, and neither the real tables nor weights.
+
+```sh
+mkdir -p rows-files
+REAL_DISK=1 python3 rows/run.py rows rows-files gpu 2 4
+REAL_DISK=1 python3 rows/run.py rows rows-files gpu 1 9     # a prompt of 8001 tokens
+rm -r rows-files
+```
+
+Each should end with a line like this, and with 0:
+
+```
+Checking decode_rows on NVIDIA ...
+ds41-fast CPU vs GPU: N of 65536 pairs differ, 0 outside scale 255
+Both kernels and the stand-in agree on all 65536 pairs and N fetched rows
+2 of 2 scripts bring the rows that ds41-fast gives, N in all
+```
+
+The middle line is about [a bug of ds41-fast](ds41-fast-bugs.md#37-the-engrams-cpu-and-gpu-disagree), and no failure.
+
+| Instead | What it means |
+| :--- | :--- |
+| `script 4: rank 1 has other rows for ...` | The store or the disk is wrong, before the GPU has seen anything |
+| `script 4: it should end well`, and `an exchange took too long` | A rank came over 5 s late. Nothing else may run on the Spark. If it comes twice, try it without `REAL_DISK=1` |
+| `row N, column N, scale N, code N: C++ ..., Rust ..., stand-in ...` | The kernels disagree |
+| `CUDA N: ...` | The driver refuses one of the two kernels, or there is no memory |
+
+The one who wrote this test ran it on a GB10. This build of it hasn't run there yet.
+
+## 6. Is the disk quick enough for the Engram?
+
+This needs the real tables of one rank, any of them, and nothing else: no GPU, no pack and no other Spark. It reads rows
+with the mover's own reader, as many as this rank has in passes of 1 to 8192 tokens, and compares some with an ordinary
+read. It only reads.
+
+```sh
+rows/try_tables tables/engram_hash_meta_1214.bin tables RANK; echo "ended with $?"
+```
+
+It takes about a minute at most. Nothing else should use this disk meanwhile. The table looks like this, with made-up
+times:
+
+```
+layer 1: engram_L1_rank0.bin has 96001542 of 384006168 rows and no header. 26.2 of its 26.2 GB are on the disk
+layer 14: engram_L14_rank0.bin has 96004171 of 384016682 rows and no header. 26.2 of its 26.2 GB are on the disk
+Milliseconds for the rows of a pass, seed 7: the middle one, 99 of 100, and the longest
+ tokens  passes  own rows                    layer 1                   layer 14
+      1     100         6       0.30    0.50    0.90       0.30    0.50    0.90
+...
+tables/engram_L1_rank0.bin: 4110 rows are the same in an ordinary read, 0 are empty
+tables/engram_L14_rank0.bin: 4110 rows are the same in an ordinary read, 0 are empty
+PASS
+ended with 0
+```
+
+`PASS` is only about the bytes. **What the times have to be:**
+
+- Look at layer 1, and at the line with as many tokens as a pass has: one for each stream, and those that the drafter
+  proposes. For one stream that is up to 8.
+- The mover asks for these rows as soon as it knows the drafter's tokens. By ds41-fast's notes, that hides about 0.85 ms,
+  and 12 reads at once took 0.42 ms on its disk. So up to about 1 ms costs nothing. Whatever is longer makes each pass
+  longer by the rest.
+- The GPU does 13 more layers before it needs the rows of layer 14.
+- These tokens are random, and nothing is kept in memory. A real text asks for many rows again that the mover still has.
+  So most passes wait less than this says.
+- The rank with the slowest disk holds up all four. So it is worth a run on each Spark, with that rank's tables.
+
+| It says | What it means |
+| :--- | :--- |
+| `io_uring` or `O_DIRECT` | The mover would refuse these tables too, for the same reason |
+| `the file has N bytes, and its rows need N` | The file is too short |
+| `isn't a real table, or not all of it was copied` | Most rows are empty. `tables.sh` makes such files, and an unfinished copy may look like this |
+| `other bytes at N` | The reader brings something else than an ordinary read. Nothing may go on before that is explained |
+| Times of 10 ms and more for a few tokens | Something else uses the disk, or it is slow. Repeat it before you believe it |
+
+It can't say whether a file belongs to this rank if it has no header. For that, compare its `sha256sum` with
+`engram_manifest.json` once.
 
 ## Afterwards
 

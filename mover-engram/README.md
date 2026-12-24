@@ -116,7 +116,11 @@ Once it also came in a run of whole movers, which `tests/trace/four.py` started 
 of 10 runs with clocks in them were right. In these the slowest rank came 1.96 s after the first one. So a rank that got
 no processor for some seconds may have been the reason, but no run has shown it.
 
-Not checked: real tables, a real disk with `io_uring`, a real network, and any speed. The kernel has its own test:
+Not checked: real tables, a real disk, a real network, and any speed. `try_tables` reads real tables on one Spark, says
+how long that takes for passes of 1 to 8192 tokens, and compares the bytes with an ordinary read. Nobody has run it
+there. So far it has read files with holes, and a stand-in that puts something into these. It noticed each of 4 reads
+with wrong bytes, tables that are mostly empty, and a system without `io_uring`.
+[one-spark.md](../docs/one-spark.md#6-is-the-disk-quick-enough-for-the-engram) says how to run it. The kernel has its own test:
 
 ### The rows on one GPU
 
@@ -146,6 +150,10 @@ cp mover-engram/target/release/engram_rank "$out/"
 python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 2 4
 python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 1 9
 ```
+
+`tools/mover-arm64.sh` with the steps `library`, `parts` and `rows` makes the same folder on an x86-64 computer, see
+[one-spark.md](../docs/one-spark.md#5-are-the-engrams-rows-right-on-the-gpu). With `REAL_DISK=1` the ranks read with the
+system's own `io_uring`.
 
 The first two scripts use both file formats. The last has a prompt of 8,001 tokens and decode passes between its
 layers. The tables are made up. The network is a stand-in, and the GPU reads the result of the fetches, not the
