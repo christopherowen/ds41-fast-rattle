@@ -7,7 +7,7 @@
 use crate::check;
 use crate::device::{Device, Stream};
 use crate::engram::fours::IMAGE;
-use crate::error::{Error, Result, leaves_out};
+use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
@@ -17,6 +17,17 @@ use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
 use ds41_attention::top_keys::Groups;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// Whether the token 129264 says which rows an image fills.
+static MARKED: AtomicBool = AtomicBool::new(false);
+
+/// No order says yet which rows an image fills, and the token doesn't: the model can write it like any other, and then it
+/// is text. `bin/traced.rs` says it with this token all the same, to compare the rest of such a pass, and only for the
+/// passes that have an image in ds41-fast too. The mover never calls this.
+pub fn mark_images(by_token: bool) {
+    MARKED.store(by_token, Relaxed);
+}
 
 /// The most rows with a single copy, and in a graph. `kDecodeGraphMaxM`.
 pub const FEW: usize = 192;
@@ -312,10 +323,8 @@ impl Pass {
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         (self.rows, self.is_few) = (rows, few);
-        // No order says yet which rows an image fills, and a token doesn't. The model can write this one like any other,
-        // and then it is text. Only the traced program says it with tokens, to compare the rest of such a pass.
         let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
-        self.has_images = leaves_out() && work.parts.iter().any(|part| is_image(&part.tokens));
+        self.has_images = MARKED.load(Relaxed) && work.parts.iter().any(|part| is_image(&part.tokens));
         check!(!(decodes && self.has_images), "an image in a decode pass");
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);

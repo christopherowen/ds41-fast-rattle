@@ -93,12 +93,7 @@ pub fn leave_out_what_is_missing() {
     LEFT_OUT.store(true, Relaxed);
 }
 
-/// Whether this is the traced program.
-pub fn leaves_out() -> bool {
-    LEFT_OUT.load(Relaxed)
-}
-
 pub fn missing(what: &str) -> Result<()> {
-    crate::check!(leaves_out(), "{what} is not ported yet");
+    crate::check!(LEFT_OUT.load(Relaxed), "{what} is not ported yet");
     Ok(())
 }
