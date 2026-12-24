@@ -10,10 +10,8 @@ on each of the four ranks, and [what differs](mover/README.md#what-the-compariso
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
 the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
 
-Until 24 December 2026, four kernels of the prefill left rows out in long prompts, and nothing reported it. They are
-repaired. One of them, `unpack_word_rows`, is only launched for certain long texts. No recording has such a text yet, so
-only its own tests have run it. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could
-go unnoticed.
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
+repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
 
 What there is:
 
@@ -272,6 +270,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `lists` | 26 of 26 | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
+| `chances` | 18 of 18 | |
+| `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
+| `alone` | 24 of 24 | |
+| `drafts` | 22 of 22 | |
+| `misses` | 18 of 18 | |
 | `json` | 24 of 24 | |
 | `decimal` | 86 of 86 | |
 | `http` | 33 of 33 | |
@@ -316,9 +319,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. On x86-64, with the engine f3d18334… from f5cdd76d, all 24 tests that were there ran
-  together: 21 passed, and three were left out. Two of these need `strace` and passed apart. The third is the one below
-  that needs a slow engine.
+  computed one token at a time. On x86-64, with `strace` and the engine 5ec2dc44… from c2bdad5b, 27 of its 28 tests passed. It
+  left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -350,28 +352,46 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
-- The ARM64 engine for the first start (4a15a543…, from 075bdf06) ran in an emulated computer with the Sparks' kernel,
-  7.0.0-1019-nvidia-64k, and its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
+- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with the Sparks' kernel, 7.0.0-1019-nvidia-64k, and
+  its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
 
-  | Test | Passed |
-  |---|---|
-  | A start, a stream and a stop | 3 of 3 |
-  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 of 1 each |
-  | Rank 0 gets hardly any CPU | 1 of 3, and the other two gave no result |
-  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 of 1 |
-  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 of 1 |
+  | Test | Passed | Failed | Cut off |
+  |---|---|---|---|
+  | A start, a stream and a stop | 36 | 1 | 7 |
+  | Rank 0 gets hardly any CPU, until an answer has lain there for 35 seconds | 11 | 0 | 9 |
+  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 each | 0 | 0 |
+  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 | 0 | 0 |
+  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 | 0 | 0 |
 
+  - "Cut off" is a test that was running when the emulated computer broke or hung, or when we ended it. Two of the 11 passes
+    were with kernel 6.8.0-163-generic-64k.
   - There is no `strace` for ARM64 there. A small program of our own held rank 0 instead. With it, the x86-64 engine from
-    before ff84b21 fails both tests, and the present one passes them.
-  - The logs of all four ranks were the same as with 39c5199d…, but for the times.
-  - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
-    `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
-    It happened in the first of the three tries, and not in the two after it.
-  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
-    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
-    or something stood still. The logs were lost with the computer, so nobody can tell.
-- The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
-  its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
+    before ff84b21 fails both tests, and that one passes them.
+  - **The emulated computer lost memory.** Three times its process 1 died, and the kernel stopped. In the one of these that
+    shows more, two sleeping programs woke up with zeros in their memory. Small programs that only fill pages, sleep and look
+    again found the same, while the engine started and stopped beside them. All pages but one were zeros throughout:
+
+    | Emulated processor, all with `kho=off` as on the Sparks | Minutes | Pages lost |
+    |---|---|---|
+    | QEMU's `max` | 11, and 11 | 162, and 237 |
+    | `max`, but the kernel may not use `MOPS` | 32 | none |
+    | `neoverse-n2`, which has no `MOPS` | 33, and 31 | none |
+
+    So it is very likely how QEMU 8.2.2 does `MOPS`, the instructions that copy and fill memory. A Spark's processors don't
+    have them. Since then the emulated computer is a `neoverse-n2`. Without `kho=off`, `max` lost 12 pages in 8 minutes.
+  - **Two tries hung**, both with `max`. Of one we know that the whole computer stood still, also a program of ours that only
+    watches. The other is very likely the same, but its logs were lost.
+  - **One stop failed**, with `max` and without `MOPS`. The stream before it was right, and no memory was lost. The text of the
+    failure is gone. A likely reason is the last order, which had only 3 seconds then. In that minute the watcher itself
+    stood still for 12. Movers that need 5 seconds for it make the same stop fail natively. It has more time now, see below.
+  - Natively, the test with hardly any CPU ran 200 times in a row without a failure (x86-64, f3d18334…). There rank 0 was
+    starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
+- The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
+  ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
+  for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
+  12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
+- The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
+  of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.

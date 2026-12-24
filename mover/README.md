@@ -225,8 +225,16 @@ mistake. Nothing failed:
 So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
 four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
 `pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
-wasn't launched there, nor in any recorded phase: only a long text needs it, whose layer 20 has other rows than the
-layers after it. So only `tests/ptx` and random orders have tried it.
+wasn't launched there: only a long text needs it, whose layer 20 has other rows than the layers after it. The phase
+`prefill_36100` launches it twice on each rank, with 2,314 rows of 2,048 words, and with as many of one word. That is
+ds41-fast's launch, with the same arguments and 96 blocks, which go round. Without going round they would have done 12
+rows of the first kind. No kernel runs in a trace, so what it writes there is only known from `tests/ptx`.
+
+In that phase the prompt has 36,100 tokens, in chunks of 9,000. None before it had a chunk that ends past 32,768 tokens
+with so few after it that the ranks don't share their rows. A mover from before the repair stops in it, since the
+launcher refuses 96 blocks for `pack_best`'s 578 rows. Recording it takes about 0.1 s of the 30 s for all phases, so it
+is in the default trace. All four ranks ask for the same as ds41-fast in it, with the stand-in for the ring and with
+the real one, through a switch and over cables.
 
 ### With four ranks
 

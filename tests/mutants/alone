@@ -82,9 +82,9 @@ const BEFORE: usize = 65;
 =>
 const BEFORE: usize = 64;
 ----
-    if copy.count < LEAST_AFTER { Copy
+    if copy.count < LEAST_AFTER { Copy { from: 0, count: 0, matched: 0 } } else
 =>
-    if copy.matched < LEAST_AFTER { Copy
+    if copy.count < LEAST_AFTER { Copy { from: copy.from, count: copy.count, matched: copy.matched } } else
 ----
 between(at - 32_768, 32_768, 29_000, 51_000)
 =>
