@@ -158,15 +158,19 @@ fn scalar_and_channel_scores() {
     for (width, bytes) in [(1, 2064), (512, 4096)] {
         let stride = row_stride(width);
         assert_eq!(stride, bytes);
-        // Four ranks share three rows each, except the last, which has two.
-        // One row crosses a rank boundary and one waits for the next pass.
-        let pairs = Pairs::new(11, 3, stride).unwrap();
-        assert_eq!(pairs.counts, [1, 1, 1, 0]);
-        assert_eq!(pairs.waits, Some(1));
-        assert_eq!(pairs.bytes, pairs.plain + 2 * bytes);
-        assert_eq!(pairs.edges.unwrap().1, [1, 4]);
-        let even = Pairs::new(16, 4, stride).unwrap();
-        assert_eq!(even.bytes, 2 * ENTRY);
+        // At 641 rows each rank has up to 161. Two pairs cross ranks and the final row waits.
+        let pairs = Pairs::new(641, 161, stride).unwrap();
+        assert_eq!(pairs.counts, [80, 80, 80, 78]);
+        assert_eq!(pairs.waits, Some(157));
+        assert_eq!(pairs.bytes, 28480 + 2 * bytes);
+        assert_eq!(pairs.edges.unwrap(), ([160, 0, 160, 0], [80, 241]));
+        // At 645 rows only the pending row travels after the padded entries.
+        let pending = Pairs::new(645, 162, stride).unwrap();
+        assert_eq!(pending.edges, None);
+        assert_eq!(pending.waits, Some(158));
+        assert_eq!(pending.bytes, 28848 + bytes);
+        let even = Pairs::new(640, 160, stride).unwrap();
+        assert_eq!(even.bytes, 80 * ENTRY);
     }
 }
 
