@@ -83,22 +83,21 @@ rule, and the mover refuses the old bands. On 24 December:
 
 | Recording | Operations of each rank | Reads that were checked | Too early |
 | :--- | ---: | ---: | ---: |
-| The mover | 18,727 | 438,012 | 0 |
-| ds41-fast | 18,234 | 428,396 | 0 |
+| The mover | 19,891 | 463,256 | 0 |
+| ds41-fast | 19,398 | 453,640 | 0 |
 | The old exam's bands | 18 | 212 | 24 |
 
-This holds for what was recorded, over cables:
+This holds for what was recorded, through a switch and over cables, with the same counts:
 
 - decode passes of 1 to 192 rows: 1 to 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192, and of 1 to 64
   slots;
 - prompts of 1 to 40,000 tokens, 41 lengths. The passes have up to 16,384 rows. From 7,168 rows on there are two batches,
   whose bands go together up to 8,192 rows and apart above that;
 - prompts in two chunks (2 of 301, 1,001, 5,001 and 9,001 tokens, and 301 and 50), several prompts at once (3 of 300 and
-  24 of 64), a prompt of 9,000 rows that stops twice between layers, and one of 1,200 rows with a picture;
+  24 of 64), and a prompt of 9,000 rows that stops twice between layers;
+- prompts of 1,200, 9,000, 13,001 and 16,383 rows with a picture. These run in one batch, however long they are;
 - the drafter with 1 to 56 slots and up to 7 tokens, and the passes that check its tokens;
 - forks, a checkpoint that is restored, a prompt that shares 4,096 tokens, and the Engram's rows in all of these.
-
-Not recorded: a pass of 7,168 rows or more with a picture, which runs in one batch.
 
 ## A ring of cables
 
