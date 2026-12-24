@@ -351,6 +351,12 @@ Not in it yet:
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
+One difference isn't on purpose, and is to go:
+
+- **A long prompt stops the other streams while its tokens are made.** A prompt of 126,684 tokens stops them for about
+  80 ms of CPU time on x86-64. In the original only its own connection waits, since each has a thread. ARM64 wasn't
+  measured: `tests/gaps.py` does that on a Spark. The plan is to make the tokens in pieces, between the orders.
+
 ## What a request costs to read
 
 Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
