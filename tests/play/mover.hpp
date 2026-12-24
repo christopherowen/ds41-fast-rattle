@@ -338,7 +338,7 @@ public:
             tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at]));
             if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
         }
-        if (rank_ == 0 && breaker_ && !tokens.empty()) wrong_row(tokens);
+        if (rank_ == 0 && breaker_ && !tokens.empty()) { wrong_row(tokens); agree(tokens); }
         List words;
         put(words, tokens);
         answer_ = message(kTokens, words);
@@ -372,7 +372,7 @@ private:
     }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
-    List asked_, asked_at_;
+    List asked_, asked_at_, drafted_;  // and the draft that comes after each, or none
 
     // ---- Loading, and memory
 
@@ -563,7 +563,9 @@ private:
         const u32 lost = one.length - length;
         if (lost > 0) {
             if (one.unsure && one.from <= length) {
+                const Rows low = one.now.low;
                 for (u32 at = one.length; at > length; --at) take_back(one.now, one.back[at - 1 - one.from]);
+                if (breaker_ && breaker_->now("cut", number)) one.now.low = low;
             } else {
                 one.whole = false;
             }
@@ -867,12 +869,17 @@ private:
         bad_rows_.clear();
         asked_.clear();
         asked_at_.clear();
+        drafted_.clear();
         for (u32 at = 0; at < shares.size(); ++at) {
             all.insert(all.end(), shares[at].begin(), shares[at].end());
             bad_rows_.insert(bad_rows_.end(), bad[at].begin(), bad[at].end());
             asked_.insert(asked_.end(), shares[at].size(), work.parts[at].sample[0]);
             const u32 end = work.parts[at].from + work.parts[at].rows();
-            for (u32 left = shares[at].size(); left > 0; --left) asked_at_.push_back(end - left + 1);
+            const List &drafts = work.parts[at].drafts;
+            for (u32 left = shares[at].size(); left > 0; --left) {
+                asked_at_.push_back(end - left + 1);
+                drafted_.push_back(left - 1 <= drafts.size() && left > 1 ? drafts[drafts.size() + 1 - left] : kAbsent);
+            }
         }
         // Without tokens the answer has none.
         if (all.empty()) answer_ = message(kTokens, {0});
@@ -1063,6 +1070,7 @@ private:
         bad_rows_.clear();
         asked_.clear();
         asked_at_.clear();
+        drafted_.clear();
         for (u32 at = 0; at < count; ++at) {
             const u32 number = from.one(), position = from.one();
             const Sample sample = from.sample();
@@ -1074,6 +1082,7 @@ private:
             bad_rows_.push_back(one.now.bad);
             asked_.push_back(sample[0]);
             asked_at_.push_back(position + 1);
+            drafted_.push_back(kAbsent);
         }
         return shares;
     }
@@ -1202,6 +1211,14 @@ private:
             Entry entry = to.entries[at % kPage];
             entry.value ^= 1ull << which % 61;
             to.write(at % kPage, entry);
+        }
+    }
+    // The answer agrees with the first wrong draft of a part.
+    void agree(List &tokens) {
+        for (size_t at = 0; at < tokens.size(); ++at) {
+            if (drafted_[at] == kAbsent || tokens[at] == drafted_[at]) continue;
+            if (tokens[at] != kAbsent && breaker_->now("draft")) { tokens[at] = drafted_[at]; return; }
+            while (at + 1 < tokens.size() && drafted_[at] != kAbsent) ++at;
         }
     }
     // One part gets the first token of another one, if that is another token. What comes after drafts may not matter.

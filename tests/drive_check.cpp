@@ -1,7 +1,7 @@
 // Plays the clients and the movers of four ranks for the engine's main loop, and checks what each request gets.
 //
 //   g++ -std=c++17 -O2 drive_check.cpp -o drive_check
-//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run
+//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run
 //
 // `play/mover.hpp` has the movers. They get the words of the engine's orders, as they would come through the pipes, and
 // refuse what a mover may not be asked. Their model is a toy that needs all that a slot has. What a request should get
@@ -857,7 +857,8 @@ private:
 
 int main(int count, char **words) {
     if (count < 5) {
-        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run\n", words[0]);
+        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run\n",
+            words[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
