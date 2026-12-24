@@ -1,7 +1,7 @@
 -- Which drafts of a single stream are checked. Chances are in parts of 2^30, times in microseconds, and what a
 -- microsecond is worth in parts of 2^40 of a token.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.chances.specs use lean, read, sigmoid
 from Rattle.tree.types use Plan, Tree
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
@@ -173,11 +173,21 @@ abbrev pub hit : (sure seen : ℕ) (late : Bool) → ℕ
 hit sure seen late =
     sigmoid (6650 * lean sure 10737 + 4123 * lean seen 10737) ((154974 + cond late 10550 0) * one) 10000
 
--- The second token's part of what the first one leaves.
+-- A chance in parts of 2^44, rounded down, but at least one part if it is above 0. With the exponent e and the fraction
+-- f, a float is (2^23 + f) * 2^e / 2^150.
+abbrev pub little : (bits : ℕ) → ℕ
+little bits =
+    let e = bits / 8388608 in
+    let digits = 8388608 + bits % 8388608 in
+    cond (eqb bits 0 || leb 2147483648 bits) 0
+      (cond (leb 127 e) 17592186044416
+        (cond (leb 106 e) (digits * 2 ^ (e - 106)) (cond (leb 83 e) (digits / 2 ^ (106 - e)) 1)))
+
+-- The second token's part of what the first one leaves. `second` is in parts of 2^44, and the part in those of 2^30.
 abbrev pub part : (seen second : ℕ) → ℕ
 part seen second =
-    cond (ltb one (second * one / cond (ltb (one - seen) 10737) 10737 (one - seen))) one
-      (second * one / cond (ltb (one - seen) 10737) 10737 (one - seen))
+    cond (ltb one (second * 65536 / cond (ltb (one - seen) 10737) 10737 (one - seen))) one
+      (second * 65536 / cond (ltb (one - seen) 10737) 10737 (one - seen))
 
 -- The first one is wrong, and 1 / (1 + e^-z) with z = -0.6747 + 0.5876 logit(part) + 0.4436 logit(sure).
 abbrev pub instead : (sure seen second hit : ℕ) → ℕ
@@ -193,7 +203,7 @@ hit_at sure seen at = hit (chance_of (get_or sure at 0)) (chance_of (get_or seen
 abbrev pub other_at : (token sure seen other : List ℕ) (at : ℕ) → ℕ
 other_at token sure seen other at =
     cond (eqb (get_or other (4 * at) 0) 4294967295 || eqb (get_or other (4 * at) 0) (get_or token at 0)) 0
-      (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0)) (chance_of (get_or other (4 * at + 1) 0))
+      (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0)) (little (get_or other (4 * at + 1) 0))
         (hit_at sure seen at))
 
 abbrev pub sures_to : (sure : List ℕ) (count : ℕ) → List ℕ

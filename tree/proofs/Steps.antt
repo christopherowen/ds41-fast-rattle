@@ -2,17 +2,18 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.tree.crate.contracts {𝓁} use PRICES-value
 from Rattle.tree.crate.proofs.Best use get-before, get-last, length-more, true_or_not
 from Rattle.tree.specs use
     Real, best_line, best_tree, better, branch_brings, branch_costs, branch_of, brings, chance_of, costs, decided,
-    eight, gain, hit_at, instead, kept, likely, line_plan, lines, longer, margin, one, or_eight, other_at, others_to,
-    planned, price, prices, side, tokens, top, tree_at
+    eight, gain, hit_at, instead, kept, likely, line_plan, lines, little, longer, margin, one, or_eight, other_at,
+    others_to, planned, price, prices, side, tokens, top, tree_at
 from Rattle.tree.types use Plan, Tree
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
+from native.Nat use div-le_of_le-mul, pow-le-pow_right
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -232,6 +233,41 @@ instead-same {a} {b} {c} {d} {e} {f} {g} {h} one two three four =
     ap (λ n. instead n b c d) one ∙ ap (λ n. instead e n c d) two ∙ ap (λ n. instead e f n d) three
       ∙ ap (instead e f g) four
 
+-- ## The second token's chance
+
+pub little-by : (bits value : ℕ) → ¬ (bits ≡ 0) → bits < 2147483648
+    → ((127 ≤ bits / 8388608) × (value ≡ 17592186044416))
+      ⊎ ((bits / 8388608 < 127) × (106 ≤ bits / 8388608)
+        × (value ≡ (8388608 + bits % 8388608) * 2 ^ (bits / 8388608 - 106)))
+      ⊎ ((bits / 8388608 < 106) × (83 ≤ bits / 8388608)
+        × (value ≡ (8388608 + bits % 8388608) / 2 ^ (106 - bits / 8388608)))
+      ⊎ ((bits / 8388608 < 83) × (value ≡ 1))
+    → value ≡ little bits
+little-by bits value some few (inl by) = grind only (some, few, by)
+little-by bits value some few (inr (inl by)) = grind only (some, few, by)
+little-by bits value some few (inr (inr (inl by))) = grind only (some, few, by)
+little-by bits value some few (inr (inr (inr by))) = grind only (some, few, by)
+
+pub times-less : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+times-less zero _ _ _ = omega only
+times-less (suc _) zero _ never = absurd (omega only never)
+times-less (suc a) (suc b) k less = omega only (times-less a b k (omega only less))
+
+less-power : (high most : ℕ) → high ≤ most → 2 ^ high ≤ 2 ^ most
+less-power high most few = pow-le-pow_right (omega only) few
+
+-- A float below 1 stays below 2^44.
+pub shift-few : (digits high : ℕ) → digits < 16777216 → high < 21 → digits * 2 ^ high < 17592186044416
+shift-few digits high few small =
+    let power : 2 ^ high ≤ 2 ^ 20 = less-power high 20 (omega only small) in
+    let one : digits * 2 ^ high ≤ 16777215 * 2 ^ high = times-less digits 16777215 (2 ^ high) (omega only few) in
+    omega only (power, one)
+
+pub quotient-less : (digits high : ℕ) → digits / 2 ^ high ≤ digits
+quotient-less digits high =
+    let some : 2 ^ 0 ≤ 2 ^ high = less-power 0 high (omega only) in
+    div-le_of_le-mul (2 ^ high) (omega only (times-less 1 (2 ^ high) digits some))
+
 -- No second token, or the draft once more.
 pub other-none : (token sure seen other : List ℕ) (at : ℕ) {value : ℕ}
     → (get_or other (4 * at) 0 ≡ 4294967295) ⊎ (get_or other (4 * at) 0 ≡ get_or token at 0) → value ≡ 0
@@ -244,19 +280,19 @@ other-none token sure seen other at why none =
     ] in
     none ∙ sym (ap (λ b. cond b 0
         (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
-          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check)
+          (little (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check)
 
 pub other-some : (token sure seen other : List ℕ) (at : ℕ)
     → ¬ (get_or other (4 * at) 0 ≡ 4294967295) → ¬ (get_or other (4 * at) 0 ≡ get_or token at 0)
     → other_at token sure seen other at
       ≡ instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
-          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at)
+          (little (get_or other (4 * at + 1) 0)) (hit_at sure seen at)
 other-some token sure seen other at some differs =
     let word = get_or other (4 * at) 0 in
     let check : (eqb word 4294967295 || eqb word (get_or token at 0)) ≡ false = grind only (some, differs) in
     ap (λ b. cond b 0
         (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
-          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check
+          (little (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check
 
 -- ## The last answer: the best tree
 

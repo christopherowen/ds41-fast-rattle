@@ -1,16 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.tree.crate.needs {𝓁} as goal
 from Rattle.tree.crate.proofs.Best use
     all-best, chance-at, chances-more, kept-allowed, kept-useful, length-more, more-times
 from Rattle.tree.crate.proofs.Steps {𝓁} use
-    all-four, at-next, decided-best, found-price, instead-same, kept-next, line-next, not-fourth, not-second,
-    not-third, or-found, other-none, other-some, part-of, place-next, pushed, real-token, same-lists
+    all-four, at-next, decided-best, found-price, instead-same, kept-next, line-next, little-by, not-fourth,
+    not-second, not-third, or-found, other-none, other-some, part-of, place-next, pushed, quotient-less, real-token,
+    same-lists, shift-few
 from Rattle.tree.specs use
     Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, brings, chance_of, costs, eight,
-    hit, hit_at, hits_to, kept, known, known_to, likely, lines, margin, other_at, others_to, planned, price, reach,
-    side, sures_to, tokens, top, tree_at
+    hit, hit_at, hits_to, kept, known, known_to, likely, lines, little, margin, other_at, others_to, planned, price,
+    reach, side, sures_to, tokens, top, tree_at
 from Rattle.tree.types use Tree
 from RattleGenerated.Prelude use None, Some, leb
 from native.Bool use eqb, ltb
@@ -235,6 +236,47 @@ best_line-loop-depth-preserved it =
 
 -- ## The whole decision
 
+pub little-returns-clause-is : goal.little-returns-clause-is-goal
+little-returns-clause-is it =
+    let bits = it.args.bits in
+    let digits = 8388608 + bits % 8388608 in
+    let high = bits / 8388608 - 106 in
+    little-by bits it.if-exponent.value it.if-bits-eq0.is it.if-bits.is (elim it.if-exponent.branch [
+        | inl way ↦ inl (way.if-exponent.is, way.value-is)
+        | inr way ↦ inr (elim way.if-exponent-else-exponent.branch [
+            | inl by ↦
+                let small = shift-few digits high (omega only) (omega only way.if-exponent.is) in
+                let whole : digits * 2 ^ high % 2 ^ 64 ≡ digits * 2 ^ high = grind only small in
+                inl (way.if-exponent.is, by.if-exponent-else-exponent.is, way.value-is ∙ by.value-is ∙ whole)
+            | inr by ↦ inr (elim by.if-exponent-else-exponent-2.branch [
+                | inl so ↦ inl (by.if-exponent-else-exponent.is, so.if-exponent-else-exponent-2.is,
+                    way.value-is ∙ by.value-is ∙ so.value-is)
+                | inr so ↦ inr (so.if-exponent-else-exponent-2.is, way.value-is ∙ by.value-is ∙ so.value-is)
+              ])
+          ])
+      ])
+
+pub little-returns-clause-few : goal.little-returns-clause-few-goal
+little-returns-clause-few it =
+    let bits = it.args.bits in
+    let digits = 8388608 + bits % 8388608 in
+    let high = bits / 8388608 - 106 in
+    elim it.if-exponent.branch [
+      | inl way ↦ omega only way.value-is
+      | inr way ↦ elim way.if-exponent-else-exponent.branch [
+          | inl by ↦
+              let small = shift-few digits high (omega only) (omega only way.if-exponent.is) in
+              let whole : digits * 2 ^ high % 2 ^ 64 ≡ digits * 2 ^ high = grind only small in
+              omega only (way.value-is ∙ by.value-is ∙ whole, small)
+          | inr by ↦ elim by.if-exponent-else-exponent-2.branch [
+              | inl so ↦
+                  let few = quotient-less digits (106 - bits / 8388608) in
+                  omega only (way.value-is ∙ by.value-is ∙ so.value-is, few)
+              | inr so ↦ omega only (way.value-is, by.value-is, so.value-is)
+            ]
+        ]
+    ]
+
 pub greedy-loop-at-preserved : goal.greedy-loop-at-preserved-goal
 greedy-loop-at-preserved it =
     let token = it.args.token.now in
@@ -246,12 +288,11 @@ greedy-loop-at-preserved it =
     let next : it.at.result ≡ suc at = omega only it.at.is in
     let sure-is = ap chance_of (sym (or-found sure at it.element-sure.is)) in
     let seen-is = ap chance_of (sym (or-found seen at it.element-seen.is)) in
-    let other-is = ap chance_of (sym (or-found other (4 * at + 1) it.element-other.is)) in
+    let other-is = ap little (sym (or-found other (4 * at + 1) it.element-other.is)) in
     let word-is = or-found other (4 * at) it.element-other-2.is in
     let one : it.chance_of.result ≡ chance_of (get_or sure at 0) = it.chance_of.ensures.is ∙ sure-is in
     let two : it.chance_of-2.result ≡ chance_of (get_or seen at 0) = it.chance_of-2.ensures.is ∙ seen-is in
-    let three : it.chance_of-3.result ≡ chance_of (get_or other (4 * at + 1) 0) =
-        it.chance_of-3.ensures.is ∙ other-is in
+    let three : it.little.result ≡ little (get_or other (4 * at + 1) 0) = it.little.ensures.is ∙ other-is in
     let hit-is : it.hit.result ≡ hit_at sure seen at =
         it.hit.ensures.is ∙ ap (λ n. hit n it.chance_of-2.result (leb 5 at)) one
           ∙ ap (λ n. hit (chance_of (get_or sure at 0)) n (leb 5 at)) two in

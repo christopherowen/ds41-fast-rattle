@@ -15,7 +15,7 @@ ghost { from native.List use length };
 ghost {
     from Rattle.tree.specs use
         Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, chance_of, eight, gain, greedy,
-        hit, instead, known, planned, price, reach, tokens
+        hit, instead, known, little, planned, price, reach, tokens
 };
 
 /// A chance is a part of this.
@@ -196,10 +196,10 @@ fn hit(sure: u32, seen: u32, late: bool) -> u32
 }
 
 /// How likely the second token is right in the place of a draft that is accepted with the chance `hit`. `second` is how
-/// likely that token is.
+/// likely that token is, in parts of 2^44.
 #[total]
-fn instead(sure: u32, seen: u32, second: u32, hit: u32) -> u32
-    requires { seen ≤ 1073741824 × second ≤ 1073741824 × hit ≤ 1073741824 }
+fn instead(sure: u32, seen: u32, second: u64, hit: u32) -> u32
+    requires { seen ≤ 1073741824 × second ≤ 17592186044416 × hit ≤ 1073741824 }
     ensures is { result ≡ instead sure seen second hit }
     ensures few { result ≤ 1073741824 }
 {
@@ -207,7 +207,7 @@ fn instead(sure: u32, seen: u32, second: u32, hit: u32) -> u32
         return 0;
     }
     let rest = if SURE - seen < EDGE { EDGE } else { SURE - seen };
-    let part = second as u64 * ONE / rest as u64;
+    let part = second * 65_536 / rest as u64;
     let share = if ONE < part { SURE } else { part as u32 };
     let pro = 5_876 * lean(share, EDGE) + 4_436 * lean(sure, EDGE);
     times(SURE - hit, sigmoid(pro, (6_747 + 14 * 10_312) * ONE, 10_000))
@@ -228,6 +228,28 @@ fn chance_of(bits: u32) -> u32
     ensures few { result ≤ 1073741824 }
 {
     if let Some(chance) = read(bits) { chance } else { 0 }
+}
+
+/// A float as a chance in parts of 2^44, and at least one part if it is above 0. A second token may have little more
+/// than 0.00001, and still nearly all that the first one leaves. In parts of 2^30 that would be too coarse.
+#[total]
+fn little(bits: u32) -> u64
+    ensures is { result ≡ little bits }
+    ensures few { result ≤ 17592186044416 }
+{
+    if bits == 0 || 0x8000_0000 <= bits {
+        return 0;
+    }
+    let (exponent, digits) = (bits / 8_388_608, 8_388_608 + bits as u64 % 8_388_608);
+    if 127 <= exponent {
+        17_592_186_044_416
+    } else if 106 <= exponent {
+        digits << (exponent - 106)
+    } else if 83 <= exponent {
+        digits >> (106 - exponent)
+    } else {
+        1
+    }
 }
 
 /// The plan for a request that is the only one with drafts, at temperature 0: lines 3892 to 3957 of `12_step_tp4.cuh`.
@@ -265,7 +287,7 @@ pub fn greedy(
     let (mut sures, mut hits, mut others) = (Vec::new(), Vec::new(), Vec::new());
     let (mut fine, mut at) = (true, 0);
     while at < token.len() {
-        let (one, two, three) = (chance_of(sure[at]), chance_of(seen[at]), chance_of(other[4 * at + 1]));
+        let (one, two, three) = (chance_of(sure[at]), chance_of(seen[at]), little(other[4 * at + 1]));
         fine = fine && known(sure[at]) && known(seen[at]) && known(other[4 * at + 1]);
         let (second, hit) = (other[4 * at], hit(one, two, 5 <= at));
         let instead = if second == NONE || second == token[at] { 0 } else { instead(one, two, three, hit) };

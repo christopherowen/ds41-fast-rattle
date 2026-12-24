@@ -71,8 +71,7 @@ Choice choose(const Asked& a, const TreeCostV2Config& cost, OptTreePlan* plan) {
     std::vector<float> conf = a.conf;
     conf.resize(8);
     bool ok[8]{};
-    // The C++ gives a token that is less likely than this the chance of one with 0.00001.
-    for (int j = 0; j < a.n; ++j) ok[j] = a.seconds[j] >= 0 && a.seconds[j] != a.tokens[j] && a.p2[j] >= 0x1p-30f;
+    for (int j = 0; j < a.n; ++j) ok[j] = a.seconds[j] >= 0 && a.seconds[j] != a.tokens[j];
     const int shipped = line(a, cost, &c.close);
     *plan = plan_opt_tree(a.n, conf.data(), p1.data(), p2.data(), ok, a.free, 8, a.tps, cost, a.kv, nullptr,
                           kOptTreeWeights, shipped);

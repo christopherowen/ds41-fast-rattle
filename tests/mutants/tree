@@ -117,4 +117,4 @@ chain(hits.as_slice(), line.tree.depth as usize).0
 ----
 others.push(instead);
 =>
-others.push(three);
+others.push(hit);

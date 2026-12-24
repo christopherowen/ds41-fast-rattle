@@ -206,10 +206,10 @@ Not in it yet:
 - **`tree` and `earns`, whole numbers.** Chances are parts of 2^30, times are whole microseconds, and what a
   microsecond is worth is in parts of 2^40 of a token. The C++ counts in doubles. Where two trees are as good as each
   other up to rounding, the two may choose differently.
-- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then. A float only gets there by
-  rounding.
-- **`tree`, a hopeless second token.** One with a chance below 2^-30 is none. The C++ counts it like one with a
-  chance of 0.00001.
+- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then, if it is more than a millionth
+  above. A float only gets there by rounding.
+- **`tree`, the second token's chance.** It is in parts of 2^44. In parts of 2^30, as the others are, the plan was
+  another one in one of 200,000 cases: a second token with 0.00001, and the first one with all the rest.
 - **`tree` and `earns`, what they leave out.** All settings of `TreeCostV2Config` and `kOptTreeWeights` have their
   default here. So there is at most one branch, and prices are never measured.
 - **`tree`, the pages of a branch.** It only says which one is worth it, and that it is no longer than the drafts.
@@ -236,8 +236,8 @@ Not in it yet:
 - **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
   slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
   counter goes on with each pass in which slots write, so it may be another slot's turn.
-- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
-  all are checked but for the unlikely ones.
+- **`guesses`, one slot that writes.** The C++ then plans a tree. For a greedy slot `tree` does so here too, but without
+  a branch. For a sampled one all drafts are checked but for the unlikely ones, and a tree may have fewer.
 - **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
   words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it

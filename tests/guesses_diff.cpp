@@ -23,12 +23,14 @@ const ds41::c1::C1AdaptConfig config{};
 const ds41::c1::TreeCostV2Config prices{};
 const ds41::c1::TreeCostV2Config costs = ds41::c1::TreeCostV2Config::from_env();
 const ds41::StaticSpecCostTable times{};
-size_t planned = 0, shorter = 0, eights = 0, told = 0;
+size_t planned = 0, shorter = 0, eights = 0, instead = 0, kept = 0, longs = 0, rounded = 0;
 
 // What a request has beside its `Request`.
 struct More {
     uint32_t id = 0;
     bool there = false, can = true;
+    // The drafter finds its own tokens likely, but isn't sure of them. Then trees and lines have other depths.
+    bool modest = false;
     float top_p = 1;
     int top_k = 0;
     ds41::c1::C1AdaptiveDepthState c1;
@@ -135,12 +137,12 @@ int grow(const Request& r, More& m, int k, const Heard& heard, bool alone) {
                                                                       costs, ms, nullptr, tested, &more, &longer);
         near |= alone && k == 8
             && tie(more / longer / (plan.expected_emit / plan.expected_ms) / (tested ? 1 : 1.05), 1);
-        if (eight) plan.k = 8, plan.expected_emit = more, plan.expected_ms = longer, ++eights;
+        if (eight) plan.k = 8, plan.expected_emit = more, plan.expected_ms = longer, ++instead;
         m.depth = plan.k, m.emit = plan.expected_emit, m.ms = plan.expected_ms;
     } else {
         m.depth = std::min(k, line), m.emit = 1, m.ms = double(costs.step_us(m.depth, 0, 0, extra_us(r))) * 0.001;
     }
-    ++planned, shorter += m.depth < k;
+    ++planned, shorter += m.depth < k, eights += m.depth == 8;
     return m.depth;
 }
 
@@ -208,7 +210,11 @@ int main(int argc, char** argv) {
             const int kinds[] = {2, 5, 50, 5000};
             r.kinds = kinds[below(4)], r.again = below(100), r.right = 30 + below(71);
             // A slot writes from the token after its prompt on, so there are at least two.
-            for (int left = 2 + (below(5) ? below(400) : below(4)); left; --left) r.text.push_back(next_token(r));
+            // Passes take longer with a long text, and only then a pass with eight drafts is ever worth it.
+            const int far = below(30) == 0 && limits.places > 200000 ? 30000 + below(100000) : 0;
+            if (far && below(4)) r.kinds = 5000, r.again = 0, r.right = 100, r.temperature = below(3) ? 0.0f : 0.6f;
+            for (int left = far + 2 + (below(5) ? below(400) : below(4)); left; --left) r.text.push_back(next_token(r));
+            m.modest = below(5) == 0, longs += far > 0;
             r.next_pos = int(r.text.size()) - 1;
             r.left = below(4) ? 1 + below(400) : 1 + below(10);
             r.index->append_batch(reinterpret_cast<const int32_t*>(r.text.data()), r.text.size());
@@ -305,9 +311,12 @@ int main(int argc, char** argv) {
                     if (hole) there[i] = std::min(there[i], j);
                     heard.tokens.push_back(hole ? kNone : below(100) < r.right ? truth[i][size_t(j)]
                                                                                : uint32_t(below(r.kinds)));
+                    const bool modest = more[size_t(who[i])].modest;
                     const float p = below(100) < r.right ? 1 - some() * some() * 0.3f : some();
-                    heard.sure.push_back(none ? below(2) ? -1.0f : NAN : below(200) ? p : some() * 1e-5f);
-                    const float close = std::min(1.0f, std::max(0.0f, p + (some() - 0.5f) * 0.3f));
+                    const float sure = modest ? 0.7f + 0.2f * p : p;
+                    heard.sure.push_back(none ? below(2) ? -1.0f : NAN : below(200) ? sure : some() * 1e-5f);
+                    const float close = modest ? 1 - some() * some() * 1e-3f
+                                               : std::min(1.0f, std::max(0.0f, p + (some() - 0.5f) * 0.3f));
                     heard.seen.push_back(below(50) ? close : below(2) ? some() : NAN);
                 }
             }
@@ -330,7 +339,8 @@ int main(int argc, char** argv) {
             } else {
                 const bool was = near;
                 Pass pass = cut(all, who, slots, heard.seen, heard.sure, limits, steps);
-                near = was;
+                near = was || pass.finer != pass.counts;
+                rounded += pass.finer != pass.counts;
                 bool whole = held <= 2;
                 if (who.size() == 1 && slots[0].neural >= 0) {
                     const int known = std::min(slots[0].k, there[0]);
@@ -367,6 +377,7 @@ int main(int argc, char** argv) {
                     const auto found = r.index->propose_for_tail(tail.data(), tail.size(), room);
                     if (found.count < 2) continue;
                     after[i] = found.count, used += found.count, ++tails;
+                    more[size_t(who[i])].depth = -1; // 6111: `sam_chain_tokens` isn't empty
                     for (int j = 0; j < found.count; ++j) checked[i].push_back(uint32_t(found.tokens[j]));
                 }
             }
@@ -461,7 +472,7 @@ int main(int argc, char** argv) {
                 }
                 // 6094 to 6151
                 if (m.depth >= 0 && count == m.depth && after[i] == 0)
-                    m.earned.observe_step(costs, emitted, m.emit, m.ms, false), ++told;
+                    m.earned.observe_step(costs, emitted, m.emit, m.ms, false), ++kept;
                 r.next_pos += emitted, r.left -= emitted;
                 if (r.left <= 0 || r.next_pos >= limits.places - 1 || below(400) == 0) m.there = false;
             }
@@ -509,10 +520,11 @@ int main(int argc, char** argv) {
             std::printf("play %zu, answer %zu: %s\n", want.play, i, how.c_str());
     }
     wrong += at != got.size();
-    std::printf("%zu requests, %zu passes, %zu with one request and %zu with two; %zu copies, %zu drafts, %zu cuts, "
-                "%zu tails, %zu changes before a pass, %zu plans twice; %zu trees, %zu of them shorter and %zu with "
-                "eight, %zu went as planned; %zu plays with another choice, %zu answers after it; exit %d: %zu wrong\n",
-                requests, passes, lonely, two, copies, drafts, cuts, tails, changed, twice, planned, shorter, eights,
-                told, others, skipped, status, wrong);
+    std::printf("%zu requests, %zu with a long text, %zu passes, %zu with one request and %zu with two; %zu copies, "
+                "%zu drafts, %zu cuts, %zu tails, %zu changes before a pass, %zu plans twice; %zu greedy trees, %zu "
+                "with fewer drafts, %zu with eight, %zu of these in place of a tree, %zu went as planned; %zu shares "
+                "that doubles would change, %zu plays with another choice, %zu answers after it; exit %d: %zu wrong\n",
+                requests, longs, passes, lonely, two, copies, drafts, cuts, tails, changed, twice, planned, shorter,
+                eights, instead, kept, rounded, others, skipped, status, wrong);
     return wrong != 0;
 }

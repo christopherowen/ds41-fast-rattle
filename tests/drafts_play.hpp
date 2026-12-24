@@ -54,7 +54,7 @@ struct Pass {
     bool near = false;
     size_t play;
     std::vector<Slot> planned;
-    std::vector<int> counts;
+    std::vector<int> counts, finer; // the shares, and what they would be if the C++ counted in doubles
     std::vector<std::vector<float>> chances;
 };
 
@@ -165,40 +165,89 @@ int deepest_of(const std::vector<Slot>& slots) {
     return most;
 }
 
+// `accept_probability` in doubles. `1 - 1e-4f` and what is taken from it have few digits left as floats.
+double accepted_with(float pi, float sure, float temperature, int depth) {
+    if (!(std::isfinite(pi) && pi >= 0) || !(std::isfinite(sure) && sure >= 0))
+        return ds41::profiled_budget::accept_probability(pi, sure, temperature, depth);
+    static const double weights[3][4] = {
+        {-0.409, 0.518, 0.544, 0.180}, {-0.606, 0.572, 0.458, -0.155}, {-0.256, 0.760, 0.416, -0.065}};
+    const double* w = weights[temperature <= 0 ? 0 : temperature < 0.85f ? 1 : 2];
+    const auto logit = [](double p) {
+        const double q = std::max(1e-4, std::min(p, 1 - 1e-4));
+        return std::log(q / (1 - q));
+    };
+    return 1 / (1 + std::exp(-(w[0] + w[1] * logit(pi) + w[2] * logit(sure) + (depth == 0 ? w[3] : 0))));
+}
+
+// `profiled_budget::plan` once more, in doubles.
+std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most, float mean,
+                                 uint64_t epoch, const ds41::profiled_budget::CostTable& cost) {
+    const int slots = int(chances.size()), first = int(epoch % uint64_t(slots));
+    int available = slots, drafting = 0;
+    for (const auto& list : chances)
+        available += std::min(int(list.size()), deepest), drafting += std::min(int(list.size()), deepest) > 0;
+    const int cap = std::max(slots, std::min({available, rows_most, ds41::profiled_budget::kExtMaxRows}));
+    std::vector<int> now(chances.size(), 0), best = now;
+    std::vector<double> before(chances.size(), 1.0);
+    double expected = slots, most = slots, time = cost.step_ms(slots, slots, drafting, mean);
+    for (int rows = slots + 1; rows <= cap; ++rows) {
+        int win = -1;
+        double with = 0;
+        for (int i = 0; i < slots; ++i) {
+            const size_t at = size_t((i + first) % slots);
+            if (now[at] >= deepest || now[at] >= int(chances[at].size())) continue;
+            const double p = std::max(0.0, std::min(chances[at][size_t(now[at])], before[at]));
+            if (win < 0 || p > with || (p == with && now[at] < now[size_t(win)])) win = int(at), with = p;
+        }
+        if (win < 0 || with <= 0) break;
+        ++now[size_t(win)], before[size_t(win)] = with, expected += with;
+        if (!ds41::profiled_budget::feasible_rows_ext(rows, cap)) continue;
+        const double ms = cost.step_ms(rows, slots, drafting, mean);
+        if (expected * time > most * ms) best = now, most = expected, time = ms;
+    }
+    return best;
+}
+
 // 12_step_tp4.cuh, 4002 to 4190. `pi` and `sure` are the drafter's numbers, and either may be empty.
 Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slot>& slots, const std::vector<float>& pi,
          const std::vector<float>& sure, const Limits& limits, uint64_t epoch) {
     Pass pass;
     pass.planned = slots, pass.near = near;
     if (who.size() == 1) { // all are checked
-        pass.counts = {slots[0].k};
+        pass.counts = pass.finer = {slots[0].k};
         return pass;
     }
     const bool wide = int(who.size()) >= adapt::kWideMinBatch;
     const int deepest = deepest_of(slots);
     int neural = 0, drafting = 0, most = 0;
     double places = 0;
+    std::vector<std::vector<double>> finer;
     for (size_t i = 0; i < slots.size(); ++i) {
         Slot& slot = slots[i];
         const Request& r = all[size_t(who[i])];
         std::vector<float> all_right;
+        std::vector<double> fine;
         float cum = 1;
+        double both = 1;
         const size_t from = size_t(std::max(0, slot.neural)) * size_t(deepest);
         const bool conf = slot.neural >= 0 && !sure.empty() && sure[from] >= 0.0f;
         for (int j = 0; j < slot.k; ++j) {
             if (slot.neural >= 0) {
                 cum *= ds41::profiled_budget::accept_probability(
                     pi.empty() ? -1.0f : pi[from + size_t(j)], conf ? sure[from + size_t(j)] : -1.0f, r.temperature, j);
+                both *= accepted_with(pi.empty() ? -1.0f : pi[from + size_t(j)], conf ? sure[from + size_t(j)] : -1.0f,
+                                      r.temperature, j);
             } else {
                 cum = wide ? std::min(cum, adapt::copy_survival(j + 1, slot.matched, r.copies.km_survival(j + 1),
                                                                 r.copies.history_size())) : cum * 0.99f;
+                both = wide ? double(cum) : both * 0.99;
             }
-            all_right.push_back(cum);
+            all_right.push_back(cum), fine.push_back(both);
             if (slot.neural >= 0) slot.survival[slot.survivals++] = cum;
         }
         neural += slot.neural >= 0, drafting += slot.k > 0, most = std::max(most, slot.k);
         places += r.next_pos;
-        pass.chances.push_back(all_right);
+        pass.chances.push_back(all_right), finer.push_back(fine);
     }
     ds41::profiled_budget::CostTable cost;
     if (drafting) {
@@ -210,6 +259,7 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
     const int cap = std::min(std::min(std::min(192, limits.rows), std::max(192, int(who.size()))), 192);
     const float mean = float(places / double(who.size()));
     pass.counts = ds41::profiled_budget::plan(pass.chances, most, cap, mean, epoch, cost).drafts;
+    pass.finer = plan_in_doubles(finer, most, cap, mean, epoch, cost);
     return pass;
 }
 } // namespace
