@@ -81,7 +81,9 @@ program.mix_and_norm(
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
 `cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
-the same time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+the same time (`ring.rs`, `long/bands.rs`). In `sha256.rs` the mover and Engram use ARM instructions on little-endian
+AArch64 after checking for SHA2 and NEON. The vector loads and stores take complete groups of 16 bytes.
+A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
