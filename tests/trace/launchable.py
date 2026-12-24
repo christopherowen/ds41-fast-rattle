@@ -9,6 +9,9 @@ macro has to make the whole module.
 
 Two crates may not have kernels of the same name either: the mover has both, and then it can't be linked. The same goes
 for functions with `#[device]` that have no parameters in angle brackets.
+
+Every launch of the mover has to go through the method that checks its contract. So the mover's sources may name nothing
+that launches a kernel without it, or that changes the grid or the arguments of a launch in a graph.
 """
 import collections, pathlib, re, sys
 
@@ -59,4 +62,14 @@ for name, both in sorted(crates.items()):
         print(f'{name} of {" and ".join(sorted(both))}')
         bad += 1
 print(f'{good} kernels can be launched, {bad} not')
+AROUND = r'\w+_unchecked\(|launch_kernel|cuLaunch\w*|cuGraph(?:Exec)?(?:KernelNode|NodeSet|Update|Add)\w*'
+ways = 0
+for path in sorted(folder.parent.glob('mover*/src/**/*.rs')):
+    # driver.rs asks whether the driver has the functions that cuda-core calls. It has them as text.
+    for at, line in enumerate(re.sub(r'c"\w+"', '', path.read_text()).splitlines(), 1):
+        if found := re.search(AROUND, re.sub(r'//.*', '', line)):
+            print(f'{path.relative_to(folder.parent)}:{at}: {found[0]} goes round the contracts')
+            ways += 1
+print(f'{ways} ways round the contracts in the mover')
+bad += ways
 sys.exit(bad > 0)

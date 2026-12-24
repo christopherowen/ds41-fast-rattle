@@ -8,7 +8,7 @@ use crate::tools::{
 };
 use ds41_ring::state::{Control, Send, Slab, State};
 use ds41_ring::span::{Sink, Span, Word};
-use crate::wire::{Waves, last_of, wait_for_shared_credit};
+use crate::wire::{Waves, all_blocks, last_of, wait_for_shared_credit};
 use ds41_common::{Grid, put};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::atomic::DeviceAtomicU32;
@@ -678,7 +678,7 @@ pub mod terms {
             }
             // The count releases what the warp has written.
             warp::sync_mask(u32::MAX);
-            comes_last = lane == 0 && last_of(&arrived[0], thread::gridDim_x() * thread::gridDim_z());
+            comes_last = lane == 0 && last_of(&arrived[0], all_blocks());
         }
         let row = thread / 16;
         if sync_any(comes_last) && row < rows {

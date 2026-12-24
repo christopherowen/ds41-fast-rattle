@@ -34,21 +34,21 @@ def _(rng, offset, rows, rank):
         Call('share_candidates', (8, n), 256, [Slice(k) for k in ('blocks', 'counts', 'my_blocks', 'my_counts')] + [offset, rank])
 
 
-@test('deal_streams', cases=[dict(offset=5, rows=11), dict(offset=8, rows=2)], flips=12)
-def _(rng, offset, rows):
-    firsts = [(offset + 3 - r) // 4 for r in range(4)]; counts = [share(offset, rows, r) for r in range(4)]; cap = max(counts) + 1
+@test('deal_streams', cases=[dict(offset=5, rows=11), dict(offset=8, rows=2), dict(offset=8, rows=12, spare=0)], flips=12)
+def _(rng, offset, rows, spare=1):
+    firsts = [(offset + 3 - r) // 4 for r in range(4)]; counts = [share(offset, rows, r) for r in range(4)]; cap = max(counts) + spare
     b = dict(streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1)), packed=quads(rng, (4 * cap, 2561)))
     return b, Call('rt_cyclic4_pack_block_to_c4_h4_kernel', (7, 4), 256, ['streams', 'mix', 'packed', i32(*firsts, *counts).tobytes(), offset, cap]), \
         Call('deal_streams', 4 * cap, 256, [Slice('streams'), Slice('mix'), Slice('packed'), i32(*firsts).tobytes(), i32(*counts).tobytes(), offset, cap])
 
 
 
-@test('gather_streams', cases=[dict(first=7, counts=(2, 0, 3, 1)), dict(first=0, counts=(0, 1, 0, 0))], flips=12)
-def _(rng, first, counts):
-    n = sum(counts); cap = max(counts) + 1; order = [2, 0, 3, 1]; firsts = [first + sum(counts[q] for q in order[:order.index(r)]) for r in range(4)]
-    b = dict(packed=quads(rng, (4 * cap, 2561)), streams=quads(rng, (n + 1, 2560)), mix=quads(rng, (n + 1, 1)))
+@test('gather_streams', cases=[dict(first=7, counts=(2, 0, 3, 1)), dict(first=0, counts=(0, 1, 0, 0)), dict(first=3, counts=(1, 1, 2, 1), spare=0)], flips=12)
+def _(rng, first, counts, spare=1):
+    n = sum(counts) + spare; cap = max(counts) + 1; order = [2, 0, 3, 1]; firsts = [first + sum(counts[q] for q in order[:order.index(r)]) for r in range(4)]
+    b = dict(packed=quads(rng, (4 * cap, 2561)), streams=quads(rng, (n, 2560)), mix=quads(rng, (n, 1)))
     return b, Call('rt_cyclic4_unpack_block_to_c4_h4_kernel', (5, 4), 256, ['packed', 'streams', 'mix', i32(*firsts, *counts).tobytes(), first, cap]), \
-        Call('gather_streams', n + 1, 256, [Slice('packed'), Slice('streams'), Slice('mix'), i32(*firsts).tobytes(), i32(*counts).tobytes(), first, cap])
+        Call('gather_streams', n, 256, [Slice('packed'), Slice('streams'), Slice('mix'), i32(*firsts).tobytes(), i32(*counts).tobytes(), first, cap])
 
 
 @test('share_streams', cases=[dict(offset=0, rows=9, rank=0), dict(offset=5, rows=9, rank=3), dict(offset=6, rows=9, rank=1)], flips=12)
@@ -125,9 +125,9 @@ def _(rng, cpp, offset, rows, grid=7):
     return b, Call(cpp, grid, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', grid, 256, [Slice('packed'), *quarters(b, 'best'), Slice('counts')] + [offset, stride])
 
 
-@test('deal_queries')
-def _(rng, rows=22):
-    stride = blocks(rows, 4) + 1; b = dict(queries=quads(rng, (rows, 136)), weights=quads(rng, (rows, 8)), packed=quads(rng, (4 * stride, 144)))
+@test('deal_queries', cases=[{}, dict(rows=24, spare=0)])
+def _(rng, rows=22, spare=1):
+    stride = blocks(rows, 4) + spare; b = dict(queries=quads(rng, (rows, 136)), weights=quads(rng, (rows, 8)), packed=quads(rng, (4 * stride, 144)))
     return b, Call('rt_p15q_idx_a2a_pack_q_kernel', 7, 256, ['queries', 'weights', 'packed', rows, stride]), Call('deal_queries', blocks(4 * stride * 144), 256, [Slice(k) for k in b] + [rows, stride])
 
 

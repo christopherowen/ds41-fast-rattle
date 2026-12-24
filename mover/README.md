@@ -69,6 +69,10 @@ program.mix_and_norm(
 - `cuda_module` makes `prepare_KERNEL` and `KERNEL` for each kernel with a `launch_contract`. They are safe to call: the
   first checks the block, and the second how the buffers' lengths relate. A kernel without a contract would need
   `unsafe`, and the mover has none for that.
+- There is no way round that. The second is called for every launch, also while a graph is recorded, and `kernels.one` only
+  keeps what the first gave. A graph runs again with the grid and the arguments that were checked when it was recorded,
+  since the mover never changes a node of one. cuBLASLt launches kernels of its own. `tests/trace/launchable.py` looks for
+  calls that would launch a kernel without its contract, or change a launch in a graph.
 - `kernels.one` and `two` take the blocks in each direction and the threads of a block, and keep what they prepared.
   `one_sharing` is for a kernel whose shared memory is given at the launch.
 - `stream.read` and `stream.write` give a part of a buffer to one launch, and `.of()` changes the type of its elements.
