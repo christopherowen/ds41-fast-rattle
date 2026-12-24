@@ -27,14 +27,17 @@ use crate::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, S
 use crate::slab;
 use ahead::Ahead;
 use ds41_ring::state::{BALANCE, op};
+use mover_ring::cables;
 use mover_ring::cpu;
 use mover_ring::hosts::Hosts;
 use mover_ring::layout::fault;
+use mover_ring::map::{self, Map, Speed};
 use mover_ring::mesh::{Mesh, Opened};
 use mover_ring::serve::Cpus;
 use mover_ring::slab::Slab;
 use std::cell::{Cell, RefCell};
 use std::mem::replace;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -49,6 +52,8 @@ const SCATTER_FROM: usize = 16384;
 enum Stage {
     Closed,
     Opened(Opened),
+    /// The same if there is no switch.
+    OpenedCables(cables::Opened),
     Running(Mesh),
     /// It was closed, or could not be opened.
     Ended,
@@ -58,7 +63,7 @@ impl Stage {
     fn name(&self) -> &'static str {
         match self {
             Self::Closed => "isn't open yet",
-            Self::Opened(_) => "is open",
+            Self::Opened(_) | Self::OpenedCables(_) => "is open",
             Self::Running(_) => "runs",
             Self::Ended => "has ended",
         }
@@ -102,9 +107,10 @@ impl Cluster {
     /// Fails unless the ranks are connected and nothing went wrong. All launches begin with this.
     /// `ring_host_load_acquire_u32(&control->fault)`.
     fn goes(&self) -> Result<()> {
-        let stage = self.stage.borrow();
-        check!(matches!(*stage, Stage::Running(_)), "the ring {}", stage.name());
-        Ok(self.slab.is_well()?)
+        match &*self.stage.borrow() {
+            Stage::Running(mesh) => Ok(mesh.is_well()?),
+            stage => Err(Error::new(format!("the ring {}", stage.name()))),
+        }
     }
 
     /// Does one thing that all ranks do. After an error in it they no longer agree on what comes next. So the ring
@@ -118,45 +124,74 @@ impl Cluster {
     }
 
     /// Lets the CPUs of all ranks exchange something.
-    fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
+    pub(crate) fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
         match &mut *self.stage.borrow_mut() {
             Stage::Running(mesh) => Ok(mesh.hosts(work)?),
             stage => Err(Error::new(format!("the ring {}", stage.name()))),
         }
     }
 
+    /// Opens the devices at the cables, as the map at `path` has them.
+    fn open_cables(&self, path: &Path) -> Result<cables::Opened> {
+        let (map, text) = Map::load(path, self.rank)?;
+        for wrong in map::warnings(&text) {
+            eprintln!("[ds41_sparknet] rank={} WARNING: ring map: {wrong}", self.rank);
+        }
+        let speeds: Vec<_> =
+            map.devices.iter().map(|it| Speed::of(Path::new("/sys/class/infiniband"), &it.name())).collect();
+        let (lines, slow) = map::describe(&map, &speeds);
+        lines.iter().for_each(|line| eprintln!("[ds41_sparknet] rank={} {line}", self.rank));
+        slow.iter().for_each(|line| eprintln!("[ds41_sparknet] rank={} WARNING: {line}", self.rank));
+        Ok(cables::Opened::new(&map, Arc::clone(&self.slab))?)
+    }
+
     /// `Order::Start`: the thread that serves the kernels, and a first word from and to each rank.
-    fn start(&self, opened: Opened, messages: bool, step: Option<u32>) -> Result<Mesh> {
+    fn start(
+        &self, start: impl FnOnce(Option<Cpus>) -> mover_common::error::Result<Mesh>, messages: bool, step: Option<u32>,
+    ) -> Result<Answer> {
         let cpus = step.map(|step| {
             let ring = cpu::for_ring(step as usize);
             // This looks at where the thread may run, so it comes before the thread stays anywhere.
             Cpus { ring, helpers: cpu::for_helpers(step as usize, ring) }
         });
-        let mut mesh = opened.start(cpus)?;
+        let mut mesh = start(cpus)?;
         if let Some(step) = step {
             cpu::stay_on(step as usize)?;
         }
         mesh.greet(messages)?;
-        Ok(mesh)
+        *self.stage.borrow_mut() = Stage::Running(mesh);
+        Ok(Answer::Started)
     }
 }
 
 impl Ring for Cluster {
     fn meet(&self, order: Order) -> Result<Answer> {
-        let mut stage = self.stage.borrow_mut();
         // After an error it has ended: nobody tries again.
-        let (next, answer) = match (replace(&mut *stage, Stage::Ended), order) {
+        let before = self.stage.replace(Stage::Ended);
+        let (next, answer) = match (before, order) {
             (Stage::Closed, Order::Open(cards)) => {
                 let opened = Opened::new(self.rank, &cards, Arc::clone(&self.slab))?;
                 let offer = Box::new(*opened.offer());
                 (Stage::Opened(opened), Answer::Opened(offer))
             }
+            (Stage::Closed, Order::OpenCables(path)) => {
+                let opened = self.open_cables(&path)?;
+                let offer = Box::new(*opened.offer());
+                (Stage::OpenedCables(opened), Answer::OpenedCables(offer))
+            }
             (Stage::Opened(mut opened), Order::Connect(offers)) => {
                 let messages = opened.connect(&offers)?;
                 (Stage::Opened(opened), Answer::Connected { messages })
             }
+            (Stage::OpenedCables(mut opened), Order::ConnectCables(offers)) => {
+                let messages = opened.connect(&offers)?;
+                (Stage::OpenedCables(opened), Answer::Connected { messages })
+            }
             (Stage::Opened(opened), Order::Start { messages, cpu }) => {
-                (Stage::Running(self.start(opened, messages, cpu)?), Answer::Started)
+                return self.start(|cpus| opened.start(cpus), messages, cpu);
+            }
+            (Stage::OpenedCables(opened), Order::Start { messages, cpu }) => {
+                return self.start(|cpus| opened.start(cpus), messages, cpu);
             }
             (before, order) => {
                 return Err(Error::new(format!(
@@ -166,7 +201,7 @@ impl Ring for Cluster {
                 )));
             }
         };
-        *stage = next;
+        *self.stage.borrow_mut() = next;
         Ok(answer)
     }
 
@@ -175,7 +210,7 @@ impl Ring for Cluster {
         // Even without other ranks, nothing may use the slab any more.
         slab::finish_all(&self.device)?;
         if let Stage::Running(mut mesh) = replace(&mut *self.stage.borrow_mut(), Stage::Ended) {
-            self.slab.is_well()?;
+            mesh.is_well()?;
             mesh.drain()?;
             // A rank whose bytes haven't all been taken needs the others' queue pairs still. So they all say that
             // theirs have, before anybody goes.

@@ -1,22 +1,37 @@
-//! The orders that connect the ranks, the answers to them, and the words of both: kinds 33 to 35. The Rattle package
+//! The orders that connect the ranks, the answers to them, and the words of both: kinds 33 to 36. The Rattle package
 //! `cards` is the other side, and decides whether what the four ranks say fits together.
 //!
 //! The mover opens no sockets. It says what the others have to know of its network cards and its slab, and the engines
 //! carry that to all ranks. So each rank gets the same orders with the same words here too.
+//!
+//! The ranks are joined by a switch or by a ring of cables. `Open` is for a switch, and `OpenCables` for cables. All
+//! that comes after them is of the same kind.
 
 use crate::check;
 use crate::error::Result;
 use crate::words::{ABSENT, Reader, put_text, put_wide};
+use mover_ring::cables;
 use mover_ring::layout::RANKS;
 use mover_ring::link::{Card, Cards, Gid};
 use mover_ring::mesh::{Offer, Sizes, Way};
+use std::path::PathBuf;
+
+/// How many words an offer has, for a switch and for cables.
+const OFFER: usize = 105;
+const CABLES: usize = 207;
+/// The most bytes that a path may have, without the zero at its end.
+const PATH: usize = 4095;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
     /// Makes the slab, opens both network cards, and makes the queue pairs for all other ranks.
     Open(Cards),
+    /// The same for a ring of cables. The file says which device is at which cable.
+    OpenCables(PathBuf),
     /// Connects with all others. These are the answers of all ranks to `Open`, in their order.
     Connect(Box<[Offer; RANKS]>),
+    /// The same after `OpenCables`.
+    ConnectCables(Box<[cables::Offer; RANKS]>),
     /// Starts the ring, once all ranks are connected. `messages` says whether every rank can send messages to every
     /// other one. The mover's own thread stays on `cpu` from then on, and the threads of the ring stay on others.
     /// Without it, all run anywhere.
@@ -26,6 +41,7 @@ pub enum Order {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Opened(Box<Offer>),
+    OpenedCables(Box<cables::Offer>),
     /// For each rank, whether messages can go to and from it. A rank can't send itself any.
     Connected {
         messages: [bool; RANKS],
@@ -36,15 +52,16 @@ pub enum Answer {
 
 /// Whether a message is one of these.
 pub fn is_one(kind: u32) -> bool {
-    (33..=35).contains(&kind)
+    (33..=36).contains(&kind)
 }
 
 impl Order {
     pub fn kind(&self) -> u32 {
         match self {
             Self::Open(_) => 33,
-            Self::Connect(_) => 34,
+            Self::Connect(_) | Self::ConnectCables(_) => 34,
             Self::Start { .. } => 35,
+            Self::OpenCables(_) => 36,
         }
     }
 
@@ -55,7 +72,10 @@ impl Order {
                 words.push(u32::from(cards.gid));
                 cards.names.iter().for_each(|name| put_text(&mut words, name));
             }
+            // What isn't text is written as something else, and so it is refused.
+            Self::OpenCables(path) => put_text(&mut words, &path.to_string_lossy()),
             Self::Connect(offers) => offers.iter().for_each(|offer| put_offer(&mut words, offer)),
+            Self::ConnectCables(offers) => offers.iter().for_each(|offer| put_cables(&mut words, offer)),
             Self::Start { messages, cpu } => words.extend([u32::from(*messages), cpu.unwrap_or(ABSENT)]),
         }
         words
@@ -66,7 +86,12 @@ impl Order {
         let mut from = Reader::new(words);
         let order = match kind {
             33 => Self::Open(Cards { gid: from.word() as u8, names: [from.text(), from.text()] }),
+            // The two kinds of offers have different lengths, and no other length is one.
+            34 if words.len() == CABLES * RANKS => {
+                Self::ConnectCables(Box::new(std::array::from_fn(|_| cable_offer(&mut from))))
+            }
             34 => Self::Connect(Box::new(std::array::from_fn(|_| offer(&mut from)))),
+            36 => Self::OpenCables(from.text().into()),
             35 => Self::Start { messages: from.word() == 1, cpu: from.small() },
             _ => return Err(crate::error::Error::new(format!("there is no order {kind}"))),
         };
@@ -78,6 +103,10 @@ impl Order {
             }
             check!(cards.names[0] != cards.names[1], "both rails have the card {}", cards.names[0]);
         }
+        if let Self::OpenCables(path) = &order {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            check!((1..=PATH).contains(&bytes.len()) && !bytes.contains(&0), "a map can't have the path {path:?}");
+        }
         Ok(order)
     }
 }
@@ -88,6 +117,7 @@ impl Answer {
             Self::Opened(_) => 33,
             Self::Connected { .. } => 34,
             Self::Started => 35,
+            Self::OpenedCables(_) => 36,
         }
     }
 
@@ -95,6 +125,7 @@ impl Answer {
         let mut words = Vec::new();
         match self {
             Self::Opened(offer) => put_offer(&mut words, offer),
+            Self::OpenedCables(offer) => put_cables(&mut words, offer),
             Self::Connected { messages } => words.extend(messages.map(u32::from)),
             Self::Started => {}
         }
@@ -102,26 +133,57 @@ impl Answer {
     }
 }
 
-/// Bytes of an address as they are, four in a word.
-fn put_gid(to: &mut Vec<u32>, gid: &Gid) {
-    to.extend(gid.as_chunks::<4>().0.iter().map(|four| u32::from_le_bytes(*four)));
+/// What both kinds of offers begin with.
+type Front = (u32, Sizes, u64, [Gid; 2]);
+
+fn put_front(to: &mut Vec<u32>, (rank, sizes, slab, gids): Front) {
+    to.push(rank);
+    let Sizes { checksum, slab: bytes, both_rails, one_phase, most } = sizes;
+    for size in [checksum, bytes, both_rails, one_phase, most, slab] {
+        put_wide(to, size);
+    }
+    gids.iter().for_each(|gid| put_bytes(to, gid));
 }
 
-fn gid(from: &mut Reader<'_>) -> Gid {
-    let mut gid = [0; 16];
-    for four in gid.as_chunks_mut::<4>().0 {
+fn front(from: &mut Reader<'_>) -> Front {
+    let rank = from.word();
+    let sizes = Sizes {
+        checksum: from.wide(),
+        slab: from.wide(),
+        both_rails: from.wide(),
+        one_phase: from.wide(),
+        most: from.wide(),
+    };
+    (rank, sizes, from.wide(), [bytes(from), bytes(from)])
+}
+
+/// Bytes as they are, four in a word: an address, or what only SparkNet's library understands.
+fn put_bytes(to: &mut Vec<u32>, bytes: &[u8]) {
+    to.extend(bytes.as_chunks::<4>().0.iter().map(|four| u32::from_le_bytes(*four)));
+}
+
+fn bytes<const N: usize>(from: &mut Reader<'_>) -> [u8; N] {
+    let mut all = [0; N];
+    for four in all.as_chunks_mut::<4>().0 {
         *four = from.word().to_le_bytes();
     }
-    gid
+    all
+}
+
+fn put_cables(to: &mut Vec<u32>, offer: &cables::Offer) {
+    let cables::Offer { rank, sizes, slab, gids, mesh, host } = offer;
+    put_front(to, (*rank, *sizes, *slab, *gids));
+    put_bytes(to, mesh);
+    put_bytes(to, host);
+}
+
+fn cable_offer(from: &mut Reader<'_>) -> cables::Offer {
+    let (rank, sizes, slab, gids) = front(from);
+    cables::Offer { rank, sizes, slab, gids, mesh: bytes(from), host: bytes(from) }
 }
 
 fn put_offer(to: &mut Vec<u32>, offer: &Offer) {
-    to.push(offer.rank);
-    let Sizes { checksum, slab, both_rails, one_phase, most } = offer.sizes;
-    for size in [checksum, slab, both_rails, one_phase, most, offer.slab] {
-        put_wide(to, size);
-    }
-    offer.gids.iter().for_each(|gid| put_gid(to, gid));
+    put_front(to, (offer.rank, offer.sizes, offer.slab, offer.gids));
     for way in &offer.ways {
         for (card, key) in way.cards.iter().zip(way.keys) {
             to.extend([card.exchange.0, card.exchange.1, card.key]);
@@ -136,15 +198,7 @@ fn put_offer(to: &mut Vec<u32>, offer: &Offer) {
 }
 
 fn offer(from: &mut Reader<'_>) -> Offer {
-    let rank = from.word();
-    let sizes = Sizes {
-        checksum: from.wide(),
-        slab: from.wide(),
-        both_rails: from.wide(),
-        one_phase: from.wide(),
-        most: from.wide(),
-    };
-    let (slab, gids) = (from.wide(), [gid(from), gid(from)]);
+    let (rank, sizes, slab, gids) = front(from);
     let ways = std::array::from_fn(|_| {
         let mut way = Way::default();
         for (card, key) in way.cards.iter_mut().zip(&mut way.keys) {
@@ -172,7 +226,7 @@ pub(crate) mod tests {
 
     /// Words that are all different, as an offer.
     pub(crate) fn some_offer(rank: u32) -> (Offer, Vec<u32>) {
-        let words: Vec<u32> = std::iter::once(rank).chain((1..105).map(|i| 1000 * (rank + 1) + i)).collect();
+        let words: Vec<u32> = std::iter::once(rank).chain((1..OFFER as u32).map(|i| 1000 * (rank + 1) + i)).collect();
         (offer(&mut Reader::new(&words)), words)
     }
 
@@ -189,12 +243,31 @@ pub(crate) mod tests {
         assert_eq!(offer.ways[3].cards[1].messages_address, 0);
     }
 
+    pub(crate) fn some_cables(rank: u32) -> (cables::Offer, Vec<u32>) {
+        let words: Vec<u32> = std::iter::once(rank).chain((1..CABLES as u32).map(|i| 1000 * (rank + 1) + i)).collect();
+        (cable_offer(&mut Reader::new(&words)), words)
+    }
+
+    #[test]
+    fn an_offer_for_cables_has_207_words_and_begins_like_the_other() {
+        let (offer, words) = some_cables(2);
+        assert_eq!(Answer::OpenedCables(Box::new(offer)).words(), words);
+        let other = some_offer(2).0;
+        assert_eq!((offer.rank, offer.sizes, offer.slab, offer.gids), (2, other.sizes, other.slab, other.gids));
+        assert_eq!(offer.mesh[..4], 3021u32.to_le_bytes());
+        assert_eq!(offer.host[..4], 3089u32.to_le_bytes());
+        assert_eq!(offer.host[468..], 3206u32.to_le_bytes());
+    }
+
     #[test]
     fn each_order_comes_back() {
         let offers = Box::new([0, 1, 2, 3].map(|rank| some_offer(rank).0));
+        let with_cables = Box::new([0, 1, 2, 3].map(|rank| some_cables(rank).0));
         for order in [
             Order::Open(Cards::default()),
+            Order::OpenCables("/etc/ds41/ring.json".into()),
             Order::Connect(offers),
+            Order::ConnectCables(with_cables),
             Order::Start { messages: true, cpu: Some(5) },
             Order::Start { messages: false, cpu: None },
         ] {
@@ -206,7 +279,23 @@ pub(crate) mod tests {
         }
         assert_eq!(Order::Start { messages: true, cpu: Some(5) }.words(), [1, 5]);
         assert!(Order::read(35, &[2, 5]).is_err());
-        assert!(Order::read(36, &[]).is_err());
+        assert!(Order::read(37, &[]).is_err());
+    }
+
+    #[test]
+    fn a_path_has_1_to_4095_bytes() {
+        let read = |path: &str| Order::read(36, &Order::OpenCables(path.into()).words());
+        for path in ["m", "/a b/ü.json", &"x".repeat(4095)] {
+            assert_eq!(read(path), Ok(Order::OpenCables(path.into())));
+        }
+        for path in ["", "a\0b", &"x".repeat(4096)] {
+            assert!(read(path).is_err());
+        }
+        assert_eq!(Order::OpenCables("map.j".into()).words(), [5, u32::from_le_bytes(*b"map."), u32::from(b'j')]);
+        // Bytes behind the end, a length that isn't there, and what isn't text.
+        for words in [[5, u32::from_le_bytes(*b"map."), 0x6a6a], [9, 0x6a6a_6a6a, 0x6a6a_6a6a], [5, 0xff, 0x6a]] {
+            assert!(Order::read(36, &words).is_err());
+        }
     }
 
     #[test]
