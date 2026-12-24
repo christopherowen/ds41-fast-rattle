@@ -58,7 +58,7 @@ pub struct Request {
     at: u32,
     /// How many tokens may still come.
     left: u32,
-    /// How many drafts were accepted in the last pass.
+    /// How many drafts were accepted in the last pass, with those of a branch.
     accepted: u32,
 }
 
@@ -541,15 +541,24 @@ impl Request {
 
     /// A pass is over. `source` is what `plan` said for this slot, `chances` its eight numbers of `Cut`, `checked` how
     /// many of its drafts were in the pass, `accepted` how many of them were right, and `tokens` what the request got.
-    /// `more` is the time in microseconds that other rows of this slot took: 1750 for each token that followed the
-    /// drafter's, for example.
+    /// `instead` rows of a branch stay, so as many of its tokens were right. `more` is the time in microseconds that
+    /// other rows of this slot took: 1750 for each token that followed the drafter's, for example.
     #[total]
-    pub fn learn(&mut self, source: Source, chances: &[u32], checked: u32, accepted: u32, more: u32, tokens: &[u32])
+    pub fn learn(
+        &mut self,
+        source: Source,
+        chances: &[u32],
+        checked: u32,
+        accepted: u32,
+        instead: u32,
+        more: u32,
+        tokens: &[u32],
+    )
         requires { Whole self.old × checked ≤ 8 × more ≤ 1000000 }
         ensures whole { Whole self.new }
-        ensures is { Learnt self.old source chances.now checked accepted more tokens.now self.new }
+        ensures is { Learnt self.old source chances.now checked accepted instead more tokens.now self.new }
     {
-        self.accepted = if tokens.len() == 0 { 0 } else { lesser(accepted, checked) };
+        self.accepted = if tokens.len() == 0 { 0 } else { lesser(accepted, checked) + lesser(instead, DRAFTS) };
         if tokens.len() == 0 {
             return;
         }

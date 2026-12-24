@@ -670,9 +670,9 @@ impl-Request-2-learn-returns-clause-is it =
     let (checked, accepted) : ℕ × ℕ = (it.args.checked, it.args.accepted) in
     let end = it.end-self in
     let not-so : eqb (length tokens) 0 ≡ false = grind only (it.if-len-eq0-2.is, it.len-2.ensures.value) in
-    let count : it.if-len-eq0.value ≡ lesser accepted checked = elim it.if-len-eq0.branch [
+    let count : it.if-len-eq0.value ≡ lesser accepted checked + lesser it.args.instead 8 = elim it.if-len-eq0.branch [
       | inl way ↦ absurd (grind only (way.if-len-eq0.is, it.len.ensures.value, not-so))
-      | inr way ↦ way.value-is ∙ way.lesser-accepted.ensures.value
+      | inr way ↦ omega only (way.value-is, way.lesser-accepted.ensures.value, way.lesser-instead.ensures.value)
     ] in
     let mean : it.after-match-source.self-runs.mean ≡ mean_after old.runs.mean it.args.source chances checked accepted =
         elim it.after-match-source.branch [

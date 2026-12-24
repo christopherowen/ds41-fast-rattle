@@ -94,9 +94,9 @@ impl-Asked-plans = record {
             ++ specs.plans_from now.limits (eqb self.held 1 && eqb (length self.who) 1) now.whole now.deep now.rows
               (drafts-specs.picked now.requests.now who) who (drop now.index self.sources)
               (drop now.index now.counts.now) now.chances.now now.heard.now
-              now.time
+              now.best
           ≡ specs.planned self now.requests.now now.limits now.counts.now now.args.chances.now now.args.heard.now
-              now.whole now.time);
+              now.whole now.best);
   loop-index-measure = λ now. length now.self.who - now.index;
 }
 

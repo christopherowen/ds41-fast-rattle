@@ -87,3 +87,7 @@ pass_time(checked, self.at) + more
         self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 } else { 0 };
 =>
         self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 / 2 } else { 0 };
+----
+lesser(accepted, checked) + lesser(instead, DRAFTS)
+=>
+lesser(accepted + lesser(instead, DRAFTS), checked)

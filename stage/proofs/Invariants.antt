@@ -64,6 +64,12 @@ impl-Stage-fork = record {
         ≡ specs.split now.slot now.base now.last 3 now.branches.now (Some now.args.self));
 }
 
+abbrev pub impl-Stage-may_fork {𝓁} : given.impl-Stage-may_fork-given {𝓁, _}
+impl-Stage-may_fork = record {
+  loop-one = λ now.
+      specs.may_split_all now.slot now.most now.one-iterator now.self.now ≡ specs.may_split_all now.slot 3 now.branches.now now.self.now;
+}
+
 abbrev pub impl-Stage-join {𝓁} : given.impl-Stage-join-given {𝓁, _}
 impl-Stage-join = record {
   loop-one = λ now.

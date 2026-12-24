@@ -23,7 +23,7 @@ impl-Pool-spare-returns it =
       ∙ ap (λ n. get_or it.args.self.now.free (n - (it.args.at + 1)) 0) it.len.ensures.value
 
 pub impl-Pool-spares-loop-next-init : goal.impl-Pool-spares-loop-next-init-goal
-impl-Pool-spares-loop-next-init it = (omega, it.new-pages.ensures.value)
+impl-Pool-spares-loop-next-init it = (omega, it.new.ensures.value)
 
 pub impl-Pool-spares-loop-next-preserved : goal.impl-Pool-spares-loop-next-preserved-goal
 impl-Pool-spares-loop-next-preserved it =

@@ -18,7 +18,7 @@ ghost {
         all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
         fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
         join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
-        may_follow, may_run, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
+        may_follow, may_fork, may_run, may_split, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
         put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
         split_one, start, stops_well, tokens_fit, unmap_one, without, without_rows
 };
@@ -395,6 +395,42 @@ impl Stage {
     }
 
     // ## Branches
+
+    /// Whether it takes a `Fork` with these branches, and the mover does with them what it says here. A slot that has no
+    /// tokens, but took entries from another one, can't be a branch: the mover would go on leaving these entries out
+    /// when the branch writes there. No order brings a slot to that, see `cut`.
+    #[total]
+    pub fn may_fork(&self, slot: u32, base: u32, branches: &[Branch]) -> bool
+        ensures is { result ≡ may_fork slot base branches.now self.now }
+        ensures takes { result ≡ true → (after : _) × (fork slot base branches.now self.now ≡ Some after) }
+    {
+        if let Some(_) = self.forked {
+            return false;
+        }
+        let known = self.known(slot);
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
+        if !(is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < branches.len() && branches.len() <= BRANCHES) {
+            return false;
+        }
+        let mut most = BRANCH;
+        for one in branches {
+            if !self.may_split(slot, most, one) {
+                return false;
+            }
+            most = 1;
+        }
+        true
+    }
+
+    #[total]
+    fn may_split(&self, slot: u32, most: u32, one: &Branch) -> bool
+        ensures { result ≡ may_split slot most one.now self.now }
+    {
+        let known = self.known(one.slot);
+        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
+        is_there && (known.kept == 0 || 0 < known.length)
+            && one.depth <= DEPTH && 0 < one.length && one.length <= most
+    }
 
     /// The branches get the state of the slot after some of the drafts that come next. What they had before is gone, as
     /// after a `Reset`.

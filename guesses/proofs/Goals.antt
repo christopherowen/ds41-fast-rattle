@@ -21,9 +21,9 @@ from Rattle.guesses.crate.proofs.Steps use
 from Rattle.guesses.specs use
     All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
     Right_beside, Served_at, all_of, base_of, drafting_of, drafting_one, first_depth, first_most, fits, guessed,
-    is_same, is_there, known, lesser, matching, no_plan, not, of_writer, one_ready, place_of, plan_at, plan_of,
+    is_same, is_there, known, lesser, matching, no_plan, no_tree, not, of_writer, one_ready, place_of, plan_at, plan_of,
     plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, without, writer_at
-from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Plan, Writer
+from Rattle.guesses.types use Asked, Beside, Best, Branch, Counted, Guesses, Plan, Writer
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Likely
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -325,7 +325,7 @@ impl-Asked-plans-tail_from-tail-requires it =
 pub impl-Asked-plans-loop-index-preserved : goal.impl-Asked-plans-loop-index-preserved-goal
 impl-Asked-plans-loop-index-preserved it =
     let (asked, limits, whole) : Asked × Limits × Bool = (it.args.self.now, it.args.limits, it.args.whole) in
-    let time : ℕ = it.args.time in
+    let best : Best = it.args.best in
     let (who, sources, counts) : List ℕ × List Source × List ℕ = (asked.who, asked.sources, it.args.counts.now) in
     let (requests, chances) : List Request × List ℕ = (it.args.requests.now, it.loop-index.chances.now) in
     let (heard, at, next) : List (Option ℕ) × ℕ × ℕ =
@@ -416,25 +416,25 @@ impl-Asked-plans-loop-index-preserved it =
     let tails : List ℕ → List ℕ = λ l. tail_of request source count l limits rows whole in
     let left : ℕ = rows - lesser (length (tails right)) 4294967295 in
     let left-is : after.rows ≡ left = rows-is ∙ ap (λ l. rows - lesser (length (tails l)) 4294967295) right-is in
-    let plan-is : plan_from time it.element-value-3.value source it.after-if-held-eq1.value after.drafts
+    let plan-is : plan_from best it.element-value-3.value source it.after-if-held-eq1.value after.drafts
             it.at_most-own.result it.copied.result
-          ≡ plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295)
+          ≡ plan_from best slot source lonely (right ++ tails right) (lesser (length right) 4294967295)
               (take 8 chances) =
-        ap (λ n. plan_from time n source it.after-if-held-eq1.value after.drafts it.at_most-own.result
+        ap (λ n. plan_from best n source it.after-if-held-eq1.value after.drafts it.at_most-own.result
               it.copied.result)
             (some-same (sym found-slot-too ∙ found-slot))
-          ∙ ap (λ b. plan_from time slot source b after.drafts it.at_most-own.result it.copied.result) lonely-is
-          ∙ ap (λ l. plan_from time slot source lonely l it.at_most-own.result it.copied.result)
+          ∙ ap (λ b. plan_from best slot source b after.drafts it.at_most-own.result it.copied.result) lonely-is
+          ∙ ap (λ l. plan_from best slot source lonely l it.at_most-own.result it.copied.result)
             (drafts-is ∙ ap (λ l. l ++ tails l) right-is)
-          ∙ ap (λ n. plan_from time slot source lonely (right ++ tails right) n it.copied.result)
+          ∙ ap (λ n. plan_from best slot source lonely (right ++ tails right) n it.copied.result)
             (own-is ∙ ap (λ l. lesser (length l) 4294967295) right-is)
-          ∙ ap (plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295))
+          ∙ ap (plan_from best slot source lonely (right ++ tails right) (lesser (length right) 4294967295))
             (it.copied.ensures.value ∙ it.part.ensures.value) in
-    let step = plans-on limits lonely whole deep rows requests who sources counts chances heard time at found-slot
+    let step = plans-on limits lonely whole deep rows requests who sources counts chances heard best at found-slot
         it.element-requests.is found-source it.element-counts.is it.index.is in
     let later : ℕ → List ℕ → List (Option ℕ) → List Plan = λ n l h.
         plans_from limits lonely whole deep n (picked requests (drop next who)) (drop next who) (drop next sources)
-          (drop next counts) l h time in
+          (drop next counts) l h best in
     let all = it.borrow-push.new in
     (omega only (it.index.is, it.loop-index-test.is, it.len-3.ensures.value),
       ap (λ n. all ++ later n it.part-chances.result.now after.heard.now) left-is
@@ -624,7 +624,7 @@ impl-Guesses-counted-cut-counts-requires it =
       subst Each_few (sym sources-is) each)
 
 abbrev counted_by : Cut → Counted
-counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = true; time = 0; }
+counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = true; best = no_tree; }
 
 pub impl-Guesses-counted-returns-else-len-eq1-clause-is : goal.impl-Guesses-counted-returns-else-len-eq1-clause-is-goal
 impl-Guesses-counted-returns-else-len-eq1-clause-is it =
@@ -704,6 +704,9 @@ impl-Guesses-of-returns-clause-is it =
     it.copied.ensures.value ∙ it.part.ensures.value ∙ ap (take it.lesser-most.result) it.as_slice-2.ensures.value
       ∙ ready-is self it.args.writer.now slot it.args.rows one two three good most-is
 
+pub impl-Guesses-branch-returns-then-slot-clause-is : goal.impl-Guesses-branch-returns-then-slot-clause-is-goal
+impl-Guesses-branch-returns-then-slot-clause-is it = ?
+
 pub impl-Guesses-ran-returns-then-at-eq0-clause-is : goal.impl-Guesses-ran-returns-then-at-eq0-clause-is-goal
 impl-Guesses-ran-returns-then-at-eq0-clause-is it =
     let (old, slot, id) : Guesses × ℕ × ℕ = (it.args.self.old, it.args.slot, it.args.id) in
@@ -737,7 +740,7 @@ impl-Guesses-ran-returns-then-at-eq0-clause-is it =
                 ∙ ap (λ b. eqb way.element-value.value.id id && not b) (eqb-yes zero-is)
                 ∙ and-false (eqb way.element-value.value.id id)
         ] in
-    same-ran old it.args.self.new slot id it.args.checked it.args.chosen.now it.args.tokens.now it.args.more
+    same-ran old it.args.self.new slot id it.args.checked it.args.chosen.now it.args.tokens.now it.args.tried it.args.kept
       it.end-self nobody
 
 pub impl-Guesses-ran-returns-clause-right : goal.impl-Guesses-ran-returns-clause-right-goal
@@ -815,5 +818,5 @@ impl-Guesses-ran-returns-clause-is it =
         ∙ ap (λ l. after old (set old.requests slot it.borrow-learn.new) l it.match-plan_of.self-plans) beside-is
         ∙ ap (after old (set old.requests slot it.borrow-learn.new) (set old.beside slot it.borrow-learn-2.new))
           plans-is in
-    one-ran old it.args.self.new slot it.args.id it.args.checked it.args.chosen.now it.args.tokens.now it.args.more one
+    one-ran old it.args.self.new slot it.args.id it.args.checked it.args.chosen.now it.args.tokens.now it.args.tried it.args.kept one
       two same-id (λ none. it.if-at-eq0.is (it.at.ensures.value ∙ at-is ∙ none)) is plan-is it.learn.ensures.is

@@ -443,7 +443,7 @@ impl Engine {
 
     /// The last slot before this one that nobody runs in, and where nothing is parked.
     #[total]
-    fn idle_before(&self, slot: u32) -> Option<u32>
+    pub fn idle_before(&self, slot: u32) -> Option<u32>
         requires { slot ≤ self.now.memory.count }
         ensures { result ≡ idle_before self.now slot }
     {

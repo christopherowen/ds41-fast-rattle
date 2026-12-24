@@ -1,8 +1,9 @@
 //! The drafts of all requests that write, from one pass to the next.
 //!
 //! `Guesses` holds what each request has learnt, by its slot. Before a pass `plan` says what the drafter is asked, and
-//! `heard` takes its answer. `ready` has the drafts that the pass checks, and `ran` hears what became of them. The
-//! rules are those of `drafts`, `alone` and `misses`. Here they come in the order in which `step_locked_tp4` has them.
+//! `heard` takes its answer. `ready` has the drafts that the pass checks, `branch` the one other token that it may try
+//! in place of a draft, and `ran` hears what became of them. The rules are those of `drafts`, `alone`, `misses` and
+//! `tree`. Here they come in the order in which `step_locked_tp4` has them.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -13,10 +14,11 @@ ghost { from Rattle.orders.specs use message_fits };
 ghost { from Rattle.orders.types use Order as OrderOf };
 ghost {
     from Rattle.guesses.specs use
-        All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of,
-        best_depth, counted_of, drafting_of, drawn, ends_same, first_source, fits, flat, guessed, heard_of, known,
-        lesser, live, matching, of_one, place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled,
-        slots_fit, slots_of, sources_of, stay, tail_from, use_of
+        All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, Plans, Ran, Right, Served, all_of,
+        asked_free, base_of, best_tree, branch_at, branch_of, counted_of, drafting_of, drawn, ends_same, first_source,
+        fits, flat, guessed, heard_of, known, lesser, live, matching, may_branch, of_one, place_of, plain, plan_of,
+        planned, ready_from, rows_after, rows_free, rows_of, settled, slots_fit, slots_of, sources_of, stay, tail_from,
+        use_of
 };
 ghost { from native.List use drop, length, take };
 
@@ -42,6 +44,8 @@ const ROWS_OF_TWO: u32 = 12;
 const SEEN: usize = 64;
 /// `StaticSpecCostTable`: what a row takes in microseconds.
 const ROW: u32 = 1750;
+/// `fork_row_ms`: what a row of a branch takes.
+const SIDE: u32 = 1200;
 /// Where `tree` has no token.
 const NONE: u32 = 0xffff_ffff;
 
@@ -69,6 +73,25 @@ struct Beside {
     earned: Earned,
 }
 
+/// Another token in place of a draft.
+#[derive(Clone, Copy)]
+pub struct Branch {
+    /// How many drafts are before it.
+    pub depth: u32,
+    pub token: u32,
+}
+
+/// What `tree` chose for the only slot that writes.
+#[derive(Clone, Copy)]
+struct Best {
+    /// What the pass takes in microseconds if it checks the drafts, runs the branch and nothing else. It is 0 if `tree`
+    /// didn't choose the drafts.
+    time: u32,
+    branch: Option<Branch>,
+}
+
+const NO_TREE: Best = Best { time: 0, branch: None };
+
 /// What a pass checks for a slot.
 #[derive(Drop)]
 struct Plan {
@@ -81,9 +104,7 @@ struct Plan {
     own: u32,
     /// Its eight numbers of `Cut`, or none if it writes alone.
     chances: Vec<u32>,
-    /// What the pass takes in microseconds if it checks these drafts and nothing else, or 0 if `tree` didn't choose
-    /// them.
-    time: u32,
+    best: Best,
 }
 
 /// What the drafter was asked.
@@ -95,6 +116,8 @@ struct Asked {
     held: u32,
     /// The bits of the first one's temperature.
     temperature: u32,
+    /// Whether there may be a branch: only one slot writes, and there is a slot and a row for it.
+    free: bool,
 }
 
 #[derive(Drop)]
@@ -424,11 +447,35 @@ fn flat(others: &[Likely]) -> Vec<u32>
     all
 }
 
-/// How many drafts of a slot that writes alone stay if its tokens are the likeliest ones, and what the pass takes: the
-/// depth of `tree::greedy`, without a branch. `lonely` says that there is no other request at all. Without a number
-/// for the first draft all of them stay, and the time is 0.
+/// Whether the pass after this order could have a branch, if there is a slot for it. `can_try_spec_fork`, for tokens
+/// that aren't drawn.
 #[total]
-fn best_depth(
+fn may_branch(sources: &[Source], temperature: u32, limits: Limits) -> bool
+    ensures { result ≡ may_branch sources.now temperature limits }
+{
+    if let [source] = sources && let Source::Drafter(count) = *source {
+        return !drawn(temperature) && count < less(lesser(ROWS, limits.rows), 1);
+    }
+    false
+}
+
+/// The branch of a tree, with its token.
+#[total]
+fn branch_at(before: Option<u32>, others: &[u32]) -> Option<Branch>
+    requires { (depth : ℕ) → before ≡ Some depth → 4 * depth < length others.now }
+    ensures { result ≡ branch_at before others.now }
+{
+    match before {
+        Some(depth) => Some(Branch { depth, token: others[4 * depth as usize] }),
+        None => None,
+    }
+}
+
+/// How many drafts of a slot that writes alone stay if its tokens are the likeliest ones, and what else the pass has:
+/// `tree::greedy`. `lonely` says that there is no other request at all, and `free` that there may be a branch. Without
+/// a number for the first draft all of them stay.
+#[total]
+fn best_tree(
     beside: &Beside,
     at: u32,
     drafts: &[u32],
@@ -436,21 +483,22 @@ fn best_depth(
     seen: &[u32],
     others: &[Likely],
     lonely: bool,
-) -> (u32, u32)
+    free: bool,
+) -> (u32, Best)
     requires { Good beside.now }
-    ensures is { result ≡ best_depth beside.now at drafts.now sure.now seen.now others.now lonely }
+    ensures is { result ≡ best_tree beside.now at drafts.now sure.now seen.now others.now lonely free }
     ensures few { result.0 ≤ length drafts.now }
 {
     let count = drafts.len();
     if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
         || !live(sure[0])
     {
-        return (at_most(count, 4_294_967_295), 0);
+        return (at_most(count, 4_294_967_295), NO_TREE);
     }
     let (sure, seen, others) = (part(sure, 0, count), part(seen, 0, count), flat(part(others, 0, 2 * count)));
     let (worth, extra, tested) = (beside.earned.worth(), extra_of(at), beside.alone.tested());
-    let plan = greedy(drafts, sure, seen, others.as_slice(), false, worth, extra, lonely, tested);
-    (plan.tree.depth, plan.time)
+    let plan = greedy(drafts, sure, seen, others.as_slice(), free, worth, extra, lonely, tested);
+    (plan.tree.depth, Best { time: plan.time, branch: branch_at(plan.tree.branch, others.as_slice()) })
 }
 
 #[total]
@@ -525,14 +573,14 @@ struct Counted {
     chances: Vec<u32>,
     /// Text may follow them: none was left out because it was unlikely.
     whole: bool,
-    /// `Plan::time` of the only slot.
-    time: u32,
+    /// `Plan::best` of the only slot.
+    best: Best,
 }
 
 impl Asked {
     /// The drafts of each slot, once it is known how many of them are checked. `heard` are the drafter's tokens, for
-    /// each slot that it worked for as many as for the deepest. `whole` says that text may follow them, and `time` is
-    /// that of `tree`.
+    /// each slot that it worked for as many as for the deepest. `whole` says that text may follow them, and `best` is
+    /// what `tree` chose.
     #[total]
     fn plans(
         &self,
@@ -542,14 +590,14 @@ impl Asked {
         chances: &[u32],
         heard: &[Option<u32>],
         whole: bool,
-        time: u32,
+        best: Best,
     ) -> Vec<Plan>
         requires {
             All_there requests.now self.now.who × (length self.now.sources ≡ length self.now.who)
               × (length counts.now ≡ length self.now.who)
         }
         ensures is {
-            result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole time
+            result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole best
         }
     {
         let deep = deepest(self.sources.as_slice()) as usize;
@@ -578,7 +626,7 @@ impl Asked {
                 drafts,
                 own,
                 chances: copied(part(chances, 0, DRAFTS as usize)),
-                time,
+                best,
             });
             chances = part(chances, DRAFTS as usize, chances.len());
             index += 1;
@@ -606,8 +654,16 @@ fn matching(drafts: &[u32], chosen: &[Option<u32>]) -> usize
     right
 }
 
-/// A pass has run `checked` of these drafts. `chosen` is what the model chose in each row, `tokens` what the request
-/// got, and `more` the time in microseconds of other rows that ran for it.
+/// How many rows a branch has.
+#[total]
+fn rows_of(branch: Option<Branch>) -> u32
+    ensures { result ≡ rows_of branch }
+{
+    if let Some(_) = branch { 1 } else { 0 }
+}
+
+/// A pass has run `checked` of these drafts. `chosen` is what the model chose in each row, and `tokens` what the
+/// request got. `tried` rows were those of branches, and `kept` of them stay.
 #[total]
 fn learn(
     request: &mut Request,
@@ -616,12 +672,13 @@ fn learn(
     checked: u32,
     chosen: &[Option<u32>],
     tokens: &[u32],
-    more: u32,
+    tried: u32,
+    kept: u32,
 )
     requires { Whole request.old × Good beside.old }
     ensures whole { Whole request.new }
     ensures right { Good beside.new }
-    ensures is { Learns request.old beside.old plan.now checked chosen.now tokens.now more request.new beside.new }
+    ensures is { Learns request.old beside.old plan.now checked chosen.now tokens.now tried kept request.new beside.new }
 {
     let drafts = part(plan.drafts.as_slice(), 0, lesser(checked, DRAFTS) as usize);
     let all = at_most(drafts.len(), DRAFTS);
@@ -636,17 +693,17 @@ fn learn(
             beside.alone.drafted(own, accepted, at_most(tokens.len(), 64), extra_of(at));
         }
     }
-    if right < all && 0 < tokens.len() {
+    if right < all && 0 < tokens.len() && kept == 0 {
         beside.miss.learn(at, known(chosen).as_slice(), right);
     } else {
         beside.miss.forget();
     }
-    // `topology_matched`: the pass checked what `tree` had chosen, and no text after it.
-    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
-        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+    // `topology_matched`: the pass ran what `tree` had chosen, and no text after it.
+    if 0 < plan.best.time && all == plan.own && plan.drafts.len() == all as usize && tried == rows_of(plan.best.branch) {
+        beside.earned.passed(at_most(tokens.len(), 64), plan.best.time, None);
     }
-    let more = lesser(more, 900_000) + ROW * (all - own);
-    request.learn(plan.source, plan.chances.as_slice(), own, accepted, more, tokens);
+    let more = SIDE * lesser(tried, 64) + ROW * (all - own);
+    request.learn(plan.source, plan.chances.as_slice(), own, accepted, kept, more, tokens);
 }
 
 #[total]
@@ -699,7 +756,7 @@ fn no_plan() -> Plan
         drafts: Vec::new(),
         own: 0,
         chances: Vec::new(),
-        time: 0,
+        best: NO_TREE,
     }
 }
 
@@ -741,14 +798,15 @@ impl Guesses {
         }
     }
 
-    /// Before a pass in which these slots write, each once, and while the engine has `held` requests in all. If the
-    /// drafter has something to do, this is its order, and `heard` gets the answer.
+    /// Before a pass in which these slots write, each once, and while the engine has `held` requests in all. `free` says
+    /// that a slot is empty, or that one can be emptied. If the drafter has something to do, this is its order, and
+    /// `heard` gets the answer.
     #[total]
-    pub fn plan(&mut self, writers: &[Writer], held: u32) -> Option<Order>
+    pub fn plan(&mut self, writers: &[Writer], held: u32, free: bool) -> Option<Order>
         requires { Right self.old }
         ensures right { Right self.new }
         ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
-        ensures is { Plans writers.now held self.old self.new result }
+        ensures is { Plans writers.now held free self.old self.new result }
         ensures fits { (order : OrderOf) → result ≡ Some order → message_fits order ≡ true }
     {
         self.plans = Vec::new();
@@ -761,7 +819,8 @@ impl Guesses {
         let who = slots_of(writers);
         let sources = self.sources(writers, who.as_slice(), held);
         let temperature = if let [first, ..] = writers { first.sample.temperature } else { 0 };
-        let asked = Asked { who, sources, held, temperature };
+        let free = free && may_branch(sources.as_slice(), temperature, self.limits);
+        let asked = Asked { who, sources, held, temperature, free };
         let count = deepest(asked.sources.as_slice());
         if count == 0 {
             self.plans = self.settle(&asked, &[], &[], &[], &[]);
@@ -818,24 +877,26 @@ impl Guesses {
                 self.limits,
                 (self.turn % 4_294_967_296) as u32,
             );
-            return Counted { counts, chances, whole: true, time: 0 };
+            return Counted { counts, chances, whole: true, best: NO_TREE };
         };
         let count = source.count();
-        let (few, time) = if let Source::Drafter(_) = *source {
+        let (few, best) = if let Source::Drafter(_) = *source {
             let drafts = known(part(heard, 0, count as usize));
             let (at, beside) = (self.requests[*slot].at(), &self.beside[*slot]);
             if drawn(asked.temperature) {
-                (stay(&beside.miss, at, asked.temperature, drafts.as_slice(), sure, seen, others), 0)
+                (stay(&beside.miss, at, asked.temperature, drafts.as_slice(), sure, seen, others), NO_TREE)
             } else {
-                best_depth(beside, at, drafts.as_slice(), sure, seen, others, asked.held == 1)
+                best_tree(beside, at, drafts.as_slice(), sure, seen, others, asked.held == 1, asked.free)
             }
         } else {
-            (count, 0)
+            (count, NO_TREE)
         };
         let mut counts = Vec::new();
         counts.push(few);
         // `sam_chain_k_limit`: no text follows the drafts of a slot that writes alone, if its tokens are drawn.
-        Counted { counts, chances: Vec::new(), whole: few == count && !drawn(asked.temperature), time }
+        // `b2_k_limit`: nor does it if there is a branch.
+        let whole = few == count && !drawn(asked.temperature) && rows_of(best.branch) == 0;
+        Counted { counts, chances: Vec::new(), whole, best }
     }
 
     #[total]
@@ -850,10 +911,19 @@ impl Guesses {
         requires { Right self.now × Asked_right asked.now }
         ensures { result ≡ settled self.now asked.now heard.now sure.now seen.now others.now }
     {
-        let Counted { counts, chances, whole, time } = self.counted(asked, heard, sure, seen, others);
+        let Counted { counts, chances, whole, best } = self.counted(asked, heard, sure, seen, others);
         let whole = whole && asked.held <= 2;
         let requests = self.requests.as_slice();
-        asked.plans(requests, self.limits, counts.as_slice(), chances.as_slice(), heard, whole, time)
+        asked.plans(requests, self.limits, counts.as_slice(), chances.as_slice(), heard, whole, best)
+    }
+
+    /// Whether the pass after this order may have a branch. It needs an empty slot then. ds41-fast empties one before it
+    /// knows whether `tree` wants it.
+    #[total]
+    pub fn may_branch(&self) -> bool
+        ensures { result ≡ asked_free self.now.asked }
+    {
+        if let Some(asked) = &self.asked { asked.free } else { false }
     }
 
     /// The answer to the order of `plan`. It is false if the lists don't have the lengths that the order asked for, or
@@ -927,9 +997,28 @@ impl Guesses {
         copied(part(self.plans[at].drafts.as_slice(), 0, most as usize))
     }
 
+    /// The branch of this slot's pass, if it has one. It counts only if its draft is among those of `ready`.
+    #[total]
+    pub fn branch(&self, writer: &Writer) -> Option<Branch>
+        requires { Right self.now }
+        ensures is { result ≡ branch_of self.now writer.now }
+    {
+        let place = writer.slot as usize;
+        if SLOTS <= writer.slot {
+            return None;
+        }
+        let Some(at) = plan_of(self.plans.as_slice(), place) else {
+            return None;
+        };
+        if !fits(&self.requests[place], &self.beside[place], writer) {
+            return None;
+        }
+        self.plans[at].best.branch
+    }
+
     /// The pass has run. `checked` of the slot's drafts were in it, `chosen` has what the model chose in each of the
-    /// slot's rows, or nothing for a row with numbers that aren't any, and `tokens` what the request got. `more` is the
-    /// time of rows that ran for it elsewhere, in microseconds. Its plan is gone then.
+    /// slot's own rows, or nothing for a row with numbers that aren't any, and `tokens` what the request got. `tried`
+    /// rows were those of branches, and the slot took over `kept` of them. Its plan is gone then.
     #[total]
     pub fn ran(
         &mut self,
@@ -938,11 +1027,12 @@ impl Guesses {
         checked: u32,
         chosen: &[Option<u32>],
         tokens: &[u32],
-        more: u32,
+        tried: u32,
+        kept: u32,
     )
         requires { Right self.old }
         ensures right { Right self.new }
-        ensures is { Ran self.old slot id checked chosen.now tokens.now more self.new }
+        ensures is { Ran self.old slot id checked chosen.now tokens.now tried kept self.new }
     {
         let place = slot as usize;
         if SLOTS <= slot || self.beside[place].id != id || self.requests[place].at() == 0 {
@@ -952,6 +1042,6 @@ impl Guesses {
             Some(at) => mem::replace(&mut self.plans[at], no_plan()),
             None => no_plan(),
         };
-        learn(&mut self.requests[place], &mut self.beside[place], &plan, checked, chosen, tokens, more);
+        learn(&mut self.requests[place], &mut self.beside[place], &plan, checked, chosen, tokens, tried, kept);
     }
 }

@@ -13,7 +13,7 @@ from Rattle.drafts.specs use
 from Rattle.drafts.types use Limits, Request, Source
 use Rattle.earns.specs as earns-specs
 from Rattle.earns.types use Earned
-from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Plan, Writer
+from Rattle.guesses.types use Asked, Beside, Best, Branch, Counted, Guesses, Plan, Writer
 use Rattle.misses.specs as misses-specs
 from Rattle.misses.types use Guess, Miss
 from Rattle.orders.types use Answer, Drafting, Likely, Order, Sample
@@ -226,13 +226,26 @@ temperature_of [] = 0
 temperature_of (writer ∷ _) = writer.sample.temperature
 
 -- What `plan` has to remember, if these slots fit.
-abbrev pub asked_for : Guesses → List Writer → (held : ℕ) → Asked
-asked_for self writers held =
+-- The temperature is above 0.
+abbrev pub drawn : (temperature : ℕ) → Bool
+drawn temperature = ltb 0 temperature && ltb temperature 2147483648
+
+-- Only a slot that writes alone has branches, if the drafter works for it and the tokens aren't drawn. A branch needs a
+-- row of its own.
+abbrev pub may_branch : List Source → (temperature : ℕ) → Limits → Bool
+may_branch (Source.Drafter count ∷ []) temperature limits =
+    not (drawn temperature) && ltb count (lesser 192 limits.rows - 1)
+may_branch _ _ _ = false
+
+-- `free` says that there is a slot for a branch.
+abbrev pub asked_for : Guesses → List Writer → (held : ℕ) → (free : Bool) → Asked
+asked_for self writers held free =
     record {
       who = slots_of writers;
       sources = sources_of self writers held;
       held = held;
       temperature = temperature_of writers;
+      free = free && may_branch (sources_of self writers held) (temperature_of writers) self.limits;
     }
 
 abbrev pub order_for : List Writer → Asked → Order
@@ -282,10 +295,6 @@ abbrev pub raised : List Guess → List (Option ℕ)
 raised [] = []
 raised (guess ∷ guesses) = Some guess.one ∷ raised guesses
 
--- The temperature is above 0.
-abbrev pub drawn : (temperature : ℕ) → Bool
-drawn temperature = ltb 0 temperature && ltb temperature 2147483648
-
 abbrev pub stay : Miss → (at temperature : ℕ) → (drafts sure seen : List ℕ) → (others : List Likely) → ℕ
 stay miss at temperature drafts sure seen others =
     let count = length drafts in
@@ -306,48 +315,62 @@ abbrev pub flat : List Likely → List ℕ
 flat [] = []
 flat (likely ∷ rest) = or_absent likely.token ∷ likely.chance ∷ flat rest
 
--- The depth of the best tree without a branch and its time, if there is a number for each draft.
-abbrev pub best_depth : Beside → (at : ℕ) → (drafts sure seen : List ℕ) → List Likely → (lonely : Bool) → ℕ × ℕ
-best_depth beside at drafts sure seen others lonely =
+abbrev pub no_tree : Best
+no_tree = record { time = 0; branch = None; }
+
+-- `others` has two tokens for each draft, and after each the bits of its chance. The branch takes the first one.
+abbrev pub branch_at : Option ℕ → (others : List ℕ) → Option Branch
+branch_at None _ = None
+branch_at (Some depth) others = Some (record { depth = depth; token = get_or others (4 * depth) 0; })
+
+-- The depth of the best tree, and what else there is of it, if there is a number for each draft.
+abbrev pub best_tree : Beside → (at : ℕ) → (drafts sure seen : List ℕ) → List Likely → (lonely free : Bool) → ℕ × Best
+best_tree beside at drafts sure seen others lonely free =
     let count = length drafts in
-    let plan = tree-specs.greedy drafts (take count sure) (take count seen) (flat (take (2 * count) others)) false
+    let all = flat (take (2 * count) others) in
+    let plan = tree-specs.greedy drafts (take count sure) (take count seen) all free
         (earns-specs.worth beside.earned) (alone-specs.extra_of at) lonely beside.alone.tested in
     cond (eqb count 0 || (ltb 8 count || (ltb (length sure) count || (ltb (length seen) count
         || (ltb (length others) (2 * count) || not (live (get_or sure 0 0)))))))
-      (lesser count 4294967295, 0) (plan.tree.depth, plan.time)
+      (lesser count 4294967295, no_tree)
+      (plan.tree.depth, record { time = plan.time; branch = branch_at plan.tree.branch all; })
 
--- How many drafts of a slot that writes alone stay, and the time of `tree` if that chose them. It does so if the tokens
+-- How many drafts of a slot that writes alone stay, and what `tree` says if that chose them. It does so if the tokens
 -- aren't drawn.
-abbrev pub first_stay : Option Request → Option Beside → Source → (temperature : ℕ) → (lonely : Bool)
-    → List (Option ℕ) → (sure seen : List ℕ) → List Likely → ℕ × ℕ
-first_stay (Some request) (Some beside) (Source.Drafter count) temperature lonely heard sure seen others =
+abbrev pub first_stay : Option Request → Option Beside → Source → (temperature : ℕ) → (lonely free : Bool)
+    → List (Option ℕ) → (sure seen : List ℕ) → List Likely → ℕ × Best
+first_stay (Some request) (Some beside) (Source.Drafter count) temperature lonely free heard sure seen others =
     let drafts = known (take count heard) in
-    cond (drawn temperature) (stay beside.miss request.at temperature drafts sure seen others, 0)
-      (best_depth beside request.at drafts sure seen others lonely)
-first_stay _ _ source _ _ _ _ _ _ = (count_of source, 0)
+    cond (drawn temperature) (stay beside.miss request.at temperature drafts sure seen others, no_tree)
+      (best_tree beside request.at drafts sure seen others lonely free)
+first_stay _ _ source _ _ _ _ _ _ _ = (count_of source, no_tree)
 
 abbrev pub head_source : List Source → Source
 head_source [] = Source.Nothing
 head_source (source ∷ _) = source
 
+abbrev pub rows_of : Option Branch → ℕ
+rows_of None = 0
+rows_of (Some _) = 1
+
 -- A slot that writes alone has all its drafts checked but for the unlikely ones. Text may follow them if none was left
--- out and the tokens aren't drawn. With others, the budget decides.
+-- out, the tokens aren't drawn and there is no branch. With others, the budget decides.
 abbrev pub counted_one : Guesses → Asked → (slot : ℕ) → Source → List (Option ℕ) → (sure seen : List ℕ) → List Likely
     → Counted
 counted_one self asked slot source heard sure seen others =
-    let (few, time) = first_stay (get_elem? self.requests slot) (get_elem? self.beside slot) source asked.temperature
-        (eqb asked.held 1) heard sure seen others in
+    let (few, best) = first_stay (get_elem? self.requests slot) (get_elem? self.beside slot) source asked.temperature
+        (eqb asked.held 1) asked.free heard sure seen others in
     record {
       counts = few ∷ [];
       chances = [];
-      whole = eqb few (count_of source) && not (drawn asked.temperature);
-      time = time;
+      whole = eqb few (count_of source) && (not (drawn asked.temperature) && eqb (rows_of best.branch) 0);
+      best = best;
     }
 
 abbrev pub counted_many : Guesses → Asked → (sure seen : List ℕ) → Counted
 counted_many self asked sure seen =
     let cut = drafts-specs.cut self.requests asked.who asked.sources seen sure self.limits (self.turn % 4294967296) in
-    record { counts = cut.counts; chances = cut.chances; whole = true; time = 0; }
+    record { counts = cut.counts; chances = cut.chances; whole = true; best = no_tree; }
 
 abbrev pub counted_of : Guesses → Asked → List (Option ℕ) → (sure seen : List ℕ) → List Likely → Counted
 counted_of self asked heard sure seen others =
@@ -378,9 +401,9 @@ rows_after rows [] = rows
 rows_after rows (count ∷ rest) = rows_after (rows - count) rest
 
 abbrev pub plans_from : Limits → (lonely whole : Bool) → (deep rows : ℕ) → List Request → (who : List ℕ) → List Source
-    → (counts chances : List ℕ) → List (Option ℕ) → (time : ℕ) → List Plan
+    → (counts chances : List ℕ) → List (Option ℕ) → Best → List Plan
 plans_from limits lonely whole deep rows (request ∷ requests) (slot ∷ who) (source ∷ sources) (count ∷ counts) chances
-      heard time =
+      heard best =
     let base = base_of request source count heard in
     let tail = tail_of request source count base limits rows whole in
     record {
@@ -390,9 +413,9 @@ plans_from limits lonely whole deep rows (request ∷ requests) (slot ∷ who) (
       drafts = base ++ tail;
       own = lesser (length base) 4294967295;
       chances = take 8 chances;
-      time = time;
+      best = best;
     } ∷ plans_from limits lonely whole deep (rows - lesser (length tail) 4294967295) requests who sources counts
-      (drop 8 chances) (drop (cond (is_drafter source) deep 0) heard) time
+      (drop 8 chances) (drop (cond (is_drafter source) deep 0) heard) best
 plans_from _ _ _ _ _ _ _ _ _ _ _ _ = []
 
 -- Two slots have twelve rows together, if text is to follow.
@@ -402,17 +425,17 @@ rows_first asked limits counts =
     rows_after (most - lesser (length asked.who) 4294967295) counts
 
 abbrev pub planned : Asked → List Request → Limits → (counts chances : List ℕ) → List (Option ℕ) → (whole : Bool)
-    → (time : ℕ) → List Plan
-planned asked requests limits counts chances heard whole time =
+    → Best → List Plan
+planned asked requests limits counts chances heard whole best =
     plans_from limits (eqb asked.held 1 && eqb (length asked.who) 1) whole (deepest asked.sources)
       (rows_first asked limits counts) (drafts-specs.picked requests asked.who) asked.who asked.sources counts chances
-      heard time
+      heard best
 
 abbrev pub settled : Guesses → Asked → List (Option ℕ) → (sure seen : List ℕ) → List Likely → List Plan
 settled self asked heard sure seen others =
     let counted = counted_of self asked heard sure seen others in
     planned asked self.requests self.limits counted.counts counted.chances heard (counted.whole && leb asked.held 2)
-      counted.time
+      counted.best
 
 abbrev pub with_plans : Guesses → List Plan → Option Asked → Guesses
 with_plans self plans asked =
@@ -427,9 +450,9 @@ with_plans self plans asked =
 
 -- What `plan` leaves, by what each slot has now: an order and what it asks, or the plans if the drafter has nothing to
 -- do.
-abbrev pub Plans : List Writer → (held : ℕ) → (old new : Guesses) → (result : Option Order) → Type 0
-Plans writers held old new result =
-    let asked = asked_for new writers held in
+abbrev pub Plans : List Writer → (held : ℕ) → (free : Bool) → (old new : Guesses) → (result : Option Order) → Type 0
+Plans writers held free old new result =
+    let asked = asked_for new writers held free in
     let fits = slots_fit writers old.limits in
     let idle = eqb (deepest asked.sources) 0 in
     let good = fits && (not idle && message_fits (order_for writers asked)) in
@@ -437,6 +460,10 @@ Plans writers held old new result =
       × (new.asked ≡ cond good (Some asked) None)
       × (new.plans ≡ cond (fits && idle) (settled new asked [] [] [] []) [])
       × (result ≡ cond good (Some (order_for writers asked)) None)
+
+abbrev pub asked_free : Option Asked → Bool
+asked_free None = false
+asked_free (Some asked) = asked.free
 
 abbrev pub answer_fits : Asked → (tokens sure seen others : ℕ) → Bool
 answer_fits asked tokens sure seen others =
@@ -479,6 +506,16 @@ abbrev pub of_one : Guesses → Writer → (slot rows : ℕ) → List ℕ
 of_one self writer slot rows =
     one_ready self.limits (get_elem? self.requests slot) (get_elem? self.beside slot) (plan_at slot self.plans) writer
       rows
+
+abbrev pub branch_ready : Option Request → Option Beside → Option Plan → Writer → Option Branch
+branch_ready (Some request) (Some beside) (Some plan) writer = cond (fits request beside writer) plan.best.branch None
+branch_ready _ _ _ _ = None
+
+-- The branch of a slot is that of its plan.
+abbrev pub branch_of : Guesses → Writer → Option Branch
+branch_of self writer =
+    branch_ready (get_elem? self.requests writer.slot) (get_elem? self.beside writer.slot)
+      (plan_at writer.slot self.plans) writer
 
 abbrev pub of_writer : Guesses → Option Writer → (slot rows : ℕ) → List ℕ
 of_writer self None _ _ = []
@@ -523,7 +560,7 @@ matching (draft ∷ drafts) (token ∷ chosen) = cond (is_same token draft) (suc
 matching _ _ = 0
 
 abbrev pub no_plan : Plan
-no_plan = record { slot = 64; source = Source.Nothing; lonely = false; drafts = []; own = 0; chances = []; time = 0; }
+no_plan = record { slot = 64; source = Source.Nothing; lonely = false; drafts = []; own = 0; chances = []; best = no_tree; }
 
 abbrev pub plan_or_none : Option Plan → Plan
 plan_or_none None = no_plan
@@ -536,12 +573,13 @@ told_alone alone plan own accepted tokens at =
         (alone-specs.drafted alone own accepted (lesser tokens 64) (alone-specs.extra_of at)))
       alone
 
--- What a microsecond is worth, after a pass that checked just what `tree` had chosen: no text after it, and none left
--- out later. `all` of the drafts were in the pass.
-abbrev pub told_earned : Earned → Plan → (all tokens : ℕ) → Earned
-told_earned earned plan all tokens =
-    cond (ltb 0 plan.time && (eqb all plan.own && eqb (length plan.drafts) all))
-      (earns-specs.after earned (lesser tokens 64) plan.time None) earned
+-- What a microsecond is worth, after a pass that ran just what `tree` had chosen: no text after it, and nothing left
+-- out later. `all` of the drafts were in the pass, and `tried` rows of a branch.
+abbrev pub told_earned : Earned → Plan → (all tried tokens : ℕ) → Earned
+told_earned earned plan all tried tokens =
+    cond (ltb 0 plan.best.time
+        && (eqb all plan.own && (eqb (length plan.drafts) all && eqb tried (rows_of plan.best.branch))))
+      (earns-specs.after earned (lesser tokens 64) plan.best.time None) earned
 
 abbrev pub next_miss : (at right : ℕ) → (is_wrong : Bool) → List (Option ℕ) → Miss
 next_miss at right is_wrong chosen =
@@ -549,20 +587,21 @@ next_miss at right is_wrong chosen =
       (record { at = 0; tokens = []; })
 
 -- What a slot learns from a pass with `checked` of its drafts: the drafts of its source count, and not what followed.
+-- `tried` rows of a branch ran too, and `kept` of them stay. Then the rows after the first wrong draft say nothing.
 abbrev pub Learns : (old : Request) → (old_beside : Beside) → Plan → (checked : ℕ) → (chosen : List (Option ℕ))
-    → (tokens : List ℕ) → (more : ℕ) → (new : Request) → (new_beside : Beside) → Type 0
-Learns old old_beside plan checked chosen tokens more new new_beside =
+    → (tokens : List ℕ) → (tried kept : ℕ) → (new : Request) → (new_beside : Beside) → Type 0
+Learns old old_beside plan checked chosen tokens tried kept new new_beside =
     let drafts = take (lesser checked 8) plan.drafts in
     let all = lesser (length drafts) 8 in
     let right = lesser (matching drafts chosen) 8 in
     let own = lesser all plan.own in
     let accepted = lesser right own in
-    Learnt old plan.source plan.chances own accepted (lesser more 900000 + 1750 * (all - own)) tokens new
+    Learnt old plan.source plan.chances own accepted kept (1200 * lesser tried 64 + 1750 * (all - own)) tokens new
       × (new_beside ≡ record {
         id = old_beside.id;
         alone = told_alone old_beside.alone plan own accepted (length tokens) old.at;
-        miss = next_miss old.at right (ltb right all && ltb 0 (length tokens)) chosen;
-        earned = told_earned old_beside.earned plan all (length tokens);
+        miss = next_miss old.at right (ltb right all && (ltb 0 (length tokens) && eqb kept 0)) chosen;
+        earned = told_earned old_beside.earned plan all tried (length tokens);
       })
 
 abbrev pub without : (slot : ℕ) → List Plan → List Plan
@@ -574,8 +613,8 @@ is_there (Some request) (Some beside) id = eqb beside.id id && not (eqb request.
 is_there _ _ _ = false
 
 -- Only the request that ran learns, and its plan is gone. If it isn't there, nothing changes.
-pub record Ran (old : Guesses) (slot id checked : ℕ) (chosen : List (Option ℕ)) (tokens : List ℕ) (more : ℕ)
-    (new : Guesses) : Type 0 where
+pub record Ran (old : Guesses) (slot id checked : ℕ) (chosen : List (Option ℕ)) (tokens : List ℕ)
+    (tried kept : ℕ) (new : Guesses) : Type 0 where
   pub limits : new.limits ≡ old.limits
   pub turn : new.turn ≡ old.turn
   pub asked : new.asked ≡ old.asked
@@ -588,5 +627,5 @@ pub record Ran (old : Guesses) (slot id checked : ℕ) (chosen : List (Option �
       → is_there (get_elem? old.requests slot) (get_elem? old.beside slot) id ≡ true
       → get_elem? old.requests slot ≡ Some old_request → get_elem? new.requests slot ≡ Some new_request
       → get_elem? old.beside slot ≡ Some old_beside → get_elem? new.beside slot ≡ Some new_beside
-      → Learns old_request old_beside (plan_or_none (plan_at slot old.plans)) checked chosen tokens more new_request
+      → Learns old_request old_beside (plan_or_none (plan_at slot old.plans)) checked chosen tokens tried kept new_request
           new_beside

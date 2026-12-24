@@ -10,14 +10,19 @@
 #![total(derives)]
 
 ghost { from Rattle.drive.specs use slots_of };
+ghost { from Rattle.serve.specs.Forks use Forked };
+ghost { from native.List use length };
+ghost { from std.List use [] };
 
 pub mod books;
+pub mod branches;
 pub mod counts;
 pub mod flying;
 pub mod request;
 pub mod writing;
 
 use crate::books::{load_of, number, Books, Now, Settings};
+use crate::branches::{fork_order, forks_for, split_off};
 use crate::counts::Counts;
 use crate::flying::shapes_of;
 use forwards::flight::Flight;
@@ -26,6 +31,7 @@ use lead::Span;
 use orders::{Answer, Order};
 use crate::request::{News, Request};
 use resume::Engine as Rules;
+use serve::Fork;
 use stage::{Stage, LAYERS};
 use std::vec::Vec;
 use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
@@ -50,6 +56,18 @@ pub enum Next {
     Fault(Fault),
 }
 
+/// The passes of a turn.
+#[derive(Drop)]
+pub struct Turn {
+    run: Running,
+    flight: Flight,
+    /// The branches of its pass. A turn with branches has only one.
+    forks: Vec<Fork>,
+    /// What its passes have taken until now, in microseconds.
+    us: u64,
+    ghost fit: { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks },
+}
+
 /// What the GPU has been given.
 #[derive(Drop)]
 pub enum Doing {
@@ -57,8 +75,8 @@ pub enum Doing {
     Rests(Stepper),
     /// Some layers of a chunk.
     Layers(Stepper, Piece),
-    /// The passes of a turn, which have taken so many microseconds until now.
-    Turn(Running, Flight, u64),
+    /// The passes of a turn, or before them the order `Fork`.
+    Turn(Turn),
 }
 
 /// The order that has no answer yet.
@@ -145,7 +163,7 @@ impl Drive {
         let engine = match &self.doing {
             Doing::Rests(stepper) => stepper.engine(),
             Doing::Layers(stepper, _) => stepper.engine(),
-            Doing::Turn(run, _, _) => run.engine(),
+            Doing::Turn(turn) => turn.run.engine(),
         };
         load_of(engine)
     }
@@ -169,7 +187,7 @@ impl Drive {
         }
         books.now = Now { time: times.now, free };
         let stepper = match doing {
-            Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage),
+            Doing::Turn(turn) => return fly(books, turn, stage),
             Doing::Layers(_, _) => return Next::Fault(Fault::Answer),
             Doing::Rests(stepper) => stepper,
         };
@@ -224,15 +242,19 @@ impl Drive {
                     books.counts.step();
                     Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
                 }
-                Doing::Turn(run, flight, before) => {
-                    let Some(flight) = flight.heard(tokens.as_slice()) else {
+                Doing::Turn(turn) => {
+                    let Turn { run, flight, forks, us: before } = turn;
+                    let Some((own, forked)) = split_off(tokens.as_slice(), forks.as_slice()) else {
+                        return Err(Fault::Answer);
+                    };
+                    let Some(flight) = flight.heard(own.as_slice()) else {
                         return Err(Fault::Answer);
                     };
                     let us = more(before, us);
                     let doing = if let Some(_) = flight.forward() {
-                        Doing::Turn(run, flight, us)
+                        Doing::Turn(Turn { run, flight, forks, us })
                     } else {
-                        let Some(stepper) = books.land(run, flight, us) else {
+                        let Some(stepper) = books.land(run, flight, forks.as_slice(), forked.as_slice(), us) else {
                             return Err(Fault::Answer);
                         };
                         Doing::Rests(stepper)
@@ -258,7 +280,8 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
     if !runs_any(&stepper) {
         return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing });
     }
-    if let Some(order) = books.guess(stepper.engine(), &stage) {
+    let mut stepper = stepper;
+    if let Some(order) = books.guess(&mut stepper, &stage) {
         return say(books, Doing::Rests(stepper), stage, order);
     }
     let drafts = books.drafts(stepper.engine(), &stage);
@@ -269,7 +292,13 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
             let rows = books.pasts.rows(run.engine(), run.parts());
             let shapes = shapes_of(run.engine(), &books.pasts, rows.as_slice());
             let flight = Flight::new(rows, shapes.as_slice());
-            fly(books, run, flight, 0, stage)
+            let forks = forks_for(&run, &flight, books.branch(run.engine(), run.parts(), &stage), &stage);
+            let order = fork_order(run.parts(), forks.as_slice());
+            let turn = Turn { run, flight, forks, us: 0 };
+            match order {
+                Some(order) => say(books, Doing::Turn(turn), stage, order),
+                None => fly(books, turn, stage),
+            }
         }
     }
 }
@@ -293,21 +322,22 @@ fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
 
 /// The next pass of a turn.
 #[total]
-fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Next
-    requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
+fn fly(books: Books, turn: Turn, stage: Stage) -> Next
+    requires size { turn.run.step.pass.engine.memory.count ≡ books.settings.slots }
 {
-    let from = match run.kind() {
+    let from = match turn.run.kind() {
         Kind::End(_, from) => from,
         _ => 0,
     };
-    let Some(forward) = flight.forward() else {
+    let Some(forward) = turn.flight.forward() else {
         return Next::Fault(Fault::Stall);
     };
     let span = Span { kind: forward.kind, from, to: LAYERS };
     let mut books = books;
-    let sent = books.pass(run.engine(), &span, forward.as_many, flight.parts.as_slice(), forward.parts.as_slice(), stage);
+    let (parts, forks) = (turn.flight.parts.as_slice(), turn.forks.as_slice());
+    let sent = books.pass(turn.run.engine(), &span, forward.as_many, parts, forward.parts.as_slice(), forks, stage);
     match sent {
-        Some((stage, order)) => Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, sent: Sent::Run }, order),
+        Some((stage, order)) => Next::Order(Drive { books, doing: Doing::Turn(turn), stage, sent: Sent::Run }, order),
         None => Next::Fault(Fault::Order),
     }
 }
@@ -330,7 +360,7 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next
     let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
     let span = Span { kind, from: piece.from, to: piece.to };
     let mut books = books;
-    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], stage) {
+    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage) {
         Some((stage, order)) => Next::Order(Drive { books, doing: Doing::Layers(stepper, piece), stage, sent: Sent::Run }, order),
         None => Next::Fault(Fault::Order),
     }

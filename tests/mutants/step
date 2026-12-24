@@ -301,11 +301,9 @@ rows > 0 && rows >= least
 =>
 rows > least
 ----
-        if let None = found {
-            if (slot as usize)
+                        found = Some(Begun { slot, rows });
 =>
-        {
-            if (slot as usize)
+                        found = if slot + 1 < count { None } else { Some(Begun { slot, rows }) };
 ----
 Chunk { rows: left as u32,
 =>

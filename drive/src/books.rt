@@ -5,27 +5,29 @@ ghost { from Rattle.begin.specs use way_at };
 ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.orders.specs use tokens_fit };
+ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use length };
 ghost { from std.Bool use Bool };
-ghost { from std.List use List };
+ghost { from std.List use List, [] };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
 use begin::{starts, Pasts, Way};
+use crate::branches::{ask_too, goes, has_room, join_order, rows_of};
 use crate::counts::{Counts, Origin};
 use cut::Config;
 use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use drafts::Limits as Room;
 use forwards::flight::Flight;
-use guesses::Guesses;
-use lead::{Others, Span};
+use guesses::{Branch, Guesses};
+use lead::{add_branches, Others, Span};
 use order::{Order as Rule, Shape as Turn};
 use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
-use serve::{Answer, Engine, Part};
+use serve::{Answer, Engine, Fork, Part, Won};
 use slabs::Slabs;
 use stage::Stage;
 use std::vec::Vec;
@@ -525,21 +527,54 @@ impl Books {
     }
 
     /// Before a pass in which slots may write: what the drafter has to do first, if anything. It is asked once, and what it
-    /// guessed holds until the next one of these passes, whatever comes between.
+    /// guessed holds until the next one of these passes, whatever comes between. If the pass may have a branch and no slot
+    /// is empty, a parked one goes.
     #[total]
-    pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
+    pub fn guess(&mut self, stepper: &mut Stepper, stage: &Stage) -> Option<Order>
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
     {
         if self.guessed {
             return None;
         }
-        let writers = writers(engine, self.lines.as_slice(), stage);
-        if writers.len() == 0 {
-            return None;
+        let held = self.open(stepper.engine());
+        let order = {
+            let writers = writers(stepper.engine(), self.lines.as_slice(), stage);
+            if writers.len() == 0 {
+                return None;
+            }
+            self.guessed = true;
+            self.guesses.plan(writers.as_slice(), held, has_room(stepper.engine(), held))?
+        };
+        if self.guesses.may_branch() && let Some(slot) = goes(stepper.engine(), held) {
+            stepper.evict(slot);
+            let mut orders = self.pasts.ended(stepper.engine());
+            self.orders.append(&mut orders);
+            self.orders.push(order);
+            return Some(self.orders.remove(0));
         }
-        self.guessed = true;
-        let held = number(engine.memory().active().len()).saturating_add(number(self.waiting.len()));
-        self.guesses.plan(writers.as_slice(), held)
+        Some(order)
+    }
+
+    /// How many requests are open, with those that wait. `engine->reqs`.
+    #[total]
+    fn open(&self, engine: &Engine) -> u32 {
+        number(engine.memory().active().len()).saturating_add(number(self.waiting.len()))
+    }
+
+    /// What the only part of this pass may try in place of a draft.
+    #[total]
+    pub fn branch(&self, engine: &Engine, parts: &[Part], stage: &Stage) -> Option<Branch> {
+        let [part] = parts else {
+            return None;
+        };
+        for writer in writers(engine, self.lines.as_slice(), stage).as_slice() {
+            if writer.slot == part.slot {
+                return self.guesses.branch(writer);
+            }
+        }
+        None
     }
 
     /// The drafts of each slot for the next pass.
@@ -549,14 +584,32 @@ impl Books {
     }
 
     /// The order for a pass with some of these parts, and what the mover has after it. Nothing if it wouldn't take it.
+    /// `forks` are the branches of the only part.
     #[total]
     pub fn pass(
-        &mut self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage,
+        &mut self,
+        engine: &Engine,
+        span: &Span,
+        as_many: bool,
+        parts: &[Part],
+        which: &[usize],
+        forks: &[Fork],
+        stage: Stage,
     ) -> Option<(Stage, Order)>
         ensures same { self.new.settings ≡ self.old.settings }
     {
-        let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
-        let work = self.others.work(engine, span, parts, which)?;
+        let mut asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
+        let mut work = self.others.work(engine, span, parts, which)?;
+        if forks.len() > 0 {
+            let [part] = parts else {
+                return None;
+            };
+            if part.slot >= engine.memory().count() {
+                return None;
+            }
+            ask_too(&mut asked, forks);
+            add_branches(&mut work, engine, part, forks);
+        }
         let stage = stage.run(asked.as_slice(), &work)?;
         let words = self.others.tell(&work)?;
         Some((stage, Order::Run { as_many, asked, work: words }))
@@ -583,10 +636,14 @@ impl Books {
     }
 
     /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. If a row has no
-    /// token, its request ends there.
+    /// token, its request ends there. `forked` is what the mover gave for each branch. `Join` is the first order then.
     #[total]
-    pub fn land(&mut self, run: Running, flight: Flight, us: u64) -> Option<Stepper>
+    pub fn land(
+        &mut self, run: Running, flight: Flight, forks: &[Fork], forked: &[Vec<Option<u32>>], us: u64,
+    ) -> Option<Stepper>
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
+        requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
+        requires all { length forked.now ≡ length forks.now }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
     {
@@ -597,11 +654,18 @@ impl Books {
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
         let wrote = that_write(run.engine(), parts.as_slice());
-        let (mut stepper, answers) = run.take(flight.given.as_slice(), true, us);
-        let slots = shortened(stepper.engine(), parts.as_slice());
-        if slots.len() > 0 {
-            self.orders.push(Order::Shorten { slots });
+        let (mut stepper, answers, won) = take(run, flight.given.as_slice(), forks, forked, us)?;
+        if forks.len() > 0 && parts.len() > 0 {
+            self.orders.push(join_order(parts[0].slot, won));
         }
+        // The rows of the branch are the slot's own then, and nothing is left open.
+        if let None = won {
+            let slots = shortened(stepper.engine(), parts.as_slice());
+            if slots.len() > 0 {
+                self.orders.push(Order::Shorten { slots });
+            }
+        }
+        let kept = if let Some(won) = won { won.kept } else { 0 };
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
         self.orders.append(&mut orders);
         self.blame(parts.as_slice(), answers.as_slice());
@@ -615,8 +679,8 @@ impl Books {
             let end = end_of(answer.reason);
             let drafts = if at < parts.len() { parts[at].drafts.len() } else { 0 };
             if at < parts.len() && at < flight.given.len() && at < wrote.len() && wrote[at] {
-                let given = flight.given[at].as_slice();
-                self.guesses.ran(parts[at].slot, answer.id, number(drafts), given, answer.tokens.as_slice(), 0);
+                let (given, tokens) = (flight.given[at].as_slice(), answer.tokens.as_slice());
+                self.guesses.ran(parts[at].slot, answer.id, number(drafts), given, tokens, rows_of(forks), kept);
             }
             // Whoever got tokens writes now, or is done.
             if answer.tokens.len() > 0 || is_end(end) {
@@ -637,6 +701,31 @@ impl Books {
         }
         Some(stepper)
     }
+}
+
+/// Ends a turn, with branches or without. Nothing if there are branches and not one part.
+#[total]
+fn take(
+    run: Running, given: &[Vec<Option<u32>>], forks: &[Fork], forked: &[Vec<Option<u32>>], us: u32,
+) -> Option<(Stepper, Vec<Answer>, Option<Won>)>
+    requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
+    requires all { length forked.now ≡ length forks.now }
+    requires each { length given.now ≡ length run.step.pass.parts }
+    ensures size {
+        (it : _) → result ≡ Some it → it.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count
+    }
+{
+    if forks.len() == 0 {
+        let (stepper, answers) = run.take(given, true, us);
+        return Some((stepper, answers, None));
+    }
+    let [own] = given else {
+        return None;
+    };
+    let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, true, us);
+    let mut answers = Vec::new();
+    answers.push(answer);
+    Some((stepper, answers, won))
 }
 
 #[total]

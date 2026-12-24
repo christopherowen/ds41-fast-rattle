@@ -203,6 +203,28 @@ fork slot base branches stage =
           (split slot base (lesser 16 known.last) 3 branches (some stage)))
         none)
 
+-- A slot without tokens that took entries from another one can't be a branch.
+abbrev pub may_split : (slot most : ℕ) → Branch → Stage → Bool
+may_split slot most one stage =
+    let known = known_of stage one.slot in
+    (ltb one.slot (length stage.slots) && (not (eqb one.slot slot) && not (is_half stage.half one.slot)))
+      && ((eqb known.kept 0 || ltb 0 known.length) && (leb one.depth 7 && (ltb 0 one.length && leb one.length most)))
+
+abbrev pub may_split_all : (slot most : ℕ) → List Branch → Stage → Bool
+may_split_all _ _ [] _ = true
+may_split_all slot most (one ∷ rest) stage = may_split slot most one stage && may_split_all slot 1 rest stage
+
+abbrev pub is_forked : Option Forked → Bool
+is_forked none = false
+is_forked (some _) = true
+
+abbrev pub may_fork : (slot base : ℕ) → List Branch → Stage → Bool
+may_fork slot base branches stage =
+    let known = known_of stage slot in
+    not (is_forked stage.forked) && (((is_whole stage slot && (has_all known && eqb base known.length))
+        && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4)))
+      && may_split_all slot 3 branches stage)
+
 abbrev pub join_known : (lost : ℕ) → (winner known : Known) → Known
 join_known lost winner known = record {
   length = winner.length - lost;

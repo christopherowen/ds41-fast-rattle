@@ -1,0 +1,182 @@
+//! The branches of a pass: which ones run, what the mover has to do for them, and what becomes of them.
+//!
+//! A branch tries another token in place of a draft. It runs in a slot that nobody has, on pages that stay free, so it
+//! may only run while nobody is given any of these: from the order `Fork` until `Join` nothing else happens to a slot.
+
+ghost { from Rattle.drive.specs.Branches use Free_all, Goes, asks_too, branch_list, fork_order, has_room, join_order, split_off };
+ghost { from Rattle.serve.specs.Forks use Forked, forks_of, idle_before };
+ghost { from native.List use length };
+
+use admit::victim;
+use forwards::flight::Flight;
+use guesses::Branch as Other;
+use orders::{Asked, Branch, Order};
+use serve::{Engine, Fork, Part, Try, Won};
+use stage::Stage;
+use std::vec::Vec;
+use step::Running;
+
+/// Nobody gives up a slot for a branch while more requests than these are open.
+const FEW: u32 = 2;
+
+/// Whether a branch can have a slot, now or once `goes` has gone. `held` requests are open, with those that wait.
+#[total]
+pub fn has_room(engine: &Engine, held: u32) -> bool
+    ensures { result ≡ has_room engine.now held }
+{
+    if let Some(_) = engine.idle_before(engine.memory().count()) {
+        return true;
+    }
+    held <= FEW && engine.memory().parked().len() > 0
+}
+
+/// The parked slot that has to go so that a branch can have one. A request that waits could have gone on from it. The same
+/// happens in ds41-fast. `select_lru_evict_slot`.
+#[total]
+pub fn goes(engine: &Engine, held: u32) -> Option<u32>
+    ensures { Goes engine.now held result }
+{
+    if let Some(_) = engine.idle_before(engine.memory().count()) {
+        return None;
+    }
+    if held > FEW {
+        return None;
+    }
+    let parked = engine.memory().parked();
+    let at = victim(parked, None)?;
+    Some(parked[at].slot)
+}
+
+/// The branches that this pass can have. `other` is what `guesses` wants to try. They have a slot and pages, and `stage`
+/// lets them through.
+#[total]
+pub fn forks_for(run: &Running, flight: &Flight, other: Option<Other>, stage: &Stage) -> Vec<Fork>
+    ensures fit { result ≢ [] → Forked run.now.step.pass.engine run.now.step.pass.parts result }
+    ensures free { Free_all stage.now result }
+{
+    let Some(other) = other else {
+        return Vec::new();
+    };
+    let [part] = run.parts() else {
+        return Vec::new();
+    };
+    // Rows that run again would come before the slot's own.
+    let [row] = flight.parts.as_slice() else {
+        return Vec::new();
+    };
+    if flight.forwards.len() != 1 || row.from != part.from {
+        return Vec::new();
+    }
+    let mut tries = Vec::new();
+    tries.push(Try { depth: other.depth, token: other.token, drafts: Vec::new() });
+    let forks = run.branch(tries.as_slice());
+    if !stage.may_fork(part.slot, part.from, branch_list(forks.as_slice()).as_slice()) {
+        return Vec::new();
+    }
+    forks
+}
+
+/// What the mover has to know of these branches.
+#[total]
+pub fn branch_list(forks: &[Fork]) -> Vec<Branch>
+    ensures { result ≡ branch_list forks.now }
+{
+    let mut all = Vec::new();
+    for fork in forks {
+        let rows = fork.part.tokens.len() + fork.part.drafts.len();
+        all.push(Branch { slot: fork.part.slot, depth: fork.depth, length: number(rows) });
+    }
+    all
+}
+
+/// Before a pass with branches: their slots get the state of the one that they belong to.
+#[total]
+pub fn fork_order(parts: &[Part], forks: &[Fork]) -> Option<Order>
+    ensures { result ≡ fork_order parts.now forks.now }
+{
+    let [part] = parts else {
+        return None;
+    };
+    if forks.len() == 0 {
+        return None;
+    }
+    Some(Order::Fork { slot: part.slot, base: part.from, branches: branch_list(forks) })
+}
+
+/// After it: the slot takes the rows of the branch that won, if any did, and all branches are gone.
+#[total]
+pub fn join_order(slot: u32, won: Option<Won>) -> Order
+    ensures { result ≡ join_order slot won }
+{
+    match won {
+        Some(won) => Order::Join { slot, winner: Some(won.slot), kept: won.kept },
+        None => Order::Join { slot, winner: None, kept: 0 },
+    }
+}
+
+/// A branch's tokens are chosen as the request wants it.
+#[total]
+pub fn ask_too(asked: &mut Vec<Asked>, forks: &[Fork])
+    ensures { asked.new ≡ asked.old ++ asks_too asked.old forks.now }
+{
+    if asked.len() == 0 {
+        return;
+    }
+    let sample = asked[0].sample;
+    for _fork in forks {
+        asked.push(Asked { prompt: 0, sample });
+    }
+}
+
+/// What the mover gave for the slot's own rows, which come first, and for those of each branch. Nothing if it didn't
+/// give one for each row.
+#[total]
+pub fn split_off(given: &[Option<u32>], forks: &[Fork]) -> Option<(Vec<Option<u32>>, Vec<Vec<Option<u32>>>)>
+    ensures is { result ≡ split_off given.now forks.now }
+    ensures all { (own : _) (forked : _) → result ≡ Some (own, forked) → length forked ≡ length forks.now }
+{
+    let mut left = given.len();
+    for fork in forks {
+        let rows = fork.part.tokens.len() + fork.part.drafts.len();
+        if left < rows {
+            return None;
+        }
+        left -= rows;
+    }
+    let (own, rest) = given.split_at(left);
+    let (mut rest, mut forked) = (rest, Vec::new());
+    for fork in forks {
+        let (one, after) = rest.split_at(fork.part.tokens.len() + fork.part.drafts.len());
+        forked.push(copied(one));
+        rest = after;
+    }
+    Some((copied(own), forked))
+}
+
+/// How many rows these have.
+#[total]
+pub fn rows_of(forks: &[Fork]) -> u32
+    ensures { result ≡ rows_in forks.now }
+{
+    let mut all: u32 = 0;
+    for fork in forks {
+        all = all.saturating_add(number(fork.part.tokens.len() + fork.part.drafts.len()));
+    }
+    all
+}
+
+#[total]
+fn copied(list: &[Option<u32>]) -> Vec<Option<u32>>
+    ensures { result ≡ list.now }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(list);
+    all
+}
+
+#[total]
+fn number(count: usize) -> u32
+    ensures { result ≡ lesser count 4294967295 }
+{
+    if count > 4294967295 { 4294967295 } else { count as u32 }
+}

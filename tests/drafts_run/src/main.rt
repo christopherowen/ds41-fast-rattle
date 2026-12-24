@@ -103,7 +103,7 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
         let from = if 8 * index <= is.chances.len() { 8 * index } else { is.chances.len() };
         let rest = is.chances.as_slice().split_at(from).1;
         if index < sources.len() {
-            all[who[index]].learn(sources[index], rest, checked, accepted, more, tokens.as_slice());
+            all[who[index]].learn(sources[index], rest, checked, accepted, 0, more, tokens.as_slice());
         }
         index += 1;
     }
