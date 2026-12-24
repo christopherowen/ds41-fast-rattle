@@ -144,9 +144,10 @@ To port a phase:
    elements there and groups of 32 here, and a rule that copies a mistake of the mover agrees with it. `rules.py` gives
    each rule the launches of the byte tests in `tests/ptx`, and says which numbers our kernels got other ones for there.
    It runs in the image of `tests/ptx`: `python3 -O tests/trace/rules.py CRATE...`, for the crates of the kernels.
-4. Say with `same.covers` which lines of a phase are ported. When all are, take it out.
-5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
-   reason.
+4. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
+   reason. If only a part is ported, say so in the reason of a `same.only` that names the lines that are missing. At its
+   end `compare.py` says how often each rule let something differ. One that did so more often than its reason explains
+   is too wide.
 
 `layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
@@ -155,7 +156,8 @@ in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. Of an address
 only its place in the buffer counts. The tables here have slices, where those of ds41-fast have addresses. If all slices
 of a table are equally long, the digest is that of the addresses, and the length comes after it (`each 92160`). What
-kernels compute isn't compared: `tests/ptx` does that for each kernel.
+kernels compute isn't compared: `tests/ptx` does that for each kernel. The numbers of the slots' pages are in the trace
+themselves, and after each phase the GPU has to have the same ones, whichever program sent them when.
 
 Only all four ranks together are a PASS. Where a rank's part begins is 0 as rank 0, so a trace of rank 0 doesn't show a
 part that is taken from the wrong place. Until 2026-12-24 only that one was compared, and three errors were hidden: rows
@@ -342,7 +344,8 @@ ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the net
 
 The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
 `engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
-is `Failed` and says why. At `Warm` all ranks compare theirs (`agree`).
+is `Failed` and says why. It doesn't read the weights first if a path is missing, isn't absolute or leads nowhere, or if
+there are more than two. At `Warm` all ranks compare their tables (`agree`).
 [mover-engram](../mover-engram/README.md#what-stops-the-start) has the list, and how much memory it takes.
 
 **The mover fills nearly all free memory with rows.** ds41-fast does so too: up to 24 GiB, as long as 9 GiB stay free. So
@@ -521,7 +524,8 @@ to do for it has the package's number:
   `cudaHostAlloc` then, and after that goes on without a ring. A sum of more than 1024 rows is refused, which ds41-fast
   sends through the hosts.
 - What a stream reads ahead after a wait has a place of its own for each wait. ds41-fast has one for all, which the next
-  wait may write while the stream still reads it.
+  wait may write while the stream still reads it. There is a place for each layer of a pass, and a wait that finds none
+  gets no hints after it. The main stream never waits for hints but where ds41-fast does, at the end of a graph.
 - How a prompt runs follows from the work alone, which is the same on all ranks. So they don't ask each other for it
   before each prompt.
 - When a prompt drops so many rows that each rank has all of them from then on, they are gathered with copies and the
@@ -551,12 +555,16 @@ not shown:
 | What | Why it wasn't seen | State |
 | :--- | :--- | :--- |
 | In a pass with two batches that began at an odd position, rows of the second batch took a wrong partner for their entry. The numbers were wrong, without an error | No prompt of the test began at an odd position | Repaired. Nine such chunks, with up to 16,384 rows, ask for the same as in ds41-fast on all four ranks |
-| The second step of the experts took 16 rows of an expert at once in prompts of more than 48 rows, where ds41-fast takes 32, and had the wrong grid for fewer | The rule had the same wrong name | Repaired on a branch, being tested |
-| In prompts of up to 128 rows the mixes of a layer begin after the wait for the other ranks, and in ds41-fast before it. That only costs time | The stand-in for the ring writes one line for both | Open |
+| The second step of the experts took 16 rows of an expert at once in prompts of more than 48 rows, where ds41-fast takes 32, and had the wrong grid for fewer | The rule had the same wrong name | Repaired and compared |
+| In prompts of up to 128 rows the mixes of a layer began after the wait for the other ranks, and in ds41-fast before it. That only cost time | The stand-in for the ring wrote one line for both | Repaired and compared. The stand-in now also says when a sum is taken |
+| For prompts of 640 to 768 rows the experts' sums went to the other ranks in bands, and in ds41-fast at once. The ring adds the same floats to the same bits in both ways (`add_quarters, in bands` in `tests/ptx/ring.py`) | No prompt of the test had so many rows | Repaired and compared, with 29 lengths from 1 to 641 rows |
+| After a pass with a single row the drafter got that row with the next order, and in ds41-fast at once | The same | Repaired and compared |
+| If the last 128 tokens of a prompt were in two chunks, the drafter got other rows of layers 37 and 38 for those in the first chunk. Only the drafter reads these, so its guesses could be worse, but the text stays the same | No prompt of the test ended with a chunk of fewer than 128 rows | Repaired and compared |
 
-The comparison also left out lines of ds41-fast that no rule names, without saying so. None of those that were hidden
-changes a result, but for the rows of images, which aren't ported. With the ring's own code in place of the stand-in it
-still ends with differences on all four ranks. Most are names, and rules that are missing.
+Until then the comparison also left out lines of ds41-fast that no rule named, without saying so. Now each line of both
+sides has to be the same or to have a rule. None of those that were hidden changes a result, but for the rows of images,
+which aren't ported. With the ring's own code in place of the stand-in it still ends with differences on all four ranks.
+Most are names, and rules that are missing.
 
 ## What is left
 
