@@ -262,9 +262,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
     request for more than 30 seconds without looking at its sockets, because it got almost no CPU. After that,
     `links::wait::ready` didn't look either, since its deadline was over. So rank 0 called ranks late whose answers it
     hadn't read, or it sent away clients whose requests it hadn't read. Two runs have a trace of rank 0's system calls
-    that shows it, one of each kind. 361b1e2 doesn't repair this.
+    that shows it, one of each kind.
   - Once, an ordinary stop ended with an error: rank 0 found all ranks late, also itself. An order has only 3 seconds
-    then. The same gap can be the cause, but that isn't shown.
+    then. The same gap is the likely cause: a rank 0 that is held for 5 seconds right after the last order ends like
+    that each time (4 of 4, x86-64).
+  - 361b1e2 closes the gap only if `ready` still gets to look: held for 35 seconds inside a turn, 1 of 6 runs with it
+    failed. Since ff84b21, `ready` always looks. The tests haven't run with that yet.
   - A client whose request rank 0 hadn't read yet got a reset when a mover was killed. The test was wrong there: it now
     waits until the request is read.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
