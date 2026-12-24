@@ -12,12 +12,12 @@
 #![total(derives)]
 
 ghost {
-    from Rattle.replies.specs use end_with, fits, history, is_on, End
+    from Rattle.replies.specs use end_with, fits, fresh, history, is_known, is_on, opened, opened_ends, End, texts as texts_of
 };
 ghost {
     from Rattle.talks.specs use
-        All, answered, are_distinct, begun, conversation, end_in, entries_after, entries_by, entries_with, now_fresh,
-        Others, parent_of, running_with, Same, without_it
+        All, answered, are_distinct, begun, conversation, end_in, entries_after, entries_by, entries_for, entries_in,
+        entries_with, joined, now_fresh, Others, parent_for, parent_of, running_with, Same, without_it
 };
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from native.List use length };
@@ -54,7 +54,7 @@ pub struct Talks {
 /// Earlier items, as the store has them. None if one can't be read, which doesn't happen: they were written here.
 #[total]
 fn items_in(texts: &[&[u8]]) -> Option<Vec<Json>>
-    ensures { result ≡ specs.items_in (specs.shown texts.now) }
+    ensures { result ≡ specs.items_in (texts_of texts.now) }
 {
     let mut out = Vec::new();
     for text in texts {
@@ -101,6 +101,46 @@ fn parted(running: Vec<Running>, number: u64) -> (Vec<Running>, Option<Open>)
 }
 
 #[total]
+fn or_zero(n: Option<u64>) -> u64
+    ensures { result ≡ specs.or_zero n }
+{
+    match n {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+#[total]
+fn or_nothing(text: &Option<Vec<u8>>) -> &[u8]
+    ensures { result.now ≡ specs.or_nothing text.now }
+{
+    match text {
+        Some(text) => text,
+        None => b"",
+    }
+}
+
+/// The conversation up to an earlier response, or a new one. None if that response isn't there.
+#[total]
+fn open_for(replies: &mut Replies, previous: &Option<Vec<u8>>, now: u64) -> Option<Open>
+    ensures found {
+        opened result ≡ parent_for previous.now (fresh replies.old.limits.idle now replies.old.shelf.entries)
+    }
+    ensures entries { replies.new.shelf.entries ≡ entries_in previous.now replies.old now }
+    ensures held { replies.new.held ≡ replies.old.held ++ opened_ends result }
+    ensures histories {
+        (end : End) → is_known end replies.new ≡ true
+          → history replies.new.shelf.turns end ≡ history replies.old.shelf.turns end
+    }
+    ensures limits { replies.new.limits ≡ replies.old.limits }
+{
+    match previous {
+        Some(id) => replies.open(id, now),
+        None => Some(replies.start()),
+    }
+}
+
+#[total]
 fn task_of(draft: Result<Draft, Vec<u8>>) -> Task
     ensures { result ≡ specs.task_of draft }
 {
@@ -134,6 +174,10 @@ impl Talks {
         ensures running { self.new.running ≡ without_it number self.old.running }
         ensures entries { self.new.replies.shelf.entries ≡ self.old.replies.shelf.entries }
         ensures others { Others number self.old self.new }
+        ensures histories {
+            (end : End) → is_known end self.new.replies ≡ true
+              → history self.new.replies.shelf.turns end ≡ history self.old.replies.shelf.turns end
+        }
         ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
     {
         let (left, own) = parted(std::mem::replace(&mut self.running, Vec::new()), number);
@@ -151,30 +195,42 @@ impl Talks {
     pub fn begin(&mut self, number: u64, talk: Talk, fresh: Fresh, sees: bool, now: u64) -> Task
         ensures then { result ≡ begun self.old self.new talk fresh sees now }
         ensures running { self.new.running ≡ running_with number (parent_of self.old talk now) self.old.running }
-        ensures held { (end : End) → parent_of self.old talk now ≡ Some end
-            → conversation number self.new ≡ history self.old.replies.shelf.turns end }
+        ensures held {
+            (end : End) → parent_of self.old talk now ≡ Some end
+              → conversation number self.new ≡ history self.old.replies.shelf.turns end
+        }
         ensures entries { self.new.replies.shelf.entries ≡ entries_after self.old talk now }
         ensures others { Others number self.old self.new }
         ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
     {
-        self.close(number);
-        let open = match &talk.want.previous {
-            None => self.replies.start(),
-            Some(id) => match self.replies.open(id, now) {
-                Some(open) => open,
-                None => return Task::Say(no_parent(id)),
-            },
-        };
-        let before = items_in(self.replies.items(&open).as_slice());
-        let space = match self.replies.left(&open) {
-            Some(space) => space,
-            None => 0,
-        };
-        self.running.push(Running { number, talk: open });
-        match before {
-            Some(before) => task_of(talk.draft(before, space, fresh, sees)),
-            None => Task::Say(unreadable()),
+        match self.join(number, &talk.want.previous, now) {
+            None => Task::Say(no_parent(or_nothing(&talk.want.previous))),
+            Some((None, _)) => Task::Say(unreadable()),
+            Some((Some(before), space)) => task_of(talk.draft(before, space, fresh, sees)),
         }
+    }
+
+    /// The conversation that a connection goes on with from now on, and how many bytes it leaves for a response.
+    #[total]
+    fn join(&mut self, number: u64, previous: &Option<Vec<u8>>, now: u64) -> Option<(Option<Vec<Json>>, u64)>
+        ensures then { result ≡ joined self.old self.new previous.now now }
+        ensures running {
+            self.new.running ≡ running_with number (parent_for previous.now (now_fresh now self.old)) self.old.running
+        }
+        ensures held {
+            (end : End) → parent_for previous.now (now_fresh now self.old) ≡ Some end
+              → conversation number self.new ≡ history self.old.replies.shelf.turns end
+        }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_for previous.now self.old now }
+        ensures others { Others number self.old self.new }
+        ensures limits { self.new.replies.limits ≡ self.old.replies.limits }
+    {
+        self.close(number);
+        let open = open_for(&mut self.replies, previous, now)?;
+        let before = items_in(self.replies.items(&open).as_slice());
+        let space = or_zero(self.replies.left(&open));
+        self.running.push(Running { number, talk: open });
+        Some((before, space))
     }
 
     /// The response of a connection is over, and it can be asked for from now on. It is stored with the conversation

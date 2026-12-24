@@ -1,6 +1,7 @@
 //! Requests for a response: `prepare` of the original's `responses.rs`.
 //!
-//! It comes in two halves. `talk_of` reads the request, and `Talk::draft` goes on when its earlier conversation is known.
+//! It comes in two halves. `talk_of` reads the request, and `Talk::draft` goes on when its earlier conversation is
+//! known.
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from Rattle.intake.specs use IsTalk, reply_ask, reply_draft, too_long };

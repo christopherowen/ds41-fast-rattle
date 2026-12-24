@@ -4,26 +4,24 @@ from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.http.specs use answer
 from Rattle.http.types use Fine, Internal, JsonText
 from Rattle.intake.specs use Or, reply_draft
-from Rattle.intake.types use Draft, Fresh, Look, Say, Talk, Task, stored-Order as Order
+from Rattle.intake.types use Draft, Fresh, Look, Say, Talk-Type as Talk, Task, stored-Order as Order
 from Rattle.json.specs use ascii, document
 from Rattle.json.types use Json
 from Rattle.replies.specs use
-    End, body_of, end_of, end_with, find, fits, fresh, has, history, inserted, is_end, left_for, or_nothing, touched,
-    without
-from Rattle.replies.types use shelf-Entry as Entry
+    End, body_of, end_of, end_with, find, fits, fresh, has, history, inserted, is_end, left_for, touched, without
+from Rattle.replies.types use Replies, shelf-Entry as Entry
 from Rattle.respond.types use Stored
 from Rattle.responses.specs use deleted, no_cancel, not_found, refused, said
 from Rattle.responses.types use NoParent
 from Rattle.talks.types use Running, Talks
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond
-from RattleOwnership.References use RefValue
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
-pub from Rattle.replies.specs use opened
+pub from Rattle.replies.specs use opened, or_nothing
 
 -- ## Whose conversation is whose
 
@@ -114,10 +112,6 @@ no_parent id = refused (record {
 abbrev pub unreadable : List ℕ
 unreadable = said Internal (ascii "server_error") None None (ascii "The stored conversation can't be read")
 
-abbrev pub shown : List (RefValue (List ℕ)) → List (List ℕ)
-shown [] = []
-shown (text ∷ rest) = text.now ∷ shown rest
-
 abbrev pub items_in : List (List ℕ) → Option (List Json)
 items_in [] = Some []
 items_in (text ∷ rest) = elim (document text) [
@@ -133,9 +127,12 @@ parent_for (Some id) entries = end_of (find id entries)
 abbrev pub parent_of : Talks → Talk → (now : ℕ) → Option End
 parent_of talks talk now = parent_for talk.want.previous (now_fresh now talks)
 
+abbrev pub entries_in : Option (List ℕ) → Replies → (now : ℕ) → List Entry
+entries_in None replies _ = replies.shelf.entries
+entries_in (Some id) replies now = touched id now (fresh replies.limits.idle now replies.shelf.entries)
+
 abbrev pub entries_for : Option (List ℕ) → Talks → (now : ℕ) → List Entry
-entries_for None talks _ = talks.replies.shelf.entries
-entries_for (Some id) talks now = touched id now (now_fresh now talks)
+entries_for previous talks now = entries_in previous talks.replies now
 
 abbrev pub entries_after : Talks → Talk → (now : ℕ) → List Entry
 entries_after talks talk now = entries_for talk.want.previous talks now
@@ -155,16 +152,20 @@ abbrev pub or_zero : Option ℕ → ℕ
 or_zero None = 0
 or_zero (Some n) = n
 
-abbrev pub begun_with : Option (List Json) → (space : ℕ) → Talk → Fresh → (sees : Bool) → Task
-begun_with None _ _ _ _ = Say unreadable
-begun_with (Some before) space talk fresh sees = task_of (reply_draft talk before space fresh sees)
+abbrev pub joined_at : Option End → (before after : Talks) → Option (Option (List Json) × ℕ)
+joined_at None _ _ = None
+joined_at (Some end) before after =
+    Some (items_in (history before.replies.shelf.turns end), or_zero (left_for after.replies end))
 
-abbrev pub begun_from : Option End → (before after : Talks) → Talk → Fresh → (sees : Bool) → Task
-begun_from None _ _ talk _ _ = Say (no_parent (or_nothing talk.want.previous))
-begun_from (Some end) before after talk fresh sees =
-    begun_with (items_in (history before.replies.shelf.turns end)) (or_zero (left_for after.replies end))
-      talk fresh sees
+-- The items that a request goes on with, and how many bytes they leave for its response.
+abbrev pub joined : (before after : Talks) → (previous : Option (List ℕ)) (now : ℕ) → Option (Option (List Json) × ℕ)
+joined before after previous now = joined_at (parent_for previous (now_fresh now before)) before after
+
+abbrev pub begun_with : Option (Option (List Json) × ℕ) → Talk → Fresh → (sees : Bool) → Task
+begun_with None talk _ _ = Say (no_parent (or_nothing talk.want.previous))
+begun_with (Some (None, _)) _ _ _ = Say unreadable
+begun_with (Some (Some before, space)) talk fresh sees = task_of (reply_draft talk before space fresh sees)
 
 -- What a request for a response needs next: its pictures, or the answer that says what is wrong with it.
 abbrev pub begun : (before after : Talks) → Talk → Fresh → (sees : Bool) (now : ℕ) → Task
-begun before after talk fresh sees now = begun_from (parent_of before talk now) before after talk fresh sees
+begun before after talk fresh sees now = begun_with (joined before after talk.want.previous now) talk fresh sees

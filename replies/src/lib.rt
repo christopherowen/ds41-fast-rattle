@@ -57,7 +57,9 @@ impl Limits {
 }
 
 /// A conversation that a request goes on with: `History`. It stays whole until it is given back with `insert` or
-/// `close`, whatever happens to the stored responses. The compiler refuses a program that forgets that.
+/// `close`, whatever happens to the stored responses. The compiler lets a program forget that, and then its turns stay
+/// for ever. `talks` holds all of them, and proves that it forgets none.
+#[derive(Drop)]
 pub struct Open {
     end: Option<u64>,
 }
