@@ -9,14 +9,22 @@ from Rattle.decimal.types use number-Number
 from Rattle.decimal.crate.proofs.Digits use nearest-is
 from native.Bool use ltb
 from Rattle.decimal.specs use
-    nearest_to, number, size_in, BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit,
-    num, den, downs, significant, units, ups
+    big, nearest_to, number, size_in, BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity,
+    is_digit, num, den, downs, significant, units, ups
 from RattleGenerated.Prelude use Bool, None, Some, cond, false, inl, inr, true
 from native.List use drop, length
 from native.Nat use mul-le-mul, mul_assoc, pow-add, pow-le-pow_right
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A power of ten that begins with the limbs of a smaller one.
+pub power-from : (old limbs new : List ℕ) → new ≡ old ++ limbs → old ≡ [] → (from by : ℕ) → from ≤ by
+  → big limbs ≡ 10 ^ from → big new * 10 ^ (by - from) ≡ 10 ^ by
+power-from old limbs new new-is none-old from by less is =
+    let start : big new ≡ 10 ^ from = ap big (new-is ∙ ap (λ list. list ++ limbs) none-old) ∙ is in
+    let all : from + (by - from) ≡ by = omega only (less) in
+    ap (λ n. n * 10 ^ (by - from)) start ∙ (sym (pow-add 10 from (by - from)) ∙ ap (λ n. 10 ^ n) all)
 
 -- ---- Digits
 

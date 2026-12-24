@@ -8,7 +8,7 @@ ghost { from RattleGenerated.Prelude use None, Some, leb };
 ghost { from std.Bool use cond, not };
 
 use crate::big::{at_most, shifted, times_long};
-use crate::float::tens;
+use crate::float::power;
 use crate::nearest::guess_whole;
 use crate::Short;
 use std::vec::Vec;
@@ -88,16 +88,6 @@ fn digits_over(bits: u64, by: u64) -> u64
     if bits / HIDDEN - 1 > by { 2 * digits } else { digits }
 }
 
-/// `10 ^ by`
-#[total]
-fn power(by: u64) -> Vec<u32>
-    ensures { big result ≡ 10 ^ by }
-{
-    let mut one: Vec<u32> = Vec::new();
-    one.push(1);
-    tens(one, by)
-}
-
 #[total]
 fn scales_at(bits: u64, place: u32) -> Scales
     ensures { AreScales bits result }
@@ -152,14 +142,19 @@ fn quotient(number: &[u32], by: &[u32]) -> Quotient
 {
     // It is one too many or one too few at most, so that both loops are short.
     let mut whole = guess_whole(number, by).min(10_000_000_000_000_000_000);
-    'down: while whole > 0 && !at_most(&times_long(by, whole), number) {
+    let mut used = times_long(by, whole);
+    'down: while whole > 0 && !at_most(&used, number) {
         whole -= 1;
+        used = times_long(by, whole);
     }
-    'up: while at_most(&times_long(by, whole + 1), number) {
+    'up: loop {
+        let next = times_long(by, whole + 1);
+        if !at_most(&next, number) {
+            return Quotient { whole, is_all: at_most(number, &used) };
+        }
         whole += 1;
+        used = next;
     }
-    let is_all = at_most(number, &times_long(by, whole));
-    Quotient { whole, is_all }
 }
 
 /// What the search needs of the float.

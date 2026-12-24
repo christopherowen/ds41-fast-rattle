@@ -200,9 +200,21 @@ const POINT: usize = 33;
             out = times(&out, scale, few);
             few = 1;
 ----
-            is = left < right;
+            return left < right;
 =>
-            is = left <= right && is;
+            return right < left;
+----
+    let mut at = one.len().max(other.len());
+=>
+    let mut at = one.len();
+----
+        let sum = low as u64 * first + carry % LIMB;
+=>
+        let sum = low as u64 * first;
+----
+        carry = low as u64 * second + carry / LIMB + sum / LIMB;
+=>
+        carry = low as u64 * second + carry / LIMB;
 ----
 const FEW: u64 = 1_000_000_000_000_000;
 =>
@@ -295,16 +307,37 @@ place
 =>
 &scales, 1_000_000_000_000_000) {
 ----
-    'down: while whole > 0 && !at_most(&times_long(by, whole), number) {
+    'down: while whole > 0 && !at_most(&used, number) {
         whole -= 1;
+        used = times_long(by, whole);
     }
 
 =>
 
 ----
-    'up: while at_most(&times_long(by, whole + 1), number) {
+        if !at_most(&next, number) {
 =>
-    'up: while !at_most(number, &times_long(by, whole + 1)) {
+        if at_most(number, &next) {
+----
+            return Quotient { whole, is_all: at_most(number, &used) };
+=>
+            return Quotient { whole, is_all: at_most(&used, number) };
+----
+        used = next;
+=>
+
+----
+        return tens(out, by - 304);
+=>
+        return tens(out, by - 303);
+----
+ 2_088_800_754,
+=>
+ 2_088_800_755,
+----
+        out.extend_from_copies(&SOME);
+=>
+        out.extend_from_copies(&MANY);
 ----
     let first = if is_odd || !before.is_all {
 =>

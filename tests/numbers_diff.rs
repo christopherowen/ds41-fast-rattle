@@ -29,7 +29,7 @@ fn put(input: &mut Vec<u8>, order: u32, text: &str) {
     input.extend_from_slice(text.as_bytes());
 }
 
-const KINDS: [(&str, &str); 22] = [
+const KINDS: [(&str, &str); 24] = [
     ("a whole number", "5"),
     ("0.5", "0.5"),
     ("0.1", "0.1"),
@@ -46,6 +46,8 @@ const KINDS: [(&str, &str); 22] = [
     ("the largest float", "1.7976931348623157e308"),
     ("the least float", "5e-324"),
     ("the least usual float", "2.2250738585072014e-308"),
+    ("a small one with 17 digits", "1.2345678901234567e-300"),
+    ("just too large", "2e308"),
     ("a middle of two floats", "9007199254740993.0"),
     ("too large", "1e400"),
     ("too small", "1e-400"),

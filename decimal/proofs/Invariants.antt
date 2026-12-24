@@ -171,9 +171,10 @@ shortest-first_scales = record {
 
 abbrev pub shortest-quotient {𝓁} : given.shortest-quotient-given {𝓁, _}
 shortest-quotient = record {
-  down = λ now. now.whole ≤ 10 ^ 19;
+  down = λ now. (now.whole ≤ 10 ^ 19) × (specs.big now.used ≡ specs.big now.by.now * now.whole);
   down-measure = λ now. now.whole;
-  up = λ now. now.whole * specs.big now.by.now ≤ specs.big now.number.now;
+  up = λ now. (now.whole * specs.big now.by.now ≤ specs.big now.number.now)
+      × (specs.big now.used ≡ specs.big now.by.now * now.whole);
   up-measure = λ now. 10 ^ 19 - now.whole;
 }
 

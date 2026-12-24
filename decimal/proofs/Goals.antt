@@ -15,8 +15,8 @@ from Rattle.decimal.crate.proofs.Fixed use
     big-dropped, big-odd, big-part-less, big-split, divided-on, double-is, double-size, half-scaled, high-least,
     high-pushed, natural-more, natural-one, natural-short, parted, quotient-is, six-are, six-short, up-is
 from Rattle.decimal.crate.proofs.Floats use
-    both-digits, both-is, both-isnt, float-is, float-isnt, float-long, front-digits, size-bound, size-is, size-isnt,
-    size-long, sized-huge, sized-tiny, tens-far, value-fits, value-some
+    both-digits, both-is, both-isnt, float-is, float-isnt, float-long, front-digits, power-from, size-bound, size-is,
+    size-isnt, size-long, sized-huge, sized-tiny, tens-far, value-fits, value-some
 from Rattle.decimal.crate.proofs.Near use
     both-over, both-under, from-short, pair-large, pair-small, settled
 from Rattle.decimal.crate.proofs.Plain use
@@ -240,6 +240,16 @@ float-tens-loop-rest-init it =
     let few : 10 ^ it.loop-left.left ≤ 10 ^ 18 =
         pow-le-pow_right {n = 10} (omega) {i = it.loop-left.left} {j = 18} (omega) in
     grind (few)
+
+pub float-power-returns-then-by-ge304 : goal.float-power-returns-then-by-ge304-goal
+float-power-returns-then-by-ge304 it =
+    it.tens.ensures.value ∙ power-from _ _ _ it.extend_from_copies.ensures.value it.new-out.ensures.value 304 it.args.by
+      it.if-by-ge304.is refl
+
+pub float-power-returns-then-by-ge152 : goal.float-power-returns-then-by-ge152-goal
+float-power-returns-then-by-ge152 it =
+    it.tens-then-by-ge152.ensures.value ∙ power-from _ _ _ it.extend_from_copies-then-by-ge152.ensures.value
+      it.new-out.ensures.value 152 it.args.by it.if-by-ge152.is refl
 
 pub float-tens-loop-left-preserved : goal.float-tens-loop-left-preserved-goal
 float-tens-loop-left-preserved it =
