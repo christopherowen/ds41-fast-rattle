@@ -152,6 +152,26 @@ The last command compares the mover with `stage`, the engine's own idea of it. `
 to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
 that is listed there, and in the comments of `stage`.
 
+### For the Sparks
+
+A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
+computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
+`libgcc_s`, and opens `libcuda.so.1` and `libibverbs.so.1` when it runs. Nothing here uses cuBLASLt.
+
+```sh
+# In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
+ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+# With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
+tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
+tests/trace/arm64.sh DIR rings X86 mixed 6
+tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
+```
+
+`check` compares the kernels in both programs, and they have to be the same text. The trace has to be the same as that
+of the x86-64 program too, line by line. Only the order of what the driver frees in the end may differ. QEMU runs on an
+x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
+or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
+
 ## The pipes
 
 Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints

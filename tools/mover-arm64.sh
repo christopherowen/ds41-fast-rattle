@@ -1,0 +1,88 @@
+#!/bin/bash
+# mover-arm64.sh STEP...: makes the mover for the Sparks, whose processors are ARM64, on an x86-64 computer. It runs in
+# the container of cuda-oxide and needs no network. The steps, in this order:
+#   std      Rust's library for ARM64, from the sources in the toolchain
+#   build    the mover and its test programs, with the kernels
+#   library  the stand-ins for CUDA's driver and for libibverbs
+#   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
+#   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
+#
+# ARM64 is a folder with
+#   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
+#   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
+#            and libc6-dev-arm64-cross
+# It gets `target` with the programs, `lib` with the stand-ins, and `parts`. CUDA_OXIDE_BACKEND is as for other builds.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
+export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1
+rust=$RUSTUP_HOME/toolchains/$version-x86_64-unknown-linux-gnu; there=$rust/lib/rustlib/$host/lib
+cross="--target=aarch64-linux-gnu --sysroot=$at/sysroot"
+
+# Rust calls this instead of gcc. It knows by the name's end which options that takes.
+linker=$at/bin/aarch64-linux-gnu-clang; mkdir -p "$at/bin"
+printf '#!/bin/sh\nexec clang %s -fuse-ld=lld "$@"\n' "$cross" > "$linker"; chmod +x "$linker"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$linker
+
+std() {
+  local work; work=$(mktemp -d)
+  mkdir -p "$work/src" "$there"
+  printf '%s\n' '[package]' 'name = "empty"' 'version = "0.0.0"' 'edition = "2024"' '[profile.release]' \
+    'codegen-units = 1' 'debug = 1' > "$work/Cargo.toml"
+  : > "$work/src/lib.rs"
+  # The toolchain has the few crates that its library uses. The flags are those of its profile `dist`, which makes what
+  # rustup would download.
+  (cd "$work" && export RUSTFLAGS="-Cembed-bitcode=yes -Zunstable-options -Cforce-frame-pointers=non-leaf" \
+    && cargo +$version build --release --offline --target $host -Zbuild-std=std,panic_unwind,test \
+      --config 'source.crates-io.replace-with="own"' \
+      --config "source.own.directory=\"$rust/lib/rustlib/src/rust/library/vendor\"")
+  rm -f "$there"/*
+  cp "$work/target/$host/release/deps"/*.rlib "$there/"
+  rm -f "$there"/libempty-*; rm -rf "$work"
+  ls "$there"
+}
+
+build() {
+  # bindgen reads CUDA's headers for the driver as ARM64 programs see them.
+  local headers=$at/sysroot/usr/aarch64-linux-gnu/include
+  export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="--sysroot=$at/sysroot -isystem $headers"
+  cd "$here/mover"
+  cargo +$version oxide build --arch sm_121a --cargo-target-dir "$at/target" -- --release --target $host --offline
+}
+
+library() {
+  # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
+  local flags="$cross -fuse-ld=lld -std=c++17 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -nostdinc++
+    -isystem /usr/include/c++/13 -isystem /usr/include/x86_64-linux-gnu/c++/13 -nostdlib++"
+  local cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6 traces=$here/tests/trace
+  mkdir -p "$at/lib"
+  clang++ $flags -O1 -I/usr/local/cuda/include -I/usr/local/cuda/include/cccl -Wl,-soname,libcuda.so.1 \
+    "$traces"/{recorder,driver,runtime}.cpp "$cpp" -o "$at/lib/libcuda.so.1"
+  clang++ $flags -O2 -Wno-format -I"$traces/verbs" -Wl,-soname,libibverbs.so.1 "$traces/verbs/standin.cpp" "$cpp" \
+    -o "$at/lib/libibverbs.so.1"
+}
+
+parts() {
+  local part made
+  rm -rf "$at/parts"; mkdir -p "$at/parts"
+  for part in disk ring engram; do
+    cd "$here/mover-$part"
+    cargo +$version build --release --target $host --offline --target-dir "$at/target/parts" --bins
+    # The tests have a number in their names.
+    cargo +$version test --release --target $host --offline --target-dir "$at/target/parts" --no-run \
+      --message-format json | grep '"test":true' | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | grep /deps/ |
+      while read -r made; do cp "$made" "$at/parts/$part-$(basename "${made%-*}")-test"; done
+  done
+  find "$at/target/parts/$host/release" -maxdepth 1 -type f -executable -exec cp {} "$at/parts/" \;
+  ls "$at/parts"
+}
+
+check() {
+  local each made=$at/target/$host/release
+  for each in "$made"/{mover,traced}; do
+    echo "$each needs $(readelf -d "$each" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
+      "$(readelf -V "$each" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+    python3 "$here/tests/ptx/same.py" "$KERNELS" "$each"
+  done
+}
+
+for step in "$@"; do "$step"; done
