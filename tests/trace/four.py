@@ -368,6 +368,10 @@ elif kind == 'engram':
         orders += [message(KEEP, 7, 128, 1), message(FORGET, 1, 1)]
         place = tempfile.mkdtemp(prefix='engram-', dir=os.environ.get('RING_TMP', '/tmp'))
         kernels = {'LD_PRELOAD': f'{folder}/tables/libkernel.so:{folder}/libcuda.so.1'}
+        # An emulated mover may come to an exchange more than 5 s after the others.
+        if 'RING_SLOW' in os.environ:
+            kernels['LD_PRELOAD'] += f':{folder}/verbs/libslow.so'
+            kernels['RING_SLOW'] = os.environ['RING_SLOW']
         result = four('mover', kernels, {rank: {'ENGRAM_OUT': f'{place}/{rank}'} for rank in range(4)}, orders,
                       most=most)
         judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
