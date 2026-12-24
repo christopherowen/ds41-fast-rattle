@@ -119,7 +119,7 @@ def ring(folder, lines, seed, settings={}, each={}, folders={}, wait=300, look=N
 noted = [[]] * 4
 def latest(lines):
     """The fetch at which a rank had its own rows latest after another one had, and why that was."""
-    known = [{note[0]: (note, before) for before, note in zip([[0] * 7] + own, own)} for own in noted]
+    known = [{note[0]: (note, before) for before, note in zip([[0] * 8] + own, own)} for own in noted]
     def spread(number):
         had = [one[number][0][2] or one[number][0][3] for one in known]
         return max(had) - min(had)
@@ -133,9 +133,10 @@ def latest(lines):
         asked, had, over = ((at - start) / 1e6 if at else float("nan") for at in note[1:4])
         thread = 5 if lines[number].split()[1] == "1" else 6
         own, reads = (note[4] - before[4]) / 1e6, (note[thread] - before[thread]) / 1e6
-        since = (note[3] - before[3]) / 1e6 if before[3] else 0
-        text += (f"\n      rank {rank} asked at {asked:.2f} s, had its rows at {had:.2f} and was done at {over:.2f}; in "
-            f"the {since:.2f} s since its last fetch it waited {own:.2f} s for a processor, and its reader {reads:.2f} s")
+        since, results = (note[3] - before[3]) / 1e6 if before[3] else 0, (note[7] - before[7]) / 1e6
+        text += (f"\n      rank {rank} asked at {asked:.2f} s, had its rows at {had:.2f} and was done at {over:.2f}; "
+            f"in the {since:.2f} s since its last fetch it waited {own:.2f} s for a processor, its reader {reads:.2f} "
+            f"s, and the test itself took {results:.2f} s for its results")
     return text
 
 def expected(folder, lines):

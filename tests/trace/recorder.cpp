@@ -25,7 +25,11 @@ size_t page() { static const size_t size = sysconf(_SC_PAGESIZE); return size; }
 #ifndef REALLY_COPIED
 #define REALLY_COPIED (4u << 20)
 #endif
-constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
+// Bigger copies only leave a line. TRACE_COPIED=BYTES sets another limit.
+const size_t kReallyCopied = [] {
+    const char* const bytes = std::getenv("TRACE_COPIED");
+    return bytes ? std::strtoull(bytes, nullptr, 10) : size_t{REALLY_COPIED};
+}();
 bool (*also_copied)(size_t bytes) = nullptr;       // But not those that a test wants.
 bool really_copied(size_t bytes) { return bytes <= kReallyCopied || (also_copied && also_copied(bytes)); }
 
@@ -327,6 +331,39 @@ std::string digest(const void* to, const void* from, size_t bytes) {
     return text;
 }
 
+// TRACE_SPOIL=BYTES:N,N...: a bit is another one in the middle of what the Nth copies into a buffer of so many bytes
+// read, and as before when they end. So this rank says there that it has another number than the others. A copy in a
+// graph counts each time that it runs.
+bool spoils(const void* to) {
+    static const std::vector<uint64_t> wanted = [] {
+        std::vector<uint64_t> all;
+        const char* it = std::getenv("TRACE_SPOIL");
+        while (it && *it) {
+            char* end;
+            all.push_back(std::strtoull(it, &end, 10));
+            it = *end ? end + 1 : end;
+        }
+        return all;
+    }();
+    uint64_t start;
+    size_t size;
+    int number;
+    if (wanted.empty() || !whole(to, &start, &size, &number) || size != wanted[0]) return false;
+    static uint64_t count = 0;
+    return std::find(wanted.begin() + 1, wanted.end(), ++count) != wanted.end();
+}
+
+// A pack of `fake_pack.py` has numbers in few places, and memory that nobody has written to is zero. So for a big copy
+// to a new buffer it is enough to copy the pieces that aren't.
+void copy_numbers(void* to, const void* from, size_t bytes) {
+    static const std::vector<uint8_t> zeros(4096);
+    for (size_t at = 0; at < bytes; at += zeros.size()) {
+        const size_t count = std::min(zeros.size(), bytes - at);
+        const uint8_t* const piece = static_cast<const uint8_t*>(from) + at;
+        if (std::memcmp(piece, zeros.data(), count) != 0) std::memcpy(static_cast<uint8_t*>(to) + at, piece, count);
+    }
+}
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
@@ -340,12 +377,17 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
          + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(to, from, bytes) : ""),
          [=, now = std::move(now)] {
+             uint8_t* spoilt = nullptr;
+             if (known(from) && spoils(to)) spoilt = static_cast<uint8_t*>(const_cast<void*>(from)) + bytes / 2;
+             if (spoilt) *spoilt ^= 1;
              if (!really_copied(bytes)) {
                  // The host must not see old bytes, so what it could read becomes zeros.
                  if (!known(to)) std::memset(to, 0, bytes);
+                 else if (*how == 'h' && alone && alone()) copy_numbers(to, from, bytes);
                  return;
              }
              std::memmove(to, now.empty() ? from : now.data(), bytes);
+             if (spoilt) *spoilt ^= 1;
          });
 }
 
@@ -359,7 +401,7 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
          + std::to_string(bytes) +
                 (unit == 1 ? "" : " unit " + std::to_string(unit)),
          [=] {
-             if (bytes <= kReallyCopied && unit == 1) { std::memset(to, value, bytes); return; }
+             if (really_copied(bytes) && unit == 1) { std::memset(to, value, bytes); return; }
              if (value != 0) return;
              const uint64_t start = (reinterpret_cast<uint64_t>(to) + page() - 1) / page() * page();
              const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / page() * page();
@@ -549,7 +591,10 @@ using namespace trace;
 
 extern "C" {
 
-void trace_phase(const char* name) { step(nullptr, std::string("== ") + name); }
+void trace_phase(const char* name) {
+    if (told) told("phase", nullptr, nullptr, 0);
+    step(nullptr, std::string("== ") + name);
+}
 void trace_line(void* s, const char* line) { step(s ? stream(s) : nullptr, line); }
 
 void trace_call(void* s, const char* name, const void* const* addresses, const uint64_t* numbers, int count) {
@@ -559,7 +604,9 @@ void trace_call(void* s, const char* name, const void* const* addresses, const u
         if (i) line += ", ";
         line += addresses[i] ? at(addresses[i]) : std::to_string(numbers[i]);
     }
-    step(s ? stream(s) : nullptr, line + ")");
+    std::function<void()> effect;
+    if (told) effect = told(name, addresses, numbers, count);
+    step(s ? stream(s) : nullptr, line + ")", std::move(effect));
 }
 
 void trace_name(const void* address, const char* name) {

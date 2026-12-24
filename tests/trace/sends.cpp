@@ -125,7 +125,8 @@ const std::map<std::string, Sends>& all() {
     static const std::map<std::string, Sends> those = {
         {"last_16_waves", began}, {"last_32_waves", began}, {"up_early", begins}, {"down_early_8", at_once},
         {"down_8", at_once_or_not}, {"down_early_16", both}, {"down_early_32", both}, {"few_8_early", packed},
-        {"few_8", packed_or_not}, {"many_16_early", packed}, {"many_32", packed}, {"many_48", packed},
+        {"few_8", packed_or_not}, {"many_16_early", packed}, {"many_32", packed_or_not},
+        {"many_48", packed_or_not},
     };
     return those;
 }
