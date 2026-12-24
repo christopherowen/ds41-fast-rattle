@@ -44,7 +44,7 @@ let free = lesser(DRAFTS, less(limit, used + ahead));
 ----
         used += source.count() + 1;
 =>
-        used += depth + 1;
+        used += lesser(source.count(), depth) + 1;
 ----
 Source::Drafter(lesser(depth, most)) },
 =>
@@ -86,4 +86,4 @@ pass_time(checked, self.at) + more
 ----
         self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 } else { 0 };
 =>
-        self.left = if tokens.len() < self.left as usize { self.left - 1 } else { 0 };
+        self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 / 2 } else { 0 };

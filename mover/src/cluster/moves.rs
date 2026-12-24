@@ -4,6 +4,7 @@
 use super::Cluster;
 use super::ahead::Hints;
 use super::launches::{Bytes, LOOKS, LOOKS_FOR_ROOM, Parts, blocks, for_words, is_main, launch, most_blocks};
+use super::slots::{What, Which};
 use crate::check;
 use crate::device::Stream;
 use crate::error::Result;
@@ -76,6 +77,7 @@ impl Cluster {
             let count = MOST.min(each - from);
             let part = own.part::<u16>(from..from + count)?;
             if count <= FEW_HALVES {
+                self.sends(on, op::GATHER_BF16, count, 2, None)?;
                 let Parts { control, state, slab } = self.parts()?;
                 launch!(self, on, 1 x 512, send_bf16_512.prepare_send_bf16_512,
                     send_bf16_512(&control, &state, &slab, &part, op::GATHER_BF16, flags));
@@ -83,6 +85,7 @@ impl Cluster {
                 self.send(on, Bytes::Halves(&part), for_words(count.div_ceil(2), 48), op::GATHER_BF16, flags)?;
             }
             self.take_some_halves(on, &mut all.part(from..)?, count, each)?;
+            self.takes(on, Which::Last(0), false)?;
         }
         Ok(())
     }
@@ -107,7 +110,8 @@ impl Cluster {
     /// `ring_direct_mr_wait_allgather_bf16`.
     pub(super) fn wait_for_halves(&self, on: &Stream, each: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
         check!(0 < each && each <= IN_A_SLOT / 2, "{each} numbers of each rank in one slot");
-        self.wait_for_bytes(on, 2 * each, 0, &Hints::only(next)?)
+        self.wait_for_bytes(on, 2 * each, 0, &Hints::only(next)?)?;
+        self.takes(on, Which::Placed(What::new(op::GATHER_BF16, each, 2)), true)
     }
 
     /// `ring_direct_mr_finish_allgather_bf16`.
@@ -115,7 +119,8 @@ impl Cluster {
         let each = all.len() / RANKS;
         check!(all.len().is_multiple_of(RANKS), "quarters of {} numbers", all.len());
         check!(0 < each && each <= IN_A_SLOT / 2, "{each} numbers of each rank in one slot");
-        self.take_some_halves(on, all, each, each)
+        self.take_some_halves(on, all, each, each)?;
+        self.takes(on, Which::Placed(What::new(op::GATHER_BF16, each, 2)), false)
     }
 
     /// `ring_allgather_bytes`. Without `own`, this rank's part is at its place in `all`.
@@ -159,7 +164,8 @@ impl Cluster {
             |piece, lag| {
                 let (from, count, peers_only) = (piece * IN_A_SLOT, count(piece), own.is_none());
                 let taken = Taken { from, count, lag, peers_only, is_wide: is_wide(count), most };
-                self.take_bytes(on, &mut all.borrow_mut(), taken)
+                self.take_bytes(on, &mut all.borrow_mut(), taken)?;
+                self.takes(on, Which::Last(lag), false)
             },
         )
     }
@@ -168,6 +174,7 @@ impl Cluster {
     /// `ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel`.
     fn gather_few(&self, on: &Stream, own: Option<&Read<'_, u8>>, all: &mut Write<'_, u8>, each: usize) -> Result<()> {
         let (n, flags, first) = (each as u64, self.flags()?, self.rank as usize * each);
+        self.sends(on, op::GATHER_BYTES, each, 1, None)?;
         let Parts { control, state, slab } = self.parts()?;
         macro_rules! with {
             ($threads:literal, $send:ident, $prepare_send:ident, $take:ident, $prepare_take:ident) => {{
@@ -202,7 +209,7 @@ impl Cluster {
                 prepare_wait_and_gather_bytes_512
             ),
         }
-        Ok(())
+        self.takes(on, Which::Last(0), false)
     }
 
     /// Takes a piece of what the ranks gather: `launch_wait_unpack`.
@@ -246,6 +253,7 @@ impl Cluster {
             TO_EACH.min(each),
             |piece| {
                 let (n, at) = (count(piece), (piece * TO_EACH) as u64);
+                self.sends(on, op::SWAP_BYTES, n, 1, None)?;
                 self.wait_for_room(on)?;
                 let Parts { state, slab, .. } = self.parts()?;
                 let blocks = blocks(work(n, each, PEERS), most);
@@ -261,7 +269,7 @@ impl Cluster {
                 let blocks = blocks(work(n, each, RANKS), most);
                 launch!(self, on, blocks x 256, swap.prepare_take_swap,
                 take_swap(&state, &slab, from, to, n as u64, each as u64, at, lag, 0, each as u64));
-                Ok(())
+                self.takes(on, Which::Last(lag), false)
             },
         )
     }
@@ -278,6 +286,7 @@ impl Cluster {
             4 * MOST.min(each),
             |piece| {
                 let n = count(piece);
+                self.sends(on, op::PREFILL_SCATTER, n, 4, None)?;
                 self.wait_for_room(on)?;
                 let (Parts { state, slab, .. }, blocks) = (self.parts()?, for_words(PEERS * n, most));
                 launch!(self, on, blocks x 256, send.prepare_stage_quarters, stage_quarters(
@@ -293,7 +302,7 @@ impl Cluster {
                 launch!(self, on, blocks x 256, receive.prepare_add_quarters, add_quarters(
                     &state, &slab, &*values.part(..)?, own, each as u64, (piece * MOST) as u64, n as u64, lag,
                 ));
-                Ok(())
+                self.takes(on, Which::Last(lag), false)
             },
         )
     }
@@ -308,6 +317,7 @@ impl Cluster {
             "a band of {values} numbers with {} here, {empty} and {empties}",
             own.len()
         );
+        self.fills(on, ahead)?;
         let Parts { control, state, slab } = self.parts()?;
         launch!(self, on, 1 x 32, send.prepare_reserve, reserve(
             &control, &state, &slab, &mut *own.part(..)?, at, values as u32, empty as u32, empties as u32, ranks, ahead,
@@ -322,11 +332,11 @@ impl Cluster {
         fits(values)?;
         check!(at <= i32::MAX as u32, "there is no reservation {at}");
         let flags = self.flags()? | TO_HALVES;
+        self.sends(on, op::PREFILL_SCATTER, values, 4, slot)?;
         let Some(slot) = slot else {
             return self.ring(on, op::PREFILL_SCATTER, values, 4, flags, at as i32);
         };
-        waits_for_all(values)?;
-        let (slot, Parts { control, state, .. }) = (band_slot(slot)?, self.parts()?);
+        let (slot, Parts { control, state, .. }) = (slot as u32, self.parts()?);
         launch!(self, on, 1 x 1, send.prepare_signal_band,
             signal_band(&control, &state, op::PREFILL_SCATTER, values as u64, 4, flags, at as i32, slot));
         Ok(())
@@ -341,15 +351,12 @@ impl Cluster {
         let Columns { row, count, from, split, lag } = columns;
         let small = [row, count, from, split].iter().all(|&number| number <= i32::MAX as usize);
         check!(small && own.len() == values, "a band of {values} numbers with {} here, in {columns:?}", own.len());
-        if lag > 0 {
-            waits_for_all(values)?;
-        }
         let Parts { control, state, slab } = self.parts()?;
         // `direct_mr_comm_blocks`
         let (blocks, mut nowhere) = (for_words(values, if is_main(on) { 32 } else { 16 }), on.nothing_mut()?);
         let (row, count, from, split) = (row as u32, count as u32, from as u32, split as i32);
         if let Some(slot) = slot {
-            let slot = band_slot(slot)?;
+            let slot = slot as u32;
             launch!(self, on, 1 x 32, wait.prepare_wait_for_band,
                 wait_for_band(&control, &state, values as u64, slot, LOOKS));
             launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_of_band, add_quarter_to_rows_of_band(
@@ -362,27 +369,8 @@ impl Cluster {
                 &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, lag,
             ));
         }
-        Ok(())
+        self.takes(on, slot.map_or(Which::Last(lag), Which::Band), false)
     }
-}
-
-/// `kGpuDirectRingDecoupledBandSlots`, as the state has it.
-fn band_slot(slot: usize) -> Result<u32> {
-    check!(slot < 8, "there is no slot {slot} for a band");
-    Ok(slot as u32)
-}
-
-/// A band that is added up after other operations have begun has to go in phases. Only then no rank gets the next thing
-/// in the same slot before it says that it is done with this one: see "Who may write into a slot" in
-/// `mover-ring/README.md`. `can_use_w2_decoupled_tx_split_ab`, and `dmr_lag1`.
-fn waits_for_all(values: usize) -> Result<()> {
-    let bytes = values * size_of::<f32>();
-    check!(
-        bytes as u64 > ONE_PHASE,
-        "a band with {bytes} bytes for each rank has to be added up right after it was sent. Only with more than \
-         {ONE_PHASE} may something else come before that"
-    );
-    Ok(())
 }
 
 /// Whether each rank's part of a band fits into a slot.

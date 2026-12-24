@@ -15,6 +15,10 @@ Pieces above 512 KiB are only written once the other side has said that it has b
 else keeps them apart, the program says which kernels these are, and how small the smallest piece was: the same with
 fewer rows would be wrong, unless the engine then does it differently.
 
+A kernel waits until a flag has the number of its operation, or a higher one. The program also counts the waits that
+could end with a higher one, since the flag of s + 3 is that of s. In a trace without an early write there are none. So
+a higher number is never right.
+
 What it takes for granted: a kernel that may start before the one in front of it has ended waits for that end before it
 touches the ring. `slots_test.py` checks this program.
 """
@@ -119,6 +123,7 @@ class Rank:
         self.ops, self.bands, self.count = [None], {}, collections.Counter()
         # Who has read the number of the last operation since it began, and who has read which operation.
         self.users, self.readers, self.at_home = [], collections.defaultdict(list), collections.defaultdict(list)
+        self.waits = collections.defaultdict(list)
 
     def step(self, stream):
         """A launch on this stream: its own place in the clock, and what has ended before it."""
@@ -190,6 +195,7 @@ class Rank:
             for peer in peers:
                 while (has := self.all.came(peer, self.me, seq)) is None: yield
                 now = join(now, has)
+            self.waits[seq].append((place, nth, where, peers))
         if name in READS or name == 'add_quarter_to_rows_of_band' or ENDS.fullmatch(name):
             state = a.index('ring_state') + 1 if 'ring_state' in a else None
             if name.startswith('norm_projections') and (state is None or word(a[state]) == 0): return
@@ -379,6 +385,20 @@ class All:
                                 f'what this rank sent in {seq - SLOTS}'))
         return checked, only, bad
 
+    def higher(self):
+        """The waits that could see the number of the third operation after theirs, and how many there are in all."""
+        found, count = [], 0
+        for me in RANKS:
+            for seq, waits in self.ranks[me].waits.items():
+                for place, nth, where, peers in waits:
+                    count += len(peers)
+                    if seq + SLOTS >= len(self.ranks[me].ops): continue
+                    for peer in peers:
+                        if self.first(peer, me, seq + SLOTS)[place] < nth:
+                            found.append((self.ranks[me].ops[seq].at, f'rank {me}: {where} could see the flag of rank '
+                                          f'{peer} for operation {seq + SLOTS}, and waits for {seq}'))
+        return found, count
+
 def main():
     words, show = sys.argv[1:], 20
     if '--show' in words:
@@ -390,6 +410,7 @@ def main():
     try:
         all.run()
         checked, only, bad = all.check()
+        higher, waits = all.higher()
     except Wrong as error:
         sys.exit(f'FAIL: {error}')
     kinds = collections.Counter(op.kind for op in all.ranks[0].ops[1:])
@@ -400,13 +421,15 @@ def main():
     for (writer, reader), sizes in sorted(only.items()):
         (least, phase), count = min(sizes), sum(sizes.values())
         print(f'only the size keeps {writer} apart from {reader}: {count} times, at least {least} bytes, in {phase}')
+    print(f'{waits} times a kernel waits for something of another rank')
     for title, found in (('a slot may be written to too early', bad),
-                         ('the number of an operation is not certain', all.notes)):
+                         ('the number of an operation is not certain', all.notes),
+                         ('a wait could end with the number of a later operation', higher)):
         by_phase = collections.Counter(at[1] for at, _ in found)
         print(f'{title}: {len(found)} times' + ''.join(f'\n  {phase}: {count}' for phase, count in by_phase.items()))
         for at, what in found[:show]: print(f'  {at[1]}: {what}')
     if not sum(checked.values()): sys.exit('FAIL: nothing was checked')
-    if bad or all.notes: sys.exit('FAIL')
+    if bad or all.notes or higher: sys.exit('FAIL')
     print('PASS')
 
 if __name__ == '__main__': main()

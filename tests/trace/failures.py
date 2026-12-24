@@ -6,8 +6,9 @@ PROGRAM is run once as it is, and then with the first, the middle and the last c
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
 status 1 and to say what went wrong.
 
-It takes hours. TRIED=FOLDER goes on after a run of the same program that was stopped: `FOLDER/0.txt` has the lines that
-it wrote as rank 0, and what was fine there isn't tried again.
+It takes hours. With TRIED=FOLDER each result is also added to `FOLDER/0.txt` as rank 0, and so on, as soon as it is
+there. What is fine there isn't tried again, so a run that was stopped goes on with the same folder. That is only right
+with the same program. JOBS says how many run beside each other, or else four.
 """
 import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -49,16 +50,22 @@ def calls_of(out):
     """How often each call was made that may fail."""
     return {name: int(count) for name, count in (line.split() for line in open(out + '.calls'))}
 
+def tried_file():
+    """Where this rank's results are kept, or None."""
+    folder = os.environ.get('TRIED')
+    return f'{folder}/{os.environ["RANK"]}.txt' if folder else None
+
 def fine_before():
     """The failures that an earlier run has handled, as (name, at, count)."""
-    path = f'{os.environ.get("TRIED")}/{os.environ["RANK"]}.txt'
-    lines = open(path) if os.path.exists(path) else []
+    path = tried_file()
+    lines = open(path) if path and os.path.exists(path) else []
     fine = (re.match(r'ok  (\w+):(\d+) of (\d+): ', line) for line in lines)
     return {(it[1], int(it[2]), int(it[3])) for it in fine if it}
 
-def each_failure(out, run, before={}, apart=(), tried=()):
+def each_failure(out, run, before={}, apart=(), tried=(), keep=None):
     """`run(fail, out)` runs the program and gives its status and what it said last. Tries only calls that come after
-    those in `before`, and leaves out those in `apart` and `tried`. Returns how many failures it missed."""
+    those in `before`, and leaves out those in `apart` and `tried`. Adds each result to the file `keep`. Returns how
+    many failures it missed."""
     status, said = run('', out)
     assert status == 0, (status, said)
     print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
@@ -85,11 +92,15 @@ def each_failure(out, run, before={}, apart=(), tried=()):
             bad = where is None or after
         else:
             bad = where is None or status != 1 or not said or after
-        return bool(bad), (f'{"BAD " if bad else "ok  "}{name}:{at} of {count}: status {status}, {said!r}'
-                           + (f', then {len(after)} more, first {after[0][:80]!r}' if after else ''))
+        line = (f'{"BAD " if bad else "ok  "}{name}:{at} of {count}: status {status}, {said!r}'
+                + (f', then {len(after)} more, first {after[0][:80]!r}' if after else ''))
+        if keep:
+            # One write, so that the lines of others don't get into it.
+            with open(keep, 'a') as file: file.write(line + '\n')
+        return bool(bad), line
     wrong = 0
     # Each run reads the whole pack.
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(int(os.environ.get('JOBS', 4))) as pool:
         for bad, line in pool.map(one, tries):
             wrong += bad
             print(line)
@@ -98,12 +109,13 @@ def each_failure(out, run, before={}, apart=(), tried=()):
 
 def main():
     ranks.each()
+    if tried_file(): os.makedirs(os.environ['TRIED'], exist_ok=True)
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
         done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
-    wrong = each_failure(sys.argv[1], run, tried=fine_before())
+    wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file())
     ranks.end(wrong, f'{wrong} failures not handled')
 
 if __name__ == '__main__':

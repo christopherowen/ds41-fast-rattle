@@ -18,9 +18,9 @@ self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
 =>
 self.mean = (4 * self.mean + run(chances, accepted, checked)) / 5;
 ----
-    let right = lesser(accepted, shown);
+    let shown = lesser(checked, drafted);
 =>
-    let right = lesser(accepted, drafted);
+    let shown = drafted;
 ----
     if right < shown || RUN <= shown {
 =>

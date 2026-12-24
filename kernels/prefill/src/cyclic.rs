@@ -5,11 +5,15 @@
 //! Here a block has 256 words in a row, or a whole row of the model, so that Lean can tell the blocks apart. An index
 //! into what another rank sent is checked, not proved.
 //!
+//! Four kernels are launched with at most 96 blocks here too, whatever the number of rows: `unpack_rows`,
+//! `unpack_word_rows`, `pack_best` and `unpack_best`. They go round as the C++ does, until all is done. Lean doesn't
+//! follow these. Without the round, the rows past the 96th block would keep what was there before.
+//!
 //! The paths are those of ds41-fast's include and src/runtime, at the commit in upstreams.json.
 
 use crate::unknown;
-use ds41_common::{NOTHING, Quad};
-use cuda_device::{cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
+use ds41_common::{NOTHING, Quad, put};
+use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
 
 /// 16-byte words of a row of the four streams, and of one with its four mixes.
 const STREAMS: usize = 2560;
@@ -344,13 +348,13 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
-    #[verify(no_oob_idx(values), disjoint_writes(values))]
-    pub fn unpack_rows(packed: &[u128], values: &mut [u128], offset: u32, stride: u32, width: u32) {
+    pub fn unpack_rows(packed: &[u128], mut values: DisjointSlice<u128>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
-        let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
-        if at < values.len() {
+        let mut at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        while at < values.len() {
             let row = at as u32 / width;
-            values[at] = packed[owner(offset, row, stride) * width as usize + (at as u32 % width) as usize];
+            put!(values, at, packed[owner(offset, row, stride) * width as usize + (at as u32 % width) as usize]);
+            at += thread::gridDim_x() as usize * 256;
         }
     }
 
@@ -358,13 +362,13 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
-    #[verify(no_oob_idx(values), disjoint_writes(values))]
-    pub fn unpack_word_rows(packed: &[u32], values: &mut [u32], offset: u32, stride: u32, width: u32) {
+    pub fn unpack_word_rows(packed: &[u32], mut values: DisjointSlice<u32>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
-        let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
-        if at < values.len() {
+        let mut at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        while at < values.len() {
             let row = at as u32 / width;
-            values[at] = packed[owner(offset, row, stride) * width as usize + (at as u32 % width) as usize];
+            put!(values, at, packed[owner(offset, row, stride) * width as usize + (at as u32 % width) as usize]);
+            at += thread::gridDim_x() as usize * 256;
         }
     }
 
@@ -402,14 +406,13 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         best.len() == 128 * counts.len(), packed.len() == 129 * counts.len(),
     ))]
-    #[verify(no_oob_idx(best, counts, packed), disjoint_writes(packed), writes_all_elems(packed))]
-    pub fn pack_best(best: &[u128], counts: &[u32], packed: &mut [u128]) {
+    pub fn pack_best(best: &[u128], counts: &[u32], mut packed: DisjointSlice<u128>) {
         let _ = launch;
-        let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
-        if at < packed.len() {
-            let row = at / BEST;
-            let d = at % BEST;
-            packed[at] = if d < 128 { best[row * 128 + d] } else { counts[row] as u128 };
+        let mut at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        while at < packed.len() {
+            let (row, d) = (at / BEST, at % BEST);
+            put!(packed, at, if d < 128 { best[row * 128 + d] } else { counts[row] as u128 });
+            at += thread::gridDim_x() as usize * 256;
         }
     }
 
@@ -422,18 +425,20 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 516 * stride, best.len() == 128 * counts.len(),
     ))]
-    #[verify(no_oob_idx(best, counts), disjoint_writes(best, counts))]
-    pub fn unpack_best(packed: &[u128], best: &mut [u128], counts: &mut [u32], offset: u32, stride: u32) {
+    pub fn unpack_best(
+        packed: &[u128], mut best: DisjointSlice<u128>, mut counts: DisjointSlice<u32>, offset: u32, stride: u32,
+    ) {
         let _ = launch;
-        let thread = thread::threadIdx_x() as usize;
-        let row = thread::blockIdx_x() as usize * 2 + thread / 128;
-        let d = thread % 128;
-        if row < counts.len() {
-            let from = owner(offset, row as u32, stride) * BEST;
-            best[row * 128 + d] = packed[from + d];
-            if d == 0 {
-                counts[row] = packed[from + 128] as u32;
+        let mut at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        while at < counts.len() * BEST {
+            let (row, d) = (at / BEST, at % BEST);
+            let it = packed[owner(offset, row as u32, stride) * BEST + d];
+            if d < 128 {
+                put!(best, row * 128 + d, it);
+            } else {
+                put!(counts, row, it as u32);
             }
+            at += thread::gridDim_x() as usize * 256;
         }
     }
 

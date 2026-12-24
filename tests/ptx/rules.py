@@ -1,5 +1,6 @@
-"""Tests what `Pair.once` says of a kernel that is launched while the one before still runs, with small kernels in PTX."""
-import sys, tempfile
+"""Tests what `ptx.py` says of two kinds of small kernels in PTX: those that are launched while the one before still runs, and those
+whose lanes don't agree on the scales of a matrix product."""
+import contextlib, io, sys, tempfile
 
 import numpy as np
 
@@ -56,4 +57,93 @@ for cpp, rust, marked, right in CASES:
     pair.kept = pair.early = None; pair.hints = False; pair.races = [set(), set()]; pair.notes = set()
     said = pair.once(make, 0); bad += said != right
     print(f'{"ok  " if said == right else "FAIL"} {cpp} and {rust}, weights {"" if marked else "not "}marked: {said}' + (f', but it should be: {right}' if said != right else ''))
-print(f'{"FAIL" if bad else "PASS"}: {len(CASES) - bad} of {len(CASES)} cases'); sys.exit(bool(bad))
+
+# One product of 16 x 8 numbers, with codes and scales from the buffers. All lanes that have a scale of the same row or column load the same one.
+PRODUCT = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<2>;
+    .reg .b16 %rs<2>;
+    .reg .b32 %r<40>;
+    .reg .b64 %rd<12>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %tid.x;
+    mul.wide.u32 %rd4, %r1, 24;
+    add.s64 %rd5, %rd1, %rd4;
+    ld.global.u32 %r10, [%rd5];
+    ld.global.u32 %r11, [%rd5+4];
+    ld.global.u32 %r12, [%rd5+8];
+    ld.global.u32 %r13, [%rd5+12];
+    ld.global.u32 %r14, [%rd5+16];
+    ld.global.u32 %r15, [%rd5+20];
+    shr.u32 %r2, %r1, 2;
+    and.b32 %r3, %r1, 3;
+    and.b32 %r4, %r1, 1;
+    shl.b32 %r5, %r4, 3;
+    add.s32 %r6, %r5, %r2;
+    mul.wide.u32 %rd6, %r6, 4;
+    add.s64 %rd7, %rd2, %rd6;
+    ld.global.u32 %r20, [%rd7];
+    mul.wide.u32 %rd8, %r2, 4;
+    add.s64 %rd9, %rd2, %rd8;
+    ld.global.u32 %r21, [%rd9+64];
+    {change}
+    mov.b32 %r30, 0;
+    mov.b16 %rs1, 0;
+    mma.sync.aligned.m16n8k32.row.col.kind::mxf8f6f4.block_scale.f32.e4m3.e4m3.f32.ue8m0 {{%r31, %r32, %r33, %r34}}, \
+{{%r10, %r11, %r12, %r13}}, {{%r14, %r15}}, {{%r30, %r30, %r30, %r30}}, %r20, {{%rs1, %rs1}}, %r21, {{%rs1, %rs1}};
+    mul.wide.u32 %rd10, %r1, 16;
+    add.s64 %rd11, %rd3, %rd10;
+    st.global.u32 [%rd11], %r31;
+    st.global.u32 [%rd11+4], %r32;
+    st.global.u32 [%rd11+8], %r33;
+    st.global.u32 [%rd11+12], %r34;
+    ret;
+}}
+"""
+
+
+def other(scale, compare, lane, bits=1):
+    """Changes a scale in the lanes of each four that compare so with `lane`: it's double or half then. Bit 256 is in the byte beside the scale."""
+    return f'setp.{compare}.u32 %p1, %r3, {lane};\n    @%p1 xor.b32 {scale}, {scale}, {bits};'
+
+
+A, B = '%r20', '%r21'
+PRODUCTS = dict(
+    agree='',
+    first_b=other(B, 'ne', 0),      # only lanes 4g have the right scale of B
+    not_last_b=other(B, 'eq', 3),   # all but lanes 4g + 3 have it
+    first_a=other(A, 'gt', 1),      # only lanes 4g and 4g + 1 have the right scales of A
+    beside=other(A, 'gt', 1, 256) + '\n    ' + other(B, 'ne', 0, 256),
+)
+SAID = 'lanes disagree on scales, and with those of lanes 4g + {} for A and 4g + {} for B, out: '
+# The kernel for the C++, the one for Rust, what `check` has to say if it fails, or how often it has to run them again if not.
+SCALES = [
+    ('agree', 'agree', 0),
+    ('agree', 'first_b', SAID.format(0, 1)),
+    ('first_b', 'agree', SAID.format(0, 1)),
+    ('agree', 'not_last_b', SAID.format(0, 3)),
+    ('agree', 'first_a', SAID.format(2, 0)),
+    ('first_b', 'first_b', 3),
+    ('first_a', 'first_a', 1),
+    ('agree', 'beside', 0),
+]
+
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(PRODUCT.format(name=name, change=change) for name, change in PRODUCTS.items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in SCALES:
+    def make(rng):
+        # Codes with an exponent below the last one, so that none is a NaN, and scales around 1.
+        buffers = dict(codes=rng.integers(0, 1 << 32, 32 * 6, np.uint32) & 0xF7F7F7F7, scales=rng.integers(120, 135, 24, np.uint32), out=np.zeros(32 * 4, np.float32))
+        return buffers, *(Call(name, 1, 32, [*buffers]) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=1, flips=0)
+    text = text.getvalue()
+    if isinstance(right, str): fine = not passed and right in text
+    else: fine = passed and (f'the same in {right} more runs' in text if right else 'more runs' not in text)
+    sides = {side for side in ('C++', 'Rust') if f'in {side}: lanes disagree on the scales' in text}
+    if passed: fine &= sides == ({'C++', 'Rust'} if right else set())
+    bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} scales: ' + text.strip().replace('\n', '\n     '))
+print(f'{"FAIL" if bad else "PASS"}: {len(CASES) + len(SCALES) - bad} of {len(CASES) + len(SCALES)} cases'); sys.exit(bool(bad))

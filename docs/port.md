@@ -441,6 +441,23 @@ five times each, and the least counts:
   itself. That wasn't measured: the computer was busy, and the stream stood still for 3.4, 37 and 193 ms in the middle,
   and once for 1.2 s.
 
+The table is with a small vocabulary. `tests/stall_diff.rs` measures whole requests with DeepSeek's `tokenizer.json`, and
+the original's functions beside them. Both ran on a busy host:
+
+| A text of the user | Bytes | Tokens | Port | Original |
+|---|---|---|---|---|
+| English words | 433 KB | 100,021 | 0.04 s | 0.04 s |
+| One word without an end | 800 KB | 100,007 | 0.38 s | 0.44 s |
+| Digits | 300 KB | 100,021 | 0.02 s | 0.02 s |
+| English words | 32 MB | 7,742,416 | 3.1 s | 3.4 s |
+| One word without an end | 32 MB | 4,193,822 | 25.8 s | 26.0 s |
+| Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
+
+**So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
+Such a prompt is far too long for the model, and gets refused, but only after all of it is in tokens. Of 1 MB, messages of
+the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
+since each brings a long text of its own into the prompt.
+
 ## What a first start needs
 
 [running.md](running.md) has the steps.

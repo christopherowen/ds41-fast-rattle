@@ -14,11 +14,14 @@
 //
 // The launcher gives a real mover two arguments: the Engram's hash file, and the folder of its tables. If they come
 // after RING, the files of this rank have to be there.
+//
+// With LAST in its environment it needs so many seconds for the last order. A real one closes its network cards then.
 
 #include "mover.hpp"
 
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <poll.h>
@@ -227,6 +230,7 @@ void serve(Mover &mover, Ring &ring, const char *hash, const char *folder) {
         if (order[0] == kLoad) order = with_pack(order);
         const List said = rails.obey(rank, order, ring);
         if (!said.empty()) { answer_with(said); continue; }
+        if (const char *last = getenv("LAST"); last && order[0] == kStop) sleep(atoi(last));
         std::vector<u64> shares = mover.obey(order);
         if (order[0] == kLoad) {
             rank = order[2];

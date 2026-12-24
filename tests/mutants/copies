@@ -47,7 +47,7 @@ count: lesser(most, MOST), matched
 ----
 at as usize >= low + 3 {
 =>
-at as usize >= low {
+at as usize >= low + 4 {
 ----
             if length < same {
 =>

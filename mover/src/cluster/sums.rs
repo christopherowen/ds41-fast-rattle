@@ -2,6 +2,7 @@
 
 use super::ahead::Hints;
 use super::launches::{Bytes, LOOKS, LOOKS_FOR_ROOM, Parts, blocks, for_words, launch, parts_of};
+use super::slots::{What, Which};
 use super::{Cluster, MOST_ROWS, SCATTER_FROM};
 use crate::check;
 use crate::device::Stream;
@@ -38,7 +39,24 @@ macro_rules! take_waves {
     }};
 }
 
+impl Sent {
+    fn op(self) -> u32 {
+        match self {
+            Self::Placed { halves: true } => op::SCATTER_THEN_GATHER,
+            Self::Placed { halves: false } => op::SUM_FLOATS,
+            Self::Waves { halves: true } => op::FOUR_WAVES_SCATTER,
+            Self::Waves { halves: false } => op::FOUR_WAVES_SUM,
+            Self::TwoWaves => op::TWO_WAVES,
+        }
+    }
+}
+
 impl Cluster {
+    /// The kernels that have just been launched take so many numbers that kernels of the layers have sent.
+    pub(super) fn takes_placed(&self, on: &Stream, sent: Sent, values: usize, more: bool) -> Result<()> {
+        self.takes(on, Which::Placed(What::new(sent.op(), values, 4)), more)
+    }
+
     /// `ring_allreduce_f32`: this rank's numbers go out, and the sums take their place.
     pub(super) fn add_up(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         let (all, flags) = (values.len(), self.flags()?);
@@ -50,6 +68,7 @@ impl Cluster {
             let op = if halves { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
             let mut part = values.part::<f32>(from..from + count)?;
             if count <= 15360 {
+                self.sends(on, op, count, 4, None)?;
                 let (Parts { control, state, slab }, own) = (self.parts()?, part.part::<u32>(..)?);
                 if count <= 10240 {
                     launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
@@ -67,6 +86,7 @@ impl Cluster {
             // The kernels after the last wait need what the hints name.
             let hints = if from + count == all { hints.take() } else { None };
             self.take_sum(on, &mut part, halves, hints.unwrap_or_default())?;
+            self.takes(on, Which::Last(0), false)?;
         }
         Ok(())
     }
@@ -99,7 +119,9 @@ impl Cluster {
     pub(super) fn begin_four_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
         check!((1..=192).contains(&rows), "{rows} rows in four waves");
         let Parts { control, state, .. } = self.parts()?;
-        let (op, flags) = (if halves { op::FOUR_WAVES_SCATTER } else { op::FOUR_WAVES_SUM }, self.flags()?);
+        let sent = Sent::Waves { halves };
+        let (op, flags) = (sent.op(), self.flags()?);
+        self.sends(on, op, rows * HIDDEN, 4, None)?;
         if overlaps {
             launch!(self, on, 1 x 32, begin_waves_early.prepare_begin_waves_early,
                 begin_waves_early(&control, &state, op, rows as u32, flags, LOOKS_FOR_ROOM));
