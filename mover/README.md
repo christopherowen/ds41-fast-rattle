@@ -268,7 +268,7 @@ is due, and it says "another rank didn't send in time" like a rank that isn't at
 `bells` tries them on one GPU. It needs no weights, no ring and no other Spark:
 
 ```sh
-mover/target/release/bells FOLDER                       # about 60 cases. It ends with 0 or 1, after 180 s at the latest
+mover/target/release/bells FOLDER                       # 63 cases. It ends with 0 or 1, after 180 s at the latest
 mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 9 and of 33 rows
 ```
 
@@ -281,7 +281,8 @@ mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 
 - The numbers have to be right. The weights are such that plain sums on the CPU give the same ones. Only keys that
   were turned by their positions are rounded, so there the attention's numbers may be a bit off.
 - All that comes in the middle of whole passes is checked for its bells only, if it isn't in the table above.
-- It tries no prompt of more than 1000 rows, and none whose rows come in bands.
+- [one-spark.md](../docs/one-spark.md#3-do-the-kernels-ring) has a table of all kernels that it covers, says what it
+  leaves out, and explains what it prints.
 
 What there is without a GPU:
 

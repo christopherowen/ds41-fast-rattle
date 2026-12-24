@@ -107,7 +107,28 @@ A case that isn't right says so in its line, and the others still run:
 `./bells bells-files CASE` runs one case again. Two runs with the same line are worth more than one. Then look for the
 kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet).
 
-KERNELS
+### What it covers
+
+| Kernels that ring | For | Cases |
+| :--- | :--- | :--- |
+| `up_early_8` with `down_early_8` | the experts of up to 8 rows | `decode:1` to `decode:8`, `prompt:4`, `prompt:8` |
+| `up_early` with `down_early_16` or `down_early_32` | the experts of 9 to 32 rows, and up to 64 in decode passes | `decode:9` to `decode:64`, `prompt:9` to `prompt:32` |
+| `begin_waves` with `last_16_waves` or `last_32_waves` | the experts of 33 to 192 rows in prompts, and of 65 to 192 in decode passes | `prompt:33` to `prompt:192`, `decode:65` to `decode:192` |
+| `few_8_early`, and `begin_waves` with `many_16_early`, `many_32`, `many_48` or `sent_64` | the attention of decode passes | all of `decode` |
+| `project_share`, `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes | all of `decode` |
+| `send_floats_512`, `send_floats_1024`, and `stage_floats` with `signal` | all other sums of prompts | all of `prompt` |
+| `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts | `draft:1`, `draft:2`, `draft:4`, `draft:16`: only their bells, and not their numbers |
+| `send_bf16_512`, `send_bytes_32`, `send_bytes_256` | what comes in between and at the end of a pass | `whole-...` and `draft`: only that all of them come |
+
+"All is well" says nothing about these:
+
+- Prompts of more than 1000 rows, and rows that come in bands: `signal_band` and `send_bytes_512`.
+- What the other Sparks send. The thread answers with zeros and with this Spark's own numbers, through no network card.
+- Two ways through the kernels that the mover never takes. `down_early_8` could also send in two waves, but the mover sends
+  up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the last one, and
+  then rings from another place in the code. The mover launches exactly as many blocks as have work. So no pass gets there,
+  and no case can.
+- Whether the numbers are those of the real weights, and how fast anything is.
 
 ## 4. Does a mover start?
 
