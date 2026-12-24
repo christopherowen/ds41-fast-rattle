@@ -527,8 +527,8 @@ then-more _ _ None _ = refl
 then-more told out (Some next) more = append_assoc told out (more next).0
 
 -- The client is first told how the answer begins.
-pub begins-first : (vocabulary : Vocabulary) (done : Done) (cached : ℕ) (when : ℕ → ℕ) (steps : List (List ℕ)) (last : List ℕ)
-    → (job : Job)
+pub begins-first : (vocabulary : Vocabulary) (done : Done) (cached : ℕ) (when : ℕ → ℕ)
+    → (steps : List (List ℕ)) (last : List ℕ) (job : Job)
     → (saying vocabulary (Fresh job) (in_steps steps last done cached when)).0
       ≡ (begun job cached).0
         ++ (saying vocabulary (Answer-of (begun job cached).1) (in_steps steps last done cached when)).0
@@ -539,7 +539,8 @@ begins-first vocabulary done cached when steps last job = by steps
     told : List ℕ
     told = (begun job cached).0
     first : (tokens : List ℕ) (ends : Option Done) (now : ℕ) (rest : List Batch)
-        → (saying vocabulary (Fresh job) (record { tokens = tokens; done = ends; cached = cached; now = now; } ∷ rest)).0
+        → (saying vocabulary (Fresh job)
+            (record { tokens = tokens; done = ends; cached = cached; now = now; } ∷ rest)).0
           ≡ told ++ (saying vocabulary (Answer-of next)
               (record { tokens = tokens; done = ends; cached = cached; now = now; } ∷ rest)).0
     first tokens ends _ rest =

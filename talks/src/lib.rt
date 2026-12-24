@@ -12,7 +12,8 @@
 #![total(derives)]
 
 ghost {
-    from Rattle.replies.specs use end_with, fits, fresh, history, is_known, is_on, opened, opened_ends, End, texts as texts_of
+    from Rattle.replies.specs use
+        end_with, fits, fresh, history, is_known, is_on, opened, opened_ends, End, texts as texts_of
 };
 ghost {
     from Rattle.talks.specs use

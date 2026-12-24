@@ -3,8 +3,8 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.talks.crate.needs {𝓁} as goal
 from Rattle.replies.specs use fresh, history, is_known, is_one_of
 from Rattle.talks.crate.proofs.Held use
-    conversation-is, conversation-stays, distinct-more, distinct-stays, end-apart, end-new, given_back, is-gone, is-held,
-    known, last-one, less-held, more-held, never-new, one-of-many, others-stay, parent-stays
+    conversation-is, conversation-stays, distinct-more, distinct-stays, end-apart, end-new, given_back, is-gone,
+    is-held, known, last-one, less-held, more-held, never-new, one-of-many, others-stay, parent-stays
 from Rattle.talks.specs use Same, end_in, ends_of, parent_for, without_it
 from RattleGenerated.Prelude use Some
 from std.Bool use true

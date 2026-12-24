@@ -127,8 +127,9 @@ abbrev pub given_back : Option Open → List End → List End
 given_back None held = held
 given_back (Some talk) held = without_one talk.end held
 
-pub less-held : (number : ℕ) (running : List Running) (held : List End) (own : Option Open) → Same held (ends_of running)
-    → opened own ≡ end_in number running → Same (given_back own held) (ends_of (without_it number running))
+pub less-held : (number : ℕ) (running : List Running) (held : List End) (own : Option Open)
+    → Same held (ends_of running) → opened own ≡ end_in number running
+    → Same (given_back own held) (ends_of (without_it number running))
 less-held number running held None same is end = grind (same end, none-gone number running (grind (is)))
 less-held number running held (Some talk) same is end =
     closed-held number running held talk.end same (grind (is)) end
@@ -208,8 +209,8 @@ conversation-is number before after same whole = by (end_in number after.running
     by (Some end) is = grind (is, same, whole end is)
 
 -- What a connection waits for stays if the store leaves what is needed as it was.
-pub conversation-stays : (number : ℕ) (before after : Talks) → end_in number after.running ≡ end_in number before.running
-    → Same after.replies.held (ends_of after.running)
+pub conversation-stays : (number : ℕ) (before after : Talks)
+    → end_in number after.running ≡ end_in number before.running → Same after.replies.held (ends_of after.running)
     → ((end : End) → is_known end after.replies ≡ true
       → history after.replies.shelf.turns end ≡ history before.replies.shelf.turns end)
     → conversation number after ≡ conversation number before
