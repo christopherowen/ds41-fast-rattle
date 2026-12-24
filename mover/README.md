@@ -165,6 +165,9 @@ that made entries of the KV cache came from the wrong place, a decode pass read 
 drafter's ranks sent twelve tokens each, instead of 12, 2, 1 and 1. With RANK set, a check runs as one rank only and
 says so. A rule that is only for one rank asks for `same.rank`, and says why.
 
+`zeros.py` looks at the byte tests for the same reason: a number that is 0 as rank 0 only has to be something else in one
+of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRACES/r.{rank}.txt`.
+
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
