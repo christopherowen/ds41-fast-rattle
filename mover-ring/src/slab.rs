@@ -23,7 +23,9 @@
 //! writes on one pair, and none between two pairs. So each rail has flags of its own, and whoever waits looks at both.
 
 use crate::error::{During, Error, Result};
+use crate::late;
 use crate::layout::{Control, PEERS, RANKS, SLAB, SLOTS, SUMMED, Slot, fault, incoming, outgoing, sums};
+use crate::map::Map;
 use crate::memory::{Memory, Pages, before_gpu_sees};
 use crate::rounds::{AREA, BOTH_CABLES, BOTH_RAILS, ROOM};
 use std::ops::Range;
@@ -36,6 +38,8 @@ pub struct Slab {
     memory: Box<dyn Memory>,
     /// What the CPU saw when it stopped the ring.
     trouble: OnceLock<String>,
+    /// The cables, if there is no switch.
+    map: OnceLock<Map>,
 }
 
 impl Slab {
@@ -52,7 +56,7 @@ impl Slab {
         crate::check!((rank as usize) < RANKS, "there is no rank {rank}");
         // SAFETY: that many bytes are there. The atomics below are all fine if their bytes are 0.
         unsafe { memory.start().write_bytes(0, SLAB) };
-        let slab = Self { memory, trouble: OnceLock::new() };
+        let slab = Self { memory, trouble: OnceLock::new(), map: OnceLock::new() };
         let control = slab.control();
         control.rank.store(rank, Relaxed);
         control.ranks.store(RANKS as u32, Relaxed);
@@ -85,7 +89,8 @@ impl Slab {
 
     /// Lets shorter pieces use both rails, as a ring of cables does. No kernel may have used the slab yet: the first one
     /// takes this over.
-    pub fn use_cables(&self) {
+    pub fn use_cables(&self, map: &Map) {
+        let _ = self.map.set(map.clone());
         self.control().both_rails_from.store(BOTH_CABLES, Relaxed);
         before_gpu_sees();
     }
@@ -114,8 +119,24 @@ impl Slab {
         let _ = self.trouble.set(what);
     }
 
+    /// Whom this rank waits for, as far as the flags say it.
+    pub fn late(&self) -> Option<String> {
+        late::in_slab(self, self.map.get())
+    }
+
+    /// Notes it. What is late may still come, so this can't wait long.
+    pub fn note_late(&self) {
+        if let Some(what) = self.late() {
+            self.note(what);
+        }
+    }
+
     /// Fails if the ring has stopped, and says why: `check_ring_fault`.
     pub fn is_well(&self) -> Result<()> {
+        if self.fault() == fault::TOO_LATE && self.trouble.get().is_none() {
+            // A kernel gave up, and it can't say more.
+            self.note_late();
+        }
         let why = fault::why(self.fault());
         match (self.fault(), self.trouble.get()) {
             (fault::NONE, _) => Ok(()),
