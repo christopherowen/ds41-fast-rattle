@@ -7,6 +7,7 @@ pub mod cluster;
 pub mod cublaslt;
 pub mod device;
 pub mod drafter;
+mod driver;
 pub mod engram;
 pub mod error;
 pub mod faults;

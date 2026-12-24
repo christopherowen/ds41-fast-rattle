@@ -34,9 +34,15 @@
 #undef private
 #include "recorder.hpp"
 
+static ClusterMesh* the_mesh;
+
+// What `14_c_api.cuh` tells the ring as soon as the runtime has made its streams. Kernels beside this one get fewer
+// blocks.
+void real_ring_stream(cudaStream_t stream) { the_mesh->set_main_stream(stream); }
+
 ds41::runtime::Tp4CommHooks real_ring(int rank) {
     // It stays, since its end waits for a thread that isn't there.
-    auto& mesh = *new ClusterMesh;
+    auto& mesh = *(the_mesh = new ClusterMesh);
     const auto need = [](bool good, const char* what) {
         if (good) return;
         std::fprintf(stderr, "mesh: %s failed\n", what);
@@ -64,5 +70,9 @@ ds41::runtime::Tp4CommHooks real_ring(int rank) {
     auto hooks = mesh.make_comm_hooks();
     need(hooks.is_graph_capturable && hooks.wormhole_roce_enabled && hooks.w2_direct_mr_enabled &&
          hooks.direct_mr_wait_allgather_bf16 && hooks.set_next_l2_post, "make_comm_hooks");
+    trace_name(mesh.d_l2_post_cursor_, "d_l2_post_cursor");
+    trace_name_stream(mesh.s_l2_post_, "s_l2_post");
+    trace_name_event(mesh.ev_l2_post_fork_, "ev_l2_post_fork");
+    trace_name_event(mesh.ev_l2_post_join_, "ev_l2_post_join");
     return hooks;
 }

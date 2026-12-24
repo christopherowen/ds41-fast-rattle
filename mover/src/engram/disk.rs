@@ -6,14 +6,17 @@ use super::LOOKED;
 use super::fours::{BLOCK, Four};
 use super::store::Store;
 use crate::check;
+use crate::cluster::Cluster;
 use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::plan;
 use crate::memory::{Buffer, Pinned, Write};
 use crate::model::{ENGRAM_LAYERS, RANKS};
+use mover_engram::clock::Clock;
 use mover_engram::rules::HEADS;
 use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib};
+use mover_ring::hosts::Hosts;
 use mover_ring::mesh::Mesh;
 use std::cell::RefCell;
 use std::path::Path;
@@ -22,9 +25,30 @@ use std::rc::Rc;
 /// The most rows of a decode pass: `kDecodeGraphMaxM`.
 const FEW: usize = mover_engram::rules::FEW as usize;
 
+/// What is done with the links between the hosts.
+pub type Work<'a> = &'a mut dyn FnMut(&mut Hosts<'_>) -> mover_engram::error::Result<()>;
+
+/// Whoever has the links between the hosts, and lends them. The hosts exchange rows by way of the same ones as
+/// everything else.
+pub trait Links {
+    fn lend(&self, work: Work<'_>) -> Result<()>;
+}
+
+impl Links for Cluster {
+    fn lend(&self, work: Work<'_>) -> Result<()> {
+        self.hosts(work)
+    }
+}
+
+/// For a test, which has no ring.
+impl Links for RefCell<Mesh> {
+    fn lend(&self, work: Work<'_>) -> Result<()> {
+        Ok(self.borrow_mut().hosts(work)?)
+    }
+}
+
 pub struct Disk {
-    /// The hosts exchange rows by way of the same links as everything else.
-    mesh: Rc<RefCell<Mesh>>,
+    links: Rc<dyn Links>,
     inner: RefCell<Inner>,
 }
 
@@ -59,13 +83,11 @@ fn ours<T>(result: mover_engram::error::Result<T>) -> Result<T> {
 }
 
 impl Disk {
-    /// Opens the tables in `folder` for passes of up to `most` rows. `later` MiB of memory are still going to be taken by
-    /// others. This may take longer on one rank than on another, and an exchange only waits for seconds. So the ranks
-    /// find out in the first fetch whether their tables belong together.
+    /// Opens the tables of rank `me` in `folder` for passes of up to `most` rows. The links needn't be there yet.
     pub fn open(
-        device: &Device, mesh: Rc<RefCell<Mesh>>, hash: &Path, folder: &Path, most: usize, later: u64,
+        device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, most: usize,
     ) -> Result<Self> {
-        let me = mesh.borrow().me();
+        let store = ours(rows::Store::open(hash, folder, me))?;
         // A rank gets the rows of a prompt that isn't shared, or of a quarter of each half.
         let own = plan::SHARED.max(most / RANKS + 2);
         let place = |name: &str, rows: usize| device.pinned(name, rows * TOKEN);
@@ -75,13 +97,34 @@ impl Disk {
         ];
         let there = device.zeros("d_engram_raw_stage", BLOCK * TOKEN)?;
         let there_14 = device.zeros("d_engram_raw_stage_l14", FEW * TOKEN)?;
-        // The cache gets what is left when all this is there.
-        let store = ours(rows::Store::open(hash, folder, me, ours(cache_mib(later))?))?;
-        Ok(Self { mesh, inner: RefCell::new(Inner { store, agreed: false, here, there, there_14 }) })
+        Ok(Self { links, inner: RefCell::new(Inner { store, agreed: false, here, there, there_14 }) })
+    }
+}
+
+impl Disk {
+    /// For a test: the times of the last fetch.
+    pub fn note(&self, clock: &mut Clock, number: u32) -> Result<()> {
+        ours(clock.note(number, &self.inner.borrow().store))
     }
 }
 
 impl Store for Disk {
+    fn keep(&self, later: u64) -> Result<()> {
+        let mib = ours(cache_mib(later))?;
+        eprintln!("mover: {mib} MiB of memory are for rows of the Engram, and {later} MiB for slabs are still free");
+        ours(self.inner.borrow().store.keep(mib))
+    }
+
+    /// The first fetch does this if there was no `Order::Warm`.
+    fn agree(&self) -> Result<()> {
+        let Inner { store, agreed, .. } = &mut *self.inner.borrow_mut();
+        if !*agreed {
+            self.links.lend(&mut |hosts| store.agree(hosts))?;
+            *agreed = true;
+        }
+        Ok(())
+    }
+
     fn ahead(&self, fours: &[Four]) -> Result<()> {
         ours(self.inner.borrow().store.ahead(fours))
     }
@@ -96,16 +139,16 @@ impl Store for Disk {
         let late = layer == ENGRAM_LAYERS[1];
         check!(late || layer == ENGRAM_LAYERS[0], "layer {layer} has no Engram");
         check!(to.len() == fours.len() * LOOKED, "room for {} numbers, and {} rows", to.len(), fours.len());
+        self.agree()?;
         let On { kernels, stream, .. } = on;
-        let Inner { store, agreed, here, there, there_14 } = &mut *self.inner.borrow_mut();
+        let Inner { store, here, there, there_14, .. } = &mut *self.inner.borrow_mut();
         let mut places = Here { places: here, stream };
-        let found = ours(self.mesh.borrow_mut().hosts(|hosts| {
-            if !*agreed {
-                store.agree(hosts)?;
-                *agreed = true;
-            }
-            store.fetch(hosts, late, fours, &mut places)
-        }))?;
+        let mut found = None;
+        self.links.lend(&mut |hosts| {
+            found = Some(store.fetch(hosts, late, fours, &mut places)?);
+            Ok(())
+        })?;
+        let found = found.ok_or_else(|| Error::new("nobody has asked for the rows"))?;
         let rows = found.tokens.len();
         if rows == 0 {
             return Ok(());

@@ -678,6 +678,19 @@ down('down', 'down', raw_24a, [dict(m=151, tiles=1, group=1, drop=True, keep=Tru
 for name, how in (('', {}), (' early', dict(early=True)), (' with one fence', dict(one_fence=True))):
     down('down with the shared expert' + name, 'down', raw_24a, [dict(shared='expert', drop=True, m=131 if not name else 20, tiles=2 if name else 1, group=2, **how), dict(shared='expert', tiles=2 if 'early' in how else 3, blocks=3, m=20, **how)], flips=12 if not name else 4)
 for name, how in ((' early', dict(early=True)), (' with one fence', dict(one_fence=True)), ('', {})): down('down without it' + name, 'down', raw_24a, [dict(m=12, drop=True, **how), dict(m=12, tiles=3 if not how else 2, **how)], flips=2)
+# Up to 768 rows that the ranks share go another way than more rows: a kernel for the shared expert, and then the one for few rows. The sums have to be the same.
+@test('down, for few rows', cases=[dict(m=30), dict(m=150, tiles=1), dict(m=40, n=20, tiles=1)], seeds=2, flips=12, handover='a row has a counter for each tile of columns, which says whose turn it is to add')
+def _(rng, m, n=7, tiles=2):
+    width = tiles * 256; it = Picks(rng, m, n); it.table('w', [raw(rng, (width, 288)) for _ in it.kinds], 16); it.scales('s', width, 576); b = it.b; del b['ends']
+    b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), shx=fp8(rng, (m, 576)), shxs=scales(rng, (m, 18)), shw=fp8(rng, (width, 576)), shws=scales(rng, (width // 32, 18)), sums=junk(rng, (m, width), np.float32))
+    alone = dict(experts=i32(n), next_64=np.zeros(1, np.uint32), turns_64=np.zeros((m, width // 64), np.uint32), shared=junk(rng, (m, width), np.float32), next_=b.pop('next'), turns=np.zeros((m, tiles), np.uint32), band=junk(rng, (m, width), np.float32))
+    cpp = [Call('rt_linear_mxfp8_mma_tiled_kernel<false, 128, 128, false>', (width // 128, -(-m // 128)), 256, ['shx', 'shxs', 'shw', 'shws', 'shared', m, width, 576, 0, 0, 576, 576, 0, width, 0, 0, 0, 0, 0]),
+           Call('rt_moe_decode_w2_fast_p13c_kernel<576, 2, 2, true, false, false>', 6, 128, ['x', 'xs', 'starts', 'active', 'experts', 'w_at', 'ss_at', 'so_at', 'sums', width, 'next_64', 'rows', 'slots', 'shared', 'turns_64', None, None])]
+    return b | alone, cpp, Call('down', 2, 512, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), NOTHING, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384), NOTHING, 0, False,
+        Slice('band', m * width // 4), Slice('turns'), Slice('sums', m * width // 4), False, Slice('next_', 1), 0, tiles, tiles, width, width, 0, 0, u32s(m, 0, 0, 0, NEVER), NOTHING, 0, NOTHING, 0, 0, 0, False, False, False, False, False, False, True,
+        Slice('shx', m * 36), Slice('shxs', m * 9), Slice('shw', width * 36), Slice('shws', width // 32 * 9), 0, NOTHING, NOTHING]), 65536), tuple(alone), it.links
+
+
 down('down to a band', 'down', band_24a, [dict(header=128, m=20, drop=True), dict(header=128, split=9, shared='band')], flips=4)
 down('down, coded', 'down_coded', band_24a, [dict(header=128, m=20, coded=True, shared='outside', drop=True), dict(header=128, split=9, m=40, coded=True, shared='band outside')])
 down('down for two', 'down_two', two_24a, [dict(two=True, split=13, drop=True, tiles=2, ok=(1, 1, 1)), dict(two=True, split=22, tiles=1, group=1, stride=512, m=41), dict(two=True, split=22, tiles=1, group=1, stride=512, m=41, drop=True, which=2), dict(two=True, split=9, shared='outside', tiles=4, m=14)])

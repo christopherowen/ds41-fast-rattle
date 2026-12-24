@@ -117,7 +117,7 @@ fn answer(words: &mut Words, out: &mut Answers) {
             }
         }
         5 => {
-            let mut cache = Cache::new(words.next() as usize);
+            let mut cache = Cache::new(words.next() as usize).expect("small caches have room");
             for asked in words.many(|words| words.many(Words::long)) {
                 let slots = cache.look(&asked);
                 out.put(slots.len() as u32);

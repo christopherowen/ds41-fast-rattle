@@ -46,7 +46,7 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
                 super::embed(on, weights, pass, layers)?;
             }
             for half in &halves[first..end] {
-                states::keep_means(on, *half, weights.rank, &mut layers.rows, pass, slots)?;
+                states::keep_means(on, *half, 0, weights.rank, &mut layers.rows, pass, slots)?;
                 layers.run(on, *half, weights, slots, pass, engram)?;
             }
             if end == LAYERS {

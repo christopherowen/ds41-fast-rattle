@@ -34,7 +34,7 @@ def sink(of):
     control, state, waves, op, flags, m, split, *_ = of.strip('{}').split()
     assert split == '0'
     # The counter of blocks is `direct_mr_cta_done`.
-    return [control, 1, state, 1, 'ring_control', '~', waves + '+80', 1], [op, flags]
+    return [control, 1, state, 1, 'ring_control', same.ring_bytes // 16, waves + '+80', 1], [op, flags]
 
 # ---------------------------------------------------------------- the batch
 @same.launch('dspark_unpack_meta_slab_kernel')
@@ -398,11 +398,6 @@ def commit_staged(l):
     rows, staged, *windows = l.arguments
     return 'commit_staged', [rows, staged, 24576, *(it for name in windows for it in (name, WINDOW * SLOTS * KEY // 4))]
 
-# These come before a pass that would lose what they need, or after one. What drafts have made waits in a graph's
-# buffer until the slots are cut.
-same.covers('(prefill|decode|verify)_.*|fork.*|resume|image',
-            r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|'
-            r'^([|>] )?ring gather_bf16 ')
 same.host(r'(?<=<- )h_dspark_seed(\+\d+)?', "ds41-fast sends these from vectors")
 
 # How the slot chooses its tokens is still there from its draft.
