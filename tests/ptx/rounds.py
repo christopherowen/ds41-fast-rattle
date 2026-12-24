@@ -28,7 +28,7 @@ HEAD = '# CRATE | KERNEL OF ds41-fast THAT READS THE NUMBER OF BLOCKS | OURS: WH
 
 def table(crate):
     ptx.TESTS.clear(); importlib.import_module(crate)
-    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; asks = {}; pairs = {}; said = {name: ', '.join(it) or why for name, (_, it, why) in kernels(crate).items() if it or why}
+    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; asks = {}; pairs = {}; said = {name: ', '.join(it) or why for name, (_, it, why, _) in kernels(crate).items() if it or why}
     def grid(module, name):
         if (key := (id(module), name)) not in asks: asks[key] = '%nctaid' in module.alone(name)
         return asks[key]

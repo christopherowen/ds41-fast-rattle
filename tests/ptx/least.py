@@ -38,19 +38,19 @@ def holds(relations, known, grid):
     def side(text): return re.sub(r'grid\.([xyz])', lambda it: str(grid['xyz'.index(it[1])] + SHIFT), re.sub(r'(\w+)\.len\(\)', r'\1', text))
     return all(eval(side(it), {'__builtins__': {}}, known) for it in relations)
 
-def least(relations, known, grid):
-    """The smallest grid that is allowed, found one direction after the other."""
+def least(relations, known, grid, steps):
+    """The smallest grid that is allowed, found one direction after the other. `steps` says where only multiples of a number come."""
     grid = list(grid)
     for k, axis in enumerate('xyz'):
         if any(f'grid.{axis}' in it for it in relations):
-            fits = [n for n in range(1, grid[k] + 1) if holds(relations, known, grid[:k] + [n] + grid[k + 1:])]
+            step = steps.get(axis, 1); fits = [n for n in range(step, grid[k] + 1, step) if holds(relations, known, grid[:k] + [n] + grid[k + 1:])]
             if not fits: raise ptx.Wrong(f'no grid up to {tuple(grid)} fits {relations} with {known}')
             grid[k] = fits[0]
     return tuple(grid)
 
 def main(crate, *only):
     sys.argv = sys.argv[:1]; importlib.import_module(crate)
-    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, why) in kernels(crate).items()}; free = {name for name, it in kernels(crate).items() if it[2]}; bad = n = 0
+    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; free = {name for name, it in kernels(crate).items() if it[2]}; bad = n = 0
     rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; answers = {}; code = {}
     def reads(name, what, axis):
         """Whether a kernel asks for its block's number (`ctaid`) in this direction, or for how many there are (`nctaid`)."""
@@ -78,7 +78,9 @@ def main(crate, *only):
                 if relations:
                     known = values(rust, it, names, buffers) | dict(BLOCK=np.prod(it.block).item())
                     if not holds(relations, known, grid): wrong.append(f'{sizes}: the contract refuses the grid {grid} of the test'); continue
-                    try: it.grid = least(relations, known, grid)
+                    it.steps = {axis: int(known.get(step, step)) for axis, step in kernels(crate)[short][3].items()}
+                    if any(grid['xyz'.index(axis)] % step for axis, step in it.steps.items()): wrong.append(f'{sizes}: the grid {grid} of the test is no multiple of {it.steps}'); continue
+                    try: it.grid = least(relations, known, grid, it.steps)
                     except ptx.Wrong as error: wrong.append(f'{sizes}: {error}'); continue
                 for k, axis in enumerate('xyz'):
                     if any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
@@ -104,9 +106,9 @@ def main(crate, *only):
                 except ptx.Wrong: pass
                 it.grid = full
             for at, k in smaller:
-                it = ours[at]; key = it.name, 'xyz'[k]; seen.setdefault(key, False); full = it.grid
-                if full[k] < 2 or seen[key]: continue
-                it.grid = tuple(n - (i == k) for i, n in enumerate(full))
+                it = ours[at]; key = it.name, 'xyz'[k]; seen.setdefault(key, False); full = it.grid; step = it.steps.get('xyz'[k], 1)
+                if full[k] <= step or seen[key]: continue
+                it.grid = tuple(n - step * (i == k) for i, n in enumerate(full))
                 try: fewer = run(rust, ours, buffers, links); seen[key] = any(not np.array_equal(fewer[b], mine[b]) for b in buffers if b not in loose)
                 except ptx.Wrong: seen[key] = True
                 it.grid = full

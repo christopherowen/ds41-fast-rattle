@@ -4,7 +4,7 @@ outside of functions."""
 import functools, glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); CLOSES = {'(': ')', '[': ']', '{': '}'}
-TOKEN = re.compile(r'''\s+|/\*.*?\*/|//\ No\ grid\ in\ the\ contract:\ (?P<free>[^\n]*)|//(?!/(?!/)|!)[^\n]*|(?P<doc>///[^\n]*|//![^\n]*)|(?P<text>[bc]?r(?P<marks>\#*)".*?"(?P=marks)|[bc]?"(?:\\.|[^"\\])*"|b?'(?:\\.[^']*|[^'\\])')
+TOKEN = re.compile(r'''\s+|/\*.*?\*/|//\ No\ grid\ in\ the\ contract[^:\n]*:\ (?P<free>[^\n]*)|//\ Multiples\ of\ (?P<step>\w+)\ along\ (?P<axis>[xyz]):[^\n]*|//(?!/(?!/)|!)[^\n]*|(?P<doc>///[^\n]*|//![^\n]*)|(?P<text>[bc]?r(?P<marks>\#*)".*?"(?P=marks)|[bc]?"(?:\\.|[^"\\])*"|b?'(?:\\.[^']*|[^'\\])')
     |(?P<life>'\w+)|(?P<number>\d[\w]*(?:\.\d[\w]*)?(?:(?<=[eE])[+-]\d+)?)|(?P<name>[A-Za-z_]\w*)|(?P<sign>\.\.=|\.\.\.|<<=|>>=|=>|->|::|\.\.|&&|\|\||[<>=!+*/%&|^-]=|<<|.)''', re.S | re.X)
 
 class Group(tuple):
@@ -16,6 +16,7 @@ def trees(text):
     while at < len(text):
         it = TOKEN.match(text, at); at = it.end()
         if it['free']: open_[-1][1].extend(['#', Group(('[', ['free', it['free']]))])
+        if it['step']: open_[-1][1].extend(['#', Group(('[', ['step', it['axis'], it['step']]))])
         elif it['doc']:
             if it['doc'].startswith('///'): open_[-1][1].extend(['#', Group(('[', ['doc', '=', '"doc"']))])
         elif word := it['text'] or it['life'] or it['number'] or it['name'] or it['sign']:
@@ -133,15 +134,16 @@ def split(some, angles=False):
 
 def walk(some, macros, found, deep=0):
     """Goes through the items of a file or a module, and carries out the calls of macros."""
-    assert deep < 40; at = 0; contract = free = None; is_kernel = False
+    assert deep < 40; at = 0; contract = free = None; steps = {}; is_kernel = False
     while at < len(some):
         it, then = some[at], some[at + 1] if at + 1 < len(some) else None
         if it == '#' and isinstance(then, Group):
             what = then[1][0] if then[1] else ''; is_kernel |= what == 'kernel'
             if what == 'free': free = then[1][1]
+            if what == 'step': steps[then[1][1]] = then[1][2]
             if what == 'launch_contract': contract = split(then[1][1][1])
             at += 2; continue
-        if it == 'macro_rules': at += 4 if some[at + 3][0] == '{' else 5; contract, is_kernel, free = None, False, None; continue
+        if it == 'macro_rules': at += 4 if some[at + 3][0] == '{' else 5; contract, is_kernel, free, steps = None, False, None, {}; continue
         if is_name(it) and then == '!' and isinstance(some[at + 2], Group):
             for rule, body in macros.get(it, ()):
                 known = next(matches(rule, some[at + 2][1]), None)
@@ -156,11 +158,11 @@ def walk(some, macros, found, deep=0):
                 for part in contract or []:
                     if part[0] == 'requires': relations += [joined(one) for one in split(part[2][1])]
                 # `verify` stands beside the contract, and `writes_all_elems` has the launcher compare a length with the grid.
-                found[then] = [next(word for word in one if is_name(word) and word != 'mut') for one in split(given, angles=True)], [one for one in relations if 'grid.' in one] + covers(some, at), free
-            contract, is_kernel, free = None, False, None; at = end + 1; continue
+                found[then] = [next(word for word in one if is_name(word) and word != 'mut') for one in split(given, angles=True)], [one for one in relations if 'grid.' in one] + covers(some, at), free, steps
+            contract, is_kernel, free, steps = None, False, None, {}; at = end + 1; continue
         if isinstance(it, Group) and it[0] == '{':
             if at > 1 and some[at - 2] == 'mod': walk(it[1], macros, found, deep + 1)
-            contract, is_kernel, free = None, False, None
+            contract, is_kernel, free, steps = None, False, None, {}
         at += 1
 
 def covers(some, at):
@@ -184,7 +186,8 @@ def rules(some):
 @functools.cache
 def kernels(crate):
     """For each kernel of a crate the names of its parameters, the relations of its contract that name the grid, and why there are none,
-    if a comment `// No grid in the contract: ...` before the `launch_contract` says so."""
+    if a comment `// No grid in the contract: ...` before the `launch_contract` says so. Last come the directions in which the launch gives
+    only multiples of so many blocks, from comments like `// Multiples of 8 along y: ...`. A contract can't ask for that."""
     files, everywhere, found = {}, {}, {}
     for path in sorted(glob.glob(f'{HERE}/../../kernels/{crate}/src/**/*.rs', recursive=True)):
         with open(path) as file: files[path] = trees(file.read())
@@ -194,4 +197,4 @@ def kernels(crate):
 
 if __name__ == '__main__':
     for crate in sys.argv[1:]:
-        for name, (_, relations, why) in sorted(kernels(crate).items()): print(crate, name, ', '.join(relations) or why or '-')
+        for name, (_, relations, why, _) in sorted(kernels(crate).items()): print(crate, name, ', '.join(relations) or why or '-')

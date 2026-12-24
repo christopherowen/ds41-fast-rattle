@@ -193,6 +193,7 @@ macro_rules! project_in_8 {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Multiples of 8 along y: each group of rows has eight blocks. The contract can't ask for that.
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 5120 * rows, weights.len() == 122880, parts.len() == 192 * rows, scales.len() == rows,
                 24 <= $columns * grid.x, 8 * rows <= $rows * grid.y,
