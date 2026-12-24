@@ -8,7 +8,7 @@
 #                             and PACKS has the four packs
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
 #                             `tests/trace`, and `four` for four.py. The packs go into `/tmp/pack` there: `fake_pack.py`
-#                             makes them. The Sparks' kernel has pages of 64 KiB. It needs `boot.sh` in PATH
+#                             makes them. A kernel `...-64k` has pages of 64 KiB. It needs `boot.sh` in PATH
 # In `live` and `four`, what stands for the GPU runs outside of the emulation, see `outside.hpp`. In the last it can't.
 # All but the last need qemu-aarch64. It gives a program the pages and the order of memory of the computer on which it
 # runs, so it shows no mistake about these. The last has the right pages, but no ARM processor's order of memory either.

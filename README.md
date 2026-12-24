@@ -31,7 +31,7 @@ What there is:
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
 | `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
-| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
+| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
@@ -242,7 +242,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
 | `admit` | 95 of 95, older rule | |
 | `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
 | `begin` | 50 of 50, older rule | |
@@ -252,29 +252,29 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `turn` | 43 of 43, older rule | |
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
-| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
-| `share` | 29 of 29, older rule | |
-| `forwards` | 26 of 26, older rule | |
-| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged |
+| `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
+| `share` | 32 of 32 | 28 ran before the slots had their marks |
+| `forwards` | 26 of 26 | |
+| `drive` | 25 of 25 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7, older rule | |
-| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
-| `stage` | 65 of 65, older rule | |
-| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `pipes` | 7 of 7 | |
+| `lead` | 18 of 18 | |
+| `stage` | 71 of 71 | 64 ran before the slots had their marks |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 66 of 66, older rule | |
+| `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41, older rule | |
-| `talks` | 20 of 20, older rule | |
+| `seat` | 41 of 41 | |
+| `talks` | 20 of 20 | |
 | `links` | 61 of 61, older rule | |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
@@ -344,6 +344,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
   computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
   One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
+  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way.
+  - Two of these tests hold rank 0 for 30 ms before each `ppoll`, so that the movers' next answer is always there already.
+    Five streams run. With the repair, another client had its first word after one pass, 4 times of 4, and rank 0 heard the
+    word to stop before its second order. Without it, the client waited for 353 passes or got nothing within a minute, and the
+    stop came 3 to 11 seconds later than it should. `engine/src/look.rt` has a value that only the look at the clients makes
+    and that each order uses up, so the compiler refuses a loop that skips the clients.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
