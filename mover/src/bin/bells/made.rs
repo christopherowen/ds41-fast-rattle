@@ -6,7 +6,9 @@
 //! are the same ones, and the file has them once.
 //!
 //! If the ranks share the rows, each works out all of attention for its own ones, or puts together what the four have
-//! made. That is 0 too: the quarters of `join` are the same but for `JOIN`, and those of `out` but for `OUT`.
+//! made. That is 0 too: the quarters of `join` are the same but for `JOIN`, and those of `out` but for `OUT`. In such a
+//! pass a rank also gets the keys of the others' rows, and here these are its own ones, turned by its own positions. So
+//! the weights for these passes read nothing of what is turned. For all others, whatever isn't turned back shows.
 
 use mover::check;
 use mover::error::{During, Result};
@@ -40,6 +42,8 @@ const READ: usize = JOINED / RANKS;
 /// another one's quarter in a decode pass makes other numbers.
 const JOIN: [i32; RANKS] = [0, 0, 1, 1];
 const OUT: [f32; RANKS] = [1.0, -1.0, 1.0, -1.0];
+/// The numbers of a key from here on are turned by its position.
+const TURNED: usize = HEAD_WIDTH - 64;
 /// Eight heads share a matrix on the way back to a row.
 const TOGETHER: usize = 8;
 const IN_A_GROUP: usize = TOGETHER * HEAD_WIDTH;
@@ -85,6 +89,18 @@ impl Sparse {
         };
         let of = |row| (0..count).map(|n| value(row, n)).collect();
         Self { columns, rows: (0..rows).map(of).collect(), powers: (0..rows).map(power).collect() }
+    }
+
+    /// The same without the columns that have the turned numbers of a head. It takes others instead.
+    fn without_turned(mut self) -> Self {
+        for row in &mut self.rows {
+            for at in 0..row.len() {
+                while row[at].0 % HEAD_WIDTH >= TURNED || row[..at].iter().any(|its| its.0 == row[at].0) {
+                    row[at].0 -= HEAD_WIDTH - TURNED;
+                }
+            }
+        }
+        self
     }
 
     /// Four times the same rows, times a power of two each.
@@ -210,19 +226,22 @@ pub struct Made {
 }
 
 impl Made {
-    pub fn new(rank: usize) -> Self {
+    /// For passes whose rows the ranks share, or for all others.
+    pub fn new(rank: usize, shared: bool) -> Self {
         // One number, so that all are 1 or -1 and the norm leaves them.
         let keys = Sparse::new("keys", HEAD_WIDTH, HIDDEN, 1, |_| 0, HIDDEN, |_| 0);
         let mut queries = Sparse::new("queries", QUERY, HIDDEN, 3, |_| 0, HIDDEN, |_| 0);
         for (at, row) in keys.rows.iter().enumerate() {
             queries.rows[asked(at)].clone_from(row);
         }
+        let join = Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0);
+        let join = if shared { join.without_turned() } else { join };
         Self {
             rank,
             queries,
             heads: Sparse::one(HEADS * HEAD_WIDTH, QUERY, ASKED, |row| asked(row % HEAD_WIDTH)),
             keys,
-            join: Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0).four_high(JOIN),
+            join: join.four_high(JOIN),
             // Three numbers for what each rank reads of it.
             out: Sparse::new("out", HIDDEN, READ, 3, |_| 0, READ, |row| (row / SCALED % 3) as i32 - 1).four_wide(OUT),
             shared: Expert::new("shared", SCALED),

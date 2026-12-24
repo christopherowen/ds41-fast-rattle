@@ -16,6 +16,7 @@
 //!   at the bell.
 
 use crate::NEAR;
+use mover::model::RANKS;
 use mover_common::memory::before_gpu_sees;
 use mover_ring::layout::{Flag, PEERS, SLOTS, Slot, fault, slot_of};
 use mover_ring::rounds::{Job, Piece, ROOM, check, partner};
@@ -66,6 +67,15 @@ pub struct Came {
     pub bytes: Vec<u8>,
 }
 
+/// How many rows of a prompt each rank has.
+pub struct Dealt(pub [usize; RANKS]);
+
+/// The bytes of a row in the gathers of layers that deal the rows by turns: keys, queries with keys, the entries that a
+/// row has chosen, and what the experts get.
+const GATHERED: [usize; 4] = [528, 1856, 2064, 5328];
+/// And in the swaps, in which each rank gives the others what its heads have made of their rows.
+const SWAPPED: usize = 2112;
+
 /// The first thing that was wrong in this pass, for whoever ends a pass that hangs.
 pub static NOTED: Mutex<Option<String>> = Mutex::new(None);
 
@@ -73,7 +83,7 @@ pub static NOTED: Mutex<Option<String>> = Mutex::new(None);
 enum Ask {
     /// These sends have to come in this order. Unless it is `only` these, others may come between them. `pass` is a
     /// name for messages.
-    Expect { due: Vec<Due>, only: bool, pass: String },
+    Expect { due: Vec<Due>, dealt: Vec<Dealt>, only: bool, pass: String },
     /// The pass has ended. All that came, or what is wrong.
     Settle,
 }
@@ -101,6 +111,7 @@ impl Others {
             numbers,
             held: [const { None }; SLOTS],
             due: VecDeque::new(),
+            dealt: Vec::new(),
             only: true,
             pass: String::new(),
             came: Vec::new(),
@@ -114,10 +125,11 @@ impl Others {
         Ok(Self { ask, said, slab, thread })
     }
 
-    /// Says which sends the next kernels have to make, and whether they make `only` these.
-    pub fn expect(&self, due: Vec<Due>, only: bool, pass: &str) {
+    /// Says which sends the next kernels have to make, and whether they make `only` these. `dealt` has the rows of the
+    /// ranks in the layers in which some have one less than others.
+    pub fn expect(&self, due: Vec<Due>, dealt: Vec<Dealt>, only: bool, pass: &str) {
         // If the thread has ended, `settle` says so.
-        let _ = self.ask.send(Ask::Expect { due, only, pass: pass.into() });
+        let _ = self.ask.send(Ask::Expect { due, dealt, only, pass: pass.into() });
     }
 
     /// After all kernels have ended. What came, or the first thing that was wrong.
@@ -153,6 +165,7 @@ struct Worker {
     numbers: bool,
     held: [Option<Held>; SLOTS],
     due: VecDeque<Due>,
+    dealt: Vec<Dealt>,
     only: bool,
     pass: String,
     came: Vec<Came>,
@@ -188,9 +201,9 @@ impl Worker {
                 asked.recv_timeout(Duration::from_millis(50)).map_err(|error| error == RecvTimeoutError::Disconnected)
             };
             match ask {
-                Ok(Ask::Expect { due, only, pass }) => {
+                Ok(Ask::Expect { due, dealt, only, pass }) => {
                     *NOTED.lock().unwrap_or_else(|error| error.into_inner()) = None;
-                    (self.due, self.only, self.pass, self.last) = (due.into(), only, pass, None);
+                    (self.due, self.dealt, self.only, self.pass, self.last) = (due.into(), dealt, only, pass, None);
                     (self.runs, self.since) = (true, Instant::now());
                 }
                 Ok(Ask::Settle) => {
@@ -408,8 +421,11 @@ impl Worker {
                 continue;
             }
             let mut from = self.outgoing(at, &span(piece.from, piece.len));
-            if op == 6 {
-                repeat_first_row(&mut from);
+            match op {
+                4 => self.repeat_last_row(&mut from, &[SWAPPED], peer),
+                6 => repeat_first_row(&mut from),
+                8 => self.repeat_last_row(&mut from, &GATHERED, self.me),
+                _ => {}
             }
             // SAFETY: as for the zeros, and the bytes are in a list of their own.
             unsafe { to.copy_from_nonoverlapping(from.as_ptr(), from.len()) };
@@ -430,6 +446,22 @@ impl Worker {
             flags.iter().for_each(|flag| raise(&flag.0, seq));
         }
         Ok(())
+    }
+}
+
+impl Worker {
+    /// If `whose` rows in these bytes are one less than others have, the last one there is one that nobody has written.
+    /// This makes it the one before. All rows are of the same token.
+    fn repeat_last_row(&self, bytes: &mut [u8], widths: &[usize], whose: u32) {
+        let short = |Dealt(rows): &Dealt| {
+            let most = rows.iter().copied().max()?;
+            let is_its = bytes.len().is_multiple_of(most) && widths.contains(&(bytes.len() / most));
+            (is_its && rows[whose as usize] + 1 == most && most > 1).then_some(bytes.len() / most)
+        };
+        if let Some(width) = self.dealt.iter().find_map(short) {
+            let end = bytes.len();
+            bytes.copy_within(end - 2 * width..end - width, end - width);
+        }
     }
 }
 

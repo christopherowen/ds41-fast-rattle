@@ -43,7 +43,7 @@ use mover::slab::finish_all;
 use mover::work::{Kind, Rows, SLOTS, Tables, Work};
 use mover::{branches, passes};
 use mover_ring::slab::Slab;
-use others::{Came, Due, Others, What};
+use others::{Came, Dealt, Due, Others, What};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -111,16 +111,9 @@ impl Case {
         Ok(Self { name: name.into(), kind, whole, rows, slots })
     }
 
-    /// This one, or one with up to three rows more, in which no rank has more rows than this one. The upper layers of a
-    /// shared prompt deal the rows by turns, and the last one's rank always has the most. The others answer with what
-    /// this rank sends, so if they had a row more, its bytes would be some that nobody has written.
-    fn with_most_for(mut self, rank: usize) -> Result<Self> {
-        if self.whole && self.kind == Some(Kind::PromptEnd) && self.slots == 1 && self.rows >= plan::SHARED {
-            self.rows += (rank + 1 + RANKS - self.rows % RANKS) % RANKS;
-            self.name = format!("whole-prompt:{}", self.rows);
-            check!(self.rows <= ROWS, "`{}` doesn't fit", self.name);
-        }
-        Ok(self)
+    /// Whether each rank has only some of the rows.
+    fn is_shared(&self) -> bool {
+        self.kind == Some(Kind::PromptEnd) && self.rows >= plan::SHARED
     }
 
     /// How many rows each slot has.
@@ -157,6 +150,13 @@ impl Case {
 
 fn token(slot: usize) -> usize {
     slot % TOKENS
+}
+
+/// How many rows each rank has in the layers in which they take them by turns.
+fn dealt(halves: &[Halves]) -> Vec<Dealt> {
+    let by_turns = halves.iter().filter(|half| half.form == Form::Fourths);
+    let both = by_turns.flat_map(|half| [half.from, half.first].map(|first| (half, first)));
+    both.map(|(half, first)| Dealt(std::array::from_fn(|rank| half.own(rank, first).len()))).collect()
 }
 
 /// The sends of half a layer, in their order, as far as they are known.
@@ -256,6 +256,8 @@ fn asks(rows: usize) -> &'static str {
 /// What the rows of each token have to be.
 struct Right {
     made: Made,
+    /// Whether these weights are for rows that the ranks share.
+    shared: bool,
     known: HashMap<(usize, u8), Vec<f32>>,
 }
 
@@ -423,12 +425,12 @@ impl Given {
         check!((given.rank as usize) < RANKS, "there is no rank {}", given.rank);
         let rank = given.rank as usize;
         if given.cases.is_empty() {
-            let of_rank = |case: &str| Case::read(case).and_then(|case| case.with_most_for(rank));
-            given.cases = CASES.split_whitespace().map(of_rank).collect::<Result<_>>()?;
+            given.cases = CASES.split_whitespace().map(Case::read).collect::<Result<_>>()?;
         }
         for case in &given.cases {
-            let better = case.clone().with_most_for(rank)?;
-            check!(better == *case, "rank {rank} has fewer rows than others in `{}`. Try `{}`", case.name, better.name);
+            // The others answer with what this rank has. If it lacked more than a row, nobody would know theirs.
+            let fits = !case.is_shared() || case.slots > 1 || case.rows % RANKS == 0 || (case.rows - 1) % RANKS == rank;
+            check!(fits, "`{}` works for rank {}, or with rows in fours", case.name, (case.rows - 1) % RANKS);
         }
         Ok(given)
     }
@@ -452,7 +454,7 @@ impl Bench {
         check!(mover.obey(Order::Map { slabs })? == Answer::Done, "there is no memory for pages");
         let slab = slab.borrow_mut().take().ok_or_else(|| Error::new("the mover has no ring"))?;
         let others = Others::start(slab, rank, given.patience, given.numbers).map_err(Error::new)?;
-        others.expect(Vec::new(), false, "warm");
+        others.expect(Vec::new(), Vec::new(), false, "warm");
         mover.obey(Order::Warm)?;
         others.settle().map_err(Error::new)?;
         let known = Tables::new(pages, ROWS);
@@ -492,7 +494,7 @@ impl Bench {
             let ready = Case { kind: Some(Kind::Decode), ..case.clone() };
             self.launch(&ready)?;
             self.others.settle().map_err(Error::new)?;
-            self.others.expect(sends_of_drafter(case.slots), false, &case.name);
+            self.others.expect(sends_of_drafter(case.slots), Vec::new(), false, &case.name);
             let drafts = |slot: usize| Drafting {
                 slot: slot as u32, token: token(slot) as u32, position: 1, depth: 5, sample: SAMPLE,
             };
@@ -505,7 +507,7 @@ impl Bench {
         if case.whole {
             let ring = Rc::clone(&self.all()?.gpu.ring);
             let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();
-            self.others.expect(due, false, &case.name);
+            self.others.expect(due, dealt(&halves), false, &case.name);
             let words = self.known.write(&work);
             self.known.follow(&words)?;
             self.mover.obey(Order::Run { as_many: false, asked, work: words })?;
@@ -515,7 +517,7 @@ impl Bench {
         let halves = vec![half; self.times];
         let ring = Rc::clone(&self.all()?.gpu.ring);
         let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();
-        self.others.expect(due, true, &case.name);
+        self.others.expect(due, Vec::new(), true, &case.name);
         let Loaded { gpu, weights, slots, pass, layers, engram, .. } = self.all()?;
         let on = gpu.on();
         slots.save(on, &work)?;
@@ -538,21 +540,23 @@ fn say(now: &Now, what: String) {
 }
 
 fn run(given: &Given, now: &Now) -> Result<bool> {
-    let (start, made) = (Instant::now(), Made::new(given.rank as usize));
+    let start = Instant::now();
     let path = given.folder.join("bells.ds41");
-    made.write(&path)?;
     let pack = path.to_str().ok_or_else(|| Error::new("the folder's name isn't text"))?.to_owned();
-    let mut right = Right { made, known: HashMap::new() };
     let (mut bench, mut wrong, mut bells) = (None, 0, 0);
     for case in &given.cases {
-        let mut its = match bench.take() {
-            Some(its) => its,
+        // Rows that the ranks share need other weights.
+        let fits = |(_, right): &(Bench, Right)| right.shared == case.is_shared();
+        let (mut its, mut right) = match bench.take().filter(fits) {
+            Some(both) => both,
             None => {
-                let began = Instant::now();
+                let (began, shared) = (Instant::now(), case.is_shared());
                 say(now, "it loads the made-up weights".into());
+                let made = Made::new(given.rank as usize, shared);
+                made.write(&path)?;
                 let its = Bench::new(given, &pack)?;
                 println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-                its
+                (its, Right { made, shared, known: HashMap::new() })
             }
         };
         say(now, format!("{} runs", case.name));
@@ -563,7 +567,7 @@ fn run(given: &Given, now: &Now) -> Result<bool> {
                 let took = began.elapsed().as_secs_f32();
                 let what = if given.numbers { "with the right numbers in" } else { "of which it expected" };
                 println!("{}: {count} sends, {what} {known}, {took:.3} s", case.name);
-                bench = Some(its);
+                bench = Some((its, right));
             }
             Err(what) => {
                 wrong += 1;
