@@ -252,29 +252,29 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `turn` | 43 of 43, older rule | |
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
-| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
-| `share` | 29 of 29, older rule | |
-| `forwards` | 26 of 26, older rule | |
-| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged |
+| `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
+| `share` | 29 of 29 | |
+| `forwards` | 26 of 26 | |
+| `drive` | 21 of 21 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7, older rule | |
-| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
-| `stage` | 65 of 65, older rule | |
-| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `pipes` | 7 of 7 | |
+| `lead` | 8 of 8 | Two more don't fit today's code |
+| `stage` | 65 of 65 | |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 66 of 66, older rule | |
+| `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41, older rule | |
-| `talks` | 20 of 20, older rule | |
+| `seat` | 41 of 41 | |
+| `talks` | 20 of 20 | |
 | `links` | 61 of 61, older rule | |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
