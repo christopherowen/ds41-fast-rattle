@@ -23,7 +23,7 @@
 =>
             Err(_) => _ = keep(running),
 ----
-        check!(!self.has_lost(), "the disk didn't answer, and may still write into the buffer");
+        check!(!self.has_lost(), "{error}, and may still write into the buffer");
 =>
 ----
         let fillers = if self.fills { fillers_for(pieces.len() as u32, uring.entries()) } else { 0 };

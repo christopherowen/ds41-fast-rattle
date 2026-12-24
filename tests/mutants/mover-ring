@@ -36,8 +36,14 @@
 =>
                 Ok(is_up(&slot.phase[next].0, seq))
 ----
+                Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
+            })?;
+        }
         self.last_in_phases = Some((seq, both));
 =>
+                Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
+            })?;
+        }
 ----
                     if state[wave] == Wave::Waiting && (one || is_up(&slot.wave_ready[wave].0, seq)) {
 =>
@@ -89,9 +95,9 @@
 =>
                 let some = theirs.min(part.len());
 ----
-                if score > candidate.score || (score == candidate.score && token < candidate.token) {
+        if score > self.score || (score == self.score && token < self.token) {
 =>
-                if score > candidate.score {
+        if score > self.score {
 ----
             let (from, to) = (me >> step, (me >> step) ^ 1);
 =>
