@@ -279,7 +279,7 @@ class Switch(whole.Whole):
 
 # What `whole.py` tests there is for the toys.
 for one in dir(whole.Whole):
-    if one.startswith('test_'): setattr(Switch, one, None)
+    if one.startswith('test_') and one not in vars(Switch): setattr(Switch, one, None)
 
 
 class Ring(Switch):
