@@ -11,8 +11,11 @@ What a client should get is computed apart: `tests/play/alone.cpp` runs the toy 
 script writes the prompts, reads the tokens and cuts the text by itself. So nothing here asks the engine what is
 right.
 
-Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if
-they are compiled already."""
+Environment: `SLOWER=5` gives everything five times as long, as an engine in QEMU's user mode needs it. `STAND_INS` is a
+directory with `mover` and `alone`, if they are compiled already. `REQUESTS=4000` is how many requests the test of the
+memory sends. `STARVE=20,1000` lets rank 0 run for 20 ms and halts it for 1000, again and again, in the test in which
+it gets no CPU. That one runs only if everything has longer. `STRACE` is how to call strace, for the tests that hold
+rank 0 at one of its calls. Without strace they are left out, and in QEMU they can't work."""
 
 import codecs
 import contextlib
@@ -40,6 +43,7 @@ PORT, MEETING = 18299, 29710
 SLOWER = int(os.environ.get('SLOWER', 1))
 # The time for things that take a moment. The machine may be busy.
 SOON = 60 * SLOWER
+STRACE = os.environ.get('STRACE') or shutil.which('strace')
 
 SSH = '''#!/bin/bash
 # HOST COMMAND: the host is a directory.
@@ -338,8 +342,8 @@ class Whole(unittest.TestCase):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
     def start(self, words=FEW, bad=0, told=(), **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a prompt
-        and what the toy says after it."""
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a
+        prompt and what the toy says after it."""
         self.model = Model(self.built / 'alone', words)
         self.addCleanup(self.model.close)
         # Each answer is a line of sums and tokens.
@@ -394,6 +398,26 @@ class Whole(unittest.TestCase):
         self.assertEqual((status, ends), (0, 4), said + self.logs())
         for rank in range(4): self.assertIn('the mover ended with 0, the engine with 0', self.log(rank), self.logs())
         self.nothing_runs()
+
+    # ---- Rank 0, held at one of its calls
+
+    def hold(self, *holds, others=()):
+        """From the next start on, strace writes down the calls of rank 0 and holds some of them: `holds` says which, as
+        its `inject` does. `others` is the same for the other ranks."""
+        for rank in range(4):
+            here = self.home(rank) / 'ds41-run'
+            if not (here / 'held').exists(): (here / 'engine').rename(here / 'held')
+            # `start.sh` wants the same engine on all ranks, so what differs is in a file of its own.
+            (here / 'holds').write_text(' '.join(f'-e inject={one}' for one in (others if rank else holds)))
+            # With -D the engine keeps its process and strace is another one, so signals go to the engine.
+            self.write(here / 'engine', '#!/bin/bash\n'
+                f'here=$(dirname "$0")\nexec {STRACE} -D -s 0 $(< "$here/holds") -o "$here/calls" --argv0="$0" '
+                '-e trace=write,ppoll,getrandom,sendto,recvfrom,exit_group "$here/held" "$@"\n')
+
+    def calls(self):
+        """The calls of rank 0 since its start, without the end that strace gives a line on."""
+        lines = (self.home(0) / 'ds41-run' / 'calls').read_text(errors='replace').splitlines()
+        return [line for line in lines if '(' in line]
 
     # ---- The three interfaces, whole and as streams
 
@@ -717,6 +741,27 @@ class Whole(unittest.TestCase):
         self.assertEqual(failures, [], self.logs())
         self.assertEqual(count[0], clients * each)
 
+    def memory(self):
+        """How many KiB of its own each rank's engine has in memory."""
+        found = []
+        for rank in range(4):
+            said = Path(f'/proc/{self.child(rank, "engine")}/status').read_text()
+            found.append(int(re.search(r'RssAnon:\s+(\d+) kB', said)[1]))
+        return found
+
+    def test_the_memory_stays_the_same(self):
+        self.start()
+        count, seen = max(1, int(os.environ.get('REQUESTS', 512)) // 64), [self.memory()]
+        # Eight times the same requests, each time from eight clients. The first time is the one that needs new memory.
+        for turn in range(8):
+            self.at_once(8, count)
+            seen.append(self.memory())
+            print(f'after {(turn + 1) * 8 * count} requests: {seen[-1]} KiB', file=sys.stderr, flush=True)
+        for rank in range(4):
+            grown = seen[-1][rank] - seen[2][rank]
+            self.assertLess(grown, 1024 + seen[2][rank] // 50, f'rank {rank}, in KiB: {[one[rank] for one in seen]}')
+        self.stop()
+
     def test_the_same_start_again(self):
         self.start()
         dice = random.Random(3)
@@ -772,6 +817,113 @@ class Whole(unittest.TestCase):
         self.at_once(6)
         self.stop()
 
+    def starve(self, enough, most):
+        """Halts rank 0 again and again, so that it gets hardly any CPU. It ends when an answer of another rank has lain
+        in its socket for `enough` seconds, or after `most` seconds. Gives the longest time that one lay there."""
+        runs_for, halted = (int(number) / 1000 for number in os.environ.get('STARVE', '20,1000').split(','))
+        # Rank 0 has a port for each other rank.
+        pid, links = self.child(0, 'engine'), tuple(f':{MEETING + 100 + rank:04X}' for rank in (1, 2, 3))
+        began, since, before, longest = time.time(), None, None, 0
+        try:
+            while longest < enough and time.time() - began < most:
+                os.kill(pid, signal.SIGSTOP)
+                # Rank 0 reads its own mover's answers in the same look. As long as it reads nothing, it hasn't looked.
+                read = Path(f'/proc/{pid}/io').read_text().split('syscr: ')[1].split()[0]
+                rows = [line.split() for line in Path('/proc/net/tcp').read_text().splitlines()[1:]]
+                waits = any(row[1].endswith(links) and row[3] == '01' and int(row[4].split(':')[1], 16) for row in rows)
+                if not waits or read != before: since = time.time() if waits else None
+                before = read
+                time.sleep(halted)
+                if since: longest = max(longest, time.time() - since)
+                os.kill(pid, signal.SIGCONT)
+                time.sleep(runs_for)
+        finally:
+            with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGCONT)
+        return longest
+
+    @unittest.skipUnless(SLOWER > 1, 'natively rank 0 looks whenever it runs; the tests with strace cover it')
+    def test_a_rank_0_without_a_cpu(self):
+        """Rank 0 gets hardly any CPU while it prepares long requests. The other ranks have 30 seconds for an answer,
+        and theirs lie in its sockets for longer than that. So it has to look there before it calls a rank late.
+
+        What this doesn't cover:
+        - The engine as it runs natively. There rank 0 gets to its sockets each time that it runs, even for 1 ms, so no
+          answer lies there for long.
+        - The last order, for which there are only 3 seconds.
+        - A request that comes in several parts while a turn takes longer than the 30 seconds that it has.
+        - Another rank, or a whole computer, that gets no CPU."""
+        self.start()
+        dice, gone, found = random.Random(5), [], []
+
+        def halt():
+            # If rank 0 ends meanwhile, nothing is found.
+            with contextlib.suppress(OSError): found.append(self.starve(35, 300 * SLOWER))
+
+        thread = threading.Thread(target=halt)
+        for prompt, events in [('short', 3), ('short', 10), *[(words(dice, 60000), 0)] * 6]:
+            path, body, _, _ = self.request(dice, 'text', True, prompt=prompt, most=30, sampled=False)
+            body = {**body, 'max_tokens': 90000 - len(prompt), 'ignore_eos': True}
+            gone.append(Answer(path, body, limit=900 * SLOWER))
+            if events: gone[-1].until(events)
+            if len(gone) == 2: thread.start()
+        thread.join()
+        self.assertTrue(found, 'rank 0 has ended' + self.logs())
+        self.assertGreater(found[0], 30, 'rank 0 looked too often, so this shows nothing')
+        for answer in gone: answer.leave()
+        self.works()
+        self.at_once(6)
+        self.stop()
+
+    @unittest.skipUnless(STRACE, 'this needs strace')
+    def test_held_in_a_turn(self):
+        """Rank 0 is held for 35 seconds while it prepares a request and the others work on an order. They have 30 for
+        that. Their answers are there when it goes on, so it has to look before it calls anyone late."""
+        # `prepare` asks for a random number, and the third is the second request's. This request is a stream, so rank
+        # 0 sends the start of it before it looks at its sockets, and each `sendto` takes 1 ms here. That is too long
+        # for a wait that ends 20 microseconds after the turn began. The others answer late, so that rank 0 waits for
+        # them when it is held.
+        self.hold('getrandom:delay_enter=35000000:when=3', 'sendto:delay_exit=1000',
+                  others=['sendto:delay_enter=50000'])
+        self.start()
+        dice = random.Random(9)
+        path, body, _, _ = self.request(dice, 'text', True, prompt='a stream', most=300, sampled=False)
+        stream = Answer(path, {**body, 'max_tokens': 90000, 'ignore_eos': True}, limit=200 * SLOWER)
+        stream.until(20)
+        path, body, tokens, want = self.request(dice, 'text', True, prompt='another one', most=20, sampled=False)
+        self.check(Answer(path, body, limit=200 * SLOWER).whole(), want, tokens, 'text', True)
+        calls = self.calls()
+        held = next(at for at, line in enumerate(calls) if 'getrandom(' in line and 'DELAYED' in line)
+        # Each rank answers with a message that begins with 12 bytes.
+        links = {line.split(',')[0][9:] for line in calls
+                 if line.startswith('recvfrom(') and line.split(',')[2] == ' 12'}
+        last = {}
+        for line in calls[:held]:
+            name, _, rest = line.partition('(')
+            if rest.split(',')[0] in links: last[rest.split(',')[0]] = name
+        self.assertIn('sendto', last.values(), 'no rank owed an answer when rank 0 was held, so this shows nothing')
+        stream.until(60)
+        stream.leave()
+        self.works()
+        self.stop()
+
+    @unittest.skipUnless(STRACE, 'this needs strace')
+    def test_held_at_the_last_order(self):
+        """Rank 0 is held for 5 seconds after it told its own mover to stop. There are only 3 for that order, and all
+        have done it when rank 0 goes on. How many orders come before the last can differ, so it may take some tries."""
+        self.hold()
+        self.start()
+        self.works()
+        self.stop()
+        for _ in range(6):
+            orders = sum(line.startswith('write(') for line in self.calls())
+            self.hold(f'write:delay_exit=5000000:when={orders}')
+            self.start()
+            self.works()
+            self.stop()
+            last = [line for line in self.calls() if line.startswith('write(3,')][-1]
+            if 'DELAYED' in last: return
+        self.fail('rank 0 was never held at its last order, so this shows nothing')
+
     def test_what_is_refused(self):
         self.start()
         for path, body, status in (
@@ -826,6 +978,8 @@ class Whole(unittest.TestCase):
                 text = text_of(self.model.says(tokens, 90000, body['seed'], stop=1 << 31))
             found.append((kind, streams, Answer(path, body, limit=limit), text))
             if text and streams: found[-1][2].until(20)
+        # Rank 0 reads its clients in turn. When it has answered a later one, it has read all of these.
+        self.numbers()
         return found
 
     def hear_of_the_end(self, found):

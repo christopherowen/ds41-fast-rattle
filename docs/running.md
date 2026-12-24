@@ -233,3 +233,21 @@ differs. If a rank ends, all end, and it shows the last lines of each. The logs 
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
    (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
 5. **Then** how fast it is. Before 4 there is no point in it.
+
+## If it ends by itself
+
+A client only gets the original's words, `engine step failed (rc=-6)`, whatever the reason is. **The reason is in rank 0's log**,
+in one of the last lines that begin with `engine:`. If one rank ends, all do, so the other logs often say just that rank 0 is
+gone.
+
+| What rank 0's log says | What it means | Where to look next |
+| :--- | :--- | :--- |
+| `rank 2 doesn't answer` | Rank 0's mover has 60 s for an order. Once it is done, the others have 30 s more. For loading it is 600 s each. All that weren't done are named, one in each line | The log of the rank that is named. If it is all of them, one GPU has probably kept the others waiting: each rank's mover says what it was at |
+| `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log |
+| `a rank or the mover of rank 0 is gone` | The same, seen when the next order was to go out | The log that ends first |
+| `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
+| `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
+| `the network cards of rank 2 can't be used`, `… don't fit to the others` | The cards, their names or the map | [Trying the network](#trying-the-network-before-the-engine) |
+| `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
+| `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
+| `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
