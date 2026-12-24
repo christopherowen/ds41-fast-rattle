@@ -1,0 +1,95 @@
+from Rattle.masks.specs.Faults use reduced_score
+from Rattle.masks.types use fault-Fault as Fault, fault-Score as Score, session-Session as Session, session-Decision as Decision, session-Advance as Advance
+from Rattle.masks.specs.Sessions use committed, after_advance, advanced, is_it
+from Prim.Native.Nat use ℕ, ◌*◌, ◌%◌, ◌/◌, ◌+◌, ◌<◌
+from Rattle.wire.specs use wide, wide_words
+from Rattle.masks.specs.Reduced use decide, fits_rows, read_row, row_consistent, validated
+from native.Bool use eqb, ltb
+from native.List use length, drop, drop_left, length-append
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub encoded : List (ℕ × ℕ) → List ℕ
+encoded [] = []
+encoded ((t , b) ∷ later) = t ∷ (wide_words b ++ encoded later)
+
+pub size : (rows : List (ℕ × ℕ)) → length (encoded rows) ≡ 3 * length rows
+size [] = refl
+size ((t , b) ∷ later) = omega (size later)
+
+pub whole : (b : ℕ) → b % 4294967296 + 4294967296 * (b / 4294967296) ≡ b
+whole b = omega
+
+-- For every prefix and suffix, the selected row has exactly its own token and score bits.
+pub recovered : (before later : List (ℕ × ℕ)) (t b n : ℕ) →
+    n ≡ length before + 1 + length later → n < 193 →
+    read_row (encoded before ++ (t ∷ (wide_words b ++ encoded later))) n (length before) ≡ some (t , b)
+recovered before later t b n count small =
+    let tail = t ∷ (wide_words b ++ encoded later) in
+    let ok : fits_rows (length (encoded before ++ tail)) n ≡ true =
+        grind (length-append (encoded before) tail, size before, size later, count, small) in
+    let inside : ltb (length before) n ≡ true = grind_qf only count in
+    let skip : drop (3 * length before) (encoded before ++ tail) ≡ tail =
+        grind (size before, drop_left (encoded before) tail) in
+    rw (ok) (rw (inside) (rw (skip) (rw (whole b) refl)))
+
+pub bad_size : (words : List ℕ) (n i : ℕ) → eqb (length words) (3 * n) ≡ false → read_row words n i ≡ none
+bad_size words n i bad = grind_qf only bad
+
+pub too_many : (words : List ℕ) (n i : ℕ) → 192 < n → read_row words n i ≡ none
+too_many words n i big = grind_qf only big
+
+pub outside : (words : List ℕ) (n i : ℕ) → ltb i n ≡ false → read_row words n i ≡ none
+outside words n i out = grind_qf only out
+
+pub absent_valid : (b : ℕ) → reduced_score b ≡ Score.Valid → row_consistent 4294967295 b ≡ false
+absent_valid b ok = rw (ok) refl
+pub empty : (t b : ℕ) → reduced_score b ≡ Score.FiniteLow → row_consistent t b ≡ eqb t 4294967295
+empty t b low = rw (low) refl
+pub invalid : (t b : ℕ) → reduced_score b ≡ Score.Invalid → row_consistent t b ≡ eqb t 4294967295
+invalid t b bad = rw (bad) refl
+pub valid : (t b : ℕ) → reduced_score b ≡ Score.Valid → row_consistent t b ≡ ltb t 129280
+valid t b good = rw (good) refl
+
+pub bad_pair : (t b : ℕ) → row_consistent t b ≡ false → validated (some (t , b)) ≡ none
+bad_pair t b bad = rw (bad) refl
+
+-- Selecting this row has exactly the result of committing its own fields.
+pub same_decision : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (prior : Fault) (i : Bool) (left : ℕ)
+    (before later : List (ℕ × ℕ)) (t b n : ℕ) →
+    n ≡ length before + 1 + length later → n < 193 → row_consistent t b ≡ true →
+    decide v end s d prior i left
+        (validated (read_row (encoded before ++ (t ∷ (wide_words b ++ encoded later))) n (length before)))
+        ≡ some (committed v end s d prior i b t left)
+same_decision v end s d prior i left before later t b n count small ok =
+    rw (recovered before later t b n count small) (rw (ok) refl)
+
+-- A dead end in advance is distinct from a score failure. No score class encodes Uncertified.
+abbrev pub observed : Decision → Option Score
+observed Decision.BadScore = some Score.Invalid
+observed Decision.MaskFailed = some Score.FiniteLow
+observed Decision.Uncertified = none
+observed _ = some Score.Valid
+
+pub reached : (t : ℕ) (a : Bool) (left : ℕ) (next : Advance) →
+    observed (after_advance t a left next) ≡ some Score.Valid
+reached t a left Advance.DeadEnd = refl
+reached t a left Advance.Complete = refl
+reached t a left (Advance.Continue s) = go (eqb left 1)
+  where
+    go : (last : Bool) → observed (cond last (Decision.Length t a) (Decision.Take t a s)) ≡ some Score.Valid
+    go true = refl
+    go false = refl
+
+-- For a fresh request without test injection the decision identifies the reduced score class exactly.
+pub decision_class : (v : List (List ℕ)) (end : ℕ) (s : Session) (d : Option ℕ) (b t left : ℕ) →
+    observed (committed v end s d Fault.Clear false b t left) ≡ some (reduced_score b)
+decision_class v end s d b t left = go (reduced_score b) refl
+  where
+    go : (c : Score) → reduced_score b ≡ c →
+        observed (committed v end s d Fault.Clear false b t left) ≡ some c
+    go Score.FiniteLow low = rw (low) refl
+    go Score.Invalid bad = rw (bad) refl
+    go Score.Valid good = rw (good) (reached t (is_it d t) left (advanced v end s t))

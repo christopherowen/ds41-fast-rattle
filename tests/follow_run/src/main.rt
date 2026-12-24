@@ -2,6 +2,7 @@
 #![targets("x86_64-linux")]
 
 use masks::fault::Fault;
+use masks::pass::{follow, Stop};
 use masks::session::{Decision, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
@@ -43,6 +44,11 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
         Some(grammar) => Some(Session::new(grammar, until)),
         None => None,
     };
+    // Whole passes carry their own budgets. The old row-by-row format still uses budget above.
+    if rows == NO_TOKEN {
+        passes(session, vocabulary, input, at, output);
+        return;
+    }
     let mut more = false;
     while rows > 0 && *at < input.len() {
         // 0 continues a pass. 1 starts one. 2 also asks for the first mask of that pass.
@@ -216,4 +222,89 @@ fn write_output(output: &[u8]) -> u8 {
         rest = rest.split_at(count).1;
     }
     0
+}
+
+fn frame(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
+    let (mut words, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        words.push(next(input, at));
+        left -= 1;
+    }
+    words
+}
+
+fn checked_frame(input: &Vec<u8>, at: &mut usize) -> Option<Vec<u32>> {
+    let mut check = *at;
+    let count = next(input, &mut check) as usize;
+    if *at > input.len() || input.len() - *at < 4 || check > input.len() || count > (input.len() - check) / 4 {
+        *at = input.len();
+        return None;
+    }
+    Some(frame(input, at))
+}
+
+/// The all-ones row count selects whole passes. The session carries across them.
+fn passes(
+    mut_session: Option<Session>, vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>,
+) {
+    let mut live = mut_session;
+    let mut left = next(input, at);
+    while left > 0 && *at < input.len() {
+        let budget = next(input, at);
+        let prior = match next(input, at) {
+            0 => Fault::Clear,
+            1 => Fault::NonFinite,
+            2 => Fault::Uncertified,
+            _ => Fault::Grammar,
+        };
+        let injected = match optional(next(input, at)) {
+            Some(i) => Some(i as usize),
+            None => None,
+        };
+        let Some(drafts) = checked_frame(input, at) else { put(output, 7); break };
+        let Some(words) = checked_frame(input, at) else { put(output, 7); break };
+        let Some(session) = live else {
+            put(output, 6);
+            break;
+        };
+        live = match follow(session, vocabulary, drafts.as_slice(), words.as_slice(), budget as usize, prior, injected) {
+            Err(session) => {
+                put(output, 7);
+                Some(session)
+            }
+            Ok(taken) => {
+                let count = taken.tokens.len();
+                if count > 9 || taken.accepted > count {
+                    put(output, 6);
+                    break;
+                }
+                put(output, 0);
+                put(output, taken.accepted as u32);
+                put(output, count as u32);
+                for token in &taken.tokens {
+                    put(output, *token);
+                }
+                match taken.stop {
+                    Stop::Next(s) => {
+                        put(output, 0);
+                        mask(&s, vocabulary, output);
+                        Some(s)
+                    }
+                    Stop::Complete => { put(output, 1); None }
+                    Stop::Length => { put(output, 2); None }
+                    Stop::Failed(cause) => {
+                        put(output, match cause {
+                            Fault::Clear => 6,
+                            Fault::NonFinite => 3,
+                            Fault::Uncertified => 4,
+                            Fault::Grammar => 5,
+                        });
+                        None
+                    }
+                }
+            }
+        };
+        left -= 1;
+    }
+    put(output, 9);
 }
