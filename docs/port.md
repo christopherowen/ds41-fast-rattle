@@ -464,6 +464,19 @@ which NVIDIA's `main` doesn't have:
 | `CUDA_OXIDE_PTX_VERSION`, `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
 
+**Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
+`unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks
+write the same place (`disjoint_writes`) isn't proved. The tests in `tests/ptx` show it for their cases, with a detector for races.
+Two things are missing in cuda-oxide:
+
+- Its model of a launch doesn't say that a block's number is below the number of blocks (`validThread`). Without that, block 5 of
+  4 would write where block 1 does in its next round.
+- Its rule for products (`tryMulOrderSplit`) wants factors that come from the thread's own numbers. Here one is the round, which
+  is the variable of a loop.
+
+The kernels would also have to compute a row's place from the round in each round, where they now add to the last one. Lean forgets
+what such a sum was. This changes their PTX, so all three come after the first start.
+
 ## Rules
 
 1. A part is done when its proofs check, it matches the C++ in a differential test, and deliberate bugs make the

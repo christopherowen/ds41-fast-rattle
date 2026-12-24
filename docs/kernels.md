@@ -29,6 +29,7 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
      refused.
    - `tests/ptx/rounds.py` lists what each kernel does whose C++ asks for the number of blocks, in `kernels/rounds.txt`.
      It fails for one that has nothing. `tests/ptx/one_block.py` tries each kernel with a single block.
+   - `tests/ptx/tested.py` says which kernels have the PTX that their tests passed with, and which have to be tested again.
 5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
    Try it for a kernel without tensor cores or asynchronous copies. Give up on it when the proof takes over a minute.
 6. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an
