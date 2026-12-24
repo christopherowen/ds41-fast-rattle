@@ -5,10 +5,10 @@ It checks the answers, that each call that fails reaches the engine as the last 
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,
 apart from `mover/src/orders.rs`. It does all that as each rank, for which `{rank}` in its arguments stands.
 """
-import os, re, struct, subprocess, sys
+import os, re, struct, sys
 from concurrent.futures import ThreadPoolExecutor
 import ranks
-from failures import calls_of, each_failure
+from failures import calls_of, each_failure, run_once
 
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
 KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
@@ -32,7 +32,7 @@ def load(rank=RANK, name=pack):
 def give(data, fail='', out=out):
     """Sends all bytes and ends the pipe. The status, the answers, and what the mover printed last."""
     env = {**os.environ, 'TRACE_FAIL': fail, 'TRACE_OUT': out}
-    done = subprocess.run(program, input=data, env=env, capture_output=True)
+    done = run_once(program, input=data, env=env)
     answers, rest = [], done.stdout
     while rest:
         kind, count = struct.unpack_from('<2I', rest)
