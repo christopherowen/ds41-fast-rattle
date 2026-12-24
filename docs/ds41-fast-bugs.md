@@ -50,6 +50,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
+| 38 | [Special tokens in an answer take a minute](#38-special-tokens-in-an-answer-take-a-minute) | A core is busy for a minute or for hours | Confirmed | Yes, for anybody who may send a request | Open |
 
 ## 1. Some long continuations are refused
 
@@ -447,7 +448,7 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
 | `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
 | `front/src/main.rs:423` | **Confirmed** by running it beside Python 3.12. `python_number` takes its digits from Rust's `{:e}`. If a float is as near to one shortest text as to the other, Rust takes the upper one, and Python the one with an even last digit. Of 20,003 such numbers, 10,054 differed, all of those where the lower text ends with an even digit. So `268932996858768.125` becomes `268932996858768.13`, and `json.dumps` writes `.12`. It takes a number with at least 16 digits. By reading, such a number gets into the prompt from the arguments of an earlier call (`:853`), the schema of a tool (`:926`) or a `response_format` (`:1062`). There the model reads another last digit than from DeepSeek's template, which uses `tojson`. The port does the same for now |
-| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured there. The port did the same at first, and took 2.4 s for 32,768 of both |
+| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With thousands of both in one request that takes long. **Confirmed** by `tests/stall_diff.rs`: a request of 1 MB with 8,594 calls, and their answers in another order, took 7.5 s on a busy host. The time grows with the square of the number. The port did the same at first, and now takes 0.11 s |
 | `front/src/responses.rs:815`, `:1049` | If the model writes the argument `input` of a custom tool twice, the pieces of the stream are those of the first one, and `done` and the finished call have the last one. A client that puts the pieces together calls the tool with something else than one that waits |
 | `src/runtime/37_early_work.cuh:274` | If one rank can't record the graph for the rows after a decode pass, it launches these kernels one by one from then on. All four ranks work in step, so all become slower, but only that rank prints a line. The start doesn't compare it. The text stays the same |
 | `src/runtime/32_dspark_draft.cuh:1735` | The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
@@ -487,6 +488,21 @@ scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kerne
 [The comparison](../mover-engram/README.md#the-rows-on-one-gpu) also checks the stand-in, which used to follow the CPU.
 
 **Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
+
+## 38. Special tokens in an answer take a minute
+
+**Confirmed** by `tests/stall_diff.rs`. An earlier answer of the model may contain eight special tokens, such as `<｜box｜>`.
+`push_assistant_content` (`front/src/encoding1214.rs:54`) searches for all eight, takes the first one that it finds, and
+begins anew behind it. Those that don't occur are searched up to the end of the text each time. So the time grows with the
+square of the length.
+
+A request of 1 MB, with a text and thoughts of the model that consist of `<｜box｜><｜/box｜>` only, took 59.7 s on a busy
+host. The port took 0.16 s. With 256 KB it was 3.7 s. Up to 32 MB are accepted, and the length of the prompt is only
+checked after this. That would take about 1,000 times as long as 1 MB, but nobody has run it. Each request has a thread of
+its own, so the others go on, with one core less for each such request. The names and values in the arguments of earlier
+calls take the same way (`:456`, `:458`).
+
+A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
 ## Kernels that nothing launches
 
