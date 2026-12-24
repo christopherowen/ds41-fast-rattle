@@ -76,4 +76,4 @@ self.came = mean(self.came, brought - ONE, self.parts);
 ----
             self.guesses = if self.guesses < 10 { self.guesses + 1 } else { 10 };
 =>
-
+            self.guesses = if self.guesses < 10 { self.guesses } else { 10 };

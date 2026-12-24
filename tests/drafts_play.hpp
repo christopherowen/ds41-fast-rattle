@@ -51,7 +51,7 @@ struct Slot {
 struct Limits { int places, rows, heads; };
 
 struct Pass {
-    bool near = false, tie = false;
+    bool near = false;
     size_t play;
     std::vector<Slot> planned;
     std::vector<int> counts, finer; // the shares, and what they would be if the C++ counted in doubles
@@ -179,18 +179,37 @@ double accepted_with(float pi, float sure, float temperature, int depth) {
     return 1 / (1 + std::exp(-(w[0] + w[1] * logit(pi) + w[2] * logit(sure) + (depth == 0 ? w[3] : 0))));
 }
 
-// `profiled_budget::plan` once more, in doubles. `tie` says that two rates were as close as the floats of `step_ms` and
-// `expected` can't tell apart: each has 24 digits, and five of them are rounded for one rate.
-std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most, float mean,
-                                 uint64_t epoch, const ds41::profiled_budget::CostTable& cost, bool* tie) {
+// A setting of the cost table as it is written: a float has it only nearly.
+double written(float x) { return std::round(double(x) * 1000) / 1000; }
+
+// `CostTable::step_ms` in doubles, for up to 192 rows and the default table without `wide`. `drafter` is what
+// `overhead_per_draft_ms` adds for all slots together.
+double time_in_doubles(const ds41::profiled_budget::CostTable& cost, int rows, int slots, double drafter, double mean) {
+    using namespace ds41::profiled_budget;
+    const int m = std::max(1, std::min(rows, kKnotRows.back())), c = std::max(2, std::min(slots, kAnchorConc.back()));
+    size_t k = 1, a = 1;
+    while (k + 1 < kKnotRows.size() && m > kKnotRows[k]) ++k;
+    while (a + 1 < kAnchorConc.size() && c > kAnchorConc[a]) ++a;
+    const double along = double(m - kKnotRows[k - 1]) / (kKnotRows[k] - kKnotRows[k - 1]);
+    const double across = double(c - kAnchorConc[a - 1]) / (kAnchorConc[a] - kAnchorConc[a - 1]);
+    const auto at = [&](size_t line) {
+        return written(cost.ms[line][k - 1]) + along * (written(cost.ms[line][k]) - written(cost.ms[line][k - 1]));
+    };
+    const double more = rows > kKnotRows.back() ? written(cost.tail_ms_per_row) * (rows - kKnotRows.back()) : 0;
+    return at(a - 1) + across * (at(a) - at(a - 1)) + more + written(cost.overhead_ms) + drafter
+           + written(cost.ctx_ms_per_1k) * std::min(mean, double(cost.ctx_max_tokens)) / 1000;
+}
+
+// `profiled_budget::plan` once more, in doubles.
+std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most,
+                                 double mean, double drafter, uint64_t epoch, const ds41::profiled_budget::CostTable& cost) {
     const int slots = int(chances.size()), first = int(epoch % uint64_t(slots));
-    int available = slots, drafting = 0;
-    for (const auto& list : chances)
-        available += std::min(int(list.size()), deepest), drafting += std::min(int(list.size()), deepest) > 0;
+    int available = slots;
+    for (const auto& list : chances) available += std::min(int(list.size()), deepest);
     const int cap = std::max(slots, std::min({available, rows_most, ds41::profiled_budget::kExtMaxRows}));
     std::vector<int> now(chances.size(), 0), best = now;
     std::vector<double> before(chances.size(), 1.0);
-    double expected = slots, most = slots, time = cost.step_ms(slots, slots, drafting, mean);
+    double expected = slots, most = slots, time = time_in_doubles(cost, slots, slots, drafter, mean);
     for (int rows = slots + 1; rows <= cap; ++rows) {
         int win = -1;
         double with = 0;
@@ -203,8 +222,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
         if (win < 0 || with <= 0) break;
         ++now[size_t(win)], before[size_t(win)] = with, expected += with;
         if (!ds41::profiled_budget::feasible_rows_ext(rows, cap)) continue;
-        const double ms = cost.step_ms(rows, slots, drafting, mean);
-        *tie |= std::fabs(expected * time / (most * ms) - 1) < 5 * 0x1p-24;
+        const double ms = time_in_doubles(cost, rows, slots, drafter, mean);
         if (expected * time > most * ms) best = now, most = expected, time = ms;
     }
     return best;
@@ -252,16 +270,18 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
         pass.chances.push_back(all_right), finer.push_back(fine);
     }
     ds41::profiled_budget::CostTable cost;
+    double drafter = 0;
     if (drafting) {
         using ds41::predraft_p27d::resolve_dspark_body_blk;
         const int blk = neural ? resolve_dspark_body_blk(neural, deepest, false, 3, limits.rows) : 0;
         const float part = float(std::min(neural, drafting)) / float(drafting);
+        drafter = written(cost.overhead_per_draft_ms) * std::min(neural, drafting) * (blk > 0 ? blk / 5.0 : 1);
         cost.overhead_per_draft_ms *= part * adapt::draft_cost_scale(blk, true);
     }
     const int cap = std::min(std::min(std::min(192, limits.rows), std::max(192, int(who.size()))), 192);
     const float mean = float(places / double(who.size()));
     pass.counts = ds41::profiled_budget::plan(pass.chances, most, cap, mean, epoch, cost).drafts;
-    pass.finer = plan_in_doubles(finer, most, cap, mean, epoch, cost, &pass.tie);
+    pass.finer = plan_in_doubles(finer, most, cap, places / double(who.size()), drafter, epoch, cost);
     return pass;
 }
 } // namespace

@@ -4,15 +4,16 @@
 ----
         let gain = times(now, others[depth]);
 =>
-        let gain = others[depth];
+        let gain = times(SURE, others[depth]);
 ----
             place = depth as u32;
 =>
             place = depth as u32 + 1;
 ----
-        if free && depth < DEEPEST && hurdle
+    let most = if hits.len() < DEEPEST
 =>
-        if depth < DEEPEST && hurdle
+    let free = true;
+    let most = if hits.len() < DEEPEST
 ----
         if free && depth < DEEPEST && hurdle
 =>
@@ -48,7 +49,7 @@
 ----
         let more = if depth == 8 && !tested { 21 } else { 20 };
 =>
-        let more = if !tested { 21 } else { 20 };
+        let more = if depth == 8 || !tested { 21 } else { 20 };
 ----
             best = depth as u32;
             value = sum;
@@ -87,11 +88,11 @@ fine && known(sure[at]) &&
 ----
 if second == NONE || second == token[at] { 0 }
 =>
-if second == NONE { 0 }
+if second == NONE || second == token[0] { 0 }
 ----
 if second == NONE || second == token[at] { 0 }
 =>
-if second == token[at] { 0 }
+if second == NONE || second == token[at] { SURE }
 ----
 best_line(sures.as_slice(), extra, tested || !alone)
 =>
@@ -118,3 +119,23 @@ chain(hits.as_slice(), line.tree.depth as usize).0
 others.push(instead);
 =>
 others.push(hit);
+----
+    let part = second * 65_536 / rest as u64;
+=>
+    let part = second * 65_535 / rest as u64;
+----
+        digits >> (106 - exponent)
+    } else {
+        1
+=>
+        digits >> (106 - exponent)
+    } else {
+        0
+----
+        digits << (exponent - 106)
+=>
+        digits >> (exponent - 106)
+----
+little(other[4 * at + 1])
+=>
+little(other[4 * at + 3])

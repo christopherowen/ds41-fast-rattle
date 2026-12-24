@@ -418,7 +418,8 @@ impl-Asked-plans-loop-index-preserved it =
     let left-is : after.rows ≡ left = rows-is ∙ ap (λ l. rows - lesser (length (tails l)) 4294967295) right-is in
     let plan-is : plan_from time it.element-value-3.value source it.after-if-held-eq1.value after.drafts
             it.at_most-own.result it.copied.result
-          ≡ plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295) (take 8 chances) =
+          ≡ plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295)
+              (take 8 chances) =
         ap (λ n. plan_from time n source it.after-if-held-eq1.value after.drafts it.at_most-own.result
               it.copied.result)
             (some-same (sym found-slot-too ∙ found-slot))
@@ -650,7 +651,8 @@ pub impl-Guesses-settle-plans-requires : goal.impl-Guesses-settle-plans-requires
 impl-Guesses-settle-plans-requires it =
     let ((_, _, there-all, _, _), (below, same, _, _)) = it.requires in
     let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
-    (subst (λ l. All_there l who) (sym it.as_slice-requests.ensures.value) (all-there requests who there-all below), same,
+    (subst (λ l. All_there l who) (sym it.as_slice-requests.ensures.value) (all-there requests who there-all below),
+     same,
       ap length it.as_slice.ensures.value ∙ it.counted-counts.ensures.count)
 
 pub impl-Guesses-of-returns-else-plan_of-clause-is : goal.impl-Guesses-of-returns-else-plan_of-clause-is-goal

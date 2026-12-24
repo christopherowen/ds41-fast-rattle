@@ -465,8 +465,8 @@ fn numbers(list: &[u32]) -> Vec<Option<u32>>
     all
 }
 
-/// The raised chances of the drafter's own tokens. Where the drafter gave no number, it counts as 0, or as what the last
-/// miss makes of 0. `calibrate_tree_probs` does the same before `dual_conf_prefix_limit` sees them.
+/// The raised chances of the drafter's own tokens. Where the drafter gave no number, it counts as 0, or as what the
+/// last miss makes of 0. `calibrate_tree_probs` does the same before `dual_conf_prefix_limit` sees them.
 #[total]
 fn raised(guesses: &[Guess]) -> Vec<Option<u32>>
     ensures is { result ≡ Rattle.guesses.specs.raised guesses.now }
