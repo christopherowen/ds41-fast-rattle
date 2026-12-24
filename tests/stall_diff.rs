@@ -1,0 +1,560 @@
+
+// Measures how long a request keeps the server's only thread before the engine gets it, by way of the program
+// `stall_run`, and what the server that it replaces needs for the same. This file goes to the end of the original's
+// main.rs. In an empty folder with $DS41/front/src/*:
+//   cat main.rs $RATTLE/tests/stall_diff.rs > diff.rs && rustc --edition 2021 --test -O diff.rs
+//   FILE=tokenizer.json PROGRAM=./stall_run ./diff compares --nocapture
+//
+// Each kind of request comes 16 times with 64 KB, 4 times with 256 KB and once with 1 MB, and both have the same tokens
+// or the same answer for it, but for pictures: nobody reads them here. It fails if the time of ours grows faster than
+// the bytes, or is more than ten times that of the original.
+//
+// With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY takes the kinds with this text in
+// their names.
+#[cfg(test)]
+mod compares {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+    // An engine that notes a prompt and says no.
+    struct Notes(Mutex<Option<Vec<i32>>>);
+
+    impl EngineBackend for Notes {
+        fn max_model_len(&self) -> usize {
+            MOST
+        }
+        fn submit_request<'a>(&'a self, params: &ffi::Ds41ReqParams, prompt: Vec<i32>) -> Result<StepRecv<'a>, i32> {
+            self.submit_request_ex(params, prompt, ffi::Ds41SubmitOpts::default())
+        }
+        fn submit_request_ex<'a>(
+            &'a self,
+            _: &ffi::Ds41ReqParams,
+            prompt: Vec<i32>,
+            _: ffi::Ds41SubmitOpts,
+        ) -> Result<StepRecv<'a>, i32> {
+            *self.0.lock().unwrap() = Some(prompt);
+            Err(-77)
+        }
+        fn metrics_snapshot(&self) -> ffi::Ds41Metrics {
+            ffi::Ds41Metrics::default()
+        }
+    }
+
+    const MOST: usize = 1 << 28;
+    // How far the program goes with a request.
+    const WAYS: [(u32, &str); 4] = [(1, "HTTP"), (2, "JSON"), (3, "messages"), (4, "tokens")];
+    const PIECE: u32 = 65536;
+
+    extern "C" {
+        fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
+    }
+
+    // The processor time of a process in seconds. 0 is this one.
+    fn used(process: u32) -> f64 {
+        let (clock, mut time) = (if process == 0 { 2 } else { (!(process as i32) << 3) | 2 }, [0; 2]);
+        assert_eq!(unsafe { clock_gettime(clock, &mut time) }, 0);
+        time[0] as f64 + time[1] as f64 / 1e9
+    }
+
+    type Answer = (u32, Vec<u8>);
+
+    struct Program {
+        child: Child,
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+    }
+
+    impl Program {
+        fn start(file: &[u8]) -> Program {
+            let program = std::env::var("PROGRAM").unwrap();
+            let mut child = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+            let mut program = Program { child, stdin, stdout };
+            program.put(&[file.len() as u32]);
+            program.stdin.write_all(file).unwrap();
+            assert_eq!(program.number(), 0);
+            program
+        }
+        fn put(&mut self, numbers: &[u32]) {
+            numbers.iter().for_each(|number| self.stdin.write_all(&number.to_le_bytes()).unwrap());
+        }
+        fn number(&mut self) -> u32 {
+            let mut bytes = [0; 4];
+            self.stdout.read_exact(&mut bytes).expect("the program ended");
+            u32::from_le_bytes(bytes)
+        }
+        // The answer to a request, and the seconds that it took.
+        fn ask(&mut self, way: u32, piece: u32, request: &str) -> (Answer, f64) {
+            let before = used(self.child.id());
+            self.put(&[way, piece, MOST as u32, request.len() as u32]);
+            self.stdin.write_all(request.as_bytes()).unwrap();
+            let code = self.number();
+            let mut bytes = vec![0; self.number() as usize];
+            self.stdout.read_exact(&mut bytes).unwrap();
+            ((code, bytes), used(self.child.id()) - before)
+        }
+    }
+
+    // As `serve_owned_http_request` does it, with another engine.
+    fn original(tokenizer: &tokenizer1214::BpeTokenizer1214, request: &str) -> (Answer, f64) {
+        let (engine, mut out, gone) = (Notes(Mutex::new(None)), Vec::new(), || false);
+        let before = used(0);
+        let body = request.split_once("\r\n\r\n").unwrap().1;
+        match (request_target(request, false), parse_json(body)) {
+            (Ok(("POST", "/v1/chat/completions")), Ok(root)) => {
+                serve_parsed_openai_chat_live(&engine, tokenizer, root, None, &mut out, &gone)
+            }
+            (Ok(("POST", "/v1/messages")), Ok(root)) => {
+                serve_parsed_anthropic_messages_live(&engine, tokenizer, root, None, &mut out, &gone)
+            }
+            _ => out = handle_http_with_backend(&engine, tokenizer, false, request, &gone).into_bytes(),
+        }
+        let time = used(0) - before;
+        let answer = match engine.0.lock().unwrap().take() {
+            Some(prompt) => (1, prompt.iter().flat_map(|token| token.to_le_bytes()).collect()),
+            None => (0, out),
+        };
+        (answer, time)
+    }
+
+    fn post(path: &str, body: &str) -> String {
+        format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    // As many as fit into so many bytes, with commas between them.
+    fn many(size: usize, one: impl Fn(usize) -> String) -> String {
+        let mut out = one(0);
+        for at in 1.. {
+            if out.len() >= size {
+                break;
+            }
+            out.push(',');
+            out.push_str(&one(at));
+        }
+        out
+    }
+
+    fn count(size: usize, each: usize) -> usize {
+        (size / each).max(1)
+    }
+
+    fn talk(messages: &str) -> String {
+        post("/v1/chat/completions", &format!("{{\"messages\":[{messages}]}}"))
+    }
+
+    fn other_talk(messages: &str) -> String {
+        post("/v1/messages", &format!("{{\"max_tokens\":9,\"messages\":[{messages}]}}"))
+    }
+
+    fn call(id: usize) -> String {
+        format!("{{\"id\":\"call_{id:06}\",\"function\":{{\"name\":\"f\",\"arguments\":\"{{}}\"}}}}")
+    }
+
+    fn answer(id: usize) -> String {
+        format!("{{\"role\":\"tool\",\"tool_call_id\":\"call_{id:06}\",\"content\":\"ok\"}}")
+    }
+
+    // Calls in one message, and then something else for each of them.
+    fn calls(size: usize, id: impl Fn(usize) -> usize, after: impl Fn(usize, usize) -> String) -> String {
+        let n = count(size, call(0).len() + after(0, 1).len() + 2);
+        let calls: Vec<_> = (0..n).map(|at| call(id(at))).collect();
+        let after: Vec<_> = (0..n).map(|at| after(at, n)).collect();
+        talk(&format!("{{\"role\":\"assistant\",\"tool_calls\":[{}]}},{}", calls.join(","), after.join(",")))
+    }
+
+    // A call whose arguments are this JSON.
+    fn arguments(json: &str) -> String {
+        let text = json.replace('\\', "\\\\").replace('"', "\\\"");
+        let call = format!("{{\"id\":\"a\",\"function\":{{\"name\":\"f\",\"arguments\":\"{text}\"}}}}");
+        talk(&format!("{{\"role\":\"user\",\"content\":\"Hi\"}},{{\"role\":\"assistant\",\"tool_calls\":[{call}]}}"))
+    }
+
+    fn tool(name: &str, parameters: &str) -> String {
+        format!("{{\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"parameters\":{parameters}}}}}")
+    }
+
+    fn with_tools(tools: &str, more: &str) -> String {
+        let hi = "{\"role\":\"user\",\"content\":\"Hi\"}";
+        post("/v1/chat/completions", &format!("{{\"messages\":[{hi}],\"tools\":[{tools}]{more}}}"))
+    }
+
+    fn with_field(field: &str) -> String {
+        post("/v1/chat/completions", &format!("{{\"messages\":[{{\"role\":\"user\",\"content\":\"Hi\"}}],{field}}}"))
+    }
+
+    const USER: &str = "{\"role\":\"user\",\"content\":\"Hi\"}";
+    const MODEL: &str = "{\"role\":\"assistant\",\"content\":\"a\"}";
+
+    // Texts that are repeated, as they stand in JSON.
+    const TEXTS: [(&str, &str); 27] = [
+        ("words", "The quick brown fox jumps over the lazy dog, and then it sleeps. "),
+        ("one word", "a"),
+        ("one word of many letters", "abcdefghijklmnopqrstuvwxyz"),
+        ("digits", "7"),
+        ("blanks", " "),
+        ("line ends", "\\n"),
+        ("blanks before line ends", "   \\n"),
+        ("points", "."),
+        ("points of many kinds", "!?;:-_=+*&%$"),
+        ("Greek letters", "αβγδ"),
+        ("Chinese letters", "漢字仮名"),
+        ("Hangul", "한국어"),
+        ("combining marks", "e\\u0301"),
+        ("emoji", "😀👩‍🚀"),
+        ("escapes of four digits", "\\u00e9"),
+        ("escapes of two halves", "\\ud83d\\ude00"),
+        ("escaped quotes", "\\\""),
+        ("escaped backslashes", "\\\\"),
+        ("zeros as escapes", "\\u0000"),
+        ("a mark of a role", "<｜User｜>"),
+        ("a mark of calls", "｜DSML｜"),
+        ("a mark for pictures", "<｜deepseek_image｜>"),
+        ("a begun mark", "<｜"),
+        ("a reminder", "<system-reminder>x</system-reminder>"),
+        ("a begun reminder", "<system-reminder>"),
+        ("a bill", "x-anthropic-billing-header: 1\\n"),
+        ("a box", "<｜box｜><｜/box｜>"),
+    ];
+
+    type Kind = (String, Box<dyn Fn(usize) -> String>);
+
+    fn kinds() -> Vec<Kind> {
+        let mut all: Vec<Kind> = Vec::new();
+        for (name, unit) in TEXTS {
+            all.push((
+                format!("{name}, in a text of the user"),
+                Box::new(move |size| {
+                    talk(&format!("{{\"role\":\"user\",\"content\":\"{}\"}}", unit.repeat(size / unit.len())))
+                }),
+            ));
+        }
+        for (name, unit) in TEXTS {
+            all.push((
+                format!("{name}, in a text and the thoughts of the model"),
+                Box::new(move |size| {
+                    let text = unit.repeat(size / 2 / unit.len());
+                    let said = format!("\"content\":\"{text}\",\"reasoning_content\":\"{text}\"");
+                    talk(&format!("{USER},{{\"role\":\"assistant\",{said}}},{USER}"))
+                }),
+            ));
+        }
+        for (name, unit) in TEXTS {
+            all.push((
+                format!("{name}, in the prompt of a completion"),
+                Box::new(move |size| {
+                    let text = unit.repeat(size / unit.len());
+                    post("/v1/completions", &format!("{{\"echo\":true,\"prompt\":\"{text}\"}}"))
+                }),
+            ));
+        }
+        let mut add = |name: &str, make: Box<dyn Fn(usize) -> String>| all.push((name.into(), make));
+
+        // Messages.
+        add("messages of the user", Box::new(|size| talk(&many(size, |_| USER.into()))));
+        add("messages of the model", Box::new(|size| talk(&many(size, |_| MODEL.into()))));
+        add("messages of the user and the model", Box::new(|size| talk(&many(size, |_| format!("{USER},{MODEL}")))));
+        for role in ["system", "developer", "latest_reminder", "tool"] {
+            add(
+                &format!("messages of {role}"),
+                Box::new(move |size| talk(&many(size, |_| format!("{{\"role\":\"{role}\",\"content\":\"a\"}}")))),
+            );
+        }
+        add("empty messages", Box::new(|size| {
+            talk(&many(size, |_| "{\"role\":\"user\"},{\"role\":\"assistant\"}".into()))
+        }));
+        add("reminders and the model in turn", Box::new(|size| {
+            let one = "{\"role\":\"user\",\"content\":\"<system-reminder>a</system-reminder>\"}";
+            talk(&many(size, |_| format!("{one},{MODEL}")))
+        }));
+        add("texts in one message", Box::new(|size| {
+            let texts = many(size, |_| "{\"type\":\"text\",\"text\":\"a\"}".into());
+            talk(&format!("{{\"role\":\"user\",\"content\":[{texts}]}}"))
+        }));
+        add("unknown parts in one message", Box::new(|size| {
+            let parts = many(size, |_| "{\"type\":\"document\"}".into());
+            talk(&format!("{{\"role\":\"user\",\"content\":[{parts}]}}"))
+        }));
+        add("thoughts in one message", Box::new(|size| {
+            let parts = many(size, |_| "{\"type\":\"thinking\",\"thinking\":\"a\"}".into());
+            other_talk(&format!("{USER},{{\"role\":\"assistant\",\"content\":[{parts}]}},{USER}"))
+        }));
+
+        // Calls and their answers.
+        add("calls, and their answers", Box::new(|size| calls(size, |at| at, |at, _| answer(at))));
+        add("calls, and their answers from the last", Box::new(|size| {
+            calls(size, |at| at, |at, n| answer(n - 1 - at))
+        }));
+        add("calls, and their answers in some order", Box::new(|size| {
+            calls(size, |at| at, |at, n| answer(at.wrapping_mul(7919) % n))
+        }));
+        add("calls with one ID, and answers to it", Box::new(|size| calls(size, |_| 7, |_, _| answer(7))));
+        add("calls with one ID, and answers to others", Box::new(|size| calls(size, |_| 7, |at, _| answer(at))));
+        add("calls, and answers without an ID", Box::new(|size| {
+            calls(size, |at| at, |_, _| "{\"role\":\"tool\",\"content\":\"ok\"}".into())
+        }));
+        add("calls without an ID, then the user and the model", Box::new(|size| {
+            let n = count(size, 100);
+            let calls = vec!["{\"id\":\"\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}"; n].join(",");
+            let after = vec![format!("{USER},{MODEL}"); n].join(",");
+            talk(&format!("{{\"role\":\"assistant\",\"tool_calls\":[{calls}]}},{after}"))
+        }));
+        add("calls, then the user and the model", Box::new(|size| {
+            calls(size, |at| at, |_, _| format!("{USER},{MODEL}"))
+        }));
+        add("calls, then each answer and the model", Box::new(|size| {
+            calls(size, |at| at, |at, _| format!("{},{MODEL}", answer(at)))
+        }));
+        add("three calls, then the user and the model", Box::new(|size| {
+            let calls = format!("{{\"role\":\"assistant\",\"tool_calls\":[{},{},{}]}}", call(0), call(1), call(2));
+            talk(&format!("{calls},{}", many(size, |_| format!("{USER},{MODEL}"))))
+        }));
+        add("messages with a call, and its answer", Box::new(|size| {
+            talk(&many(size, |at| format!("{{\"role\":\"assistant\",\"tool_calls\":[{}]}},{}", call(at), answer(at))))
+        }));
+        add("calls and answers in the other format", Box::new(|size| {
+            let n = count(size, 130);
+            let one = |at| format!("{{\"type\":\"tool_use\",\"id\":\"c_{at:06}\",\"name\":\"f\",\"input\":{{}}}}");
+            let other = |at| format!("{{\"type\":\"tool_result\",\"tool_use_id\":\"c_{at:06}\",\"content\":\"ok\"}}");
+            let calls: Vec<_> = (0..n).map(one).collect();
+            let answers: Vec<_> = (0..n).rev().map(other).collect();
+            other_talk(&format!(
+                "{{\"role\":\"assistant\",\"content\":[{}]}},{{\"role\":\"user\",\"content\":[{}]}}",
+                calls.join(","),
+                answers.join(",")
+            ))
+        }));
+        add("answers in answers", Box::new(|size| {
+            let mut one = "\"a\"".to_string();
+            for _ in 0..10 {
+                one = format!("[{{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":{one}}}]");
+            }
+            let all = many(size, |_| one[1..one.len() - 1].into());
+            other_talk(&format!("{{\"role\":\"user\",\"content\":[{all}]}}"))
+        }));
+
+        // Arguments and tools.
+        for (name, unit) in TEXTS {
+            add(
+                &format!("{name}, in an argument"),
+                Box::new(move |size| arguments(&format!("{{\"a\":\"{}\"}}", unit.repeat(size / unit.len())))),
+            );
+        }
+        let values = [
+            ("small numbers", "1".to_string()),
+            ("numbers with a point", "0.5".into()),
+            ("1e5", "1e5".into()),
+            ("1e-300", "1e-300".into()),
+            ("1e300", "1e300".into()),
+            ("the smallest float", "5e-324".into()),
+            ("numbers with 17 digits", "1.2345678901234567e-250".into()),
+            ("numbers with 1,000 digits", format!("0.{}", "7".repeat(1000))),
+            ("whole numbers with 1,000 digits", "7".repeat(1000)),
+            ("empty lists", "[]".into()),
+            ("empty objects", "{}".into()),
+            ("empty texts", "\"\"".into()),
+            ("lists in lists", format!("{}{}", "[".repeat(20), "]".repeat(20))),
+            ("objects in objects", format!("{}1{}", "{\"a\":".repeat(20), "}".repeat(20))),
+        ];
+        for (name, unit) in values {
+            let one = unit.clone();
+            add(&format!("{name}, in an argument"), Box::new(move |size| {
+                arguments(&format!("{{\"a\":[{}]}}", many(size, |_| one.clone())))
+            }));
+            let one = unit.clone();
+            add(&format!("{name}, in a tool"), Box::new(move |size| {
+                with_tools(&tool("f", &format!("{{\"a\":[{}]}}", many(size, |_| one.clone()))), "")
+            }));
+            add(&format!("{name}, in a field that nobody reads"), Box::new(move |size| {
+                with_field(&format!("\"a\":[{}]", many(size, |_| unit.clone())))
+            }));
+        }
+        add("arguments", Box::new(|size| arguments(&format!("{{{}}}", many(size, |at| format!("\"a{at:07}\":1"))))));
+        add("arguments with one name", Box::new(|size| {
+            arguments(&format!("{{{}}}", many(size, |_| "\"a\":1".into())))
+        }));
+        add("tools", Box::new(|size| with_tools(&many(size, |at| tool(&format!("f{at}"), "{}")), "")));
+        add("tools, of which one is chosen", Box::new(|size| {
+            let choice = ",\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"f0\"}}";
+            with_tools(&many(size, |at| tool(&format!("f{at}"), "{}")), choice)
+        }));
+        add("fields of a tool", Box::new(|size| {
+            with_tools(&tool("f", &format!("{{{}}}", many(size, |at| format!("\"a{at:07}\":{{}}")))), "")
+        }));
+        add("tools in messages of the system", Box::new(|size| {
+            talk(&many(size, |_| format!("{{\"role\":\"system\",\"content\":\"a\",\"tools\":[{}]}}", tool("f", "{}"))))
+        }));
+        add("points of a long name of a tool", Box::new(|size| with_tools(&tool(&":".repeat(size), "{}"), "")));
+
+        // JSON.
+        add("names in an object", Box::new(|size| with_field(&many(size, |at| format!("\"a{at:07}\":1")))));
+        add("names from the last to the first", Box::new(|size| {
+            with_field(&many(size, |at| format!("\"a{:07}\":1", 9_999_999 - at)))
+        }));
+        add("one name many times", Box::new(|size| with_field(&many(size, |_| "\"a\":1".into()))));
+        add("long names that begin alike", Box::new(|size| {
+            with_field(&many(size, |at| format!("\"{}{at:07}\":1", "a".repeat(1000))))
+        }));
+        add("one long name", Box::new(|size| with_field(&format!("\"{}\":1", "a".repeat(size)))));
+        add("one long number", Box::new(|size| with_field(&format!("\"a\":{}", "7".repeat(size)))));
+        add("gaps between values", Box::new(|size| with_field(&format!("{}\"a\":1", " \t\r\n".repeat(size / 4)))));
+        add("open brackets", Box::new(|size| with_field(&format!("\"a\":{}", "[".repeat(size)))));
+        add("brackets up to the limit", Box::new(|size| {
+            let one = "[".repeat(60) + &"]".repeat(60);
+            with_field(&format!("\"a\":[{}]", many(size, |_| one.clone())))
+        }));
+        add("a text without an end", Box::new(|size| with_field(&format!("\"a\":\"{}", "a".repeat(size)))));
+        add("a mistake at the end", Box::new(|size| {
+            with_field(&format!("\"a\":[{}]x", many(size, |_| "\"é\"".into())))
+        }));
+
+        // Parameters.
+        for name in ["temperature", "top_p", "max_tokens", "seed", "top_k"] {
+            add(&format!("digits of {name}"), Box::new(move |size| {
+                with_field(&format!("\"{name}\":0.{}", "1".repeat(size)))
+            }));
+        }
+        add("digits of an exponent", Box::new(|size| with_field(&format!("\"temperature\":1e-{}", "1".repeat(size)))));
+        add("zeros of a number", Box::new(|size| with_field(&format!("\"temperature\":0.{}1", "0".repeat(size)))));
+        for name in ["stop", "cache_salt", "model", "reasoning_effort", "tool_choice", "user"] {
+            add(&format!("a long text for {name}"), Box::new(move |size| {
+                with_field(&format!("\"{name}\":\"{}\"", "a".repeat(size)))
+            }));
+        }
+        add("sixteen long texts for stop", Box::new(|size| {
+            with_field(&format!("\"stop\":[{}]", vec![format!("\"{}\"", "a".repeat(size / 16)); 16].join(",")))
+        }));
+        add("texts for stop", Box::new(|size| with_field(&format!("\"stop\":[{}]", many(size, |_| "\"a\"".into())))));
+
+        // Pictures. The media's blanks and parts are read before the picture.
+        for (name, before, unit) in [
+            ("the letters of a picture", "data:image/png;base64,", "QUJD"),
+            ("the parts of a picture's address", "data:image/png", ";a"),
+            ("the blanks in a picture's address", "data:image/png;", " "),
+            ("the address of a picture elsewhere", "https://", "a"),
+        ] {
+            add(name, Box::new(move |size| {
+                let url = format!("{before}{}", unit.repeat(size / unit.len()));
+                let part = format!("{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"{url}\"}}}}");
+                talk(&format!("{{\"role\":\"user\",\"content\":[{part}]}}"))
+            }));
+        }
+
+        // The other addresses.
+        add("tokens as a prompt", Box::new(|size| {
+            let tokens = many(size, |at| (at % 128000).to_string());
+            post("/v1/completions", &format!("{{\"echo\":true,\"prompt\":[{tokens}]}}"))
+        }));
+        add("words to divide", Box::new(|size| {
+            post("/tokenize", &format!("{{\"prompt\":\"{}\"}}", "word ".repeat(size / 5)))
+        }));
+        add("tokens to join", Box::new(|size| {
+            post("/detokenize", &format!("{{\"tokens\":[{}]}}", many(size, |at| (at % 128000).to_string())))
+        }));
+        add("one token to join many times", Box::new(|size| {
+            post("/detokenize", &format!("{{\"tokens\":[{}]}}", many(size, |_| "128821".into())))
+        }));
+        add("lines of the system", Box::new(|size| {
+            let lines = "a\\n".repeat(size / 3);
+            let body = format!("{{\"max_tokens\":9,\"system\":\"{lines}\",\"messages\":[{USER}]}}");
+            post("/v1/messages/count_tokens", &body)
+        }));
+        all
+    }
+
+    // The least times of ours and the original for so many requests of a size.
+    fn both(
+        program: &mut Program,
+        tokenizer: &tokenizer1214::BpeTokenizer1214,
+        (name, request): (&str, &str),
+        times: usize,
+    ) -> [f64; 2] {
+        let mut all = [0.0; 2];
+        for _ in 0..times {
+            let (ours, time) = program.ask(4, PIECE, request);
+            let (wanted, their_time) = original(tokenizer, request);
+            let same = ours == wanted || name.contains("of a picture") || name.contains("in a picture");
+            assert!(same, "{name}: {} and not {}", shown(&ours), shown(&wanted));
+            all[0] += time;
+            all[1] += their_time;
+        }
+        all
+    }
+
+    fn shown((code, bytes): &Answer) -> String {
+        format!("{code} {} {:?}", bytes.len(), String::from_utf8_lossy(&bytes[..bytes.len().min(300)]))
+    }
+
+    // How long ours takes for each step, in milliseconds.
+    fn steps(program: &mut Program, request: &str) -> String {
+        let mut before = 0.0;
+        WAYS.map(|(way, name)| {
+            let time = (0..3).map(|_| program.ask(way, PIECE, request).1).fold(f64::MAX, f64::min);
+            let step = (time - before).max(0.0) * 1e3;
+            before = time;
+            format!("{name} {step:.1}")
+        })
+        .join(", ")
+    }
+
+    #[test]
+    fn compares() {
+        let path = std::env::var("FILE").unwrap();
+        let mut program = Program::start(&std::fs::read(&path).unwrap());
+        let tokenizer = tokenizer1214::BpeTokenizer1214::from_hf_json(std::path::Path::new(&path)).unwrap();
+        let only = std::env::var("ONLY").unwrap_or_default();
+        let kinds: Vec<Kind> = kinds().into_iter().filter(|kind| kind.0.contains(&only)).collect();
+        if std::env::var("LARGE").is_ok() {
+            return large(&mut program, &tokenizer, &kinds);
+        }
+        println!("Seconds for 16 times 64 KB, 4 times 256 KB and once 1 MB: ours | the original's | what: ours in ms");
+        let mut slow = 0;
+        for (name, make) in &kinds {
+            let mut best = [[f64::MAX; 2]; 3];
+            let over = |best: &[[f64; 2]; 3]| {
+                best[2][0] > 2.5 * best[0][0] + 0.02 || best[2][0] > 10.0 * best[2][1] + 0.02
+            };
+            for _ in 0..4 {
+                for (at, times) in [16, 4, 1].into_iter().enumerate() {
+                    let found = both(&mut program, &tokenizer, (name, &make((1 << 20) / times)), times);
+                    (0..2).for_each(|who| best[at][who] = best[at][who].min(found[who]));
+                }
+                if !over(&best) {
+                    break;
+                }
+            }
+            let row = |who: usize| best.map(|times| format!("{:.3}", times[who])).join(" ");
+            let odd = best[2][1] > 2.5 * best[0][1] + 0.02;
+            let note = if over(&best) { "  TOO SLOW" } else { "" };
+            let odd = if odd { "  the original grows too fast" } else { "" };
+            slow += over(&best) as usize;
+            println!("{} | {} | {name}: {}{note}{odd}", row(0), row(1), steps(&mut program, &make(1 << 20)));
+        }
+        println!("{} kinds with the same answers, {slow} of them too slow", kinds.len());
+        assert_eq!(slow, 0);
+    }
+
+    fn large(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, kinds: &[Kind]) {
+        for (name, make) in kinds {
+            // The size that gives about 100,000 tokens, by those of one with 1 MB.
+            let tokens = program.ask(4, PIECE, &make(1 << 20)).0 .1.len() / 4;
+            for size in [100_000 * (1 << 20) / tokens.max(1), 400 << 10, (32 << 20) - 4096] {
+                if size > 32 << 20 {
+                    continue;
+                }
+                let request = make(size);
+                let (answer, time) = program.ask(4, PIECE, &request);
+                let theirs = original(tokenizer, &request);
+                assert!(answer == theirs.0, "{name}");
+                println!(
+                    "{name}: {} bytes, {} tokens, {:.3} s, the original {:.3} s of all its threads; in ms: {}",
+                    request.len(),
+                    if answer.0 == 1 { answer.1.len() / 4 } else { 0 },
+                    time,
+                    theirs.1,
+                    steps(program, &request)
+                );
+            }
+        }
+    }
+}
