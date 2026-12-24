@@ -316,3 +316,47 @@ home.port + rank as u16)
         return answers(all.as_slice());
     }
     let mut span = clock::span(left);
+----
+    let bytes = frame::encode(turn, kind, body);
+=>
+    let bytes = frame::encode(kind, turn, body);
+----
+    let bytes = frame::encode(turn, kind, body);
+=>
+    let bytes = frame::encode(turn, kind, &[]);
+----
+    talk::send(socket, encode(turn, kind, body).as_slice(), deadline)
+=>
+    talk::send(socket, encode(kind, turn, body).as_slice(), deadline)
+----
+    words::to_bytes(frame(turn, kind, body).as_slice())
+=>
+    words::to_bytes(body)
+----
+    all.push(body.len() as u32);
+=>
+    all.push(body.len() as u32 + 3);
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(turn, bytes.as_slice(), deadline) {
+            return false;
+
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(socket, bytes.as_slice(), deadline.saturating_add(1)) {
+            return false;
+
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return true;
+
