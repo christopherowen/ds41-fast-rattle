@@ -181,7 +181,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 38 of 38 | |
+| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
 | `admit` | 95 of 95 | |
 | `resume` | 55 of 55 | |
 | `begin` | 50 of 50 | |
@@ -194,7 +194,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
-| `drive` | 18 of 18 | |
+| `drive` | 21 of 21 | In one of these the first error is only that a proof no longer fits the code |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 64 of 64 | |
