@@ -418,6 +418,7 @@ Most of these were found by reading. None of them makes an answer wrong with the
 
 | Where | What |
 |---|---|
+| `pack/pack_model_1214.py:339-342`, `src/engine/14_c_api.cuh:840-844`, `include/ds41_startup_agree.hpp:470` | **Confirmed for the startup comparison.** A stale rank pack passes if the checkpoints have the same index and tensor count. Only those two inputs enter the pack comparison. Packed `norm.weight` twice with the same index, once with ones and once with twos. Both passed the loader's checksums. With the other fields fixed, `verify_cluster_agreement` accepted replacing rank 1 with the second pack. A newline added to the index made it refuse. A full run on mixed weights wasn't tried. Comparing the local tensor table with the common manifest catches the substitution, as do the checksums after copying |
 | `src/runtime/34_eagle3.cuh:590` | Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
 | `include/ds41_nvme_kv_store.hpp:570` | `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
 | `include/ds41_dspark_svd_head.cuh:706` | Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
