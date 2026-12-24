@@ -4,7 +4,8 @@ their movers, and gives rank 0 its orders.
 
     tests/ranks_check.py COUNT SEED ./ranks_run ./engine
 
-COUNT is how many clusters to start. Each connects its movers, gets some orders, and in most of them one of these happens:
+COUNT is how many clusters to start. Some are a ring of cables, and the others have a switch. Each connects its movers, gets
+some orders, and in most of them one of these happens:
 
 - A mover has no memory for slabs. No rank may keep them then, and all go on.
 - A mover fails, ends, or says something that is no answer. An engine is killed. A mover is too slow.
@@ -29,6 +30,7 @@ import time
 CLUSTERS, SEED, LEAD, ENGINE = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 LOAD, MAP, UNMAP, WARM, KEEP, FORGET, RESET, STOP = 1, 2, 3, 4, 10, 12, 13, 17
 DONE, FULL, FAILED = [1, 0], [2, 0], [5, 2, 3, 0x796877]
+MAP = '/etc/sparknet/ring4.map'
 SOON = 15
 stopped = False
 
@@ -75,11 +77,12 @@ class Mover(threading.Thread):
             os.write(self.answers, data[cut:])
 
     def answer(self, order):
-        if order[0] == 33:
+        if order[0] in (33, 36):
             sizes = [7] * 10
             if self.plan.get('misfit'): sizes[self.dice.randrange(10)] += 1
             rank = 3 - self.rank if self.plan.get('liar') else self.rank
-            return [33, 105, rank, *sizes, 0, 0, *([10, 0, 0, self.rank] * 2), *([self.rank] * 84)]
+            count = 105 if order[0] == 33 else 207
+            return [order[0], count, rank, *sizes, 0, 0, *([10, 0, 0, self.rank] * 2), *([self.rank] * (count - 21))]
         if order[0] == 34: return [34, 4, *[int(not (self.plan.get('mute') and other == (self.rank + 1) % 4)) for other in range(4)]]
         if order[0] == 35: return [35, 0]
         return DONE
@@ -113,7 +116,7 @@ class Mover(threading.Thread):
 
 
 class Cluster:
-    def __init__(self, dice, plans, port, change):
+    def __init__(self, dice, plans, port, change, cables):
         self.movers = [Mover(rank, plans.get(rank, {}), dice) for rank in range(4)]
         self.engines, self.lead = [], None
         job = dice.randrange(1, 1 << 64)
@@ -123,6 +126,7 @@ class Cluster:
                 '--leader': f'127.0.0.1:{port}', '--card': 'rocep1s0f0', '--other-card': 'roceP2p1s0f0', '--gid': 3, '--cpu': 'none',
                 '--pack': f'/packs/rank{rank}.ds41', '--tokenizer': '/t', '--port': 8199, '--slots': 64, '--kv-tokens': 20971520,
                 '--max-model-len': 1048576, '--floor-mib': 3072, '--chain': 4, '--checkpoints-mib': 256,
+                '--map': MAP if cables else 'none',
             }
             if change == ('missing', rank):
                 self.engines.append(None)
@@ -211,9 +215,9 @@ def one(seed, port):
     plans = {}
     if what in ('misfit', 'liar', 'mute'): plans[victim] = {what: True}
     if what in ('fail', 'end', 'garbage', 'silent', 'slow'): plans[victim] = {when: what}
-    fulls = {}
+    cables = dice.random() < 0.4
     global last
-    cluster = last = Cluster(dice, plans, port, (what, victim) if what in ('build', 'missing') else None)
+    cluster = last = Cluster(dice, plans, port, (what, victim) if what in ('build', 'missing') else None, cables)
     others = [rank for rank in range(4) if cluster.engines[rank]]
     try:
         first = cluster.hear(40)
@@ -255,7 +259,7 @@ def one(seed, port):
         if answer != [10, 1]:
             assert early, f'Load: {answer}'
             return broken(answer, [[12, victim], None, [3], [13]])
-        offers = [cluster.movers[rank].answer([33]) for rank in range(4)] if what not in ('misfit',) else None
+        offers = [cluster.movers[rank].answer([36 if cables else 33]) for rank in range(4)] if what not in ('misfit',) else None
         answer = cluster.ask([2, 700])
         for rank in range(4):
             given[rank] += [cluster.movers[rank].got[1]] if len(cluster.movers[rank].got) > 1 else []
@@ -273,14 +277,15 @@ def one(seed, port):
             return what
         assert not (what in ('misfit', 'liar')), f'{what}: connect: {answer}'
         assert answer == [20, int(what != 'mute')]
-        words = [105 * [0]] * 4
+        size = 207 if cables else 105
         for rank, mover in enumerate(cluster.movers):
             got = mover.got
-            assert [order[0] for order in got] == [1, 33, 34, 35], f'mover {rank} got {got}'
+            assert [order[0] for order in got] == [1, 36 if cables else 33, 34, 35], f'mover {rank} got {got}'
             assert got[0] == load(rank)
-            assert got[1][:3] == [33, got[1][1], 3] and got[1][1:] == cluster.movers[0].got[1][1:]
-            assert got[2] == cluster.movers[0].got[2] and got[2][1] == 420
-            assert all(got[2][2 + 105 * other:][:105] == offers[other][2:] for other in range(4)), 'the offers are mixed up'
+            if cables: assert got[1] == [36, len(text(MAP)), *text(MAP)]
+            else: assert got[1][:3] == [33, got[1][1], 3] and got[1][1:] == cluster.movers[0].got[1][1:]
+            assert got[2] == cluster.movers[0].got[2] and got[2][1] == 4 * size
+            assert all(got[2][2 + size * other:][:size] == offers[other][2:] for other in range(4)), 'the offers are mixed up'
             assert got[3] == [35, 2, int(what != 'mute'), 0xffffffff] or got[3][:3] == [35, 2, int(what != 'mute')]
             given[rank] = list(got)
         slabs, full = set(), 0
