@@ -236,57 +236,59 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. A bug counts as refused if a contract or a proof
+  fails because of it, and not if the proofs only miss the name of a step that the bug took away. With "older rule" such
+  bugs were counted too, so that number can be too high until the package has run again:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
-| `admit` | 95 of 95 | |
-| `resume` | 55 of 55 | |
-| `begin` | 50 of 50 | |
-| `store` | 88 of 88 | |
-| `accept` | 13 of 13 | |
-| `serve` | 59 of 59 | |
-| `turn` | 43 of 43 | |
-| `weave` | 22 of 22 | |
-| `cut` | 73 of 73 | |
-| `step` | 72 of 72 | |
-| `share` | 29 of 29 | |
-| `forwards` | 26 of 26 | |
-| `drive` | 21 of 21 | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `admit` | 95 of 95, older rule | |
+| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
+| `begin` | 50 of 50, older rule | |
+| `store` | 88 of 88, older rule | |
+| `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
+| `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
+| `turn` | 43 of 43, older rule | |
+| `weave` | 22 of 22, older rule | |
+| `cut` | 73 of 73, older rule | |
+| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
+| `share` | 29 of 29, older rule | |
+| `forwards` | 26 of 26, older rule | |
+| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
-| `lead` | 10 of 10 | |
-| `stage` | 65 of 65 | |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
-| `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
-| `reads` | 22 of 22 | |
+| `pipes` | 7 of 7, older rule | |
+| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
+| `stage` | 65 of 65, older rule | |
+| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
-| `answers` | 32 of 32 | |
-| `desk` | 66 of 66 | |
+| `answers` | 48 of 48 | |
+| `desk` | 66 of 66, older rule | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41 | |
-| `talks` | 20 of 20 | |
-| `links` | 61 of 61 | |
-| `rounds` | 42 of 42 | |
-| `pace` | 30 of 30 | |
+| `seat` | 41 of 41, older rule | |
+| `talks` | 20 of 20, older rule | |
+| `links` | 61 of 61, older rule | |
+| `rounds` | 42 of 42, older rule | |
+| `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
-| `images` | 54 of 54 | |
-| `gallery` | 64 of 64 | |
-| `gauges` | 26 of 26 | |
-| `digest` | 24 of 24 | |
+| `images` | 54 of 54, older rule | |
+| `gallery` | 64 of 64, older rule | |
+| `gauges` | 26 of 26, older rule | |
+| `digest` | 24 of 24, older rule | |
 | `tokens` | 27 of 27 | |
 | `chat` | 23 of 23 | |
-| `shelf` | 30 of 30 | |
-| `label` | 26 of 26 | |
-| `recall` | 46 of 46 | |
-| `lists` | 26 of 26 | |
+| `shelf` | 30 of 30, older rule | |
+| `label` | 26 of 26, older rule | |
+| `recall` | 46 of 46, older rule | |
+| `lists` | 26 of 26, older rule | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
@@ -294,16 +296,16 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `alone` | 24 of 24 | |
 | `drafts` | 22 of 22 | |
 | `misses` | 18 of 18 | |
-| `json` | 24 of 24 | |
+| `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
-| `http` | 33 of 33 | |
-| `responses` | 34 of 34 | |
-| `respond` | 31 of 31 | |
+| `http` | 33 of 33, older rule | |
+| `responses` | 34 of 34, older rule | |
+| `respond` | 31 of 31, older rule | |
 | `ask` | 53 of 53 | |
-| `wire` | 53 of 53 | |
-| `schema` | 43 of 43 | |
-| `grammar` | 47 of 47 | |
-| `masks` | 35 of 35 | |
+| `wire` | 53 of 53, older rule | |
+| `schema` | 43 of 43, older rule | |
+| `grammar` | 47 of 47, older rule | |
+| `masks` | 35 of 35, older rule | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
