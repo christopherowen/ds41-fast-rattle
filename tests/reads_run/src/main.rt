@@ -9,10 +9,11 @@
 //!   and its bytes. The answer has for each 0 to 3 for whole, broken, a filler and unknown, and then whether the batch is
 //!   over, and whether it is good.
 //! - 3, a long start, length and long file end. Returns 0 or 1 and two longs for the enclosing blocks.
+//! - 4, a scale row tag, column count and long room. Returns a long size, zero for a bad row.
 
 #![targets("x86_64-linux")]
 
-use reads::{covering, fillers_for, split, Answer, Batch, Heard, Read};
+use reads::{covering, fillers_for, scale_row, split, Answer, Batch, Heard, Read};
 use std::io;
 use std::vec::Vec;
 
@@ -40,6 +41,13 @@ fn main() -> u8 {
                     output.extend_from_copies(&len.to_le_bytes());
                 }
             }
+        } else if kind == 4 {
+            let (mode, columns, room) = (next(&input, &mut at), next(&input, &mut at), long(&input, &mut at));
+            let size: u64 = match scale_row(mode, columns, room) {
+                None => 0,
+                Some(len) => len,
+            };
+            output.extend_from_copies(&size.to_le_bytes());
         } else {
             hear(&input, &mut at, &mut output);
         }

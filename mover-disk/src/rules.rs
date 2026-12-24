@@ -20,6 +20,18 @@ pub struct Read {
     pub len: u32,
 }
 
+/// Bytes of one hybrid scale row, including the tag. See `reads::scale_row`.
+pub fn scale_row(mode: u32, columns: u32, room: u64) -> Option<u64> {
+    let n = u64::from(columns);
+    let size = match mode {
+        0 => 1 + n,
+        1 => 2 + n.div_ceil(8),
+        2 => 2 + n.div_ceil(4),
+        _ => return None,
+    };
+    (size <= room).then_some(size)
+}
+
 /// Start and length of the smallest run of 64 KiB blocks covering a nonempty tensor of a rank pack.
 /// The file ends at a block boundary. The tensor need not start at one.
 pub fn covering(start: u64, bytes: u32, end: u64) -> Option<(u64, u64)> {

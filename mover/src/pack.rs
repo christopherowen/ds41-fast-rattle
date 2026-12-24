@@ -151,17 +151,13 @@ fn each_row(coded: &[u8], rows: usize, columns: usize, mut take: impl FnMut(usiz
     for row in 0..rows {
         let wrong = || Error(format!("row {row} of coded scales is broken"));
         let &mode = coded.get(at).ok_or_else(wrong)?;
-        let length = match mode {
-            0 => columns,
-            1 => 1 + columns.div_ceil(8),
-            2 => 1 + columns.div_ceil(4),
-            _ => return Err(wrong()),
-        };
-        let bytes = coded[at + 1..].get(..length).ok_or_else(wrong)?;
-        if !take(at, mode, bytes) {
+        let columns = u32::try_from(columns).map_err(|_| wrong())?;
+        let size = mover_disk::rules::scale_row(mode.into(), columns, (coded.len() - at) as u64).ok_or_else(wrong)?;
+        let end = at + size as usize;
+        if !take(at, mode, &coded[at + 1..end]) {
             return Err(wrong());
         }
-        at += 1 + length;
+        at = end;
     }
     check!(at == coded.len(), "{} bytes are left after the last coded row", coded.len() - at);
     Ok(())
@@ -283,6 +279,12 @@ pub struct ExpertFile {
     inner: usize,
 }
 
+/// Scales in W1, W3, W2 order, kept as the kernels use them. Only coded matrices need a row index.
+pub struct ExpertScales {
+    pub bytes: [Vec<u8>; 3],
+    pub starts: Option<[Vec<u32>; 3]>,
+}
+
 impl ExpertFile {
     /// Check the requested rank and the partition before any weight is read.
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
@@ -297,15 +299,44 @@ impl ExpertFile {
     /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read
     /// or a wrong checksum, even if the earlier matrices were good.
     pub fn read(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
-        use crate::model::{EXPERTS, HIDDEN, LAYERS};
+        self.three(layer, expert, Kind::Fp4)
+    }
+
+    /// Read the scales independently so they can stay resident when the weights are evicted.
+    /// The checksum is over the decoded rows. The C++ can mix raw and coded matrices. The packer
+    /// uses one encoding for all three and the Rust mover requires that here and in `bind_experts`.
+    pub fn scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        use crate::model::{HIDDEN, SCALED};
+        let name = format!("layers.{layer}.ffn.experts.{expert}.w1.scale");
+        let coded = self.entries.get(&name).is_some_and(|t| t.kind == Kind::Coded);
+        let bytes = self.three(layer, expert, if coded { Kind::Coded } else { Kind::Scale })?;
+        let starts = if coded {
+            Some([
+                row_starts(&bytes[0], self.inner, HIDDEN / SCALED)?,
+                row_starts(&bytes[1], self.inner, HIDDEN / SCALED)?,
+                row_starts(&bytes[2], HIDDEN, self.inner / SCALED)?,
+            ])
+        } else {
+            None
+        };
+        Ok(ExpertScales { bytes, starts })
+    }
+
+    fn three(&mut self, layer: usize, expert: usize, kind: Kind) -> Result<[Vec<u8>; 3]> {
+        use crate::model::{EXPERTS, HIDDEN, LAYERS, SCALED};
         check!(layer < LAYERS && expert < EXPERTS, "no expert {expert} in layer {layer}");
-        let mut weights = [Vec::new(), Vec::new(), Vec::new()];
-        for (out, which) in weights.iter_mut().zip([1, 3, 2]) {
-            let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.weight");
+        let (part, group) = if kind == Kind::Fp4 { ("weight", 2) } else { ("scale", SCALED) };
+        let mut matrices = [Vec::new(), Vec::new(), Vec::new()];
+        for (out, which) in matrices.iter_mut().zip([1, 3, 2]) {
+            let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
             let tensor = self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))?;
-            let shape = if which == 2 { [HIDDEN, self.inner / 2] } else { [self.inner, HIDDEN / 2] };
-            check!(tensor.kind == Kind::Fp4 && tensor.shape == shape, "wrong type or shape for `{name}`");
-            check!(tensor.start.is_multiple_of(16), "unaligned weight `{name}`");
+            let shape = if which == 2 { [HIDDEN, self.inner / group] } else { [self.inner, HIDDEN / group] };
+            check!(tensor.kind == kind && tensor.shape == shape, "wrong type or shape for `{name}`");
+            check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
+            if kind == Kind::Coded {
+                // A raw row is longest except at one column, where a tag, base and bits take three bytes.
+                check!(tensor.bytes <= shape[0] * (1 + shape[1]).max(3), "too many bytes for `{name}`");
+            }
             let start = (self.header.data + tensor.start) as u64;
             let bytes = u32::try_from(tensor.bytes).map_err(|_| Error(format!("`{name}` is too long")))?;
             let (first, len) = mover_disk::rules::covering(start, bytes, self.header.end as u64)
@@ -315,10 +346,10 @@ impl ExpertFile {
             let data = &buffer[(start - first) as usize..][..tensor.bytes];
             let mut sum = Sum::new(tensor);
             sum.add(data);
-            check!(sum.end()?.is_none(), "short weight `{name}`");
+            check!(sum.end()?.is_none(), "short tensor `{name}`");
             out.extend_from_slice(data);
         }
-        Ok(weights)
+        Ok(matrices)
     }
 }
 
@@ -466,6 +497,57 @@ mod tests {
         }
         file.write_all_at(&[0], (ALIGNED + 256) as u64).unwrap();
         assert!(reader.read(0, 1).is_err());
+    }
+
+    #[test]
+    fn an_experts_coded_scales_and_starts_stay_together() {
+        // Rank 1 of 2. Each row here has one bit per scale, so all its values can be the same.
+        let mut pack = front(|_| {});
+        pack.truncate(HEADER);
+        pack[12..16].copy_from_slice(&1u32.to_le_bytes());
+        pack[16..20].copy_from_slice(&2u32.to_le_bytes());
+        pack[24..32].copy_from_slice(&3u64.to_le_bytes());
+        pack.resize(ALIGNED, 0);
+        for (i, which) in [2, 3, 1].into_iter().enumerate() {
+            let (rows, columns): (usize, usize) = if which == 2 { (5120, 36) } else { (1152, 160) };
+            let mut row = vec![1, which];
+            row.resize(2 + columns.div_ceil(8), 0);
+            let start = pack.len().next_multiple_of(256);
+            pack.resize(start, 0);
+            pack.extend(row.repeat(rows));
+            let at = HEADER + i * ENTRY;
+            let tensor = &mut pack[at..at + ENTRY];
+            let name = format!("layers.0.ffn.experts.1.w{which}.scale");
+            tensor[..name.len()].copy_from_slice(name.as_bytes());
+            tensor[128] = 5;
+            tensor[136] = 2;
+            for (at, value) in [(144, rows), (152, columns), (176, start), (184, rows * row.len()), (192, rows * columns)] {
+                tensor[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+            }
+            tensor[200..232].copy_from_slice(&sum(&vec![which; rows * columns]));
+        }
+        let end = pack.len().next_multiple_of(ALIGNED);
+        pack.resize(end, 0);
+        pack[48..56].copy_from_slice(&(end as u64).to_le_bytes());
+        let path = std::env::temp_dir().join(format!("scales-{}.ds41", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        file.write_all_at(&pack, 0).unwrap();
+        let opened = ExpertFile::open(&path, 1, 2);
+        std::fs::remove_file(path).unwrap();
+        let mut reader = opened.unwrap();
+        let scales = reader.scales(0, 1).unwrap();
+        let starts = scales.starts.unwrap();
+        for (i, which) in [1, 3, 2].into_iter().enumerate() {
+            let (count, size) = if which == 2 { (5120, 7) } else { (1152, 22) };
+            assert_eq!(starts[i].len(), count);
+            assert_eq!(scales.bytes[i].len(), count * size);
+            for (row, &at) in starts[i].iter().enumerate() {
+                assert_eq!(at as usize, row * size);
+                assert_eq!(scales.bytes[i][row * size + 1], which);
+            }
+        }
+        file.write_all_at(&[7], (ALIGNED + 1) as u64).unwrap();
+        assert!(reader.scales(0, 1).is_err());
     }
 
     #[test]

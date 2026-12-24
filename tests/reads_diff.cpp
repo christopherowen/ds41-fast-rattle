@@ -111,6 +111,24 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // The three scale row encodings. W2 has 18 columns on four ranks and 36 on two.
+    const auto row = [&](uint32_t mode, uint32_t columns, uint64_t room, uint64_t len) {
+        in.insert(in.end(), {4, mode, columns}); put(in, room);
+        put(wanted, len);
+        ends.push_back(wanted.size());
+    };
+    row(0, 160, 161, 161);
+    row(0, 160, 160, 0);
+    row(1, 160, 22, 22);
+    row(2, 160, 42, 42);
+    row(1, 18, 5, 5);
+    row(1, 18, 4, 0);
+    row(2, 18, 7, 7);
+    row(1, 36, 7, 7);
+    row(2, 36, 11, 11);
+    row(2, 36, 10, 0);
+    row(3, 36, 100, 0);
+    row(0, ~uint32_t(0), 1ull << 32, 1ull << 32);
     // Rank packs have 64 KiB blocks. Include the blocks of the first and last byte touched.
     const auto cover = [&](uint64_t start, uint32_t bytes, uint64_t end, uint64_t first, uint64_t len) {
         in.push_back(3); put(in, start); in.push_back(bytes); put(in, end);

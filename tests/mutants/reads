@@ -119,3 +119,23 @@ skip + bytes as u64 + 65534
 Some((start - skip, len))
 =>
 Some((start, len))
+----
+n + 1
+=>
+n + 2
+----
+(n + 7) / 8
+=>
+(n + 6) / 8
+----
+(n + 3) / 4
+=>
+(n + 3) / 8
+----
+else if mode == 2
+=>
+else if mode >= 2
+----
+if size > room
+=>
+if size >= room
