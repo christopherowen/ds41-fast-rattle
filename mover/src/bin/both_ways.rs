@@ -16,7 +16,7 @@
 //!
 //! The last line is `PASS` or `FAIL`, and it ends with 0 or 1.
 
-use cuda_core::sys;
+use cuda_core::{IntoResult, sys};
 use mover::check;
 use mover::device::{Device, Side, Stream};
 use mover::error::{During, Error, Result};
