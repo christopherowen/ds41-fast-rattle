@@ -210,7 +210,8 @@ fn page(random: &mut Random, input: &mut Vec<Piece>) -> String {
     }
     let inner = Mutex::new(Inner { bytes: all[5], entries });
     // One for each page stays in memory.
-    let cache: &'static FeatureCache = Box::leak(Box::new(FeatureCache { active: AtomicBool::new(sees), inner, counters }));
+    let cache = FeatureCache { active: AtomicBool::new(sees), inner, counters };
+    let cache: &'static FeatureCache = Box::leak(Box::new(cache));
     *vision_cache::PRESENT.lock().unwrap() = Some(cache);
     let front = FrontendMetrics::default();
     let count = random.below(60);
