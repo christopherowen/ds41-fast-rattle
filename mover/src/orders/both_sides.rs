@@ -47,6 +47,11 @@ impl Random {
         }
     }
 
+    /// The same from 1 on, where 0 is a mistake.
+    fn from_1_to(&mut self, end: u32) -> u32 {
+        if self.one_in(40) { 0 } else { self.up_to(end).max(1) }
+    }
+
     /// The bits of a float from 0 to 1, or of another one.
     fn float(&mut self) -> u32 {
         let odd = [-0.0, 1.0, 0.0, 1.5, f32::MAX, f32::INFINITY, f32::NAN, -1.0, f32::MIN_POSITIVE, 1.0 + f32::EPSILON];
@@ -96,13 +101,13 @@ impl Random {
                 work: self.list(u32::MAX),
             },
             5 => {
-                let count = self.up_to(8);
+                let count = self.from_1_to(8);
                 let slots = self.slots();
                 let drafting = |slot| Drafting {
                     slot,
                     token: self.up_to(VOCABULARY - 1),
-                    position: self.up_to(LONGEST - 1),
-                    depth: self.up_to(count),
+                    position: self.from_1_to(LONGEST - 1),
+                    depth: self.from_1_to(count),
                     sample: self.sample(),
                 };
                 Order::Draft { count, slots: slots.into_iter().map(drafting).collect() }

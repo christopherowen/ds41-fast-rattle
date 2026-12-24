@@ -223,3 +223,21 @@ seen.donor != hold.donor || !seen.is_inside && (
 =>
         Some(_) => Second::IsReset,
         _ => Second::Stop,
+----
+        Some(Plan { start: plan.start, kept: plan.kept - 128, first: plan.first })
+=>
+        Some(Plan { start: plan.start, kept: plan.kept - 64, first: plan.first })
+----
+    if plan.first >= 2688 {
+        Some(
+=>
+    if plan.first >= 2560 {
+        Some(
+----
+    } else if plan.start >= 256 {
+=>
+    } else if plan.start >= 128 {
+----
+        Some(Plan { start: plan.start - 128, kept: plan.kept - 128, first: plan.first + 128 })
+=>
+        Some(Plan { start: plan.start - 128, kept: plan.kept - 128, first: plan.first })

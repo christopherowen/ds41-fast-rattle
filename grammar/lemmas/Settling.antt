@@ -1,0 +1,171 @@
+-- After a state and after the settled one, the same words can be read, as long as they are short.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Chars use step_char
+from Rattle.grammar.specs.Run use is_state, run_from
+from Rattle.grammar.specs.Settling use fits, settled
+from Rattle.grammar.specs.Step use below, complete, ended, in_text, is_between, next_count
+from Rattle.grammar.types use
+    chars-Char as Char, chars-Read as Read, node-Grammar as Grammar, state-Open as Open, state-Place as Place, state-State as State
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Text : List Open → (least : ℕ) → (most : Option ℕ) → (count : ℕ) → Char → (gap : ℕ) → State
+Text stack least most count char gap = record { stack = stack; place = Place.Text least most count char; gap = gap; }
+
+abbrev Reading : Grammar → List Open → (least most : ℕ) → List ℕ → Type 0
+Reading g stack least most word =
+    (a b : ℕ) (char : Char) (gap : ℕ) → least ≤ a → least ≤ b → a + length word ≤ most → b + length word ≤ most
+    → is_state (run_from g (some (Text stack least (some most) a char gap)) word)
+      ≡ is_state (run_from g (some (Text stack least (some most) b char gap)) word)
+
+same-reading : (g : Grammar) (stack : List Open) (least most : ℕ) (word : List ℕ) → Reading g stack least most word
+same-reading g stack least most [] a b char gap _ _ _ _ = refl
+same-reading g stack least most (c ∷ word) a b char gap low low' high high' =
+    go (same-reading g stack least most word) (is_between char) (eqb c 34)
+  where
+    after : Option State → Bool
+    after it = is_state (run_from g it word)
+
+    step : (between is_quote : Bool) → ℕ → Option State
+    step between is_quote count =
+        cond between
+          (cond is_quote (cond (leb least count) (some (ended stack)) none)
+            (cond (ltb count most) (in_text stack least (some most) (next_count least (some most) count) (step_char char c)) none))
+          (in_text stack least (some most) count (step_char char c))
+
+    in-both : Reading g stack least most word → (a b : ℕ) → least ≤ a → least ≤ b → a + length word ≤ most → b + length word ≤ most → (read : Option Read)
+        → after (in_text stack least (some most) a read) ≡ after (in_text stack least (some most) b read)
+    in-both _ _ _ _ _ _ _ none = refl
+    in-both rest a b low low' high high' (some read) = rest a b read.next 8 low low' high high'
+
+    go : Reading g stack least most word → (between is_quote : Bool) → after (step between is_quote a) ≡ after (step between is_quote b)
+    go rest false _ = in-both rest a b low low' (omega only high) (omega only high') (step_char char c)
+    go _ true true =
+        let one : leb least a ≡ true = grind_qf only low in
+        let two : leb least b ≡ true = grind_qf only low' in
+        rw (one, two) refl
+    go rest true false =
+        let one : ltb a most ≡ true = let it : a < most = omega only high in grind_qf only it in
+        let two : ltb b most ≡ true = let it : b < most = omega only high' in grind_qf only it in
+        rw (one, two) (in-both rest (a + 1) (b + 1) (omega only low) (omega only low') (omega only high) (omega only high') (step_char char c))
+
+-- The same if the least count is too far away.
+abbrev Waiting : Grammar → List Open → (least : ℕ) → Option ℕ → List ℕ → Type 0
+Waiting g stack least most word =
+    (a b : ℕ) (char : Char) (gap : ℕ) → a + length word ≤ least → b + length word ≤ least
+    → is_state (run_from g (some (Text stack least most a char gap)) word) ≡ is_state (run_from g (some (Text stack least most b char gap)) word)
+
+same-waiting : (g : Grammar) (stack : List Open) (least : ℕ) (most : Option ℕ) → fits least most ≡ true → (word : List ℕ) → Waiting g stack least most word
+same-waiting g stack least most _ [] a b char gap _ _ = refl
+same-waiting g stack least most fine (c ∷ word) a b char gap low low' =
+    go (same-waiting g stack least most fine word) (is_between char) (eqb c 34)
+  where
+    after : Option State → Bool
+    after it = is_state (run_from g it word)
+
+    step : (between is_quote : Bool) → ℕ → Option State
+    step between is_quote count =
+        cond between
+          (cond is_quote (cond (leb least count) (some (ended stack)) none)
+            (cond (below most count) (in_text stack least most (next_count least most count) (step_char char c)) none))
+          (in_text stack least most count (step_char char c))
+
+    in-both : Waiting g stack least most word → (a b : ℕ) → a + length word ≤ least → b + length word ≤ least → (read : Option Read)
+        → after (in_text stack least most a read) ≡ after (in_text stack least most b read)
+    in-both _ _ _ _ _ none = refl
+    in-both rest a b low low' (some read) = rest a b read.next 8 low low'
+
+    room : (most : Option ℕ) → fits least most ≡ true → (count : ℕ) → count < least → (below most count ≡ true) × (next_count least most count ≡ count + 1)
+    room none _ count less =
+        let is : ltb count least ≡ true = grind_qf only less in
+        (refl, rw (is) refl)
+    room (some most) fine count less =
+        let enough : least ≤ most = grind_qf only fine in
+        let less' : count < most = omega only (enough, less) in
+        let is : ltb count most ≡ true = grind_qf only less' in
+        (is, rw (is) refl)
+
+    go : Waiting g stack least most word → (between is_quote : Bool) → after (step between is_quote a) ≡ after (step between is_quote b)
+    go rest false _ = in-both rest a b (omega only low) (omega only low') (step_char char c)
+    go _ true true =
+        let one : leb least a ≡ false = let it : ¬ (least ≤ a) = omega only low in grind_qf only it in
+        let two : leb least b ≡ false = let it : ¬ (least ≤ b) = omega only low' in grind_qf only it in
+        rw (one, two) refl
+    go rest true false =
+        let (one, next) = room most fine a (omega only low) in
+        let (two, next') = room most fine b (omega only low') in
+        rw (one, two, next, next') (in-both rest (a + 1) (b + 1) (omega only low) (omega only low') (step_char char c))
+
+pub settled-reads : (g : Grammar) (state : State) (longest : ℕ) (word : List ℕ) → length word ≤ longest
+    → is_state (run_from g (some state) word) ≡ is_state (run_from g (some (settled state longest)) word)
+settled-reads g (record { stack = stack; place = place; gap = gap }) longest word short = go place
+  where
+    Same : Place → Type 0
+    Same place = is_state (run_from g (some (record { stack = stack; place = place; gap = gap; })) word)
+        ≡ is_state (run_from g (some (settled (record { stack = stack; place = place; gap = gap; }) longest)) word)
+
+    waits : (least : ℕ) (most : Option ℕ) (count : ℕ) (char : Char) (far : Bool)
+        → (leb count least && (leb longest (least - count) && fits least most)) ≡ far → (other : ℕ)
+        → is_state (run_from g (some (record { stack = stack; place = Place.Text least most count char; gap = gap; })) word)
+          ≡ is_state (run_from g (some (record { stack = stack; place = Place.Text least most other char; gap = gap; })) word)
+        → is_state (run_from g (some (record { stack = stack; place = Place.Text least most count char; gap = gap; })) word)
+          ≡ is_state (run_from g (some (record { stack = stack; place = Place.Text least most (cond far (least - longest) other) char; gap = gap; })) word)
+    waits _ _ _ _ false _ _ same = same
+    waits least most count char true far _ _ =
+        let under : count ≤ least = grind_qf only far in
+        let away : longest ≤ least - count = grind_qf only far in
+        let fine : fits least most ≡ true = grind_qf only far in
+        same-waiting g stack least most fine word count (least - longest) char gap (omega only (under, away, short)) (omega only (under, away, short))
+
+    text : (least most count : ℕ) (char : Char) (far : Bool) → (leb least count && (leb count most && leb longest (most - count))) ≡ far
+        → is_state (run_from g (some (Text stack least (some most) count char gap)) word)
+          ≡ is_state (run_from g (some (Text stack least (some most) (cond far least count) char gap)) word)
+    text _ _ _ _ false _ = refl
+    text least most count char true far =
+        let low : least ≤ count = grind_qf only far in
+        let fits : count ≤ most = grind_qf only far in
+        let room : longest ≤ most - count = grind_qf only far in
+        same-reading g stack least most word count least char gap low omega (omega only (fits, room, short)) (omega only (low, fits, room, short))
+
+    go : (place : Place) → Same place
+    go (Place.Text least (some most) count char) = waits least (some most) count char _ refl _ (text least most count char _ refl)
+    go (Place.Text least none count char) = waits least none count char _ refl count refl
+    go (Place.Value _) = refl
+    go Place.After = refl
+    go (Place.Word _ _) = refl
+    go (Place.TextOf _ _ _) = refl
+    go (Place.Number _ _) = refl
+    go (Place.NumberOf _ _ _) = refl
+    go (Place.NumberIn _ _) = refl
+    go (Place.Object _) = refl
+    go (Place.Next _ _) = refl
+    go (Place.Name _ _ _ _) = refl
+    go (Place.AnyName _ _ _ _) = refl
+    go (Place.Colon _ _ _) = refl
+    go (Place.List _) = refl
+
+pub settled-complete : (g : Grammar) (state : State) (longest : ℕ) → complete g state ≡ complete g (settled state longest)
+settled-complete g (record { stack = stack; place = place; gap = gap }) longest = go place
+  where
+    go : (place : Place) → complete g (record { stack = stack; place = place; gap = gap; })
+        ≡ complete g (settled (record { stack = stack; place = place; gap = gap; }) longest)
+    go (Place.Text _ _ _ _) = refl
+    go (Place.Value _) = refl
+    go Place.After = refl
+    go (Place.Word _ _) = refl
+    go (Place.TextOf _ _ _) = refl
+    go (Place.Number _ _) = refl
+    go (Place.NumberOf _ _ _) = refl
+    go (Place.NumberIn _ _) = refl
+    go (Place.Object _) = refl
+    go (Place.Next _ _) = refl
+    go (Place.Name _ _ _ _) = refl
+    go (Place.AnyName _ _ _ _) = refl
+    go (Place.Colon _ _ _) = refl
+    go (Place.List _) = refl

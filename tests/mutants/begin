@@ -1,0 +1,215 @@
+    if past.salt != salt || kept < least || kept > most || kept > limit {
+=>
+    if kept < least || kept > most || kept > limit {
+----
+    if past.salt != salt || kept < least || kept > most || kept > limit {
+=>
+    if past.salt != salt || kept < least || kept > most {
+----
+    if !starts_same(own, asked, kept as usize) {
+=>
+    if !starts_same(own, asked, kept as usize - 1) {
+----
+    let same = if same < limit { same } else { limit };
+=>
+
+----
+    let shared = if same < held { same } else { held };
+=>
+    let shared = same;
+----
+        || two.saves == one.saves && (two.time > one.time
+=>
+        || two.saves == one.saves && (two.time < one.time
+----
+        let least = if count > LEAST { count } else { LEAST };
+=>
+        let least = LEAST;
+----
+        let most = if (prompt as usize) < text.len() { prompt } else { prompt - 1 };
+=>
+        let most = prompt;
+----
+        (Some(pages), Some(checkpoint)) => checkpoint.saves < pages.saves,
+=>
+        (Some(pages), Some(checkpoint)) => checkpoint.saves <= pages.saves,
+----
+        all.push(Way::Share { slot, tokens, first, as_full });
+        all.push(Way::Adopt { slot, tokens, first, as_full });
+=>
+        all.push(Way::Adopt { slot, tokens, first, as_full });
+        all.push(Way::Share { slot, tokens, first, as_full });
+----
+            entries: if past.again == 0 { Entries::Ready(held) } else { Entries::Taken(held) },
+=>
+            entries: Entries::Ready(held),
+----
+            let kept = if offer.plan.kept > held { offer.plan.kept } else { held + 1 };
+=>
+            let kept = offer.plan.kept;
+----
+        let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
+=>
+        let mut orders = self.sweep(engine, None);
+----
+        let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
+=>
+        let mut orders = self.sweep(engine, Some(slot));
+----
+            let kept = if *tokens < prompt || *tokens < LEAST_RUNNING { 0 } else { *tokens };
+=>
+            let kept = if *tokens < prompt { 0 } else { *tokens };
+----
+            goes_on(cold, *tokens, *first, *as_full, known, own.kept)
+=>
+            goes_on(cold, *tokens, *first, *as_full, known, 0)
+----
+        known: known_of_first(tokens, known),
+=>
+        known,
+----
+            orders.push(only_reset(slot));
+            orders.push(Order::Restore { slot, length: *tokens, number: *donor });
+=>
+            orders.push(Order::Restore { slot, length: *tokens, number: *donor });
+----
+            orders.push(Order::Replay { slot, from: *from, kept: *kept });
+            let before = less(*from, 3);
+=>
+            orders.push(Order::Replay { slot, from: *from, kept: *kept });
+            let before = less(*from, 2);
+----
+    if past.kept != 0 {
+        let mut numbers = Vec::new();
+=>
+    if past.kept == 0 {
+        let mut numbers = Vec::new();
+----
+    if past.reads == 0 || held < past.reads || held < least(runs) {
+=>
+    if past.reads == 0 || held < least(runs) {
+----
+    let known = if alone { known_after(rules, past.known, &piece) } else { past.known };
+=>
+    let known = known_after(rules, past.known, &piece);
+----
+    past.as_full && held < past.until
+=>
+    held < past.until
+----
+        let mut last = self.sweep(engine, None);
+        orders.append(&mut last);
+=>
+        let mut last = Vec::new();
+        orders.append(&mut last);
+----
+                if self.slots[slot as usize].kept > 0 {
+=>
+                if self.slots[slot as usize].kept > 512 {
+----
+    (has_job(engine, slot) || engine.memory().is_parked(slot) && engine.held(slot) > 0) && !is_new
+=>
+    (has_job(engine, slot) || engine.held(slot) > 0) && !is_new
+----
+            all = tokens(engine.text(part.slot), again, part.from);
+=>
+            all = tokens(engine.text(part.slot), again, part.from - 1);
+----
+points.push(stays(None, slot, engine) && self.past(slot).kept > 0);
+=>
+points.push(self.past(slot).kept > 0);
+----
+points.push(stays(None, slot, engine) && self.past(slot).kept > 0);
+=>
+points.push(engine.memory().is_parked(slot) && self.past(slot).kept > 0);
+----
+admit::crowd(engine.memory().parked(), kept, points.as_slice(), limits)
+=>
+admit::crowd(engine.memory().parked(), kept, &[], limits)
+----
+let line = if chain < 64 { chain } else { 64 };
+=>
+let line = chain;
+----
+let room = if mib > 16 { mib as u64 } else { 16 };
+=>
+let room = mib as u64;
+----
+            Some(one) => self.of(one),
+=>
+            Some(one) => Origin { family: one as u64, bad: self.of(one).bad },
+----
+            Some(one) => self.of(one),
+=>
+            Some(one) => Origin { family: self.of(one).family, bad: false },
+----
+                Origin { family: self.last, bad: false }
+=>
+                self.of(slot)
+----
+                    self.last += 1;
+=>
+                    self.last = 1;
+----
+            self.slots[slot as usize] = own;
+=>
+
+----
+bad: one.bad || one.family == family
+=>
+bad: one.family == family
+----
+bad: one.bad || one.family == family
+=>
+bad: one.bad
+----
+            let bad = at < self.slots.len() && self.slots[at].bad;
+=>
+            let bad = false;
+----
+            all.push(if bad { 0 } else { limits[at] });
+=>
+            all.push(if bad && limits[at] > 0 { 1 } else { limits[at] });
+----
+        self.within(engine, text, prompt, salt, self.origins.allowed(limits).as_slice())
+=>
+        self.within(engine, text, prompt, salt, limits)
+----
+        let limits = self.origins.allowed(limits);
+        let best = best_checkpoint(self, engine, prompt, salt, limits.as_slice(), least, count)?;
+=>
+        let best = best_checkpoint(self, engine, prompt, salt, limits, least, count)?;
+----
+orders, family: self.family(best.slot) })
+=>
+orders, family: 0 })
+----
+        self.origins.begins(slot, giver(&way));
+=>
+        self.origins.begins(slot, None);
+----
+        Some(Way::Replay { slot, .. }) => Some(*slot),
+        Some(Way::Share { slot, .. }) => Some(*slot),
+        Some(Way::Adopt { slot, .. }) => Some(*slot),
+=>
+        Some(Way::Replay { slot, .. }) => Some(*slot),
+        Some(Way::Share { slot, .. }) => Some(*slot),
+----
+        Some(Way::Replay { slot, .. }) => Some(*slot),
+        Some(Way::Share { slot, .. }) => Some(*slot),
+        Some(Way::Adopt { slot, .. }) => Some(*slot),
+=>
+        Some(Way::Share { slot, .. }) => Some(*slot),
+        Some(Way::Adopt { slot, .. }) => Some(*slot),
+----
+            if self.origins.of(slot).bad && engine.memory().is_parked(slot) {
+=>
+            if self.origins.of(slot).bad {
+----
+            if self.origins.of(slot).bad && engine.memory().is_parked(slot) {
+=>
+            if self.origins.of(slot).bad && engine.memory().is_parked(slot) && all.len() == 0 {
+----
+        self.origins.spoil(family);
+=>
+        self.origins.spoil(0);

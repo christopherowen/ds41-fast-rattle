@@ -250,7 +250,8 @@ esac
 BUILD="$(cat "$ENGINE" "$MOVER" | number)"; WEIGHTS="$(number <"$MANIFEST")"; TABLE="$(number <"$PACKS/engram_hash_meta_1214.bin")"
 [ ! -s "$LOG" ] || mv -f "$LOG" "$LOG.before"
 rm -f "$OVER"
-LD_LIBRARY_PATH="$CUDA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" setsid bash -c "$KEEPER" "$TAG" "$MOVER" "$LEAST" "$GRACE" "$RUN_DIR" "$OVER" "$PACKS/engram_hash_meta_1214.bin" "$PACKS" \
+# With CUDA_LOG_FILE the driver says itself what is wrong. The mover only gets a number.
+CUDA_LOG_FILE=stderr LD_LIBRARY_PATH="$CUDA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" setsid bash -c "$KEEPER" "$TAG" "$MOVER" "$LEAST" "$GRACE" "$RUN_DIR" "$OVER" "$PACKS/engram_hash_meta_1214.bin" "$PACKS" \
   "$ENGINE" --rank "$RANK" --pack "$PACKS/rank$RANK.ds41" --tokenizer "$TOKENIZER" --map "$MAP" --build "$BUILD" --weights "$WEIGHTS" --table "$TABLE" "$@" \
   >"$LOG" 2>&1 </dev/null 9>&- &
 PID=$!

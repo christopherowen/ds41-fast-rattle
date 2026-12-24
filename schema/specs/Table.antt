@@ -1,0 +1,77 @@
+-- The table of nodes that a schema becomes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs use GoodNode, from_of, look, names_from, node_from
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts
+from Rattle.schema.specs.Tree use any_plain
+from Rattle.schema.specs.Words use written
+from Rattle.schema.types use
+    tree-Plain as Plain, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
+    tree-Schema as Schema
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- How deep it has to be is what follows from the rest.
+abbrev pub with_from : Node → Node
+with_from node = record node { from = node_from node; }
+
+abbrev pub object_node : List Node → List Name → (more : Bool) → Object
+object_node nodes names more = record { names = names; others = cond more (some 0) none; from = suc (names_from nodes names); }
+
+abbrev pub list_node : List Node → (items least : ℕ) → (most : Option ℕ) → Items
+list_node nodes items least most =
+    record { items = items; least = least; most = most; from = cond (eqb least 0) 1 (suc (from_of nodes items)); }
+
+abbrev pub node_of : Plain → Option Object → Option Items → Node
+node_of plain object list = with_from (record {
+  yes = plain.yes;
+  no = plain.no;
+  null = plain.null;
+  text = plain.text;
+  number = plain.number;
+  object = object;
+  list = list;
+  from = 0;
+})
+
+-- The first node. It is any value.
+abbrev pub any_node : Node
+any_node = node_of any_plain (some (record { names = []; others = some 0; from = 1; }))
+    (some (record { items = 0; least = 0; most = none; from = 1; }))
+
+-- `Links nodes which schema` says that the node `which` stands for the schema.
+abbrev mutual
+  pub Links : List Node → ℕ → Schema → Type 0
+  Links _ which Schema.Any = which ≡ 0
+  Links nodes which (Schema.Of plain object names more list items least most) =
+      (made : List Name) × (item : ℕ)
+        × (get_elem? nodes which ≡ some (node_of plain (cond object (some (object_node nodes made more)) none)
+            (cond list (some (list_node nodes item least most)) none)))
+        × AreLinked nodes made names × Links nodes item items
+
+  pub AreLinked : List Node → List Name → Properties → Type 0
+  AreLinked _ [] tree-Property-list-nil = Unit {0}
+  AreLinked nodes (made ∷ rest) (tree-Property-list-cons (Property.make name required value) names) =
+      (made ≡ record { name = name; written = written name; required = required; value = made.value; })
+        × Links nodes made.value value × AreLinked nodes rest names
+  AreLinked _ _ _ = ⊥
+
+-- Its values are in a table of so many nodes.
+abbrev pub Within : ℕ → Node → Type 0
+Within count node =
+    ((object : Object) → node.object ≡ some object
+      → ((other : ℕ) → object.others ≡ some other → other < count)
+        × ((i : ℕ) (name : Name) → get_elem? object.names i ≡ some name → name.value < count))
+      × ((list : Items) → node.list ≡ some list → list.items < count)
+
+-- All nodes are right, and the first one is any value.
+abbrev pub GoodTable : List Node → Type 0
+GoodTable nodes =
+    (get_elem? nodes 0 ≡ some any_node)
+      × ((which : ℕ) (node : Node) → get_elem? nodes which ≡ some node
+          → GoodNode nodes node × Within (length nodes) node × (node.from ≤ 1000 + length nodes))

@@ -28,7 +28,8 @@ within-read (suc fuel) n rest fits =
 pub natural-read : (n : ℕ) (rest : List ℕ) → number 0 (of_natural n ++ rest) ≡ number n rest
 natural-read n rest = within-read n n rest (omega only)
 
-pub digits-read : (count n : ℕ) (rest : List ℕ) → n < power count → number 0 (last_digits count n ++ rest) ≡ number n rest
+pub digits-read : (count n : ℕ) (rest : List ℕ) → n < power count
+    → number 0 (last_digits count n ++ rest) ≡ number n rest
 digits-read zero n rest small = grind (small)
 digits-read (suc count) n rest small =
     ap (number 0) (append_assoc (last_digits count (n / 10)) [ 48 + n % 10 ] rest)

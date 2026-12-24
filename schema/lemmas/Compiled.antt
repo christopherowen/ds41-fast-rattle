@@ -1,0 +1,78 @@
+-- A table that is right is a grammar for its schema.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Ending use something
+from Rattle.grammar.specs.Lemmas.Empty use empty
+from Rattle.grammar.specs.Lemmas.Through use gap, mapped
+from Rattle.grammar.specs use Accepts, End, Gap, GoodGrammar, GoodNode, GoodNodes, Value, from_of, nothing
+from Rattle.grammar.types use node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Object as Object
+from Rattle.schema.specs.Lemmas.Meanings use is-meant, means
+from Rattle.schema.specs.Lemmas.Propers use MayProper, read-proper
+from Rattle.schema.specs.Lemmas.Tables use same-some
+from Rattle.schema.specs.Allow use Allows, Refused
+from Rattle.schema.specs.Read use read
+from Rattle.schema.specs.Table use GoodTable, Links, Within, any_node
+from Rattle.schema.specs.Tree use Follows, Proper, Right, count_schemas
+from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub first-table : GoodTable [ any_node ]
+first-table = (refl, each)
+  where
+    each : (which : ℕ) (node : Node) → get_elem? [ any_node ] which ≡ some node
+        → GoodNode [ any_node ] node × Within 1 node × (node.from ≤ 1001)
+    each (suc _) node never = absurd (grind_qf only never)
+    each zero node is =
+        subst (λ node. GoodNode [ any_node ] node × Within 1 node × (node.from ≤ 1001)) (same-some is)
+          ((refl, tt, tt, (refl, omega, refl, ((λ _ _ _ _ never _ _. absurd (grind_qf only never)), (λ _ _ never. absurd (grind_qf only never)))),
+              (refl, tt)),
+            ((λ object is.
+                subst (λ (object : Object). ((other : ℕ) → object.others ≡ some other → other < 1)
+                    × ((i : ℕ) (name : Name) → get_elem? object.names i ≡ some name → name.value < 1)) (same-some is)
+                  ((λ other is. let it : 0 ≡ other = same-some is in omega only it), (λ _ _ never. absurd (grind_qf only never)))),
+              (λ list is. subst (λ (list : Items). list.items < 1) (same-some is) omega)),
+            omega)
+
+pub table-nodes : (nodes : List Node) → GoodTable nodes → GoodNodes nodes
+table-nodes nodes (_, all) which = go (get_elem? nodes which) refl
+  where
+    go : (it : Option Node) → get_elem? nodes which ≡ it → GoodNode nodes (elim it [ none ↦ nothing | some node ↦ node ])
+    go none _ = (refl, tt, tt, tt, tt)
+    go (some node) is = (all which node is).0
+
+-- What is read holds what it has to.
+pub proper-read : (json : Json) (room : ℕ) (schema : Schema) → read json room ≡ some schema → Proper schema
+proper-read json room schema is = subst MayProper is (read-proper json room)
+
+mod _ (nodes : List Node) (table : GoodTable nodes) (root : ℕ) (schema : Schema) (link : Links nodes root schema) where
+  pub same-texts : (text : List ℕ) → Gap 8 (Value nodes 12 root End) text ↔ Right schema text
+  same-texts text =
+      (mapped (Gap 8) (gap 8) (means nodes table.0 12 root schema link End End (λ _ it. it)) text,
+        mapped (Gap 8) (gap 8) (is-meant nodes table.0 12 root schema link End End (λ _ it. it)) text)
+
+  pub no-texts : 12 < from_of nodes root → (text : List ℕ) → ¬ (Right schema text)
+  no-texts far text it =
+      let (rest, inside, _) = gap 8 (Value nodes 12 root End) text ((same-texts text).1 it) in
+      empty nodes (table-nodes nodes table) 12 root (λ fits. omega only (far, fits)) End rest inside
+
+  pub good-grammar : from_of nodes root ≤ 12 → GoodGrammar (record { nodes = nodes; root = root; })
+  good-grammar fits = (table-nodes nodes table, fits)
+
+  pub allowed-texts : (json : Json) → read json 13 ≡ some schema → (text : List ℕ)
+      → Accepts (record { nodes = nodes; root = root; }) text ↔ Allows json text
+  allowed-texts json is text =
+      (λ it. (schema, is, (same-texts text).0 it),
+        λ (other, is', it).
+          let same : other ≡ schema = same-some (sym is' ∙ is) in (same-texts text).1 (subst (λ schema. Right schema text) same it))
+
+  pub not-refused : (json : Json) → read json 13 ≡ some schema → count_schemas schema ≤ 1023 → from_of nodes root ≤ 12 → ¬ (Refused json)
+  not-refused json is few fits never =
+      let (rest, accepted) = something (record { nodes = nodes; root = root; }) (good-grammar fits) in
+      elim (never schema is) [
+        | inl many ↦ omega only (many, few)
+        | inr wrong ↦ wrong rest ((same-texts rest).0 accepted)
+      ]

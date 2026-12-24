@@ -1,0 +1,80 @@
+//! What a value may be.
+
+use super::range::Range;
+use std::vec::Vec;
+
+/// How many objects and lists may be inside of each other. It is `MAX_DEPTH`.
+pub const DEEPEST: usize = 12;
+/// How many names an object may have. It is `MAX_PROPERTIES`.
+pub const MOST_NAMES: usize = 128;
+
+/// Values refer to each other by their number in `nodes`. The whole text is the value `root`.
+#[derive(Drop)]
+pub struct Grammar {
+    pub nodes: Vec<Node>,
+    pub root: usize,
+}
+
+/// A value may be any of these.
+#[derive(Drop)]
+pub struct Node {
+    /// `true`
+    pub yes: bool,
+    /// `false`
+    pub no: bool,
+    pub null: bool,
+    pub text: Texts,
+    pub number: Numbers,
+    pub object: Option<Object>,
+    pub list: Option<List>,
+    /// How many objects and lists the value needs inside of each other at least. If no text is right, it is a number
+    /// that is too large.
+    pub from: usize,
+}
+
+#[derive(Drop)]
+pub enum Texts {
+    Never,
+    /// With at least and at most so many characters.
+    Any { least: u64, most: Option<u64> },
+    /// One of these. They are written as in JSON, without the first quote but with the last one.
+    These(Vec<Vec<u8>>),
+}
+
+#[derive(Drop)]
+pub enum Numbers {
+    Never,
+    Any { fractions: bool },
+    /// Without a power, with at most 48 bytes, and in the range.
+    Within { fractions: bool, range: Range },
+    /// One of these, as it is written here.
+    These(Vec<Vec<u8>>),
+}
+
+#[derive(Drop)]
+pub struct Object {
+    pub names: Vec<Name>,
+    /// What the values of all other names are. Without it there may be none, and names have to be written as they are
+    /// here.
+    pub others: Option<usize>,
+    pub from: usize,
+}
+
+#[derive(Drop)]
+pub struct Name {
+    /// Its bytes.
+    pub name: Vec<u8>,
+    /// As in JSON, without the first quote but with the last one.
+    pub written: Vec<u8>,
+    pub required: bool,
+    pub value: usize,
+}
+
+/// At least and at most so many values.
+#[derive(Clone, Copy)]
+pub struct List {
+    pub items: usize,
+    pub least: u64,
+    pub most: Option<u64>,
+    pub from: usize,
+}

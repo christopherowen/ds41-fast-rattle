@@ -1,0 +1,137 @@
+-- What is right in every state that a text can lead to.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use FineChar
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar
+from Rattle.grammar.specs.Lemmas.Related use Unknown
+from Rattle.grammar.specs.Lemmas.Naming use FineLike
+from Rattle.grammar.specs.Lemmas.Naming use any-name-means, name-means
+from Rattle.grammar.specs.Lemmas.Opening use list-means, value-means
+from Rattle.grammar.specs.Lemmas.Reading use
+    after-means, colon-means, next-means, object-means
+from Rattle.grammar.specs.Lemmas.Scalars use also, number-in-means, number-means, number-of-means, text-means, text-of-means, word-means
+from Rattle.grammar.specs.Lemmas.States use AnyNameRests, Goes, Held, Means, MeansOf, More, WithOthers
+from Rattle.grammar.specs use
+    AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, goes_in, has, look, names_from, step, step_at, word_length
+from Rattle.grammar.types use
+    chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, state-Like as Like, state-Open as Open, state-Place as Place,
+    state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-reverse, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (nodes : List Node) where
+  -- The object of a node, inside of which so many more fit.
+  abbrev pub FineObject : (which room : ℕ) → (Object → Type 0) → Type 0
+  FineObject which room P =
+      (object : Object) × ((look nodes which).object ≡ some object) × (names_from nodes object.names ≤ room) × P object
+
+  abbrev pub FineList : (which room there : ℕ) → (Items → Type 0) → Type 0
+  FineList which room there P =
+      (list : Items) × ((look nodes which).list ≡ some list) × (list.least ≤ there ⊎ from_of nodes list.items ≤ room) × P list
+
+  abbrev pub FineOuter : List Open → Type 0
+  FineOuter [] = Unit {0}
+  FineOuter (Open.Object which used ∷ outer) =
+      (length outer < 12) × FineObject which (11 - length outer) (λ _. Unit {0}) × FineOuter outer
+  FineOuter (Open.List which count ∷ outer) =
+      (length outer < 12)
+        × ((list : Items) × ((look nodes which).list ≡ some list) × (from_of nodes list.items ≤ 11 - length outer) × AtMost list.most count)
+        × FineOuter outer
+
+  -- Whether a name can follow.
+  abbrev pub NameLeft : Option ℕ → List Name → Used → (room : ℕ) → Type 0
+  NameLeft none names used room = any_left nodes names used room ≡ true
+  NameLeft (some _) _ _ _ = Unit {0}
+
+  -- Whether a name that begins like this can follow.
+  abbrev pub OneLeft : List Name → Used → (typed : List ℕ) → (room : ℕ) → Type 0
+  OneLeft names used typed room =
+      (i : ℕ) × (name : Name) × (more : List ℕ) × (get_elem? names i ≡ some name) × (name.written ≡ typed ++ more) × (has used i ≡ false)
+        × (from_of nodes name.value ≤ room)
+
+  abbrev pub FinePlace : (deep : ℕ) → Place → Type 0
+  FinePlace deep (Place.Value which) = (deep ≤ 12) × (from_of nodes which ≤ 12 - deep)
+  FinePlace deep Place.After = Unit {0}
+  FinePlace deep (Place.Word word i) = (0 < i) × (i < word_length word)
+  FinePlace deep (Place.Text least most count char) = (FineChar char × AtMost most count) × AtMost most least
+  FinePlace deep (Place.TextOf which like i) =
+      (words : List (List ℕ)) × (word : List ℕ) × ((look nodes which).text ≡ Texts.These words) × (get_elem? words like ≡ some word)
+        × (i < length word)
+  FinePlace deep (Place.Number _ _) = Unit {0}
+  FinePlace deep (Place.NumberOf which like i) =
+      (words : List (List ℕ)) × (word : List ℕ) × ((look nodes which).number ≡ Numbers.These words) × (get_elem? words like ≡ some word)
+        × (i ≤ length word)
+  FinePlace deep (Place.NumberIn which it) =
+      (fractions : Bool) × (range : Range) × ((look nodes which).number ≡ Numbers.Within fractions range) × FineSoFar it
+        × (goes_in fractions range it ≡ true)
+  FinePlace deep (Place.Object which) = (deep < 12) × FineObject which (11 - deep) (λ _. Unit {0})
+  FinePlace deep (Place.Next which used) =
+      (deep < 12) × FineObject which (11 - deep) (λ object. NameLeft object.others object.names used (11 - deep))
+  FinePlace deep (Place.Name which used like i) =
+      (deep < 12) × FineObject which (11 - deep) (λ object.
+        (name : Name) × (object.others ≡ none) × (get_elem? object.names like ≡ some name) × (i < length name.written)
+          × OneLeft object.names used (take i name.written) (11 - deep))
+  FinePlace deep (Place.AnyName which used char like) =
+      (deep < 12) × FineObject which (11 - deep) (λ object.
+        (other : ℕ) × (typed : List ℕ) × (object.others ≡ some other) × FineChar char × FineLike object.names typed like)
+  FinePlace deep (Place.Colon which used value) =
+      (deep < 12) × FineObject which (11 - deep) (λ _. from_of nodes value ≤ 11 - deep)
+  FinePlace deep (Place.List which) = (deep < 12) × FineList which (11 - deep) 0 (λ _. Unit {0})
+
+  abbrev pub Fine : State → Type 0
+  Fine state = FineOuter (reverse state.stack) × FinePlace (length state.stack) state.place
+
+-- ## A step
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) where
+  steps-at : (stack : List Open) (place : Place) (most c : ℕ) (rest : List ℕ) → FinePlace nodes (length stack) place
+      → Goes nodes (step_at nodes stack place most c) rest ↔ Means nodes (reverse stack) place most (c ∷ rest)
+  steps-at stack (Place.Value which) most c rest (deep, _) = value-means nodes good stack which most c rest deep
+  steps-at stack Place.After most c rest _ = after-means nodes good stack most c rest
+  steps-at stack (Place.Word word i) most c rest (begun, short) = word-means nodes stack word i c rest begun short
+  steps-at stack (Place.Text least most count char) _ c rest (fine, _) = text-means nodes stack least most count char c rest fine
+  steps-at stack (Place.TextOf which like i) most c rest (words, word, is, there, short) =
+      let texts = subst GoodTexts is ((good which).1) in
+      also (rw (is) (λ it. it, λ it. it)) (also (text-of-means nodes stack which words like i c rest is (texts.2) word there short)
+        (rw (is, there) (λ it. it, λ it. it)))
+  steps-at stack (Place.Number fractions stage) most c rest _ = number-means nodes good stack fractions stage c rest
+  steps-at stack (Place.NumberOf which like i) most c rest (words, word, is, there, fits) =
+      let numbers = subst GoodNumbers is ((good which).2) in
+      also (rw (is) (λ it. it, λ it. it)) (also
+        (number-of-means nodes good stack which words like i c rest is (λ i word there. (numbers.1 i word there).1) word there fits)
+        (rw (is, there) (λ it. it, λ it. it)))
+  steps-at stack (Place.NumberIn which it) most c rest (fractions, range, is, fine, _) =
+      let (below, above, _) = subst GoodNumbers is ((good which).2) in
+      also (rw (is) (λ it. it, λ it. it))
+        (also (number-in-means nodes good stack which fractions range it c rest is (below, above) fine) (rw (is) (λ it. it, λ it. it)))
+  steps-at stack (Place.Object which) most c rest (_, (object, is, _, _)) =
+      also (rw (is) (λ it. it, λ it. it)) (object-means nodes good stack which object most c rest is)
+  steps-at stack (Place.Next which used) most c rest (_, (object, is, _, _)) =
+      also (rw (is) (λ it. it, λ it. it)) (next-means nodes good stack which object used most c rest is)
+  steps-at stack (Place.Name which used like i) most c rest (_, (object, is, _, (name, others, there, short, _))) =
+      let names = subst (λ others. GoodNames others object.names) others ((subst (GoodObject nodes) is ((good which).3)).3) in
+      let one = name-means nodes good stack which object is used names like name i c rest there short in
+      also (rw (is) (λ it. it, λ it. it)) (also one (rw (is, there) (λ it. it, λ it. it)))
+  steps-at stack (Place.AnyName which used char like) most c rest (_, (object, is, _, (other, typed, others, fine, right))) =
+      let names = subst (λ others. GoodNames others object.names) others ((subst (GoodObject nodes) is ((good which).3)).3) in
+      let one = any-name-means nodes good stack which object is used other others names char typed like c rest fine right in
+      let K = More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack)) in
+      let two = subst (λ it.
+            AnyNameRests nodes (11 - length (reverse stack)) object.names other used char like K (c ∷ rest)
+              ↔ WithOthers it (λ other. AnyNameRests nodes (11 - length (reverse stack)) object.names other used char like K) (c ∷ rest))
+          (sym others) (λ it. it, λ it. it) in
+      also (rw (is) (λ it. it, λ it. it)) (also one (also two (rw (is) (λ it. it, λ it. it))))
+  steps-at stack (Place.Colon which used value) most c rest (_, (object, is, _, _)) =
+      colon-means nodes stack which used value most c rest object is
+  steps-at stack (Place.List which) most c rest (deep, (list, is, _, _)) =
+      also (rw (is) (λ it. it, λ it. it)) (list-means nodes good stack which list most c rest is deep)
+
+pub steps : (g : Grammar) → GoodNodes g.nodes → (state : State) → Fine g.nodes state → (c : ℕ) (rest : List ℕ)
+    → Goes g.nodes (step g state c) rest ↔ MeansOf g.nodes state (c ∷ rest)
+steps g good state (_, fine) c rest = steps-at g.nodes good state.stack state.place state.gap c rest fine

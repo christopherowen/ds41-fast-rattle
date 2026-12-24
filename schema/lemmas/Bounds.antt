@@ -1,0 +1,869 @@
+-- The range of some limits has exactly the numbers within them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs use
+    GoodEdge, GoodSpan, InRange, IsIn, digits_in, digits_only, is_digit, is_none_of, is_number, no_number, part_of, read_on, reps, size_of, span_for,
+    used_bytes
+from Rattle.grammar.specs.Lemmas.Digits use
+    first-counts, only-both, only-parts, reps-length, some-tens, value-append, value-small, value-split, zeros-after, zeros-before, zeros-only
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar, reading-stays
+from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
+from Rattle.schema.specs.Bounds use
+    FineLimit, FineLimits, FineNumber, InLimits, bottom, edge_from, edge_of, filled_up, floor_of, higher, holds, is_less, is_smaller, kept_of,
+    less_digits, lower, number_of, range_of, strip, top, within
+from Rattle.schema.specs.Numbers use all_zero, is_empty
+from Rattle.schema.types use bounds-Limits as Limits, number-Number as Number
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-append, length-drop, length-take, take, take-append-drop
+from native.Nat use mul-le-mul_right, mul-lt-mul_of_pos_right, lt_of_mul-lt-mul_right, one-le-pow, pow-add, pow-le-pow_right, pow-suc
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Truths
+
+both-ways : {A B C : Type 0} → A ↔ B → B ↔ C → A ↔ C
+both-ways one two = (λ a. two.0 (one.0 a), λ c. one.1 (two.1 c))
+
+pub same-truth : (it : Bool) (a b : ℕ) → (it ≡ true ↔ a < b) → it ≡ ltb a b
+same-truth true a b is = sym (let small : a < b = is.0 refl in grind_qf only small)
+same-truth false a b is = go (ltb a b) refl
+  where
+    go : (small : Bool) → ltb a b ≡ small → false ≡ ltb a b
+    go true small = absurd (grind_qf only (is.1 (grind_qf only small)))
+    go false small = sym small
+
+truth : (a b : ℕ) → ltb a b ≡ true ↔ a < b
+truth a b = (λ it. grind_qf only it, λ it. grind_qf only it)
+
+not-truth : (a b : ℕ) → not (ltb a b) ≡ true ↔ b ≤ a
+not-truth a b = go (ltb a b) refl
+  where
+    go : (small : Bool) → ltb a b ≡ small → not small ≡ true ↔ b ≤ a
+    go true small = (λ never. absurd (grind_qf only never), λ it. absurd (grind_qf only (small, it)))
+    go false small = (λ _. grind_qf only small, λ _. refl)
+
+-- ## Zeros at the front
+
+pub no-value : (xs : List ℕ) → all_zero xs ≡ true → value_after 0 xs ≡ 0
+no-value [] _ = refl
+no-value (c ∷ xs) is =
+    let z0 : 0 * 10 + (c - 48) ≡ 0 = grind_qf only is in
+    ap (λ n. value_after n xs) z0 ∙ no-value xs (grind_qf only is)
+
+pub some-value : (xs : List ℕ) → digits_only xs ≡ true → all_zero xs ≡ false → 0 < value_after 0 xs
+some-value [] _ never = absurd (grind_qf only never)
+some-value (c ∷ xs) fine is = go (some-value xs (grind_qf only fine)) (eqb c 48) refl
+  where
+    go : (all_zero xs ≡ false → 0 < value_after 0 xs) → (same : Bool) → eqb c 48 ≡ same → 0 < value_after (0 * 10 + (c - 48)) xs
+    go later true same =
+        let z0 : 0 * 10 + (c - 48) ≡ 0 = grind_qf only same in
+        subst (λ n. 0 < value_after n xs) (sym z0) (later (grind_qf only (is, same)))
+    go _ false differ =
+        let first : 1 ≤ 0 * 10 + (c - 48) = grind_qf only (fine, differ) in
+        let more = mul-le-mul_right (10 ^ length xs) first in
+        omega only (value-split (0 * 10 + (c - 48)) xs, some-tens (length xs), more)
+
+pub strip-value : (xs : List ℕ) → value_after 0 (strip xs) ≡ value_after 0 xs
+strip-value [] = refl
+strip-value (c ∷ xs) = go (strip-value xs) (eqb c 48) refl
+  where
+    go : (value_after 0 (strip xs) ≡ value_after 0 xs) → (same : Bool) → eqb c 48 ≡ same → value_after 0 (cond same (strip xs) (c ∷ xs)) ≡ value_after 0 (c ∷ xs)
+    go rest true same =
+        let z0 : 0 * 10 + (c - 48) ≡ 0 = grind_qf only same in rest ∙ ap (λ n. value_after n xs) (sym z0)
+    go _ false _ = refl
+
+pub strip-only : (xs : List ℕ) → digits_only xs ≡ true → digits_only (strip xs) ≡ true
+strip-only [] _ = refl
+strip-only (c ∷ xs) fine = go (strip-only xs (grind_qf only fine)) (eqb c 48)
+  where
+    go : digits_only (strip xs) ≡ true → (same : Bool) → digits_only (cond same (strip xs) (c ∷ xs)) ≡ true
+    go rest true = rest
+    go _ false = fine
+
+pub strip-none : (xs : List ℕ) → is_empty (strip xs) ≡ all_zero xs
+strip-none [] = refl
+strip-none (c ∷ xs) = go (strip-none xs) (eqb c 48) refl
+  where
+    go : is_empty (strip xs) ≡ all_zero xs → (same : Bool) → eqb c 48 ≡ same → is_empty (cond same (strip xs) (c ∷ xs)) ≡ (eqb c 48 && all_zero xs)
+    go rest true same = rest ∙ rw (same) refl
+    go _ false differ = rw (differ) refl
+
+-- Its first digit isn't zero.
+pub strip-large : (xs : List ℕ) → digits_only xs ≡ true → is_empty (strip xs) ≡ false
+    → (0 < length (strip xs)) × (10 ^ (length (strip xs) - 1) ≤ value_after 0 (strip xs))
+strip-large [] _ never = absurd (grind_qf only never)
+strip-large (c ∷ xs) fine is = go (strip-large xs (grind_qf only fine)) (eqb c 48) refl is
+  where
+    go : (is_empty (strip xs) ≡ false → (0 < length (strip xs)) × (10 ^ (length (strip xs) - 1) ≤ value_after 0 (strip xs)))
+        → (same : Bool) → eqb c 48 ≡ same → is_empty (cond same (strip xs) (c ∷ xs)) ≡ false
+        → (0 < length (cond same (strip xs) (c ∷ xs)))
+          × (10 ^ (length (cond same (strip xs) (c ∷ xs)) - 1) ≤ value_after 0 (cond same (strip xs) (c ∷ xs)))
+    go later true _ begun = later begun
+    go _ false differ _ =
+        let first : 1 ≤ 0 * 10 + (c - 48) = grind_qf only (fine, differ) in
+        let more = mul-le-mul_right (10 ^ length xs) first in
+        let long : length xs ≡ length (c ∷ xs) - 1 = omega in
+        let large : 10 ^ (length (c ∷ xs) - 1) ≤ value_after 0 (c ∷ xs) =
+              omega only (value-split (0 * 10 + (c - 48)) xs, more, ap (10 ^◌) long) in
+        (omega, large)
+
+-- ## Which text of digits is less
+
+pub times-tens : (value m n : ℕ) → value * 10 ^ m * 10 ^ n ≡ value * 10 ^ (m + n)
+times-tens value m n = let is = ap (value *◌) (pow-add 10 m n) in omega only is
+
+first-apart : (d v m n : ℕ) → (d * 10 ^ n + v) * 10 ^ m ≡ d * 10 ^ (n + m) + v * 10 ^ m
+first-apart d v m n = let is = ap (d *◌) (pow-add 10 n m) in omega only is
+
+pub small-with : (xs : List ℕ) (m : ℕ) → digits_only xs ≡ true → value_after 0 xs * 10 ^ m < 10 ^ (length xs + m)
+small-with xs m fine =
+    let small = mul-lt-mul_of_pos_right (value-small xs fine) (some-tens m) in omega only (small, pow-add 10 (length xs) m)
+
+pub less-right : (a b : List ℕ) (m n : ℕ) → length a + m ≡ length b + n → digits_only a ≡ true → digits_only b ≡ true
+    → less_digits a b ≡ true ↔ value_after 0 a * 10 ^ m < value_after 0 b * 10 ^ n
+less-right [] b m n _ _ fine = go (all_zero b) refl
+  where
+    go : (nothing : Bool) → all_zero b ≡ nothing → not nothing ≡ true ↔ 0 * 10 ^ m < value_after 0 b * 10 ^ n
+    go true nothing =
+        let is = no-value b nothing in
+        (λ never. absurd (grind_qf only never), λ never. absurd (omega only (subst (λ v. 0 * 10 ^ m < v * 10 ^ n) is never)))
+    go false nothing =
+        let begun : 1 ≤ value_after 0 b = some-value b fine nothing in
+        let more = mul-le-mul_right (10 ^ n) begun in
+        (λ _. omega only (more, some-tens n), λ _. refl)
+less-right (_ ∷ _) [] m n _ _ _ = (λ never. absurd (grind_qf only never), λ never. absurd (omega only never))
+less-right (c ∷ a) (d ∷ b) m n same one other =
+    go (less-right a b m n (omega only same) (grind_qf only one) (grind_qf only other)) (eqb c d) refl (ltb c d) refl
+  where
+    x : ℕ
+    x = 0 * 10 + (c - 48)
+    y : ℕ
+    y = 0 * 10 + (d - 48)
+    long : length a + m ≡ length b + n
+    long = omega only same
+    A : value_after x a * 10 ^ m ≡ x * 10 ^ (length a + m) + value_after 0 a * 10 ^ m
+    A = ap (◌* 10 ^ m) (value-split x a) ∙ first-apart x (value_after 0 a) m (length a)
+    B : value_after y b * 10 ^ n ≡ y * 10 ^ (length a + m) + value_after 0 b * 10 ^ n
+    B = ap (◌* 10 ^ n) (value-split y b) ∙ first-apart y (value_after 0 b) n (length b)
+      ∙ ap (λ e. y * 10 ^ e + value_after 0 b * 10 ^ n) (sym long)
+    small-a : value_after 0 a * 10 ^ m < 10 ^ (length a + m)
+    small-a = small-with a m (grind_qf only one)
+    small-b : value_after 0 b * 10 ^ n < 10 ^ (length a + m)
+    small-b = subst (λ e. value_after 0 b * 10 ^ n < 10 ^ e) (sym long) (small-with b n (grind_qf only other))
+    go : (less_digits a b ≡ true ↔ value_after 0 a * 10 ^ m < value_after 0 b * 10 ^ n) → (same' : Bool) → eqb c d ≡ same' → (below : Bool) → ltb c d ≡ below
+        → cond same' (less_digits a b) below ≡ true ↔ value_after x a * 10 ^ m < value_after y b * 10 ^ n
+    go later' true same' _ _ =
+        let is : c ≡ d = grind_qf only same' in
+        let first = ap (λ c. (0 * 10 + (c - 48)) * 10 ^ (length a + m)) is in
+        (λ it. let now = later'.0 it in omega only (A, B, first, now), λ it. later'.1 (omega only (A, B, first, it)))
+    go _ false _ true below =
+        let is : x < y = grind_qf only (below, one, other) in
+        let now = first-counts x y (10 ^ (length a + m)) (value_after 0 a * 10 ^ m) (value_after 0 b * 10 ^ n) is small-a in
+        (λ _. omega only (A, B, now), λ _. refl)
+    go _ false differ false not_below =
+        let is : y < x = grind_qf only (differ, not_below, one, other) in
+        let now = first-counts y x (10 ^ (length a + m)) (value_after 0 b * 10 ^ n) (value_after 0 a * 10 ^ m) is small-b in
+        (λ never. absurd (grind_qf only never), λ it. absurd (omega only (A, B, now, it)))
+
+-- ## Which number is smaller
+
+-- With both sides over the same.
+pub crossed : (one other : Number)
+    → top one * bottom other ≡ value_after 0 (strip one.digits) * 10 ^ (one.above + (other.part + other.below))
+crossed one other =
+    times-tens (value_after 0 one.digits) one.above (other.part + other.below)
+      ∙ ap (◌* 10 ^ (one.above + (other.part + other.below))) (sym (strip-value one.digits))
+
+-- The first digit stands at a lower place.
+pub place-counts : (one other : Number) (m n : ℕ) → FineNumber one → FineNumber other → is_empty (strip other.digits) ≡ false
+    → length (strip one.digits) + m < length (strip other.digits) + n
+    → value_after 0 (strip one.digits) * 10 ^ m < value_after 0 (strip other.digits) * 10 ^ n
+place-counts one other m n fine fine' begun below =
+    let small = small-with (strip one.digits) m (strip-only one.digits fine) in
+    let (any, large) = strip-large other.digits fine' begun in
+    let more = mul-le-mul_right (10 ^ n) large in
+    let is = pow-add 10 (length (strip other.digits) - 1) n in
+    let steps : length (strip one.digits) + m ≤ length (strip other.digits) - 1 + n = omega only (below, any) in
+    let grows = pow-le-pow_right {n = 10} omega steps in
+    omega only (small, more, is, grows)
+
+-- How the code compares: by the places of the first digits, and then digit by digit.
+pub places-decide : (one other : Number) → FineNumber one → FineNumber other → is_empty (strip one.digits) ≡ false → is_empty (strip other.digits) ≡ false
+    → (less : Bool)
+    → (length (strip one.digits) + (one.above + (other.part + other.below)) < length (strip other.digits) + (other.above + (one.part + one.below))
+        × (less ≡ true)
+      ⊎ length (strip other.digits) + (other.above + (one.part + one.below)) < length (strip one.digits) + (one.above + (other.part + other.below))
+        × (less ≡ false)
+      ⊎ (length (strip one.digits) + (one.above + (other.part + other.below)) ≡ length (strip other.digits) + (other.above + (one.part + one.below)))
+        × (less ≡ less_digits (strip one.digits) (strip other.digits)))
+    → less ≡ is_smaller one other
+places-decide one other fine fine' some-one some-other less why = same-truth less (top one * bottom other) (top other * bottom one) (go why)
+  where
+    m : ℕ
+    m = one.above + (other.part + other.below)
+    n : ℕ
+    n = other.above + (one.part + one.below)
+    left : top one * bottom other ≡ value_after 0 (strip one.digits) * 10 ^ m
+    left = crossed one other
+    right : top other * bottom one ≡ value_after 0 (strip other.digits) * 10 ^ n
+    right = crossed other one
+
+    go : (length (strip one.digits) + m < length (strip other.digits) + n × (less ≡ true)
+        ⊎ length (strip other.digits) + n < length (strip one.digits) + m × (less ≡ false)
+        ⊎ (length (strip one.digits) + m ≡ length (strip other.digits) + n) × (less ≡ less_digits (strip one.digits) (strip other.digits)))
+        → less ≡ true ↔ top one * bottom other < top other * bottom one
+    go (inl (below, is)) =
+        let it = place-counts one other m n fine fine' some-other below in (λ _. omega only (left, right, it), λ _. is)
+    go (inr (inl (below, is))) =
+        let it = place-counts other one n m fine' fine some-one below in
+        (λ never. absurd (grind_qf only (never, is)), λ never. absurd (omega only (left, right, it, never)))
+    go (inr (inr (same, is))) =
+        let it = less-right (strip one.digits) (strip other.digits) m n same (strip-only one.digits fine) (strip-only other.digits fine') in
+        (λ yes_it. omega only (left, right, it.0 (sym is ∙ yes_it)), λ below. is ∙ it.1 (omega only (left, right, below)))
+
+pub zero-decides : (one other : Number) → FineNumber one → FineNumber other → (is_empty (strip one.digits) || is_empty (strip other.digits)) ≡ true
+    → not (is_empty (strip other.digits)) ≡ is_smaller one other
+zero-decides one other fine fine' why = same-truth _ (top one * bottom other) (top other * bottom one) (go (all_zero other.digits) refl)
+  where
+    m : ℕ
+    m = one.above + (other.part + other.below)
+    n : ℕ
+    n = other.above + (one.part + one.below)
+    left : top one * bottom other ≡ value_after 0 (strip one.digits) * 10 ^ m
+    left = crossed one other
+    right : top other * bottom one ≡ value_after 0 (strip other.digits) * 10 ^ n
+    right = crossed other one
+
+    go : (nothing : Bool) → all_zero other.digits ≡ nothing → not (is_empty (strip other.digits)) ≡ true ↔ top one * bottom other < top other * bottom one
+    go true nothing =
+        let empty = strip-none other.digits ∙ nothing in
+        let is = ap (◌* 10 ^ n) (strip-value other.digits ∙ no-value other.digits nothing) in
+        (λ never. absurd (grind_qf only (never, empty)), λ never. absurd (omega only (right, is, never)))
+    go false something =
+        let there = strip-none other.digits ∙ something in
+        let first : is_empty (strip one.digits) ≡ true = grind_qf only (why, there) in
+        let is = ap (◌* 10 ^ m) (strip-value one.digits ∙ no-value one.digits (sym (strip-none one.digits) ∙ first)) in
+        let begun : 1 ≤ value_after 0 other.digits = some-value other.digits fine' something in
+        let more = mul-le-mul_right (10 ^ n) begun in
+        let same = ap (◌* 10 ^ n) (strip-value other.digits) in
+        (λ _. omega only (left, right, is, more, same, some-tens n), λ _. grind_qf only there)
+
+-- ## The first 94 digits of an edge
+
+no-times : (n : ℕ) → 0 * n ≡ 0
+no-times n = omega
+
+-- The number 10 ^ 46 times is `front` over `bottom`, and what is lost.
+abbrev up : Number → ℕ
+up limit = limit.above + 46
+
+abbrev down : Number → ℕ
+down limit = limit.part + limit.below
+
+abbrev front_of : Number → List ℕ
+front_of limit = take (kept_of limit) limit.digits
+
+abbrev lost_of : Number → List ℕ
+lost_of limit = drop (kept_of limit) limit.digits
+
+split-number : (limit : Number) → FineNumber limit
+    → (value_after 0 limit.digits * 10 ^ up limit
+        ≡ value_after 0 (front_of limit) * 10 ^ (up limit - down limit) * 10 ^ down limit + value_after 0 (lost_of limit) * 10 ^ up limit)
+      × (value_after 0 (lost_of limit) * 10 ^ up limit < 10 ^ down limit)
+split-number limit fine = go (leb (down limit) (up limit)) refl
+  where
+    D : List ℕ
+    D = limit.digits
+    U : ℕ
+    U = up limit
+    W : ℕ
+    W = down limit
+    front : List ℕ
+    front = front_of limit
+    lost : List ℕ
+    lost = lost_of limit
+    whole : front ++ lost ≡ D
+    whole = take-append-drop (kept_of limit) D
+    long : length lost ≡ length D - (length D - (W - U))
+    long = length-drop (kept_of limit) D
+    value : value_after 0 D ≡ value_after 0 front * 10 ^ length lost + value_after 0 lost
+    value = ap (value_after 0) (sym whole) ∙ value-append 0 front lost ∙ value-split (value_after 0 front) lost
+    both : (digits_only front ≡ true) × (digits_only lost ≡ true)
+    both = only-parts front lost (ap digits_only whole ∙ fine)
+    spread : value_after 0 D * 10 ^ U ≡ value_after 0 front * 10 ^ (length lost + U) + value_after 0 lost * 10 ^ U
+    spread = ap (◌* 10 ^ U) value ∙ first-apart (value_after 0 front) (value_after 0 lost) U (length lost)
+    small : value_after 0 lost * 10 ^ U < 10 ^ (length lost + U)
+    small = small-with lost U (both.1)
+
+    Goal : Type 0
+    Goal =
+        (value_after 0 D * 10 ^ U ≡ value_after 0 front * 10 ^ (U - W) * 10 ^ W + value_after 0 lost * 10 ^ U)
+          × (value_after 0 lost * 10 ^ U < 10 ^ W)
+
+    go : (above' : Bool) → leb W U ≡ above' → Goal
+    go true above' =
+        let is : W ≤ U = grind_qf only above' in
+        let nothing : length lost ≡ 0 = omega only (long, is) in
+        let same : lost ≡ [] = none-there lost nothing in
+        let e : length lost + U ≡ U - W + W = omega only (nothing, is) in
+        let no-lost : value_after 0 lost ≡ 0 = ap (value_after 0) same in
+        let absent : value_after 0 lost * 10 ^ U ≡ 0 = ap (◌* 10 ^ U) no-lost ∙ no-times (10 ^ U) in
+        (spread ∙ ap (λ e. value_after 0 front * 10 ^ e + value_after 0 lost * 10 ^ U) e
+            ∙ ap (◌+ value_after 0 lost * 10 ^ U) (sym (times-tens (value_after 0 front) (U - W) W)),
+          omega only (absent, some-tens W))
+      where
+        none-there : (xs : List ℕ) → length xs ≡ 0 → xs ≡ []
+        none-there [] _ = refl
+        none-there (_ ∷ _) never = absurd (omega only never)
+    go false above' = short (leb (W - U) (length D)) refl
+      where
+        is : U < W
+        is = grind_qf only above'
+        no-more : 10 ^ (U - W) ≡ 1
+        no-more = ap (10 ^◌) (let it : U - W ≡ 0 = omega only is in it)
+        short : (enough : Bool) → leb (W - U) (length D) ≡ enough → Goal
+        short true enough =
+            let fits : W - U ≤ length D = grind_qf only enough in
+            let e : length lost + U ≡ W = omega only (long, fits, is) in
+            let p = ap (λ it. value_after 0 front * it * 10 ^ W) no-more in
+            let q = ap (λ e. value_after 0 front * 10 ^ e) e in
+            (omega only (spread, p, q), subst (λ e. value_after 0 lost * 10 ^ U < 10 ^ e) e small)
+        short false enough =
+            let over : length D < W - U = grind_qf only enough in
+            let nothing : value_after 0 front ≡ 0 =
+                  ap (λ n. value_after 0 (take n D)) (let it : length D - (W - U) ≡ 0 = omega only over in it) in
+            let e : length lost + U ≤ W = omega only (long, over, is) in
+            let p = ap (λ it. it * 10 ^ (U - W) * 10 ^ W) nothing in
+            let q = ap (◌* 10 ^ (length lost + U)) nothing in
+            let grows = pow-le-pow_right {n = 10} omega e in
+            (omega only (spread, p, q), omega only (small, grows))
+
+abbrev FloorRight : Number → Option (List ℕ × Bool) → Type 0
+FloorRight limit none = 10 ^ 94 * 10 ^ down limit ≤ value_after 0 limit.digits * 10 ^ up limit
+FloorRight limit (some (edge, is_exact)) =
+    (length edge ≡ 94) × (digits_only edge ≡ true)
+      × ((lost : ℕ) × (value_after 0 limit.digits * 10 ^ up limit ≡ value_after 0 edge * 10 ^ down limit + lost) × (lost < 10 ^ down limit)
+        × (is_exact ≡ true → lost ≡ 0) × (is_exact ≡ false → 0 < lost))
+
+floor-right : (limit : Number) → FineNumber limit → FloorRight limit (floor_of limit)
+floor-right limit fine = go (is_empty (strip front)) refl (ltb 94 (length (strip front) + zeros)) refl
+  where
+    front : List ℕ
+    front = front_of limit
+    lost : List ℕ
+    lost = lost_of limit
+    zeros : ℕ
+    zeros = up limit - down limit
+    exact : Bool
+    exact = all_zero lost
+    both : (digits_only front ≡ true) × (digits_only lost ≡ true)
+    both = only-parts front lost (ap digits_only (take-append-drop (kept_of limit) limit.digits) ∙ fine)
+    split' : (value_after 0 limit.digits * 10 ^ up limit
+          ≡ value_after 0 front * 10 ^ zeros * 10 ^ down limit + value_after 0 lost * 10 ^ up limit)
+        × (value_after 0 lost * 10 ^ up limit < 10 ^ down limit)
+    split' = split-number limit fine
+
+    -- Any edge with the same value is right.
+    right : (edge : List ℕ) → length edge ≡ 94 → digits_only edge ≡ true → value_after 0 edge ≡ value_after 0 front * 10 ^ zeros
+        → FloorRight limit (some (edge, exact))
+    right edge long only value =
+        (long, only, (value_after 0 lost * 10 ^ up limit,
+          split'.0 ∙ ap (λ v. v * 10 ^ down limit + value_after 0 lost * 10 ^ up limit) (sym value), split'.1,
+          λ is. ap (◌* 10 ^ up limit) (no-value lost is) ∙ no-times (10 ^ up limit),
+          λ is. let begun : 1 ≤ value_after 0 lost = some-value lost (both.1) is in
+            let more = mul-le-mul_right (10 ^ up limit) begun in omega only (more, some-tens (up limit))))
+
+    go : (empty : Bool) → is_empty (strip front) ≡ empty → (over : Bool) → ltb 94 (length (strip front) + zeros) ≡ over
+        → FloorRight limit (cond empty (some (reps 94 48, exact))
+            (cond over none (some ((reps (94 - length (strip front) - zeros) 48 ++ strip front) ++ reps zeros 48, exact))))
+    go true empty _ _ =
+        let nothing = no-value front (sym (strip-none front) ∙ empty) in
+        right (reps 94 48) (reps-length 94 48) (zeros-only 94)
+          (zeros-after 94 0 ∙ no-times (10 ^ 94) ∙ sym (no-times (10 ^ zeros)) ∙ sym (ap (◌* 10 ^ zeros) nothing))
+    go false begun true over =
+        let (any, large) = strip-large front (both.0) begun in
+        let more = mul-le-mul_right (10 ^ zeros) large in
+        let is = pow-add 10 (length (strip front) - 1) zeros in
+        let steps : 94 ≤ length (strip front) - 1 + zeros = grind_qf only (over, any) in
+        let grows = pow-le-pow_right {n = 10} omega steps in
+        let same = ap (◌* 10 ^ zeros) (strip-value front) in
+        let one : 10 ^ 94 ≤ value_after 0 front * 10 ^ zeros = omega only (more, is, grows, same) in
+        let two = mul-le-mul_right (10 ^ down limit) one in
+        omega only (two, split'.0)
+    go false begun false fits =
+        let pad = 94 - length (strip front) - zeros in
+        let small : length (strip front) + zeros ≤ 94 = grind_qf only fits in
+        let a = length-append (reps pad 48 ++ strip front) (reps zeros 48) in
+        let b = length-append (reps pad 48) (strip front) in
+        right ((reps pad 48 ++ strip front) ++ reps zeros 48) (omega only (a, b, reps-length pad 48, reps-length zeros 48, small))
+          (only-both (reps pad 48 ++ strip front) (reps zeros 48)
+            (only-both (reps pad 48) (strip front) (zeros-only pad) (strip-only front (both.0))) (zeros-only zeros))
+          (value-append 0 (reps pad 48 ++ strip front) (reps zeros 48) ∙ zeros-after zeros (value_after 0 (reps pad 48 ++ strip front))
+            ∙ ap (◌* 10 ^ zeros) (zeros-before pad (strip front) ∙ strip-value front))
+
+-- ## Edges
+
+pub nines-value : (n value : ℕ) → value_after value (reps n 57) + 1 ≡ (value + 1) * 10 ^ n
+nines-value zero value = omega
+nines-value (suc n) value =
+    let is = nines-value n (value * 10 + (57 - 48)) in let p = ap ((value + 1) *◌) (pow-suc 10 n) in
+    let q : (value * 10 + (57 - 48) + 1) * 10 ^ n ≡ (value + 1) * 10 * 10 ^ n = ap (◌* 10 ^ n) omega in omega only (is, p, q)
+
+nines-only : (n : ℕ) → digits_only (reps n 57) ≡ true
+nines-only zero = refl
+nines-only (suc n) = let rest = nines-only n in grind_qf only rest
+
+abbrev Edge : (past : Bool) → Number → (edge : List ℕ) → Type 0
+Edge past limit edge =
+    GoodEdge edge × ((t : ℕ) → t < 10 ^ 94
+      → value_after 0 edge ≤ t * 10
+        ↔ cond past (value_after 0 limit.digits * 10 ^ up limit < t * 10 ^ down limit)
+            (value_after 0 limit.digits * 10 ^ up limit ≤ t * 10 ^ down limit))
+
+one-more : (edge : List ℕ) (c : ℕ) → length edge ≡ 94 → digits_only edge ≡ true → is_digit c ≡ true
+    → GoodEdge (edge ++ [ c ]) × (value_after 0 (edge ++ [ c ]) ≡ value_after 0 edge * 10 + (c - 48))
+one-more edge c long only digit =
+    ((omega only (length-append edge [ c ], long), only-both edge [ c ] only (grind_qf only digit)), value-append 0 edge [ c ])
+
+edge-from-right : (limit : Number) → FineNumber limit → (past : Bool) → Edge past limit (edge_from past (floor_of limit))
+edge-from-right limit fine past = go (floor_of limit) (floor-right limit fine) past
+  where
+    A : ℕ
+    A = value_after 0 limit.digits * 10 ^ up limit
+    B : ℕ
+    B = 10 ^ down limit
+
+    go : (floor : Option (List ℕ × Bool)) → FloorRight limit floor → (past : Bool) → Edge past limit (edge_from past floor)
+    go none large past = ((reps-length 95 57, nines-only 95), λ t small.
+        let is = nines-value 95 0 in
+        let p = pow-suc 10 94 in
+        let below = mul-lt-mul_of_pos_right small (some-tens (down limit)) in
+        never past (λ it. omega only (is, p, small, it)) (omega only (below, large)))
+      where
+        never : {t : ℕ} (past : Bool) → ¬ (value_after 0 (reps 95 57) ≤ t * 10) → t * B < A
+            → value_after 0 (reps 95 57) ≤ t * 10 ↔ cond past (A < t * B) (A ≤ t * B)
+        never true isnt small = (λ it. absurd (isnt it), λ it. absurd (omega only (small, it)))
+        never false isnt small = (λ it. absurd (isnt it), λ it. absurd (omega only (small, it)))
+    go (some (edge, is_exact)) (long, only, (lost, value, few, absent, begun)) past = by-last is_exact refl past
+      where
+        F : ℕ
+        F = value_after 0 edge
+
+        -- Less than the next one.
+        next-one : (t : ℕ) → F < t → A < t * B
+        next-one t it = let more = mul-le-mul_right B it in let is : suc F * B ≡ F * B + B = suc-times F B in omega only (value, few, more, is)
+          where
+            suc-times : (a b : ℕ) → suc a * b ≡ a * b + b
+            suc-times a b = omega
+
+        above-it : (t : ℕ) → F * B < t * B → F < t
+        above-it t it = lt_of_mul-lt-mul_right B it
+
+        with-one : (past : Bool) → (past ≡ true ⊎ 0 < lost) → Edge past limit (edge ++ [ 49 ])
+        with-one past why =
+            let (good, is) = one-more edge 49 long only refl in
+            (good, λ t _. subst (λ v. v ≤ t * 10 ↔ cond past (A < t * B) (A ≤ t * B)) (sym is) (both t past why))
+          where
+            both : (t : ℕ) (past : Bool) → (past ≡ true ⊎ 0 < lost) → F * 10 + (49 - 48) ≤ t * 10 ↔ cond past (A < t * B) (A ≤ t * B)
+            both t true _ = (λ it. next-one t (omega only it), λ it. let now = above-it t (omega only (value, it)) in omega only now)
+            both t false (inl never) = absurd (grind_qf only never)
+            both t false (inr begun) = (
+              λ it. let now = next-one t (omega only it) in omega only now,
+              λ it. let now = above-it t (omega only (value, begun, it)) in omega only now
+            )
+
+        by-last : (exact : Bool) → is_exact ≡ exact → (past : Bool) → Edge past limit (edge ++ [ cond (exact && not past) 48 49 ])
+        by-last true exact true = with-one true (inl refl)
+        by-last false exact true = with-one true (inl refl)
+        by-last false exact false = with-one false (inr (begun exact))
+        by-last true exact false =
+            let (good, is) = one-more edge 48 long only refl in
+            let nothing = absent exact in
+            (good, λ t _. subst (λ v. v ≤ t * 10 ↔ A ≤ t * B) (sym is) (
+              λ it. let now : F ≤ t = omega only it in let more = mul-le-mul_right B now in omega only (value, nothing, more),
+              λ it. least t (omega only (value, nothing, it))
+            ))
+          where
+            least : (t : ℕ) → F * B ≤ t * B → F * 10 + (48 - 48) ≤ t * 10
+            least t it = go' (ltb t F) refl
+              where
+                go' : (less : Bool) → ltb t F ≡ less → F * 10 + (48 - 48) ≤ t * 10
+                go' true less =
+                    let is : t < F = grind_qf only less in
+                    let more = mul-lt-mul_of_pos_right is (some-tens (down limit)) in absurd (omega only (more, it))
+                go' false less = let is : F ≤ t = grind_qf only less in omega only is
+
+zeros-edge : GoodEdge (reps 95 48)
+zeros-edge = (reps-length 95 48, zeros-only 95)
+
+nines-edge : GoodEdge (reps 95 57)
+nines-edge = (reps-length 95 57, nines-only 95)
+
+edge-good : (limit : Number) → FineNumber limit → (turned past : Bool) → GoodEdge (edge_of limit turned past)
+edge-good limit fine turned past = go (cond limit.negative (not turned) turned && not (all_zero limit.digits))
+  where
+    go : (below : Bool) → GoodEdge (cond below (reps 95 48) (edge_from past (floor_of limit)))
+    go true = zeros-edge
+    go false = (edge-from-right limit fine past).0
+
+-- ## A limit and a number
+
+-- Whether a number with this sign is beyond the edge of the limit.
+abbrev Over : (turned past : Bool) → (limit number : Number) → Bool
+Over turned past limit number =
+    cond turned (cond past (is_less number limit) (not (is_less limit number))) (cond past (is_less limit number) (not (is_less number limit)))
+
+twice : (it : Bool) → it ≡ not (not it)
+twice true = refl
+twice false = refl
+
+scaled : (l r k a b : ℕ) → l * k ≡ a → r * k ≡ b → 0 < k → ltb l r ≡ true ↔ a < b
+scaled l r k a b one two begun = (
+  λ it. let is : l < r = grind_qf only it in let more = mul-lt-mul_of_pos_right is begun in omega only (more, one, two),
+  λ it. let is : l < r = lt_of_mul-lt-mul_right k (omega only (it, one, two)) in grind_qf only is
+)
+
+mod _ (it : SoFar) (fine : FineSoFar it) (number : is_number it ≡ true) (few : used_bytes it ≤ 48) where
+  abbrev X : List ℕ
+  X = digits_in it
+
+  abbrev p : ℕ
+  p = length (part_of it)
+
+  -- The size of the number, ten times less.
+  abbrev t : ℕ
+  t = value_after 0 X * 10 ^ (46 - p)
+
+  X-only : digits_only X ≡ true
+  X-only = go it fine
+    where
+      go : (it : SoFar) → FineSoFar it → digits_only (digits_in it) ≡ true
+      go (record { minus = _; front = front; part = some part }) (one, (two, _)) = only-both front part one two
+      go (record { minus = _; front = front; part = none }) (one, _) = only-both front [] one refl
+
+  short : (length it.front ≤ 48) × (p ≤ 46) × (length X ≡ length it.front + p)
+  short = go it number few
+    where
+      some-front : (front : List ℕ) → is_none_of front ≡ false → 0 < length front
+      some-front [] never = absurd (grind_qf only never)
+      some-front (_ ∷ _) _ = omega
+
+      go : (it : SoFar) → is_number it ≡ true → used_bytes it ≤ 48
+          → (length it.front ≤ 48) × (length (part_of it) ≤ 46) × (length (digits_in it) ≡ length it.front + length (part_of it))
+      go (record { minus = true; front = front; part = some part }) is few =
+          let any = some-front front (grind_qf only is) in (omega only few, omega only (few, any), length-append front part)
+      go (record { minus = false; front = front; part = some part }) is few =
+          let any = some-front front (grind_qf only is) in (omega only few, omega only (few, any), length-append front part)
+      go (record { minus = true; front = front; part = none }) _ few = (omega only few, omega, length-append front [])
+      go (record { minus = false; front = front; part = none }) _ few = (omega only few, omega, length-append front [])
+
+  size-is : size_of it ≡ t * 10
+  size-is =
+      let e : 47 - p ≡ suc (46 - p) = omega only (short.1) in
+      let is = ap (value_after 0 X *◌) (ap (10 ^◌) e ∙ pow-suc 10 (46 - p)) in omega only is
+
+  t-small : t < 10 ^ 94
+  t-small =
+      let small = small-with X (46 - p) X-only in
+      let steps : length X + (46 - p) ≤ 94 = omega only short in
+      let grows = pow-le-pow_right {n = 10} omega steps in omega only (small, grows)
+
+  mod _ (limit : Number) (fine-limit : FineNumber limit) where
+    abbrev n : Number
+    n = number_of it
+
+    abbrev A : ℕ
+    A = value_after 0 limit.digits * 10 ^ up limit
+
+    abbrev B : ℕ
+    B = 10 ^ down limit
+
+    abbrev k : ℕ
+    k = 10 ^ (46 - p)
+
+    limit-side : top limit * bottom n * k ≡ A
+    limit-side =
+        ap (◌* k) (times-tens (value_after 0 limit.digits) limit.above (p + 0)) ∙ times-tens (value_after 0 limit.digits) (limit.above + (p + 0)) (46 - p)
+          ∙ ap (λ e. value_after 0 limit.digits * 10 ^ e) (let e : limit.above + (p + 0) + (46 - p) ≡ up limit = omega only (short.1) in e)
+
+    number-side : top n * bottom limit * k ≡ t * B
+    number-side = moved (value_after 0 X) B k
+      where
+        moved : (v b k : ℕ) → v * 10 ^ 0 * b * k ≡ v * k * b
+        moved v b k = grind
+
+    limit-first : is_smaller limit n ≡ true ↔ A < t * B
+    limit-first = scaled (top limit * bottom n) (top n * bottom limit) k A (t * B) limit-side number-side (some-tens (46 - p))
+
+    number-first : is_smaller n limit ≡ true ↔ t * B < A
+    number-first = scaled (top n * bottom limit) (top limit * bottom n) k (t * B) A number-side limit-side (some-tens (46 - p))
+
+    not-first : not (is_smaller n limit) ≡ true ↔ A ≤ t * B
+    not-first = go (is_smaller n limit) refl
+      where
+        go : (less : Bool) → is_smaller n limit ≡ less → not less ≡ true ↔ A ≤ t * B
+        go true less = let is = number-first.0 less in (λ never. absurd (grind_qf only never), λ it. absurd (omega only (is, it)))
+        go false less = (λ _. at-least (λ it. grind_qf only (less, number-first.1 it)), λ _. refl)
+          where
+            at-least : ¬ (t * B < A) → A ≤ t * B
+            at-least it = omega only it
+
+    signless : (past : Bool)
+        → value_after 0 (edge_from past (floor_of limit)) ≤ t * 10 ↔ cond past (is_smaller limit n) (not (is_smaller n limit)) ≡ true
+    signless true = both-ways (((edge-from-right limit fine-limit true).1) t t-small) (limit-first.1, limit-first.0)
+    signless false = both-ways (((edge-from-right limit fine-limit false).1) t t-small) (not-first.1, not-first.0)
+
+    zero-limit : all_zero limit.digits ≡ true
+        → (is_smaller limit n ≡ (not (all_zero X))) × (is_smaller n limit ≡ false)
+    zero-limit z0 = (go (all_zero X) refl, over (is_smaller n limit) refl)
+      where
+        nothing : A ≡ 0
+        nothing = ap (◌* 10 ^ up limit) (no-value limit.digits z0) ∙ no-times (10 ^ up limit)
+
+        over : (less : Bool) → is_smaller n limit ≡ less → is_smaller n limit ≡ false
+        over true less = let is = number-first.0 less in absurd (omega only (is, nothing))
+        over false less = less
+
+        go : (absent : Bool) → all_zero X ≡ absent → is_smaller limit n ≡ not absent
+        go true absent = still (is_smaller limit n) refl
+          where
+            still : (less : Bool) → is_smaller limit n ≡ less → is_smaller limit n ≡ false
+            still true less =
+                let is = limit-first.0 less in let v = ap (λ v. v * k * B) (no-value X absent) in absurd (omega only (is, v))
+            still false less = less
+        go false absent =
+            let begun : 1 ≤ value_after 0 X = some-value X X-only absent in
+            let one = mul-le-mul_right k begun in
+            let two : 1 ≤ t = omega only (one, some-tens (46 - p)) in
+            let three = mul-le-mul_right B two in limit-first.1 (omega only (nothing, three, some-tens (down limit)))
+
+    edge-right : (past : Bool) → value_after 0 (edge_of limit it.minus past) ≤ size_of it ↔ Over it.minus past limit n ≡ true
+    edge-right past =
+        subst (λ s. value_after 0 (edge_of limit it.minus past) ≤ s ↔ Over it.minus past limit n ≡ true) (sym size-is)
+          (go limit.negative refl it.minus refl (all_zero limit.digits) refl past)
+      where
+        go : (neg : Bool) → limit.negative ≡ neg → (turned : Bool) → it.minus ≡ turned → (nothing : Bool) → all_zero limit.digits ≡ nothing
+            → (past : Bool)
+            → value_after 0 (edge_of limit it.minus past) ≤ t * 10 ↔ Over it.minus past limit n ≡ true
+        go true neg true turned nothing _ true = rw (neg, turned) (signless true)
+        go true neg true turned nothing _ false = rw (neg, turned) (signless false)
+        go false neg false turned nothing _ true = rw (neg, turned) (signless true)
+        go false neg false turned nothing _ false = rw (neg, turned) (signless false)
+        go true neg false turned true nothing true =
+            rw (neg, turned, nothing) (both-ways (signless true) (rw ((zero-limit nothing).0) (λ it. it, λ it. it)))
+        go true neg false turned true nothing false =
+            rw (neg, turned, nothing) (both-ways (signless false) (rw ((zero-limit nothing).1) (λ it. it, λ it. it)))
+        go false neg true turned true nothing true =
+            rw (neg, turned, nothing) (both-ways (signless true) (rw ((zero-limit nothing).0) (either (all_zero X))))
+          where
+            either : (absent : Bool) → not absent ≡ true ↔ (not absent || false) ≡ true
+            either true = (λ it. it, λ it. it)
+            either false = (λ it. it, λ it. it)
+        go false neg true turned true nothing false =
+            rw (neg, turned, nothing) (both-ways (signless false) (rw ((zero-limit nothing).1) (λ it. it, λ it. it)))
+        go true neg false turned false nothing true = rw (neg, turned, nothing) (λ _. refl, λ _. nothing-less)
+          where
+            nothing-less : value_after 0 (reps 95 48) ≤ t * 10
+            nothing-less = omega only (zeros-after 95 0)
+        go true neg false turned false nothing false = rw (neg, turned, nothing) (λ _. refl, λ _. nothing-less)
+          where
+            nothing-less : value_after 0 (reps 95 48) ≤ t * 10
+            nothing-less = omega only (zeros-after 95 0)
+        go false neg true turned false nothing true = rw (neg, turned, nothing) (λ _. any (all_zero X), λ _. nothing-less)
+          where
+            any : (absent : Bool) → (not absent || true) ≡ true
+            any true = refl
+            any false = refl
+            nothing-less : value_after 0 (reps 95 48) ≤ t * 10
+            nothing-less = omega only (zeros-after 95 0)
+        go false neg true turned false nothing false = rw (neg, turned, nothing) (λ _. refl, λ _. nothing-less)
+          where
+            nothing-less : value_after 0 (reps 95 48) ≤ t * 10
+            nothing-less = omega only (zeros-after 95 0)
+
+  -- ## Several limits
+
+  edges-less : (a b : List ℕ) → GoodEdge a → GoodEdge b → less_digits a b ≡ true ↔ value_after 0 a < value_after 0 b
+  edges-less a b (one, two) (three, four) =
+      let is = less-right a b 0 0 (omega only (one, three)) two four in
+      (λ it. omega only (is.0 it), λ it. is.1 (omega only it))
+
+  higher-right : (edge : List ℕ) → GoodEdge edge → (limit : Option Number) → FineLimit limit → (past : Bool) (P : Number → Bool)
+      → ((limit : Number) → P limit ≡ Over it.minus past limit (number_of it))
+      → value_after 0 (higher edge limit it.minus past) ≤ size_of it ↔ ((value_after 0 edge ≤ size_of it) × (holds limit P ≡ true))
+  higher-right edge good none _ past P _ = (λ it. (it, refl), λ it. it.0)
+  higher-right edge good (some limit) fine-limit past P same = go (less_digits edge other) refl
+    where
+      other : List ℕ
+      other = edge_of limit it.minus past
+      order : less_digits edge other ≡ true ↔ value_after 0 edge < value_after 0 other
+      order = edges-less edge other good (edge-good limit fine-limit it.minus past)
+      right : value_after 0 other ≤ size_of it ↔ Over it.minus past limit (number_of it) ≡ true
+      right = edge-right limit fine-limit past
+
+      go : (less : Bool) → less_digits edge other ≡ less
+          → value_after 0 (cond less other edge) ≤ size_of it ↔ ((value_after 0 edge ≤ size_of it) × (P limit ≡ true))
+      go true less =
+          let is = order.0 less in
+          (λ it. (omega only (is, it), same limit ∙ right.0 it), λ (_, it). right.1 (sym (same limit) ∙ it))
+      go false less = (
+        λ it. (it, same limit ∙ right.0 (omega only (it, at-most (λ is. grind_qf only (less, order.1 is))))),
+        λ it. it.0
+      )
+        where
+          at-most : ¬ (value_after 0 edge < value_after 0 other) → value_after 0 other ≤ value_after 0 edge
+          at-most it = omega only it
+
+  lower-right : (edge : List ℕ) → GoodEdge edge → (limit : Option Number) → FineLimit limit → (past : Bool) (P : Number → Bool)
+      → ((limit : Number) → P limit ≡ not (Over it.minus past limit (number_of it)))
+      → size_of it < value_after 0 (lower edge limit it.minus past) ↔ ((size_of it < value_after 0 edge) × (holds limit P ≡ true))
+  lower-right edge good none _ past P _ = (λ it. (it, refl), λ it. it.0)
+  lower-right edge good (some limit) fine-limit past P same = go (less_digits other edge) refl
+    where
+      other : List ℕ
+      other = edge_of limit it.minus past
+      order : less_digits other edge ≡ true ↔ value_after 0 other < value_after 0 edge
+      order = edges-less other edge (edge-good limit fine-limit it.minus past) good
+      right : size_of it < value_after 0 other ↔ not (Over it.minus past limit (number_of it)) ≡ true
+      right = opposite (Over it.minus past limit (number_of it)) (edge-right limit fine-limit past)
+        where
+          opposite : (over : Bool) → (value_after 0 other ≤ size_of it ↔ over ≡ true) → size_of it < value_after 0 other ↔ not over ≡ true
+          opposite true is = let now = is.1 refl in (λ it. absurd (omega only (now, it)), λ never. absurd (grind_qf only never))
+          opposite false is = (λ _. refl, λ _. above' (λ it. grind_qf only (is.0 it)))
+            where
+              above' : ¬ (value_after 0 other ≤ size_of it) → size_of it < value_after 0 other
+              above' it = omega only it
+
+      go : (less : Bool) → less_digits other edge ≡ less
+          → size_of it < value_after 0 (cond less other edge) ↔ ((size_of it < value_after 0 edge) × (P limit ≡ true))
+      go true less =
+          let is = order.0 less in
+          (λ it. (omega only (is, it), same limit ∙ right.0 it), λ (_, it). right.1 (sym (same limit) ∙ it))
+      go false less = (
+        λ it. (it, same limit ∙ right.0 (omega only (it, at-most (λ is. grind_qf only (less, order.1 is))))),
+        λ it. it.0
+      )
+        where
+          at-most : ¬ (value_after 0 other < value_after 0 edge) → value_after 0 edge ≤ value_after 0 other
+          at-most it = omega only it
+
+higher-good : (edge : List ℕ) → GoodEdge edge → (limit : Option Number) → FineLimit limit → (turned past : Bool) → GoodEdge (higher edge limit turned past)
+higher-good edge good none _ _ _ = good
+higher-good edge good (some limit) fine turned past = go (less_digits edge (edge_of limit turned past))
+  where
+    go : (less : Bool) → GoodEdge (cond less (edge_of limit turned past) edge)
+    go true = edge-good limit fine turned past
+    go false = good
+
+lower-good : (edge : List ℕ) → GoodEdge edge → (limit : Option Number) → FineLimit limit → (turned past : Bool) → GoodEdge (lower edge limit turned past)
+lower-good edge good none _ _ _ = good
+lower-good edge good (some limit) fine turned past = go (less_digits (edge_of limit turned past) edge)
+  where
+    go : (less : Bool) → GoodEdge (cond less (edge_of limit turned past) edge)
+    go true = edge-good limit fine turned past
+    go false = good
+
+pub range-good : (limits : Limits) → FineLimits limits → GoodSpan (range_of limits).below × GoodSpan (range_of limits).above
+range-good limits (a, b, c, d) = (
+  (higher-good _ (higher-good (reps 95 48) zeros-edge limits.maximum c true false) limits.under d true true,
+    lower-good _ (lower-good (reps 95 57) nines-edge limits.minimum a true true) limits.over b true false),
+  (higher-good _ (higher-good (reps 95 48) zeros-edge limits.minimum a false false) limits.over b false true,
+    lower-good _ (lower-good (reps 95 57) nines-edge limits.maximum c false true) limits.under d false false)
+)
+
+four : (a b c d : Bool) → (a && (b && (c && d))) ≡ true ↔ ((a ≡ true) × (b ≡ true) × (c ≡ true) × (d ≡ true))
+four true true true true = (λ _. (refl, refl, refl, refl), λ _. refl)
+four false _ _ _ = (λ never. absurd (grind_qf only never), λ (never, _, _, _). absurd (grind_qf only never))
+four true false _ _ = (λ never. absurd (grind_qf only never), λ (_, never, _, _). absurd (grind_qf only never))
+four true true false _ = (λ never. absurd (grind_qf only never), λ (_, _, never, _). absurd (grind_qf only never))
+four true true true false = (λ never. absurd (grind_qf only never), λ (_, _, _, never). absurd (grind_qf only never))
+
+within-range : (limits : Limits) → FineLimits limits → (it : SoFar) → FineSoFar it → is_number it ≡ true → used_bytes it ≤ 48
+    → IsIn (span_for (range_of limits) it.minus) (size_of it) ↔ within limits (number_of it) ≡ true
+within-range limits (a, b, c, d) it fine number few = go it.minus refl
+  where
+    n : Number
+    n = number_of it
+
+    all : within limits n ≡ true
+        ↔ ((holds limits.minimum (λ limit. not (is_less n limit)) ≡ true) × (holds limits.over (λ limit. is_less limit n) ≡ true)
+          × (holds limits.maximum (λ limit. not (is_less limit n)) ≡ true) × (holds limits.under (λ limit. is_less n limit) ≡ true))
+    all = four (holds limits.minimum (λ limit. not (is_less n limit))) (holds limits.over (λ limit. is_less limit n))
+        (holds limits.maximum (λ limit. not (is_less limit n))) (holds limits.under (λ limit. is_less n limit))
+
+    lowest : value_after 0 (reps 95 48) ≤ size_of it
+    lowest = omega only (zeros-after 95 0)
+
+    highest : size_of it < value_after 0 (reps 95 57)
+    highest = omega only (nines-value 95 0, pow-suc 10 94, t-small it fine number few, size-is it fine number few)
+
+    go : (minus : Bool) → it.minus ≡ minus → IsIn (span_for (range_of limits) it.minus) (size_of it) ↔ within limits n ≡ true
+    go false plus =
+        let P : Number → Bool = λ limit. not (is_less n limit) in
+        let one = higher-right it fine number few (reps 95 48) zeros-edge limits.minimum a false P (λ limit. rw (plus) refl) in
+        let e1 = higher-good (reps 95 48) zeros-edge limits.minimum a it.minus false in
+        let two = higher-right it fine number few _ e1 limits.over b true (λ limit. is_less limit n) (λ limit. rw (plus) refl) in
+        let three = lower-right it fine number few (reps 95 57) nines-edge limits.maximum c true (λ limit. not (is_less limit n)) (λ limit. rw (plus) refl) in
+        let e3 = lower-good (reps 95 57) nines-edge limits.maximum c it.minus true in
+        let four' = lower-right it fine number few _ e3 limits.under d false (λ limit. is_less n limit)
+              (λ limit. twice (is_less n limit) ∙ ap (λ m. not (Over m false limit n)) (sym plus)) in
+        subst (λ minus. IsIn (span_for (range_of limits) minus) (size_of it) ↔ within limits n ≡ true) (sym plus) (
+          λ (low, high).
+            let (x, over) = two.0 (from-here (λ m. higher (higher (reps 95 48) limits.minimum m false) limits.over m true) low) in
+            let (_, least) = one.0 x in
+            let (y, under) = four'.0 (to-here (λ m. lower (lower (reps 95 57) limits.maximum m true) limits.under m false) high) in
+            let (_, most) = three.0 y in all.1 (least, over, most, under),
+          λ is.
+            let (least, over, most, under) = all.0 is in
+            (from-there (λ m. higher (higher (reps 95 48) limits.minimum m false) limits.over m true) (two.1 (one.1 (lowest, least), over)),
+              to-there (λ m. lower (lower (reps 95 57) limits.maximum m true) limits.under m false) (four'.1 (three.1 (highest, most), under)))
+        )
+      where
+        from-here : (E : Bool → List ℕ) → value_after 0 (E false) ≤ size_of it → value_after 0 (E it.minus) ≤ size_of it
+        from-here E is = subst (λ m. value_after 0 (E m) ≤ size_of it) (sym plus) is
+        from-there : (E : Bool → List ℕ) → value_after 0 (E it.minus) ≤ size_of it → value_after 0 (E false) ≤ size_of it
+        from-there E is = subst (λ m. value_after 0 (E m) ≤ size_of it) plus is
+        to-here : (E : Bool → List ℕ) → size_of it < value_after 0 (E false) → size_of it < value_after 0 (E it.minus)
+        to-here E is = subst (λ m. size_of it < value_after 0 (E m)) (sym plus) is
+        to-there : (E : Bool → List ℕ) → size_of it < value_after 0 (E it.minus) → size_of it < value_after 0 (E false)
+        to-there E is = subst (λ m. size_of it < value_after 0 (E m)) plus is
+    go true minus =
+        let one = higher-right it fine number few (reps 95 48) zeros-edge limits.maximum c false (λ limit. not (is_less limit n)) (λ limit. rw (minus) refl) in
+        let e1 = higher-good (reps 95 48) zeros-edge limits.maximum c it.minus false in
+        let two = higher-right it fine number few _ e1 limits.under d true (λ limit. is_less n limit) (λ limit. rw (minus) refl) in
+        let three = lower-right it fine number few (reps 95 57) nines-edge limits.minimum a true (λ limit. not (is_less n limit)) (λ limit. rw (minus) refl) in
+        let e3 = lower-good (reps 95 57) nines-edge limits.minimum a it.minus true in
+        let four' = lower-right it fine number few _ e3 limits.over b false (λ limit. is_less limit n)
+              (λ limit. twice (is_less limit n) ∙ ap (λ m. not (Over m false limit n)) (sym minus)) in
+        subst (λ minus. IsIn (span_for (range_of limits) minus) (size_of it) ↔ within limits n ≡ true) (sym minus) (
+          λ (low, high).
+            let (x, under) = two.0 (from-here (λ m. higher (higher (reps 95 48) limits.maximum m false) limits.under m true) low) in
+            let (_, most) = one.0 x in
+            let (y, over) = four'.0 (to-here (λ m. lower (lower (reps 95 57) limits.minimum m true) limits.over m false) high) in
+            let (_, least) = three.0 y in all.1 (least, over, most, under),
+          λ is.
+            let (least, over, most, under) = all.0 is in
+            (from-there (λ m. higher (higher (reps 95 48) limits.maximum m false) limits.under m true) (two.1 (one.1 (lowest, most), under)),
+              to-there (λ m. lower (lower (reps 95 57) limits.minimum m true) limits.over m false) (four'.1 (three.1 (highest, least), over)))
+        )
+      where
+        from-here : (E : Bool → List ℕ) → value_after 0 (E true) ≤ size_of it → value_after 0 (E it.minus) ≤ size_of it
+        from-here E is = subst (λ m. value_after 0 (E m) ≤ size_of it) (sym minus) is
+        from-there : (E : Bool → List ℕ) → value_after 0 (E it.minus) ≤ size_of it → value_after 0 (E true) ≤ size_of it
+        from-there E is = subst (λ m. value_after 0 (E m) ≤ size_of it) minus is
+        to-here : (E : Bool → List ℕ) → size_of it < value_after 0 (E true) → size_of it < value_after 0 (E it.minus)
+        to-here E is = subst (λ m. size_of it < value_after 0 (E m)) (sym minus) is
+        to-there : (E : Bool → List ℕ) → size_of it < value_after 0 (E it.minus) → size_of it < value_after 0 (E true)
+        to-there E is = subst (λ m. size_of it < value_after 0 (E m)) minus is
+
+pub range-right : (fractions : Bool) (limits : Limits) (word : List ℕ) → FineLimits limits
+    → InRange fractions (range_of limits) word ↔ InLimits fractions limits word
+range-right fractions limits word fine = (
+  λ (it, on, (number, few, is)). (it, on, number, few, (within-range limits fine it (reading-stays fractions no_number word it (refl, tt) on) number few).0 is),
+  λ (it, on, number, few, is). (it, on, (number, few, (within-range limits fine it (reading-stays fractions no_number word it (refl, tt) on) number few).1 is))
+)

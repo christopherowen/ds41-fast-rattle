@@ -1,0 +1,424 @@
+-- Texts of digits of which some may be any digit, and whether one of them lies between two edges.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs.Lemmas.Digits use
+    least-value, less, less-value, only-both, reps-length, value-append, zeros-after, zeros-before, zeros-only
+from Rattle.grammar.specs.Ranges use
+    GoodSpan, IsIn, cell, cells, digits_only, falls, hits, in_span, is_digit, or_any, or_else, reps, rises
+from Rattle.grammar.types use range-Span as Span
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-append
+from native.Nat use pow-add
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Fits : List (Option ℕ) → List ℕ → Type 0
+Fits [] [] = Unit {0}
+Fits [] (_ ∷ _) = ⊥
+Fits (_ ∷ _) [] = ⊥
+Fits (none ∷ cells) (x ∷ xs) = (is_digit x ≡ true) × Fits cells xs
+Fits (some c ∷ cells) (x ∷ xs) = (x ≡ c) × Fits cells xs
+
+fits-length : (cells : List (Option ℕ)) (xs : List ℕ) → Fits cells xs → length xs ≡ length cells
+fits-length [] [] _ = refl
+fits-length [] (_ ∷ _) never = absurd never
+fits-length (_ ∷ _) [] never = absurd never
+fits-length (none ∷ cells) (x ∷ xs) (_, fits) = ap suc (fits-length cells xs fits)
+fits-length (some _ ∷ cells) (x ∷ xs) (_, fits) = ap suc (fits-length cells xs fits)
+
+-- The text with `c` wherever it may be any digit.
+abbrev filled : ℕ → List (Option ℕ) → List ℕ
+filled _ [] = []
+filled c (it ∷ cells) = or_else it c ∷ filled c cells
+
+filled-fits : (c : ℕ) (cells : List (Option ℕ)) → is_digit c ≡ true → Fits cells (filled c cells)
+filled-fits c [] _ = tt
+filled-fits c (none ∷ cells) digit = (digit, filled-fits c cells digit)
+filled-fits c (some _ ∷ cells) digit = (refl, filled-fits c cells digit)
+
+-- ## Between two edges
+
+rises-up : (cells : List (Option ℕ)) (edge : List ℕ) → length edge ≡ length cells → rises cells edge ≡ true → less (filled 57 cells) edge ≡ false
+rises-up [] _ _ _ = refl
+rises-up (_ ∷ _) [] never _ = absurd (omega only never)
+rises-up (it ∷ cells) (c ∷ edge) long up = go (rises-up cells edge (omega only long)) (eqb (or_else it 57) c) refl
+  where
+    x : ℕ
+    x = or_else it 57
+    go : (rises cells edge ≡ true → less (filled 57 cells) edge ≡ false)
+        → (same : Bool) → eqb x c ≡ same → cond (eqb x c) (less (filled 57 cells) edge) (ltb x c) ≡ false
+    go later true same =
+        let rest = later (grind_qf only (up, same)) in rw (same) rest
+    go _ false differ = grind_qf only (up, differ)
+
+rises-down : (cells : List (Option ℕ)) (edge xs : List ℕ) → length edge ≡ length cells → digits_only edge ≡ true → Fits cells xs
+    → less xs edge ≡ false → rises cells edge ≡ true
+rises-down [] _ _ _ _ _ _ = refl
+rises-down (_ ∷ _) [] _ never _ _ _ = absurd (omega only never)
+rises-down (none ∷ _) (_ ∷ _) [] _ _ never _ = absurd never
+rises-down (some _ ∷ _) (_ ∷ _) [] _ _ never _ = absurd never
+rises-down (none ∷ cells) (c ∷ edge) (x ∷ xs) long fine (digit, fits) over =
+    go (rises-down cells edge xs (omega only long) (grind_qf only fine) fits) (eqb x c) refl (eqb 57 c) refl
+  where
+    go : (less xs edge ≡ false → rises cells edge ≡ true) → (same : Bool) → eqb x c ≡ same → (most : Bool) → eqb 57 c ≡ most → cond (eqb 57 c) (rises cells edge) (ltb c 57) ≡ true
+    go later true same true most = let rest = later (grind_qf only (over, same)) in rw (most) rest
+    go _ false differ true most = absurd (grind_qf only (over, differ, most, digit))
+    go _ _ _ false most = grind_qf only (most, fine)
+rises-down (some d ∷ cells) (c ∷ edge) (x ∷ xs) long fine (is, fits) over =
+    go (rises-down cells edge xs (omega only long) (grind_qf only fine) fits) (eqb d c) refl
+  where
+    go : (less xs edge ≡ false → rises cells edge ≡ true) → (same : Bool) → eqb d c ≡ same → cond (eqb d c) (rises cells edge) (ltb c d) ≡ true
+    go later true same = let rest = later (grind_qf only (over, same, is)) in rw (same) rest
+    go _ false differ = grind_qf only (over, differ, is)
+
+falls-up : (cells : List (Option ℕ)) (edge : List ℕ) → falls cells edge ≡ true → less (filled 48 cells) edge ≡ true
+falls-up [] _ never = absurd (grind_qf only never)
+falls-up (_ ∷ _) [] never = absurd (grind_qf only never)
+falls-up (it ∷ cells) (c ∷ edge) down = go (falls-up cells edge) (eqb (or_else it 48) c) refl
+  where
+    x : ℕ
+    x = or_else it 48
+    go : (falls cells edge ≡ true → less (filled 48 cells) edge ≡ true)
+        → (same : Bool) → eqb x c ≡ same → cond (eqb x c) (less (filled 48 cells) edge) (ltb x c) ≡ true
+    go later true same = let rest = later (grind_qf only (down, same)) in rw (same) rest
+    go _ false differ = grind_qf only (down, differ)
+
+falls-down : (cells : List (Option ℕ)) (edge xs : List ℕ) → digits_only edge ≡ true → Fits cells xs
+    → less xs edge ≡ true → falls cells edge ≡ true
+falls-down [] _ [] _ _ never = absurd (grind_qf only never)
+falls-down [] _ (_ ∷ _) _ never _ = absurd never
+falls-down (_ ∷ _) [] [] _ never _ = absurd (grind_qf only never)
+falls-down (_ ∷ _) [] (_ ∷ _) _ _ never = absurd (grind_qf only never)
+falls-down (none ∷ _) (_ ∷ _) [] _ never _ = absurd never
+falls-down (some _ ∷ _) (_ ∷ _) [] _ never _ = absurd never
+falls-down (none ∷ cells) (c ∷ edge) (x ∷ xs) fine (digit, fits) under =
+    go (falls-down cells edge xs (grind_qf only fine) fits) (eqb x c) refl (eqb 48 c) refl
+  where
+    go : (less xs edge ≡ true → falls cells edge ≡ true) → (same : Bool) → eqb x c ≡ same → (least : Bool) → eqb 48 c ≡ least → cond (eqb 48 c) (falls cells edge) (ltb 48 c) ≡ true
+    go later true same true least = let rest = later (grind_qf only (under, same)) in rw (least) rest
+    go _ false differ true least = absurd (grind_qf only (under, differ, least, digit))
+    go _ _ _ false least = grind_qf only (least, fine)
+falls-down (some d ∷ cells) (c ∷ edge) (x ∷ xs) fine (is, fits) under =
+    go (falls-down cells edge xs (grind_qf only fine) fits) (eqb d c) refl
+  where
+    go : (less xs edge ≡ true → falls cells edge ≡ true) → (same : Bool) → eqb d c ≡ same → cond (eqb d c) (falls cells edge) (ltb d c) ≡ true
+    go later true same = let rest = later (grind_qf only (under, same, is)) in rw (same) rest
+    go _ false differ = grind_qf only (under, differ, is)
+
+-- One of the texts isn't less than `from`, but less than `to`.
+abbrev pub Between : List (Option ℕ) → (from to : List ℕ) → Type 0
+Between cells from to = (xs : List ℕ) × Fits cells xs × (less xs from ≡ false) × (less xs to ≡ true)
+
+-- The first digit is `x`, and `rest` are the others.
+first-is : (x a b : ℕ) (rest from to : List ℕ) → (x ≡ a → less rest from ≡ false) → (x ≡ b → less rest to ≡ true) → a ≤ x → x ≤ b
+    → (less (x ∷ rest) (a ∷ from) ≡ false) × (less (x ∷ rest) (b ∷ to) ≡ true)
+first-is x a b rest from to low high over under = (one (eqb x a) refl, other (eqb x b) refl)
+  where
+    one : (same : Bool) → eqb x a ≡ same → cond (eqb x a) (less rest from) (ltb x a) ≡ false
+    one true same = let is : x ≡ a = grind_qf only same in rw (same) (low is)
+    one false _ = grind_qf only (over, low)
+    other : (same : Bool) → eqb x b ≡ same → cond (eqb x b) (less rest to) (ltb x b) ≡ true
+    other true same = let is : x ≡ b = grind_qf only same in rw (same) (high is)
+    other false differ = grind_qf only (under, differ)
+
+pub hits-up : (cells : List (Option ℕ)) (from to : List ℕ) → length from ≡ length cells → length to ≡ length cells
+    → digits_only from ≡ true → digits_only to ≡ true → hits cells from to ≡ true → Between cells from to
+hits-up [] _ _ _ _ _ _ never = absurd (grind_qf only never)
+hits-up (_ ∷ _) [] _ never _ _ _ _ = absurd (omega only never)
+hits-up (_ ∷ _) (_ ∷ _) [] _ never _ _ _ = absurd (omega only never)
+hits-up (some c ∷ cells) (a ∷ from) (b ∷ to) long wide one two hit =
+    go (hits-up cells from to (omega only long) (omega only wide) (grind_qf only one) (grind_qf only two)) (eqb a b) refl (eqb c a) refl (eqb c b) refl
+  where
+    inside : (a ≤ c) × (c ≤ b)
+    inside = grind_qf only hit
+    go : (hits cells from to ≡ true → Between cells from to) → (same : Bool) → eqb a b ≡ same → (low : Bool) → eqb c a ≡ low → (high : Bool) → eqb c b ≡ high
+        → Between (some c ∷ cells) (a ∷ from) (b ∷ to)
+    go later true same _ _ _ _ =
+        let (xs, fits, over, under) = later (grind_qf only (hit, same)) in
+        let (over', under') = first-is c a b xs from to (λ _. over) (λ _. under) (inside.0) (inside.1) in
+        (c ∷ xs, (refl, fits), over', under')
+    go _ false differ true low _ _ =
+        let up : rises cells from ≡ true = grind_qf only (hit, differ, low) in
+        let (over', under') = first-is c a b (filled 57 cells) from to (λ _. rises-up cells from (omega only long) up) (λ is. absurd (grind_qf only (differ, low, is))) (inside.0) (inside.1) in
+        (c ∷ filled 57 cells, (refl, filled-fits 57 cells refl), over', under')
+    go _ false differ false low true high =
+        let down : falls cells to ≡ true = grind_qf only (hit, differ, low, high) in
+        let (over', under') = first-is c a b (filled 48 cells) from to (λ is. absurd (grind_qf only (low, is))) (λ _. falls-up cells to down) (inside.0) (inside.1) in
+        (c ∷ filled 48 cells, (refl, filled-fits 48 cells refl), over', under')
+    go _ false differ false low false high =
+        let (over', under') = first-is c a b (filled 48 cells) from to (λ is. absurd (grind_qf only (low, is))) (λ is. absurd (grind_qf only (high, is))) (inside.0) (inside.1) in
+        (c ∷ filled 48 cells, (refl, filled-fits 48 cells refl), over', under')
+hits-up (none ∷ cells) (a ∷ from) (b ∷ to) long wide one two hit =
+    go (hits-up cells from to (omega only long) (omega only wide) (grind_qf only one) (grind_qf only two)) (eqb a b) refl (ltb 1 (b - a)) refl (rises cells from) refl
+  where
+    order : a ≤ b
+    order = grind_qf only hit
+    go : (hits cells from to ≡ true → Between cells from to) → (same : Bool) → eqb a b ≡ same → (far : Bool) → ltb 1 (b - a) ≡ far → (up : Bool) → rises cells from ≡ up
+        → Between (none ∷ cells) (a ∷ from) (b ∷ to)
+    go later true same _ _ _ _ =
+        let (xs, fits, over, under) = later (grind_qf only (hit, same)) in
+        let (over', under') = first-is a a b xs from to (λ _. over) (λ _. under) omega order in
+        (a ∷ xs, (grind_qf only one, fits), over', under')
+    go _ false differ true far _ _ =
+        let apart : 1 < b - a = grind_qf only far in
+        let (over', under') = first-is (suc a) a b (filled 48 cells) from to (λ is. absurd (omega only is)) (λ is. absurd (omega only (is, apart))) omega (omega only apart) in
+        (suc a ∷ filled 48 cells, (grind_qf only (one, two, apart), filled-fits 48 cells refl), over', under')
+    go _ false differ false far true up =
+        let (over', under') = first-is a a b (filled 57 cells) from to (λ _. rises-up cells from (omega only long) up) (λ is. absurd (grind_qf only (differ, is))) omega order in
+        (a ∷ filled 57 cells, (grind_qf only one, filled-fits 57 cells refl), over', under')
+    go _ false differ false far false up =
+        let down : falls cells to ≡ true = grind_qf only (hit, differ, far, up) in
+        let (over', under') = first-is b a b (filled 48 cells) from to (λ is. absurd (grind_qf only (differ, is))) (λ _. falls-up cells to down) order omega in
+        (b ∷ filled 48 cells, (grind_qf only two, filled-fits 48 cells refl), over', under')
+
+pub hits-down : (cells : List (Option ℕ)) (from to : List ℕ) → length from ≡ length cells → length to ≡ length cells
+    → digits_only from ≡ true → digits_only to ≡ true → Between cells from to → hits cells from to ≡ true
+hits-down [] _ _ _ _ _ _ ([], _, _, never) = absurd (grind_qf only never)
+hits-down [] _ _ _ _ _ _ (_ ∷ _, never, _, _) = absurd never
+hits-down (_ ∷ _) [] _ never _ _ _ _ = absurd (omega only never)
+hits-down (_ ∷ _) (_ ∷ _) [] _ never _ _ _ = absurd (omega only never)
+hits-down (none ∷ _) (_ ∷ _) (_ ∷ _) _ _ _ _ ([], never, _, _) = absurd never
+hits-down (some _ ∷ _) (_ ∷ _) (_ ∷ _) _ _ _ _ ([], never, _, _) = absurd never
+hits-down (some c ∷ cells) (a ∷ from) (b ∷ to) long wide one two (x ∷ xs, (is, fits), over, under) =
+    go (hits-down cells from to (omega only long) (omega only wide) (grind_qf only one) (grind_qf only two)) (eqb c a) refl (eqb c b) refl
+  where
+    go : (Between cells from to → hits cells from to ≡ true) → (low : Bool) → eqb c a ≡ low → (high : Bool) → eqb c b ≡ high → hits (some c ∷ cells) (a ∷ from) (b ∷ to) ≡ true
+    go later true low true high =
+        let rest = later (xs, fits, grind_qf only (over, is, low), grind_qf only (under, is, high)) in
+        grind_qf only (rest, low, high)
+    go _ true low false high =
+        let rest = rises-down cells from xs (omega only long) (grind_qf only one) fits (grind_qf only (over, is, low)) in
+        grind_qf only (rest, low, high, under, is)
+    go _ false low true high =
+        let rest = falls-down cells to xs (grind_qf only two) fits (grind_qf only (under, is, high)) in
+        grind_qf only (rest, low, high, over, is)
+    go _ false low false high = grind_qf only (low, high, over, under, is)
+hits-down (none ∷ cells) (a ∷ from) (b ∷ to) long wide one two (x ∷ xs, (digit, fits), over, under) =
+    go (hits-down cells from to (omega only long) (omega only wide) (grind_qf only one) (grind_qf only two)) (eqb x a) refl (eqb x b) refl
+  where
+    go : (Between cells from to → hits cells from to ≡ true) → (low : Bool) → eqb x a ≡ low → (high : Bool) → eqb x b ≡ high → hits (none ∷ cells) (a ∷ from) (b ∷ to) ≡ true
+    go later true low true high =
+        let rest = later (xs, fits, grind_qf only (over, low), grind_qf only (under, high)) in
+        grind_qf only (rest, low, high)
+    go _ true low false high =
+        let rest = rises-down cells from xs (omega only long) (grind_qf only one) fits (grind_qf only (over, low)) in
+        grind_qf only (rest, low, high, under)
+    go _ false low true high =
+        let rest = falls-down cells to xs (grind_qf only two) fits (grind_qf only (under, high)) in
+        grind_qf only (rest, low, high, over)
+    go _ false low false high = grind_qf only (low, high, over, under)
+
+-- ## The texts that `cells` stands for
+
+cons-both : {A : Type 0} {x y : A} {xs ys : List A} → x ≡ y → xs ≡ ys → x ∷ xs ≡ y ∷ ys
+cons-both {A} {x} {y} {xs} {ys} one rest = ap (◌∷ xs) one ∙ ap (y ∷◌) rest
+
+below-none : (at : ℕ) → ltb at 0 ≡ false
+below-none at = grind_qf
+
+-- After the zeros.
+cell-first : (digits : List ℕ) (free at : ℕ) → cell 0 digits free at ≡ or_any (get_elem? digits at) (cond (ltb (at - length digits) free) none (some 48))
+cell-first digits free at = let same : at - 0 ≡ at = omega in rw (below-none at, same) refl
+
+cell-lead : (lead : ℕ) (digits : List ℕ) (free at : ℕ) → cell (suc lead) digits free (suc at) ≡ cell lead digits free at
+cell-lead lead digits free at =
+    let same : suc at - suc lead ≡ at - lead = omega in
+    let less' : ltb (suc at) (suc lead) ≡ ltb at lead = grind_qf in rw (same, less') refl
+
+cell-digit : (c : ℕ) (digits : List ℕ) (free at : ℕ) → cell 0 (c ∷ digits) free (suc at) ≡ cell 0 digits free at
+cell-digit c digits free at =
+    let same : suc at - suc (length digits) ≡ at - length digits = omega in
+    cell-first (c ∷ digits) free (suc at) ∙ ap (λ n. or_any (get_elem? digits at) (cond (ltb n free) none (some 48))) same ∙ sym (cell-first digits free at)
+
+cell-free : (free at : ℕ) → cell 0 [] (suc free) (suc at) ≡ cell 0 [] free at
+cell-free free at =
+    let less' : ltb (suc at - 0) (suc free) ≡ ltb (at - 0) free = grind_qf in
+    cell-first [] (suc free) (suc at) ∙ ap (λ it. cond it none (some 48)) less' ∙ sym (cell-first [] free at)
+
+-- The first place may be any.
+first-free : (free : ℕ) → cell 0 [] (suc free) 0 ≡ none
+first-free free =
+    let any : ltb 0 (suc free) ≡ true = grind_qf in cell-first [] (suc free) 0 ∙ ap (λ it. cond it none (some 48)) any
+
+first-lead : (lead : ℕ) (digits : List ℕ) (free : ℕ) → cell (suc lead) digits free 0 ≡ some 48
+first-lead lead digits free = let is : ltb 0 (suc lead) ≡ true = grind_qf in rw (is) refl
+
+first-digit : (c : ℕ) (digits : List ℕ) (free : ℕ) → cell 0 (c ∷ digits) free 0 ≡ some c
+first-digit c digits free = cell-first (c ∷ digits) free 0
+
+-- One place more.
+one-fits : {cell' it : Option ℕ} {x : ℕ} {cells' : List (Option ℕ)} {xs : List ℕ} → cell' ≡ it → Fits (it ∷ cells') (x ∷ xs)
+    → Fits (cell' ∷ cells') (x ∷ xs)
+one-fits {x = x} {cells' = cells'} {xs = xs} same fits = subst (λ it. Fits (it ∷ cells') (x ∷ xs)) (sym same) fits
+
+cell-rest : (at : ℕ) → cell 0 [] 0 at ≡ some 48
+cell-rest at = cell-first [] 0 at ∙ ap (λ it. cond it none (some 48)) (below-none (at - 0))
+
+shift-zeros : (lead : ℕ) (digits : List ℕ) (free at count : ℕ) → cells (suc lead) digits free (suc at) count ≡ cells lead digits free at count
+shift-zeros lead digits free at zero = refl
+shift-zeros lead digits free at (suc count) =
+    cons-both (cell-lead lead digits free at) (shift-zeros lead digits free (suc at) count)
+
+shift-digits : (c : ℕ) (digits : List ℕ) (free at count : ℕ) → cells 0 (c ∷ digits) free (suc at) count ≡ cells 0 digits free at count
+shift-digits c digits free at zero = refl
+shift-digits c digits free at (suc count) =
+    cons-both (cell-digit c digits free at) (shift-digits c digits free (suc at) count)
+
+shift-free : (free at count : ℕ) → cells 0 [] (suc free) (suc at) count ≡ cells 0 [] free at count
+shift-free free at zero = refl
+shift-free free at (suc count) =
+    cons-both (cell-free free at) (shift-free free (suc at) count)
+
+no-more : (at count : ℕ) → cells 0 [] 0 (suc at) count ≡ cells 0 [] 0 at count
+no-more at zero = refl
+no-more at (suc count) = cons-both (cell-rest (suc at) ∙ sym (cell-rest at)) (no-more (suc at) count)
+
+-- The text with these digits where any may be.
+abbrev pub text_with : (lead : ℕ) → (digits more : List ℕ) → (rest : ℕ) → List ℕ
+text_with lead digits more rest = reps lead 48 ++ (digits ++ (more ++ reps rest 48))
+
+pub cells-in : (lead : ℕ) (digits more : List ℕ) (rest count : ℕ) → digits_only more ≡ true
+    → count ≡ lead + (length digits + (length more + rest)) → Fits (cells lead digits (length more) 0 count) (text_with lead digits more rest)
+cells-in (suc lead) digits more rest zero _ never = absurd (omega only never)
+cells-in (suc lead) digits more rest (suc count) fine is =
+    let later : Fits (cells (suc lead) digits (length more) 1 count) (text_with lead digits more rest) =
+          subst (λ it. Fits it (text_with lead digits more rest)) (sym (shift-zeros lead digits (length more) 0 count))
+            (cells-in lead digits more rest count fine (omega only is)) in
+    one-fits {x = 48} {xs = text_with lead digits more rest} (first-lead lead digits (length more)) (refl, later)
+cells-in zero (c ∷ digits) more rest zero _ never = absurd (omega only never)
+cells-in zero (c ∷ digits) more rest (suc count) fine is =
+    let later : Fits (cells 0 (c ∷ digits) (length more) 1 count) (digits ++ (more ++ reps rest 48)) =
+          subst (λ it. Fits it (digits ++ (more ++ reps rest 48))) (sym (shift-digits c digits (length more) 0 count))
+            (cells-in zero digits more rest count fine (omega only is)) in
+    one-fits {x = c} {xs = digits ++ (more ++ reps rest 48)} (first-digit c digits (length more)) (refl, later)
+cells-in zero [] (c ∷ more) rest zero _ never = absurd (omega only never)
+cells-in zero [] (c ∷ more) rest (suc count) fine is =
+    let later : Fits (cells 0 [] (suc (length more)) 1 count) (more ++ reps rest 48) =
+          subst (λ it. Fits it (more ++ reps rest 48)) (sym (shift-free (length more) 0 count))
+            (cells-in zero [] more rest count (grind_qf only fine) (omega only is)) in
+    one-fits {x = c} {xs = more ++ reps rest 48} (first-free (length more)) (grind_qf only fine, later)
+cells-in zero [] [] zero zero _ _ = tt
+cells-in zero [] [] zero (suc _) _ never = absurd (omega only never)
+cells-in zero [] [] (suc _) zero _ never = absurd (omega only never)
+cells-in zero [] [] (suc rest) (suc count) fine is =
+    let later : Fits (cells 0 [] 0 1 count) (reps rest 48) =
+          subst (λ it. Fits it (reps rest 48)) (sym (no-more 0 count)) (cells-in zero [] [] rest count fine (omega only is)) in
+    one-fits {x = 48} {xs = reps rest 48} (cell-rest 0) (refl, later)
+
+pub cells-out : (lead : ℕ) (digits : List ℕ) (free rest count : ℕ) (xs : List ℕ) → count ≡ lead + (length digits + (free + rest))
+    → Fits (cells lead digits free 0 count) xs
+    → (more : List ℕ) × (length more ≡ free) × (digits_only more ≡ true) × (xs ≡ text_with lead digits more rest)
+cells-out (suc lead) digits free rest zero xs never _ = absurd (omega only never)
+cells-out (suc lead) digits free rest (suc count) [] _ never = absurd never
+cells-out (suc lead) digits free rest (suc count) (x ∷ xs) is both =
+    let (one, fits) = subst (λ it. Fits (it ∷ cells (suc lead) digits free 1 count) (x ∷ xs)) (first-lead lead digits free) both in
+    let (more, long, fine, same) = cells-out lead digits free rest count xs (omega only is)
+          (subst (λ it. Fits it xs) (shift-zeros lead digits free 0 count) fits) in
+    (more, long, fine, grind_qf only (one, same))
+cells-out zero (c ∷ digits) free rest zero xs never _ = absurd (omega only never)
+cells-out zero (c ∷ digits) free rest (suc count) [] _ never = absurd never
+cells-out zero (c ∷ digits) free rest (suc count) (x ∷ xs) is both =
+    let (one, fits) = subst (λ it. Fits (it ∷ cells 0 (c ∷ digits) free 1 count) (x ∷ xs)) (first-digit c digits free) both in
+    let (more, long, fine, same) = cells-out zero digits free rest count xs (omega only is)
+          (subst (λ it. Fits it xs) (shift-digits c digits free 0 count) fits) in
+    (more, long, fine, grind_qf only (one, same))
+cells-out zero [] (suc free) rest zero xs never _ = absurd (omega only never)
+cells-out zero [] (suc free) rest (suc count) [] _ never = absurd never
+cells-out zero [] (suc free) rest (suc count) (x ∷ xs) is both =
+    let (one, fits) = subst (λ it. Fits (it ∷ cells 0 [] (suc free) 1 count) (x ∷ xs)) (first-free free) both in
+    let (more, long, fine, same) = cells-out zero [] free rest count xs (omega only is)
+          (subst (λ it. Fits it xs) (shift-free free 0 count) fits) in
+    (x ∷ more, ap suc long, grind_qf only (one, fine), ap (x ∷◌) same)
+cells-out zero [] zero zero zero [] _ _ = ([], refl, refl, refl)
+cells-out zero [] zero zero zero (_ ∷ _) _ never = absurd never
+cells-out zero [] zero zero (suc _) xs never _ = absurd (omega only never)
+cells-out zero [] zero (suc _) zero xs never _ = absurd (omega only never)
+cells-out zero [] zero (suc rest) (suc count) [] _ never = absurd never
+cells-out zero [] zero (suc rest) (suc count) (x ∷ xs) is both =
+    let (one, fits) = subst (λ it. Fits (it ∷ cells 0 [] 0 1 count) (x ∷ xs)) (cell-rest 0) both in
+    let (more, long, fine, same) = cells-out zero [] zero rest count xs (omega only is) (subst (λ it. Fits it xs) (no-more 0 count) fits) in
+    ends more long one same
+  where
+    ends : (more : List ℕ) → length more ≡ 0 → x ≡ 48 → xs ≡ more ++ reps rest 48
+        → (more : List ℕ) × (length more ≡ 0) × (digits_only more ≡ true) × (x ∷ xs ≡ more ++ (48 ∷ reps rest 48))
+    ends [] _ one same = ([], refl, refl, grind_qf only (one, same))
+    ends (_ ∷ _) never _ _ = absurd (omega only never)
+
+-- ## Numbers in a span
+
+pub text-value : (lead : ℕ) (digits more : List ℕ) (rest : ℕ)
+    → value_after 0 (text_with lead digits more rest) ≡ value_after 0 (digits ++ more) * 10 ^ rest
+text-value lead digits more rest =
+    zeros-before lead (digits ++ (more ++ reps rest 48))
+      ∙ ap (value_after 0) (sym (append_assoc digits more (reps rest 48)))
+      ∙ value-append 0 (digits ++ more) (reps rest 48)
+      ∙ zeros-after rest (value_after 0 (digits ++ more))
+
+pub text-only : (lead : ℕ) (digits more : List ℕ) (rest : ℕ) → digits_only digits ≡ true → digits_only more ≡ true
+    → digits_only (text_with lead digits more rest) ≡ true
+text-only lead digits more rest one two =
+    only-both (reps lead 48) _ (zeros-only lead) (only-both digits _ one (only-both more _ two (zeros-only rest)))
+
+pub text-length : (lead : ℕ) (digits more : List ℕ) (rest : ℕ)
+    → length (text_with lead digits more rest) ≡ lead + (length digits + (length more + rest))
+text-length lead digits more rest =
+    let a = length-append (reps lead 48) (digits ++ (more ++ reps rest 48)) in
+    let b = length-append digits (more ++ reps rest 48) in
+    let c = length-append more (reps rest 48) in
+    let d = reps-length lead 48 in let e = reps-length rest 48 in
+    omega only (a, b, c, d, e)
+
+cells-length : (lead : ℕ) (digits : List ℕ) (free at count : ℕ) → length (cells lead digits free at count) ≡ count
+cells-length lead digits free at zero = refl
+cells-length lead digits free at (suc count) = ap suc (cells-length lead digits free (suc at) count)
+
+mod _ (span : Span) (good : GoodSpan span) where
+  -- The first digits are given, and so many more may be any.
+  pub span-out : (lead : ℕ) (digits : List ℕ) (free rest : ℕ) → lead + (length digits + (free + rest)) ≡ 95 → digits_only digits ≡ true
+      → in_span span lead digits free ≡ true
+      → (more : List ℕ) × (length more ≡ free) × (digits_only more ≡ true) × IsIn span (value_after 0 (digits ++ more) * 10 ^ rest)
+  span-out lead digits free rest whole fine hit =
+      let long = cells-length lead digits free 0 95 in
+      let ((a, one), (b, two)) = good in
+      let (xs, fits, over, under) = hits-up (cells lead digits free 0 95) span.from span.to (a ∙ sym long) (b ∙ sym long) one two hit in
+      let (more, count, only, is) = cells-out lead digits free rest 95 xs (sym whole) fits in
+      let value : value_after 0 xs ≡ value_after 0 (digits ++ more) * 10 ^ rest = ap (value_after 0) is ∙ text-value lead digits more rest in
+      let xs-only : digits_only xs ≡ true = ap digits_only is ∙ text-only lead digits more rest fine only in
+      let xs-long : length xs ≡ 95 = fits-length (cells lead digits free 0 95) xs fits ∙ long in
+      let low = (least-value xs span.from (xs-long ∙ sym a) xs-only one).0 over in
+      let high = (less-value xs span.to (xs-long ∙ sym b) xs-only two).0 under in
+      (more, count, only, (omega only (low, value), omega only (high, value)))
+
+  pub span-in : (lead : ℕ) (digits more : List ℕ) (free rest : ℕ) → lead + (length digits + (free + rest)) ≡ 95 → length more ≤ free
+      → digits_only digits ≡ true → digits_only more ≡ true
+      → IsIn span (value_after 0 (digits ++ more) * 10 ^ (rest + (free - length more))) → in_span span lead digits free ≡ true
+  span-in lead digits more free rest whole few fine only (low, high) =
+      let pad = free - length more in
+      let all = more ++ reps pad 48 in
+      let all-only = only-both more (reps pad 48) only (zeros-only pad) in
+      let all-long : length all ≡ free = omega only (length-append more (reps pad 48), reps-length pad 48, few) in
+      let xs = text_with lead digits all rest in
+      let count : 95 ≡ lead + (length digits + (length all + rest)) = omega only (whole, all-long) in
+      let fits : Fits (cells lead digits free 0 95) xs =
+            subst (λ n. Fits (cells lead digits n 0 95) xs) all-long (cells-in lead digits all rest 95 all-only count) in
+      let long = cells-length lead digits free 0 95 in
+      let ((a, one), (b, two)) = good in
+      let xs-only = text-only lead digits all rest fine all-only in
+      let xs-long : length xs ≡ 95 = text-length lead digits all rest ∙ sym count in
+      let padded : value_after 0 (digits ++ all) ≡ value_after 0 (digits ++ more) * 10 ^ pad =
+            ap (value_after 0) (sym (append_assoc digits more (reps pad 48))) ∙ value-append 0 (digits ++ more) (reps pad 48)
+              ∙ zeros-after pad (value_after 0 (digits ++ more)) in
+      let value : value_after 0 xs ≡ value_after 0 (digits ++ more) * 10 ^ (rest + pad) =
+            text-value lead digits all rest ∙ ap (◌* 10 ^ rest) padded
+              ∙ moved (value_after 0 (digits ++ more)) pad rest in
+      hits-down (cells lead digits free 0 95) span.from span.to (a ∙ sym long) (b ∙ sym long) one two
+        (xs, fits, (least-value xs span.from (xs-long ∙ sym a) xs-only one).1 (omega only (low, value)),
+          (less-value xs span.to (xs-long ∙ sym b) xs-only two).1 (omega only (high, value)))
+    where
+      moved : (value pad rest : ℕ) → value * 10 ^ pad * 10 ^ rest ≡ value * 10 ^ (rest + pad)
+      moved value pad rest = let is = ap (value *◌) (pow-add 10 rest pad) in omega only is

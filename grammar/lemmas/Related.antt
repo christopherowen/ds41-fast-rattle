@@ -1,0 +1,149 @@
+-- What a character adds can be kept in more than one way.
+--
+-- If two ways are related at the start, and stay related with each byte, then they are at the end.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use Inside
+from Rattle.grammar.specs.Lemmas.Through use hex, mapped-of
+from Rattle.grammar.specs use
+    Byte, Character, Escape, Hex, Lang, Letters, Meant, Named, Pair, Raw, RawFrom, SecondHalf, Unit16, add_all, escaped,
+    first_byte, is_high, is_low, joined, skip, utf8
+from Rattle.grammar.types use chars-Char as Char, node-Name as Name, state-Used as Used
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A B : Type 0} (add : A → ℕ → A) (plus : B → ℕ → B) (R : A → B → Type 0)
+    (keeps : (a : A) (b : B) (c : ℕ) → R a b → R (add a c) (plus b c)) where
+  all-keeps : (a : A) (b : B) (list : List ℕ) → R a b → R (add_all add a list) (add_all plus b list)
+  all-keeps a b [] is = is
+  all-keeps a b (c ∷ list) is = all-keeps (add a c) (plus b c) list (keeps a b c is)
+
+  mod _ (K : A → Lang) (L : B → Lang) (more : (a : A) (b : B) → R a b → (text : List ℕ) → K a text → L b text) where
+    raw : (left low high : ℕ) (a : A) (b : B) → R a b → (text : List ℕ) → Raw add left low high a K text → Raw plus left low high b L text
+    raw zero _ _ a b is text it = more a b is text it
+    raw (suc _) _ _ a b is [] never = never
+    raw (suc left) low high a b is (c ∷ rest) (fits, it) = (fits, raw left 128 191 (add a c) (plus b c) (keeps a b c is) rest it)
+
+    second : (high low : ℕ) (a : A) (b : B) → R a b → (text : List ℕ) → SecondHalf add a K high low text → SecondHalf plus b L high low text
+    second high low a b is text (fine, it) = (fine, more _ _ (all-keeps a b (utf8 (joined high low)) is) text it)
+
+    pair-digits : (left value high : ℕ) (a : A) (b : B) → R a b → (text : List ℕ)
+        → Hex left value (SecondHalf add a K high) text → Hex left value (SecondHalf plus b L high) text
+    pair-digits left value high a b is text it =
+        mapped-of (Hex left value) (hex left value) (λ low rest. second high low a b is rest) text it
+
+    escape-pair : (high : ℕ) (a : A) (b : B) → R a b → (text : List ℕ) → Byte 117 (Hex 4 0 (SecondHalf add a K high)) text
+        → Byte 117 (Hex 4 0 (SecondHalf plus b L high)) text
+    escape-pair high a b is [] never = never
+    escape-pair high a b is (c ∷ rest) (u, it) = (u, pair-digits 4 0 high a b is rest it)
+
+    whole-pair : (high : ℕ) (a : A) (b : B) → R a b → (text : List ℕ) → Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add a K high))) text
+        → Byte 92 (Byte 117 (Hex 4 0 (SecondHalf plus b L high))) text
+    whole-pair high a b is [] never = never
+    whole-pair high a b is (c ∷ rest) (back, it) = (back, escape-pair high a b is rest it)
+
+    unit16 : (unit : ℕ) (a : A) (b : B) → R a b → (text : List ℕ) → Unit16 add a K unit text → Unit16 plus b L unit text
+    unit16 unit a b is text it = go (is_high unit) it
+      where
+        go : (high : Bool)
+            → cond high (Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add a K unit))) text)
+                ((is_low unit ≡ false) × K (add_all add a (utf8 unit)) text)
+            → cond high (Byte 92 (Byte 117 (Hex 4 0 (SecondHalf plus b L unit))) text)
+                ((is_low unit ≡ false) × L (add_all plus b (utf8 unit)) text)
+        go true it = whole-pair unit a b is text it
+        go false (fine, it) = (fine, more _ _ (all-keeps a b (utf8 unit) is) text it)
+
+    digits : (left value : ℕ) (a : A) (b : B) → R a b → (text : List ℕ)
+        → Hex left value (Unit16 add a K) text → Hex left value (Unit16 plus b L) text
+    digits left value a b is text it =
+        mapped-of (Hex left value) (hex left value) (λ unit rest. unit16 unit a b is rest) text it
+
+    escape : (a : A) (b : B) → R a b → (text : List ℕ) → Escape add a K text → Escape plus b L text
+    escape a b is [] never = never
+    escape a b is (c ∷ rest) it = go (eqb c 117) it
+      where
+        meant : (what : Option ℕ) → Meant add what a K rest → Meant plus what b L rest
+        meant none never = never
+        meant (some it) k = more _ _ (keeps a b it is) rest k
+
+        go : (unit : Bool) → cond unit (Hex 4 0 (Unit16 add a K) rest) (Meant add (escaped c) a K rest)
+            → cond unit (Hex 4 0 (Unit16 plus b L) rest) (Meant plus (escaped c) b L rest)
+        go true it = digits 4 0 a b is rest it
+        go false it = meant (escaped c) it
+
+    pub character : (a : A) (b : B) → R a b → (text : List ℕ) → Character add a K text → Character plus b L text
+    character a b is [] never = never
+    character a b is (c ∷ rest) it = go (eqb c 92) it
+      where
+        from : (lead : Option (ℕ × ℕ × ℕ)) → RawFrom add lead (add a c) K rest → RawFrom plus lead (plus b c) L rest
+        from none never = never
+        from (some (left, low, high)) it = raw left low high (add a c) (plus b c) (keeps a b c is) rest it
+
+        go : (back : Bool) → cond back (Escape add a K rest) (RawFrom add (first_byte c) (add a c) K rest)
+            → cond back (Escape plus b L rest) (RawFrom plus (first_byte c) (plus b c) L rest)
+        go true it = escape a b is rest it
+        go false it = from (first_byte c) it
+
+    pub inside : (char : Char) (a : A) (b : B) → R a b → (text : List ℕ) → Inside add char a K text → Inside plus char b L text
+    inside Char.Between a b is text it = more a b is text it
+    inside (Char.Raw left low high) a b is text it = raw left low high a b is text it
+    inside Char.Escape a b is text it = escape a b is text it
+    inside (Char.Hex left value) a b is text it = digits left value a b is text it
+    inside (Char.Pair high) a b is text it = whole-pair high a b is text it
+    inside (Char.PairEscape high) a b is text it = escape-pair high a b is text it
+    inside (Char.PairHex high left value) a b is text it = pair-digits left value high a b is text it
+
+  pub letters : (count : ℕ) (K : A → Lang) (L : B → Lang) → ((a : A) (b : B) → R a b → (text : List ℕ) → K a text → L b text)
+      → (a : A) (b : B) → R a b → (text : List ℕ) → Letters add count a K text → Letters plus count b L text
+  letters zero K L more a b is [] never = never
+  letters zero K L more a b is (c ∷ rest) (quote, it) = (quote, more a b is rest it)
+  letters (suc count) K L more a b is text it =
+      character (λ a. Letters add count a K) (λ b. Letters plus count b L) (λ a b is text it. letters count K L more a b is text it)
+        a b is text it
+
+-- ## A name that isn't in the list
+
+-- No name of the list begins like this.
+abbrev pub Unknown : List Name → List ℕ → Type 0
+Unknown names typed = (i : ℕ) (name : Name) (more : List ℕ) → get_elem? names i ≡ some name → ¬ (name.name ≡ typed ++ more)
+
+unknown-keeps : (names : List Name) (typed : List ℕ) (c : ℕ) → Unknown names typed → Unknown names (typed ++ [ c ])
+unknown-keeps names typed c unknown i name more there is = unknown i name (c ∷ more) there (is ∙ append_assoc typed [ c ] more)
+
+mod _ (V : ℕ → Lang → Lang) (names : List Name) (other : ℕ) (used : Used) (K : Used → Lang) where
+  unknown-there : (typed : List ℕ) → Unknown names typed → (text : List ℕ) → Named V names other used K typed text → Pair V other (K used) text
+  unknown-there typed unknown text (inl (i, name, there, same, _, _)) =
+      absurd (unknown i name [] there (same ∙ sym (append-nil typed)))
+  unknown-there typed unknown text (inr (_, it)) = it
+
+  unknown-back : (typed : List ℕ) → Unknown names typed → (text : List ℕ) → Pair V other (K used) text → Named V names other used K typed text
+  unknown-back typed unknown text it =
+      inr (λ i name there same. unknown i name [] there (same ∙ sym (append-nil typed)), it)
+
+  pub unknown-letters : (count : ℕ) (typed : List ℕ) → Unknown names typed → (text : List ℕ)
+      → Letters (λ typed c. typed ++ [ c ]) count typed (Named V names other used K) text ↔ Letters skip count tt (λ _. Pair V other (K used)) text
+  unknown-letters count typed unknown text = (
+    letters (λ typed c. typed ++ [ c ]) skip (λ typed _. Unknown names typed) (λ typed _ c. unknown-keeps names typed c) count (Named V names other used K)
+      (λ _. Pair V other (K used)) (λ typed _ is. unknown-there typed is) typed tt unknown text,
+    letters skip (λ typed c. typed ++ [ c ]) (λ _ typed. Unknown names typed) (λ _ typed c. unknown-keeps names typed c) count (λ _. Pair V other (K used))
+      (Named V names other used K) (λ _ typed is. unknown-back typed is) tt typed unknown text
+  )
+
+  pub unknown-inside : (char : Char) (typed : List ℕ) → Unknown names typed → (text : List ℕ)
+      → Inside (λ typed c. typed ++ [ c ]) char typed (λ typed text. (count : ℕ) × Letters (λ typed c. typed ++ [ c ]) count typed (Named V names other used K) text) text
+        ↔ Inside skip char tt (λ so_far text. (count : ℕ) × Letters skip count so_far (λ _. Pair V other (K used)) text) text
+  unknown-inside char typed unknown text = (
+    inside (λ typed c. typed ++ [ c ]) skip (λ typed _. Unknown names typed) (λ typed _ c. unknown-keeps names typed c)
+      (λ typed text. (count : ℕ) × Letters (λ typed c. typed ++ [ c ]) count typed (Named V names other used K) text)
+      (λ so_far text. (count : ℕ) × Letters skip count so_far (λ _. Pair V other (K used)) text)
+      (λ typed _ is text (count, it). (count, (unknown-letters count typed is text).0 it)) char typed tt unknown text,
+    inside skip (λ typed c. typed ++ [ c ]) (λ _ typed. Unknown names typed) (λ _ typed c. unknown-keeps names typed c)
+      (λ so_far text. (count : ℕ) × Letters skip count so_far (λ _. Pair V other (K used)) text)
+      (λ typed text. (count : ℕ) × Letters (λ typed c. typed ++ [ c ]) count typed (Named V names other used K) text)
+      (λ _ typed is text (count, it). (count, (unknown-letters count typed is text).1 it)) char tt typed unknown text
+  )

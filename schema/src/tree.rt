@@ -1,0 +1,45 @@
+//! What a schema says of a value.
+
+use grammar::node::{Numbers, Texts};
+use std::boxed::Box;
+use std::vec::Vec;
+
+#[derive(Drop)]
+#[total]
+pub enum Schema {
+    /// Any value.
+    Any,
+    /// A value may be any of these.
+    Of {
+        plain: Plain,
+        object: bool,
+        names: Vec<Property>,
+        /// Whether an object may have other names, with any values.
+        more: bool,
+        list: bool,
+        items: Box<Schema>,
+        /// At least and at most so many values are in a list.
+        least: u64,
+        most: Option<u64>,
+    },
+}
+
+/// Values without others inside.
+#[derive(Drop)]
+pub struct Plain {
+    /// `true`
+    pub yes: bool,
+    /// `false`
+    pub no: bool,
+    pub null: bool,
+    pub text: Texts,
+    pub number: Numbers,
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Property {
+    pub name: Vec<u8>,
+    pub required: bool,
+    pub value: Schema,
+}
