@@ -28,7 +28,7 @@
 #   DS41_PORT            rank 0 serves HTTP here, on 127.0.0.1   (8199)
 #   DS41_MIN_FREE_MIB    a rank ends when less memory is free    (3072)
 #   DS41_KV_FLOOR_MIB    no memory for tokens if less was free   (4096)
-#   DS41_PIN_CPU         the CPU of the mover's thread           (none)
+#   DS41_PIN_CPU         the CPU of the mover's thread, or none  (5, a fast one, as in ds41-fast)
 #   DS41_PREFIX_CHAIN_MAX       parked slots of a conversation   (4)
 #   DS41_PREFIX_CKPT_HOST_MIB   memory for all checkpoints       (256)
 #   DS41_PREBOOT_COMPACT        gives caches back before (0, 1)  (1, needs sudo without a password, else it is skipped)
@@ -79,7 +79,7 @@ DS41_MAX_MODEL_LEN="${DS41_MAX_MODEL_LEN:-1048576}"
 DS41_PORT="${PORT:-${DS41_PORT:-8199}}"
 DS41_MIN_FREE_MIB="${DS41_MIN_FREE_MIB:-3072}"
 DS41_KV_FLOOR_MIB="${DS41_KV_FLOOR_MIB:-4096}"
-DS41_PIN_CPU="${DS41_PIN_CPU:-none}"
+DS41_PIN_CPU="${DS41_PIN_CPU:-5}"
 DS41_PREFIX_CHAIN_MAX="${DS41_PREFIX_CHAIN_MAX:-4}"
 DS41_PREFIX_CKPT_HOST_MIB="${DS41_PREFIX_CKPT_HOST_MIB:-256}"
 DS41_PREBOOT_COMPACT="${DS41_PREBOOT_COMPACT:-1}"
