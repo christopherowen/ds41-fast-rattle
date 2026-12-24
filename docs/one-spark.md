@@ -245,7 +245,7 @@ of 5, since the host was busy.
 That was with the emulated processor `neoverse-n2`. The computer had `max` before, and there the same steps broke in three
 runs within 12 minutes: once ext4 reported errors, and twice Python or the shell crashed. A fourth run, with more
 processors and the disks in the host's memory, went on for 33 minutes without an error. With `neoverse-n2` nothing broke
-in 62 minutes of that, nor in 36 minutes of the steps that had broken. So the likely cause is the emulation of `max`,
+in 62 minutes of that, nor in 49 minutes of the steps that had broken. So the likely cause is the emulation of `max`,
 which has instructions that a Spark lacks, and not this kernel. No Spark has confirmed that yet. So read copied tables
 back from the disk as in [step 1](#1-the-files), and go no further if one is wrong.
 
