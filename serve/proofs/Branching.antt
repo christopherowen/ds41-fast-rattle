@@ -1,0 +1,425 @@
+-- The goals of `branch` and `take_branched`, and of what they call.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Branching {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Model
+from Rattle.accept.specs.Along use given_on
+from Rattle.accept.types use Branch
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs.Cells use Cells, Made, Rows
+from Rattle.pool.specs.Lent use Spare, lent_of
+from Rattle.pool.specs.Slots use fork_takes
+from Rattle.pool.types use slots-Lent as Lent, slots-Slots as Slots
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Branched use passed-one, plan-one, settled
+from Rattle.serve.crate.proofs.Exact use pass-right
+from Rattle.serve.crate.proofs.Forks use beside as beside-forks, copied-right, each-of, fits, fork-reads, stays-right
+from Rattle.serve.crate.proofs.Lists use both, conj, drop-found, no-more, not-none, read, same-some, take-long, which
+from Rattle.serve.crate.proofs.Nearer {𝓁} use some-less
+from Rattle.serve.specs use Beside, IsPart, Took, job_of, on_branch, text_of, work
+from Rattle.serve.specs.Forks use
+    Forked, Joined, branches_of, chosen, copies_of, first_token, fork_part, forks_for, forks_of, idle_before, in_slot, is_idle, is_none, is_tried,
+    may_try, most_after, none_yet, try_all, try_one, with_lent, won_of
+from Rattle.serve.specs.Right use Right, all_rows
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Taking, Try, Won
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-take_of_le, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A slot that nobody has
+
+free-one : (job : Option Job) (parked : Bool) → job ≡ None → parked ≡ false → is_none job && not parked ≡ true
+free-one None false _ _ = refl
+free-one None true _ never = absurd (cc only never)
+free-one (Some _) _ never _ = absurd (not-none never)
+
+taken-one : (job : Option Job) (parked : Bool) → (job ≢ None) ⊎ (parked ≡ true) → is_none job && not parked ≡ false
+taken-one (Some _) _ _ = refl
+taken-one None true _ = refl
+taken-one None false (inl never) = absurd (never refl)
+taken-one None false (inr never) = absurd (cc only never)
+
+idle-step : (engine : Engine) (left m : ℕ) → 0 < left → m ≡ left - 1
+    → idle_before engine left ≡ cond (is_idle m engine) (Some m) (idle_before engine m)
+idle-step _ zero _ never _ = absurd (omega only never)
+idle-step engine (suc left) m _ is =
+    ap (λ n. cond (is_idle n engine) (Some n) (idle_before engine n)) {x = left} {y = m} (omega only is)
+
+pub impl-Engine-idle_before-returns-then-not-is_parked : goal.impl-Engine-idle_before-returns-then-not-is_parked-goal
+impl-Engine-idle_before-returns-then-not-is_parked it =
+    let engine = it.args.self.now in
+    let m = it.left.result in
+    let idle : is_idle m engine ≡ true = free-one (job_of m engine) (is_parked m engine.memory.parked)
+      (sym (read None it.deref.ensures.value refl it.element-value.is) ∙ it.in-None.is)
+      (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) in
+    sym (it.loop-left.invariant.1 ∙ idle-step engine it.loop-left.left m it.loop-left-test.is it.left.is
+      ∙ ap (λ test. cond test (Some m) (idle_before engine m)) idle)
+
+pub impl-Engine-idle_before-loop-left-preserved : goal.impl-Engine-idle_before-loop-left-preserved-goal
+impl-Engine-idle_before-loop-left-preserved it =
+    let engine = it.args.self.now in
+    let m = it.left.result in
+    let busy : is_idle m engine ≡ false = taken-one (job_of m engine) (is_parked m engine.memory.parked)
+      (elim it.after-match-deref.branch [
+        | inl way ↦ inr (sym way.is_parked.ensures.value ∙ way.if-not-is_parked.is)
+        | inr way ↦ inl (λ none. not-none (sym way.in-Some.is ∙ read None it.deref.ensures.value refl it.element-value.is ∙ none))
+      ]) in
+    (omega only (it.left.is, it.loop-left.invariant.0),
+      it.loop-left.invariant.1 ∙ idle-step engine it.loop-left.left m it.loop-left-test.is it.left.is
+        ∙ ap (λ test. cond test (Some m) (idle_before engine m)) busy)
+
+below-it : (engine : Engine) (slot : ℕ) {one : ℕ} → idle_before engine slot ≡ Some one → one < slot
+below-it _ zero never = absurd (grind only never)
+below-it engine (suc slot) {one} is = on (below-it engine slot) (is_idle slot engine) is
+  where
+    on : (idle_before engine slot ≡ Some one → one < slot) → (test : Bool)
+        → cond test (Some slot) (idle_before engine slot) ≡ Some one → one < suc slot
+    on _ true found = let same : slot ≡ one = same-some found in omega only same
+    on earlier false found = omega only (earlier found)
+
+-- ## One branch
+
+and-first : {a : Bool} (b : Bool) → a ≡ false → a && b ≡ false
+and-first b is = ap (◌&& b) is
+
+and-second : (a : Bool) {b : Bool} → b ≡ false → a && b ≡ false
+and-second true is = is
+and-second false _ = refl
+
+pub is_tried-returns-then-first_of-token : goal.is_tried-returns-then-first_of-token-goal
+is_tried-returns-then-first_of-token it =
+    let depth = it.args.depth in
+    let token = it.args.token in
+    let fork = it.element-forks.value in
+    let forks = it.args.forks.now in
+    let at = it.loop-at.at in
+    let same : eqb fork.depth depth && eqb (first_token fork.part) token ≡ true =
+      conj {a = eqb fork.depth depth} {b = eqb (first_token fork.part) token} (grind only it.if-depth-depth.is)
+        (grind only (it.if-first_of-token.is, it.first_of.ensures.value)) in
+    sym (it.loop-at.invariant.1 ∙ ap (is_tried depth token) (drop-found forks at it.element-forks.is)
+      ∙ ap (λ test. test || is_tried depth token (drop (at + 1) forks)) same)
+
+pub is_tried-loop-at-preserved : goal.is_tried-loop-at-preserved-goal
+is_tried-loop-at-preserved it =
+    let forks = it.args.forks.now in
+    let at = it.loop-at.at in
+    let depth = it.args.depth in
+    let token = it.args.token in
+    let fork = it.element-forks.value in
+    let next = ap (is_tried depth token) (drop-found forks at it.element-forks.is) in
+    let differs : eqb fork.depth depth && eqb (first_token fork.part) token ≡ false =
+      elim it.not-then-depth-depth.branch [
+        | inl way ↦ and-first (eqb (first_token fork.part) token) (grind only way.if-depth-depth.is)
+        | inr way ↦ and-second (eqb fork.depth depth) (grind only (way.if-first_of-token.is, way.first_of.ensures.value))
+      ] in
+    rw it.at.is (omega only (it.loop-at-test.is, it.len.ensures.value),
+      it.loop-at.invariant.1 ∙ next ∙ ap (λ test. test || is_tried depth token (drop (at + 1) forks)) differs)
+
+most-is : (n : ℕ) {value : ℕ} → ((n ≡ 0) × (value ≡ 2)) ⊎ ((n ≢ 0) × (value ≡ 0)) → value ≡ most_after n
+most-is zero (inl (_, is)) = is
+most-is zero (inr (never, _)) = absurd (never refl)
+most-is (suc _) (inl (never, _)) = absurd (omega only never)
+most-is (suc n) (inr (_, is)) = is ∙ ap (λ test. cond test 2 0) {x = false} {y = eqb (suc n) 0} grind
+
+cut-off : (all : List ℕ) {most count : ℕ} → ((most < length all) × (count ≡ most)) ⊎ ((length all ≤ most) × (count ≡ length all))
+    → take count all ≡ take most all
+cut-off all (inl (_, is)) = ap (λ n. take n all) is
+cut-off all {most} (inr (long, is)) =
+    ap (λ n. take n all) is ∙ take-long {n = length all} all omega ∙ sym (take-long {n = most} all long)
+
+abbrev part-with : (slot from : ℕ) (tokens drafts : List ℕ) → Part
+part-with slot from tokens drafts = record { slot = slot; from = from; tokens = tokens; drafts = drafts }
+
+abbrev taking : List Fork → (slot taken : ℕ) → Taking
+taking forks slot taken = record { forks = forks; slot = slot; taken = taken }
+
+pub impl-Engine-try_one-overflow_add-taken : goal.impl-Engine-try_one-overflow_add-taken-goal
+impl-Engine-try_one-overflow_add-taken it =
+    omega only (it.fork_pages.ensures.value, it.lend-lent.ensures.counted it.in-Some-lend.field-0 it.in-Some-lend.is, it.wide_words.address_space)
+
+pub impl-Engine-try_one-returns-clause-inside : goal.impl-Engine-try_one-returns-clause-inside-goal
+impl-Engine-try_one-returns-clause-inside it =
+    let engine = it.args.self.now in
+    subst (λ (it : Taking). it.slot ≤ engine.memory.count) (sym it.end-so_far)
+      (omega only (below-it engine it.args.so_far.old.slot (sym it.idle_before-slot.ensures.value ∙ it.in-Some.is), it.requires.inside))
+
+pub impl-Engine-try_one-returns-clause-spare : goal.impl-Engine-try_one-returns-clause-spare-goal
+impl-Engine-try_one-returns-clause-spare it _ =
+    subst (λ (slots : Slots). Spare slots.pool.free slots.pool.tables) it.slots.ensures.is
+      (it.lend-lent.ensures.lends it.in-Some-lend.field-0 it.in-Some-lend.is).1
+
+pub impl-Engine-try_one-returns-clause-is : goal.impl-Engine-try_one-returns-clause-is-goal
+impl-Engine-try_one-returns-clause-is it =
+    let engine = it.args.self.now in
+    let part = it.args.part.now in
+    let end = it.args.end in
+    let so_far = it.args.so_far.old in
+    let one = it.args.one.now in
+    let slot = it.in-Some.field-0 in
+    let lent = it.in-Some-lend.field-0 in
+    let pool = engine.memory.slots.pool in
+    let n = length so_far.forks in
+    let start = part.from + length part.tokens + one.depth in
+    let from : it.from.result ≡ start = omega only (it.from.is, it.len-2.ensures.value) in
+    let tokens : it.borrow-push.new ≡ [ one.token ] = it.push.ensures.value ∙ ap (◌++ [ one.token ]) it.new-tokens.ensures.value in
+    let first : it.if-len-eq0.value ≡ most_after n = most-is n (elim it.if-len-eq0.branch [
+        | inl way ↦ inl (sym it.len-3.ensures.value ∙ way.if-len-eq0.is, way.value-is)
+        | inr way ↦ inr (λ none. way.if-len-eq0.is (it.len-3.ensures.value ∙ none), way.value-is)
+      ]) in
+    let most : it.if-most-room.most ≡ min (most_after n) (end - start - 2) = elim it.if-most-room.branch [
+        | inl way ↦ omega only (way.if-most-room.is, way.most-is, first, from)
+        | inr way ↦ omega only (way.if-most-room.is, way.most-is, first, from)
+      ] in
+    let copied : it.copy_of.result ≡ take it.if-most-len.count one.drafts =
+      it.copy_of.ensures.value ∙ ap (take it.if-most-len.count) it.as_slice-2.ensures.value in
+    let drafts : it.copy_of.result ≡ take (min (most_after n) (end - start - 2)) one.drafts =
+      copied ∙ cut-off one.drafts {most = it.if-most-room.most} (elim it.if-most-len.branch [
+          | inl way ↦ inl (omega only (way.if-most-len.is, it.len-4.ensures.value), way.count-is)
+          | inr way ↦ inr (omega only (way.if-most-len.is, it.len-4.ensures.value), way.count-is ∙ way.len-count.ensures.value)
+        ])
+        ∙ ap (λ m. take m one.drafts) most in
+    let long : length it.copy_of.result ≡ it.if-most-len.count =
+      ap length copied ∙ length-take_of_le it.if-most-len.count one.drafts (elim it.if-most-len.branch [
+          | inl way ↦ omega only (way.if-most-len.is, it.len-4.ensures.value, way.count-is)
+          | inr way ↦ omega only (way.count-is, way.len-count.ensures.value)
+        ]) in
+    let mine = part-with slot it.from.result it.borrow-push.new it.copy_of.result in
+    let same : mine ≡ fork_part part end slot n one =
+      ap (λ f. part-with slot f it.borrow-push.new it.copy_of.result) from
+        ∙ ap (λ those. part-with slot start those it.copy_of.result) tokens
+        ∙ ap (part-with slot start [ one.token ]) drafts in
+    let rows : it.rows.result ≡ all_rows mine = omega only (it.rows.is, ap length tokens, long) in
+    let loan : ℕ → Slots → Option Lent = λ room slots.
+      lent_of (record { tokens = part.from; room = room; from = part.slot; taken = so_far.taken }) slots.pool.free slots.pool.tables in
+    let is_lent : loan (all_rows mine) engine.memory.slots ≡ Some lent =
+      ap (λ room. loan room engine.memory.slots) (sym rows) ∙ ap (loan it.rows.result) (sym it.slots.ensures.is)
+        ∙ sym it.lend-lent.ensures.is ∙ it.in-Some-lend.is in
+    let allowed : ltb n 4 && may_try part so_far.forks one ≡ true =
+      conj {a = ltb n 4} {b = may_try part so_far.forks one} (grind only (it.len.ensures.value, it.if-len-ge4.is))
+        (ap (λ those. may_try part those one) (sym it.as_slice.ensures.value) ∙ sym it.may_try.ensures.value ∙ it.if-not-may_try.is) in
+    let new : Fork = record { part = mine; depth = one.depth; tables = lent.tables; copies = lent.copies } in
+    sym (ap (λ test. cond test (in_slot engine part end so_far one (idle_before engine so_far.slot)) so_far) allowed
+      ∙ ap (in_slot engine part end so_far one) (sym it.idle_before-slot.ensures.value ∙ it.in-Some.is)
+      ∙ ap (λ (it : Part). with_lent so_far it one.depth (fork_takes part.from (all_rows it)) (loan (all_rows it) engine.memory.slots)) (sym same)
+      ∙ ap (with_lent so_far mine one.depth (fork_takes part.from (all_rows mine))) is_lent
+      ∙ ap (λ those. taking those slot (so_far.taken + fork_takes part.from (all_rows mine))) (sym it.push-2.ensures.value)
+      ∙ ap (λ more. taking it.borrow-push-2.new slot (so_far.taken + more)) (ap (fork_takes part.from) (sym rows) ∙ sym it.fork_pages.ensures.value)
+      ∙ sym it.end-so_far)
+
+-- Whether a draft may be tried is what the four tests say.
+all-tests : (a b c d : Bool) → (a ≡ true) × (b ≡ true) × (c ≡ false) × (d ≡ false) → a && (b && (not c && not d)) ≡ true
+all-tests a b c d (one, two, three, four) = rw (one, two, three, four) refl
+
+one-fails : (a b c d : Bool) → (a ≡ false) ⊎ (b ≡ false) ⊎ (c ≡ true) ⊎ (d ≡ true) → a && (b && (not c && not d)) ≡ false
+one-fails false _ _ _ _ = refl
+one-fails true false _ _ _ = refl
+one-fails true true true _ _ = refl
+one-fails true true false true _ = refl
+one-fails true true false false never = absurd (elim never [
+  | inl miss ↦ cc only miss | inr (inl miss) ↦ cc only miss | inr (inr (inl miss)) ↦ cc only miss | inr (inr (inr miss)) ↦ cc only miss ])
+
+pub may_try-returns : goal.may_try-returns-goal
+may_try-returns it =
+    let part = it.args.part.now in
+    let one = it.args.one.now in
+    let known : it.len.result ≡ length part.drafts = it.len.ensures.value in
+    let place : it.depth.result ≡ one.depth = it.depth.is in
+    elim it.after-if-depth-len.branch [
+      | inl way ↦
+          let draft : way.element-value.value ≡ get_or part.drafts one.depth 0 =
+            read 0 way.deref.ensures.value place way.element-value.is in
+          way.value-is ∙ sym (all-tests (ltb one.depth (length part.drafts)) (ltb one.depth 8)
+            (eqb one.token (get_or part.drafts one.depth 0)) (is_tried one.depth one.token it.args.forks.now)
+            (grind only (way.if-depth-len.is, known, place), grind only way.if-depth-lt8.is, grind only (way.if-token-deref.is, draft),
+              sym way.is_tried.ensures.value ∙ way.if-not-is_tried.is))
+      | inr way ↦ way.value-is ∙ sym (one-fails (ltb one.depth (length part.drafts)) (ltb one.depth 8)
+            (eqb one.token (get_or part.drafts one.depth 0)) (is_tried one.depth one.token it.args.forks.now)
+            (elim way.not-then-depth-len.branch [
+              | inl miss ↦ inl (grind only (miss.if-depth-len.is, known, place))
+              | inr (inl miss) ↦ inr (inl (grind only miss.if-depth-lt8.is))
+              | inr (inr (inl miss)) ↦ inr (inr (inl (
+                  let draft : miss.element-value.value ≡ get_or part.drafts one.depth 0 =
+                    read 0 miss.deref.ensures.value place miss.element-value.is in
+                  grind only (miss.if-token-deref.is, draft))))
+              | inr (inr (inr miss)) ↦ inr (inr (inr (sym miss.is_tried.ensures.value ∙ miss.if-not-is_tried.is)))
+            ]))
+    ]
+
+-- ## What `accept` has to know
+
+pub branches_of-loop-at-preserved : goal.branches_of-loop-at-preserved-goal
+branches_of-loop-at-preserved it =
+    let forks = it.args.forks.now in
+    let forked = it.args.forked.now in
+    let at = it.loop-at.at in
+    let fork = it.element-forks.value in
+    let rest = branches_of (at + 1) (drop (at + 1) forks) forked in
+    let next = ap (λ those. branches_of at those forked) (drop-found forks at it.element-forks.is) in
+    let branch : (token : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → Branch = λ token drafts given.
+      record { slot = fork.part.slot; depth = fork.depth; token = token; drafts = drafts; given = given } in
+    let drafts : it.copy_of-drafts.result ≡ fork.part.drafts =
+      it.copy_of-drafts.ensures.value ∙ ap (take it.len-2.result) it.as_slice.ensures.value
+        ∙ take-long {n = it.len-2.result} fork.part.drafts (omega only it.len-2.ensures.value) in
+    let given : it.borrow-extend_from_copies.new ≡ get_or forked at [] =
+      it.extend_from_copies.ensures.value ∙ ap (◌++ it.as_slice-2.result.now) it.new-given.ensures.value ∙ it.as_slice-2.ensures.value
+        ∙ read {all = forked} {at = at} [] refl refl it.element-forked.is in
+    let is : branch it.first_of.result it.copy_of-drafts.result it.borrow-extend_from_copies.new
+        ≡ branch (first_token fork.part) fork.part.drafts (get_or forked at []) =
+      ap (λ token. branch token it.copy_of-drafts.result it.borrow-extend_from_copies.new) it.first_of.ensures.value
+        ∙ ap (λ those. branch (first_token fork.part) those it.borrow-extend_from_copies.new) drafts
+        ∙ ap (branch (first_token fork.part) fork.part.drafts) given in
+    rw it.at.is (omega only (it.loop-at-test.is, it.len.ensures.value),
+      it.loop-at.invariant.1 ∙ ap (it.loop-at.branches ++◌) next
+        ∙ sym (append_assoc it.loop-at.branches [ branch (first_token fork.part) fork.part.drafts (get_or forked at []) ] rest)
+        ∙ ap (λ one. (it.loop-at.branches ++ [ one ]) ++ rest) (sym is)
+        ∙ ap (◌++ rest) (sym it.push.ensures.value))
+
+pub branches_of-returns : goal.branches_of-returns-goal
+branches_of-returns it =
+    let forks = it.args.forks.now in
+    sym (it.loop-at.invariant.1
+      ∙ ap (λ those. it.loop-at.branches ++ branches_of it.loop-at.at those it.args.forked.now)
+        (no-more forks (omega only (it.loop-at-test.is, it.len.ensures.value)))
+      ∙ append-nil it.loop-at.branches)
+
+-- ## What `branch` gives
+
+alone-is : {parts now : List Part} {part : Part} → now ≡ parts → length now ≡ 1 → now ≡ part ∷ drop 1 now → parts ≡ [ part ]
+alone-is {now} {part} same one starts = sym same ∙ starts ∙ ap (part ∷◌) (no-more now {at = 1} (omega only one))
+
+pub impl-Pass-forks-returns-else-deref-clause-is : goal.impl-Pass-forks-returns-else-deref-clause-is-goal
+impl-Pass-forks-returns-else-deref-clause-is it =
+    let engine = it.args.self.now.engine in
+    let part = it.element-value.value in
+    let others = it.args.others.now in
+    let none : job_of part.slot engine ≡ None = sym (read None it.deref.ensures.value refl it.element-value-2.is) ∙ it.in-None.is in
+    it.new-else-deref.ensures.value
+      ∙ sym (ap (λ those. forks_of engine those others) (alone-is it.as_slice-part.ensures.value it.if-len-eq1.is it.element-value.starts)
+        ∙ ap (forks_for engine part others) none)
+
+pub impl-Pass-forks-try_one-requires-clause-end : goal.impl-Pass-forks-try_one-requires-clause-end-goal
+impl-Pass-forks-try_one-requires-clause-end it job is =
+    let known : job_of it.element-value.value.slot it.args.self.now.engine ≡ Some it.in-Some.field-0 =
+      sym (read None it.deref.ensures.value refl it.element-value-2.is) ∙ it.in-Some.is in
+    ap (λ (it : Job). it.end) (same-some (sym is ∙ known))
+
+pub impl-Pass-forks-loop-at-preserved : goal.impl-Pass-forks-loop-at-preserved-goal
+impl-Pass-forks-loop-at-preserved it =
+    let engine = it.args.self.now.engine in
+    let part = it.element-value.value in
+    let end = it.in-Some.field-0.end in
+    let others = it.args.others.now in
+    let at = it.loop-at.at in
+    let (_, _, same, spare) = it.loop-at.invariant in
+    rw it.at.is (omega only (it.loop-at-test.is, it.len-2.ensures.value), it.try_one.ensures.inside,
+      same ∙ ap (try_all engine part end it.loop-at.so_far) (drop-found others at it.element-others.is)
+        ∙ ap (λ next. try_all engine part end next (drop (at + 1) others)) (sym it.try_one.ensures.is),
+      λ some. elim (same_or_not (length it.borrow-try_one.new.forks) (length it.loop-at.so_far.forks)) [
+        | inl still ↦ spare (omega only (some, still))
+        | inr more ↦ it.try_one.ensures.spare more
+      ])
+
+pub impl-Pass-forks-returns-clause-is : goal.impl-Pass-forks-returns-clause-is-goal
+impl-Pass-forks-returns-clause-is it =
+    let engine = it.args.self.now.engine in
+    let part = it.element-value.value in
+    let end = it.in-Some.field-0.end in
+    let others = it.args.others.now in
+    let (_, _, same, _) = it.loop-at.invariant in
+    let known : job_of part.slot engine ≡ Some it.in-Some.field-0 =
+      sym (read None it.deref.ensures.value refl it.element-value-2.is) ∙ it.in-Some.is in
+    let one : eqb (length part.tokens) 1 ≡ true = grind only (it.len.ensures.value, it.if-len-ne1.is) in
+    sym (ap (λ those. forks_of engine those others) (alone-is it.as_slice-part.ensures.value it.if-len-eq1.is it.element-value.starts)
+      ∙ ap (forks_for engine part others) known
+      ∙ ap (λ test. cond test (try_all engine part end (none_yet engine) others).forks []) one
+      ∙ ap (λ (it : Taking). it.forks) (same ∙ ap (try_all engine part end it.loop-at.so_far)
+        (no-more others (omega only (it.loop-at-test.is, it.len-2.ensures.value)))))
+
+some-long : {A : Type 0} (all : List A) → all ≢ [] → 0 < length all
+some-long [] none = absurd (none refl)
+some-long (_ ∷ _) _ = omega
+
+pub impl-Pass-branch-returns-clause-fit : goal.impl-Pass-branch-returns-clause-fit-goal
+impl-Pass-branch-returns-clause-fit it =
+    let memory = it.ranges.self-engine-memory-invariant in
+    subst (λ forks. forks ≢ [] → Forked it.args.self.now.engine it.args.self.now.parts forks) (sym it.forks.ensures.is)
+      (fits it.ranges.self-engine-invariant.sane memory.sound memory.kept it.ranges.self-invariant.planned it.args.others.now
+        (λ some. it.forks.ensures.spare (some-long it.forks.result (λ none. some (sym it.forks.ensures.is ∙ none)))))
+
+pub impl-Pass-branch-returns-clause-apart : goal.impl-Pass-branch-returns-clause-apart-goal
+impl-Pass-branch-returns-clause-apart it =
+    let memory = it.ranges.self-engine-memory-invariant in
+    rw it.forks.ensures.is
+      (beside-forks it.ranges.self-engine-invariant.sane memory.sound memory.kept it.ranges.self-invariant.planned it.args.others.now
+        (λ some. it.forks.ensures.spare (some-long it.forks.result (λ none. some (sym it.forks.ensures.is ∙ none)))))
+
+pub impl-Pass-branch-returns-clause-right : goal.impl-Pass-branch-returns-clause-right-goal
+impl-Pass-branch-returns-clause-right it model rows before after right made =
+    let memory = it.ranges.self-engine-memory-invariant in
+    stays-right it.ranges.self-engine-invariant.sane memory.sound memory.kept it.ranges.self-invariant.planned it.args.others.now
+      (λ some. it.forks.ensures.spare (some-long it.forks.result (λ none. some (sym it.forks.ensures.is ∙ none))))
+      {model = model} {rows = rows} right (subst (λ forks. Made (copies_of forks) before after) it.forks.ensures.is made)
+
+-- ## What `take_branched` gives
+
+abbrev Taken : (keep : Bool) → (engine after : Engine) → (given : List (Option ℕ)) → Answer → Option Won → Part → List Branch → Type 0
+Taken keep engine after given answer result part branches =
+    let won = chosen (job_of part.slot engine) part (text_of part.slot engine) given branches in
+    Took keep (on_branch won part) (given_on won given) answer engine after
+      × Beside part.slot engine after × (result ≡ won_of won answer.reason answer.tokens)
+
+moved : {keep : Bool} {engine after : Engine} {given : List (Option ℕ)} {answer : Answer} {result : Option Won} {one part : Part}
+    {those branches : List Branch} → one ≡ part → those ≡ branches → Taken keep engine after given answer result one those
+    → Taken keep engine after given answer result part branches
+moved {keep} {engine} {after} {given} {answer} {result} {part} {those} same is taken =
+    subst (Taken keep engine after given answer result part) is
+      (subst (λ it. Taken keep engine after given answer result it those) same taken)
+
+only : {parts : List Part} {part one : Part} → parts ≡ [ part ] → get_elem? parts 0 ≡ Some one → one ≡ part
+only alone is = same-some (sym is ∙ ap (λ those. get_elem? those 0) alone)
+
+pub impl-Pass-take_branched-returns-clause-nearer : goal.impl-Pass-take_branched-returns-clause-nearer-goal
+impl-Pass-take_branched-returns-clause-nearer it =
+    let engine = it.args.self.engine in
+    let memory = it.ranges.self-engine-memory-invariant in
+    let fit = it.requires.fit in
+    let part = fit.part in
+    let there : get_elem? it.args.self.parts 0 ≡ Some it.element-value.value =
+      ap (λ those. get_elem? those 0) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let good : IsPart engine part = it.ranges.self-invariant.planned.each 0 part (ap (λ those. get_elem? those 0) fit.alone) in
+    let taken = moved {result = it.take_part-answer.result.1} (only fit.alone there) (it.as_slice.ensures.value ∙ it.branches_of-branches.ensures.value)
+      (it.take_part-answer.ensures.took, it.take_part-answer.ensures.others, it.take_part-answer.ensures.won) in
+    let one = subst (λ parts. Forked engine parts it.args.forks.now) fit.alone fit in
+    some-less it.ranges.self-engine-invariant.sane
+      (plan-one it.ranges.self-engine-invariant.sane memory.sound memory.kept {part = part} good one refl taken.0 taken.1)
+      (passed-one it.ranges.self-engine-invariant.sane memory.sound memory.kept {part = part} good one refl taken.0 taken.1) omega
+
+pub impl-Pass-take_branched-returns-clause-right : goal.impl-Pass-take_branched-returns-clause-right-goal
+impl-Pass-take_branched-returns-clause-right it part alone model rows before start ran after right made did joined =
+    let engine = it.args.self.engine in
+    let sane = it.ranges.self-engine-invariant.sane in
+    let memory = it.ranges.self-engine-memory-invariant in
+    let memory' = it.ranges-returned-engine.engine-memory-invariant in
+    let forks = it.args.forks.now in
+    let there : get_elem? it.args.self.parts 0 ≡ Some it.element-value.value =
+      ap (λ those. get_elem? those 0) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let good : IsPart engine part = it.ranges.self-invariant.planned.each 0 part (ap (λ those. get_elem? those 0) alone) in
+    let taken = moved {result = it.take_part-answer.result.1} (only alone there) (it.as_slice.ensures.value ∙ it.branches_of-branches.ensures.value)
+      (it.take_part-answer.ensures.took, it.take_part-answer.ensures.others, it.take_part-answer.ensures.won) in
+    let one : Forked engine [ part ] forks = subst (λ parts. Forked engine parts forks) alone it.requires.fit in
+    let each = each-of one in
+    let right' : Right model rows start engine = copied-right sane memory.sound memory.kept one.spare {part = part} good {forks = forks} each right made in
+    let reads = fork-reads sane memory.sound memory.kept one.spare {part = part} good {forks = forks} each right made in
+    let done = settled sane memory.sound memory.kept {part = part} good one refl taken.0 taken.1 right' reads did
+      (subst (λ won. Joined engine.memory.slots.pool.tables part forks won ran after) taken.2 joined) in
+    (pass-right sane memory.sound memory.kept
+        (plan-one sane memory.sound memory.kept {part = part} good one refl taken.0 taken.1)
+        (passed-one sane memory.sound memory.kept {part = part} good one refl taken.0 taken.1)
+        memory'.sound memory'.kept right' done,
+      done.exact 0 _ refl)

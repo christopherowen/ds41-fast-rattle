@@ -1,10 +1,12 @@
 -- What the engine keeps for its slots, and what a pass changes. Start at `Sane`, and then `Submitted` and `Took`.
 -- `Right` has what follows for the tokens.
 
+pub mod Forks
 pub mod Right
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use lacks, walked, why
-from Rattle.accept.types use End, Fault, Length, Reason, Stop
+from Rattle.accept.specs.Along use drafts_on
+from Rattle.accept.types use Branch, End, Fault, Length, Reason, Stop
 from Rattle.admit.specs.Memory use
     Fits, Granted, Reaches, Short, Usable, active_of, is_parked, promised, start_at, tokens_in
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start
@@ -254,6 +256,10 @@ pub record Took (keep : Bool) (part : Part) (given : List (Option ℕ)) (answer 
       → Goes_on one (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
   pub ends : answer.reason ≢ None
       → Ends (keeps keep answer.reason) (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
+
+-- A branch that the text goes on with is as if its tokens had been the part's drafts from there on.
+abbrev pub on_branch : Option Branch → Part → Part
+on_branch won part = record { slot = part.slot; from = part.from; tokens = part.tokens; drafts = drafts_on won part.drafts }
 
 pub record Passed (keep : Bool) (parts : List Part) (given : List (List (Option ℕ))) (answers : List Answer) (before after : Engine)
     : Type 0 where

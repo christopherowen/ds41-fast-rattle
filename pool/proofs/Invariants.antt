@@ -1,9 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.pool.crate.given use
-    impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given,
+    impl-Pool-grow-given, impl-Pool-lend-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given,
     slabs-impl-Pool-bare-given, slabs-impl-Pool-in_use-given, slabs-split-given, slabs-take_out-given,
-    slots-fork_pages-given, slots-impl-Slots-advance-given, slots-impl-Slots-fork-given, slots-impl-Slots-lacks-given, slots-no_entries-given,
+    slots-fork_pages-given, slots-impl-Slots-advance-given, slots-impl-Slots-fork-given, slots-impl-Slots-lacks-given,
+    slots-impl-Slots-lend-given, slots-no_entries-given,
     slots-impl-Slots-reserve-given,
     slots-impl-Slots-reset-given, slots-impl-Slots-shared_from-given, slots-impl-Slots-table_shared_from-given,
     slots-impl-Slots-truncate-given
@@ -11,6 +12,7 @@ from Rattle.pool.crate.proofs.Clean use SoFar
 from Rattle.pool.crate.proofs.Four use Done
 from Rattle.pool.crate.proofs.Shared use Grown
 from Rattle.pool.crate.proofs.Split use SeenSome
+from Rattle.pool.specs.Lent use Loan, first_of, lent_copies, lent_tables, spares
 from Rattle.pool.specs.Slots use
     Lone, Moves, Unshared, beyond_of, entries_of, fork_takes_of, lacks_of, pages, sum, table_of, zeros
 from Rattle.pool.crate.proofs.Counts use Growing, IsFilled
@@ -26,6 +28,25 @@ impl-Pool-new = record {
   loop-left-measure = λ now. now.left;
   loop-count = λ now. (now.all ≡ empties now.count) × (now.count ≤ now.args.tables);
   loop-count-measure = λ now. now.args.tables - now.count;
+}
+
+abbrev pub impl-Pool-lend {𝓁} : impl-Pool-lend-given {𝓁, _}
+impl-Pool-lend = record {
+  loop-next = λ now.
+      (now.next ≤ now.count)
+      × (now.pages ≡ take now.shared (get_or now.self.now.tables now.table []) ++ spares now.self.now.free now.at now.next);
+  loop-next-measure = λ now. now.count - now.next;
+}
+
+abbrev pub slots-impl-Slots-lend {𝓁} : slots-impl-Slots-lend-given {𝓁, _}
+slots-impl-Slots-lend = record {
+  loop-source = λ now.
+      let loan : Loan = record { tokens = now.tokens; room = now.room; from = now.from; taken = now.taken } in
+      let pool = now.self.now.pool in
+      (now.source ≤ 4) × (now.at ≡ first_of loan now.source)
+      × (now.tables ≡ lent_tables loan pool.free pool.tables now.source)
+      × (now.copies ≡ lent_copies loan pool.free pool.tables now.source);
+  loop-source-measure = λ now. 4 - now.source;
 }
 
 abbrev pub impl-Pool-grow {𝓁} : impl-Pool-grow-given {𝓁, _}

@@ -2,17 +2,23 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Pass {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use lacks, unless, walked, why
+from Rattle.accept.specs.Along use given_on
+from Rattle.accept.types use Reason
 use Rattle.serve.crate.needs {𝓁} as goal
-from Rattle.serve.crate.proofs.Exact use apart, exact, pass-right
+from Rattle.serve.crate.proofs.Exact use apart, pass-right, settle
 from Rattle.serve.crate.proofs.Lists use is-item, read
 from Rattle.serve.crate.proofs.Steps use Passing, passed, passes
-from Rattle.serve.specs use Planned, Took
+from Rattle.serve.specs use Planned, Took, job_of, on_branch, stop_of, text_of
+from Rattle.serve.specs.Forks use chosen
 from Rattle.serve.specs.Right use Apart
-from Rattle.serve.types use Engine, Part
-from RattleGenerated.Prelude use Some
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
 from native.List use get_elem?, get_or, length
-from std.List use []
+from std.Bool use Bool, false, true
+from std.List use List, []
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub impl-Pass-parts-returns-clause-apart : goal.impl-Pass-parts-returns-clause-apart-goal
@@ -27,6 +33,17 @@ impl-Pass-parts-returns-clause-planned it =
     let self = it.args.self.now in
     subst (Planned self.engine) (sym it.as_slice.ensures.value) it.ranges.self-invariant.planned
 
+no-branches : (job : Option Job) (part : Part) (text : List ℕ) (given : List (Option ℕ)) → chosen job part text given [] ≡ None
+no-branches None _ _ _ = refl
+no-branches (Some job) part text given =
+    on (ltb (part.from + length part.tokens) (length text))
+      (why (lacks job.stop (job.end - length text) part.drafts given) (stop_of job text) (walked job.stop (job.end - length text) part.drafts given))
+  where
+    on : (less : Bool) (ended : Option Reason) → cond less None (unless ended None) ≡ None
+    on true _ = refl
+    on false None = refl
+    on false (Some _) = refl
+
 pub impl-Pass-take-loop-at-preserved : goal.impl-Pass-take-loop-at-preserved-goal
 impl-Pass-take-loop-at-preserved it =
     let part = it.element-value.value in
@@ -35,10 +52,14 @@ impl-Pass-take-loop-at-preserved it =
     rw (it.at.is, it.push.ensures.value)
       (omega only (it.loop-at-test.is, it.len.ensures.value),
         passes it.ranges.self-invariant.planned there it.loop-at.invariant.1
-          (subst (λ given. Took it.args.keep part given it.take_part.result it.loop-at.engine it.borrow-take_part.new)
-            (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is) it.take_part.ensures.took)
-          it.take_part.ensures.others,
-        it.take_part.ensures.backing ∙ it.loop-at.invariant.2)
+          (subst (λ given. Took it.args.keep part given it.take_part-answer.result.0 it.loop-at.engine it.borrow-take_part.new)
+            (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is)
+            (subst (λ won. Took it.args.keep (on_branch won part) (given_on won it.as_slice.result.now) it.take_part-answer.result.0
+                it.loop-at.engine it.borrow-take_part.new)
+              (no-branches (job_of part.slot it.loop-at.engine) part (text_of part.slot it.loop-at.engine) it.as_slice.result.now)
+              it.take_part-answer.ensures.took))
+          it.take_part-answer.ensures.others,
+        it.take_part-answer.ensures.backing ∙ it.loop-at.invariant.2)
 
 pub impl-Pass-take-returns-clause-passed : goal.impl-Pass-take-returns-clause-passed-goal
 impl-Pass-take-returns-clause-passed it =
@@ -51,5 +72,5 @@ impl-Pass-take-returns-clause-right it model rows before after right ran =
     let memory' = it.ranges-loop-at.engine-memory-invariant in
     let plan = it.ranges.self-invariant.planned in
     let done = passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value)) in
-    (pass-right sane memory.sound memory.kept memory'.sound memory'.kept plan done right ran,
-      exact sane memory.sound memory.kept memory'.sound memory'.kept plan done right ran)
+    let settled = settle sane memory.sound memory.kept plan done right ran in
+    (pass-right sane memory.sound memory.kept plan done memory'.sound memory'.kept right settled, settled.exact)

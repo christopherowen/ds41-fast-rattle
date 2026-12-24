@@ -1,0 +1,292 @@
+-- Why lent pages have what a slot has, and why nobody else has what is written there. Start at `lends`.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use Accounts, count, uses
+from Rattle.pool.specs.Cells use counted, in-use, once-in
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_copy, lent_table, lent_tables, spare, spares
+from Rattle.pool.specs.Slots use Clean, Listed, Moves, entries_of, fork_takes, fork_takes_of, pages, sum, table_of
+from Rattle.pool.types use Copied
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, get_or-append, get_or-append_right, get_or-take, length, length-append, length-take_of_le, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The free list
+
+none-uses : (n : ℕ) (known : Bool) {here : ℕ} → 0 < here → here ≡ cond (known && eqb n 0) 1 0 → n ≡ 0
+none-uses zero _ _ _ = refl
+none-uses (suc _) true some none = absurd (grind only (some, none))
+none-uses (suc _) false some none = absurd (grind only (some, none))
+
+at-most-one : (is : Bool) → cond is 1 0 ≤ 1
+at-most-one true = omega
+at-most-one false = omega
+
+count-both : (page : ℕ) (one other : List ℕ) → count page (one ++ other) ≡ count page one + count page other
+count-both _ [] _ = omega
+count-both page (_ ∷ one) other = omega only (count-both page one other)
+
+-- `away` may have more pages that no table has, and that can't be lent.
+pub all-spare : {away free holders : List ℕ} {tables : List (List ℕ)} → Accounts (away ++ free) holders tables → Spare free tables
+all-spare {away} {free} {holders} {tables} accounts = record {
+  unused = λ at below.
+      none-uses (uses (spare free at) tables) (ltb (spare free at) (length holders))
+        (omega only (counted free (length free - (at + 1)) (omega only below), count-both (spare free at) away free))
+        (accounts.unused (spare free at));
+  once = λ at at' below below' same.
+      omega only (below, below', once-in (spare free at) free (length free - (at + 1)) (length free - (at' + 1))
+        (omega only (accounts.unused (spare free at), count-both (spare free at) away free,
+          at-most-one (ltb (spare free at) (length holders) && eqb (uses (spare free at) tables) 0)))
+        (omega only below) (omega only below') refl (sym same));
+}
+
+pub spares-more : (free : List ℕ) (at n : ℕ) → spares free at (suc n) ≡ spares free at n ++ [ spare free (at + n) ]
+spares-more free at zero = ap (λ k. [ spare free k ]) {x = at} {y = at + 0} omega
+spares-more free at (suc n) =
+    ap (λ those. spare free at ∷ those) (spares-more free (at + 1) n
+      ∙ ap (λ k. spares free (at + 1) n ++ [ spare free k ]) {x = at + 1 + n} {y = at + suc n} omega)
+
+pub length-spares : (free : List ℕ) (at n : ℕ) → length (spares free at n) ≡ n
+length-spares _ _ zero = refl
+length-spares free at (suc n) = ap suc (length-spares free (at + 1) n)
+
+pub get-spares : (free : List ℕ) (at n k : ℕ) → k < n → get_or (spares free at n) k 0 ≡ spare free (at + k)
+get-spares _ _ zero _ below = absurd (omega only below)
+get-spares free at (suc n) zero _ = ap (spare free) {x = at} {y = at + 0} omega
+get-spares free at (suc n) (suc k) below =
+    get-spares free (at + 1) n k (omega only below) ∙ ap (spare free) {x = at + 1 + k} {y = at + suc k} omega
+
+-- ## The four tables
+
+pub is-table : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (source : ℕ) → source < 4
+    → table_of 0 source (lent_tables loan free tables 4) ≡ lent_table loan free tables source
+is-table _ _ _ zero _ = refl
+is-table _ _ _ (suc zero) _ = refl
+is-table _ _ _ (suc (suc zero)) _ = refl
+is-table _ _ _ (suc (suc (suc zero))) _ = refl
+is-table _ _ _ (suc (suc (suc (suc _)))) below = absurd (omega only below)
+
+or-later : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+or-later _ zero = inr omega
+or-later zero (suc _) = inl omega
+or-later (suc a) (suc b) = elim (or-later a b) [ inl below ↦ inl (omega only below) | inr above ↦ inr (omega only above) ]
+
+-- What a table that is made of two parts has.
+front : (w : ℕ) (old new : List ℕ) (i : ℕ) → w ≤ length old → i < w → get_or (take w old ++ new) i 0 ≡ get_or old i 0
+front w old new i fits below =
+    get_or-append (take w old) new 0 i (omega only (below, length-take_of_le w old fits)) ∙ get_or-take w old i 0 below
+
+back : (w : ℕ) (old new : List ℕ) (i : ℕ) → w ≤ length old → w ≤ i → get_or (take w old ++ new) i 0 ≡ get_or new (i - w) 0
+back w old new i fits late =
+    get_or-append_right (take w old) new 0 i (omega only (late, length-take_of_le w old fits))
+      ∙ ap (λ n. get_or new (i - n) 0) (length-take_of_le w old fits)
+
+pub length-lent : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (source : ℕ)
+    → entries_of loan.tokens source / 64 ≤ length (table_of loan.from source tables)
+    → length (lent_table loan free tables source)
+      ≡ entries_of loan.tokens source / 64 + fork_takes_of loan.tokens loan.room source
+length-lent loan free tables source fits =
+    omega only (length-append (take (entries_of loan.tokens source / 64) (table_of loan.from source tables))
+        (spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source)),
+      length-take_of_le (entries_of loan.tokens source / 64) (table_of loan.from source tables) fits,
+      length-spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source))
+
+-- ## The copies
+
+listed-left : {copy : Copied} (a b : List Copied) → Listed copy a → Listed copy (a ++ b)
+listed-left [] _ none = absurd none
+listed-left (_ ∷ _) _ (inl here) = inl here
+listed-left (_ ∷ a) b (inr there) = inr (listed-left a b there)
+
+listed-right : {copy : Copied} (a b : List Copied) → Listed copy b → Listed copy (a ++ b)
+listed-right [] _ there = there
+listed-right (_ ∷ a) b there = inr (listed-right a b there)
+
+listed-or : {copy : Copied} (a b : List Copied) → Listed copy (a ++ b) → Listed copy a ⊎ Listed copy b
+listed-or [] _ there = inr there
+listed-or (_ ∷ _) _ (inl here) = inl (inl here)
+listed-or (_ ∷ a) b (inr there) = elim (listed-or a b there) [ inl left ↦ inl (inr left) | inr right ↦ inr right ]
+
+one-copy : (rest : ℕ) {it copy : Copied} → Listed copy (cond (eqb rest 0) [] [ it ]) → (0 < rest) × (it ≡ copy)
+one-copy rest {it} {copy} listed = on (eqb rest 0) refl listed
+  where
+    on : (test : Bool) → eqb rest 0 ≡ test → Listed copy (cond test [] [ it ]) → (0 < rest) × (it ≡ copy)
+    on true _ none = absurd none
+    on false is (inl same) = (grind only is, same)
+    on false _ (inr none) = absurd none
+
+is-copied : (rest : ℕ) {it : Copied} → 0 < rest → Listed it (cond (eqb rest 0) [] [ it ])
+is-copied rest {it} more = on (eqb rest 0) refl
+  where
+    on : (test : Bool) → eqb rest 0 ≡ test → Listed it (cond test [] [ it ])
+    on true is = absurd (grind only (is, more))
+    on false _ = inl refl
+
+-- The one copy that a source may need.
+abbrev copy_of : Loan → (free : List ℕ) → (tables : List (List ℕ)) → (source : ℕ) → Copied
+copy_of loan free tables source = record {
+  from = get_or (table_of loan.from source tables) (entries_of loan.tokens source / 64) 0;
+  to = spare free (first_of loan source);
+}
+
+pub which-copy : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (copy : Copied) (n : ℕ)
+    → Listed copy (lent_copies loan free tables n)
+    → (source : ℕ) × (source < n) × (0 < entries_of loan.tokens source % 64) × (copy_of loan free tables source ≡ copy)
+which-copy _ _ _ _ zero none = absurd none
+which-copy loan free tables copy (suc n) listed =
+    elim (listed-or (lent_copies loan free tables n) (lent_copy loan free tables n) listed) [
+      | inl earlier ↦
+          let (source, below, some, is) = which-copy loan free tables copy n earlier in
+          (source, omega only below, some, is)
+      | inr last ↦
+          let (some, is) = one-copy (entries_of loan.tokens n % 64) last in
+          (n, omega, some, is)
+    ]
+
+pub has-copy : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (source n : ℕ) → source < n
+    → 0 < entries_of loan.tokens source % 64
+    → Listed (copy_of loan free tables source) (lent_copies loan free tables n)
+has-copy _ _ _ _ zero below _ = absurd (omega only below)
+has-copy loan free tables source (suc n) below some = elim (same_or_not source n) [
+  | inl same ↦
+      subst (λ it. Listed (copy_of loan free tables source) (lent_copies loan free tables n ++ lent_copy loan free tables it)) same
+        (listed-right (lent_copies loan free tables n) (lent_copy loan free tables source)
+          (is-copied (entries_of loan.tokens source % 64) some))
+  | inr differs ↦
+      listed-left (lent_copies loan free tables n) (lent_copy loan free tables n)
+        (has-copy loan free tables source n (omega only (below, differs)) some)
+]
+
+-- ## Which free pages they are
+
+sum-less : (f : ℕ → ℕ) (less more : ℕ) → less ≤ more → sum less f ≤ sum more f
+sum-less f less zero below = omega only (ap (λ n. sum n f) {x = less} {y = 0} (omega only below))
+sum-less f less (suc more) below = elim (same_or_not less (suc more)) [
+  | inl same ↦ omega only (ap (λ n. sum n f) same)
+  | inr differs ↦ omega only (sum-less f less more (omega only (below, differs)))
+]
+
+pub inside-loan : (loan : Loan) (source : ℕ) → source < 4
+    → first_of loan source + fork_takes_of loan.tokens loan.room source ≤ loan.taken + fork_takes loan.tokens loan.room
+inside-loan loan source few = omega only (sum-less (fork_takes_of loan.tokens loan.room) (suc source) 4 (omega only few))
+
+pub later-pages : (loan : Loan) (source source' : ℕ) → source < source'
+    → first_of loan source + fork_takes_of loan.tokens loan.room source ≤ first_of loan source'
+later-pages loan source source' below =
+    omega only (sum-less (fork_takes_of loan.tokens loan.room) (suc source) source' (omega only below))
+
+-- Two places in the free list that two sources have are one only if the sources are.
+pub same-source : (loan : Loan) (source source' k k' : ℕ) → k < fork_takes_of loan.tokens loan.room source
+    → k' < fork_takes_of loan.tokens loan.room source' → first_of loan source + k ≡ first_of loan source' + k'
+    → (source ≡ source') × (k ≡ k')
+same-source loan source source' k k' below below' same = elim (same_or_not source source') [
+  | inl is ↦ (is, omega only (same, ap (first_of loan) is))
+  | inr differs ↦ elim (or-later source source') [
+    | inl earlier ↦ absurd (omega only (below, same, later-pages loan source source' earlier))
+    | inr later ↦ absurd (omega only (below', same, later-pages loan source' source (omega only (later, differs))))
+  ]
+]
+
+pub takes-some : (tokens room source : ℕ) → 0 < entries_of tokens source % 64 → 0 < fork_takes_of tokens room source
+takes-some tokens room source some = omega only some
+
+-- ## All of it
+
+got : (list : List ℕ) (i : ℕ) {it : ℕ} → get_elem? list i ≡ Some it → get_or list i 0 ≡ it
+got [] _ none = absurd (grind only none)
+got (_ ∷ _) zero is = grind only is
+got (_ ∷ rest) (suc i) is = got rest i is
+
+mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spare free tables)
+    (there : (source : ℕ) → source < 4 → entries_of loan.tokens source ≤ 64 * length (table_of loan.from source tables))
+    (enough : loan.taken + fork_takes loan.tokens loan.room ≤ length free) where
+  abbrev whole : (source : ℕ) → ℕ
+  whole source = entries_of loan.tokens source / 64
+
+  abbrev old : (source : ℕ) → List ℕ
+  old source = table_of loan.from source tables
+
+  fits : (source : ℕ) → source < 4 → whole source ≤ length (old source)
+  fits source few = omega only (there source few)
+
+  moves : (source : ℕ) → source < 4
+      → Moves (lent_copies loan free tables 4) (entries_of loan.tokens source) (old source) (lent_table loan free tables source)
+  moves source few i from to below is-from is-to =
+      let new = spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source) in
+      let was : get_or (old source) i 0 ≡ from = got (old source) i is-from in
+      let is : get_or (take (whole source) (old source) ++ new) i 0 ≡ to = got (lent_table loan free tables source) i is-to in
+      elim (or-later i (whole source)) [
+        | inl early ↦ inl (sym was ∙ sym (front (whole source) (old source) new i (fits source few) early) ∙ is)
+        | inr late ↦
+            let here : i ≡ whole source = omega only (below, late) in
+            let some : 0 < entries_of loan.tokens source % 64 = omega only (below, late) in
+            let is-first : to ≡ spare free (first_of loan source) =
+              sym is ∙ back (whole source) (old source) new i (fits source few) late
+                ∙ get-spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source) (i - whole source)
+                  (omega only (here, takes-some loan.tokens loan.room source some))
+                ∙ ap (spare free) {x = first_of loan source + (i - whole source)} {y = first_of loan source} (omega only here) in
+            let is-old : from ≡ get_or (old source) (whole source) 0 = sym was ∙ ap (λ k. get_or (old source) k 0) here in
+            inr (subst (λ a. Listed (record { from = a; to = to }) (lent_copies loan free tables 4)) (sym is-old)
+              (subst (λ b. Listed (record { from = get_or (old source) (whole source) 0; to = b }) (lent_copies loan free tables 4))
+                (sym is-first) (has-copy loan free tables source 4 few some)))
+      ]
+
+  clean : Clean tables (lent_copies loan free tables 4)
+  clean = record {
+    from_held = λ copy listed.
+        let (source, few, some, is) = which-copy loan free tables copy 4 listed in
+        subst (λ (it : Copied). 0 < uses it.from tables) is
+          (in-use tables (4 * loan.from + source) (whole source) (omega only (some, there source few)));
+    to_free = λ copy listed.
+        let (source, few, some, is) = which-copy loan free tables copy 4 listed in
+        subst (λ (it : Copied). uses it.to tables ≡ 0) is
+          (is-spare.unused (first_of loan source)
+            (omega only (enough, inside-loan loan source few, takes-some loan.tokens loan.room source some)));
+    once = λ one other listed listed' same.
+        let (source, few, some, is) = which-copy loan free tables one 4 listed in
+        let (source', few', some', is') = which-copy loan free tables other 4 listed' in
+        let takes = takes-some loan.tokens loan.room source some in
+        let takes' = takes-some loan.tokens loan.room source' some' in
+        let same-place : first_of loan source ≡ first_of loan source' =
+          is-spare.once (first_of loan source) (first_of loan source')
+            (omega only (enough, inside-loan loan source few, takes))
+            (omega only (enough, inside-loan loan source' few', takes'))
+            (ap (λ (it : Copied). it.to) is ∙ same ∙ sym (ap (λ (it : Copied). it.to) is')) in
+        let (same-one, _) = same-source loan source source' 0 0 takes takes' (omega only same-place) in
+        sym is ∙ ap (copy_of loan free tables) same-one ∙ is';
+  }
+
+  pub lends : Lends loan free tables (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 })
+  lends = record {
+    enough = enough;
+    carries = λ source few.
+        subst (Moves (lent_copies loan free tables 4) (entries_of loan.tokens source) (old source))
+          (sym (is-table loan free tables source few)) (moves source few);
+    has_room = (λ source few.
+        omega only (ap length (is-table loan free tables source few), length-lent loan free tables source (fits source few)),
+      λ source few.
+        omega only (ap length (is-table loan free tables source few), length-lent loan free tables source (fits source few)));
+    clean = clean;
+    targets = λ copy listed.
+        let (source, few, some, is) = which-copy loan free tables copy 4 listed in
+        (first_of loan source, omega,
+          omega only (inside-loan loan source few, takes-some loan.tokens loan.room source some),
+          sym (ap (λ (it : Copied). it.to) is));
+    shared = λ source at few early.
+        ap (λ those. get_or those at 0) (is-table loan free tables source few)
+          ∙ front (whole source) (old source) (spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source)) at
+            (fits source few) early;
+    fresh = λ source at few late below.
+        let new = spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source) in
+        let inside : at - whole source < fork_takes_of loan.tokens loan.room source =
+          omega only (late, below, ap length (is-table loan free tables source few),
+            length-lent loan free tables source (fits source few)) in
+        (inside,
+          ap (λ those. get_or those at 0) (is-table loan free tables source few)
+            ∙ back (whole source) (old source) new at (fits source few) late
+            ∙ get-spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source) (at - whole source) inside);
+  }

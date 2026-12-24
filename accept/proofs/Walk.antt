@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Walk ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use
-    AllFollow, Follows, Kept, KeptOf, Model, Rest, Whole, ends, find, last, lacks, other, reason, run, unless, walked, why
+    AllFollow, Follows, Kept, KeptOf, Model, Rest, Whole, ends, healthy, last, lacks, other, reason, run, unless, walked, why
+from Rattle.accept.specs.Along use has-all, listed, unless-goes, unless-some, walked-healthy, walked-some
 from Rattle.accept.types use Branch, Reason, Step, Stop
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, length, not, take, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -97,45 +98,6 @@ inputs-join _ [] _ some = absurd (omega only some)
 inputs-join _ (one ∷ []) more _ = refl
 inputs-join before (one ∷ two ∷ first) more _ = ap (λ rest. before ∷ rest) (inputs-join one (two ∷ first) more (omega only))
 
-listed : (depth token : ℕ) (branches : List Branch) (branch : Branch) → find depth token branches ≡ Some branch
-    → (place : ℕ) × (get_elem? branches place ≡ Some branch) × (branch.depth ≡ depth) × (branch.token ≡ token)
-listed _ _ [] _ is = absurd (grind only is)
-listed depth token (one ∷ rest) branch is =
-    elim (matches one) [
-      | inl (found, is_depth, is_token) ↦
-          let same : one ≡ branch = grind only (is, found) in
-          (0, ap Some same, subst (λ it. it.depth ≡ depth) same is_depth, subst (λ it. it.token ≡ token) same is_token)
-      | inr other ↦
-          let (place, at, is_depth, is_token) = listed depth token rest branch (sym (rw other refl) ∙ is) in
-          (suc place, at, is_depth, is_token)
-    ]
-  where
-    matches : (one : Branch) → (((eqb one.depth depth && eqb one.token token) ≡ true) × (one.depth ≡ depth) × (one.token ≡ token))
-        ⊎ ((eqb one.depth depth && eqb one.token token) ≡ false)
-    matches one = grind
-
-unless-some : (why : Option Reason) (found : Option Branch) (branch : Branch) → unless why found ≡ Some branch → found ≡ Some branch
-unless-some None _ _ is = is
-unless-some (Some _) _ _ is = absurd (grind only is)
-
--- A walk that has all that it needs gets a token.
-pub walked-some : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → 0 < left → lacks end left drafts given ≡ false
-    → 0 < length (walked end left drafts given)
-walked-some _ zero _ _ some _ = absurd (omega only some)
-walked-some _ (suc _) _ [] _ never = absurd (cc only never)
-walked-some _ (suc _) _ (None ∷ _) _ never = absurd (cc only never)
-walked-some _ (suc _) [] (Some _ ∷ _) _ _ = omega only
-walked-some _ (suc _) (_ ∷ _) (Some _ ∷ _) _ _ = omega
-
--- A text that goes on had all that it needed.
-pub has-all : (lacking : Bool) {stop : Stop} {tokens : List ℕ} → why lacking stop tokens ≡ None → lacking ≡ false
-has-all false _ = refl
-has-all true never = absurd (grind only never)
-
-unless-goes : (ended : Option Reason) (found : Option Branch) (branch : Branch) → unless ended found ≡ Some branch → ended ≡ None
-unless-goes None _ _ _ = refl
-unless-goes (Some _) _ _ is = absurd (grind only is)
-
 -- ## The step
 
 mod _ {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {stop : Stop} {it : Step} (some_left : 0 < stop.left)
@@ -152,7 +114,7 @@ mod _ {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {
       walked-some stop.end stop.left drafts given some_left
         (has-all (lacks stop.end stop.left drafts given) {stop = stop} {tokens = first} (unless-goes ended _ branch chosen))
 
-  pub step-exact : (model : Model) (history : List ℕ) → Follows model history drafts given → AllFollow model history drafts branches
+  pub step-exact : (model : Model) (history : List ℕ) → Follows model history drafts given → AllFollow model history drafts given branches
       → it.tokens ≡ run model history (length it.tokens)
   step-exact model history follow all = by_branch (other ended branches first) refl whole.1
     where
@@ -170,7 +132,8 @@ mod _ {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {
           let more = walked stop.end (stop.left - length first) branch.drafts branch.given in
           let is_more : more ≡ run model (history ++ first) (length more) =
             walked-run model (history ++ first) stop.end (stop.left - length first) branch.drafts branch.given
-              (subst (λ text. Follows model (history ++ text) branch.drafts branch.given) (sym shape) (all place branch at)) in
+              (subst (λ text. Follows model (history ++ text) branch.drafts branch.given) (sym shape)
+                (all place branch at (omega only (is_depth, chosen-some branch chosen, walked-healthy stop.end stop.left drafts given)))) in
           rw is (rw (length-append first more) (
             ap (λ text. text ++ more) is_first
               ∙ ap (λ text. run model history (length first) ++ text)

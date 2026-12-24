@@ -1,0 +1,525 @@
+-- Why a pass with branches gives what the model gives, and leaves the pages right. The branch that wins is as if its tokens
+-- had been the drafts, so most of it is what `Exact` says.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Branched ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Follows, Model, healthy, lacks, last, other, find, run, walked, why
+from Rattle.accept.specs.Along use drafts_on, given_on, goes-on, has-all, listed, splice, unless-goes, unless-some, walked-healthy, walked-some
+from Rattle.accept.types use Branch, End, Fault, Length, Reason
+from Rattle.admit.specs.Memory use Sound, tokens_in
+from Rattle.pool.specs use uses
+from Rattle.pool.specs.Cells use Cells, Made, Reads, Rows, in-use, page_of, reads-fewer, reads-same, tokens_for
+from Rattle.pool.specs.Slots use Kept, entries_of
+from Rattle.serve.crate.proofs.Exact use Settled, alone, apart, exact-here, here, left, more-entries, part-room, pass-right, slot-room
+from Rattle.serve.crate.proofs.Forks use apart-forks, copied-right, fork-reads
+from Rattle.serve.crate.proofs.Lists use not-none, same-some, which
+from Rattle.serve.specs use
+    Beside, IsPart, Passed, Planned, Sane, Took, held_by, is_bad, job_of, nothing, on_branch, stop_of, text_of
+from Rattle.serve.specs.Forks use
+    Apart_forks, Forked, IsFork, Joined, Ran_with, Taken_over, branches_of, chosen, copies_of, first_token, unless_fault, won_of
+from Rattle.serve.specs.Right use Apart, Right, Writes, all_rows, good_rows
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, length-append, length-take, length-take_of_le, take, take-append_of_le, take-take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which branch it is
+
+branch-at : (from : ℕ) (forks : List Fork) (forked : List (List (Option ℕ))) (at : ℕ) {branch : Branch}
+    → get_elem? (branches_of from forks forked) at ≡ Some branch
+    → (fork : Fork) × (get_elem? forks at ≡ Some fork)
+      × (branch ≡ record {
+        slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts;
+        given = get_or forked (from + at) [];
+      })
+branch-at _ [] _ _ never = absurd (grind only never)
+branch-at from (fork ∷ _) forked zero is =
+    (fork, refl, sym (same-some is) ∙ ap (λ n. record {
+      slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts; given = get_or forked n [];
+    }) {x = from} {y = from + 0} omega)
+branch-at from (_ ∷ rest) forked (suc at) is =
+    let (fork, there, same) = branch-at (from + 1) rest forked at is in
+    (fork, there, same ∙ ap (λ n. record {
+      slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts; given = get_or forked n [];
+    }) {x = from + 1 + at} {y = from + suc at} omega)
+
+-- What is known of the branch that wins.
+record Wins (job : Option Job) (part : Part) (text : List ℕ) (forks : List Fork) (given : List (Option ℕ))
+    (forked : List (List (Option ℕ))) (branch : Branch) : Type 0 where
+  pub at : ℕ
+  pub fork : Fork
+  pub there : get_elem? forks at ≡ Some fork
+  pub is : branch ≡ record {
+    slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts; given = get_or forked at [];
+  }
+  -- The rows before it are good.
+  pub reached : branch.depth < healthy given
+  -- And the text goes on with it after these.
+  pub late : ltb (part.from + length part.tokens) (length text) ≡ false
+  pub long : (one : Job) → job ≡ Some one → suc branch.depth
+      ≤ length (walked one.stop (one.end - length text) (drafts_on (Some branch) part.drafts) (given_on (Some branch) given))
+
+wins : (job : Option Job) (part : Part) (text : List ℕ) (given : List (Option ℕ)) (forks : List Fork) (forked : List (List (Option ℕ)))
+    {branch : Branch} → ((one : Job) → job ≡ Some one → length text < one.end)
+    → chosen job part text given (branches_of 0 forks forked) ≡ Some branch → Wins job part text forks given forked branch
+wins None _ _ _ _ _ _ never = absurd (grind only never)
+wins (Some job) part text given forks forked {branch} more is = on (ltb (part.from + length part.tokens) (length text)) refl is
+  where
+    first : List ℕ
+    first = walked job.stop (job.end - length text) part.drafts given
+    ended : Option Reason
+    ended = why (lacks job.stop (job.end - length text) part.drafts given) (stop_of job text) first
+    on : (test : Bool) → ltb (part.from + length part.tokens) (length text) ≡ test
+        → cond test None (other ended (branches_of 0 forks forked) first) ≡ Some branch
+        → Wins (Some job) part text forks given forked branch
+    on true _ never = absurd (grind only never)
+    on false late is =
+        let found = unless-some ended (find (length first - 1) (last first) (branches_of 0 forks forked)) branch is in
+        let none : ended ≡ None =
+          unless-goes ended (find (length first - 1) (last first) (branches_of 0 forks forked)) branch is in
+        let all = has-all (lacks job.stop (job.end - length text) part.drafts given) {stop = stop_of job text} {tokens = first} none in
+        let (goes, fits) = goes-on (stop_of job text) first (sym (ap (λ lacking. why lacking (stop_of job text) first) all) ∙ none) in
+        let some = walked-some job.stop (job.end - length text) part.drafts given (omega only (more job refl)) all in
+        let few = walked-healthy job.stop (job.end - length text) part.drafts given in
+        let (place, there, is_depth, is_token) = listed (length first - 1) (last first) (branches_of 0 forks forked) branch found in
+        let (fork, there', same) = branch-at 0 forks forked place there in
+        let (walks, _) = splice job.stop (job.end - length text) part.drafts given branch.depth branch.token branch.drafts branch.given
+          all fits goes (omega only (is_depth, some)) is_token in
+        record {
+          at = place; fork = fork; there = there'; reached = omega only (is_depth, some, few);
+          is = same ∙ ap (λ n. record {
+            slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts; given = get_or forked n [];
+          }) {x = 0 + place} {y = place} omega;
+          late = late;
+          long = λ one is_one.
+              let same_job : job ≡ one = same-some is_one in
+              subst (λ (it : Job). suc branch.depth
+                  ≤ length (walked it.stop (it.end - length text) (drafts_on (Some branch) part.drafts) (given_on (Some branch) given))) same_job
+                (omega only (ap length walks, is_depth, some,
+                  length-append first (walked job.stop (job.end - length text - length first) branch.drafts branch.given)));
+        }
+
+-- ## The model along a branch
+
+follows-on : (model : Model) (depth : ℕ) (history drafts : List ℕ) (given : List (Option ℕ)) (token : ℕ) (more : List ℕ) (answers : List (Option ℕ))
+    → depth < healthy given → depth < length drafts → Follows model history drafts given
+    → Follows model (history ++ (take depth drafts ++ [ token ])) more answers
+    → Follows model history (take depth drafts ++ (token ∷ more)) (take (suc depth) given ++ answers)
+follows-on _ _ _ _ [] _ _ _ never _ _ _ = absurd (omega only never)
+follows-on _ _ _ _ (None ∷ _) _ _ _ never _ _ _ = absurd (omega only never)
+follows-on _ _ _ [] (Some _ ∷ _) _ _ _ _ never _ _ = absurd (omega only never)
+follows-on _ zero _ (_ ∷ _) (Some _ ∷ []) _ _ _ _ _ (is, _) later = (is, later)
+follows-on _ zero _ (_ ∷ _) (Some _ ∷ _ ∷ _) _ _ _ _ _ (is, _) later = (is, later)
+follows-on model (suc depth) history (draft ∷ drafts) (Some _ ∷ given) token more answers good deep (is, rest) later =
+    (is, follows-on model depth (history ++ [ draft ]) drafts given token more answers (omega only good) (omega only deep) rest
+      (subst (λ text. Follows model text more answers) (sym (append_assoc history [ draft ] (take depth drafts ++ [ token ]))) later))
+
+healthy-on : (depth : ℕ) (given answers : List (Option ℕ)) → depth < healthy given
+    → healthy (take (suc depth) given ++ answers) ≡ suc depth + healthy answers
+healthy-on _ [] _ never = absurd (omega only never)
+healthy-on _ (None ∷ _) _ never = absurd (omega only never)
+healthy-on zero (Some _ ∷ []) _ _ = omega
+healthy-on zero (Some _ ∷ _ ∷ _) _ _ = omega
+healthy-on (suc depth) (Some _ ∷ given) answers below = omega only (healthy-on depth given answers (omega only below))
+
+not-bad : (given : List (Option ℕ)) → 0 < healthy given → is_bad given ≡ false
+not-bad [] never = absurd (omega only never)
+not-bad (None ∷ _) never = absurd (omega only never)
+not-bad (Some _ ∷ _) _ = refl
+
+fault-or : (reason : Option Reason) (won : Won) → (reason ≡ Some Fault) ⊎ (unless_fault reason won ≡ Some won)
+fault-or None _ = inr refl
+fault-or (Some End) _ = inr refl
+fault-or (Some Length) _ = inr refl
+fault-or (Some Fault) _ = inl refl
+
+-- An entry's tokens are all before the ones that a slot has.
+within : (n source i : ℕ) → i < entries_of n source → tokens_for source i ≤ n
+within n source i = on (ltb source 3)
+  where
+    on : (paired : Bool) → i < cond paired (n / 2) n → cond paired (2 * (i + 1)) (i + 1) ≤ n
+    on true below = omega only below
+    on false below = omega only below
+
+take-fewer : {A : Type 0} (k m : ℕ) (all : List A) → k ≤ m → take k (take m all) ≡ take k all
+take-fewer k m all few = take-take k m all ∙ ap (λ n. take n all) (omega only few)
+
+take-past : (a : List ℕ) (k : ℕ) (b : List ℕ) → take (length a + k) (a ++ b) ≡ a ++ take k b
+take-past [] k b = ap (λ n. take n b) {x = 0 + k} {y = k} omega
+take-past (one ∷ a) k b =
+    ap (λ n. take n (one ∷ (a ++ b))) {x = suc (length a) + k} {y = suc (length a + k)} omega ∙ ap (one ∷◌) (take-past a k b)
+
+-- ## The pass
+
+mod _ {engine after : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
+    (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
+    (kept : Kept engine.memory.slots.pool.tables engine.memory.slots.entries)
+    {part : Part} (good_part : IsPart engine part) {forks : List Fork} (forked_ones : Forked engine [ part ] forks)
+    {given : List (Option ℕ)} {forked : List (List (Option ℕ))} {answer : Answer} {keep : Bool} {chose : Option Branch}
+    (is_chosen : chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked) ≡ chose)
+    (took : Took keep (on_branch chose part) (given_on chose given) answer engine after) (beside : Beside part.slot engine after) where
+  abbrev tables : List (List ℕ)
+  tables = engine.memory.slots.pool.tables
+
+  abbrev text : List ℕ
+  text = text_of part.slot engine
+
+  abbrev one : Part
+  one = on_branch chose part
+
+  same-part : {it : Part} → [ it ] ≡ [ part ] → it ≡ part
+  same-part is = grind only is
+
+  each : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork
+  each at fork is =
+      subst (λ it. IsFork engine it forks at fork) (same-part (sym forked_ones.alone)) (forked_ones.each at fork is)
+
+  winner : {branch : Branch} → chose ≡ Some branch → Wins (job_of part.slot engine) part text forks given forked branch
+  winner is = wins (job_of part.slot engine) part text given forks forked
+    (λ job is_job. (sane.runs part.slot job is_job).more) (is_chosen ∙ is)
+
+  -- What it comes to with a branch.
+  size-on : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch)
+      → length (drafts_on (Some branch) part.drafts) ≡ won.fork.depth + 1 + length won.fork.part.drafts
+  size-on {branch} won =
+      let is_fork = each won.at won.fork won.there in
+      omega only (length-append (take branch.depth part.drafts) (branch.token ∷ branch.drafts),
+        length-take_of_le branch.depth part.drafts (omega only (is_fork.after.0, ap (λ (it : Branch). it.depth) won.is)),
+        ap (λ (it : Branch). it.depth) won.is, ap (λ (it : Branch). length it.drafts) won.is)
+
+  fork-rows : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+      → all_rows fork.part ≡ part.from + length part.tokens + fork.depth + 1 + length fork.part.drafts
+  fork-rows at fork is =
+      let is_fork = each at fork is in omega only (is_fork.from, ap length is_fork.token)
+
+  good-one : IsPart engine one
+  good-one = on chose refl
+    where
+      on : (it : Option Branch) → chose ≡ it → IsPart engine (on_branch it part)
+      on None _ = good_part
+      on (Some branch) is =
+          let won = winner is in
+          let is_fork = each won.at won.fork won.there in
+          record {
+            one = good_part.one; is_job = good_part.is_job; from = good_part.from; some = good_part.some; fits = good_part.fits;
+            tokens = good_part.tokens;
+            drafts = λ _. good_part.drafts (omega only (is_fork.after.0));
+            room = omega only (size-on won, fork-rows won.at won.fork won.there, is_fork.fits good_part.one good_part.is_job);
+          }
+
+  only-one : {A : Type 0} {it other : A} (at : ℕ) → get_elem? [ it ] at ≡ Some other → (at ≡ 0) × (it ≡ other)
+  only-one zero is = (refl, same-some is)
+  only-one (suc _) never = absurd (grind only never)
+
+  pub plan-one : Planned engine [ one ]
+  plan-one = record {
+    each = λ at it is. subst (IsPart engine) (only-one at is).1 good-one;
+    ordered = λ at at' _ _ is is' below.
+        absurd (omega only ((only-one {it = one} at is).0, (only-one {it = one} at' is').0, below));
+  }
+
+  pub passed-one : Passed keep [ one ] [ given_on chose given ] [ answer ] engine after
+  passed-one = record {
+    count = refl;
+    took = λ at it is.
+        let (first, same) = only-one at is in
+        subst (λ n. Took keep it (get_or [ given_on chose given ] n []) (get_or [ answer ] n nothing) engine after) (sym first)
+          (subst (λ it. Took keep it (given_on chose given) answer engine after) same took);
+    rest = λ slot none. beside.others slot (none 0 one refl);
+    same_size = beside.same_size;
+  }
+
+  mod _ {model : Model} {rows : Rows ℕ} {start ran cells : Cells ℕ} (right : Right model rows start engine)
+      (reads-forks : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → Reads rows start fork.tables 0 (take part.from text))
+      (did : Ran_with model rows tables part forks given forked start ran)
+      (joined : Joined tables part forks (won_of chose answer.reason answer.tokens) ran cells) where
+    inside : part.slot < engine.memory.count
+    inside = (sane.runs part.slot good_part.one good_part.is_job).inside
+
+    alone-part : Apart tables [ part ]
+    alone-part = apart sane sound kept {parts = [ part ]} (record {
+      each = λ at it is. subst (IsPart engine) (only-one at is).1 good_part;
+      ordered = λ at at' _ _ is is' below.
+        absurd (omega only ((only-one {it = part} at is).0, (only-one {it = part} at' is').0, below));
+    })
+
+    alone-forks : Apart_forks tables part forks
+    alone-forks = apart-forks sane sound kept forked_ones.spare {part = part} good_part {forks = forks} each
+
+    history-size : length (take part.from text) ≡ part.from
+    history-size = length-take_of_le part.from text (omega only good_part.fits)
+
+    history-reads : Reads rows start tables part.slot (take part.from text)
+    history-reads = subst (λ n. Reads rows start tables part.slot (take n text)) (sym good_part.from) (right.reads part.slot inside)
+
+    computed : Reads rows ran tables part.slot (take (part.from + good_rows part given) (take part.from text ++ (part.tokens ++ part.drafts)))
+        × Follows model (take part.from text ++ part.tokens) part.drafts given
+    computed = did.right alone-part alone-forks (take part.from text) history-size history-reads
+
+    abbrev n : ℕ
+    n = part.from + length part.tokens + (length answer.tokens - 1)
+
+    few : n ≤ all_rows one
+    few = (left sane sound kept plan-one passed-one 0 one refl).few
+
+    used : (slot source i : ℕ) → source < 4 → i < 64 * length (get_or tables (4 * slot + source) [])
+        → 0 < uses (page_of tables slot source i) tables
+    used slot source i _ small = in-use tables (4 * slot + source) (i / 64) (omega only small)
+
+    -- The branch's own part of what `on_branch` has.
+    along : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch)
+        → drafts_on (Some branch) part.drafts
+          ≡ take won.fork.depth part.drafts ++ (won.fork.part.tokens ++ won.fork.part.drafts)
+    along {branch} won =
+        ap (λ (it : Branch). take it.depth part.drafts ++ (it.token ∷ it.drafts)) won.is
+          ∙ ap (λ those. take won.fork.depth part.drafts ++ (those ++ won.fork.part.drafts)) (sym (each won.at won.fork won.there).token)
+
+    fork-computed : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch)
+        → let fork = won.fork in
+          let before = take part.from text ++ (part.tokens ++ (take fork.depth part.drafts ++ fork.part.tokens)) in
+          let answers = get_or forked won.at [] in
+          Follows model before fork.part.drafts answers
+          × ((source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i
+            → i < entries_of (length (take (fork.part.from + healthy answers) (before ++ fork.part.drafts))) source
+            → ran (page_of fork.tables 0 source i) (i % 64)
+              ≡ rows source (take (tokens_for source i) (take (fork.part.from + healthy answers) (before ++ fork.part.drafts))))
+    fork-computed won =
+        did.forks_right alone-part alone-forks won.at won.fork (take part.from text) won.there history-size history-reads
+          (reads-forks won.at won.fork won.there) (omega only (won.reached, ap (λ (it : Branch). it.depth) won.is))
+
+    follows-one : Follows model (take part.from text ++ part.tokens) one.drafts (given_on chose given)
+    follows-one = on chose refl
+      where
+        on : (it : Option Branch) → chose ≡ it → Follows model (take part.from text ++ part.tokens) (drafts_on it part.drafts) (given_on it given)
+        on None _ = computed.1
+        on (Some branch) is =
+            let won = winner is in
+            let is_fork = each won.at won.fork won.there in
+            let history = take part.from text ++ part.tokens in
+            let deep : branch.depth < length part.drafts = omega only (is_fork.after.0, ap (λ (it : Branch). it.depth) won.is) in
+            follows-on model branch.depth history part.drafts given branch.token branch.drafts branch.given won.reached deep computed.1
+              (subst (λ (it : Branch). Follows model (history ++ (take it.depth part.drafts ++ [ it.token ])) it.drafts it.given) (sym won.is)
+                (subst (λ before. Follows model before won.fork.part.drafts (get_or forked won.at []))
+                  (ap (λ those. take part.from text ++ (part.tokens ++ (take won.fork.depth part.drafts ++ those))) is_fork.token
+                    ∙ sym (append_assoc (take part.from text) part.tokens (take won.fork.depth part.drafts ++ [ first_token won.fork.part ])))
+                  (fork-computed won).0))
+
+    -- What isn't copied from a branch is as the pass left it.
+    not-copied : (it : Option Branch) → chose ≡ it → (reason : Option Reason) → answer.reason ≡ reason
+        → (slot source i : ℕ) → source < 4 → i < 64 * length (get_or tables (4 * slot + source) [])
+        → ((branch : Branch) (won : Wins (job_of part.slot engine) part text forks given forked branch) → chose ≡ Some branch → slot ≡ part.slot
+          → i < entries_of won.fork.part.from source)
+        ⊎ (slot ≢ part.slot)
+        → cells (page_of tables slot source i) (i % 64) ≡ ran (page_of tables slot source i) (i % 64)
+    not-copied None is reason is_reason slot source i below small _ =
+        subst (λ it. Joined tables part forks (won_of it answer.reason answer.tokens) ran cells) is joined
+          (page_of tables slot source i) (i % 64) (used slot source i below small)
+    not-copied (Some branch) is reason is_reason slot source i below small outside =
+        let own : Won = record { slot = branch.slot; kept = length answer.tokens - (branch.depth + 1) } in
+        let here = subst (λ it. Joined tables part forks (won_of it answer.reason answer.tokens) ran cells) is joined in
+        elim (fault-or answer.reason own) [
+          | inl bad ↦
+              subst (λ why. Joined tables part forks (unless_fault why own) ran cells) bad here
+                (page_of tables slot source i) (i % 64) (used slot source i below small)
+          | inr fine ↦
+              let won = winner is in
+              let is_fork = each won.at won.fork won.there in
+              let over : Taken_over tables part won.fork own.kept ran cells =
+                subst (λ it. Joined tables part forks it ran cells) fine here won.at won.fork won.there
+                  (sym (ap (λ (it : Branch). it.slot) won.is)) in
+              over.rest (page_of tables slot source i) (i % 64) (used slot source i below small)
+                (λ source' i' below' late small' same_page same_entry.
+                  let writes : Writes one source' i' = (below',
+                    omega only (late, more-entries {a = part.from} {b = won.fork.part.from} source' (omega only is_fork.from)),
+                    omega only (small', more-entries {a = won.fork.part.from + own.kept} {b = all_rows one} source'
+                      (omega only (few, is_fork.from, ap (λ (it : Branch). it.depth) won.is, size-of won is)))) in
+                  let (same, same_source, same_i) = alone sane sound kept {part = one} slot source' source i' i good-one writes below small
+                    same_page same_entry in
+                  elim outside [
+                    | inl early ↦ omega only (early branch won is (sym same), late, same_i, ap (entries_of won.fork.part.from) same_source)
+                    | inr another ↦ another (sym same)
+                  ])
+        ]
+      where
+        size-of : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch) → chose ≡ Some branch
+            → part.from + length part.tokens + won.fork.depth + 1 ≤ all_rows one
+        size-of won is =
+            omega only (ap (λ it. length (drafts_on it part.drafts)) is, size-on won)
+
+    -- A branch that wins: the rows before it are the slot's own ones, and the others are copied.
+    kept-on : {branch : Branch} → chose ≡ Some branch → (answer.reason ≡ Some Fault → ⊥)
+        → Reads rows cells tables part.slot (take n (text_of part.slot after))
+    kept-on {branch} is fine source i below small' =
+        let won = winner is in
+        let fork = won.fork in
+        let is_fork = each won.at fork won.there in
+        let same_depth : branch.depth ≡ fork.depth = ap (λ (it : Branch). it.depth) won.is in
+        let answers = get_or forked won.at [] in
+        let own : Won = record { slot = branch.slot; kept = length answer.tokens - (branch.depth + 1) } in
+        let history = take part.from text in
+        let all = history ++ (part.tokens ++ (take fork.depth part.drafts ++ (fork.part.tokens ++ fork.part.drafts))) in
+        let is_all : history ++ (one.tokens ++ one.drafts) ≡ all =
+          ap (λ those. history ++ (part.tokens ++ those)) (ap (λ it. drafts_on it part.drafts) is ∙ along won) in
+        let done = left sane sound kept plan-one passed-one 0 one refl in
+        let same_text : take n (text_of part.slot after) ≡ take n all =
+          ap (take n) took.text ∙ done.kept ∙ ap (take n) is_all in
+        let over : Taken_over tables part fork own.kept ran cells = took-over won is fine in
+        let long : length (take n all) ≤ n = omega only (length-take n all) in
+        let small : i < entries_of n source =
+          omega only (small', ap (λ those. entries_of (length those) source) same_text,
+            more-entries {a = length (take n all)} {b = n} source long) in
+        let is_n : (length answer.tokens ≡ fork.depth + 1 + own.kept) × (own.kept ≤ healthy answers) = kept-size won is fine in
+        let whole : n ≡ fork.part.from + own.kept = omega only (is_n.0, is_fork.from) in
+        let goal : rows source (take (tokens_for source i) all) ≡ rows source (take (tokens_for source i) (take n (text_of part.slot after))) =
+          ap (rows source) (sym (ap (take (tokens_for source i)) same_text ∙ take-fewer (tokens_for source i) n all (within n source i small))) in
+        elim (either i (entries_of fork.part.from source)) [
+          | inl early ↦
+              let first = part.from + good_rows part given in
+              let base = history ++ (part.tokens ++ part.drafts) in
+              let deep : fork.part.from ≤ first = omega only (is_fork.from, good-enough won, same_depth) in
+              let long' : length base ≡ all_rows part =
+                omega only (length-append history (part.tokens ++ part.drafts), length-append part.tokens part.drafts, history-size) in
+              let has : i < entries_of (length (take first base)) source =
+                omega only (early, more-entries {a = fork.part.from} {b = length (take first base)} source
+                  (omega only (deep, length-take first base, long', is_fork.from, is_fork.after.0))) in
+              let front = tokens_for source i in
+              let within' : front ≤ fork.part.from = within fork.part.from source i early in
+              let same_front : take front (take first base) ≡ take front all =
+                take-fewer front first base (omega only (within', deep))
+                  ∙ sym (take-fewer front fork.part.from base within') ∙ ap (take front) (same-start fork won.there)
+                  ∙ take-fewer front fork.part.from all within' in
+              not-copied (Some branch) is answer.reason refl part.slot source i below (room source i below small)
+                  (inl (λ branch' won' is' _. subst (λ n. i < entries_of n source) (same-from won won' is is') early))
+                ∙ computed.0 source i below has ∙ ap (rows source) same_front ∙ goal
+          | inr late ↦
+              let before = history ++ (part.tokens ++ (take fork.depth part.drafts ++ fork.part.tokens)) in
+              let joined-text : before ++ fork.part.drafts ≡ all =
+                append_assoc history (part.tokens ++ (take fork.depth part.drafts ++ fork.part.tokens)) fork.part.drafts
+                  ∙ ap (history ++◌) (append_assoc part.tokens (take fork.depth part.drafts ++ fork.part.tokens) fork.part.drafts
+                    ∙ ap (part.tokens ++◌) (append_assoc (take fork.depth part.drafts) fork.part.tokens fork.part.drafts)) in
+              let m = fork.part.from + healthy answers in
+              let front = tokens_for source i in
+              let size-all : length (before ++ fork.part.drafts) ≡ all_rows one =
+                ap length (joined-text ∙ sym is_all)
+                  ∙ omega only (length-append history (one.tokens ++ one.drafts), length-append one.tokens one.drafts, history-size) in
+              let has : i < entries_of (length (take m (before ++ fork.part.drafts))) source =
+                omega only (small, more-entries {a = n} {b = length (take m (before ++ fork.part.drafts))} source
+                  (omega only (length-take m (before ++ fork.part.drafts), size-all, whole, is_n.1, few))) in
+              over.copied source i below late (subst (λ k. i < entries_of k source) whole small)
+                ∙ (fork-computed won).1 source i below late has
+                ∙ ap (rows source) (take-fewer front m (before ++ fork.part.drafts) (omega only (within n source i small, whole, is_n.1))
+                  ∙ ap (take front) joined-text)
+                ∙ goal
+        ]
+      where
+        either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+        either a b = elim (which (ltb a b)) [ inl is ↦ inl (grind only is) | inr is ↦ inr (grind only is) ]
+        room : (source i : ℕ) → source < 4 → i < entries_of n source → i < 64 * length (get_or tables (4 * part.slot + source) [])
+        room source i below small =
+            omega only (small, part-room sane sound kept {part = one} {n = n} good-one few source below)
+        good-enough : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch)
+            → length part.tokens + branch.depth ≤ good_rows part given
+        good-enough {branch} won =
+            omega only (ap (λ bad. cond bad 0 (length part.tokens + (healthy given - 1))) (not-bad given (omega only won.reached)), won.reached)
+        took-over : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch) → chose ≡ Some branch → (answer.reason ≡ Some Fault → ⊥)
+            → Taken_over tables part won.fork (length answer.tokens - (branch.depth + 1)) ran cells
+        took-over {branch} won is fine =
+            let own : Won = record { slot = branch.slot; kept = length answer.tokens - (branch.depth + 1) } in
+            let here = subst (λ it. Joined tables part forks (won_of it answer.reason answer.tokens) ran cells) is joined in
+            elim (fault-or answer.reason own) [
+              | inl bad ↦ absurd (fine bad)
+              | inr none ↦
+                  subst (λ it. Joined tables part forks it ran cells) none here won.at won.fork won.there
+                    (sym (ap (λ (it : Branch). it.slot) won.is))
+            ]
+        same-from : {branch branch' : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch) (won' : Wins (job_of part.slot engine) part text forks given forked branch')
+            → chose ≡ Some branch → chose ≡ Some branch' → won.fork.part.from ≡ won'.fork.part.from
+        same-from {branch} {branch'} won won' is is' =
+            let same : branch ≡ branch' = same-some (sym is ∙ is') in
+            omega only ((each won.at won.fork won.there).from, (each won'.at won'.fork won'.there).from,
+              ap (λ (it : Branch). it.depth) won.is, ap (λ (it : Branch). it.depth) won'.is, ap (λ (it : Branch). it.depth) same)
+        -- The tokens before the branch are the slot's own ones.
+        same-start : (fork : Fork) {at : ℕ} → get_elem? forks at ≡ Some fork
+            → take fork.part.from (take part.from text ++ (part.tokens ++ part.drafts))
+              ≡ take fork.part.from (take part.from text
+                ++ (part.tokens ++ (take fork.depth part.drafts ++ (fork.part.tokens ++ fork.part.drafts))))
+        same-start fork {at} there =
+            let is_fork = each at fork there in
+            let history = take part.from text ++ part.tokens in
+            let size : length history ≡ part.from + length part.tokens =
+              length-append (take part.from text) part.tokens ∙ ap (◌+ length part.tokens) history-size in
+            let start : (rest : List ℕ) → fork.depth ≤ length rest
+                → take fork.part.from (take part.from text ++ (part.tokens ++ rest)) ≡ history ++ take fork.depth rest =
+              λ rest long. ap (take fork.part.from) (sym (append_assoc (take part.from text) part.tokens rest))
+                ∙ ap (λ k. take k (history ++ rest)) (omega only (is_fork.from, size)) ∙ take-past history fork.depth rest in
+            let own = take fork.depth part.drafts in
+            let own-size : length own ≡ fork.depth = length-take_of_le fork.depth part.drafts (omega only (is_fork.after.0)) in
+            start part.drafts (omega only (is_fork.after.0))
+              ∙ sym (start (own ++ (fork.part.tokens ++ fork.part.drafts)) (omega only (length-append own (fork.part.tokens ++ fork.part.drafts), own-size))
+                ∙ ap (history ++◌) (take-append_of_le fork.depth own (fork.part.tokens ++ fork.part.drafts) (omega only own-size)
+                  ∙ take-fewer fork.depth fork.depth part.drafts omega))
+        kept-size : {branch : Branch} (won : Wins (job_of part.slot engine) part text forks given forked branch) → chose ≡ Some branch → (answer.reason ≡ Some Fault → ⊥)
+            → (length answer.tokens ≡ won.fork.depth + 1 + (length answer.tokens - (branch.depth + 1)))
+              × (length answer.tokens - (branch.depth + 1) ≤ healthy (get_or forked won.at []))
+        kept-size {branch} won is _ =
+            let answers = get_or forked won.at [] in
+            let left = took.one.end - length text in
+            let walk = walked took.one.stop left (drafts_on (Some branch) part.drafts) (given_on (Some branch) given) in
+            let is_walk : answer.tokens ≡ walk =
+              took.tokens
+                ∙ ap (λ test. cond test [] (walked took.one.stop left one.drafts (given_on chose given))) won.late
+                ∙ ap (λ it. walked took.one.stop left (drafts_on it part.drafts) (given_on it given)) is in
+            let few = walked-healthy took.one.stop left (drafts_on (Some branch) part.drafts) (given_on (Some branch) given) in
+            let all = healthy-on branch.depth given branch.given won.reached in
+            let same_depth : branch.depth ≡ won.fork.depth = ap (λ (it : Branch). it.depth) won.is in
+            (omega only (ap length is_walk, won.long took.one took.is_job, same_depth),
+              omega only (ap length is_walk, few, all, ap (λ (it : Branch). healthy it.given) won.is))
+
+    kept-one : (answer.reason ≡ Some Fault → ⊥) → Reads rows cells tables part.slot (take n (text_of part.slot after))
+    kept-one fine = on chose refl
+      where
+        on : (it : Option Branch) → chose ≡ it → Reads rows cells tables part.slot (take n (text_of part.slot after))
+        on (Some _) is = kept-on is fine
+        on None is = λ source i below small.
+            let there : Reads rows ran tables part.slot (take n (text_of part.slot after)) =
+              here sane sound kept plan-one passed-one 0 one refl {rows = rows} {cells' = ran}
+                (subst (λ it. Reads rows ran tables part.slot
+                    (take (part.from + good_rows (on_branch it part) (given_on it given)) (take part.from text ++ (part.tokens ++ drafts_on it part.drafts))))
+                  (sym is) computed.0) fine in
+            let small' : i < entries_of n source =
+              omega only (small, more-entries {a = length (take n (text_of part.slot after))} {b = n} source
+                (omega only (length-take n (text_of part.slot after)))) in
+            not-copied None is answer.reason refl part.slot source i below
+                (omega only (small', part-room sane sound kept {part = one} {n = n} good-one few source below))
+                (inl (λ _ _ some _. absurd (grind only (sym is ∙ some))))
+              ∙ there source i below small
+
+    pub settled : Settled model rows engine after [ one ] [ answer ] start cells
+    settled = record {
+      keeps = λ slot source i within none below small.
+          let small' : i < 64 * length (get_or tables (4 * slot + source) []) =
+            omega only (small, slot-room sane sound kept slot within source below) in
+          let differs = none 0 one refl in
+          not-copied chose refl answer.reason refl slot source i below small' (inr differs)
+            ∙ did.keeps (page_of tables slot source i) (i % 64) (used slot source i below small')
+              (λ source' i' writes same_page same_entry.
+                differs (sym (alone sane sound kept {part = part} slot source' source i' i good_part writes below small' same_page same_entry).0));
+      kept = λ at it is fine.
+          let (first, same) = only-one at is in
+          let same_answer : get_or [ answer ] at nothing ≡ answer = ap (λ n. get_or [ answer ] n nothing) first in
+          subst (λ (it : Part). Reads rows cells tables it.slot
+              (take (it.from + length it.tokens + (length (get_or [ answer ] at nothing).tokens - 1)) (text_of it.slot after))) same
+            (subst (λ (it : Answer). Reads rows cells tables part.slot
+                (take (part.from + length part.tokens + (length it.tokens - 1)) (text_of part.slot after))) (sym same_answer)
+              (kept-one (λ bad. fine (ap (λ (it : Answer). it.reason) same_answer ∙ bad))));
+      exact = λ at it is.
+          let (first, same) = only-one at is in
+          subst (λ n. (get_or [ answer ] n nothing).tokens ≡ run model (text_of it.slot engine) (length (get_or [ answer ] n nothing).tokens)) (sym first)
+            (subst (λ (it : Part). answer.tokens ≡ run model (text_of it.slot engine) (length answer.tokens)) same
+              (exact-here sane sound kept plan-one passed-one 0 one refl {model = model} follows-one));
+    }

@@ -3,11 +3,11 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from Rattle.lead.specs use all_rows, are_there, page_lists, picked, rows_of, work_of };
+ghost { from Rattle.lead.specs use all_rows, are_there, page_lists, picked, rows_of, rows_of_fork, with_forks, work_of };
 ghost { from Rattle.share.specs use after, empties, fits, work_words };
 
 use pool::Copied;
-use serve::{Engine, Part};
+use serve::{Engine, Fork, Part};
 use share::{Rows, Tables, Work};
 use std::vec::Vec;
 
@@ -79,6 +79,30 @@ impl Others {
         self.copies = Vec::new();
         Some(words)
     }
+}
+
+/// Adds the branches of the only part to its work. For the GPU each is one more part, in a slot of its own. Its pages are
+/// copied after all others, and before anything runs.
+#[total]
+pub fn add_branches(work: &mut Work, forks: &[Fork])
+    ensures { work.new ≡ with_forks work.old forks.now }
+{
+    for fork in forks {
+        work.copies.extend_from_copies(fork.copies.as_slice());
+        work.parts.push(rows_of_fork(fork));
+    }
+}
+
+#[total]
+fn rows_of_fork(fork: &Fork) -> Rows
+    ensures { result ≡ rows_of_fork fork.now }
+{
+    let mut tables = Vec::new();
+    for table in fork.tables.as_slice() {
+        tables.push(copy(table.as_slice()));
+    }
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
 }
 
 #[total]

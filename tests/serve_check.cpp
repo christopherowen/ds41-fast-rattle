@@ -1,6 +1,6 @@
 // Plays the GPUs of four ranks for the step loop, and checks that each request gets the model's tokens.
 //
-//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece|word|fault]
+//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece|word|fault|join]
 //
 // The model here is a toy, but it depends on all that a slot has: an entry of a page is a hash of the entries before it
 // and of its own tokens, and a token is a hash of all entries. A part finds them only through the page tables that the
@@ -18,10 +18,15 @@
 // row of its part, and what they wrote is garbage. If the request needs such a token it must end there with an error, and
 // nobody may read what it wrote.
 //
+// Some schedules mostly have one request at a time, and try branches with it: other tokens in place of its drafts. A branch
+// finds the text before the pass through its own tables, and the rows since then in its slot, and writes only to its own
+// pages. If it wins, its rows are copied to its slot. The messages to the other ranks don't have branches yet. All ranks
+// take them from what rank 0 says.
+//
 // The last argument breaks something now and then, to see that this notices: it leaves a copy out, changes an entry that
 // a slot has, takes a draft that the model wouldn't give for the model's token, changes an entry that a chunk wrote
-// before another pass, changes a bit of a message to another rank, or gives a token for a row without numbers. The first two
-// and the fourth do so on any rank.
+// before another pass, changes a bit of a message to another rank, gives a token for a row without numbers, or doesn't copy
+// the last row of a branch that won. The first two, the fourth and the last do so on any rank.
 
 #include <algorithm>
 #include <array>
@@ -170,6 +175,9 @@ static std::array<u64, 64> &page(int rank, u32 id) {
 static const u32 kNone = ~0u;
 
 struct Part { u32 slot, from; List tokens, drafts; List tables[4]; };
+// Another token in place of the draft `depth` of a part.
+struct Branch { u32 depth = 0; Part part; List copies; };
+struct Try { u32 depth, token; List drafts; };
 
 static u64 &entry(int rank, const Part &part, int source, u32 i) {
     if (i / 64 >= part.tables[source].size()) { printf("no page for entry %u of slot %u\n", i, part.slot); exit(1); }
@@ -199,6 +207,31 @@ static std::vector<u64> run_part(int rank, const Part &part, u32 before, u32 fir
     return given;
 }
 
+static u32 entries_of(int source, u32 rows) { return source < 3 ? rows / 2 : rows; }
+
+// Runs the rows of a branch on a rank, after those of its part.
+static std::vector<u64> run_branch(int rank, const Part &own, u32 depth, const Part &branch) {
+    State state(rank);
+    const u32 rows = own.tokens.size() + depth;
+    for (int source = 0; source < 4; ++source)
+        for (u32 i = 0; i < entries_of(source, own.from + rows); ++i)
+            state.sums[source] = mix(state.sums[source], entry(rank, i < entries_of(source, own.from) ? branch : own, source, i));
+    u32 before = depth ? own.drafts[depth - 1] : own.tokens.back();
+    List its = branch.tokens;
+    its.insert(its.end(), branch.drafts.begin(), branch.drafts.end());
+    std::vector<u64> given;
+    for (u32 row = 0; row < its.size(); ++row) {
+        const u32 at = own.from + rows + row;
+        u64 entries[4];
+        state.add(at, before, its[row], entries);
+        for (int source = 0; source < 4; ++source)
+            if (source == 3 || at % 2) entry(rank, branch, source, source < 3 ? at / 2 : at) = entries[source];
+        before = its[row];
+        given.push_back(state.next(before));
+    }
+    return given;
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     signal(SIGPIPE, SIG_IGN);
@@ -217,6 +250,8 @@ int main(int argc, char **argv) {
     // Half of the schedules leave it to `step` what runs.
     const bool turns = below(2);
     const bool spoils = below(2);
+    // Whether there is mostly one request at a time, so that it may have branches.
+    const bool alone = below(3) == 0;
     const u32 least = below(8) ? 1 + below(large ? 3000 : 60) : 4000;
     send({slots, capacity, turns, below(2), below(12), below(100), 1 + below(6), 1 + below(large ? 5000 : 150), least, below(3) ? 0 : below(3000000)});
     receive();
@@ -231,7 +266,7 @@ int main(int argc, char **argv) {
     bool begun = false;
     u32 ran = 0, layer = 0, passed = 0, now = 0;
     size_t begins = 0, pieces = 0, dropped = 0, between = 0;
-    size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0, spoilt = 0, faults = 0;
+    size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0, spoilt = 0, faults = 0, branched = 0, wins = 0, won_rows = 0;
     auto wrong = [&](const char *what, size_t id) {
         if (bad++ < 5) printf("request %zu: %s\n", id, what);
     };
@@ -256,7 +291,8 @@ int main(int argc, char **argv) {
     };
     auto computed = [&](const Request &one) { return one.seen ? one.held : 0; };
     while (done < count && bad < 100) {
-        if (requests.size() < count && below(3) == 0) {
+        const bool nobody = std::count(running.begin(), running.end(), -1) == (long)slots;
+        if (requests.size() < count && below(3) == 0 && (!alone || nobody || below(40) == 0)) {
             Request one;
             u32 like = below(slots);
             if (below(4) && texts[like].size()) {
@@ -384,8 +420,9 @@ int main(int argc, char **argv) {
             return part;
         };
         // Each other rank gets the message for a pass, copies its pages and finds its parts.
-        auto tell = [&](u32 kind, u32 from, u32 to, const std::vector<Part> &parts) {
+        auto tell = [&](u32 kind, u32 from, u32 to, std::vector<Part> parts, const std::vector<Branch> &branches = {}) {
             const List message = receive();
+            for (const Branch &one : branches) parts.push_back(one.part);
             std::vector<std::vector<Part>> all{parts};
             told += message.size();
             for (int rank = 1; rank < kRanks; ++rank) {
@@ -445,6 +482,19 @@ int main(int argc, char **argv) {
         const bool ends = begun && below(4) == 0;
         now += below(40000);
         List message = turns ? List{2, below(4) != 0, now, below(3) ? below(600000) : 0, below(2)} : List{1, below(4) != 0, ends};
+        // Branches for a request, whether they can run or not. Many begin with the token that the model gives.
+        std::vector<Try> tries;
+        for (u32 left = alone || below(8) == 0 ? below(7) : 0, slot = below(slots); left; --left) {
+            for (u32 other = 0; alone && other < slots; ++other) if (running[other] >= 0) slot = other;
+            Try one{below(9), below(words), {}};
+            const Request *of = running[slot] >= 0 ? &requests[running[slot]] : nullptr;
+            auto real = [&](size_t i) { i += of->given.size(); return i < of->wanted.size() ? of->wanted[i] : below(words); };
+            if (of && below(4)) one.token = real(one.depth);
+            for (u32 i = 0, some = below(4); i < some; ++i) one.drafts.push_back(of && below(6) ? real(one.depth + 1 + i) : below(words));
+            tries.push_back(one);
+        }
+        message.push_back(tries.size());
+        for (const Try &one : tries) { message.push_back(one.depth); message.push_back(one.token); put(message, one.drafts); }
         // Some prompts may have a limit for their next chunk.
         List firsts;
         for (u32 slot = 0; turns && slot < slots; ++slot) firsts.push_back(below(4) ? 0 : 1 + below(200));
@@ -498,7 +548,46 @@ int main(int argc, char **argv) {
         if (last && (!begun || (turns && from != layer))) { wrong("the end of no chunk", passes); break; }
         std::vector<Part> parts(reader.one());
         for (Part &part : parts) part = read_part(reader);
-        const auto theirs = tell(what, from, 0, parts);
+        std::vector<Branch> branches(reader.one());
+        for (Branch &branch : branches) {
+            branch.depth = reader.one();
+            branch.part = read_part(reader);
+            branch.copies.resize(2 * (size_t)reader.one());
+            for (u32 &x : branch.copies) x = reader.one();
+        }
+        // Rank 0 copies the pages of all branches at once, and the others one by one.
+        std::vector<std::pair<u32, std::array<u64, 64>>> made;
+        for (const Branch &one : branches)
+            for (size_t i = 0; i < one.copies.size(); i += 2) made.push_back({one.copies[i + 1], page(0, one.copies[i])});
+        const auto theirs = tell(what, from, 0, parts, branches);
+        if (branches.size()) {
+            // Each is one that was asked for, with a slot of its own that nobody uses.
+            if (parts.size() != 1 || parts[0].tokens.size() != 1 || branches.size() > 4) { wrong("branches of another pass", passes); break; }
+            std::vector<std::array<u32, 2>> seen;
+            List taken;
+            for (size_t i = 0; i < branches.size(); ++i) {
+                const Branch &one = branches[i];
+                const Part &own = parts[0];
+                if (one.part.slot >= slots || running[one.part.slot] >= 0 || std::count(taken.begin(), taken.end(), one.part.slot)) wrong("a branch has a slot that is used", one.part.slot);
+                taken.push_back(one.part.slot);
+                if (one.depth >= own.drafts.size() || one.part.tokens.size() != 1 || one.part.from != own.from + 1 + one.depth) { wrong("a branch begins elsewhere", i); return 1; }
+                if (own.drafts[one.depth] == one.part.tokens[0]) wrong("a branch has the draft's token", i);
+                const std::array<u32, 2> what{one.depth, one.part.tokens[0]};
+                if (std::count(seen.begin(), seen.end(), what)) wrong("a branch twice", i);
+                seen.push_back(what);
+                bool asked = false;
+                for (const Try &its : tries)
+                    asked |= its.depth == one.depth && its.token == what[1] && one.part.drafts.size() <= its.drafts.size()
+                        && std::equal(one.part.drafts.begin(), one.part.drafts.end(), its.drafts.begin());
+                if (!asked || one.part.drafts.size() > (i ? 0 : 2)) wrong("a branch that nobody asked for", i);
+            }
+            for (const auto &[to, those] : made) {
+                ++copies;
+                if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
+                page(0, to) = those;
+            }
+            branched += branches.size();
+        }
         if (begun) {
             size_t its = 0;
             for (const Part &part : parts) its += part.slot == chunk.slot;
@@ -559,13 +648,38 @@ int main(int argc, char **argv) {
                 if (breaks == "fault") { ++broken; for (u32 &token : given[i]) if (token == kNone) token = below(words); }
             }
         }
+        std::vector<List> forked(branches.size());
+        order.resize(branches.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::shuffle(order.begin(), order.end(), random);
+        for (size_t i : order) {
+            const Branch &one = branches[i];
+            std::vector<u64> sums(1 + one.part.drafts.size());
+            for (int rank = 0; rank < kRanks; ++rank) {
+                const std::vector<u64> share = run_branch(rank, theirs[rank][0], one.depth, theirs[rank][parts.size() + i]);
+                for (size_t at = 0; at < sums.size(); ++at) sums[at] += share[at];
+            }
+            for (u64 sum : sums) forked[i].push_back(sum % words);
+            // After a bad row all are bad. It may also be the branch's own.
+            u32 good = given[0][one.depth] == kNone ? 0 : sums.size();
+            if (good && spoils && below(20) == 0) good = below(good), ++spoilt;
+            for (int rank = 0; rank < kRanks; ++rank)
+                for (u32 at = one.part.from + good; at < one.part.from + sums.size(); ++at)
+                    for (int source = 0; source < 4; ++source)
+                        if (source == 3 || at % 2) entry(rank, theirs[rank][parts.size() + i], source, source < 3 ? at / 2 : at) = random();
+            for (u32 at = good; at < sums.size(); ++at) forked[i][at] = breaks == "fault" ? (++broken, below(words)) : kNone;
+        }
         if (last) begun = false;
         message = {1 + below(200000), (u32)given.size()};
         for (const List &list : given) put(message, list);
+        message.push_back(forked.size());
+        for (const List &list : forked) put(message, list);
         send(message);
         answer = receive();
         Reader more{answer};
         if (more.one() != parts.size()) { wrong("not one answer for each part", 0); break; }
+        int winner = -1;
+        u32 stays = 0;
         for (size_t i = 0; i < parts.size(); ++i) {
             const Part &part = parts[i];
             u32 id = more.one();
@@ -585,6 +699,19 @@ int main(int argc, char **argv) {
                 if (one.given.size() + walked.size() >= one.most) break;
                 if (at >= part.drafts.size() || part.drafts[at] != given[i][at]) break;
             }
+            // If it isn't over there, a branch that begins with the last token goes on.
+            const auto over = [&] { return (one.has_stop && walked.back() == one.stop) || one.given.size() + walked.size() >= one.most; };
+            for (size_t which = 0; reaches && !lacks && !over() && which < branches.size(); ++which) {
+                const Branch &its = branches[which];
+                if (its.depth + 1 != walked.size() || its.part.tokens[0] != walked.back()) continue;
+                for (size_t at = 0;; ++at) {
+                    if (forked[which][at] == kNone) { lacks = true; break; }
+                    walked.push_back(forked[which][at]);
+                    if (over() || at >= its.part.drafts.size() || its.part.drafts[at] != walked.back()) break;
+                }
+                if (!lacks) winner = which, stays = walked.size() - its.depth - 1;
+                break;
+            }
             if (got != walked) wrong("other tokens than those that count", id);
             kept_drafts += got.size() > 1 ? got.size() - 1 : 0;
             one.held = part.from + part.tokens.size() + (got.empty() ? 0 : got.size() - 1);
@@ -596,14 +723,28 @@ int main(int argc, char **argv) {
             if (reason != (lacks ? 3 : ends ? one.reason : 0)) wrong("it ends for another reason", id);
             if (reason) { running[part.slot] = -1; one.done = true; ++done; }
         }
+        const List won = more.one() ? List{more.one(), more.one()} : List{};
+        if (won != (winner < 0 ? List{} : List{branches[winner].part.slot, stays})) { wrong("another branch wins", passes); break; }
+        if (winner >= 0) {
+            ++wins; won_rows += stays;
+            const Branch &its = branches[winner];
+            for (int rank = 0; rank < kRanks; ++rank) {
+                u32 rows = stays;
+                // If the request is over, nobody may read them again.
+                if (breaks == "join" && running[parts[0].slot] >= 0 && below(8) == 0) ++broken, --rows;
+                for (int source = 0; source < 4; ++source)
+                    for (u32 at = entries_of(source, its.part.from); at < entries_of(source, its.part.from + rows); ++at)
+                        entry(rank, theirs[rank][0], source, at) = entry(rank, theirs[rank][parts.size() + winner], source, at);
+            }
+        }
         if (passes > 400 * count + 100000) { wrong("it doesn't end", 0); break; }
     }
     int status = 0;
     for (Program &rank : ranks) status += !rank.ends();
     if (status) ++bad;
     printf("%zu requests in %u slots of %u tokens, %zu passes with %zu parts, %zu tokens, %zu of %zu drafts kept, %zu began "
-           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu words told, %zu parts with bad rows, %zu ended by them, %zu broken on purpose, exit %d: %zu wrong\n",
+           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu words told, %zu parts with bad rows, %zu ended by them, %zu branches, %zu won with %zu rows, %zu broken on purpose, exit %d: %zu wrong\n",
            done, slots, capacity, passes, parts_run, tokens, kept_drafts, drafted, shared, copies, refused, cancelled,
-           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, told, spoilt, faults, broken, status, bad);
+           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, told, spoilt, faults, branched, wins, won_rows, broken, status, bad);
     return bad != 0;
 }

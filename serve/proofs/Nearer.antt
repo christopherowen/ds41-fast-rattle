@@ -60,14 +60,16 @@ mod _ {before after : Engine} {keep : Bool} {parts : List Part} {given : List (L
     | inr differs ↦ omega only (one slot at part is (omega only (below, differs)), no-more slot)
   ]
 
+  pub some-less : 0 < length parts → work after after.memory.count < work before before.memory.count
+  some-less some =
+      let none : Part = record { slot = 0; from = 0; tokens = []; drafts = [] } in
+      let first = is-there parts 0 none some in
+      let good = plan.each 0 _ first in
+      let runs = sane.runs _ good.one good.is_job in
+      subst (λ count. work after count < work before before.memory.count) (sym done.same_size.0)
+        (one before.memory.count 0 _ first runs.inside)
+
 pub impl-Pass-take-returns-clause-nearer : goal.impl-Pass-take-returns-clause-nearer-goal
 impl-Pass-take-returns-clause-nearer it some =
-    let sane = it.ranges.self-engine-invariant.sane in
-    let plan = it.ranges.self-invariant.planned in
-    let done = passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value)) in
-    let none : Part = record { slot = 0; from = 0; tokens = []; drafts = [] } in
-    let first = is-there it.args.self.parts 0 none some in
-    let good = plan.each 0 _ first in
-    let runs = sane.runs _ good.one good.is_job in
-    subst (λ count. work it.loop-at.engine count < work it.args.self.engine it.args.self.engine.memory.count) (sym done.same_size.0)
-      (one sane plan done it.args.self.engine.memory.count 0 _ first runs.inside)
+    some-less it.ranges.self-engine-invariant.sane it.ranges.self-invariant.planned
+      (passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value))) some

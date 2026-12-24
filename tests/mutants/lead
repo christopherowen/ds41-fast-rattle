@@ -3,11 +3,11 @@
         self.copies = Vec::new();
         self.copies.extend_from_copies(copies);
 ----
-part.slot >= engine.memory().count()
+parts[at].slot >= engine.memory().count()
 =>
-part.slot > engine.memory().count()
+parts[at].slot > engine.memory().count()
 ----
-            rows.push(rows_of(engine, part));
+            rows.push(rows_of(engine, &parts[at]));
 
 =>
 
@@ -35,10 +35,56 @@ slots.row(slot, 0)
 =>
 
 ----
-tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice())
+    tables.push(copy(slots.row(slot, 3)));
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice())
 =>
-tokens: copy(part.tokens.as_slice()), drafts: Vec::new()
+    tables.push(copy(slots.row(slot, 3)));
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: Vec::new()
 ----
-from: part.from, tokens
+    tables.push(copy(slots.row(slot, 3)));
+    Rows { slot: part.slot, from: part.from, tokens
 =>
-from: 0, tokens
+    tables.push(copy(slots.row(slot, 3)));
+    Rows { slot: part.slot, from: 0, tokens
+----
+        work.copies.extend_from_copies(fork.copies.as_slice());
+
+=>
+
+----
+        work.parts.push(rows_of_fork(fork));
+
+=>
+
+----
+        work.copies.extend_from_copies(fork.copies.as_slice());
+        work.parts.push(rows_of_fork(fork));
+=>
+        let mut copies = Vec::new();
+        copies.extend_from_copies(fork.copies.as_slice());
+        copies.extend_from_copies(work.copies.as_slice());
+        work.copies = copies;
+        work.parts.push(rows_of_fork(fork));
+----
+        tables.push(copy(table.as_slice()));
+
+=>
+
+----
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from,
+=>
+    let part = &fork.part;
+    Rows { slot: part.slot, from: fork.depth,
+----
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
+=>
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: Vec::new(), tables }
+----
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice())
+=>
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.drafts.as_slice())
