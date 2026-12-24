@@ -360,11 +360,20 @@ impl Engine {
 
     /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
+        // For prompts ds41-fast has the slots in a `std::unordered_map`. The last one comes first there, but right
+        // before one with the same hash. Those that were in it when it grew are in order again.
+        let (grown, hashes) = match rows.len() {
+            count if kind == Kind::Decode => (count, 1),
+            0..=13 => (0, 13),
+            _ => (13, 29),
+        };
+        let mut order: Vec<_> = rows[..grown].to_vec();
+        for (after, &row) in rows[grown..].iter().enumerate() {
+            let same = order[..after].iter().position(|other| other.0 % hashes == row.0 % hashes);
+            order.insert(same.unwrap_or(0), row);
+        }
         for source in 0..4 {
-            // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
-            // when it grew are in order again.
-            let grown = if kind == Kind::Decode { rows.len() } else if rows.len() > 13 { 13 } else { 0 };
-            for &(slot, from, count) in rows[grown..].iter().rev().chain(&rows[..grown]) {
+            for &(slot, from, count) in &order {
                 self.reach(slot, source, entries(source, from + count));
             }
         }
@@ -576,6 +585,7 @@ struct Recorder {
     name: unsafe extern "C" fn(*const c_void, *const c_char),
     name_stream: unsafe extern "C" fn(*const c_void, *const c_char),
     name_event: unsafe extern "C" fn(*const c_void, *const c_char),
+    line: unsafe extern "C" fn(*const c_void, *const c_char),
     call: Call,
     write: unsafe extern "C" fn(*const c_char),
 }
@@ -606,6 +616,9 @@ impl Recorder {
                 name_event: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_name_event")?,
                 ),
+                line: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
+                    find(c"trace_line")?,
+                ),
                 call: std::mem::transmute::<*mut c_void, Call>(find(c"trace_call")?),
                 write: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char)>(find(c"trace_write")?),
             })
@@ -633,6 +646,12 @@ impl Recorder {
                 Named::Event(at) => (self.name_event)(at as *const c_void, name),
             }
         }
+    }
+
+    fn line(self, line: &str) {
+        let line = text(line);
+        // SAFETY: the text lives until the call has ended, and there is no stream.
+        unsafe { (self.line)(std::ptr::null(), line.as_ptr()) };
     }
 
     fn write(self, path: &str) {
@@ -713,6 +732,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     for (from, to) in [(0, 5), (5, 12), (12, 40)] {
         (work.from, work.to) = (from, to);
         all.run(&work, 9000, SAMPLE)?;
+        if to < LAYERS as u32 {
+            // ds41-fast asks here whether something else is to run, and `original.cu` says so in the trace.
+            all.recorder.line(&format!("yield {to}"));
+        }
     }
 
     for again in ["", "_again"] {

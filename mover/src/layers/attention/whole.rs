@@ -32,7 +32,7 @@ impl Attention {
     pub(super) fn run_whole(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
-        let On { kernels, stream, ring, .. } = on;
+        let On { kernels, stream, .. } = on;
         let (number, layer, rank) = (half.layer, &weights.layers[half.layer], weights.rank);
         let (m, kept, before) = (half.rows(), half.kept(), half.first - half.from);
         let own = &layer.attention;
