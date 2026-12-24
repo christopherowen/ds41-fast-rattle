@@ -190,11 +190,11 @@ pub mod kernels {
 
     /// `rt_dspark_confidence_step_kernel` (src/runtime/18_dspark_kernels.cuh:1360): how likely the target is to accept
     /// the next token, from the drafter's state and the last token's embedding. The projection has weights for the
-    /// state and then for the embedding, if it is that long.
+    /// state and then for the embedding, if it is that long. If `length` is 0, all tokens follow the same state.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        out.len() == tokens.len(), states.len() == 5120 * length * tokens.len(), step < length,
+        out.len() == tokens.len(), states.len() >= 5120 * length * tokens.len(), 5120 * step < states.len(),
     ))]
     pub fn confidence(
         states: &[u16], tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16], projection: &[f32],

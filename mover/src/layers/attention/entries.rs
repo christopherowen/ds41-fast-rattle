@@ -10,10 +10,11 @@ use crate::kernels::On;
 use crate::layers::{EPSILON, Rows};
 use crate::memory::Read;
 use crate::model::{HEAD_WIDTH, HIDDEN, RANKS, SOURCES, halves};
-use crate::pass::{Part, Pass, Text};
+use crate::pass::{Alike, Drafts, Part, Pass, Text};
 use crate::products;
 use crate::slots::{Slots, TABLE};
 use crate::weights::{Compressor, Layer};
+use ds41_draft_body::forks::Forks;
 use std::ops::Range;
 
 /// The most rows of a prompt's pass whose entries keep the sign of a zero, as those of a decode pass do.
@@ -76,16 +77,22 @@ struct Making<'a> {
 }
 
 impl Attention {
-    /// The entries of all rows of a pass, of which every rank has all in `rows.input`, from `input` on.
+    /// The entries of all rows of a pass, of which every rank has all in `rows.input`, from `input` on. Decode passes
+    /// have kernels for a few rows. While drafts of theirs may be taken back, the slot also keeps the first token of
+    /// each pair, and what branches have in common goes to the pages of each.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compress_whole(
         &self, on: On<'_>, layer: &Layer, number: usize, which: Range<usize>, input: usize, slots: &mut Slots,
         pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let making = Making::new(on, layer, number, which, self.speeds_of(on.stream, number)?)?;
-        making.multiply(input, 0..making.rows.len(), rows)?;
+        making.multiply(input, 0..making.rows.len(), pass.alike().is_ok(), rows)?;
         making.pool(slots, pass, rows)?;
-        making.write(slots, pass, rows)
+        making.write(slots, pass, rows)?;
+        match pass.alike() {
+            Ok(Alike { drafts: Drafts::Branches, .. }) => making.share_with_branches(slots, pass),
+            _ => Ok(()),
+        }
     }
 
     /// The same if each rank has a block of the rows in `rows.input`, from `input` on. The ring takes what it makes of
@@ -99,7 +106,7 @@ impl Attention {
         let (m, each) = (making.rows.len(), making.rows.len().div_ceil(RANKS));
         let own = (rank * each).min(m)..((rank + 1) * each).min(m);
         let ways = Ways { rank, each, own: own.clone(), beside: beside.then_some((&self.ready, &self.arrived)) };
-        making.multiply(input, own, rows)?;
+        making.multiply(input, own, false, rows)?;
         let texts = pass.texts(making.rows.clone());
         match &texts[..] {
             [text] if !halves(number) => making.share_rows(&ways, text, slots, pass, rows),
@@ -177,26 +184,35 @@ impl<'a> Making<'a> {
         Ok(Self { on, compressor, layer: number, source: source_of(number)?, rows, speeds })
     }
 
-    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any.
-    fn multiply(&self, input: usize, own: Range<usize>, rows: &mut Rows) -> Result<()> {
+    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any. Just these rows
+    /// are in `rows.input`, from `input` on.
+    fn multiply(&self, input: usize, own: Range<usize>, few: bool, rows: &mut Rows) -> Result<()> {
         let (on, places) = (self.on, Places::of(rows));
         let stream = on.stream;
-        let x = |own: &Range<usize>| (input + own.start) * HIDDEN..(input + own.end) * HIDDEN;
-        let keys = stream.read(&rows.input, x(&own))?;
+        let x = input * HIDDEN..(input + own.len()) * HIDDEN;
+        let keys = stream.read(&rows.input, x.clone())?;
         let Some(gate) = &self.compressor.gate else {
             let to = stream.write(&mut rows.shared, places.pooled(own))?;
-            return products::plain_rounded(on, &mut rows.large, keys, &self.compressor.keys, to);
+            return if few {
+                products::plain_few_rounded(on, &mut rows.large, keys, &self.compressor.keys, to)
+            } else {
+                products::plain_rounded(on, &mut rows.large, keys, &self.compressor.keys, to)
+            };
         };
         let to = stream.write(&mut rows.shared, places.keys(own.clone()))?;
-        products::plain(on, &mut rows.large, keys, &self.compressor.keys, to)?;
-        let x = stream.read(&rows.input, x(&own))?;
+        if few {
+            products::plain_few(on, &mut rows.large, keys, &self.compressor.keys, to)?;
+        } else {
+            products::plain(on, &mut rows.large, keys, &self.compressor.keys, to)?;
+        }
+        let x = stream.read(&rows.input, x)?;
         products::plain(on, &mut rows.large, x, gate, stream.write(&mut rows.shared, places.weights(own))?)
     }
 
     /// Makes what becomes entries from the keys of all rows here.
     fn pool(&self, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, .. } = self.on;
-        let (m, places) = (self.rows.len(), Places::of(rows));
+        let (m, places, few) = (self.rows.len(), Places::of(rows), pass.alike().is_ok());
         let (count, pooled) = (m as u32, places.pooled(0..m));
         if !halves(self.layer) {
             return self.norm(slots, pass, rows, pooled, Some(self.rows.clone()));
@@ -243,7 +259,8 @@ impl<'a> Making<'a> {
                 1,
                 &*told.bad,
                 &*told.from,
-                &*stream.nothing()?,
+                // A graph runs in many passes, so its kernels read the number of the one that runs.
+                &*if few { told.pass } else { stream.nothing()? },
                 slots.faults.pass(),
                 u32::MAX,
                 -1,
@@ -265,20 +282,70 @@ impl<'a> Making<'a> {
                 1,
             )?;
         }
+        if pass.alike().is_ok_and(|alike| alike.drafts != Drafts::No) {
+            self.keep_pairs(slots, pass, rows)?;
+        }
         self.norm(slots, pass, rows, pooled, Some(self.rows.clone()))
+    }
+
+    /// Keeps the key and the weight of each row that is the first token of a pair, for when drafts are taken back.
+    /// `rt_csa2_record_spec_even_kernel`.
+    fn keep_pairs(&self, slots: &mut Slots, pass: &Pass, rows: &Rows) -> Result<()> {
+        let On { kernels, stream, .. } = self.on;
+        let (m, places, unsure) = (self.rows.len(), Places::of(rows), &mut slots.unsure);
+        let program = &kernels.draft_body.taps;
+        program.record_evens(
+            stream,
+            &*kernels.two([2, m], [256, 1], |shape| program.prepare_record_evens(shape))?,
+            &*stream.read(&rows.shared, places.keys(0..m))?.of()?,
+            &*stream.read(&rows.shared, places.weights(0..m))?.of()?,
+            &*pass.read(stream, Part::Slots)?,
+            &*pass.read(stream, Part::Positions)?.of()?,
+            &*stream.read(&unsure.base, ..)?,
+            &mut *stream.write(&mut unsure.pairs, ..)?,
+            &mut *stream.write(&mut unsure.pairs_weight, ..)?,
+            &mut *stream.write(&mut unsure.pairs_at, ..)?,
+            m as u32,
+            self.source as u32,
+            1,
+        )?;
+        Ok(())
+    }
+
+    /// Copies the entries that branches have in common with the main draft to the pages of their own slots.
+    /// `rt_fork_sync_prefix_comp_kv_kernel`.
+    fn share_with_branches(&self, slots: &mut Slots, pass: &Pass) -> Result<()> {
+        let On { kernels, stream, .. } = self.on;
+        let program = &kernels.draft_body.forks;
+        program.share_entries(
+            stream,
+            &*kernels.one(8, 256, |shape| program.prepare_share_entries(shape))?,
+            &*pass.read(stream, Part::Branches)?.of::<Forks>()?,
+            &*stream.read(&slots.tables, ..)?,
+            &mut *stream.nothing_mut()?,
+            &mut *stream.write(&mut slots.entries, ..)?.of()?,
+            &mut *stream.nothing_mut()?,
+            &mut *stream.write(&mut slots.keys, ..)?.of()?,
+            self.source as u32,
+            self.ratio(),
+            TABLE as u32,
+        )?;
+        Ok(())
     }
 
     /// Puts what becomes entries where the slots' pages say. Rows of a long pass are coded in another way than those of
     /// a short one, or of one that a rank has shared: a zero loses its sign, and keys are coded twice. As this rounds
-    /// them twice too, the keys before in the same page have to follow.
+    /// them twice too, the keys before in the same page have to follow. Decode passes write entries as a long one does,
+    /// but one at a time and with keys that are coded once.
     fn write(&self, slots: &mut Slots, pass: &Pass, rows: &Rows) -> Result<()> {
         let On { kernels, stream, .. } = self.on;
-        let (m, exact) = (self.rows.len(), pass.rows() <= EXACT && pass.images().is_none());
+        let (m, few) = (self.rows.len(), pass.alike().is_ok());
+        let exact = !few && pass.rows() <= EXACT && pass.images().is_none();
         let texts = pass.texts(self.rows.clone());
         let part = |part| pass.read_rows(stream, part, self.rows.clone());
         let pooled = stream.read(&rows.shared, Places::of(rows).pooled(0..m))?;
         slots.hide(stream, self.source)?;
-        if let ([text], true) = (&texts[..], m >= EIGHT && !exact) {
+        if let ([text], true) = (&texts[..], m >= EIGHT && !exact && !few) {
             let ratio = self.ratio() as usize;
             let (first, count) = (text.from / ratio, (m + text.from % ratio) / ratio);
             if first % PAGE != 0 {
@@ -579,8 +646,8 @@ impl<'a> Making<'a> {
     ) -> Result<()> {
         let On { kernels, stream, .. } = self.on;
         let m = pooled.len() / (HEAD_WIDTH * 2);
-        let texts = pass.texts(self.rows.clone());
-        let alone = texts.iter().all(|text| text.slot == texts[0].slot);
+        let (texts, few) = (pass.texts(self.rows.clone()), pass.alike().is_ok());
+        let alone = !few && texts.iter().all(|text| text.slot == texts[0].slot);
         let part = |part, wanted: bool| match &of {
             Some(of) if wanted => pass.read_rows(stream, part, of.clone()),
             _ => stream.nothing(),
@@ -602,7 +669,8 @@ impl<'a> Making<'a> {
             slots.faults.pass(),
             &*told.from,
             &*part(Part::Positions, true)?.of()?,
-            &*stream.nothing()?,
+            // Graphs run in many passes.
+            &*if few { told.pass } else { stream.nothing()? },
         )?;
         Ok(())
     }

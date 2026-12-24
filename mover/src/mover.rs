@@ -93,7 +93,7 @@ impl Loaded {
         let layers = Layers::new(&device, on, &weights, most)?;
         let engram = Engram::new(&device, most, rank as usize, Rc::clone(&store))?;
         let passes = Passes::new(&device, &kernels, &weights)?;
-        let drafter = Drafter::new(&device, most)?;
+        let drafter = Drafter::new(&device, on, &weights)?;
         device.settle()?;
         store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
         let tables = Tables::new(pages, most);
@@ -115,6 +115,9 @@ impl Obey for Mover {
                 return Ok(Answer::Done);
             }
         };
+        if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
+            all.drafter.moves_on();
+        }
         let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
@@ -133,6 +136,7 @@ impl Obey for Mover {
                 drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
+            Order::Follow { before, token, wanted } => return drafter::follow(all, before, token, wanted),
             Order::Cut { slots } => return branches::cut(all, &slots),
             Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
@@ -140,12 +144,20 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 drafter::catch_up(all)?;
                 all.slots.keep(&all.gpu.stream, slot as usize, length, number)?;
+                // Rows that came over the ring just now may be in it.
+                all.gpu.ring.check()?;
+                drafter::keep(all, slot, number);
             }
             Order::Restore { slot, length, number } => {
                 pause::check_whole(all, [slot])?;
-                all.slots.restore(stream, slot as usize, length, number)?;
+                drafter::catch_up(all)?;
+                all.slots.restore(&all.gpu.stream, slot as usize, length, number)?;
+                drafter::restore(all, slot, number)?;
             }
-            Order::Forget { numbers } => numbers.into_iter().try_for_each(|number| all.slots.forget(number))?,
+            Order::Forget { numbers } => {
+                numbers.iter().for_each(|&number| drafter::forget_kept(all, number));
+                numbers.into_iter().try_for_each(|number| all.slots.forget(number))?
+            }
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample(all, &slots),

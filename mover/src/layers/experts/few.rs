@@ -34,11 +34,11 @@ const TIDE_ROOMS: [usize; 2] = [232, 328];
 const CIRCLE: usize = 256;
 
 /// What these kernels need besides.
-pub(super) struct Few {
+pub(crate) struct Few {
     /// The first step of the shared product before it is in fp8, and how many blocks have made parts of it.
     /// `d_sh_p12_scratch` and `d_sh_p12_ctr`.
-    sums: Buffer<f32>,
-    arrived: Buffer<u32>,
+    pub(crate) sums: Buffer<f32>,
+    pub(crate) arrived: Buffer<u32>,
     /// `d_moe_lpt_state`.
     counts: Buffer<u32>,
     layers: Vec<Layer>,

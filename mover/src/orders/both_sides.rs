@@ -5,7 +5,7 @@
 //!     bazel build //tests/orders_run && ORDERS_RUN=$PWD/bazel-bin/tests/orders_run/orders_run \
 //!         sh -c 'cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib both_sides -- --ignored'
 
-use super::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
+use super::{Answer, Asked, Branch, Cut, Drafting, Drafts, Guess, Order, Sample, Sampling};
 use crate::pipe;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -47,6 +47,11 @@ impl Random {
         }
     }
 
+    /// The same from 1 on, where 0 is a mistake.
+    fn from_1_to(&mut self, end: u32) -> u32 {
+        if self.one_in(40) { 0 } else { self.up_to(end).max(1) }
+    }
+
     /// The bits of a float from 0 to 1, or of another one.
     fn float(&mut self) -> u32 {
         let odd = [-0.0, 1.0, 0.0, 1.5, f32::MAX, f32::INFINITY, f32::NAN, -1.0, f32::MIN_POSITIVE, 1.0 + f32::EPSILON];
@@ -78,7 +83,7 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        match self.below(17) {
+        match self.below(18) {
             0 => Order::Load {
                 rank: self.up_to(3),
                 rows: self.pick(&[8192, 16384, 16384, 0]),
@@ -96,13 +101,13 @@ impl Random {
                 work: self.list(u32::MAX),
             },
             5 => {
-                let count = self.up_to(8);
+                let count = self.from_1_to(8);
                 let slots = self.slots();
                 let drafting = |slot| Drafting {
                     slot,
                     token: self.up_to(VOCABULARY - 1),
-                    position: self.up_to(LONGEST - 1),
-                    depth: self.up_to(count),
+                    position: self.from_1_to(LONGEST - 1),
+                    depth: self.from_1_to(count),
                     sample: self.sample(),
                 };
                 Order::Draft { count, slots: slots.into_iter().map(drafting).collect() }
@@ -144,8 +149,22 @@ impl Random {
                 let last = LONGEST - tokens.len() as u32;
                 Order::Ahead { slot: self.up_to(63), from: self.up_to(last), tokens }
             }
+            16 => {
+                let wanted = self.up_to(2);
+                Order::Follow { before: self.up_to(7), token: self.up_to(VOCABULARY - 1), wanted }
+            }
             _ => Order::Stop,
         }
+    }
+
+    fn guesses(&mut self) -> Vec<Guess> {
+        let tokens = self.maybe_tokens();
+        tokens.into_iter().map(|token| Guess { token, chance: self.float() }).collect()
+    }
+
+    fn maybe_tokens(&mut self) -> Vec<Option<u32>> {
+        let tokens = self.list(VOCABULARY).into_iter();
+        tokens.map(|token| if token % 9 == 0 { None } else { Some(token) }).collect()
     }
 
     fn rising(&mut self) -> Vec<u32> {
@@ -163,11 +182,14 @@ impl Random {
         match self.below(6) {
             0 => Answer::Done,
             1 => Answer::Full,
-            2 => {
-                let tokens = self.list(VOCABULARY).into_iter();
-                Answer::Tokens(tokens.map(|token| if token % 9 == 0 { None } else { Some(token) }).collect())
-            }
-            3 | 4 => Answer::Drafts { tokens: self.list(VOCABULARY), sure: self.list(u32::MAX) },
+            2 => Answer::Tokens(self.maybe_tokens()),
+            3 | 4 => Answer::Drafts(Drafts {
+                tokens: self.maybe_tokens(),
+                sure: self.list(u32::MAX),
+                seen: self.list(u32::MAX),
+                other: self.guesses(),
+                after: self.guesses(),
+            }),
             _ => Answer::Failed(self.pick(&["", "a", "no", "GPU", "gone", "Spark", "the GPU is \u{fffd} broken", "zu heiß"]).into()),
         }
     }
@@ -219,6 +241,30 @@ fn list(said: &mut &[u8]) -> Vec<u32> {
     (0..word(said)).map(|_| word(said)).collect()
 }
 
+fn maybe_token(said: &mut &[u8]) -> Option<u32> {
+    Some(word(said)).filter(|&token| token != u32::MAX)
+}
+
+fn maybe_tokens(said: &mut &[u8]) -> Vec<Option<u32>> {
+    (0..word(said)).map(|_| maybe_token(said)).collect()
+}
+
+/// The program says how many there are, and not how many words they have.
+fn guesses(said: &mut &[u8]) -> Vec<Guess> {
+    (0..word(said)).map(|_| Guess { token: maybe_token(said), chance: word(said) }).collect()
+}
+
+/// The kinds of orders, and where each has its counts. The first place is for all others.
+const KINDS: usize = 19;
+
+fn place(kind: u32) -> usize {
+    match kind {
+        1..=17 => kind as usize,
+        56 => 18,
+        _ => 0,
+    }
+}
+
 #[test]
 #[ignore = "needs ORDERS_RUN"]
 fn both_sides_know_the_same_orders() {
@@ -235,7 +281,7 @@ fn both_sides_know_the_same_orders() {
         messages.push(words);
     }
     let said = ask(&messages.iter().map(|words| (0, bytes(words))).collect::<Vec<_>>());
-    let (mut said, mut taken, mut refused) = (&said[..], [0; 18], [0; 18]);
+    let (mut said, mut taken, mut refused) = (&said[..], [0; KINDS], [0; KINDS]);
     for words in &messages {
         let there = list(&mut said);
         // The mover reads a head and as many words as it says, so a message with another number of words is none.
@@ -243,7 +289,7 @@ fn both_sides_know_the_same_orders() {
         let here = if whole { Order::read(words[0], &words[2..]).ok() } else { None };
         // The engine only gives names in ASCII.
         let here = here.filter(|order| !matches!(order, Order::Load { pack, .. } if !pack.is_ascii()));
-        let kind = words.first().map_or(0, |&kind| if kind < 18 { kind as usize } else { 0 });
+        let kind = words.first().map_or(0, |&kind| place(kind));
         match here {
             Some(_) => {
                 assert_eq!(&there, words, "the engine doesn't write an order that the mover takes");
@@ -259,7 +305,7 @@ fn both_sides_know_the_same_orders() {
     println!("taken, for each kind: {:?}\nrefused: {:?}", &taken[1..], &refused[1..]);
     assert!(taken[1..].iter().all(|&count| count > 1000), "too few orders that both take");
     let some = |kind: usize| refused[kind] > 100;
-    assert!((1..18).all(some), "too few orders that both refuse");
+    assert!((1..KINDS).all(some), "too few orders that both refuse");
 }
 
 #[test]
@@ -298,7 +344,10 @@ fn both_sides_know_the_same_answers() {
         let here = pipe::read(&mut &came[..]).ok().flatten().and_then(|(kind, words)| Answer::read(kind, &words).ok());
         let in_vocabulary = match &here {
             Some(Answer::Tokens(tokens)) => tokens.iter().flatten().all(|&token| token < VOCABULARY),
-            Some(Answer::Drafts { tokens, .. }) => tokens.iter().all(|&token| token < VOCABULARY),
+            Some(Answer::Drafts(drafts)) => {
+                let others = drafts.other.iter().chain(&drafts.after).map(|guess| guess.token);
+                drafts.tokens.iter().copied().chain(others).flatten().all(|token| token < VOCABULARY)
+            }
             _ => true,
         };
         if result == 0 {
@@ -310,11 +359,14 @@ fn both_sides_know_the_same_answers() {
         let there = match word(&mut said) {
             1 => Answer::Done,
             2 => Answer::Full,
-            3 => {
-                let tokens = list(&mut said).into_iter();
-                Answer::Tokens(tokens.map(|token| Some(token).filter(|&token| token != u32::MAX)).collect())
-            }
-            4 => Answer::Drafts { tokens: list(&mut said), sure: list(&mut said) },
+            3 => Answer::Tokens(maybe_tokens(&mut said)),
+            4 => Answer::Drafts(Drafts {
+                tokens: maybe_tokens(&mut said),
+                sure: list(&mut said),
+                seen: list(&mut said),
+                other: guesses(&mut said),
+                after: guesses(&mut said),
+            }),
             _ => {
                 let count = word(&mut said) as usize;
                 let (text, rest) = said.split_at(count);

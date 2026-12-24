@@ -268,7 +268,7 @@ pub fn keep_window(
     let On { kernels, stream, .. } = on;
     let (all, m) = (half.from..half.end, half.rows());
     let in_a_row = pass.texts(all.clone()).len() == 1;
-    let values = stream.read(&rows.shared, keys)?;
+    let values = stream.read(&rows.shared, keys.clone())?;
     let (of_slots, positions) =
         (pass.read_rows(stream, Part::Slots, all.clone())?, pass.read_rows(stream, Part::Positions, all)?.of()?);
     if in_a_row && m > WINDOW && half.kept() > 0 {
@@ -286,18 +286,30 @@ pub fn keep_window(
         )?;
         return Ok(());
     }
-    let program = &kernels.attention.commit_bf16_window;
+    drop((values, of_slots, positions));
+    commit(on, half.layer, half.from..half.end, keys, m > 1 && (in_a_row || m <= WINDOW), slots, pass, rows)
+}
+
+/// The same with a kernel that takes every row. If rows are `ordered`, some of them may be of the same slot, and only
+/// the last ones for a place in the window count. `rt_kv_win_ring_commit_kernel`.
+#[allow(clippy::too_many_arguments)]
+pub fn commit(
+    on: On<'_>, layer: usize, all: Range<usize>, keys: Range<usize>, ordered: bool, slots: &mut Slots, pass: &Pass,
+    rows: &Rows,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let (m, program) = (all.len(), &kernels.attention.commit_bf16_window);
     program.commit_bf16_window(
         stream,
         &*kernels.two([HEAD_WIDTH / 256, m], [256, 1], |shape| program.prepare_commit_bf16_window(shape))?,
-        &*values.of()?,
-        &*of_slots,
-        &*positions,
+        &*stream.read(&rows.shared, keys)?.of()?,
+        &*pass.read_rows(stream, Part::Slots, all.clone())?,
+        &*pass.read_rows(stream, Part::Positions, all)?.of()?,
         &mut *stream.write(&mut slots.ring, ..)?,
         m as u32,
-        half.layer as u32,
+        layer as u32,
         LAYERS as u32,
-        (m > 1 && (in_a_row || m <= WINDOW)) as u32,
+        ordered as u32,
     )?;
     Ok(())
 }

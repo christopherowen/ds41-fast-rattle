@@ -7,11 +7,14 @@ built=$1; obj=$2; pack=$3; trace=$4; program=${5:-$built/original}
 if [ $# -gt 5 ]; then arguments=("${@:6}"); else arguments=("$pack" "$trace"); fi
 [ -f "$pack" ] || python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}"
 # What a Spark has left when the weights are loaded and the cache for Engram is full.
-cat > "$built/meminfo" <<END
+meminfo=$(mktemp "$built/meminfo.XXXXXX")
+cat > "$meminfo" <<END
 MemTotal:       125513728 kB
 MemFree:        ${AVAILABLE_KB:-32000000} kB
 MemAvailable:   ${AVAILABLE_KB:-32000000} kB
 END
+# In one step, since others may read it now.
+chmod 644 "$meminfo"; mv -f "$meminfo" "$built/meminfo"
 [ -f "$obj/mesh.o.ptx" ] && mesh=":$obj/mesh.o.ptx"
 exec env -i PATH="$PATH" LD_LIBRARY_PATH="$built" TRACE_MEMINFO="$built/meminfo" TRACE_FAIL="$TRACE_FAIL" \
   TRACE_OUT="$TRACE_OUT" \

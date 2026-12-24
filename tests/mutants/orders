@@ -75,9 +75,9 @@ are_slots(slots) && distinct(slots)
 =>
         if byte >= 128 {
 ----
-one.position < LONGEST && one.depth <= count
+0 < one.position && one.position < LONGEST
 =>
-one.position <= LONGEST && one.depth <= count
+0 < one.position && one.position <= LONGEST
 ----
 one.length <= LONGEST && one.rows <= one.length
 =>
@@ -124,12 +124,20 @@ words.extend_from_copies(&[*rank, *rows, *slab, *pages, if *checks { 1 } else { 
 =>
 count / 4).as_slice()
 ----
-        4 => Answer::Drafts { tokens: read_list(words), sure: read_list(list_rest(words)) },
+        sure: read_list(second),
 =>
-        4 => Answer::Drafts { tokens: read_list(list_rest(words)), sure: read_list(words) },
+        sure: read_list(third),
 ----
+        let fits = match token {
             Some(token) => token < VOCABULARY,
 =>
+        let fits = match token {
+            Some(token) => token <= VOCABULARY,
+----
+        let fits = match one.token {
+            Some(token) => token < VOCABULARY,
+=>
+        let fits = match one.token {
             Some(token) => token <= VOCABULARY,
 ----
         Answer::Full => match order {
@@ -139,3 +147,75 @@ count / 4).as_slice()
         Answer::Full => match order {
             Order::Map { .. } => true,
             _ => true,
+----
+ && experts.len() <= (ROUTES * ROUTED) as usize
+=>
+
+----
+            && experts.len() % ROUTED as usize == 0,
+=>
+,
+----
+            Some(expert) => expert < EXPERTS,
+=>
+            Some(expert) => expert <= EXPERTS,
+----
+half(*first) + 65_536 * half(*second)
+=>
+half(*second) + 65_536 * half(*first)
+----
+    if half == NO_EXPERT { None } else { Some(half) }
+=>
+    if half >= EXPERTS { None } else { Some(half) }
+----
+experts.push(expert_of(word / 65_536));
+=>
+experts.push(expert_of(word % 65_536));
+----
+            push_list(&mut words, seen.as_slice());
+            push_likely(&mut words, others.as_slice());
+=>
+            push_likely(&mut words, others.as_slice());
+            push_list(&mut words, seen.as_slice());
+----
+    words.push(2 * all.len() as u32);
+
+=>
+    words.push(all.len() as u32);
+
+----
+ && all_likely_fit(next.as_slice())
+=>
+
+----
+        seen: read_list(third),
+=>
+        seen: read_list(second),
+----
+if is_one { (2 * all, goes_on(*count, others.as_slice())) }
+=>
+if is_one { (all, goes_on(*count, others.as_slice())) }
+----
+next.len() == more
+=>
+ true
+----
+seen.len() == all && others.len() == 0 && next.len() == 0
+=>
+others.len() == 0 && next.len() == 0
+----
+1 <= *wanted && *wanted <= 2
+=>
+1 <= *wanted
+----
+*before + 1 + *wanted <= DEEPEST
+=>
+*before + *wanted <= DEEPEST
+----
+0 < one.position && one.position < LONGEST
+=>
+one.position < LONGEST
+----
+0 < one.depth && one.depth <= count
+=>
+one.depth <= count

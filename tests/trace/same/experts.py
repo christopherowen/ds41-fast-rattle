@@ -106,8 +106,11 @@ def first_step(l):
     row, inner, count, work, some = l.arguments[14:]
     assert (l.template[0], row, inner) == ('16', str(ROW), str(INNER)) or l.template[0] == '8'
     name = f'first_{l.template[0]}' + '_early' * (l.template[1] == 'true')
-    return name, [*before, *tables(*at), made[0], '~', made[1], '~', INNER, count, 1, work, 1,
-                  *([some, EXPERTS] if some != '0' else same.nothing)]
+    given = [*before, *tables(*at), made[0], '~', made[1], '~', INNER, count, 1, work, 1,
+             *([some, EXPERTS] if some != '0' else same.nothing)]
+    # The drafter's layers have fewer experts.
+    fewer = {EXPERTS: 128, EXPERTS + 1: 129} if at[0].startswith('mtp.') else {}
+    return name, [fewer.get(it, it) for it in given]
 
 @same.launch('rt_moe_decode_w1w3_p15i_k16seq_kernel')
 def first_step_of_one(l):
@@ -133,6 +136,7 @@ def sink(of):
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
 def first_step_at_once(l):
     # The kernel would tell `down_early` itself that it may start. `cuda-core` can't launch it so.
+    same.signals += 'signals' in l.marks
     l.marks = [mark for mark in l.marks if mark not in ('signals',) and not mark.startswith('ev_')]
     before, at, made = first(l)
     row, inner, count, counts, to = l.arguments[14:]
@@ -214,54 +218,12 @@ def gate_rows(l):
     m = int(m)
     return 'gate_32_rows', [*rows(x, scales, m), *gates(w), *middle(codes, code_scales, m), m, INNER]
 
-def packed(view):
-    """The parts of a packed matrix, which has 5120 columns of 576 numbers here."""
-    panels, _, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
-    name = panels.removesuffix('.z2b+256')
-    assert (starts, bases, scales) == (f'{name}.z2b+2212096', f'{name}.z2b+2222592', f'{name}.z2b+2222592')
-    assert (n, k, how[:2]) == (str(ROW), str(INNER), ['1', '1'])
-    return name, [f'{name}.panels', ROW * INNER // 512 * 96, '~', '~', f'{name}.starts', ROW // 2 + 1], [
-        f'{name}.scales', ROW * INNER // 1024], int(frequent)
-
 @same.launch('wide')
 def apart(l):
     x, scales, view, out, m, room, groups = l.arguments
     assert l.template == ['576u', 'false']
-    m, (_, extra, small, frequent) = int(m), packed(view)
+    m, (extra, small, frequent, _) = int(m), same.packed(view)
     return 'apart_576', [*middle(x, scales, m, 4), *extra, *small, frequent, ROW, out, m * ROW, m, room, groups]
-
-def unpacked(l, name, x, scales, view, out, m, room, turning):
-    m, (_, extra, small, frequent) = int(m), packed(view)
-    return name, [*middle(x, scales, m, 16), *extra, *same.nothing, *small, frequent, INNER, 1, 1, out, m * ROW, 0,
-                  m, ROW, INNER, INNER, ROW, ROW, room, turning, *same.nothing * 4, 0, 0, 0, 0,
-                  *same.nothing * 2, 0, *same.nothing * 4]
-
-@same.launch('z2b_mxfp8_decode_tide_sma_kernel')
-def tide(l):
-    x, scales, view, out, m, n, k, *rest = l.arguments
-    is_bf16, _, high, room, _, is_odd, turns, _, early = l.template
-    assert (is_bf16, is_odd, turns, n, k) == ('false', 'true', '0', str(ROW), str(INNER))
-    room = int(room[:-1]) + 8
-    l.grid, l.shared = '160', str(16 * room)
-    return unpacked(l, f'tide_{high}_odd' + '_early' * (early == 'true'), x, scales, view, out, m, room, 0)
-
-@same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
-def many(l):
-    x, scales, view, out, m, *rest = l.arguments
-    is_bf16, warps, tiles, room, _, early = l.template
-    assert (is_bf16, warps, early) == ('false', '4', 'false')
-    room = [648, 1608, 256][int(room)]
-    l.shared = str(16 * room)
-    return unpacked(l, f'many_{16 * int(tiles)}_any', x, scales, view, out, m, room, int(room == 256))
-
-@same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
-def dense(l):
-    x, scales, w, w_scales, out, m, n, k, *rest = l.arguments
-    if (l.template[5], n, k) != ('0', str(ROW), str(INNER)): return '?attention', []
-    assert l.template[1:5] == ['4', '2', '6', '2'] and rest[:8] == ['0', '0', k, k, '0', n, '0', '0']
-    m, steps = int(m), INNER // 32
-    return f'floats_{l.template[8]}_by_6', [*middle(x, scales, m, 16), *matrix(w, w_scales, ROW, 1), out, m * ROW, m, n,
-                                            steps, 0, 0, steps, steps, 0, n, 0, 0, 1]
 
 # ---------------------------------------------------------------- the start
 # A table of the experts' matrices has slices here, with a length after each address: 16 bytes for each expert.
@@ -285,23 +247,19 @@ def table_of_scales(l):
     l.stream = 'stream'  # ds41-fast makes one for each table, and waits for it.
     return 'table_of_scales', [words, EXPERTS, f'{words}+{8 * EXPERTS}', EXPERTS * ROW, *tables(scales, starts)]
 
-@same.launch('z2b_verify_roundtrip_gpu_kernel')
-def compare_unpacked(l):
-    view, weight, scale, wrong = l.arguments
-    if '.shared_experts.w2.' not in view: return '?attention', []
-    name, extra, small, frequent = packed(view)
-    return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, INNER, 1, 1, weight, ROW * INNER // 4,
-                                scale, ROW * INNER // 1024, f'{name}.wrong', 1]
-
 same.only('rust', r'^(allocate device|copy h2d) \S+\.ffn\.experts\.w2\.words_at ', "the kernels check the lengths",
           'start')
-same.only('rust', r'^(allocate device|free device|fill|copy d2h host <-) \S+\.shared_experts\.w2\.wrong\b',
-          "ds41-fast has one number for what is wrong with any packed matrix, and here each has its own", 'start')
-same.only('rust', r'^copy d2h host <- \S+\.shared_experts\.w2\.(weight|scale) ',
-          "`start` compares only lines about what it makes, and these read weights", 'start')
-
 same.only('rust', r'^([|>] )?record ev_w1w3_pdl\[',
           "`cuda-core` has no launch with an event that the kernel itself signals")
+
+# So each of these launches is two steps of a graph here.
+same.signals = 0
+def none_yet(line):
+    same.signals = 0
+    return line[0]
+same.line(r'^capture graph', none_yet, "the launches from here on that signal an event are counted")
+same.line(r'^(captured graph\d+ steps )(\d+)$', lambda line: line[1] + str(int(line[2]) + same.signals),
+          "a launch that signals an event is two steps here")
 
 # ---------------------------------------------------------------- what is here
 PASSES = '(prefill|decode|verify|fork).*|resume|image'

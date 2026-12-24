@@ -22,7 +22,7 @@ use crate::pass::{Part, Pass};
 use crate::slots::{Slots, TABLE};
 use crate::work::LONGEST;
 use ds41_attention::key_scores::KeyPage;
-use ds41_attention::top_keys::Query;
+use ds41_attention::top_keys::{Groups, Query};
 use ds41_common::Quad;
 use std::ops::Range;
 
@@ -128,6 +128,8 @@ struct Scan {
     rank: Option<usize>,
     /// Whether pages may be left out in which no key can be good enough.
     screens: bool,
+    /// Whether the rows of a block may be of several slots. Those that have a page in common read it once.
+    forks: bool,
 }
 
 /// What the kernels keep for themselves.
@@ -197,7 +199,8 @@ impl Search {
             // A block only does rows of one slot.
             for (_, text) in asking.texts {
                 for (first, rows_here) in tiles(text.clone(), AT_ONCE) {
-                    let scan = Scan { first, rows: rows_here, width: width(rows_here), rank: None, screens };
+                    let width = width(rows_here);
+                    let scan = Scan { first, rows: rows_here, width, rank: None, screens, forks: false };
                     self.write_down(on, asking, scan, slots, rows, to)?;
                 }
             }
@@ -221,7 +224,8 @@ impl Search {
             let count = EXCHANGED.min(asking.count() - start);
             for (first, rows_here) in tiles(start..start + count, AT_ONCE) {
                 let screens = halves(asking.layer);
-                let scan = Scan { first, rows: rows_here, width: width(rows_here), rank: Some(rank), screens };
+                let width = width(rows_here);
+                let scan = Scan { first, rows: rows_here, width, rank: Some(rank), screens, forks: false };
                 self.write_down(on, asking, scan, slots, rows, to)?;
             }
             let (own, all) = (..count * TOP, ..RANKS * count * TOP);
@@ -258,7 +262,7 @@ impl Search {
         let pages = asking.entries.div_ceil(PAGE);
         for first in (0..asking.count()).step_by(AT_ONCE) {
             let count = AT_ONCE.min(asking.count() - first);
-            let scan = Scan { first, rows: count, width: 8, rank: None, screens: false };
+            let scan = Scan { first, rows: count, width: 8, rank: None, screens: false, forks: false };
             let parts = pages.div_ceil(1023).max(BUDGET / count.div_ceil(8)).min(pages);
             self.score(on, asking, scan, slots, rows, to, parts, false, false)?;
             let parts = (BUDGET / count).max(1).min(asking.entries.div_ceil(4096));
@@ -271,7 +275,6 @@ impl Search {
     fn write_down(
         &mut self, on: On<'_>, asking: &Asking<'_>, scan: Scan, slots: &Slots, rows: &mut Rows, to: &mut Chosen<'_>,
     ) -> Result<()> {
-        let On { kernels, stream, .. } = on;
         let Pages { first, count: pages } = Pages::of(asking.entries, scan.rank);
         check!(pages > 0, "a rank has none of {} entries", asking.entries);
         let keys = pages * PAGE;
@@ -281,26 +284,132 @@ impl Search {
         // The best 512 of some keys say what the others at least need. A page whose scales are too small has none such.
         if scan.screens && keys > SEEDS * PAGE {
             self.score(on, asking, scan, slots, rows, to, SEEDS, true, false)?;
-            let program = &kernels.attention.find_cutoffs;
-            program.find_cutoffs(
-                stream,
-                &*kernels.one(scan.rows, 256, |shape| program.prepare_find_cutoffs(shape))?,
-                &*stream.read(&self.histogram, ..scan.rows * BINS)?,
-                &*stream.read(&rows.shared, part(&asking.queries.coded, asking.count(), &scan)?)?.of::<Query>()?,
-                &*stream.read(&rows.shared, part(&asking.queries.counts, asking.count(), &scan)?)?.of()?,
-                &*asking.positions(stream, scan.first..scan.first + scan.rows)?,
-                asking.ratio() as u32,
-                (first * PAGE) as i32,
-                keys as i32,
-                &mut *stream.write(&mut self.tie_places, ..)?,
-                &*stream.nothing()?,
-            )?;
+            self.find_cutoffs(on, asking, scan, first * PAGE, keys, None, rows)?;
             self.score(on, asking, scan, slots, rows, to, parts, false, true)?;
         } else {
             self.score(on, asking, scan, slots, rows, to, parts, false, false)?;
         }
         let parts = (48 / scan.rows).max(1).min(keys.div_ceil(4096));
         self.take(on, asking, scan, rows, to, parts)
+    }
+
+    /// Finds which scores a key needs at least to be among the best of a row, after some pages have been read. The rows
+    /// may be in groups of a slot.
+    #[allow(clippy::too_many_arguments)]
+    fn find_cutoffs(
+        &mut self, on: On<'_>, asking: &Asking<'_>, scan: Scan, first: usize, keys: usize,
+        groups: Option<Read<'_, Groups>>, rows: &Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let program = &kernels.attention.find_cutoffs;
+        program.find_cutoffs(
+            stream,
+            &*kernels.one(scan.rows, 256, |shape| program.prepare_find_cutoffs(shape))?,
+            &*stream.read(&self.histogram, ..scan.rows * BINS)?,
+            &*stream.read(&rows.shared, part(&asking.queries.coded, asking.count(), &scan)?)?.of::<Query>()?,
+            &*stream.read(&rows.shared, part(&asking.queries.counts, asking.count(), &scan)?)?.of()?,
+            &*asking.positions(stream, scan.first..scan.first + scan.rows)?,
+            asking.ratio() as u32,
+            first as i32,
+            keys as i32,
+            &mut *stream.write(&mut self.tie_places, ..)?,
+            &*match groups {
+                Some(groups) => groups,
+                None => stream.nothing()?,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// For rows of a decode pass, which may be of any slots. The launches are the same for every pass that is `Alike`:
+    /// the kernels find out themselves how many pages a row has. Up to eight rows are in one block. More of them are in
+    /// groups of the same slot, 16 at a time, and the pass knows which ones.
+    #[allow(clippy::too_many_arguments)]
+    pub fn few(
+        &mut self, on: On<'_>, asking: &Asking<'_>, some_far: bool, pass: &Pass, slots: &Slots, rows: &mut Rows,
+        to: &mut Chosen<'_>,
+    ) -> Result<()> {
+        const TOGETHER: usize = 8;
+        if asking.layer > BLOCKS_FROM && some_far {
+            return self.among_blocks(on, asking, slots, rows, to);
+        }
+        let (m, screens, longest) = (asking.count(), halves(asking.layer), LONGEST as usize);
+        if m <= TOGETHER {
+            let width = width(m);
+            let scan = Scan { first: 0, rows: m, width, rank: None, screens, forks: width > 1 };
+            if screens {
+                self.score(on, asking, scan, slots, rows, to, SEEDS, true, false)?;
+                self.find_cutoffs(on, asking, scan, 0, longest, None, rows)?;
+            }
+            let parts = if some_far { 96 } else { 48 };
+            self.score(on, asking, scan, slots, rows, to, parts, false, screens)?;
+            return self.take(on, asking, scan, rows, to, (48 / m).clamp(1, 8));
+        }
+        for first in (0..m).step_by(AT_ONCE) {
+            let scan = Scan { first, rows: AT_ONCE.min(m - first), screens, ..Scan::default() };
+            if screens {
+                self.score_groups(on, asking, scan, pass, slots, rows, to, true)?;
+                self.find_cutoffs(on, asking, scan, 0, longest, Some(pass.groups(on.stream, first / AT_ONCE)?), rows)?;
+            }
+            self.score_groups(on, asking, scan, pass, slots, rows, to, false)?;
+            self.take(on, asking, scan, rows, to, (48 / scan.rows).clamp(1, 8))?;
+        }
+        Ok(())
+    }
+
+    /// `score` for rows in groups. Each group gets some of the blocks, and its own width.
+    /// `lctx_csa2_indexer_grouped_radix_score_kernel`.
+    #[allow(clippy::too_many_arguments)]
+    fn score_groups(
+        &mut self, on: On<'_>, asking: &Asking<'_>, scan: Scan, pass: &Pass, slots: &Slots, rows: &mut Rows,
+        to: &mut Chosen<'_>, seeds: bool,
+    ) -> Result<()> {
+        // The blocks for all groups together, and for each at least and at most. A block can't count more than 1023
+        // pages of the longest text.
+        let [budget, least, most] = if seeds { [256, 1, SEEDS] } else { [96, TABLE.div_ceil(1023), 96] };
+        let On { kernels, stream, .. } = on;
+        let (here, count) = (scan.first..scan.first + scan.rows, asking.count());
+        let reads = [part(&asking.queries.coded, count, &scan)?, part(&asking.queries.counts, count, &scan)?];
+        let scores = Scores::of(rows).all;
+        let ([coded, counts], [scores]) = stream.parts(&mut rows.shared, reads, [scores])?;
+        let (at, blocks) = (after(to.at, scan.first, scan.rows), budget.max(scan.rows * least).min(scan.rows * most));
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $cutoffs:expr) => {{
+                let program = &kernels.attention.$name;
+                program.$name(
+                    stream,
+                    &*kernels.one(blocks, 256, |shape| program.$prepare(shape))?,
+                    &*coded.of::<Query>()?,
+                    &*counts.of()?,
+                    &*asking.slots(stream, here.clone())?,
+                    &*asking.positions(stream, here.clone())?,
+                    &*stream.read(&slots.tables, ..)?,
+                    &*stream.read(&slots.keys, ..)?.of::<KeyPage>()?,
+                    &mut *scores.of()?,
+                    &mut *stream.write(&mut self.histogram, ..scan.rows * BINS)?,
+                    &mut *stream.write(to.tops, of(&at, TOP))?,
+                    &mut *stream.write(to.counts, at)?.of()?,
+                    &mut *stream.write(to.block_counts, after(to.blocks_at, here.start, scan.rows))?.of()?,
+                    &*pass.groups(stream, scan.first / AT_ONCE)?,
+                    budget as u32,
+                    least as u32,
+                    most as u32,
+                    asking.layer as i32,
+                    asking.source as u32,
+                    asking.ratio() as u32,
+                    TABLE as u32,
+                    LONGEST,
+                    seeds as u32,
+                    &*$cutoffs,
+                )?
+            }};
+        }
+        if scan.screens && !seeds {
+            launch!(score_groups_screened, prepare_score_groups_screened, stream.read(&self.tie_places, ..)?)
+        } else {
+            launch!(score_groups, prepare_score_groups, stream.nothing()?)
+        }
+        Ok(())
     }
 
     /// Writes down the scores of each row, and counts them.
@@ -348,6 +457,20 @@ impl Search {
                     &*if screened { stream.read(&self.tie_places, ..)? } else { stream.nothing()? },
                 )?
             }};
+        }
+        if scan.forks {
+            match (scan.width, screened) {
+                (2, false) => launch!(score_2_forks, prepare_score_2_forks, 256),
+                (2, true) => launch!(score_2_forks_screened, prepare_score_2_forks_screened, 256),
+                (4, false) => launch!(score_4_forks, prepare_score_4_forks, 256),
+                (4, true) => launch!(score_4_forks_screened, prepare_score_4_forks_screened, 256),
+                (6, false) => launch!(score_6_forks, prepare_score_6_forks, 192),
+                (6, true) => launch!(score_6_forks_screened, prepare_score_6_forks_screened, 192),
+                (8, false) => launch!(score_8_forks, prepare_score_8_forks, 256),
+                (8, true) => launch!(score_8_forks_screened, prepare_score_8_forks_screened, 256),
+                (width, _) => check!(false, "blocks of {width} rows of several slots"),
+            }
+            return Ok(());
         }
         match (scan.width, screened) {
             (1, false) => launch!(score_1, prepare_score_1, 256),

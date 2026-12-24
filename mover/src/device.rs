@@ -187,6 +187,15 @@ impl Side {
         Ok(())
     }
 
+    /// Says that `aux` has got all that `wait_for_aux` is to wait for.
+    pub fn end_aux(&self) -> Result<()> {
+        self.aux.record(&self.idle)
+    }
+
+    pub fn wait_for_aux(&self, stream: &Stream) -> Result<()> {
+        stream.wait_for(&self.idle)
+    }
+
     /// Lets `stream` wait for all that `aux` was given, if it hasn't. A graph has to end with this, and so does a pass.
     /// `rejoin_aux_stream_checked`.
     pub fn join(&self, stream: &Stream) -> Result<()> {

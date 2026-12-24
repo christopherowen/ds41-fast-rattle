@@ -15,6 +15,7 @@ use crate::not_ported;
 use crate::orders::{Asked, Branch, Sample};
 use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
+use ds41_attention::top_keys::Groups;
 use std::ops::Range;
 
 /// The most rows with a single copy, and in a graph. `kDecodeGraphMaxM`.
@@ -281,6 +282,11 @@ impl Pass {
         let start = part.words(block.most, 0).start;
         let words = |rows| start + part.words(block.most, rows).len();
         stream.read(&block.memory, words(rows.start)..words(rows.end))
+    }
+
+    /// How 16 rows of a decode pass are in groups of a slot.
+    pub fn groups(&self, stream: &Stream, tile: usize) -> Result<Read<'_, Groups>> {
+        self.read(stream, Part::Groups)?.bytes(tile * GROUP_BYTES..(tile + 1) * GROUP_BYTES)
     }
 
     /// Several parts for a kernel that writes some of them.

@@ -1,16 +1,19 @@
 """Compares what the mover asked of CUDA with what ds41-fast asked for the same work:
 compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N] [--more FOLDER]
 
+It does so for all four ranks, and `{rank}` in the names of the traces stands for each. A rule can ask for `same.rank`.
+
 The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
-in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER of
-`same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
-ds41-fast are. In a phase whose order doesn't matter, only the buffers, streams and events that the mover has are
-compared, and the others are counted.
+in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER
+of `same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long
+as only a part of a phase is ported, `same.covers` says which lines of ds41-fast are. In a phase whose order doesn't
+matter, only the buffers, streams and events that the mover has are compared, and the others are counted.
 
 A buffer without a name in the trace of ds41-fast (`device12`), or a graph, is the one that stands in its place here, as
 long as it is the same one each time.
 """
 import collections, glob, importlib.util, itertools, os, re, sys, traceback
+import ranks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -31,8 +34,10 @@ class Rules:
     # A slice without elements. Its address means nothing.
     nothing = ('~', 0)
 
-    def __init__(self):
+    def __init__(self, rank):
+        self.rank = rank
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
+        self.renamed_there = []
         self.mixed, self.covered, self.moved, self.said = {}, [], [], []
 
     def launch(self, name):
@@ -71,9 +76,11 @@ class Rules:
         """Lines that may come at another place of the same phase."""
         self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
-    def name(self, cpp, rust, offset=0):
-        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
-        self.renamed[cpp] = rust, offset
+    def name(self, cpp, rust, offset=0, phases=None):
+        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on. If that
+        is so only in some phases, this goes before what holds for all."""
+        if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
+        else: self.renamed[cpp] = rust, offset
 
 def split(text):
     """Arguments at the commas that are in no brackets."""
@@ -118,6 +125,7 @@ def ported(crates):
     return names
 
 def main():
+    rank = ranks.each(together=True)
     words = sys.argv[1:]
     options = {'--phase': None, '--show': '20', '--more': None}
     for option in options:
@@ -126,7 +134,7 @@ def main():
             options[option] = words[at + 1]
             del words[at:at + 2]
     cpp, rust = map(phases, words)
-    rules, names = Rules(), ported(HERE + '/../../kernels')
+    rules, names = Rules(rank), ported(HERE + '/../../kernels')
     more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
     for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
         spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
@@ -155,7 +163,7 @@ def main():
 
     def renamed(line):
         def other(m):
-            name, offset = rules.renamed.get(m[1], (m[1], 0))
+            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
             offset += int(m[2] or 0)
             return name + (f'+{offset}' if offset else '')
         return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
@@ -236,8 +244,16 @@ def main():
 
     wrong = compared = 0
     show = int(options['--show'])
+    for side, trace in ('ds41-fast', cpp), ('the mover', rust):
+        # Each says this when it has done everything.
+        if 'stop' not in trace:
+            print(f'{side} ended early, in {next(reversed(trace), "no phase")}')
+            wrong += 1
+    for side, trace, other in ('ds41-fast', cpp, rust), ('the mover', rust, cpp):
+        print(f'phases that only {side} has, not compared: {" ".join(sorted(trace.keys() - other.keys()))}')
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
+        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         rules.phase = phase
         theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
@@ -284,7 +300,7 @@ def main():
         wrong += bad
     for (side, reason), count in sorted(used.items()): print(f'{side}, {count} lines: {reason}')
     for name, count in loose.most_common(): print(f'compared without lengths and numbers: {name}, {count} times')
-    print('FAIL' if wrong or not compared else 'PASS', compared, 'lines are the same')
-    sys.exit(wrong > 0 or not compared)
+    ranks.end(wrong or not compared, f'{compared} lines are the same'
+              + f' in the phases {options["--phase"]}' * (options['--phase'] is not None))
 
 main()

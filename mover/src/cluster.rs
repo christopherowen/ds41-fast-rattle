@@ -260,7 +260,7 @@ impl Ring for Cluster {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096, "{} bytes are too many for this", own.len());
+        check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
         self.together(|| self.gather_bytes(on, Some(own), all))
     }
 
@@ -328,7 +328,8 @@ impl Ring for Cluster {
         Ok(said.iter().all(|&one| one == 1))
     }
 
+    /// Before the ranks are connected, nothing has come over the ring that could be wrong.
     fn check(&self) -> Result<()> {
-        self.goes()
+        Ok(self.slab.is_well()?)
     }
 }

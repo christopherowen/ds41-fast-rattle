@@ -2,7 +2,7 @@
 //! `29_decode_forward.cuh`, and `sample_from_slots_last_hidden_batch` of `35_slot_state.cuh`.
 
 mod decode;
-mod draft_head;
+pub mod draft_head;
 mod graphs;
 mod head;
 mod moves;
