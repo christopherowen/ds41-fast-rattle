@@ -30,7 +30,7 @@ longest = 0
 
 def run_once(command, **how):
     """Runs a program that is run again and again. If one takes ten times as long as the slowest before it, it hangs,
-    and nothing more is tried. Some stop at once and others read the whole pack, so a minute is always fine."""
+    and nothing more is tried. So the first one has to read the whole pack, which most do. Others stop at once."""
     global longest
     start, limit = time.monotonic(), max(60, 10 * longest) if longest else 1800
     try: done = subprocess.run(command, capture_output=True, timeout=limit, **how)

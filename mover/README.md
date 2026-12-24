@@ -198,8 +198,9 @@ REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # wi
   and with which arguments. No kernel runs there.
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
-did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Three
-things haven't run yet: `start` with the weights since its first failure was corrected, `real.sh`, and the mutants.
+did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Two
+things haven't run yet: `start` with the weights since its first failure was corrected, and the mutants. `real.sh` ends
+without a difference on 24 December.
 
 ## The pipes
 
@@ -563,8 +564,8 @@ not shown:
 
 Until then the comparison also left out lines of ds41-fast that no rule named, without saying so. Now each line of both
 sides has to be the same or to have a rule. None of those that were hidden changes a result, but for the rows of images,
-which aren't ported. With the ring's own code in place of the stand-in it still ends with differences on all four ranks.
-Most are names, and rules that are missing.
+which aren't ported. With the ring's own code in place of the stand-in, `real.sh` ends without a difference too, since
+2026-12-24 and as all four ranks. It had found the mixes that began too late.
 
 ## What is left
 
