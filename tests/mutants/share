@@ -80,9 +80,9 @@ part.tables[0].as_slice()
 =>
         &&
 ----
-    words.extend_from_copies(&[work.kind, work.from, work.to, work.copies.len() as u32, work.parts.len() as u32]);
+    words.extend_from_copies(&[kind, from, to, copies.len() as u32, parts as u32]);
 =>
-    words.extend_from_copies(&[work.kind, work.to, work.from, work.copies.len() as u32, work.parts.len() as u32]);
+    words.extend_from_copies(&[kind, to, from, copies.len() as u32, parts as u32]);
 ----
         words.push(copied.from);
         words.push(copied.to);
@@ -136,3 +136,19 @@ from: at(words, 1), tokens: read_list(drafts), drafts: read_list(tokens)
 front(after(words, 1), at(words, 0) as usize)
 =>
 front(words, at(words, 0) as usize)
+----
+        lent.push(mem::replace(&mut self.lists[start + 2], Vec::new()));
+=>
+        lent.push(mem::replace(&mut self.lists[start + 1], Vec::new()));
+----
+        let mut at = 4 * slot as usize;
+        for table in tables {
+=>
+        let mut at = slot as usize;
+        for table in tables {
+----
+    words.push(table.len() as u32);
+    words.push(0);
+=>
+    words.push(0);
+    words.push(table.len() as u32);

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.known.crate.given as given
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Job
+from Rattle.share.specs use four_of
+from RattleGenerated.Prelude use Some
+from native.List use get_or
+from std.Bool use false, true
+from std.Path use ◌≡◌
+
+abbrev pub is_same {𝓁} : given.is_same-given {𝓁, _}
+is_same = record { loop-one = λ now. now.one.now ≡ now.other.now → now.args.one.now ≡ now.args.other.now; }
+
+abbrev pub are_known {𝓁} : given.are_known-given {𝓁, _}
+are_known = record {
+  loop-slot = λ now.
+      let engine = now.engine.now in
+      (now.count ≡ engine.memory.count) × (now.slot ≤ now.count)
+        × ((slot : ℕ) (one : Job) → slot < now.slot → get_or now.others.now.known slot false ≡ true
+          → job_of slot engine ≡ Some one
+          → four_of now.others.now.tables.lists slot ≡ four_of engine.memory.slots.pool.tables slot);
+}

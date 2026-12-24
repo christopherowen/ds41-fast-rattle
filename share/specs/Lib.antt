@@ -1,13 +1,16 @@
 -- What the words of a message are, and which work a message has.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use count
 from Rattle.pool.types use Copied
 from Rattle.share.types use Rows, Work
-from RattleGenerated.Prelude use cond, leb
+from RattleGenerated.Prelude use Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_or, length, set, take
+from native.List use drop, get_elem?, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
 
 abbrev pub empties : (count : ℕ) → List (List ℕ)
 empties zero = []
@@ -66,10 +69,30 @@ abbrev pub copies_words : List Copied → List ℕ
 copies_words [] = []
 copies_words (copied ∷ rest) = copied.from ∷ copied.to ∷ copies_words rest
 
+abbrev pub head_words : (kind from to : ℕ) → List Copied → (parts : ℕ) → List ℕ
+head_words kind from to copies parts = [ kind, from, to, length copies, parts ] ++ copies_words copies
+
 abbrev pub work_words : (tables : List (List ℕ)) → Work → List ℕ
 work_words tables work =
     [ work.kind, work.from, work.to, length work.copies, length work.parts ]
       ++ (copies_words work.copies ++ parts_words tables work.parts)
+
+-- ## The tables of one slot
+
+abbrev pub four_of : (tables : List (List ℕ)) → (slot : ℕ) → List (List ℕ)
+four_of tables slot =
+    [ get_or tables (4 * slot + 0) [], get_or tables (4 * slot + 1) [], get_or tables (4 * slot + 2) [],
+      get_or tables (4 * slot + 3) [] ]
+
+-- This table isn't the slot's.
+abbrev pub is_other : (slot at : ℕ) → Type 0
+is_other slot at = (at < 4 * slot) ⊎ (4 * slot + 4 ≤ at)
+
+-- Each page of these parts is in one of `tables`, or free.
+abbrev pub HaveTables : (tables : List (List ℕ)) → (free : List ℕ) → List Rows → Type 0
+HaveTables tables free parts =
+    (at place page : ℕ) (part : Rows) (table : List ℕ) → get_elem? parts at ≡ Some part → get_elem? part.tables place ≡ Some table
+    → 0 < count page table → ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
 
 -- ## The tables after it
 
