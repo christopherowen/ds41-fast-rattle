@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|13001|16384|40000|sliced|2x9001)'
+LONG = 'prefill_(9000|13001|16384|36100|40000|sliced|2x9001)'
 no = same.nothing
 NEVER = -1
 

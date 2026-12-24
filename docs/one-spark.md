@@ -220,12 +220,13 @@ The middle line is about [a bug of ds41-fast](ds41-fast-bugs.md#37-the-engrams-c
 | Instead | What it means |
 | :--- | :--- |
 | `script 4: rank 1 has other rows for ...` | The store is wrong, before the GPU has seen anything |
-| `script 4: it should end well`, and `an exchange took too long` | A rank came over 5 s late. Nothing else may run on the Spark. If it comes twice, try it without `REAL_DISK=1` |
+| `script 9: it should end well`, and `it took too long` | An exchange waits 5 s for the other ranks, and one of them came later. Most likely another program had the processors. The lines above say how long each rank `waited ... for a processor`. Look at `uptime`: the load should be near 0 before you start. Then try again. If a rank was late and hadn't waited for a processor, that's another matter |
 | `row N, column N, scale N, code N: C++ ..., Rust ..., stand-in ...` | The kernels disagree |
 | `CUDA N: ...` | The driver refuses one of the two kernels, or there is no memory |
 
-The one who wrote this test ran it on a GB10. This build of it hasn't run there yet. In the emulated computer, the first
-script brought the right 308,112 rows, without the GPU's part.
+The one who wrote this test ran it on a GB10. This build of it hasn't run there yet. Without the GPU's part, both scripts
+brought the right rows on an x86-64 computer, 308,112 and 703,584. In the emulated computer the first one did too. The
+second one took too long there, since its host was busy: the ranks waited 12 to 23 s for a processor.
 
 The tables are in memory for a reason. Their many small pieces all over large files were too much for the emulated
 computer's ext4: it reported errors, or programs crashed or hung, also when a few lines of Python wrote such files.

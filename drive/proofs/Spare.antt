@@ -1,0 +1,117 @@
+-- Which slabs nobody needs. A slab without memory counts for nothing there, whatever is said of it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spare {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs use Tells, TellsBelow
+from Rattle.pool.specs use UsedSlab
+from Rattle.pool.types use Backing, Pool
+from Rattle.slabs.specs use empty_slabs, is_empty, spare_in, spare_slabs
+from Rattle.slabs.types use Slabs
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, get_or-append, get_or-drop, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One slab more
+
+value-at : (list : List Bool) (at : ℕ) {value : Bool} → get_elem? list at ≡ Some value → get_or list at false ≡ value
+value-at [] _ never = absurd (grind only never)
+value-at (_ ∷ _) zero found = grind only found
+value-at (_ ∷ rest) (suc at) found = value-at rest at found
+
+-- What is known of the slabs so far, and of the next one, if it has memory.
+pub tells-more : (count : ℕ) (used : List Bool) (one : Bool) (pool : Pool) → length used ≡ count
+    → (get_or pool.backing.mapped count false ≡ true → UsedSlab one count pool)
+    → TellsBelow count used pool → TellsBelow (count + 1) (used ++ [ one ]) pool
+tells-more count used one pool size here before slab below has =
+    let cases : (slab < count) ⊎ (slab ≡ count) = omega only below in
+    elim cases [
+      | inl less ↦ subst (λ is. UsedSlab is slab pool) (sym (get_or-append used [ one ] false slab (omega only (less, size))))
+          (before slab less has)
+      | inr same ↦
+          let said : get_or (used ++ [ one ]) slab false ≡ one =
+            ap (λ at. get_or (used ++ [ one ]) at false) (same ∙ sym size) ∙ last-one used in
+          subst (λ is. UsedSlab is slab pool) (sym said)
+            (subst (λ at. UsedSlab one at pool) (sym same) (here (ap (λ at. get_or pool.backing.mapped at false) (sym same) ∙ has)))
+    ]
+  where
+    last-one : (all : List Bool) → get_or (all ++ [ one ]) (length all) false ≡ one
+    last-one [] = refl
+    last-one (_ ∷ all) = last-one all
+
+pub books-impl-Books-spare-loop-slab-preserved : goal.books-impl-Books-spare-loop-slab-preserved-goal
+books-impl-Books-spare-loop-slab-preserved it =
+    let pool = it.memory-memory.result.now.slots.pool in
+    let at = it.loop-slab.slab in
+    let used = it.loop-slab.used in
+    let one = it.after-if-not-deref.value in
+    let (_, size, so_far) = it.loop-slab.invariant in
+    let there : get_elem? pool.backing.mapped at ≡ Some it.element-value.value =
+      grind only (it.element-value.is, it.deref.ensures.value, it.backing-backing.ensures.is) in
+    let has : get_or pool.backing.mapped at false ≡ it.element-value.value = value-at pool.backing.mapped at there in
+    let here : get_or pool.backing.mapped at false ≡ true → UsedSlab one at pool = λ mapped.
+      elim it.after-if-not-deref.branch [
+        | inl way ↦ elim way.after-if-not-deref-2.branch [
+            | inl off ↦ absurd (grind only (mapped, has, off.if-not-deref.is))
+            | inr some ↦ subst (λ is. UsedSlab is at pool) (some.if-in_use.is ∙ sym way.value-is) some.in_use.ensures.value
+          ]
+        | inr way ↦ subst (λ is. UsedSlab is at pool) (way.if-in_use.is ∙ sym way.value-is) way.in_use.ensures.value
+      ] in
+    (omega only (it.loop-slab-test.is, it.len.ensures.value, it.slab.is),
+      ap length it.push.ensures.value ∙ grind only (length-append used [ one ], size, it.slab.is),
+      subst (λ used. TellsBelow it.slab.result used pool) (sym it.push.ensures.value)
+        (subst (λ count. TellsBelow count (used ++ [ one ]) pool) (sym it.slab.is) (tells-more at used one pool size here so_far)))
+
+-- ## The rule doesn't ask for slabs without memory
+
+-- Both lists say the same of each slab with memory.
+abbrev pub Alike : (mapped one other : List Bool) → Type 0
+Alike mapped one other = (slab : ℕ) → get_or mapped slab false ≡ true → get_or one slab false ≡ get_or other slab false
+
+alike-rest : (has : Bool) (rest one other : List Bool) → Alike (has ∷ rest) one other → Alike rest (drop 1 one) (drop 1 other)
+alike-rest _ _ one other same slab is =
+    get_or-drop 1 one slab false ∙ ap (λ at. get_or one at false) {x = 1 + slab} {y = suc slab} omega ∙ same (suc slab) is
+      ∙ ap (λ at. get_or other at false) {x = suc slab} {y = 1 + slab} omega ∙ sym (get_or-drop 1 other slab false)
+
+alike-first : (has : Bool) (rest one other : List Bool) → Alike (has ∷ rest) one other → is_empty has one ≡ is_empty has other
+alike-first true _ _ _ same = ap (λ used. is_empty true [ used ]) (same 0 refl)
+alike-first false _ _ _ _ = refl
+
+pub same-empty : (mapped one other : List Bool) → Alike mapped one other → empty_slabs mapped one ≡ empty_slabs mapped other
+same-empty [] _ _ _ = refl
+same-empty (has ∷ rest) one other same =
+    ap (λ is. cond is 1 0 + empty_slabs rest (drop 1 one)) (alike-first has rest one other same)
+      ∙ ap (cond (is_empty has other) 1 0 +◌) (same-empty rest (drop 1 one) (drop 1 other) (alike-rest has rest one other same))
+
+pub same-spare : (mapped one other : List Bool) (slab stay : ℕ) → Alike mapped one other
+    → spare_slabs mapped one slab stay ≡ spare_slabs mapped other slab stay
+same-spare [] _ _ _ _ _ = refl
+same-spare (has ∷ rest) one other slab stay same =
+    let later : (stay : ℕ) → spare_slabs rest (drop 1 one) (suc slab) stay ≡ spare_slabs rest (drop 1 other) (suc slab) stay =
+      λ stay. same-spare rest (drop 1 one) (drop 1 other) (suc slab) stay (alike-rest has rest one other same) in
+    grind only (alike-first has rest one other same, later (stay - 1), later 0, later stay)
+
+-- So what the engine says of slabs without memory changes nothing.
+pub same-choice : (slabs : Slabs) (backing : Backing) (one other : List Bool) (idle : Bool) (free now : ℕ) → Alike backing.mapped one other
+    → spare_in slabs backing one idle free now ≡ spare_in slabs backing other idle free now
+same-choice slabs backing one other idle free now same =
+    grind only (same-empty backing.mapped one other same, λ (stay : ℕ). same-spare backing.mapped one other 0 stay same)
+
+-- A slot has a page of the slab, or none has.
+one-truth : (one other : Bool) (slab : ℕ) (pool : Pool) → UsedSlab one slab pool → UsedSlab other slab pool → one ≡ other
+one-truth true true _ _ _ _ = refl
+one-truth false false _ _ _ _ = refl
+one-truth true false _ _ (page, there, some) none = absurd (omega only (some, none page there))
+one-truth false true _ _ none (page, there, some) = absurd (omega only (some, none page there))
+
+-- The contract of `spare` leaves one result: any list that tells the truth of the slabs with memory gives the same.
+pub one-answer : (slabs : Slabs) (pool : Pool) (one other : List Bool) (idle : Bool) (free now : ℕ) → Tells one pool → Tells other pool
+    → spare_in slabs pool.backing one idle free now ≡ spare_in slabs pool.backing other idle free now
+one-answer slabs pool one other idle free now is is' =
+    same-choice slabs pool.backing one other idle free now
+      (λ slab has. one-truth (get_or one slab false) (get_or other slab false) slab pool (is slab has) (is' slab has))
