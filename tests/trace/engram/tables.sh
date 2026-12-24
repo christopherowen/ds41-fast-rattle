@@ -14,5 +14,5 @@ for i in range(int(sys.argv[1])):
     sys.stdout.buffer.write(struct.pack('<4I', *four))
 END
 "$programs/files" make "$folder" 1 7
-cp "$programs/files" "$programs/libkernel.so" "$folder/"
+cp "$programs/files" "$programs"/lib{kernel,disk}.so "$folder/"
 printf 'MemTotal: 125513728 kB\nMemFree: 12615680 kB\nMemAvailable: 12615680 kB\n' > "$folder/meminfo"

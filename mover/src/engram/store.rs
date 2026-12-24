@@ -13,6 +13,10 @@ pub trait Store {
     /// still going to be taken. This comes once, before all other calls. `init_hot_cache`.
     fn keep(&self, later: u64) -> Result<()>;
 
+    /// All ranks are ready. They compare their tables, so that wrong ones are found before the first pass.
+    /// `config_digest_u64`.
+    fn agree(&self) -> Result<()>;
+
     /// These rows are looked up soon, in layers 1 and 14. It returns at once, and nobody hears of a row that isn't
     /// there before it is fetched. `engram_c1_prefetch` and what the engine reads ahead of a chunk.
     fn ahead(&self, fours: &[Four]) -> Result<()>;
@@ -40,6 +44,10 @@ fn missing<T>() -> Result<T> {
 
 impl Store for Missing {
     fn keep(&self, _: u64) -> Result<()> {
+        Ok(())
+    }
+
+    fn agree(&self) -> Result<()> {
         Ok(())
     }
 

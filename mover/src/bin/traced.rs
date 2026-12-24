@@ -288,6 +288,11 @@ impl Store for Told {
         Ok(())
     }
 
+    /// Nor does it compare tables.
+    fn agree(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn ahead(&self, fours: &[Four]) -> Result<()> {
         self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
     }
