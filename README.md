@@ -264,6 +264,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `lists` | 26 of 26 | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
+| `chances` | 18 of 18 | |
+| `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
+| `alone` | 24 of 24 | |
+| `drafts` | 22 of 22 | |
+| `misses` | 18 of 18 | |
 | `json` | 24 of 24 | |
 | `decimal` | 53 of 53 | That was before the ways without long numbers. The bugs for the present code are written, but they haven't run |
 | `http` | 33 of 33 | |
