@@ -1,11 +1,13 @@
 //! The mover: the process of each rank that holds the GPU's memory, launches the kernels in the right order, moves
 //! bytes, and answers. It decides nothing. `README.md` says how its parts fit together.
 
+pub mod arguments;
 pub mod branches;
 pub mod cards;
 pub mod cluster;
 pub mod cublaslt;
 pub mod device;
+pub mod digests;
 pub mod drafter;
 mod driver;
 pub mod engram;

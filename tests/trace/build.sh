@@ -12,7 +12,7 @@ inc="-I$root/include -I$root/include/cccl"
 flags="-std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC $inc"
 mkdir -p "$out"
 if [ -n "$LIVE" ]; then
-    live="$here/live.cpp $here/sends.cpp $out/interpret.o"
+    live="$here/live.cpp $here/sends.cpp $here/sums.cpp $out/interpret.o"
     g++ -std=c++20 -O2 -march=native -frounding-math -ffp-contract=off -fPIC -c "$here/../ptx/interpret.cpp" -o "$out/interpret.o"
 fi
 g++ $flags -shared -Wl,-soname,libcuda.so.1 "$here"/{recorder,driver,runtime}.cpp $live -o "$out/libcuda.so.1" -ldl -lpthread

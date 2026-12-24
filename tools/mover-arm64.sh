@@ -70,7 +70,7 @@ library() {
   g++ $exact -march=native -fPIC -shared -static-libstdc++ -static-libgcc "$traces/inside_qemu.cpp" \
     "$here/tests/ptx/interpret.cpp" -o "$at/outside/inside_qemu.so" -lpthread
   for folder in lib live outside; do
-    live=; [ $folder = lib ] || live="$traces/live.cpp $traces/sends.cpp $at/$folder/interpret.o"
+    live=; [ $folder = lib ] || live="$traces/live.cpp $traces/sends.cpp $traces/sums.cpp $at/$folder/interpret.o"
     clang++ $flags $cuda -shared -Wl,-soname,libcuda.so.1 "$traces"/{recorder,driver,runtime}.cpp $live "$cpp" \
       -o "$at/$folder/libcuda.so.1"
     clang++ $flags $cuda -shared -Wl,-soname,libcublasLt.so.13 -I"$traces" "$traces/cublaslt.cpp" "$cpp" \
