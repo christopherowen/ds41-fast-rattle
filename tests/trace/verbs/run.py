@@ -13,12 +13,15 @@ which one.
 `asleep` needs `cables`. There SparkNet's threads are held between their looks and their sleep (`held.py`), and none may
 sleep on although there is something to do. COUNT rings have scripts, orders and delays of their own, from SEED on.
 
+`library` needs `cables` too. There SparkNet's library is missing, or it is another release. Each message has to say
+which one is needed.
+
 `like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
 the same operations then, and has to make the same writes.
 
 With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
 library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
-import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+import collections, itertools, json, os, pathlib, random, re, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from ring_map import ring_map
 
@@ -304,21 +307,27 @@ elif kind == "late":
     def standing(seed):
         way, rank, long = ways[seed % len(ways)], seed // len(ways) % 4, seed // len(ways) // 4 % 2
         work = [f"small {[8, 40_000][long]}"] if way in ("nap host", "proxy") else \
-            [[gpu(3, 20_000, 4)], [gpu(8, 600_000, 1)]][long]
+            [[gpu(3, 20_000, 4)], [gpu(4 if way == "mesh" else 8, 600_000, 1)]][long]
         lines = ["small 8", *work, *([f"nap {rank} 25000"] if "nap" in way else []), *work * 12]
         each = {rank: {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_STUCK": f"{way}:4"}}
-        return way, rank, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
+        return way, rank, long, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
     seeds = range(seed0, seed0 + rounds)
     # They wait most of the time.
     with ThreadPoolExecutor(4) as pool:
-        for seed, (way, rank, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
+        for seed, (way, rank, long, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
             near, far = [(rank + 1) % 4, (rank + 3) % 4], (rank + 2) % 4
             end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
             # Whoever waits for something that isn't passed on says so before the others blame that one.
             if way == "mesh": right = any(f"rank {rank} didn't pass on what rank {near[1 - i]} sent" in said[near[i]]
                 for i in range(2))
-            elif cables: right = all(f"nothing came from rank {rank} over the cable to rank {rank} (" in end[one]
-                for one in near) and f"nothing came from rank {rank}, neither way around" in end[far]
+            elif cables:
+                silent = [f"nothing came from rank {one} over the cable to rank {one} (" for one in range(4)]
+                right = all(silent[rank] in end[one] for one in near)
+                # The long operation 8 goes around the ring. There the opposite rank has only the two between to wait
+                # for, and these name the right one.
+                around = [silent[one] for one in near] if way == "nap gpu" and long else \
+                    [f"nothing came from rank {rank}, neither way around"]
+                right = right and all(text in end[far] for text in around)
             # Through a switch some exchanges go in turns, so one rank may wait for one that waits for this one.
             else: right = sum(f"nothing came from rank {rank}," in end[one] or f"exchange with rank {rank} " in end[one]
                 for one in [*near, far]) >= 2
@@ -351,5 +360,29 @@ elif kind == "asleep":
             counts.update(dict(zip(("slept", "refused by the kernel", "seen before", "lost"), total)))
     if not early: failed(seed0, [], [], [], "the test doesn't notice a thread that looks too early")
     print(f"{rounds * len(places)} rings: {dict(counts)}. With a thread that looks too early: {early} lost. {bad} bad")
+elif kind == "library":
+    source = pathlib.Path(__file__).resolve().parents[3] / "mover-ring/src/sparknet.rs"
+    if not source.exists(): source = pathlib.Path("/src/mover-ring/src/sparknet.rs")
+    functions = re.findall(r'= c"(\w+)": fn', source.read_text())
+    # All functions return 0, but for the one that says the version.
+    def says(version):
+        return "".join(f"int {name}(void) {{ return {version if 'version_number' in name else 0}; }}\n"
+            for name in functions)
+    needed = "v0.8.0 of dgx-spark-networking"
+    cases = {"none": (None, "cannot open shared object file"),
+        "one without a version": (says(0).replace("sparknet_version_number", "other"), 'no "sparknet_version_number"'),
+        "0.7.0": (says(700), "are (700, 0, 0, 0, 0) instead of (800, "),
+        "0.9.0": (says(900), "are (900, 0, 0, 0, 0) instead of (800, ")}
+    for what, (code, why) in cases.items():
+        # Not in RING_TMP, which may be memory that no program can run from.
+        with tempfile.TemporaryDirectory() as place:
+            os.symlink(f"{folder}/libibverbs.so.1", f"{place}/libibverbs.so.1")
+            if code: subprocess.run(["gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", f"{place}/libsparknet_roce.so"],
+                input=code, text=True, check=True)
+            said, codes, _ = ring(["ring_rank"] * 4, ["small 8"], seed0, {"LD_LIBRARY_PATH": place})
+        if not all(codes) or not all(why in text and needed in text for text in said):
+            failed(seed0, [what], said, codes, "nobody says which library it has to be")
+        print(f"{what}: {said[0].strip().splitlines()[-1]}")
+    print(f"{len(cases)} wrong libraries, {bad} bad")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)
