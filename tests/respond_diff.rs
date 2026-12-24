@@ -255,7 +255,8 @@ mod compares {
             let items = history.items().iter().map(|item| item.to_json_string()).collect();
             (id, body.to_string(), items)
         });
-        Some(Case { said: format!("end {last}, late {late:?}, {count} steps, thinks {thinks}\n{body}\n{steps:?}"), expected, stored })
+        let said = format!("end {last}, late {late:?}, {count} steps, thinks {thinks}\n{body}\n{steps:?}");
+        Some(Case { said, expected, stored })
     }
 
     const BROKEN: &str = "The model produced a malformed tool call";

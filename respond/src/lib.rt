@@ -20,7 +20,8 @@ ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from Rattle.answers.specs use all_one_line, Clean, frames };
 ghost { from Rattle.answers.specs.ResponseStream use numbered };
 ghost {
-    from Rattle.respond.specs use client, Few, failed, grown, knowing, News, only, opened, run_of, Streamed, taken, Whole
+    from Rattle.respond.specs use
+        client, Few, failed, grown, knowing, News, only, opened, run_of, Streamed, taken, Whole
 };
 ghost { from Rattle.respond.types use Over, Stored as StoredOf };
 ghost { from Rattle.tokens.specs.Words use Vocabulary as VocabularyOf };

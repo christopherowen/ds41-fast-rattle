@@ -418,12 +418,19 @@ mod compares {
 
     const BROKEN: &str = "The model produced a malformed tool call";
 
-    // `calls` knows sooner that a call is broken, as `respond_diff.rs` says.
+    // `calls` knows sooner that a call is broken, as `respond_diff.rs` says. Then ours has failed where the original
+    // goes on. All events before are the same, and after them ours only closes what is open.
     fn fails_sooner(ours: &str, theirs: &str) -> bool {
-        ours.contains(BROKEN) && match ours.rsplit_once("event: response.failed\n") {
-            Some((before, _)) => theirs.starts_with(before),
-            None => ours.contains("\"status\":\"failed\""),
+        if !ours.contains(BROKEN) {
+            return false;
         }
+        let events: Vec<&str> = ours.trim_end().split("\n\n").collect();
+        let fails = |last: &str| last.starts_with("event: response.failed\n");
+        let Some((last, before)) = events.split_last().filter(|(last, _)| fails(last)) else {
+            return ours.contains("\"status\":\"failed\"");
+        };
+        let same = before.iter().zip(theirs.split("\n\n")).take_while(|(one, other)| **one == *other).count();
+        last.contains(BROKEN) && before[same..].iter().all(|event| event.split('\n').next().unwrap().ends_with(".done"))
     }
 
     struct Got {
