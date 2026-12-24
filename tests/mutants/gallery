@@ -267,3 +267,17 @@ let whole = smaller(rows, chunk);
 if is_fine(engine, marks, prompt, hit, whole) { Some(whole) } else { None }
 =>
 None
+----
+        self.next = self.next.saturating_add(1);
+=>
+        self.next = self.next.saturating_add(0);
+----
+        self.next
+    }
+
+    /// The mover has
+=>
+        self.next.saturating_add(1)
+    }
+
+    /// The mover has

@@ -8,7 +8,7 @@ ghost {
     from Rattle.gallery.specs use
         Accounted, Right, Says,
         admitted, bytes_of, eldest, emptied, entered, entry_place, evicted, forgotten, found, given, kept, left_out, looked, lost,
-        names, need_of, needed, number_of, place_of, pushed_out, room_for, target_of, trimmed, trimmed_off
+        names, need_of, needed, number_of, place_of, pushed_out, room_for, skipped, target_of, trimmed, trimmed_off
 };
 ghost { from Rattle.gallery.specs.Sane use Sane };
 ghost { from Rattle.images.types use grid-Grid as Plan };
@@ -257,6 +257,7 @@ impl Gallery {
         requires { Sane self.old }
         ensures { self.new ≡ admitted key.now grid with_features available self.old }
         ensures number { result ≡ given key.now grid with_features available self.old }
+        ensures next { (number : _) → result ≡ Some number → number ≡ self.old.next }
         ensures names { forget.new ≡ forget.old ++ lost key.now grid with_features available self.old }
         ensures sane { Sane self.new }
         ensures fits {
@@ -277,6 +278,24 @@ impl Gallery {
         }
         self.trim(available, forget);
         None
+    }
+
+    /// The number that `admit` gives the next features that it keeps. The mover needs it before that, with the image.
+    #[total]
+    pub fn next_number(&self) -> u64
+        ensures { result ≡ self.now.next }
+    {
+        self.next
+    }
+
+    /// The mover has features with the next number, but `admit` didn't keep them. So nobody else gets this number.
+    #[total]
+    pub fn skip(&mut self)
+        requires { Sane self.old }
+        ensures { self.new ≡ skipped self.old }
+        ensures sane { Sane self.new }
+    {
+        self.next = self.next.saturating_add(1);
     }
 
     /// `trim`: makes room for others, since the memory that is available changes. The original does that every two

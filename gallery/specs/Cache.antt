@@ -210,6 +210,9 @@ abbrev pub lost : (key : Key) (grid : Grid) (with_features : Bool) (available : 
 lost key grid with_features available old = left_out key.hash old ++ cond with_features
     (pushed_out (entry_place key.hash old) available (entered key grid old)) (trimmed_off available (entered key grid old))
 
+abbrev pub skipped : Gallery → Gallery
+skipped old = record old { next = tick old.next }
+
 -- The bytes of the features that the mover has beside those that are held.
 abbrev pub needed : (key : Key) (grid : Grid) (with_features : Bool) → Gallery → ℕ
 needed key grid with_features old = cond with_features (need_of (entry_place key.hash old) (entered key grid old)) 0
