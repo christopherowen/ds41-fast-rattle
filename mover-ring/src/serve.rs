@@ -295,7 +295,7 @@ impl Worker {
         let one = waves == 1;
         while state != [Wave::Done; 4] {
             // Each turn of this loop finishes something, so each one has the whole patience.
-            self.wait(|it, looks| {
+            let waited = self.wait(|it, looks| {
                 let mut moved = false;
                 for wave in 0..waves {
                     if state[wave] == Wave::Waiting && (one || is_up(&slot.wave_ready[wave].0, seq)) {
@@ -336,7 +336,10 @@ impl Worker {
                     it.reap_now_and_then(looks)?;
                 }
                 Ok(moved)
-            })?;
+            });
+            // A kernel of this rank says when a wave is in its place. The others can't know that it didn't.
+            let silent = !one && (0..waves).any(|wave| state[wave] == Wave::Waiting);
+            waited.map_err(|why| if why == fault::TOO_LATE && silent { fault::SILENT_GPU } else { why })?;
         }
         Ok(())
     }

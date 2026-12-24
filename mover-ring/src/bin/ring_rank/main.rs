@@ -120,6 +120,8 @@ struct Gpu<'a> {
     /// Slots that the kernels are done with: the operation, and how many bytes went out and were added up.
     spent: RefCell<Vec<(u64, usize, usize)>>,
     order: u64,
+    /// From the script's line `silent RANK` on, the last wave of each operation of this rank never gets ready.
+    silent: bool,
 }
 
 impl Gpu<'_> {
@@ -127,7 +129,7 @@ impl Gpu<'_> {
         let start = Instant::now();
         while !ready() {
             if self.slab.fault() != 0 {
-                self.known.stop(&format!("fault {}", self.slab.fault()), STOPPED);
+                self.known.stop(&format!("fault {0}, {1}", self.slab.fault(), fault::why(self.slab.fault())), STOPPED);
             }
             if start.elapsed() > Duration::from_secs(20) {
                 // A kernel that has waited too long raises the fault too.
@@ -204,7 +206,7 @@ impl Gpu<'_> {
                 order.swap(i, (self.order >> 33) as usize % (i + 1));
             }
             let each = count / waves as u64;
-            for wave in &order[..waves] {
+            for wave in &order[..waves - usize::from(self.silent)] {
                 self.fill_reals(at, 4 * *wave as u64 * each, number, *wave as u64 * each, each);
                 slot.wave_ready[*wave].0.store(seq, Release);
             }
@@ -425,7 +427,8 @@ fn run() {
     };
     let (mut mesh, sockets) = known.need(connected);
     let slab = mesh.slab().clone();
-    let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed };
+    let mut gpu =
+        Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed, silent: false };
     let mut number = 0;
     for line in script.lines() {
         let mut words = line.split_whitespace();
@@ -439,7 +442,9 @@ fn run() {
             gpu.finish();
         }
         doing(format!("line {number}"));
-        if what == "gpu" {
+        if what == "silent" {
+            gpu.silent = n[0] == u64::from(me);
+        } else if what == "gpu" {
             gpu.begin(number, n[0] as u32, n[1], n[2], n[3] as u32, n[4] as u32);
         } else {
             hosts(known, &mut mesh, number, what, [n[0], n[1]]);

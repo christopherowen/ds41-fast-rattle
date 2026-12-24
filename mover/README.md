@@ -238,6 +238,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
+| 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -251,6 +252,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Opened` | the 105 words of an offer, see below |
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
+| 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
@@ -282,6 +284,12 @@ their numbers, and 65535 stands for none, if the row had numbers that aren't any
 | 2 | where the slab starts |
 | 2 × 4 | the address (GID) of each rail's card, its bytes in their order |
 | 4 × 21 | for each rank, how it reaches this one: for each rail a queue pair, its first number, a key and an address for the bells, a queue pair and its first number for the slab, and the slab's key; then a queue pair, its first number, a key and an address (2) for messages, zeros if there are none. For the rank itself all are zeros |
+
+With cables, `Connect` has 828 words: what the four ranks answered to `OpenCables`. The first 13 words of such an offer and
+the two addresses are as above, 21 in all. Then come 272 bytes that SparkNet's library says about the way over the cables,
+`roce_mesh_blob_t`, and 472 bytes about its messages between CPUs, `roce_blob_t`. The library passes data on through the
+ranks in between, so that the kernels and all that uses the ring don't know which of the two it is. See
+[mover-ring](../mover-ring/README.md).
 
 After `Start` the ring's thread runs (`mover-ring`). If anything goes wrong there, the kernels that wait give up, the next
 call of the ring fails with the reason, and the mover answers `Failed`. `Stop` waits for the GPU, lets all bytes arrive that
@@ -470,7 +478,8 @@ pass.
   `SP_W2_OVERLAP`, `RING_PREFILL_RS`, `RING_PREFILL_AG`, `RING_DECODE_AG` and `RDMA_CTRL`. Their limits are the defaults:
   sums of up to 1024 rows, a sum in quarters from 16,384 numbers on, both rails from 24,576 bytes on, one phase up to
   524,288 bytes, pieces of 12 MiB, or of 9 MiB for each rank in a swap, and 8 blocks on the streams beside the main one.
-  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` and SparkNet are off, and not ported.
+  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` is off, and not ported. `SPARKNET_MAP` is off too, but
+  it is ported: `OpenCables`.
 - **An argument of `Open` and `Start`:** `VERBS` and `PIN_CPU`. The CPUs of the ring's threads follow from the latter, as in
   ds41-fast without `RING_PIN_CPU`.
 - **An argument of `Load`:** the checksums of the pack, the most rows of a pass, the pages, and the pages of a slab.

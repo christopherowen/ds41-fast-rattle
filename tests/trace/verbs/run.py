@@ -6,7 +6,8 @@
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
-ever send something long to the same one at once. COUNT rings have scripts, orders and delays of their own, from SEED on.
+ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are there,
+and then that rank has to say so, and no other. COUNT rings have scripts, orders and delays of their own, from SEED on.
 
 `like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
 the same operations then, and has to make the same writes.
@@ -282,5 +283,13 @@ elif kind == "broken":
             [text.strip().splitlines()[-1:] for text in said])
     print(f"{rounds} rings, a failure came in {came}: all ranks stopped in {stopped}, and all ended well in {around}. "
         f"{bad} bad. Ends: {dict(ends)}")
+elif kind == "silent":
+    for seed in range(seed0, seed0 + rounds):
+        rank, op, own = seed % 4, 10 + seed % 3, "this rank's own GPU didn't put its numbers in place in time"
+        lines = [gpu(8, 5000, 1), f"silent {rank}", gpu(op, 16 * ROWS, 4, 16)]
+        said, codes, _ = ring(["ring_rank"] * 4, lines, seed)
+        if codes != [3] * 4 or [own in text for text in said] != [other == rank for other in range(4)]:
+            failed(seed, lines, said, codes, f"only rank {rank} should say that it is its own GPU")
+    print(f"{rounds} rings with a silent GPU, {bad} bad")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)

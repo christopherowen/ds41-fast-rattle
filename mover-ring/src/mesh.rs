@@ -215,6 +215,8 @@ impl Mesh {
             Net::Cables(_, host) => Hosts::Ring(cables::Ring { me, host }),
         });
         if let Err(error) = &done {
+            // The thread may have stopped the ring before. Then that is the reason.
+            self.slab.is_well()?;
             self.slab.note(error.0.clone());
             self.slab.stop_for(fault::NETWORK);
         }

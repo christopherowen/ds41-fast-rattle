@@ -128,6 +128,8 @@ the library says that it has failed. Nobody connects again, neither here nor in 
 - **A row that comes twice** when the ranks gather rows is an error. The C++ counts only how many there are.
 - **A failed exchange between CPUs stops the ring too**, and so do two ranks that send different sizes.
 - **Messages** are copied out before their buffer goes back to the card, and no more than 48 are on their way.
+- **A kernel that doesn't say that its numbers are there** is an error of its own, and its own rank has it: "this rank's
+  own GPU didn't put its numbers in place in time". In ds41-fast it is the same one as for a peer that is late.
 - **A half of a sum** is added up as soon as its rail has it, also in the operations with waves.
 - **Statistics** other than counts of operations and writes aren't kept.
 
