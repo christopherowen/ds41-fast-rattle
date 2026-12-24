@@ -32,7 +32,9 @@ case $kind in
     folder=$(mktemp -d); four "$folder"; ln -s "$(realpath "$2")" "$folder/pack"; cp "$1" "$folder/cards_run"
     # Beside the tables, `four.py` looks for the stand-in for the disk.
     mkdir "$folder/tables"; ln -s "$(realpath "$3")"/* "$folder/tables/"; shift 3
-    rm -f "$folder/tables/libdisk.so"; cp "$at/live/libdisk.so" "$folder/tables/"
+    for each in "$at/live"/{libdisk,libkernel}.so; do
+      if [ -f "$each" ]; then rm -f "$folder/tables/${each##*/}"; cp "$each" "$folder/tables/"; fi
+    done
     cp "$at/outside/libcuda.so.1" "$folder/"
     for each in mover ringed; do
       # The shell and QEMU can't use the libraries that `four.py` names, but the program has to.

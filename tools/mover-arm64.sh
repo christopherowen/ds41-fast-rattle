@@ -4,7 +4,8 @@
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
 #   mover    only the mover, which takes a minute if no kernel has changed
-#   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run
+#   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
+#            If ORIG is the tree of ds41-fast, also what `four.py engram` needs
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
 #
@@ -79,6 +80,13 @@ library() {
   # For the store of the Engram's rows: another free memory, and a disk that a container has too.
   clang++ $flags -std=c++20 -O2 -shared "$traces/memory.cpp" "$cpp" -o "$at/live/libmemory.so"
   clang++ $flags -std=c++20 -O2 -U_FORTIFY_SOURCE -shared "$traces/disk/standin.cpp" "$cpp" -o "$at/live/libdisk.so"
+  [ -n "${ORIG:-}" ] || return 0
+  # What `four.py engram` needs beside the tables, as in `tests/trace/engram/build.sh`.
+  local engram="$flags -std=c++20 -O2 -isystem /usr/local/cuda/include -I$at/live -I$ORIG -I$ORIG/include"
+  sed -n '/^inline float host_ue8m0_to_float/,/^}/p; /^inline float host_fp8_e4m3_to_float/,/^}/p' \
+    "$ORIG/src/engine/07_engram_store.cuh" > "$at/live/decode.inc"
+  clang++ $engram "$traces/engram/files.cpp" "$cpp" -o "$at/live/files"
+  clang++ $engram -shared "$traces/engram/kernel.cpp" "$cpp" -o "$at/live/libkernel.so"
 }
 
 parts() {
