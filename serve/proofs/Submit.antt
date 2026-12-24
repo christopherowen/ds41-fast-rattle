@@ -126,7 +126,7 @@ Kept_as slot before after =
       → get_or after.slots.pool.tables table [] ≡ get_or before.slots.pool.tables table [])
     × ((table : ℕ) → table / 4 ≡ slot → get_or after.slots.entries table 0 ≡ get_or before.slots.entries table 0)
 
-record Left (before after : Memory) : Type 0 where
+pub record Left (before after : Memory) : Type 0 where
   pub active : after.active ≡ before.active
   pub count : after.count ≡ before.count
   pub slots : (slot : ℕ) → (Kept_as slot before after × (is_parked slot after.parked ≡ is_parked slot before.parked))
@@ -153,7 +153,7 @@ left-one {gone} {before} {now} {after} so_far was out = record {
   parked = λ slot is. so_far.parked slot (parked-less gone slot now.parked (ap (is_parked slot) (sym out.goes) ∙ is));
 }
 
-left : {choices : List Start} {end : ℕ} {before : Memory} {choice : ℕ} {gone : List ℕ} {last : Memory} → Reaches choices end before choice gone last
+pub left : {choices : List Start} {end : ℕ} {before : Memory} {choice : ℕ} {gone : List ℕ} {last : Memory} → Reaches choices end before choice gone last
     → Left before last
 left Reaches.begins = record { active = refl; count = refl; slots = λ _. inl ((λ _ _. refl, λ _ _. refl), refl); parked = λ _ is. is }
 left (Reaches.evicts {at = at} {now = now} so_far _ _ victim out) = left-one (left so_far) (parked-at now.parked at victim.0) out
@@ -161,7 +161,7 @@ left (Reaches.gives_up so_far _) = left so_far
 
 -- ## What the choice gives
 
-all-sensible : (texts : List (List ℕ)) (prompt : List ℕ) (choices : List Start) (at : ℕ)
+pub all-sensible : (texts : List (List ℕ)) (prompt : List ℕ) (choices : List Start) (at : ℕ)
     → is_sensible texts prompt (start_at (sensible texts prompt choices) at) ≡ true
 all-sensible _ _ [] _ = refl
 all-sensible texts prompt (start ∷ rest) at = on (is_sensible texts prompt start) refl at (all-sensible texts prompt rest)

@@ -1,0 +1,177 @@
+-- What a request will begin with, before it has a slot.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Settle {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.crate.proofs.Grants {𝓁} use at_once
+from Rattle.admit.specs.Memory use Reaches, Short, Sound, active_of, is_parked, promised, start_at, tokens_in
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory, memory-Settled as Settled, memory-Start as Start
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, reads-none, reads-same
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none
+from Rattle.serve.crate.proofs.Submit {𝓁} use Left, all-sensible, left, none-active, some-parked
+from Rattle.serve.specs use
+    Refused, Runs_on, Sane, Settles, Stays_or_goes, Submitted, held_by, is_sensible, job_of, sensible, text_of
+from Rattle.serve.specs.Right use Right
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+none-went : {memory : Memory} → Left memory memory
+none-went = record {
+  active = refl; count = refl; slots = λ _. inl ((λ _ _. refl, λ _ _. refl), refl); parked = λ _ is. is;
+}
+
+which-went : (result : Option Settled) {old new : Memory} → (result ≡ None → new ≡ old)
+    → ((got : Settled) → result ≡ Some got → Left old new) → Left old new
+which-went None {old} nothing _ = subst (Left old) (sym (nothing refl)) none-went
+which-went (Some got) _ some = some got refl
+
+-- ## After some parked slots have gone
+
+mod _ {before : Engine} {last : Memory}
+    (sane : Sane before.memory before.texts before.jobs)
+    (sound : Sound before.memory.slots before.memory.parked before.memory.active before.memory.count before.memory.capacity)
+    (rest : Left before.memory last) where
+
+  abbrev after : Engine
+  after = record { memory = last; texts = before.texts; jobs = before.jobs }
+
+  fewer : (slot : ℕ) → tokens_in slot last.slots.entries ≤ held_by slot before
+  fewer slot = elim (rest.slots slot) [
+    | inl ((_, entries), _) ↦ omega only (entries (4 * slot + 3) omega)
+    | inr (none, _, _) ↦ omega only none
+  ]
+
+  nobody : (slot : ℕ) → is_parked slot before.memory.parked ≡ true → active_of slot before.memory.active ≡ None
+  nobody slot is =
+      none-active slot before.memory.active (omega only (some-parked slot before.memory.parked is, sound.apart slot))
+
+  now-sane : Sane last before.texts before.jobs
+  now-sane = record {
+    size = (sane.size.0 ∙ sym rest.count, sane.size.1 ∙ sym rest.count);
+    known = λ slot inside. omega only (fewer slot, sane.known slot (omega only (inside, rest.count)));
+    runs = λ slot job is. let was = sane.runs slot job is in record {
+      inside = omega only (was.inside, rest.count);
+      one = was.one;
+      active = ap (active_of slot) rest.active ∙ was.active;
+      same_end = was.same_end;
+      waits = omega only (fewer slot, was.waits);
+      prompt = was.prompt;
+      more = was.more;
+    };
+    idle = λ slot none. ap (active_of slot) rest.active ∙ sane.idle slot none;
+  }
+
+  runs-on : (other : ℕ) (one : Job) → job_of other before ≡ Some one → Runs_on other before after
+  runs-on other one is = elim (rest.slots other) [
+    | inl ((tables, entries), _) ↦ record { text = refl; job = refl; tables = tables; entries = entries; }
+    | inr (_, parked, _) ↦ absurd (not-none (sym (sane.runs other one is).active ∙ nobody other parked))
+  ]
+
+  stays-or-goes : (other : ℕ) → Stays_or_goes other before after
+  stays-or-goes other = record {
+    text = refl;
+    job = refl;
+    leaves = elim (rest.slots other) [
+      | inl ((_, entries), still) ↦ inl (entries (4 * other + 3) omega, still)
+      | inr (none, was, out) ↦ inr (was, out, none)
+    ];
+  }
+
+  still-right : {model : _} {rows : Rows ℕ} {cells : Cells ℕ} → Right model rows cells before → Right model rows cells after
+  still-right {model} {rows} {cells} right =
+      let tables = before.memory.slots.pool.tables in
+      let tables' = last.slots.pool.tables in
+      record {
+        reads = λ other inside. elim (rest.slots other) [
+          | inl ((same, entries), _) ↦
+              subst (Reads rows cells tables' other)
+                (sym (ap (λ n. take n (text_of other before)) (entries (4 * other + 3) omega)))
+                (reads-same {rows = rows} {cells = cells} {cells' = cells} {tables = tables} {tables' = tables'} {slot = other} {slot' = other}
+                  (take (held_by other before) (text_of other before))
+                  (λ source i below _. ap (λ those. cells (get_or those (i / 64) 0) (i % 64)) (same (4 * other + source) (omega only below)))
+                  (right.reads other (omega only (inside, rest.count))))
+          | inr (none, _, _) ↦ rw none (reads-none {rows = rows} {cells = cells} {tables = tables'} {slot = other})
+        ];
+        made = right.made;
+      }
+
+-- ## The goals
+
+pub impl-Engine-settle-invariant_of-self : goal.impl-Engine-settle-invariant_of-self-goal
+impl-Engine-settle-invariant_of-self it =
+    let rest = which-went it.settle.result (λ none. (it.settle.ensures.refused none).0)
+      (λ got is. left (it.settle.ensures.settled got is).1) in
+    record { sane = now-sane it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound rest; }
+
+pub impl-Engine-settle-returns-clause-refused : goal.impl-Engine-settle-returns-clause-refused-goal
+impl-Engine-settle-returns-clause-refused it none =
+    let old = it.args.self.old in
+    let (same, why) = it.settle.ensures.refused none in
+    (it.end-self ∙ ap (λ memory. record { memory = memory; texts = old.texts; jobs = old.jobs }) same, why)
+
+pub impl-Engine-settle-returns-clause-settled : goal.impl-Engine-settle-returns-clause-settled-goal
+impl-Engine-settle-returns-clause-settled it got is =
+    let old = it.args.self.old in
+    let those : it.as_slice.result.now ≡ sensible old.texts it.args.text.now it.args.choices.now =
+      it.as_slice.ensures.value ∙ it.sensible-choices.ensures.value in
+    let (start, reaches, usable, fits) = it.settle.ensures.settled got is in
+    let made : Settles it.args.text.now it.args.end it.args.choices.now got old
+        (record { memory = it.borrow-settle.new; texts = old.texts; jobs = old.jobs }) = record {
+      start = start ∙ ap (λ all. start_at all got.choice) those;
+      reaches = subst (λ all. Reaches all it.args.end old.memory got.choice got.gone it.borrow-settle.new) those reaches;
+      usable = usable;
+      fits = fits;
+      room = it.settle.ensures.room got is;
+    } in
+    rw it.end-self made
+
+pub impl-Engine-settle-returns-clause-running : goal.impl-Engine-settle-returns-clause-running-goal
+impl-Engine-settle-returns-clause-running it other one is =
+    let rest = which-went it.settle.result (λ none. (it.settle.ensures.refused none).0)
+      (λ got is. left (it.settle.ensures.settled got is).1) in
+    rw it.end-self (runs-on it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound rest other one is)
+
+pub impl-Engine-settle-returns-clause-others : goal.impl-Engine-settle-returns-clause-others-goal
+impl-Engine-settle-returns-clause-others it other =
+    let rest = which-went it.settle.result (λ none. (it.settle.ensures.refused none).0)
+      (λ got is. left (it.settle.ensures.settled got is).1) in
+    rw it.end-self (stays-or-goes it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound rest other)
+
+pub impl-Engine-settle-returns-clause-right : goal.impl-Engine-settle-returns-clause-right-goal
+impl-Engine-settle-returns-clause-right it model rows cells right =
+    let rest = which-went it.settle.result (λ none. (it.settle.ensures.refused none).0)
+      (λ got is. left (it.settle.ensures.settled got is).1) in
+    rw it.end-self (still-right it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound rest
+      {model = model} {rows = rows} {cells = cells} right)
+
+-- ## Then the slot
+
+-- The request isn't refused if nothing has changed.
+pub settled-fits : {text : List ℕ} {end : ℕ} {choices : List Start} {got : Settled} {before after : Engine}
+    → Settles text end choices got before after → Refused end after → ⊥
+settled-fits settles (inl full) = omega only (settles.room.0, full)
+settled-fits settles (inr (inl much)) = omega only (settles.fits.tokens, much)
+settled-fits settles (inr (inr short)) = omega only (settles.room.1, short)
+
+only-one : (texts : List (List ℕ)) (text : List ℕ) (start : Start) → is_sensible texts text start ≡ true
+    → sensible texts text [ start ] ≡ [ start ]
+only-one texts text start is = ap (λ test. cond test [ start ] []) is
+
+-- It gets what it was to begin with, and no parked slot goes for it.
+pub settled-submits : {text : List ℕ} {choices : List Start} {got : Settled} {before after later : Engine} {job : Job} {gets : Admitted}
+    → Settles text job.end choices got before after → after.texts ≡ before.texts
+    → Submitted job text [ got.start ] gets after later → (gets.choice ≡ 0) × (gets.gone ≡ [])
+settled-submits {text} {choices} {got} {before} {after} {job = job} {gets = gets} settles same submitted =
+    let fits_it : is_sensible after.texts text got.start ≡ true =
+      ap (λ texts. is_sensible texts text got.start) same ∙ ap (is_sensible before.texts text) settles.start
+        ∙ all-sensible before.texts text choices got.choice in
+    let (first, none, _) = at_once settles.usable settles.fits
+      (subst (λ all. Reaches all job.end after.memory gets.choice gets.gone submitted.last)
+        (only-one after.texts text got.start fits_it) submitted.reaches) in
+    (first, none)

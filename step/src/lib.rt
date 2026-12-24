@@ -18,8 +18,8 @@ ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
-    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, held_by,
-        job_of, nothing, nothing_wanted, part_of, text_of
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Runs_on, Settles,
+        Stays_or_goes, Submitted, held_by, job_of, nothing, nothing_wanted, part_of, text_of
 };
 ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
@@ -34,7 +34,7 @@ ghost { from std.Logic use ◌≢◌, ◌⊎◌ };
 mod peek;
 mod slabs;
 
-use admit::{Admitted, Start};
+use admit::{Admitted, Settled, Start};
 use cut::{Chunk, Config, Pacer};
 use order::{Order, Shape};
 use serve::{Answer, Engine, Part, Want};
@@ -219,6 +219,36 @@ impl Stepper {
             self.waits.begins(one.slot, None);
         }
         got
+    }
+
+    /// As `Loop::settle`.
+    #[total]
+    pub fn settle(&mut self, text: &[u32], end: u32, choices: &[Start]) -> Option<Settled>
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused end self.old.inner.engine }
+        ensures settled {
+            (got : _) → result ≡ Some got
+            → Settles text.now end choices.now got self.old.inner.engine self.new.inner.engine
+        }
+        ensures same {
+            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts)
+                × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
+                × (self.new.inner.engine.memory.active ≡ self.old.inner.engine.memory.active)
+                × (self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count)
+        }
+        ensures running {
+            (other : _) (one : _) → job_of other self.old.inner.engine ≡ Some one
+            → Runs_on other self.old.inner.engine self.new.inner.engine
+        }
+        ensures others { (other : _) → Stays_or_goes other self.old.inner.engine self.new.inner.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
+            → Right model rows cells self.new.inner.engine
+        }
+        ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
+    {
+        self.inner.settle(text, end, choices)
     }
 
     /// As `Loop::evict`.

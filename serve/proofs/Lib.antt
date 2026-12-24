@@ -10,6 +10,7 @@ pub mod Lists
 pub mod Part
 pub mod Pass
 pub mod Restart
+pub mod Settle
 pub mod Sizes
 pub mod Slabs
 pub mod Plan

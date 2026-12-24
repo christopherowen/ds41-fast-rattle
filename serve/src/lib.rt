@@ -13,8 +13,8 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
-        job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
+        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Settles, Stays_or_goes,
+        Submitted, Took, held_by, is_bad, job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
 };
 ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
@@ -27,7 +27,7 @@ ghost { from std.Logic use ◌≢◌ };
 mod slabs;
 
 use accept::{accept, Reason, Stop};
-use admit::{Admitted, Memory, Start};
+use admit::{Admitted, Memory, Settled, Start};
 use std::vec::Vec;
 
 /// A request that runs.
@@ -209,6 +209,29 @@ impl Engine {
         self.jobs[slot] = Some(Job { id, prompt, end, stop });
         self.texts[slot] = text;
         Some(got)
+    }
+
+    /// Finds what `submit_text` would give a request that has this text and can come to `end` tokens, and lets the same
+    /// parked slots go for it. The request doesn't get its slot yet, so the caller can see to what it needs first. If
+    /// nothing changes until then, `submit_text` with only this start gives it that at once (`settled-submits`).
+    #[total]
+    pub fn settle(&mut self, text: &[u32], end: u32, choices: &[Start]) -> Option<Settled>
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused end self.old }
+        ensures settled { (got : _) → result ≡ Some got → Settles text.now end choices.now got self.old self.new }
+        ensures same {
+            (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
+                × (self.new.memory.active ≡ self.old.memory.active) × (self.new.memory.count ≡ self.old.memory.count)
+        }
+        ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
+        ensures others { (other : _) → Stays_or_goes other self.old self.new }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
+            → Right model rows cells self.new
+        }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
+    {
+        let choices = self.sensible(choices, text);
+        self.memory.settle(choices.as_slice(), end)
     }
 
     #[total]

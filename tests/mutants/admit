@@ -91,13 +91,13 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
         newest.push(time);
 
 ----
-        let entries = (5 * capacity as u64 + 1) / 2;
+    let entries = (5 * capacity as u64 + 1) / 2;
 =>
-        let entries = 5 * capacity as u64 / 2;
+    let entries = 5 * capacity as u64 / 2;
 ----
-        let pages = (entries + 63) / 64 + 4 * count as u64;
+    ((entries + 63) / 64 + 4 * count as u64) as u32
 =>
-        let pages = (entries + 63) / 64;
+    ((entries + 63) / 64) as u32
 ----
         if self.refuses(end) {
             return None;
@@ -357,4 +357,17 @@ donor: donor as u64, shared: tokens / 128 * 128 });
 
 =>
         self.slots.truncate(slot as usize, tokens);
-
+----
+                    return Some(Settled { start, choice, gone });
+=>
+                    return Some(Settled { start, choice, gone: Vec::new() });
+----
+                    return Some(Settled { start, choice, gone });
+=>
+                    return Some(Settled { start: Start::Cold, choice, gone });
+----
+        let (slot, copies) = self.grant(start, end);
+        Some(Admitted
+=>
+        let (slot, copies) = self.grant(Start::Cold, end);
+        Some(Admitted

@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.admit.crate.given use
     crowd-cleared-given, crowd-crowd-given, crowd-line-given, crowd-place_of-given, crowd-placed-given,
     crowd-too_many-given, crowd-trues-given, crowd-without_all-given,
-    memory-active_of-given, memory-impl-Memory-admit-given, memory-impl-Memory-keep-given,
+    memory-active_of-given, memory-impl-Memory-settle-given, memory-impl-Memory-keep-given,
     memory-impl-Memory-next_slot-given, memory-impl-Memory-promised-given, memory-impl-Memory-wanted-given,
     memory-slabs-impl-Memory-lacks-given, memory-is_parked-given,
     memory-number_of-given, memory-touched-given, memory-without-given, memory-without_active-given,
@@ -120,8 +120,8 @@ memory-impl-Memory-next_slot = record {
   loop-slot-measure = λ now. now.self.count - now.slot;
 }
 
-abbrev pub memory-impl-Memory-admit {𝓁} : memory-impl-Memory-admit-given {𝓁, _}
-memory-impl-Memory-admit = record {
+abbrev pub memory-impl-Memory-settle {𝓁} : memory-impl-Memory-settle-given {𝓁, _}
+memory-impl-Memory-settle = record {
   loop-self = λ now.
       Reaches now.choices.now now.end now.args.self.old now.choice now.gone now.self.old
       × (now.choice ≤ length now.choices.now)

@@ -56,6 +56,16 @@ pub struct Admitted {
     pub gone: Vec<u32>,
 }
 
+/// What a request will begin with, before it has a slot.
+#[derive(Drop)]
+pub struct Settled {
+    pub start: Start,
+    /// Which of the choices it is. If it is their number, the slot will be empty.
+    pub choice: usize,
+    /// The slots that were parked and had to go, in this order.
+    pub gone: Vec<u32>,
+}
+
 #[derive(Drop)]
 pub struct Memory {
     slots: Slots,
@@ -187,6 +197,34 @@ impl Memory {
         }
         ensures same { Same self.old self.new }
     {
+        let Settled { start, choice, gone } = self.settle(choices, end)?;
+        let (slot, copies) = self.grant(start, end);
+        Some(Admitted { slot, choice, copies, gone })
+    }
+
+    /// Finds what `admit` gives a request, and lets the same parked slots go for it in the same order, but doesn't give
+    /// it the slot yet. So the caller can see to what the rows after this start need. `admit` is this, and then the slot.
+    ///
+    /// The request has nothing yet: before it gets its slot, the caller has to ask again if anything has changed. If
+    /// nothing has, then `admit` with only this start gives it that at once, and nothing more goes (`at_once`).
+    #[total]
+    pub fn settle(&mut self, choices: &[Start], end: u32) -> Option<Settled>
+        ensures refused {
+            result ≡ None
+            → (self.new ≡ self.old)
+                × ((length self.old.active ≡ self.old.count) ⊎ (self.old.capacity < promised self.old.active + end)
+                    ⊎ Short end self.old)
+        }
+        ensures settled {
+            (got : _) → result ≡ Some got
+            → (got.start ≡ start_at choices.now got.choice) × Reaches choices.now end self.old got.choice got.gone self.new
+                × Usable got.start end self.new × Fits got.start end self.new
+        }
+        ensures room {
+            (got : _) → result ≡ Some got → (length self.new.active < self.new.count) × HasRoomFor end self.new
+        }
+        ensures same { (self.new.active ≡ self.old.active) × Same self.old self.new }
+    {
         if self.refuses(end) {
             return None;
         }
@@ -195,8 +233,7 @@ impl Memory {
             let start = if choice < choices.len() { choices[choice] } else { Start::Cold };
             if self.usable(start, end) {
                 if self.fits(start, end) {
-                    let (slot, copies) = self.grant(start, end);
-                    return Some(Admitted { slot, choice, copies, gone });
+                    return Some(Settled { start, choice, gone });
                 }
                 if let Some(at) = victim(self.parked.as_slice(), self.keep(choices, choice)) {
                     let slot = self.parked[at].slot;

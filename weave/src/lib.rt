@@ -14,7 +14,8 @@ ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
+        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Runs_on, Settles, Stays_or_goes, Submitted, job_of, nothing,
+        nothing_wanted, part_of, parts_of, text_of, work
 };
 ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
@@ -23,7 +24,7 @@ ghost { from std.Logic use ◌≢◌ };
 
 mod slabs;
 
-use admit::{Admitted, Start};
+use admit::{Admitted, Settled, Start};
 use serve::{Answer, Engine, Part, Pass, Want};
 use std::vec::Vec;
 
@@ -192,6 +193,32 @@ impl Loop {
         ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         self.engine.submit_text(id, text, prompt, most, stop, choices)
+    }
+
+    /// As `Engine::settle`.
+    #[total]
+    pub fn settle(&mut self, text: &[u32], end: u32, choices: &[Start]) -> Option<Settled>
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused end self.old.engine }
+        ensures settled {
+            (got : _) → result ≡ Some got → Settles text.now end choices.now got self.old.engine self.new.engine
+        }
+        ensures same {
+            (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs)
+                × (self.new.engine.memory.active ≡ self.old.engine.memory.active)
+                × (self.new.engine.memory.count ≡ self.old.engine.memory.count)
+        }
+        ensures running {
+            (other : _) (one : _) → job_of other self.old.engine ≡ Some one → Runs_on other self.old.engine self.new.engine
+        }
+        ensures others { (other : _) → Stays_or_goes other self.old.engine self.new.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
+            → Right model rows cells self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
+    {
+        self.engine.settle(text, end, choices)
     }
 
     /// As `Engine::evict`.

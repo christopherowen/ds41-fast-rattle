@@ -624,17 +624,17 @@ memory-impl-Memory-refuses-returns-clause-refused it refuses = elim it.after-if-
   | inr way ↦ absurd (grind only (way.value-is, refuses))
 ]
 
-pub memory-impl-Memory-admit-returns-then-refuses-clause-refused :
-    goal.memory-impl-Memory-admit-returns-then-refuses-clause-refused-goal
-memory-impl-Memory-admit-returns-then-refuses-clause-refused it = λ _.
+pub memory-impl-Memory-settle-returns-then-refuses-clause-refused :
+    goal.memory-impl-Memory-settle-returns-then-refuses-clause-refused-goal
+memory-impl-Memory-settle-returns-then-refuses-clause-refused it = λ _.
     (it.end-self, it.refuses.ensures.refused it.if-refuses.is)
 
-pub memory-impl-Memory-admit-loop-self-init : goal.memory-impl-Memory-admit-loop-self-init-goal
-memory-impl-Memory-admit-loop-self-init it = rw it.new.ensures.value (begins, omega, refl, (refl, refl, refl, refl))
+pub memory-impl-Memory-settle-loop-self-init : goal.memory-impl-Memory-settle-loop-self-init-goal
+memory-impl-Memory-settle-loop-self-init it = rw it.new.ensures.value (begins, omega, refl, (refl, refl, refl, refl))
 
-pub memory-impl-Memory-admit-returns-then-fits-clause-admitted :
-    goal.memory-impl-Memory-admit-returns-then-fits-clause-admitted-goal
-memory-impl-Memory-admit-returns-then-fits-clause-admitted it = λ got is.
+pub memory-impl-Memory-settle-returns-then-fits-clause-settled :
+    goal.memory-impl-Memory-settle-returns-then-fits-clause-settled-goal
+memory-impl-Memory-settle-returns-then-fits-clause-settled it = λ got is.
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
         | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
@@ -642,24 +642,29 @@ memory-impl-Memory-admit-returns-then-fits-clause-admitted it = λ got is.
             (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let same : got ≡ record {
-      slot = it.grant-slot.result.0; choice = it.loop-self.choice; copies = it.grant-slot.result.1; gone = it.loop-self.gone;
+      start = it.if-choice-len.start; choice = it.loop-self.choice; gone = it.loop-self.gone;
     } = grind only is in
-    rw (same, sym start-is) (it.loop-self.self, it.loop-self.invariant.0, it.usable.ensures.yes it.if-usable.is,
-      it.fits.ensures.yes it.if-fits.is, it.grant-slot.ensures.value)
+    rw same (start-is, it.loop-self.invariant.0, it.usable.ensures.yes it.if-usable.is, it.fits.ensures.yes it.if-fits.is)
 
-pub memory-impl-Memory-admit-returns-then-fits-clause-same : goal.memory-impl-Memory-admit-returns-then-fits-clause-same-goal
-memory-impl-Memory-admit-returns-then-fits-clause-same it =
-    let granted = it.grant-slot.ensures.value.same in
-    let evicted = it.loop-self.invariant.3 in
-    (granted.0 ∙ evicted.0, granted.1 ∙ evicted.1, granted.2 ∙ evicted.2, granted.3 ∙ evicted.3)
+pub memory-impl-Memory-settle-returns-then-fits-clause-room :
+    goal.memory-impl-Memory-settle-returns-then-fits-clause-room-goal
+memory-impl-Memory-settle-returns-then-fits-clause-room it = λ _ _.
+    let (some, _, there) = it.refuses.ensures.room it.if-refuses.is in
+    let runs = it.loop-self.invariant.2 in
+    let same = it.loop-self.invariant.3 in
+    (omega only (ap length runs, same.0, some),
+      omega only (there, ap wanted runs, ap (λ those. length those.away) same.2, same.3))
 
-pub memory-impl-Memory-admit-evict-requires-clause-there : goal.memory-impl-Memory-admit-evict-requires-clause-there-goal
-memory-impl-Memory-admit-evict-requires-clause-there it =
+pub memory-impl-Memory-settle-returns-then-fits-clause-same : goal.memory-impl-Memory-settle-returns-then-fits-clause-same-goal
+memory-impl-Memory-settle-returns-then-fits-clause-same it = (it.loop-self.invariant.2, it.loop-self.invariant.3)
+
+pub memory-impl-Memory-settle-evict-requires-clause-there : goal.memory-impl-Memory-settle-evict-requires-clause-there-goal
+memory-impl-Memory-settle-evict-requires-clause-there it =
     parked-one it.loop-self.self.parked it.in-Some.field-0
       (ap (λ those. get_elem? those it.in-Some.field-0) (sym it.deref-slot.ensures.value) ∙ it.element-value.is)
 
-pub memory-impl-Memory-admit-loop-self-preserved : goal.memory-impl-Memory-admit-loop-self-preserved-goal
-memory-impl-Memory-admit-loop-self-preserved it =
+pub memory-impl-Memory-settle-loop-self-preserved : goal.memory-impl-Memory-settle-loop-self-preserved-goal
+memory-impl-Memory-settle-loop-self-preserved it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
         | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
@@ -689,15 +694,15 @@ memory-impl-Memory-admit-loop-self-preserved it =
         (it.evict.ensures.same.2.0 ∙ it.loop-self.invariant.3.0, it.evict.ensures.same.2.1 ∙ it.loop-self.invariant.3.1,
           it.evict.ensures.same.2.2 ∙ it.loop-self.invariant.3.2, it.evict.ensures.same.2.3 ∙ it.loop-self.invariant.3.3))
 
-pub memory-impl-Memory-admit-loop-self-smaller : goal.memory-impl-Memory-admit-loop-self-smaller-goal
-memory-impl-Memory-admit-loop-self-smaller it =
+pub memory-impl-Memory-settle-loop-self-smaller : goal.memory-impl-Memory-settle-loop-self-smaller-goal
+memory-impl-Memory-settle-loop-self-smaller it =
     omega only (ap length it.evict.ensures.goes,
       without-fewer it.element-value.value.slot it.loop-self.self.parked
         (parked-one it.loop-self.self.parked it.in-Some.field-0
           (ap (λ those. get_elem? those it.in-Some.field-0) (sym it.deref-slot.ensures.value) ∙ it.element-value.is)))
 
-pub memory-impl-Memory-admit-overflow_add-choice : goal.memory-impl-Memory-admit-overflow_add-choice-goal
-memory-impl-Memory-admit-overflow_add-choice it =
+pub memory-impl-Memory-settle-overflow_add-choice : goal.memory-impl-Memory-settle-overflow_add-choice-goal
+memory-impl-Memory-settle-overflow_add-choice it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
         | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
@@ -722,8 +727,8 @@ memory-impl-Memory-admit-overflow_add-choice it =
       (it.refuses.ensures.room it.if-refuses.is).2 why in
     omega only (below, it.ranges.choices-length)
 
-pub memory-impl-Memory-admit-loop-self-preserved-2 : goal.memory-impl-Memory-admit-loop-self-preserved-2-goal
-memory-impl-Memory-admit-loop-self-preserved-2 it =
+pub memory-impl-Memory-settle-loop-self-preserved-2 : goal.memory-impl-Memory-settle-loop-self-preserved-2-goal
+memory-impl-Memory-settle-loop-self-preserved-2 it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
         | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
@@ -750,8 +755,8 @@ memory-impl-Memory-admit-loop-self-preserved-2 it =
       (gives_up it.loop-self.invariant.0 (elim why [ inl cannot ↦ inl cannot | inr (does_not, victims, _) ↦ inr (does_not, victims) ]),
         omega only below, it.loop-self.invariant.2, it.loop-self.invariant.3)
 
-pub memory-impl-Memory-admit-loop-self-smaller-2 : goal.memory-impl-Memory-admit-loop-self-smaller-2-goal
-memory-impl-Memory-admit-loop-self-smaller-2 it =
+pub memory-impl-Memory-settle-loop-self-smaller-2 : goal.memory-impl-Memory-settle-loop-self-smaller-2-goal
+memory-impl-Memory-settle-loop-self-smaller-2 it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
         | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
@@ -775,3 +780,43 @@ memory-impl-Memory-admit-loop-self-smaller-2 it =
       (it.refuses.ensures.room it.if-refuses.is).0 (it.refuses.ensures.room it.if-refuses.is).1
       (it.refuses.ensures.room it.if-refuses.is).2 why in
     omega only (below, it.choice.is)
+
+-- ## The slot itself
+
+pub memory-impl-Memory-admit-grant-requires-clause-can : goal.memory-impl-Memory-admit-grant-requires-clause-can-goal
+memory-impl-Memory-admit-grant-requires-clause-can it = (it.settle.ensures.settled _ it.in_ok-settle.is).2.0
+
+pub memory-impl-Memory-admit-grant-requires-clause-fits : goal.memory-impl-Memory-admit-grant-requires-clause-fits-goal
+memory-impl-Memory-admit-grant-requires-clause-fits it = (it.settle.ensures.settled _ it.in_ok-settle.is).2.1
+
+pub memory-impl-Memory-admit-grant-requires-clause-there : goal.memory-impl-Memory-admit-grant-requires-clause-there-goal
+memory-impl-Memory-admit-grant-requires-clause-there it = (it.settle.ensures.room _ it.in_ok-settle.is).1
+
+pub memory-impl-Memory-admit-returns-clause-admitted : goal.memory-impl-Memory-admit-returns-clause-admitted-goal
+memory-impl-Memory-admit-returns-clause-admitted it = λ got is. ?
+
+pub memory-impl-Memory-admit-returns-clause-same : goal.memory-impl-Memory-admit-returns-clause-same-goal
+memory-impl-Memory-admit-returns-clause-same it =
+    let granted = it.grant.ensures.value.same in
+    let evicted = it.settle.ensures.same.1 in
+    (granted.0 ∙ evicted.0, granted.1 ∙ evicted.1, granted.2 ∙ evicted.2, granted.3 ∙ evicted.3)
+
+nothing-goes : {start : Start} {end : ℕ} {first now : Memory} {choice : ℕ} {gone : List ℕ}
+    → Usable start end first → Fits start end first → Reaches [ start ] end first choice gone now
+    → (choice ≡ 0) × (gone ≡ []) × (now ≡ first)
+nothing-goes _ _ begins = (refl, refl, refl)
+nothing-goes {start = start} {end = end} can fits (evicts {now = now} before _ does_not _ _) =
+    let (first-one, _, same) = nothing-goes can fits before in
+    absurd (does_not (rw (first-one, same) fits))
+nothing-goes {start = start} {end = end} can fits (gives_up before why) =
+    let (first-one, _, same) = nothing-goes can fits before in
+    elim why [
+      | inl cannot ↦ absurd (cannot (rw (first-one, same) can))
+      | inr (does_not, _) ↦ absurd (does_not (rw (first-one, same) fits))
+    ]
+
+-- After `settle`, `admit` with only that start gives the request the slot, and no parked slot goes for it.
+pub at_once : {start : Start} {end choice : ℕ} {gone : List ℕ} {first last : Memory}
+    → Usable start end first → Fits start end first → Reaches [ start ] end first choice gone last
+    → (choice ≡ 0) × (gone ≡ []) × (last ≡ first)
+at_once = nothing-goes
