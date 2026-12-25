@@ -59,7 +59,7 @@ const WAITS_BYTES: usize = 8 << 20;
 const TOGETHER: usize = 128;
 /// Room in shared memory for the extra exponents of a tile, in words, and a block that goes around in less.
 /// `kRingWords`.
-const ROOMS: [usize; 2] = [648, 1608];
+const ROOMS: [usize; 4] = [648, 1608, 3208, 4808];
 const CIRCLE: usize = 256;
 
 /// What these kernels need besides.
