@@ -71,6 +71,7 @@ What there is:
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
+| `gates` | Which BF16 compressor gates have one score or 512 per token, and the exact byte range of the scores of any rows | Proved for the layout model. The mover computes the offsets in Rust |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
 | `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original | Proved |
@@ -203,6 +204,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stage` | 65 of 65 | |
 | `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |

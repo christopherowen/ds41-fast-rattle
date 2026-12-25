@@ -1,0 +1,47 @@
+kind != 1
+=>
+kind != 0
+----
+dimensions != 2
+=>
+dimensions < 2
+----
+columns != 5120
+=>
+columns < 5120
+----
+projected == 1 || projected == 512
+=>
+projected == 1
+----
+projected == 1 || projected == 512
+=>
+projected == 512
+----
+projected == 512
+=>
+projected <= 512
+----
+projected == 1
+=>
+projected as u32 == 1
+----
+start > end
+=>
+start >= end
+----
+end > capacity
+=>
+start > capacity
+----
+width == 512
+=>
+width >= 512
+----
+start as u64 * 2048
+=>
+start as u64 * 4
+----
+end as u64 * 2048
+=>
+end as u64 * 512
