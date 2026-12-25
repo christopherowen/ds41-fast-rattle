@@ -1,0 +1,15 @@
+-- Words that came before, with their tokens.
+
+from Prim.Native.Nat use ℕ
+from Rattle.tokens.specs.Words use Vocabulary, word_tokens
+from Rattle.tokens.types use before-Before as Before, before-Known as Known
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?
+from std.Path use ◌≡◌
+
+-- These are the tokens that the word has.
+abbrev pub Holds : Vocabulary → Known → Type 0
+Holds vocabulary known = known.tokens ≡ word_tokens vocabulary known.word
+
+abbrev pub Knows : Vocabulary → Before → Type 0
+Knows vocabulary before = (at : ℕ) (known : Known) → get_elem? before.places at ≡ Some known → Holds vocabulary known

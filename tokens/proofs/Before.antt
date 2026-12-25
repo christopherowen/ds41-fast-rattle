@@ -1,0 +1,81 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Before {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.tokens.crate.invariants use Blank
+from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
+from Rattle.tokens.crate.proofs.Vocabulary {𝓁} use same-is
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Before use Holds, Knows
+from Rattle.tokens.specs.Words use Vocabulary, word_tokens
+from Rattle.tokens.types use before-Known as Known
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, length-append, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Each : (P : Known → Type 0) → List Known → Type 0
+Each P places = (at : ℕ) (known : Known) → get_elem? places at ≡ Some known → P known
+
+set-each : (P : Known → Type 0) (places : List Known) (at : ℕ) (new : Known) → Each P places → P new
+    → Each P (set places at new)
+set-each P [] at new all this there one found = absurd (grind (found))
+set-each P (first ∷ rest) zero new all this zero one found = subst P (grind (found)) this
+set-each P (first ∷ rest) zero new all this (suc there) one found = all (suc there) one found
+set-each P (first ∷ rest) (suc at) new all this zero one found = all zero one found
+set-each P (first ∷ rest) (suc at) new all this (suc there) one found =
+    set-each P rest at new (λ there one found. all (suc there) one found) this there one found
+
+one-more : (P : Known → Type 0) (places : List Known) (new : Known) → Each P places → P new
+    → Each P (places ++ [ new ])
+one-more P [] new all this zero one found = subst P (grind (found)) this
+one-more P [] new all this (suc at) one found = absurd (grind (found))
+one-more P (first ∷ rest) new all this zero one found = all zero one found
+one-more P (first ∷ rest) new all this (suc at) one found =
+    one-more P rest new (λ at one found. all (suc at) one found) this at one found
+
+pub before-push_all-loop-at-preserved : goal.before-push_all-loop-at-preserved-goal
+before-push_all-loop-at-preserved it =
+    let (in_text, same) = it.loop-at.invariant in
+    let step = drop_next it.args.tokens.now it.loop-at.at it.element-tokens.is in
+    (omega,
+      grown it.loop-at.out [ it.element-tokens.value ] (drop it.at.result it.args.tokens.now) it.push.ensures.value
+        (grind only (step, same, it.at.is)))
+
+pub before-impl-Before-new-loop-places-preserved : goal.before-impl-Before-new-loop-places-preserved-goal
+before-impl-Before-new-loop-places-preserved it =
+    let (some, blank) = it.loop-places.invariant in
+    let new : Known = record { word = it.new-3.result; tokens = it.new-4.result; } in
+    let is : new ≡ record { word = []; tokens = []; } =
+        grind only (it.new-3.ensures.value, it.new-4.ensures.value) in
+    (grind only (it.push-2.ensures.value, some, length-append it.loop-places.places [ new ]),
+      subst Blank (sym it.push-2.ensures.value)
+        (one-more (λ known. known ≡ record { word = []; tokens = []; }) it.loop-places.places new blank is))
+
+pub before-impl-Vocabulary-push_known-returns-then-same : goal.before-impl-Vocabulary-push_known-returns-then-same-goal
+before-impl-Vocabulary-push_known-returns-then-same it =
+    let vocabulary = it.args.self.now in
+    let known = it.element-value.value in
+    let there : get_elem? it.args.before.old.places it.place_of-at.result ≡ Some known =
+        subst (λ list. get_elem? list it.place_of-at.result ≡ Some known) it.deref-known.ensures.value
+          it.element-value.is in
+    let word : known.word ≡ it.args.word.now =
+        same-is known.word it.args.word.now
+          (grind only (it.same.ensures.value, it.if-same.is, it.deref-2.ensures.value)) in
+    it.push_all-then-same.ensures.value
+      ∙ ap (λ list. it.args.tokens.old ++ list)
+        (it.deref-then-same.ensures.value ∙ it.requires it.place_of-at.result known there
+          ∙ ap (word_tokens vocabulary) word)
+
+pub before-impl-Vocabulary-push_known-returns-clause-knows :
+  goal.before-impl-Vocabulary-push_known-returns-clause-knows-goal
+before-impl-Vocabulary-push_known-returns-clause-knows it =
+    let vocabulary = it.args.self.now in
+    let new : Known = record { word = it.borrow-extend_from_copies.new; tokens = it.word-made.result; } in
+    let word : new.word ≡ it.args.word.now =
+        grind only (it.extend_from_copies.ensures.value, it.new-copy.ensures.value) in
+    let this : Holds vocabulary new = it.word-made.ensures.value ∙ ap (word_tokens vocabulary) (sym word) in
+    let places : it.args.before.new.places ≡ set it.args.before.old.places it.place_of-at.result new =
+        grind only (it.end-before, it.end-value, it.deref_mut.ensures.before, it.deref_mut.ensures.after) in
+    subst (Each (Holds vocabulary)) (sym places)
+      (set-each (Holds vocabulary) it.args.before.old.places it.place_of-at.result new it.requires this)
