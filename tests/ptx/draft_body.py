@@ -174,7 +174,10 @@ def _(rng, rank, step, given=GIVEN, tokens=True, n=6, rows=3, at=1, known=40):
         Call('adapt_gated', n, (32, 32), [Slice('context'), some('tokens', tokens), Slice('embeddings'), Slice('first'), *slices(*wide, *first), *(some(g, g in given) for g in GIVEN), *outs(b, *last), *edges, rows, step, at, rank])
 
 
-@test('add_adapter', cases=[dict(rank=16), dict(rank=32)], named='the C++ takes tanh the way for small and for large numbers and picks one, and the port takes one')
+TANH = 'the C++ takes tanh the way for small and for large numbers and picks one, and the port takes one'
+
+
+@test('add_adapter', cases=[dict(rank=16), dict(rank=32)], named=TANH)
 def _(rng, rank, n=3, depths=2, step=1, words=600):
     b = dict(tokens=bf16(rng, (words, rank), -7, 1), results=floats(rng, (n, rank), -5, 1), strength=np.array([0.7, 0, 1.4], np.float32), logits=floats(rng, (n * depths, words), -3, 5))
     return b, Call('res16_add_logits_inplace_kernel', (3, n), 256, [*b, n, depths, step, words, rank]), Call('add_adapter', (3, n), 256, [*slices('tokens', 'results', 'strength'), *outs(b, 'logits'), depths, step, words, rank])
@@ -728,7 +731,7 @@ HEADS = [(1, 32, 32, 256), (2, 32, 32, 256), (4, 32, 32, 256), (8, 24, 32, 256),
 for rows, warps, tile, wide in HEADS:
     for int8 in (True, False):
         name = f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
-        @test(name, flips=16, cases=[
+        @test(name, flips=16, named=TANH, cases=[
             dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
             dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True),
             # With one part each kernel goes through its tiles more than once.
@@ -787,7 +790,7 @@ QUOTA = (12, 2, 1, 1)
 WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
 
 
-@test('choose_drafts', flips=40, cases=[
+@test('choose_drafts', flips=40, named=TANH, cases=[
     # The network, with every list in order, and with one token twice, few tokens or none.
     dict(heat=0.8, sees='publication'), dict(heat=1.0, step=6, sure=False), dict(heat=1.0, twice=True), dict(heat=0.3, counts=(1, 0, 1, 0)), dict(heat=0.7, counts=(0, 0, 0, 0), sees='mailbox', drafts=1),
     # Greedy, and one rank.
