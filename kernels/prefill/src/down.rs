@@ -100,6 +100,8 @@ macro_rules! down {
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
                 w.len() == w_scales.len(), tiles > 0, group > 0,
+                starts.len() >= active.len(), ends.len() * ends.len() == ends.len() * active.len(),
+                starts.len() + ends.len() > active.len(),
             ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32], active: &[u32],
