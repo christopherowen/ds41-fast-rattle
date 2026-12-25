@@ -20,6 +20,7 @@ KNOWN = {
     ('rt_dspark_bidir_attn_kernel', '(14)', '0'): "0 says there that all rows are kept, and so does their number",
     ('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', '(3)', '0'): "0 says there that the rows from the split on come "
         "right behind the others, and so does this place",
+    ('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', '(2)', '0'): "the same",
 }
 NO_RULE = {
     'rt_row_fault_kernel': "only in `decode_grammar`, and the mover has no masks for grammars yet",

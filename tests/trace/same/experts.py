@@ -144,6 +144,7 @@ def first_step_at_once(l):
     # The kernel would tell `down_early` itself that it may start. `cuda-core` can't launch it so.
     l.built_in('the sizes of an expert', {14: ROW, 15: INNER})
     l.built_in('how it sends', {'<0>': 2 if l.template[1] == 'true' else 1})
+    l.built_in('the lists for more than 8 rows come with faster tiles of 8 rows', {'<2>': l.template[1]})
     same.signals += 'signals' in l.marks
     l.marks = [mark for mark in l.marks if mark not in ('signals',) and not mark.startswith('ev_')]
     before, at, made = first(l)
@@ -189,6 +190,7 @@ def second_step_at_once(l):
     l.built_in('the size of a row, and tables with descriptions', {15: ROW, '7.1': 1})
     l.not_read('the gap behind the last word', '7.2')
     l.built_in('how it sends', {'<0>': 1 if l.template[1] == 'false' else 2})
+    l.built_in('the lists for more than 8 rows come with faster tiles of 8 rows', {'<4>': l.template[1]})
     if l.template[1] == 'false': l.built_in('tiles of 8 rows are never 32 rows', {'<2>': 'false'})
     (codes, scales, starts, active, count, w, s, o, of, slots, shared, apart, out, turns, counts, row, to,
      spins) = l.arguments
@@ -230,7 +232,8 @@ def score_and_gate(l):
 
 @same.launch('rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel')
 def shared_and_router(l):
-    l.built_in('how the work is divided', {'<1>': 8, '<2>': 3 if l.template[0] == '16' else 2})
+    l.built_in('how the work is divided', {'<1>': 8, '<2>': 3 if l.template[0] == '16' else 2,
+                                           '<5>': 3 if l.template[0] == '48' else 4})
     l.built_in('it does not pick experts, so it needs no bias', {'<4>': 'false', 13: 0, 14: 0})
     x, scales, *w = l.arguments[:6]
     sums, arrived, codes, code_scales, inner, floats, gate, _, _, scores = l.arguments[6:16]

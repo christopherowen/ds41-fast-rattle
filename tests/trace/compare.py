@@ -84,6 +84,7 @@ class Rules:
         self.renamed_there = []
         self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
         self.places = {}
+        self.always = []
 
     @property
     def checks(self): return CHECKS
@@ -107,6 +108,10 @@ class Rules:
             self.launches[name] = function
             return function
         return keep
+
+    def every(self, reason, places, *names):
+        """What `built_in` says, for all launches of these kernels."""
+        self.always.append((reason, places, names))
 
     def only(self, side, pattern, reason, phases='.*', until='$^'):
         """Lines that only `cpp` or only `rust` has, in these phases, before the first line that matches `until`."""
@@ -235,6 +240,12 @@ def load(rules, more=None):
         module.same = rules
         spec.loader.exec_module(module)
         modules.append(module)
+    for reason, places, names in rules.always:
+        for name in names:
+            def checked(l, rule=rules.launches[name], reason=reason, places=places):
+                l.built_in(reason, places)
+                return rule(l)
+            rules.launches[name] = checked
     return modules
 
 def main():

@@ -315,3 +315,15 @@ def _(l):
         *STATE, 'ring_control', same.ring_bytes // 16, l[4], 2560 * there, l[5], 4 * there, l[6], 16 * there,
         l[7], 4 * there, *same.nothing, l[8], 1280,
         *made, drafts, length if once else 0, EPSILON]
+
+FOUR = 'there are four ranks'
+same.every(FOUR, {'<0>': 4}, *(f'ds41_ring_{name}_kernel' for name in (
+    'reduce4_f32_vec', 'reduce_rs_f32_to_bf16', 'reduce_rs_f32_to_bf16_direct', 'reduce_rs_f32_to_bf16_direct_band',
+    'reserve_tx_slot', 'stage_prefill_rs_f32', 'unpack_allgather_bf16_vec', 'unpack_allgather_bytes',
+    'unpack_allgather_bytes_wide', 'unpack_bf16ag_vec', 'wait_and_reduce4_f32_1cta',
+    'wait_and_unpack_allgather_bf16_1cta', 'wait_and_unpack_allgather_bytes_1cta', 'wait_bf16ag_1thread',
+    'wait_one_peer', 'wait_peer_flags_1thread', 'wait_ready_1thread', 'wait_ready_band')))
+same.every(FOUR, {'<3>': 4}, 'ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel')
+same.every(FOUR, {'<4>': 4}, 'ds41_ring_unpack_bf16ag_fused_mhc_epilogue_kernel')
+same.every(FOUR, {'<5>': 4}, 'ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel')
+same.every('it reads ahead at once', {'<1>': 'false'}, 'ds41_ring_wait_bf16ag_1thread_kernel')
