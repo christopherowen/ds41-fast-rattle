@@ -28,7 +28,10 @@ pub workspace-exclusive :
       (next.lent ≡ false) × (next.loaned_cap ≡ 0) × (effective_cap next ≡ s.base_cap)
 workspace-exclusive s rows split sliced parked grant over =
     let gt : ltb s.head_rows (claim_rows_spec rows split sliced) ≡ true = grind only over in
-    (grind only gt, grind only gt, omega only (grind only gt))
+    let lent_f : (enter_state s rows split sliced parked grant).lent ≡ false = grind only gt in
+    let loan_0 : (enter_state s rows split sliced parked grant).loaned_cap ≡ 0 = grind only gt in
+    let base_eq : (enter_state s rows split sliced parked grant).base_cap ≡ s.base_cap = grind only gt in
+    (lent_f, loan_0, omega only (loan_0, base_eq))
 
 -- Corollary: ANY split or sliced prefill ALWAYS reclaims WS_LOAN (since 1073741824 > 1152 >= head_rows).
 pub split-or-sliced-always-reclaims :
@@ -189,7 +192,8 @@ tail-region-non-aliasing base rows row_bytes head_rows stride raw_first pos raw_
         (up_ge, up_mod, omega only (lo_le, fit))
     by_max false ge_lo up_ge _ dn_le dn_mod =
         let first = align_down_4096 raw_first in
-        let first_ge : base + (head_rows + 16) * row_bytes ≤ first = omega only (up_ge, grind only ge_lo) in
+        let lo_le_first : align_up_4096 (base + (head_rows + 16) * row_bytes) ≤ first = grind only ge_lo in
+        let first_ge : base + (head_rows + 16) * row_bytes ≤ first = omega only (up_ge, lo_le_first) in
         let first_le : first ≤ base + rows * row_bytes = omega only (dn_le, raw_le) in
         let fit = div-mul-le ((base + rows * row_bytes) - first) stride pos in
         (first_ge, dn_mod, omega only (first_le, fit))
