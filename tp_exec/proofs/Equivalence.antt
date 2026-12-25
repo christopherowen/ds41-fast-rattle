@@ -16,7 +16,7 @@ mod Equivalence ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.specs use
     CoversRange, Follows, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
-    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, subpasses, subpasses_go, walked
+    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, stop_reason, subpasses, subpasses_go, walked
 from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -127,23 +127,22 @@ follows-take _ _ _ (None ∷ _) _ _ = tt
 follows-take _ _ [] (Some _ ∷ _) zero follow = follow
 follows-take _ _ [] (Some _ ∷ _) (suc _) follow = follow
 follows-take model history (draft ∷ drafts) (Some tok ∷ given) zero follow =
-    elim (ltb-dec tok 129280) [
-      | inl ok ↦ rw ok (rw ok follow).0
-      | inr bad ↦ rw bad tt
-    ]
+    go (ltb tok 129280) follow
   where
-    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
-    ltb-dec a b = grind
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → cond b (tok ≡ model history) ⊤
+    go true (is_tok, _) = is_tok
+    go false _ = tt
 follows-take model history (draft ∷ drafts) (Some tok ∷ given) (suc n) follow =
-    elim (ltb-dec tok 129280) [
-      | inl ok ↦
-          let (is_tok, rest) = rw ok follow in
-          rw ok (is_tok, follows-take model (history ++ [ draft ]) drafts given n rest)
-      | inr bad ↦ rw bad tt
-    ]
+    go (ltb tok 129280) follow (follows-take model (history ++ [ draft ]) drafts given n)
   where
-    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
-    ltb-dec a b = grind
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → (Follows model (history ++ [ draft ]) drafts given → Follows model (history ++ [ draft ]) (take n drafts) given)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) (take n drafts) given) ⊤
+    go true (is_tok, rest) ih = (is_tok, ih rest)
+    go false _ _ = tt
 
 goes-on : (eos : Option ℕ) (draft tok : ℕ)
     → ((ends eos tok || not (eqb draft tok)) ≡ true)
@@ -158,33 +157,38 @@ walked-k0-exact _ _ _ zero _ _ _ = refl
 walked-k0-exact _ _ _ (suc _) _ [] _ = refl
 walked-k0-exact _ _ _ (suc _) _ (None ∷ _) _ = refl
 walked-k0-exact model history _ (suc _) [] (Some tok ∷ _) follow =
-    elim (ltb-dec tok 129280) [
-      | inl ok ↦ rw ok (ap (λ one. [ one ]) (rw ok follow))
-      | inr bad ↦ rw bad refl
-    ]
+    go (ltb tok 129280) follow
   where
-    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
-    ltb-dec a b = grind
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
 walked-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given) follow =
-    elim (ltb-dec tok 129280) [
-      | inr bad ↦ rw bad refl
-      | inl ok ↦
-          let (is_tok, rest_follow) = rw ok follow in
-          rw ok (elim (goes-on eos draft tok) [
-            | inl stops ↦ rw stops (ap (λ one. [ one ]) is_tok)
-            | inr (goes, same) ↦
-                let next = walked-k0-exact model (history ++ [ draft ]) eos left drafts given rest_follow in
-                rw goes (
-                  ap (λ one. one ∷ walked eos left drafts given) is_tok
-                    ∙ ap (λ rest. model history ∷ rest)
-                        (subst (λ one. walked eos left drafts given
-                                  ≡ run model (history ++ [ one ]) (length (walked eos left drafts given)))
-                          (same ∙ is_tok) next))
-          ])
-    ]
+    go (ltb tok 129280) follow (walked-k0-exact model (history ++ [ draft ]) eos left drafts given)
   where
-    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
-    ltb-dec a b = grind
+    step : (c : Bool) → (ends eos tok || not (eqb draft tok)) ≡ c
+        → (tok ≡ model history)
+        → (walked eos left drafts given ≡ run model (history ++ [ draft ]) (length (walked eos left drafts given)))
+        → (tok ∷ cond c [] (walked eos left drafts given))
+          ≡ run model history (length (tok ∷ cond c [] (walked eos left drafts given)))
+    step true _ is_tok _ = ap (λ one. [ one ]) is_tok
+    step false goes is_tok next =
+        let same : draft ≡ tok = grind only goes in
+        ap (λ one. one ∷ walked eos left drafts given) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left drafts given
+                        ≡ run model (history ++ [ one ]) (length (walked eos left drafts given)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → (Follows model (history ++ [ draft ]) drafts given
+            → walked eos left drafts given ≡ run model (history ++ [ draft ]) (length (walked eos left drafts given)))
+        → cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given)) []))
+    go false _ _ = refl
+    go true (is_tok, rest_follow) ih =
+        step (ends eos tok || not (eqb draft tok)) refl is_tok (ih rest_follow)
 
 pub walked-inputs-exact : (before : ℕ) (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
     → take (length (walked eos left drafts given)) (before ∷ drafts)
@@ -221,40 +225,40 @@ pub verify-k0-equiv : {drafts : List ℕ} {given : List (Option ℕ)} {last_live
     → (model : Model) (history : List ℕ) → Follows model history drafts given
     → it.tokens ≡ run model history (length it.tokens)
 verify-k0-equiv {drafts} {given} {last_live} {left} {eos} {it} whole model history follow =
-    elim (bool-dec (faulted eos left (take last_live drafts) given)) [
-      | inl bad ↦
-          let (empty, _, _, _) = rw bad whole in
-          rw empty refl
-      | inr ok ↦
-          let (toks_eq, _, _, _) = rw ok whole in
-          rw toks_eq (walked-k0-exact model history eos left (take last_live drafts) given
-            (follows-take model history drafts given last_live follow))
-    ]
+    go (faulted eos left (take last_live drafts) given) whole
   where
-    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
-    bool-dec true = inl refl
-    bool-dec false = inr refl
+    live : List ℕ
+    live = take last_live drafts
+    toks : List ℕ
+    toks = walked eos left live given
+    acc : ℕ
+    acc = accepted_count eos left live given
+
+    go : (bad : Bool)
+        → cond bad
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+                × (it.reason ≡ stop_reason false eos left toks))
+        → it.tokens ≡ run model history (length it.tokens)
+    go true (empty, _, _, _) = rw empty refl
+    go false (toks_eq, _, _, _) =
+        rw toks_eq (walked-k0-exact model history eos left live given
+          (follows-take model history drafts given last_live follow))
 
 pub verify-kept-exact : {drafts : List ℕ} {given : List (Option ℕ)} {last_live left : ℕ} {eos : Option ℕ} {it : VerifyStep}
     → last_live ≤ length drafts
     → VerifyWhole drafts given last_live eos left it
     → (before : ℕ) → KeptExact before drafts it
-verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} bound whole before =
-    elim (bool-dec (faulted eos left (take last_live drafts) given)) [
-      | inl bad ↦
-          let (empty, zero_kept, _, _) = rw bad whole in
-          (zero_kept ∙ sym (ap length empty), rw zero_kept refl)
-      | inr ok ↦
-          let (toks_eq, kept_eq, _, _) = rw ok whole in
-          let take_len : length (walked eos left (take last_live drafts) given) ≤ suc last_live =
-            walked-len-bound eos left (take last_live drafts) given in
-          let pref_eq : take (length (walked eos left (take last_live drafts) given)) (before ∷ take last_live drafts)
-              ≡ take (length (walked eos left (take last_live drafts) given)) (before ∷ drafts) =
-            take-before-take before drafts last_live (length (walked eos left (take last_live drafts) given)) take_len in
-          (kept_eq ∙ sym (ap length toks_eq),
-            rw kept_eq (rw toks_eq (sym pref_eq ∙ walked-inputs-exact before eos left (take last_live drafts) given)))
-    ]
+verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} _ whole before =
+    go (faulted eos left live given) whole
   where
+    live : List ℕ
+    live = take last_live drafts
+    toks : List ℕ
+    toks = walked eos left live given
+    acc : ℕ
+    acc = accepted_count eos left live given
+
     bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
     bool-dec true = inl refl
     bool-dec false = inr refl
@@ -277,9 +281,15 @@ verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} bound whole bef
               ])
         ]
 
+    length-take-le : (n : ℕ) (xs : List ℕ) → length (take n xs) ≤ n
+    length-take-le zero _ = omega
+    length-take-le (suc _) [] = omega
+    length-take-le (suc n) (_ ∷ xs) = omega only (length-take-le n xs)
+
     take-take : (xs : List ℕ) (m n : ℕ) → m ≤ n → take m (take n xs) ≡ take m xs
     take-take _ zero _ _ = refl
-    take-take [] (suc _) _ _ = refl
+    take-take [] (suc _) zero _ = refl
+    take-take [] (suc _) (suc _) _ = refl
     take-take (_ ∷ _) (suc _) zero le = absurd (omega only le)
     take-take (x ∷ xs) (suc m) (suc n) le = ap (λ rest. x ∷ rest) (take-take xs m n (omega only le))
 
@@ -287,6 +297,23 @@ verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} bound whole bef
         → take k (b ∷ take n ds) ≡ take k (b ∷ ds)
     take-before-take _ _ _ zero _ = refl
     take-before-take b ds n (suc k) le = ap (λ rest. b ∷ rest) (take-take ds k n (omega only le))
+
+    go : (bad : Bool)
+        → cond bad
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+                × (it.reason ≡ stop_reason false eos left toks))
+        → KeptExact before drafts it
+    go true (empty, zero_kept, _, _) =
+        (zero_kept ∙ sym (ap length empty), rw zero_kept refl)
+    go false (toks_eq, kept_eq, _, _) =
+        let raw_len : length toks ≤ suc (length live) = walked-len-bound eos left live given in
+        let live_bound : length live ≤ last_live = length-take-le last_live drafts in
+        let take_len : length toks ≤ suc last_live = omega only (raw_len, live_bound) in
+        let pref_eq : take (length toks) (before ∷ live) ≡ take (length toks) (before ∷ drafts) =
+          take-before-take before drafts last_live (length toks) take_len in
+        (kept_eq ∙ sym (ap length toks_eq),
+          rw kept_eq (rw toks_eq (sym pref_eq ∙ walked-inputs-exact before eos left live given)))
 
 -- ## 3. CED_TAIL_ROWS safety & chunked/prefix KV + Engram equivalence
 
