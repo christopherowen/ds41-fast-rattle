@@ -1,4 +1,5 @@
 engine ..
+together ../../together
 ranks ../../ranks
 settings ../../settings
 pipes ../../pipes
@@ -29,8 +30,6 @@ misses ../../misses
 earns ../../earns
 alone ../../alone
 forwards ../../forwards
-stage ../../stage
-share ../../share
 drafts ../../drafts
 shares ../../shares
 habits ../../habits
@@ -49,6 +48,8 @@ cards ../../cards
 begin ../../begin
 turn ../../turn
 order ../../order
+stage ../../stage
+share ../../share
 serve ../../serve
 accept ../../accept
 resume ../../resume

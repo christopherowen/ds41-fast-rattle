@@ -1,0 +1,78 @@
+//! Says how long the first of several requests waits for others, for a comparison with the server's Rust.
+//!
+//! The input and the output are words of four bytes, the lowest first. A play in the input is the three times of the rule, a
+//! count, and that many times, each with how many requests there are by then. The first of them opens the wait. The output
+//! has for each how long the start still waits. All times are in microseconds.
+
+#![targets("x86_64-linux")]
+
+use std::io;
+use std::vec::Vec;
+use together::{Rule, Together};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        play(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn play(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let rule = Rule { first: next(input, at), more: next(input, at), most: next(input, at) };
+    let mut left = next(input, at);
+    let (now, there) = (next(input, at) as u64, next(input, at) as usize);
+    let mut start = Together::new(rule, now, there);
+    put(output, (start.left(now) % 4294967296) as u32);
+    while 1 < left && *at < input.len() / 4 {
+        left -= 1;
+        let (now, there) = (next(input, at) as u64, next(input, at) as usize);
+        start.came(now, there);
+        put(output, (start.left(now) % 4294967296) as u32);
+    }
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

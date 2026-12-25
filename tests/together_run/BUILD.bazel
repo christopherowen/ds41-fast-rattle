@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Says for tests/together_diff.rs how long a start waits. The engine doesn't have it.
+rattle_binary(
+    name = "together_run",
+    deps = [
+        "//together",
+        "@rattle//library/std",
+    ],
+)

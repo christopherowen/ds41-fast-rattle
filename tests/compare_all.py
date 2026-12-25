@@ -29,7 +29,7 @@ CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40'])
 CU = {'admit': 20000, 'slots': 20000}
 # In these the original's parts stand in lines `//! original`, `//@`, or it is linked, or the comparison goes to its end.
 NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'numbers': 200, 'talk': 2000}
-PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300}
+PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300, 'together': 20000}
 LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'respond': 2000, 'responses': 5000, 'talks': 2000}
 # These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.

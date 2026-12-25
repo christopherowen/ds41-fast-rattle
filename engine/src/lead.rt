@@ -5,6 +5,7 @@
 //! reads and writes for the clients. When the answer comes, the next order goes out before the tokens do, so that the GPU
 //! waits as little as it can. But `look` sees to it that the clients have their turn after each order.
 
+ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from Rattle.settings.specs use Fits };
 
 use crate::log::{copy, digit, say};
@@ -24,6 +25,7 @@ use settings::Settings;
 use std::mem;
 use std::vec::Vec;
 use step::Times;
+use together::Together;
 use tokens::vocabulary::Vocabulary;
 
 /// How long rank 0's own mover may need for an order. A pass takes a few seconds at most, so its GPU hangs if this is over,
@@ -320,6 +322,8 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     // Whether rank 0 has looked at its clients since the last order.
     let mut looked = None;
+    // How many requests have come since there was nothing to do, and the start of the first, which waits for more.
+    let (mut there, mut start): (usize, Option<Together>) = (0, None);
     loop {
         let now = time()?;
         for asked in door.asked() {
@@ -327,17 +331,22 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
                 Asked::Request { key, request } => {
                     let id = drive.enter(request);
                     door.entered(key, id, now);
+                    if rests {
+                        there = there.saturating_add(1);
+                    }
                 }
                 Asked::Cancel { id } => drive.cancel(id),
                 Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), door.front()), now),
             }
         }
+        let waits = if let Some(_) = end { 0 } else { waits(&mut start, there, settings.slots, now / 1_000) };
         if !out {
             match end {
                 Some(end) if door.is_empty() || end <= now => return Some((guide, drive, end)),
                 _ => (),
             }
-            if let Some(once) = looked.take() {
+            if let Some(once) = if waits > 0 { None } else { looked.take() } {
+                (there, start) = (0, None);
                 let slack = match door.slack(now) {
                     Some(us) => us,
                     None => u32::MAX,
@@ -376,7 +385,13 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
                 return None;
             }
             // Right after an order this only looks, and doesn't wait.
-            let limit = if looked.is_none() { now.saturating_add(LOOK) } else { until(&guide, due, end, out, rests, now) };
+            let limit = if looked.is_none() {
+                now.saturating_add(LOOK)
+            } else if waits > 0 {
+                lesser(now.saturating_add(waits), until(&guide, due, end, out, rests, now))
+            } else {
+                until(&guide, due, end, out, rests, now)
+            };
             let there = ready(files.as_slice(), limit);
             let ranks = first(there.as_slice(), count);
             let others = back(there.as_slice(), count);
@@ -403,6 +418,27 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             break;
         }
     }
+}
+
+/// How many nanoseconds the first of `there` requests still waits for others. `now` is in microseconds.
+fn waits(start: &mut Option<Together>, there: usize, slots: u32, now: u64) -> u64
+    requires { now ≤ 2 ^ 62 }
+{
+    if there == 0 {
+        return 0;
+    }
+    let left = match start {
+        Some(start) => {
+            start.came(now, there);
+            start.left(now)
+        }
+        None => {
+            let new = Together::new(together::usual(slots), now, there);
+            *start = Some(new);
+            new.left(now)
+        }
+    };
+    left.saturating_mul(1_000)
 }
 
 /// Until when to wait. The clients need rank 0 at `due`.

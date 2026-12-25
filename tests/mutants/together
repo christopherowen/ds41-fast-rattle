@@ -1,0 +1,31 @@
+        let until = if there < 2 { alone } else { later(alone, now + rule.more as u64, now + rule.most as u64) };
+=>
+        let until = if there < 1 { alone } else { later(alone, now + rule.more as u64, now + rule.most as u64) };
+----
+        if self.until <= now || there <= self.seen {
+=>
+        if self.until < now || there <= self.seen {
+----
+        if self.until <= now || there <= self.seen {
+=>
+        if self.until <= now {
+----
+        self.seen = there;
+=>
+
+----
+            self.until = later(self.until, now + self.rule.more as u64, self.began + self.rule.most as u64);
+=>
+            self.until = later(self.until, now + self.rule.more as u64, now + self.rule.most as u64);
+----
+            self.until = later(self.until, now + self.rule.more as u64, self.began + self.rule.most as u64);
+=>
+            self.until = later(now, now + self.rule.more as u64, self.began + self.rule.most as u64);
+----
+    let next = if next < last { next } else { last };
+=>
+    let next = if next < last { last } else { next };
+----
+    if until < next { next } else { until }
+=>
+    next
