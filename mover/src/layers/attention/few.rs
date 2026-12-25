@@ -624,8 +624,6 @@ fn join(on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut 
         ..=16 => launch!(streams, coded_16_wide_early, prepare_coded_16_wide_early, 128, 32, 16, groups),
         ..=32 => launch!(streams, coded_32_wide_early, prepare_coded_32_wide_early, 256, 32, 32, groups),
         ..=48 => launch!(streams, coded_48_wide_early, prepare_coded_48_wide_early, 384, 32, 48, groups),
-        // v0.17 `wo_a_in_p12`: one wide tile for 49..64 decode rows. Prefill has its own exchange.
-        #[cfg(feature = "wide-wo-a")]
         49..=64 => launch!(streams, coded_64_wide_early, prepare_coded_64_wide_early, 512, 32, 64, groups),
         65..=96 => launch!(moe, decode_96x32_codes, prepare_decode_96x32_codes, 384, 32, 96),
         ..=128 => launch!(moe, decode_64x32_codes, prepare_decode_64x32_codes, 512, 32, 64),

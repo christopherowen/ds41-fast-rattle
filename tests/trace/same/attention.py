@@ -762,9 +762,9 @@ def attend(l):
     queries, keys, ring, before, entries, wide, pages, tops, counts, found, slots, positions, sink, is_f32 = l[:14]
     speeds, turn, codes, scales, parts, shares, scale, rows, heads, first_head, layer, layers, source = l[14:27]
     ratio, most, splits, first, reads_from = l[27:]
-    fine, each, shared, early = l.template
+    fine, each, shared, early, turns = l.template
     m, splits, reads, all_blocks = int(rows), int(splits), source != '-1', 1
-    assert (wide, is_f32, turn, heads) == ('0', '0', '0', '16')
+    assert (wide, is_f32, turn, heads, turns) == ('0', '0', '0', '16', 'false')
     for number in l.grid.split('x'): all_blocks *= int(number)
     l.grid = in_two(all_blocks // m, m)
     name = f'attend_{each}' + '_shared' * (shared == 'true') + '_fine' * (fine == 'true') + '_early' * (early == 'true')

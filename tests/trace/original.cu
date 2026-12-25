@@ -567,8 +567,8 @@ int main(int argc, char** argv) {
                        257, 512, 513, 639, 640, 641})
         run("prefill_" + std::to_string(length), [&] { prefill(52, length, 16384); });
     // One more slab of pages than at the start, and its memory goes back again.
-    run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
-    run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });
+    run("map", [] { need(rt.kv_pool().vmm_map_slabs({8}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
+    run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({8}, rt.stream()), "unmap"); });
     // The mover has no order for this one. It is the last, so that no other phase sees its rows.
     run("decode_grammar", [] {
         grammar::StagedGrammarMasks masks;

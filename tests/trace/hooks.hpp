@@ -31,6 +31,8 @@ template <class... T> void call(cudaStream_t stream, const char* name, T... valu
 inline ds41::runtime::Tp4CommHooks hooks(int rank) {
     using ds41::runtime::Tp4CommHooks;
     using Stream = cudaStream_t;
+    // Which sum it is, of the attention or of the experts. Only a ring of cables reads that.
+    using Site = ds41::comm::RingArSite;
     Tp4CommHooks h;
     // What runs while the bytes are on their way: set before the next sum, and called once in it.
     static std::function<bool(cudaStream_t)> meanwhile;
@@ -76,7 +78,7 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
               const __nv_bfloat16 *norm, __nv_bfloat16 *h4_out, float *rsqrt, __nv_bfloat16 *x, uint8_t *fp8, \
               uint8_t *scale, void *scratch, int m, int wide, float
 #define GIVEN h4, post, comb, pre, norm, h4_out, rsqrt, x, fp8, scale, scratch, m, wide
-    h.allreduce_f32_fused_mhc_epilogue = [=](const float* self, MIXES, Stream s, uint32_t, bool* done) {
+    h.allreduce_f32_fused_mhc_epilogue = [=](const float* self, MIXES, Site, Stream s, uint32_t, bool* done) {
         call(s, "sum_mix", self, GIVEN);
         if (done) *done = true;
         return sent(s);
@@ -112,7 +114,8 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
     };
     h.decode_direct_mr_enabled = h.lpt_wormhole_2wave_enabled = true;
     h.direct_mr_ring_flags = ds41::comm::kRingFlagRsbalDualRail | ds41::comm::kRingFlagInlineHint;
-    h.direct_mr_select_op = [flags = h.direct_mr_ring_flags](size_t n, bool bf16, uint32_t& op, uint32_t& out_flags) {
+    h.direct_mr_select_op = [flags = h.direct_mr_ring_flags](size_t n, bool bf16, Site, uint32_t& op,
+                                                           uint32_t& out_flags) {
         // `ring_direct_mr_select_op`
         if (n == 0 || n > 1024u * 5120u) return false;
         op = static_cast<uint32_t>(bf16 && n >= 16384u ? ds41::comm::GpuDirectRingOp::RS_F32_AG_BF16_2ROUND
@@ -120,11 +123,11 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
         out_flags = flags;
         return true;
     };
-    h.direct_mr_finish_allreduce_f32 = [=](float* d, size_t n, bool rsag, Stream s) {
+    h.direct_mr_finish_allreduce_f32 = [=](float* d, size_t n, bool rsag, Site, Stream s) {
         call(s, "placed_sum", d, n, rsag);
         return until_taken(s);
     };
-    h.direct_mr_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Stream s) {
+    h.direct_mr_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Site, Stream s) {
         const bool good = sent(s);
         call(s, "placed_sum_mix", GIVEN, rsag);
         return good;

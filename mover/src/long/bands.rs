@@ -36,9 +36,29 @@ struct Down<'a> {
     of: Option<usize>,
     /// How many pairs the pass has.
     pairs: usize,
-    blocks: usize,
+    turn: Turn,
     /// Whether the last reader of an expert's weights is the only one that lets go of them in the cache.
     keep_weights: bool,
+}
+
+/// What the last matrix is told for a band.
+#[derive(Clone, Copy)]
+struct Turn {
+    blocks: usize,
+    /// As which band the ring has reserved it.
+    at: u32,
+}
+
+/// A band that the main stream sends by itself, in one of the ring's slots.
+struct Sent<'a> {
+    bands: &'a Bands,
+    band: usize,
+    /// The first row in `rows.output`, and where the sums go in `rows.made`.
+    first: usize,
+    to: Range<usize>,
+    /// Its number among the bands of the step, and how many these are.
+    number: usize,
+    all: usize,
 }
 
 impl Bands {
@@ -54,9 +74,9 @@ impl Bands {
         start..start + self.values()
     }
 
-    fn columns(&self, band: usize, lag: u64) -> Columns {
+    fn columns(&self, band: usize) -> Columns {
         let split = self.split.map_or(0, |[_, first, _]| first);
-        Columns { row: HIDDEN, count: self.columns, from: band * self.columns, split, lag }
+        Columns { row: HIDDEN, count: self.columns, from: band * self.columns, split, lag: 0 }
     }
 }
 
@@ -76,9 +96,9 @@ impl Long {
         &mut self, on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, batches: &[Batch; 2], bands: &Bands,
     ) -> Result<()> {
         let end = batches[1].rows.end;
-        self.band_by_band(on, rows, bands, |rows, band, blocks| {
+        self.band_by_band(on, rows, bands, |rows, band, turn| {
             let (of, pairs_of_all) = (None, end * PICKED);
-            let one = Down { bands, band, rows: 0..end, of, pairs: pairs_of_all, blocks, keep_weights: true };
+            let one = Down { bands, band, rows: 0..end, of, pairs: pairs_of_all, turn, keep_weights: true };
             down(on, pairs, rows, layer, one)
         })?;
         self.added.iter().try_for_each(|added| on.side.comm.record(added))
@@ -94,15 +114,15 @@ impl Long {
         match first {
             Some(first) => {
                 list_tiles(on, pairs, None, SMALL)?;
-                self.band_by_band(on, rows, bands, |rows, band, blocks| {
-                    down_by_turns(on, pairs, rows, layer, bands, band, (first, count), 3 * blocks)
+                self.band_by_band(on, rows, bands, |rows, band, turn| {
+                    down_by_turns(on, pairs, rows, layer, bands, band, (first, count), turn)
                 })?;
             }
             None => {
                 stream.fill(&mut pairs.next, ..32, 0)?;
-                self.band_by_band(on, rows, bands, |rows, band, blocks| {
+                self.band_by_band(on, rows, bands, |rows, band, turn| {
                     let (of, all) = (None, count * PICKED);
-                    let one = Down { bands, band, rows: 0..count, of, pairs: all, blocks, keep_weights: false };
+                    let one = Down { bands, band, rows: 0..count, of, pairs: all, turn, keep_weights: false };
                     down(on, pairs, rows, layer, one)
                 })?;
             }
@@ -111,80 +131,93 @@ impl Long {
         stream.wait_for(&self.summed)
     }
 
-    /// Runs `down` for one band after the other, with the blocks that it may have. The ring gets each as soon as there
-    /// is room for it, and adds up the one before, or the same one if it is small.
+    /// Runs `down` for one band after the other. If they are large, the main stream sends each and goes on with the next
+    /// one, `can_use_w2_decoupled_tx_unified`. If not, the ring gets each as soon as there is room for it, and adds it up.
     fn band_by_band(
-        &self, on: On<'_>, rows: &mut Rows, bands: &Bands, mut down: impl FnMut(&mut Rows, usize, usize) -> Result<()>,
+        &self, on: On<'_>, rows: &mut Rows, bands: &Bands, mut down: impl FnMut(&mut Rows, usize, Turn) -> Result<()>,
     ) -> Result<()> {
         let (stream, comm, ring) = (on.stream, &on.side.comm, on.ring);
         check!(bands.count <= BANDS, "{} bands", bands.count);
+        if bands.count > 1 && bands.values() * size_of::<f32>() > AT_ONCE {
+            return (0..bands.count).try_for_each(|band| {
+                let (to, all) = (0..bands.rows * HIDDEN, bands.count);
+                let sent = Sent { bands, band, first: 0, to, number: band, all };
+                self.send_from_main(on, rows, sent, |rows, turn| down(rows, band, turn))
+            });
+        }
         let reserve = |rows: &mut Rows, band: usize| {
             ring.reserve_band(comm, bands.band(band), &mut comm.write(&mut rows.output, bands.own(0, band))?)?;
             comm.record(&self.free[band])
         };
-        let add = |rows: &mut Rows, band: usize, lag: u64| {
-            let own = comm.read(&rows.output, bands.own(0, band))?;
-            let mut to = comm.write(&mut rows.made, ..bands.rows * HIDDEN)?;
-            ring.sum_band(comm, &own, bands.values(), &mut to, bands.columns(band, lag))
-        };
-        let lags = bands.values() * size_of::<f32>() > AT_ONCE;
         reserve(rows, 0)?;
         for band in 0..bands.count {
             stream.wait_for(&self.free[band])?;
-            down(rows, band, if band == 0 { PROCESSORS } else { PROCESSORS - FOR_THE_RING })?;
+            down(rows, band, Turn { blocks: blocks(band), at: band as u32 })?;
             stream.record(&self.made[band])?;
             comm.wait_for(&self.made[band])?;
             ring.send_band(comm, bands.values(), band as u32)?;
             if band + 1 < bands.count {
                 reserve(rows, band + 1)?;
             }
-            if !lags {
-                add(rows, band, 0)?;
-            } else if band > 0 {
-                add(rows, band - 1, 1)?;
-            }
+            let own = comm.read(&rows.output, bands.own(0, band))?;
+            let mut to = comm.write(&mut rows.made, ..bands.rows * HIDDEN)?;
+            ring.sum_band(comm, &own, bands.values(), &mut to, bands.columns(band))?;
         }
-        if lags { add(rows, bands.count - 1, 0) } else { Ok(()) }
+        Ok(())
+    }
+
+    /// Runs `down` for a band and sends it, all on the main stream. The other one adds it up.
+    fn send_from_main(
+        &self, on: On<'_>, rows: &mut Rows, sent: Sent<'_>, down: impl FnOnce(&mut Rows, Turn) -> Result<()>,
+    ) -> Result<()> {
+        let (stream, comm, ring) = (on.stream, &on.side.comm, on.ring);
+        let Sent { bands, band, first, to, number, all } = sent;
+        let (own, slot) = (bands.own(first, band), number % SLOTS);
+        ring.reserve_band(stream, bands.band(0), &mut stream.write(&mut rows.output, own.clone())?)?;
+        down(rows, Turn { blocks: blocks(number), at: 0 })?;
+        if number >= SLOTS {
+            stream.wait_for(&self.free[slot])?;
+        }
+        if number + 1 == all && all >= SLOTS {
+            // What the ring does next needs a slot too.
+            stream.wait_for(&self.free[(slot + 1) % SLOTS])?;
+        }
+        ring.send_band_in(stream, bands.values(), 0, slot)?;
+        stream.record(&self.made[slot])?;
+        comm.wait_for(&self.made[slot])?;
+        let own = comm.read(&rows.output, own)?;
+        ring.sum_band_in(comm, &own, &mut comm.write(&mut rows.made, to)?, bands.columns(band), slot)?;
+        comm.record(&self.free[slot])
     }
 
     /// Each batch in bands of its own, so that the first one can go on with the next layer before the second is done.
     fn down_apart(
         &mut self, on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, batches: &[Batch; 2],
     ) -> Result<()> {
-        let (stream, comm, ring) = (on.stream, &on.side.comm, on.ring);
-        let all = batches.each_ref().map(Bands::of);
-        let (last, count) = (all[0].count + all[1].count - 1, batches[1].rows.end * PICKED);
+        let every = batches.each_ref().map(Bands::of);
+        let (all, count) = (every[0].count + every[1].count, batches[1].rows.end * PICKED);
         let mut number = 0;
-        for (batch, bands) in batches.iter().zip(&all) {
+        for (batch, bands) in batches.iter().zip(&every) {
             list_tiles(on, pairs, Some(batch.which), 128)?;
-            let to = batch.packed.start * HIDDEN..(batch.packed.start + bands.rows) * HIDDEN;
             for band in 0..bands.count {
-                let (own, slot) = (bands.own(batch.rows.start, band), number % SLOTS);
-                ring.reserve_band(stream, bands.band(0), &mut stream.write(&mut rows.output, own.clone())?)?;
-                let blocks = if number == 0 { PROCESSORS } else { PROCESSORS - FOR_THE_RING };
-                let (batch_rows, of) = (batch.rows.clone(), Some(batch.which));
-                let one = Down { bands, band, rows: batch_rows, of, pairs: count, blocks, keep_weights: true };
-                down(on, pairs, rows, layer, one)?;
-                if number >= SLOTS {
-                    stream.wait_for(&self.free[slot])?;
-                }
-                if number == last {
-                    // The next layer's gathers need a slot too.
-                    stream.wait_for(&self.free[(slot + 1) % SLOTS])?;
-                }
-                ring.send_band_in(stream, bands.values(), 0, slot)?;
-                stream.record(&self.made[slot])?;
-                comm.wait_for(&self.made[slot])?;
-                let own = comm.read(&rows.output, own)?;
-                let mut to = comm.write(&mut rows.made, to.clone())?;
-                ring.sum_band_in(comm, &own, &mut to, bands.columns(band, 0), slot)?;
-                comm.record(&self.free[slot])?;
+                let to = batch.packed.start * HIDDEN..(batch.packed.start + bands.rows) * HIDDEN;
+                let sent = Sent { bands, band, first: batch.rows.start, to, number, all };
+                self.send_from_main(on, rows, sent, |rows, turn| {
+                    let (batch_rows, of) = (batch.rows.clone(), Some(batch.which));
+                    let one = Down { bands, band, rows: batch_rows, of, pairs: count, turn, keep_weights: true };
+                    down(on, pairs, rows, layer, one)
+                })?;
                 number += 1;
             }
-            comm.record(&self.added[batch.which])?;
+            on.side.comm.record(&self.added[batch.which])?;
         }
         Ok(())
     }
+}
+
+/// How many blocks a band's kernel has. From the second one on, the ring adds up the one before at the same time.
+fn blocks(number: usize) -> usize {
+    if number == 0 { PROCESSORS } else { PROCESSORS - FOR_THE_RING }
 }
 
 /// Lists the tiles, of so many rows, of all pairs or of those of one batch. In the order of `Pairs::rows`, an expert's
@@ -224,7 +257,7 @@ fn down_part(
     on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: &Down<'_>, (part, parts): (usize, usize),
 ) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
-    let &Down { bands, band, rows: ref which, of: batch, pairs: all, blocks, keep_weights } = one;
+    let &Down { bands, band, rows: ref which, of: batch, pairs: all, turn, keep_weights } = one;
     let launch = band * parts + part;
     let program = &kernels.prefill.down;
     let (forward, m) = (&layer.forward, which.len());
@@ -240,7 +273,7 @@ fn down_part(
     let (reserved, mut slab) = unsafe { ring.memory()?.for_a_band() }?;
     program.down(
         stream,
-        &*kernels.one_sharing(blocks, 512, 65536, |shape| program.prepare_down(shape))?,
+        &*kernels.one_sharing(turn.blocks, 512, 65536, |shape| program.prepare_down(shape))?,
         &*stream.read(&pairs.codes, ..all * INNER)?.of()?,
         &*stream.read(&pairs.scales, ..all * INNER / SCALED)?.of()?,
         &*stream.read(&pairs.rows, ..all)?,
@@ -272,7 +305,7 @@ fn down_part(
         which.start as u32,
         [bands.rows as u32, split[0], split[1], split[2], u32::MAX],
         &*reserved,
-        if batch.is_some() { 0 } else { band as u32 },
+        turn.at,
         &mut *slab,
         0,
         0,
@@ -301,7 +334,7 @@ fn down_part(
 /// true>`.
 fn down_by_turns(
     on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, bands: &Bands, band: usize,
-    (first, count): (usize, usize), blocks: usize,
+    (first, count): (usize, usize), turn: Turn,
 ) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
     let (program, all) = (&kernels.prefill.down_32_by_64, count * PICKED);
@@ -310,7 +343,7 @@ fn down_by_turns(
     let (reserved, mut slab) = unsafe { ring.memory()?.for_a_band() }?;
     program.down_32_by_64(
         stream,
-        &*kernels.one(blocks, 128, |shape| program.prepare_down_32_by_64(shape))?,
+        &*kernels.one(3 * turn.blocks, 128, |shape| program.prepare_down_32_by_64(shape))?,
         &*stream.read(&pairs.codes, ..all * INNER)?.of()?,
         &*stream.read(&pairs.scales, ..all * INNER / SCALED)?.of()?,
         &*stream.read(&pairs.rows, ..all)?,
@@ -334,7 +367,7 @@ fn down_by_turns(
         bands.columns as u32,
         [bands.rows as u32, 0, 0, 0, first as u32],
         &*reserved,
-        band as u32,
+        turn.at,
         &mut *slab,
         SMALL as u32,
         true,

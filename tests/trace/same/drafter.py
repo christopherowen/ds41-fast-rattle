@@ -440,7 +440,7 @@ for each, there, here, reason in (
         ('device d_dspark_seed_pos', 768, 512, "the positions that the last layer keeps have a buffer of their own"),
         ('device d_dspark_step_pack', 8192, 7168, "64 lists of 112 bytes are all that it gets"),
         ('device d_logits_local', 66191360, 24821760, "a batch has no more than 192 rows"),
-        ('pinned h_dspark_meta_slab', 6528, 6464, "the last 64 bytes are never sent")):
+        ('pinned h_dspark_meta_slab', 6592, 6464, "the last 128 bytes are never sent")):
     same.line(rf'^(allocate {each}) {there}$', rf'\1 {here}', reason)
     same.line(rf'^(fill {each.split()[1]} 0) {there} ', rf'\1 {here} ', reason)
 same.only('rust', r'^(allocate device|fill) d_dspark_kept_pos ', "the same", 'start')

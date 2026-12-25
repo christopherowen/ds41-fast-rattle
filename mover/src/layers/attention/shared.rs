@@ -454,6 +454,10 @@ impl Attention {
             }};
         }
         match (several, found, source) {
+            // `env_prefill_fa_fast_start`, 3 by default. Only a shared layer's rows are many enough.
+            (true, Some(found), _) if number < TRIMS => {
+                several!(attend_rows_early, prepare_attend_rows_early, m, found.of()?)
+            }
             (true, Some(found), _) => several!(attend_rows, prepare_attend_rows, m.div_ceil(4), found.of()?),
             (true, None, _) => several!(attend_window, prepare_attend_window, m.min(48), stream.nothing()?),
             (false, Some(found), _) => single!(attend_full, prepare_attend_full, found),

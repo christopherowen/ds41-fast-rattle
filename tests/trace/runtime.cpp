@@ -260,6 +260,10 @@ cudaError_t cudaMemsetAsync(void* to, int value, size_t bytes, cudaStream_t on) 
     if (bytes) fill(stream(on), to, value, bytes, 1, false);
     return cudaSuccess;
 }
+cudaError_t cudaMemset2DAsync(void* to, size_t pitch, int value, size_t width, size_t height, cudaStream_t on) {
+    for (size_t row = 0; row < height; ++row) cudaMemsetAsync(static_cast<char*>(to) + row * pitch, value, width, on);
+    return cudaSuccess;
+}
 
 // ---- streams and events
 

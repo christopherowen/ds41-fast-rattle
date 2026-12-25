@@ -176,7 +176,7 @@ impl Long {
             }};
         }
         match source {
-            Some(_) => attend!(attend_rows, prepare_attend_rows, m.div_ceil(4)),
+            Some(_) => attend!(attend_rows_early, prepare_attend_rows_early, m),
             None => attend!(attend_window, prepare_attend_window, m.min(48)),
         };
         program.commit_window(

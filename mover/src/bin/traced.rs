@@ -815,7 +815,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let mut all = Engine::new(recorder, mover);
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
-    all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
+    all.order(Order::Map { slabs: (0..8).collect() })?;
     if let Some(folder) = others {
         // The engine gives no further order before all ranks have loaded. The CPUs exchange something in the next one,
         // and no rank waits longer than 10 s for another one there.
@@ -1004,9 +1004,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.prompt(52, length)?;
     }
     all.phase("map");
-    all.order(Order::Map { slabs: vec![4] })?;
+    all.order(Order::Map { slabs: vec![8] })?;
     all.phase("unmap");
-    all.order(Order::Unmap { slabs: vec![4] })?;
+    all.order(Order::Unmap { slabs: vec![8] })?;
     // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare,
     // and it comes last.
     all.phase("draft_in_two");

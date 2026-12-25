@@ -194,15 +194,16 @@ def turns(l):
 
 @same.launch('rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel')
 def attend(l):
-    assert (int(l[18]) >= 0) == (int(l[19]) > 0) == (l.template[0] == '4'), 'a layer that reads entries has a ratio'
+    each, _, _, early, turns = l.template
+    assert (int(l[18]) >= 0) == (int(l[19]) > 0) == (each != '0'), 'a layer that reads entries has a ratio'
     l.not_read('it only asks whether there is one', 18, 19)
     l.built_in('it makes codes, and the window is in codes too', {'<1>': 1, '<2>': 'false', 21: 0})
-    if l.template[0] == '0': l.not_read('this layer reads no entries', 4)
+    if each == '0': l.not_read('this layer reads no entries', 4)
     queries, keys, ring, entries, found, counts, slots, positions, sinks, are_bf16, turn, out, codes, scales = l[:14]
     scale, rows, layer, layers, _, _, origin, _ = l[14:]
     m = int(rows)
-    assert (are_bf16, turn, out) == ('0', '1', '0')
-    name = {'0': 'attend_window', '4': 'attend_rows'}[l.template[0]]
+    assert (are_bf16, turn, out, turns) == ('0', '1', '0', 'false')
+    name = {('0', 'true'): 'attend_window', ('1', 'true'): 'attend_rows_early', ('4', 'false'): 'attend_rows'}[each, early]
     assert (entries == '0') == (name == 'attend_window')
     chosen = [*no, *no] if entries == '0' else [entries, ALL_ENTRIES, found, 512 * m]
     return name, [queries, 4096 * m, keys, rows_of.get(keys, '~'), *no, ring, ALL_KEYS, *chosen, counts, m, slots, m,
