@@ -20,7 +20,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm,
     shared, thread, warp,
 };
-use ds41_common::{Grid, HIDDEN, inverse};
+use ds41_common::{BOXES, Grid, HIDDEN, inverse};
 
 /// Blocks of 32 inner elements of the first layers.
 const BLOCKS: usize = HIDDEN / 32;
@@ -183,9 +183,10 @@ pub mod up_mapped {
     /// rows from number `split` on are in `x_second`, if there is one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(192, 2)]
+    // No grid in the contract for the tiles: a kernel before counts them, and only the launch knows the most.
     #[launch_contract(domain = 2, coordinates = u32, block = (192, 1, 1), dynamic_shared = 43648, requires = (
         rows.len() == shares.len(), s1.len() == s3.len(), w1.len() == w3.len(), tile_experts.len() == tile_rows.len(),
-        tiles.len() == 1,
+        tiles.len() == 1, inner <= 96 * grid.x,
     ))]
     pub fn up_mapped(
         x: &[u128], x_second: &[u128], x_scale: &[u128], split: u32, stride: u32, rows: &[u32], shares: &[f32],
@@ -221,7 +222,7 @@ pub mod up_mapped {
             hint_map(w3);
         }
 
-        let room = DynamicSharedArray::<Room, 128>::get();
+        let room = DynamicSharedArray::<Room, BOXES>::get();
         // SAFETY: the parts are within the room. Between two barriers one thread writes to each place, or the unit
         // does.
         let bars = unsafe { [&raw mut (*room).bars[0], &raw mut (*room).bars[1]] };
@@ -621,6 +622,7 @@ pub mod down_mapped {
     /// 0. `drop_sums` discards what nobody reads again. `stacked` is as for `up_mapped`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 73984, requires = (
         x.len() == 1, x_short.len() == 1, rows.len() == slots.len(), tile_experts.len() == tile_rows.len(),
         tiles.len() == 1, across > 0,
@@ -662,7 +664,7 @@ pub mod down_mapped {
         };
         let group = (group as usize).min(across);
 
-        let room = DynamicSharedArray::<DownRoom, 128>::get();
+        let room = DynamicSharedArray::<DownRoom, BOXES>::get();
         let out = room as *mut u128;
         // SAFETY: the parts are within the room. Between two barriers one thread writes to each place, or the unit
         // does.

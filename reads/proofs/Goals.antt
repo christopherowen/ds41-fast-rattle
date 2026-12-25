@@ -1,9 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.reads.specs as specs
 use Rattle.reads.crate.needs {𝓁} as goal
 from Rattle.reads.specs use
-    about, count_open, fail, hear, hear_all, hear_filler, hear_piece, is_good, is_whole, lengths, lesser, new_batch, pieces, pieces_of
+    about, count_open, holds, fail, hear, hear_all, hear_filler, hear_piece, is_good, is_whole, lengths, lesser, new_batch, pieces, pieces_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.reads.types use Answer, Batch, Read
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -300,3 +301,23 @@ rehearse-returns-clause-each it good at piece found =
     each-once (new_batch it.args.pieces.now it.args.first it.args.fillers) it.args.answers.now
       (sym (count-lengths it.args.pieces.now), grind (length-lengths it.args.pieces.now, it.requires))
       (grind (good, it.is_good.ensures.value)) at (length-of-piece it.args.pieces.now at found)
+
+-- Interchanging the two lists gives both sides of admission. No hit is evicted and no hit is read again.
+pub outside-key : (keys keep : List ℕ) → (key : ℕ) →
+    holds (specs.outside keys keep) key ≡ cond (holds keep key) false (holds keys key)
+outside-key [] keep key = grind (true_or_not (holds keep key))
+outside-key (first ∷ rest) keep key =
+    let tail = outside-key rest keep key in
+    elim (same_or_not first key) [
+      | inl refl ↦ grind (tail, true_or_not (holds keep first))
+      | inr other ↦ grind (tail, other, true_or_not (holds keep first))
+    ]
+
+-- The mover checks the two differences before it pages the active experts. A row can
+-- choose an expert another row chose. The list still covers every choice and no other.
+pub active-experts : (choices active : List ℕ) →
+    specs.outside choices active ≡ [] → specs.outside active choices ≡ [] →
+    (key : ℕ) → holds active key ≡ holds choices key
+active-experts choices active covered used key =
+    grind (outside-key choices active key, outside-key active choices key, covered, used,
+        true_or_not (holds active key), true_or_not (holds choices key))

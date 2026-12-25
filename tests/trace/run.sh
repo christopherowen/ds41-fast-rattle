@@ -4,6 +4,9 @@
 # may have other arguments than the pack and the trace: run.sh BUILT OBJ PACK TRACE PROGRAM ARGUMENTS... starts it with
 # these. With NOTHING=1 it gets none.
 built=$1; obj=$2; pack=$3; trace=$4; program=${5:-$built/original}
+if [ -n "$TRACE_GATE_WIDTH" ]; then
+    python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}" --gate-width "$TRACE_GATE_WIDTH" --reuse || exit 1
+fi
 if [ $# -gt 5 ]; then arguments=("${@:6}"); else arguments=("$pack" "$trace"); fi
 if [ -n "$NOTHING" ]; then arguments=(); fi
 [ -f "$pack" ] || python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}"

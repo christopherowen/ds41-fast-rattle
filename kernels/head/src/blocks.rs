@@ -97,7 +97,7 @@ pub mod split_head {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         weights.len() == 5120 * scales.len(), exact_at.len() == 64, rest_at.len() == 5056,
         exact.len() == 64 * scales.len(), codes.len() == 5056 * scales.len(), steps.len() == 160 * scales.len(),
-        missed.len() == scales.len(), norms.len() == scales.len(),
+        missed.len() == scales.len(), norms.len() == scales.len(), scales.len() <= grid.x,
     ))]
     pub fn split_head(
         weights: &[u16], exact_at: &[u32], rest_at: &[u32], mut exact: DisjointSlice<u16>, mut codes: DisjointSlice<i8>,
@@ -183,6 +183,7 @@ pub mod split_rows {
         x.len() == 5120 * norms.len(), exact_at.len() == 64, rest_at.len() == 5056,
         exact.len() == 64 * norms.len(), rest.len() == 5056 * norms.len(), rest_norms.len() == norms.len(),
         most.len() == norms.len(), count.len() == 1, taken.len() == norms.len(), known.len() == norms.len() * words,
+        norms.len() <= grid.x,
     ))]
     pub fn split_rows(
         x: &[u16], exact_at: &[u32], rest_at: &[u32], mut exact: DisjointSlice<u16>, mut rest: DisjointSlice<u16>,
@@ -246,7 +247,7 @@ macro_rules! bound_few {
                 x_exact.len() == 32 * norms.len(), x_rest.len() == 632 * norms.len(),
                 exact.len() == 32 * scales.len(), codes.len() == 316 * scales.len(), steps.len() == 160 * scales.len(),
                 missed.len() == scales.len(), weights.len() == scales.len(), rest_norms.len() == norms.len(),
-                logits.len() == norms.len() * scales.len(), most.len() == norms.len(),
+                logits.len() == norms.len() * scales.len(), most.len() == norms.len(), scales.len() <= 4 * grid.x,
             ))]
             pub fn $name(
                 x_exact: &[u32], x_rest: &[u128], exact: &[u32], codes: &[u128], steps: &[u8], scales: &[f32],
@@ -520,7 +521,7 @@ macro_rules! bound_many {
                 x_exact.len() == 8 * norms.len(), x_rest.len() == 632 * norms.len(),
                 exact.len() == 8 * scales.len(), codes.len() == 316 * scales.len(), steps.len() == 160 * scales.len(),
                 missed.len() == scales.len(), weights.len() == scales.len(), rest_norms.len() == norms.len(),
-                logits.len() == norms.len() * scales.len(), most.len() == norms.len(),
+                logits.len() == norms.len() * scales.len(), most.len() == norms.len(), scales.len() <= 64 * grid.x,
             ))]
             pub fn $name(
                 x_exact: &[u128], x_rest: &[u128], exact: &[u128], codes: &[u128], steps: &[u8], scales: &[f32],

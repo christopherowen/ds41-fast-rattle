@@ -40,7 +40,7 @@ pub mod kernels {
     /// has for their tokens. Each thread keeps the best four of its share. The block sorts these 1024.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (depths <= grid.x))]
     pub fn list_best(
         logits: &[f32], head: &[i8], scales: &[f32], mut out: DisjointSlice<Listed>, depths: u32, vocabulary: u32,
         first_token: u32,

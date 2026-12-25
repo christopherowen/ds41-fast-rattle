@@ -4,10 +4,11 @@
     RUST=kernels tests/ptx/tested.py [CRATE...]
     RUST=kernels tests/ptx/tested.py --write COMMIT CRATE [KERNEL...]
 
-RUST is as for ptx.py. kernels/tested.txt has a checksum for each kernel. It covers its instructions, the shared memory that it names,
-and the functions that it calls. Some names have a hash of the crate in them, which differs between the mover's build and one of the
-crate alone, so names like that count as the same. With --write, the list takes over the PTX that is there now, for a crate or
-some of its kernels. Do that only after their tests have passed with it, and give the commit that they ran on.
+RUST is as for ptx.py. kernels/tested.txt has a checksum for each kernel. It covers its instructions, the shared memory that it
+names, and the functions that it calls. Some names have a hash of the crate in them, which differs between the mover's build and
+one of the crate alone, so names like that count as the same. So do the numbers of the functions in the names of labels. With
+--write, the list takes over the PTX that is there now, for a crate or some of its kernels. Do that only after their tests have
+passed with it, and give the commit that they ran on.
 """
 import hashlib, os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
@@ -19,9 +20,11 @@ CRATES = ['ring', 'core', 'streams', 'draft_body', 'draft_head', 'head', 'prefil
 def checksums(crate):
     text = open(os.path.join(os.environ['RUST'], crate, f'ds41_{crate}.ptx')).read()
     text = re.sub(r'//[^\n]*', '', re.sub(r'Cs[0-9A-Za-z]{1,12}_(?=[0-9])', 'Cs_', text))
+    places = {}  # what is declared outside of all functions, by name. Some of it comes after the first of them.
+    declared = re.compile(r'^\.(?!entry|func|visible \.func|weak \.func|extern \.func)(?:visible|weak|extern|global|shared|const)[^\n(]*;\n', re.M)
+    lines, text = declared.findall(text), declared.sub('', text)
     parts = re.split(r'^(?=(?:\.visible |\.weak )?\.(?:entry|func) )', text, flags=re.M)
-    places = {}  # what is declared before all functions, by name
-    for line in re.findall(r'^\.(?:visible|weak|extern|global|shared|const)[^\n]*;', parts[0], re.M):
+    for line in map(str.strip, lines):
         name = re.search(r'([\w$]+)(?:\[\d*\])?(?:\s*=.*)?;$', line)
         if name: places[name[1]] = line
     calls = {}
@@ -40,6 +43,8 @@ def checksums(crate):
                 if word in calls and calls[word][1] == 'func' and word not in done: todo.append(word)
         for word in dict.fromkeys(re.findall(r'[\w$]+', whole)):
             if word in places: whole += places[word] + '\n'
+        # Labels and the places of local variables have the function's number in the file, which changes when another kernel goes.
+        whole = re.sub(r'(\$L__BB|__local_depot)\d+', r'\1', whole)
         numbers = {}
         whole = re.sub(r'(__(?:device_global|dynamic_smem|shared_mem)_)[0-9a-f]{16}(?:_[0-9a-f]{16})?',
                        lambda it: numbers.setdefault(it[0], f'{it[1]}{len(numbers)}'), whole)

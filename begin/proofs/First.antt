@@ -215,7 +215,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
             ∙ ap (λ salt. check_of (Place.Has check.it.tokens) salt) salts in
         ( ( first_two.0
           , (first_two.1.0,
-              (((small, closed), check.it.tokens, has, check.long_as, at_checkpoint.1, none-left share_way refl), _)) )
+              (((small, closed), check.it.tokens, has, check.long_as, at_checkpoint.1, none-left share_way refl,
+                at-same got.slot true (after [ Order.Reset [ got.slot ] ] share_from).ready), _)) )
         , goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
             {job = job}
             is_job refl (ended got.slot) tokens first (past_at donor old).known tokens as_full check.it.tokens

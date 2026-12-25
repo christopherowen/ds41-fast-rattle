@@ -531,6 +531,13 @@ pub fn turned_by((x, y): (f32, f32), (sine, cosine): (f32, f32)) -> u32 {
     convert::cvt_bf16x2_f32(cosine.mul_add(x, -(sine * y)), cosine.mul_add(y, sine * x))
 }
 
+/// The same, but the product with the sine is the one that isn't rounded before the second sum. The source of ds41-fast
+/// leaves that open, and nvcc chooses for each kernel. The last bit of the sum depends on it.
+#[inline(always)]
+pub fn turned_by_sine((x, y): (f32, f32), (sine, cosine): (f32, f32)) -> u32 {
+    convert::cvt_bf16x2_f32(cosine.mul_add(x, -(sine * y)), sine.mul_add(x, cosine * y))
+}
+
 /// A barrier that says if any thread of the block came with `yes`.
 #[inline(always)]
 pub fn sync_any(yes: bool) -> bool {

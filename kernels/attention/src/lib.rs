@@ -81,7 +81,6 @@ ds41_common::programs! {
     project_twice = projections::project_twice,
     project_queries = projections::project_queries,
     project_groups = projections::project_groups,
-    project_groups_once = projections::project_groups_once,
     project_shared = projections::project_shared,
     project_scores = projections::project_scores,
     project_wide = projections::project_wide,

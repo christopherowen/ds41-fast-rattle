@@ -214,6 +214,7 @@ macro_rules! shrink {
             #[launch_bounds(128)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 out.len() == slots.len() * scales.len(), weights.len() == width * scales.len(),
+                scales.len() <= 4 * grid.x, slots.len() <= $most * grid.y,
             ))]
             pub fn $name(
                 states: &[Quad], slots: &[i32], weights: &[Quad], scales: &[u16], mut out: DisjointSlice<f32, Grid>,
@@ -270,6 +271,7 @@ macro_rules! multiply {
             #[launch_bounds(128)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 vectors.len() == drafts * width, weights.len() == rows * width, out.len() == drafts * rows,
+                rows <= 4 * grid.x, drafts <= $most * grid.y,
             ))]
             pub fn $name(
                 vectors: &[f32], weights: &[u16], mut out: DisjointSlice<f32, Grid>, drafts: u32, rows: u32, width: u32,
@@ -337,7 +339,8 @@ macro_rules! project {
                 values.len() == drafts * key_width, 32 * query_codes.len() == width * width,
                 32 * query_scales.len() == width * width, 32 * key_codes.len() == key_width * width,
                 32 * key_scales.len() == key_width * width, 32 * value_codes.len() == key_width * width,
-                32 * value_scales.len() == key_width * width,
+                32 * value_scales.len() == key_width * width, width + 2 * key_width <= 4 * grid.x,
+                drafts <= $most * grid.y,
             ))]
             pub fn $name(
                 vectors: &[f32], query_codes: &[Quad], query_scales: &[u8], key_codes: &[Quad], key_scales: &[u8],
@@ -390,7 +393,7 @@ pub mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         states.len() == tokens.len() * width, out.len() == tokens.len() * width, rank <= 256,
         32 * scales.len() == vocabulary * rank, 2 * codes.len() == vocabulary * rank,
-        8 * weights.len() == width * rank,
+        8 * weights.len() == width * rank, width <= 4 * grid.x, tokens.len() <= grid.y,
     ))]
     pub fn add_token(
         tokens: &[i32], codes: &[u8], scales: &[u8], folded: &[u16], weights: &[Quad], states: &[f32],
@@ -446,7 +449,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rows.len() == drafts * weights.len(), out.len() == drafts * weights.len(),
+        rows.len() == drafts * weights.len(), out.len() == drafts * weights.len(), drafts <= grid.x,
     ))]
     pub fn norm(rows: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, drafts: u32, epsilon: f32) {
         let _ = launch;
@@ -477,7 +480,7 @@ pub mod kernels {
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         vectors.len() == drafts * width, out.len() == drafts * rows,
-        32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
+        32 * codes.len() == rows * width, 32 * scales.len() == rows * width, rows <= 4 * grid.x, drafts <= grid.y,
     ))]
     pub fn multiply_codes(
         vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
@@ -501,6 +504,7 @@ pub mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         vectors.len() == drafts * width, out.len() == drafts * rows, 32 * gate_codes.len() == rows * width,
         32 * gate_scales.len() == rows * width, 32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
+        rows <= 4 * grid.x, drafts <= grid.y,
     ))]
     pub fn gate(
         vectors: &[f32], gate_codes: &[Quad], gate_scales: &[u8], codes: &[Quad], scales: &[u8],
@@ -534,7 +538,7 @@ pub mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1), requires = (
         queries.len() == drafts * heads * half * 2, keys.len() == drafts * key_heads * half * 2,
         values.len() == keys.len(), out.len() == queries.len(), kept_keys.len() == keys.len() * passes * most,
-        kept_values.len() == kept_keys.len(), step < most, pass < passes, half <= 32,
+        kept_values.len() == kept_keys.len(), step < most, pass < passes, half <= 32, heads <= grid.x, drafts <= grid.y,
     ))]
     pub fn attend_to_steps(
         queries: &[f32], keys: &[f32], values: &[f32], mut kept_keys: DisjointSlice<f32, Grid>,
@@ -614,7 +618,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         scores.len() == tokens.len() * parts, ids.len() == tokens.len() * parts, drafts.len() == tokens.len() * depth,
-        step < depth,
+        step < depth, tokens.len() <= grid.x,
     ))]
     pub fn best_of_draft_parts(
         scores: &[f64], ids: &[i32], mut tokens: DisjointSlice<i32>, mut drafts: DisjointSlice<i32>, depth: u32,
@@ -647,7 +651,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rows.len() == drafts * width, out.len() == drafts * depth, step < depth,
+        rows.len() == drafts * width, out.len() == drafts * depth, step < depth, drafts <= grid.x,
     ))]
     pub fn confidence_of_step(
         rows: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, drafts: u32, depth: u32, step: u32, width: u32,
@@ -812,6 +816,7 @@ macro_rules! best_token {
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 vectors.len() == drafts * rank, scores.len() == drafts * parts, ids.len() == drafts * parts,
                 32 * codes.len() == bias.len() * rank, 32 * scales.len() == bias.len() * rank, rank <= 256,
+                parts <= grid.x, drafts <= $most * grid.y,
             ))]
             pub fn $name(
                 vectors: &[f32], codes: &[Quad], scales: &[u8], bias: &[u16], seeds: &[u64], positions: &[u64],
@@ -1029,7 +1034,7 @@ pub mod tiles {
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         vectors.len() == drafts * width, out.len() == drafts * rows,
-        32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
+        32 * codes.len() == rows * width, 32 * scales.len() == rows * width, rows <= 32 * grid.x, drafts <= 16 * grid.y,
     ))]
     pub fn multiply_codes_16(
         vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
@@ -1085,7 +1090,7 @@ pub mod tiles {
         values.len() == drafts * key_width, 32 * query_codes.len() == width * width,
         32 * query_scales.len() == width * width, 32 * key_codes.len() == key_width * width,
         32 * key_scales.len() == key_width * width, 32 * value_codes.len() == key_width * width,
-        32 * value_scales.len() == key_width * width,
+        32 * value_scales.len() == key_width * width, width + 2 * key_width <= 32 * grid.x, drafts <= 16 * grid.y,
     ))]
     pub fn project_qkv_16(
         vectors: &[f32], query_codes: &[Quad], query_scales: &[u8], key_codes: &[Quad], key_scales: &[u8],
@@ -1152,6 +1157,7 @@ pub mod tiles {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         vectors.len() == drafts * width, out.len() == drafts * rows, 32 * gate_codes.len() == rows * width,
         32 * gate_scales.len() == rows * width, 32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
+        rows <= 32 * grid.x, drafts <= 16 * grid.y,
     ))]
     pub fn gate_16(
         vectors: &[f32], gate_codes: &[Quad], gate_scales: &[u8], codes: &[Quad], scales: &[u8],
@@ -1209,7 +1215,8 @@ pub mod tiles {
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         vectors.len() == drafts * rank, scores.len() == drafts * parts, ids.len() == drafts * parts, rank <= 128,
-        32 * codes.len() == bias.len() * rank, 32 * scales.len() == bias.len() * rank,
+        32 * codes.len() == bias.len() * rank, 32 * scales.len() == bias.len() * rank, parts <= grid.x,
+        drafts <= 16 * grid.y,
     ))]
     pub fn best_token_16(
         vectors: &[f32], codes: &[Quad], scales: &[u8], bias: &[u16], seeds: &[u64], positions: &[u64],

@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Begin
 pub mod Cancel
+pub mod Complete
 pub mod Evict
 pub mod Exact
 pub mod Fail

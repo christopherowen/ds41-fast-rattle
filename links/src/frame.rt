@@ -1,7 +1,7 @@
 //! A message between two ranks: how many words it has, which turn it is, what it is for, and then its words.
 
-ghost { from Rattle.links.specs.Frame use HeardAs, MissedBy, frame_bytes, framed, is_wanted };
-ghost { from Rattle.links.specs.Talk use Talk, Timely };
+ghost { from Rattle.links.specs.Frame use HeardAs, frame_bytes, framed, is_wanted };
+ghost { from Rattle.links.specs.Talk use State, Stopped, Talk, Timely, talking };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
 ghost { from Rattle.wire.specs use AreWords, bytes };
@@ -89,9 +89,9 @@ pub(crate) fn send(socket: u32, turn: u32, kind: u32, body: &[u32], deadline: u6
     requires { length body.now ≤ 16777216 }
     always io { Own (Timely deadline io.old) io.log }
     ensures io {
-        (went left : List ℕ) × Talk socket deadline io.old went [] io.new
+        (went left : List ℕ) × (state : State) × Talk socket deadline io.old went [] io.new state
         × (went ++ left ≡ frame_bytes turn kind body.now)
-        × elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline io.new ]
+        × elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped deadline state ]
     }
 {
     talk::send(socket, encode(turn, kind, body).as_slice(), deadline)
@@ -104,7 +104,8 @@ pub(crate) fn take(socket: u32, wanted: &Wanted, first: u64, last: u64) -> Heard
     requires { first ≤ last }
     always io { Own (Timely last io.old) io.log }
     ensures io {
-        (came : List ℕ) × Talk socket last io.old [] came io.new × HeardAs wanted.now first last came io.new result
+        (came : List ℕ) × (state : State) × Talk socket last io.old [] came io.new state
+        × HeardAs wanted.now first last came state result
     }
 {
     let mut head = match talk::take(socket, HEAD, first) {

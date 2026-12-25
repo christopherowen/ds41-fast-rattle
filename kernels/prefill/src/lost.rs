@@ -144,7 +144,7 @@ pub mod kernels {
     /// `cdfp16_zero_u32_kernel` (line 344): begins a count.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (count.len() <= grid.x))]
     #[verify(no_oob_idx(count), disjoint_writes(count))]
     pub fn clear_count(count: &mut [u32]) {
         let _ = launch;
@@ -243,6 +243,7 @@ pub mod kernels {
     /// lists those that are far. `far` gets such an element's place in `list`, and the float.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         count.len() == 1, far_count.len() == 1,
     ))]
@@ -301,7 +302,9 @@ pub mod kernels {
     /// float is far, `floats` gets those of all ranks, and the element's place in the list and in the sum are listed.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (far_count.len() == 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        far_count.len() == 1, counts.len() <= grid.x,
+    ))]
     pub fn sum_unsure(
         kept: &[Quad], counts: &[u32], places: &[u32], is_full: &[u32], codes0: &[u16], largest0: &[u8],
         packed0: &[u32], codes1: &[u16], largest1: &[u8], packed1: &[u32], codes2: &[u16], largest2: &[u8],
@@ -354,8 +357,10 @@ pub mod kernels {
     /// ranks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         far_count0.len() == 1, far_count1.len() == 1, far_count2.len() == 1, far_count3.len() == 1, count.len() == 1,
+        4 <= grid.y,
     ))]
     pub fn put_far(
         far0: &[[u32; 2]], far_count0: &[u32], far1: &[[u32; 2]], far_count1: &[u32], far2: &[[u32; 2]],
@@ -384,6 +389,7 @@ pub mod kernels {
     /// far.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (far_count.len() == 1))]
     pub fn sum_far(floats: &[f32], far: &[u32], far_at: &[u32], far_count: &[u32], mut out: DisjointSlice<u16>) {
         let _ = launch;

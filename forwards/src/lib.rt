@@ -8,6 +8,7 @@
 #![total(derives)]
 
 pub mod flight;
+pub mod scored;
 
 ghost {
     from Rattle.forwards.specs use

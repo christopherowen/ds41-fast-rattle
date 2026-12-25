@@ -98,7 +98,7 @@ enum How {
     Many(usize),
 }
 
-/// EXAM=PART leaves all other parts out, and EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
+/// EXAM=PART leaves all other parts out. EXAM=error has only `after_an_error`, which no other run has. EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
 /// three of 600 rows that overlap, and one of 4 rows.
 fn wanted() -> Result<(String, Vec<(usize, How)>)> {
     let all = std::env::var("EXAM").unwrap_or_default();
@@ -470,6 +470,17 @@ impl Exam {
         Ok(())
     }
 
+    /// After an error in an exchange the ranks no longer agree on what comes next, so nothing may begin any more. This
+    /// ends with the reason that the next exchange gives.
+    fn after_an_error(&mut self) -> Result<()> {
+        let mut values = self.put(&self.numbers(HIDDEN))?;
+        let mut fails = |_: &Stream| Err(Error::new("what runs meanwhile failed"));
+        let first = self.ring.sum_two_waves(&self.main, &mut self.main.write(&mut values, ..)?, Some(&mut fails));
+        check!(first.is_err(), "a sum went on although what runs meanwhile failed");
+        self.ring.sum(&self.main, &mut self.main.write(&mut values, ..)?, None)?;
+        Err(Error::new("an exchange began after an error"))
+    }
+
     fn all(&mut self) -> Result<()> {
         // More than three slots, with everything between everything else.
         let parts: [(&str, fn(&mut Self) -> Result<()>); 8] = [
@@ -483,6 +494,9 @@ impl Exam {
             ("what goes from CPU to CPU", Self::hosts),
         ];
         let (some, _) = wanted()?;
+        if some == "error" {
+            return self.after_an_error();
+        }
         for (name, part) in parts.iter().chain(&parts).filter(|(name, _)| name.starts_with(&some)) {
             part(self)?;
             eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);

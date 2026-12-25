@@ -6,11 +6,13 @@
 //!   the flags, all rows one after another, and 0, or 1 and the message.
 //! - 1 and a message. The answer is 0, or 1 and the bytes after the header, and then 0, or 1 and what the message says: the
 //!   words of a row, the flags, and all rows one after another.
+//! - 2, the prior fault, grammar and injection flags, and both words of the score. Gives class, cause and donor risk.
 //!
 //! A message is the header's count of rows, words of a row and known rows, and then its bytes.
 
 #![targets("x86_64-linux")]
 
+use masks::fault::{classify, Fault, Score};
 use masks::staged::{read, Head, Message, Staged};
 use std::io;
 use std::vec::Vec;
@@ -23,7 +25,10 @@ fn main() -> u8 {
     let mut output = Vec::new();
     let mut at = 0;
     while at < input.len() {
-        if next(&input, &mut at) == 0 {
+        let question = next(&input, &mut at);
+        if question == 2 {
+            sample(&input, &mut at, &mut output);
+        } else if question == 0 {
             make(&input, &mut at, &mut output);
         } else {
             understand(&input, &mut at, &mut output);
@@ -146,4 +151,33 @@ fn write_output(output: &[u8]) -> u8 {
         rest = rest.split_at(count).1;
     }
     0
+}
+
+fn sample(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let old = match next(input, at) {
+        0 => Fault::Clear,
+        1 => Fault::NonFinite,
+        2 => Fault::Uncertified,
+        _ => Fault::Grammar,
+    };
+    let active = next(input, at) != 0;
+    let injected = next(input, at) != 0;
+    let low = next(input, at) as u64;
+    let high = next(input, at) as u64;
+    let score = classify(low + 4_294_967_296 * high);
+    let now = old.sampled(active, injected, score);
+    let kind = match score {
+        Score::Valid => 0,
+        Score::FiniteLow => 1,
+        Score::Invalid => 2,
+    };
+    let cause = match now {
+        Fault::Clear => 0,
+        Fault::NonFinite => 1,
+        Fault::Uncertified => 2,
+        Fault::Grammar => 3,
+    };
+    put(output, kind);
+    put(output, cause);
+    put(output, if now.blames() { 1 } else { 0 });
 }

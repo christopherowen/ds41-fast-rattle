@@ -26,7 +26,8 @@ macro_rules! gated_tile {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 3)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                x.len() == 2 * x_scale.len(), codes.len() == 32 * scales.len(), w1.len() == w3.len(),
+                x.len() == 2 * x_scale.len(), codes.len() == 32 * scales.len(), w1.len() == w3.len(), n <= 32 * grid.x,
+                m <= $rows * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
@@ -207,7 +208,8 @@ pub mod shared {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        x.len() == 2 * x_scale.len(), 2 * codes.len() == scales.len(), w1.len() == w3.len(),
+        x.len() == 2 * x_scale.len(), 2 * codes.len() == scales.len(), w1.len() == w3.len(), n <= 64 * grid.x,
+        m <= 128 * grid.y,
     ))]
     pub fn gate_128_rows(
         x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
@@ -358,7 +360,7 @@ pub mod shared {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        gate.len() == count, up.len() == count, y.len() == count,
+        gate.len() == count, up.len() == count, y.len() == count, count <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(gate, up, y), disjoint_writes(y))]
     pub fn gate_all(gate: &[f32], up: &[f32], y: &mut [u16], count: u32) {
@@ -374,7 +376,7 @@ pub mod shared {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        pairs.len() == 1280 * count, pairs_of.len() == 6 * m, y.len() == 1280 * m,
+        pairs.len() == 1280 * count, pairs_of.len() == 6 * m, y.len() == 1280 * m, 5 <= grid.x, m <= grid.y,
     ))]
     pub fn add_experts(
         pairs: &[u128], pairs_of: &[u32], shared: &[u128], mut y: DisjointSlice<u128, Grid>, m: u32, count: u32,

@@ -31,6 +31,88 @@ pub struct Read {
     pub len: u32,
 }
 
+/// How many of the unprotected experts must go. If they do not suffice, refuse before the first read.
+#[total]
+pub fn evictions(room: u32, used: u32, misses: u32, spare: u32) -> Option<u32>
+    ensures { result ≡ specs.evictions room used misses spare }
+    ensures enough {
+        (n : ℕ) → result ≡ Some n → (n ≤ spare) × (n ≤ misses) × (used - n + misses ≤ room)
+    }
+{
+    if used > room || spare > used {
+        return None;
+    }
+    let free = room - used;
+    if misses <= free {
+        return Some(0);
+    }
+    let take = misses - free;
+    if take > spare { None } else { Some(take) }
+}
+
+#[total]
+fn holds(keys: &[u32], wanted: u32) -> bool
+    ensures { result ≡ specs.holds keys.now wanted }
+{
+    for key in keys {
+        if *key == wanted {
+            return true;
+        }
+    }
+    false
+}
+
+/// In request order this gives the reads that miss. In eviction order it gives only unprotected keys.
+#[total]
+pub fn outside(keys: &[u32], keep: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.outside keys.now keep.now }
+{
+    let mut found = Vec::new();
+    for key in keys {
+        if !holds(keep, *key) {
+            found.push(*key);
+        }
+    }
+    found
+}
+
+/// Bytes to the next row of hybrid scales, counting the tag. Nothing for an unknown tag or a short row.
+#[total]
+pub fn scale_row(mode: u32, columns: u32, room: u64) -> Option<u64>
+    ensures { result ≡ specs.scale_row mode columns room }
+    ensures fits_row { (len : ℕ) → result ≡ Some len → (0 < len) × (len ≤ room) }
+{
+    let n = columns as u64;
+    let size = if mode == 0 {
+        n + 1
+    } else if mode == 1 {
+        (n + 7) / 8 + 2
+    } else if mode == 2 {
+        (n + 3) / 4 + 2
+    } else {
+        return None;
+    };
+    if size > room { None } else { Some(size) }
+}
+
+/// Start and length of the smallest run of 64 KiB blocks covering a nonempty tensor of a rank pack.
+/// The file ends at a block boundary. The tensor need not start at one.
+#[total]
+pub fn covering(start: u64, bytes: u32, end: u64) -> Option<(u64, u64)>
+    ensures { result ≡ specs.covering start bytes end }
+    ensures inside {
+        (first len : ℕ) → result ≡ Some (first, len) →
+            (first ≤ start) × (start + bytes ≤ first + len) × (first + len ≤ end)
+    }
+{
+    if bytes == 0 || end % 65536 != 0 || start > end || bytes as u64 > end - start {
+        return None;
+    }
+    let skip = start % 65536;
+    let len = (skip + bytes as u64 + 65535) / 65536 * 65536;
+    Some((start - skip, len))
+}
+
 /// `split_requests_for_mdts`: the reads in pieces of at most `most` bytes. Nothing if one isn't aligned or leaves the
 /// buffer, which has `room` bytes. An empty read has no piece, wherever it is.
 #[total]
@@ -190,4 +272,57 @@ pub fn rehearse(pieces: &[Read], first: u64, fillers: u32, answers: &[Answer]) -
         batch.hear(*answer);
     }
     batch.is_good()
+}
+
+/// Pack a nonempty tensor at the next 256-byte boundary, as in ds41_pack.py.
+/// Return its start and exclusive end, or nothing if it would leave the allocation.
+#[total]
+pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)>
+    ensures { result ≡ specs.place end bytes room }
+    ensures inside {
+        (at after : ℕ) → result ≡ Some (at, after) →
+            (end ≤ at) × (at % 256 ≡ 0) × (at + bytes ≡ after) × (after ≤ room)
+    }
+{
+    let pad = (256 - end % 256) % 256;
+    if bytes == 0 || end > room || pad > room - end {
+        return None;
+    }
+    let at = end + pad;
+    if bytes > room - at {
+        return None;
+    }
+    Some((at, at + bytes))
+}
+
+#[total]
+fn all_scales(kinds: &[u32], wanted: u32) -> bool
+    ensures { result ≡ specs.all_scales kinds.now wanted }
+{
+    for kind in kinds {
+        if *kind != wanted {
+            return false;
+        }
+    }
+    true
+}
+
+/// One scale encoding for a layer's three matrices per expert. The tags are those in DS41PACK.
+#[total]
+pub fn expert_scales(kinds: &[u32], experts: u32) -> Option<bool>
+    ensures { result ≡ specs.expert_scales kinds.now experts }
+    ensures complete {
+        (coded : _) → result ≡ Some coded → (0 < experts) × (length kinds.now ≡ 3 * experts)
+    }
+{
+    if experts == 0 || kinds.len() as u64 != 3 * experts as u64 {
+        return None;
+    }
+    if all_scales(kinds, 3) {
+        Some(false)
+    } else if all_scales(kinds, 5) {
+        Some(true)
+    } else {
+        None
+    }
 }

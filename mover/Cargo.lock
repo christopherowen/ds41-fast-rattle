@@ -319,6 +319,7 @@ dependencies = [
  "ds41-head",
  "ds41-moe",
  "ds41-mover-common",
+ "ds41-mover-disk",
  "ds41-mover-engram",
  "ds41-mover-ring",
  "ds41-prefill",

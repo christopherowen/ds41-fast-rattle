@@ -7,14 +7,14 @@ from Rattle.tokens.specs.Merge use encoded
 from Rattle.tokens.specs.Split use split
 from Rattle.tokens.specs.Utf8 use read
 from Rattle.tokens.specs.Vocabulary use known
-from Rattle.tokens.types use Text, merge-Merge as Merge, vocabulary-Vocabulary as Loaded
+from Rattle.tokens.types use Text, merge-Merge as Merge, vocabulary-Listed as Listed, vocabulary-Vocabulary as Loaded
 from RattleGenerated.Prelude use Some, cond, leb
 from native.List use get_elem?, get_or, length
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub Vocabulary : Type 0
-Vocabulary = Loaded (List Merge)
+Vocabulary = Loaded (List Merge) (List Listed)
 
 abbrev pub token_of : (starts : List ℕ) (byte : ℕ) → ℕ
 token_of starts byte = get_or starts byte 0

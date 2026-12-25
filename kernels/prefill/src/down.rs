@@ -97,6 +97,7 @@ macro_rules! down {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(512)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
                 w.len() == w_scales.len(), tiles > 0, group > 0,

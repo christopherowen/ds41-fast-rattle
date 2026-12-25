@@ -219,6 +219,7 @@ pub mod score_candidates {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, parts >= 1, source < 4, queries.len() == positions.len(), slots.len() == positions.len(),
         weights.len() == 32 * positions.len(), counts.len() == positions.len(), low.len() == high.len(),
+        parts <= grid.x, positions.len() <= grid.y,
     ))]
     pub fn score_candidates(
         queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],
@@ -629,7 +630,8 @@ macro_rules! scorer {
             #[launch_bounds($threads, $least)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 ratio >= 1, parts >= 1, ranks >= 1, rank < ranks, source < 4, queries.len() == positions.len(),
-                slots.len() == positions.len(), weights.len() == 32 * positions.len(),
+                slots.len() == positions.len(), weights.len() == 32 * positions.len(), parts <= grid.x,
+                positions.len() <= $width * grid.y,
             ))]
             pub fn $name(
                 queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],
@@ -697,6 +699,7 @@ macro_rules! grouped_scorer {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
+            // No grid in the contract: how many groups there are stands in `groups`, on the GPU.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 ratio >= 1, least >= 1, most >= least, source < 4, queries.len() == positions.len(),
                 slots.len() == positions.len(), weights.len() == 32 * positions.len(), groups.len() == 1,

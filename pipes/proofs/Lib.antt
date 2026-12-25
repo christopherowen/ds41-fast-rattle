@@ -63,7 +63,7 @@ pub take-returns : goal.take-returns-goal
 take-returns it =
     let (reads, starts, is) = it.read.ensures.io in
     let file = it.args.pipes.answers in
-    let size = length-replicate 65536 0 in
+    let size = length-replicate 4096 0 in
     elim it.after-match-read.branch [
       | inl way ↦
           let gave = answered {error = λ n. record { field-0 = n }} reads.call.result (sym way.in-Ok.is ∙ is) in

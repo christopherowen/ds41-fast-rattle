@@ -34,7 +34,10 @@ pub mod commit_staged {
     /// three layers into the rings. The host names each entry of a ring once at most.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (staged.len() == 24576))]
+    // No grid in the contract for the rows: a field of `rows` says how many there are, and `requires` takes only numbers.
+    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
+        staged.len() == 24576, 3 <= grid.y,
+    ))]
     pub fn commit_staged(
         rows: Accepted, staged: &[u64], mut first: DisjointSlice<u64, Grid>, mut second: DisjointSlice<u64, Grid>,
         mut third: DisjointSlice<u64, Grid>,

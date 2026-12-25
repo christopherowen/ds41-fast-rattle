@@ -3,7 +3,8 @@
 //! The paths and lines are those of ds41-fast's src/runtime.
 
 use crate::tools::floats;
-use ds41_common::{Grid, NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, are_experts, put};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, verify,
 };
@@ -35,6 +36,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         codes.len() == 128 * rows, scales.len() == 4 * rows, packed.len() <= 256 * grid.x,
+        packed.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(codes, scales, packed), disjoint_writes(packed))]
     pub fn pack_output(codes: &[Quad], scales: &[Quad], packed: &mut [Quad], rows: u32) {
@@ -59,6 +61,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 528 * stride, codes.len() == 512 * rows, scales.len() == 16 * rows, 528 * rows <= 256 * grid.x,
+        528 * rows <= 256 * grid.x,
     ))]
     pub fn unpack_output(
         packed: &[Quad], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<Quad>, rows: u32, stride: u32,
@@ -134,15 +137,19 @@ pub mod copies {
 
     /// `rt_sp_unpack_moe_ag_kernel` (03_device_mem_mma.cuh:277): takes such rows apart, but for those of rank `own`,
     /// which are in place. A rank has `stride` rows. `own` is over 3 if none is in place.
+    ///
+    /// After a fault of the ring, old bytes can be here. The C++ copies them. Here a row whose experts can't be a row's
+    /// gets the first six and weights of zero, so that no kernel waits for good, and `bad` gets its number plus one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() >= rows * wide, codes.len() == 320 * rows, scales.len() == 10 * rows, experts.len() == 6 * rows,
-        weights.len() == 6 * rows, wide >= 333, stride >= 1, rows * wide <= 256 * grid.x,
+        weights.len() == 6 * rows, bad.len() == 1, wide >= 333, stride >= 1, rows * wide <= 256 * grid.x,
     ))]
     pub fn unpack_activations(
         packed: &[Quad], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<Quad>,
-        mut experts: DisjointSlice<u32>, mut weights: DisjointSlice<u32>, rows: u32, wide: u32, stride: u32, own: u32,
+        mut experts: DisjointSlice<u32>, mut weights: DisjointSlice<u32>, bad: &[SystemAtomicU32], rows: u32, wide: u32,
+        stride: u32, own: u32,
     ) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
@@ -150,12 +157,23 @@ pub mod copies {
         if row >= rows as usize || row as u32 / stride == own || column >= 333 {
             return;
         }
-        let word = packed[at];
+        let mut word = packed[at];
         if column < 320 {
             put!(codes, row * 320 + column, word);
+            return;
         } else if column < 330 {
             put!(scales, row * 10 + column - 320, word);
-        } else if column == 330 {
+            return;
+        }
+        let ids = at - column + 330;
+        let (first, last) = (packed[ids], packed[ids + 1]);
+        if !are_experts(first.0, first.1, first.2, first.3, last.0, last.1) {
+            word = if column == 330 { Quad(0, 1, 2, 3) } else if column == 331 { Quad(4, 5, 0, 0) } else { NOTHING };
+            if column == 330 {
+                bad[0].store(row as u32 + 1, Relaxed);
+            }
+        }
+        if column == 330 {
             put!(experts, row * 6, word.0);
             put!(experts, row * 6 + 1, word.1);
             put!(experts, row * 6 + 2, word.2);
@@ -179,7 +197,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
-        2561 * room <= 256 * grid.x, 4 <= grid.y,
+        2561 * room <= 256 * grid.x, 4 <= grid.y, 2561 * room <= 256 * grid.x, 4 <= grid.y,
     ))]
     pub fn pack_stream_rows(
         streams: &[Quad], mixes: &[Quad], mut packed: DisjointSlice<Quad, Grid>, firsts: &[u32], counts: &[u32],
@@ -206,7 +224,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
-        2561 * room <= 256 * grid.x, 4 <= grid.y,
+        2561 * room <= 256 * grid.x, 4 <= grid.y, 2561 * room <= 256 * grid.x, 4 <= grid.y,
     ))]
     pub fn unpack_stream_rows(
         packed: &[Quad], mut streams: DisjointSlice<Quad, Grid>, mut mixes: DisjointSlice<Quad, Grid>, firsts: &[u32],

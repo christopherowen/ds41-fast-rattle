@@ -12,7 +12,8 @@
 //! The paths are those of ds41-fast's include and src/runtime, at the commit in upstreams.json.
 
 use crate::unknown;
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{NOTHING, Quad, are_experts, put};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
 
 /// 16-byte words of a row of the four streams, and of one with its four mixes.
@@ -62,7 +63,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rank < 4, slots.len() == positions.len(), my_slots.len() == my_positions.len(),
+        rank < 4, slots.len() == positions.len(), my_slots.len() == my_positions.len(), my_slots.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(my_slots, my_positions), disjoint_writes(my_slots, my_positions))]
     pub fn share_meta(
@@ -82,7 +83,8 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        rank < 4, blocks.len() == 2048 * counts.len(), my_blocks.len() == 2048 * my_counts.len(),
+        rank < 4, blocks.len() == 2048 * counts.len(), my_blocks.len() == 2048 * my_counts.len(), 8 <= grid.x,
+        my_counts.len() <= grid.y,
     ))]
     #[verify(no_oob_idx(my_blocks, my_counts), disjoint_writes(my_blocks, my_counts))]
     pub fn share_candidates(
@@ -108,6 +110,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         capacity > 0, packed.len() == 10244 * capacity, streams.len() == 2560 * mix.len(), 4 * capacity <= grid.x,
+        4 * capacity <= grid.x,
     ))]
     #[verify(no_oob_idx(packed), disjoint_writes(packed))]
     pub fn deal_streams(
@@ -143,7 +146,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        packed.len() == 10244 * capacity, streams.len() == 2560 * mix.len(), mix.len() <= grid.x,
+        packed.len() == 10244 * capacity, streams.len() == 2560 * mix.len(), mix.len() <= grid.x, mix.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, mix), disjoint_writes(streams, mix))]
     pub fn gather_streams(
@@ -188,6 +191,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rank < 4, streams.len() == 2560 * mix.len(), my_streams.len() == 2560 * my_mix.len(), my_mix.len() <= grid.x,
+        my_mix.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(my_streams, my_mix), disjoint_writes(my_streams, my_mix))]
     pub fn share_streams(
@@ -215,7 +219,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 2560 * mix.len(), packed.len() == 2561 * mix.len(), mix.len() <= grid.x,
+        streams.len() == 2560 * mix.len(), packed.len() == 2561 * mix.len(), mix.len() <= grid.x, mix.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, mix, packed), disjoint_writes(packed))]
     pub fn pack_streams_and_mixes(streams: &[u128], mix: &[u128], packed: &mut [u128]) {
@@ -239,7 +243,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        packed.len() == 10244 * stride, streams.len() == 2560 * mix.len(), mix.len() <= grid.x,
+        packed.len() == 10244 * stride, streams.len() == 2560 * mix.len(), mix.len() <= grid.x, mix.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, mix), disjoint_writes(streams, mix))]
     pub fn unpack_streams_and_mixes(packed: &[u128], streams: &mut [u128], mix: &mut [u128], offset: u32, stride: u32) {
@@ -270,7 +274,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         stride > 0, packed.len() == 528 * stride, codes.len() == 128 * rows, scales.len() == 4 * rows,
-        packed.len() <= 256 * grid.x,
+        packed.len() <= 256 * grid.x, packed.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(packed), disjoint_writes(packed))]
     pub fn deal_middle(codes: &[Quad], scales: &[Quad], packed: &mut [Quad], offset: u32, rows: u32, stride: u32) {
@@ -290,16 +294,19 @@ pub mod kernels {
 
     /// `rt_cyclic4_unpack_moe_ag_kernel` (ds41_prefill_cyclic4_ced.cuh:508): the MoE's input, its scales, and each
     /// row's 6 experts and their weights, out of the ranks' `stride` packed rows each.
+    ///
+    /// After a fault of the ring, old bytes can be here. The C++ copies them. Here a row whose experts can't be a row's
+    /// gets the first six and weights of zero, so that no kernel waits for good, and `bad` gets its number plus one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 1332 * stride, codes.len() == 320 * rows, scales.len() == 10 * rows, experts.len() == 6 * rows,
-        weights.len() == 6 * rows, rows <= grid.x,
+        weights.len() == 6 * rows, bad.len() == 1, rows <= grid.x,
     ))]
-    #[verify(no_oob_idx(codes, scales, experts, weights), disjoint_writes(codes, scales, experts, weights))]
+    #[verify(no_oob_idx(codes, scales, experts, weights, bad), disjoint_writes(codes, scales, experts, weights))]
     pub fn unpack_routed(
-        packed: &[u128], codes: &mut [u128], scales: &mut [u128], experts: &mut [u32], weights: &mut [u32], offset: u32,
-        rows: u32, stride: u32,
+        packed: &[u128], codes: &mut [u128], scales: &mut [u128], experts: &mut [u32], weights: &mut [u32],
+        bad: &[SystemAtomicU32], offset: u32, rows: u32, stride: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -316,8 +323,18 @@ pub mod kernels {
             scales[row * 10 + lane] = packed[from + 320 + lane];
         }
         if lane < 6 {
-            experts[row * 6 + lane] = (packed[from + 330 + lane / 4] >> (lane % 4 * 32)) as u32;
-            weights[row * 6 + lane] = (packed[from + 330 + (lane + 6) / 4] >> ((lane + 6) % 4 * 32)) as u32;
+            let (first, last) = (packed[from + 330], packed[from + 331]);
+            let fine = are_experts(
+                first as u32, (first >> 32) as u32, (first >> 64) as u32, (first >> 96) as u32, last as u32,
+                (last >> 32) as u32,
+            );
+            let expert = (packed[from + 330 + lane / 4] >> (lane % 4 * 32)) as u32;
+            let weight = (packed[from + 330 + (lane + 6) / 4] >> ((lane + 6) % 4 * 32)) as u32;
+            experts[row * 6 + lane] = if fine { expert } else { lane as u32 };
+            weights[row * 6 + lane] = if fine { weight } else { 0 };
+            if !fine && lane == 0 {
+                bad[0].store(row as u32 + 1, Relaxed);
+            }
         }
     }
 
@@ -327,6 +344,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         stride > 0, packed.len() == 5120 * stride, values.len() == 1280 * rows, 4 * stride <= grid.x,
+        4 * stride <= grid.x,
     ))]
     #[verify(no_oob_idx(packed), disjoint_writes(packed))]
     pub fn deal_wide(values: &[u128], packed: &mut [u128], offset: u32, rows: u32, stride: u32) {
@@ -348,6 +366,7 @@ pub mod kernels {
     /// of the ranks' `stride` rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
     pub fn unpack_rows(packed: &[u128], mut values: DisjointSlice<u128>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
@@ -362,6 +381,7 @@ pub mod kernels {
     /// `rt_cyclic4_unpack_i32_rows_kernel` (ds41_prefill_cyclic4_ced.cuh:582): the same with rows of `width` words.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
     pub fn unpack_word_rows(packed: &[u32], mut values: DisjointSlice<u32>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
@@ -379,6 +399,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rank < 4, my_codes.len() == 80 * my_rows, my_scales.len() == 5 * my_rows, my_rows <= 2 * grid.x,
+        my_rows <= 2 * grid.x,
     ))]
     #[verify(no_oob_idx(my_codes, my_scales), disjoint_writes(my_codes, my_scales))]
     pub fn share_queries(
@@ -404,6 +425,7 @@ pub mod kernels {
     /// (04_prefill_wire_philox.cuh:184): puts each row's count after its 512 best positions, and 12 zero bytes.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         best.len() == 128 * counts.len(), packed.len() == 129 * counts.len(),
     ))]
@@ -423,6 +445,7 @@ pub mod kernels {
     /// packed rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 516 * stride, best.len() == 128 * counts.len(),
     ))]
@@ -449,7 +472,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         stride > 0, packed.len() == 576 * stride, queries.len() == 136 * rows, weights.len() == 8 * rows,
-        packed.len() <= 256 * grid.x,
+        packed.len() <= 256 * grid.x, packed.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(packed), disjoint_writes(packed))]
     pub fn deal_queries(queries: &[u128], weights: &[u128], packed: &mut [u128], rows: u32, stride: u32) {
@@ -470,6 +493,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() >= 144 * rows, queries.len() == 136 * rows, weights.len() == 8 * rows, rows <= grid.x,
+        rows <= grid.x,
     ))]
     #[verify(no_oob_idx(packed, queries, weights), disjoint_writes(queries, weights))]
     pub fn unpack_queries(packed: &[u128], queries: &mut [u128], weights: &mut [u128], rows: u32) {

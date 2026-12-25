@@ -4,6 +4,7 @@ pub mod Blame
 pub mod Goals
 pub mod Known
 pub mod Others
+pub mod Owed
 pub mod Spare
 pub mod Wants
 from Rattle.core.specs.Lemmas.Auto use auto

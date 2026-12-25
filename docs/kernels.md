@@ -21,8 +21,10 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 4. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
    every launch, and an index past the end stops the kernel. No launch is `unsafe`.
    It also says how many blocks the kernel needs, or too few of them leave rows as they were, and nothing reports it:
-   - A kernel that goes round until all is done (`at += thread::gridDim_x() * 256`) needs nothing. Any grid is enough.
-     Where ds41-fast's kernel goes round, ours does too, since ds41-fast limits its launches.
+   - A kernel that goes round until all is done (`at += thread::gridDim_x() * 256`), or takes tasks from a counter, does
+     with any grid. A comment before its contract says so: `// Any grid: the blocks go round until all is done.` It must
+     not ask for a block per some number of rows: ds41-fast limits its launches, so the engine would stop at a long
+     prompt. Where ds41-fast's kernel goes round, ours does too.
    - One that writes each element of a slice, from one row of blocks, has `writes_all_elems(slice)`.
    - Any other names the grid in `requires`: `rows <= 2 * grid.x` if a block does two rows. There is no division, so what
      would be rounded up stands as a product on the other side. The sums are done in 64 bits, and one that is larger is
@@ -30,8 +32,13 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
    - An optional slice that is empty by mistake stops nothing: the kernel does something else, and nobody reports it. So
      `requires` says when it may be empty. "Empty or as long as `b`" is `a.len() * a.len() == a.len() * b.len()`.
      `tests/ptx/refused.py` tries such lines with wrong launches.
+   - If only the launch knows how many blocks are needed, a comment says why: `// No grid in the contract: ...`. If the
+     grid has to be a multiple of a number, or has groups that the contract can't count, there is
+     `// Multiples of 8 along y: ...` or `// One group along y: ...`.
    - `tests/ptx/rounds.py` lists what each kernel does whose C++ asks for the number of blocks, in `kernels/rounds.txt`.
      It fails for one that has nothing. `tests/ptx/one_block.py` tries each kernel with a single block.
+   - `tests/ptx/least.py CRATE` reads all this from the sources, and tries each kernel with the smallest grid that its
+     contract takes, and with one block less.
    - `tests/ptx/tested.py` says which kernels have the PTX that their tests passed with, and which have to be tested again.
 5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
    Try it for a kernel without tensor cores or asynchronous copies. Give up on it when the proof takes over a minute.
@@ -41,8 +48,11 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 Port what ds41-fast launches: `kernels/launched.txt` says which kernels those are, and `tests/ptx/lists.py CRATE` whether a
 crate's list agrees. A template needs only the arguments that some launch has: they are in the PTX, and so is
 how many there are. One Rust kernel can stand for several if the difference is an argument that costs nothing. Kernels
-that no code launches stay out, and are listed in [ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and their defaults are in
-`src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+that no code launches stay out, and so do those that this model never reaches. Both are listed in
+[ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and
+their defaults are in `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+`kernels/unlaunched.txt` names each kernel of ours that the mover doesn't launch, and why: most wait for a setting, some are
+what ds41-fast falls back to when something is missing. `tests/trace/unlaunched.py MOVER` compares it with the program.
 
 ## The crate
 
@@ -66,6 +76,8 @@ A crate in `kernels/` is a library, since the mover links it and calls the launc
 - A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`, with `Grid` from `kernels/common`. With `DisjointSlice<T>`
   it compiles, but the host can't launch it. `&mut [T]` is fine, and so is any slice with `domain = 1`. Nothing with
   `domain = 3` can be launched. `tests/trace/launchable.py` finds such kernels.
+- `kernels/unlaunched.txt` has the kernels that the mover never launches, and why. After a change of what the mover launches,
+  `tests/trace/unlaunched.py MOVER` says what is missing there or is there too much.
 
 `cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
 

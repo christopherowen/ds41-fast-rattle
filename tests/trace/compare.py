@@ -17,17 +17,56 @@ import ranks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# Whether a launch has to have what the rules know to be built in. The launches of `tests/ptx` have other sizes, so
+# whoever gives them to the rules runs with `python3 -O`, which leaves out all checks.
+CHECKS = __debug__
+
 class Launch:
     """A launch of ds41-fast, as the functions in `same/` get it."""
     def __init__(self, name, template, grid, block, shared, marks, arguments, stream):
         self.name, self.template, self.grid, self.block, self.shared = name, template, grid, block, shared
         self.marks, self.arguments, self.stream = marks, arguments, stream
+        # What the rule says that nobody reads, which only `dropped.py` asks for.
+        self.unread = []
+        # Lines that are right before this launch here, and that ds41-fast doesn't have.
+        self.before = []
 
     def __getitem__(self, i):
         return self.arguments[i]
 
     def number(self, i):
         return int(self.arguments[i], 0)
+
+    def at(self, place):
+        """What stands at a place: `14` is an argument, `'3.5'` a word of one that is a structure, `'3.*'` all of its
+        words, and `'<2>'` a template argument.
+        Else it is `'grid'`, `'block'` or `'shared'`."""
+        if place in ('grid', 'block', 'shared'): return [getattr(self, place) or '0']
+        if isinstance(place, int): return [self.arguments[place]]
+        if place.startswith('<'): return [self.template[int(place[1:-1])]]
+        i, _, word = place.partition('.')
+        words = self.arguments[int(i)].strip('{}').split()
+        return words if word == '*' else [words[int(word)]]
+
+    def built_in(self, reason, places):
+        """Arguments of ds41-fast that a kernel here doesn't have, since it only knows one value of each: `places` has
+        these, or a set where several do the same."""
+        if not CHECKS: return
+        for place, wanted in places.items():
+            wanted = {str(each) for each in (wanted if isinstance(wanted, (set, tuple)) else [wanted])}
+            for found in self.at(place):
+                if found not in wanted:
+                    here = ' or '.join(sorted(wanted))
+                    raise AssertionError(f'{self.name} has {found} at {place}, and here is {here} built in: {reason}')
+
+    def not_read(self, reason, *places):
+        """Arguments that ds41-fast's kernel doesn't read either when it is launched like this."""
+        assert reason
+        self.unread += places
+
+    def not_compared(self, reason, *places):
+        """Arguments that count, and that can't be compared."""
+        self.not_read(reason, *places)
 
 class Rules:
     """What `same/*.py` are given as `same`."""
@@ -44,6 +83,13 @@ class Rules:
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
         self.renamed_there = []
         self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
+        self.places = {}
+
+    @property
+    def checks(self): return CHECKS
+
+    @staticmethod
+    def digest(numbers): return digest(numbers)
 
     @staticmethod
     def why(reason):
@@ -99,6 +145,45 @@ class Rules:
         if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
         else: self.renamed[cpp] = rust, offset
 
+    @staticmethod
+    def over(number, each):
+        """How often `each` is in a number of ds41-fast. A kernel here that counts in other units can't say the rest."""
+        times, rest = divmod(int(number), each)
+        assert rest == 0 or not CHECKS, f'{number} is no multiple of {each}'
+        return times
+
+    def place(self, name, pointer):
+        """Where ds41-fast has what is called `name` here, if it has no name there. It has to be there each time."""
+        before = self.places.setdefault(name, pointer)
+        assert pointer == before or not CHECKS, f'{name} was at {before} before, and is at {pointer}'
+
+    def here(self, phase):
+        """What renames the buffers of a line of ds41-fast in this phase."""
+        there = {cpp: rust for phases, cpp, rust in self.renamed_there if phases.fullmatch(phase)}
+        def other(m):
+            name, offset = there.get(m[1]) or self.renamed.get(m[1], (m[1], 0))
+            offset += int(m[2] or 0)
+            return name + (f'+{offset}' if offset else '')
+        return lambda line: re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
+
+    def left(self, side, lines, phase, used):
+        """The lines that `only` leaves."""
+        found = [rule for rule in self.lines if rule[0] == side and rule[3].fullmatch(phase)]
+        for line in lines:
+            found = [rule for rule in found if not rule[4].search(line)]
+            reason = next((rule[2] for rule in found if rule[1].search(line)), None)
+            if reason: used[side, reason] += 1
+            else: yield line
+
+def digest(numbers):
+    """What `digest` in `recorder.cpp` says of the bytes that a copy brings, for an even number of `u32`."""
+    total = 14695981039346656037
+    # Its last word is always a zero.
+    for low, high in zip([*numbers[::2], 0], [*numbers[1::2], 0]):
+        total = (total ^ (high << 32 | low)) * 1099511628211 % 2**64
+        total ^= total >> 29
+    return f'{(total ^ total >> 32) % 2**32:08x}'
+
 def split(text):
     """Arguments at the commas that are in no brackets."""
     parts, depth, start = [], 0, 0
@@ -141,6 +226,17 @@ def ported(crates):
                     names[name].add(''.join(choice).split('::')[-1])
     return names
 
+def load(rules, more=None):
+    """Runs the files with the rules, and gives their modules."""
+    modules = []
+    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(glob.glob(f'{HERE}/same/{more}/*.py') if more else []):
+        spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
+        module = importlib.util.module_from_spec(spec)
+        module.same = rules
+        spec.loader.exec_module(module)
+        modules.append(module)
+    return modules
+
 def main():
     rank = ranks.each(together=True)
     words = sys.argv[1:]
@@ -152,23 +248,9 @@ def main():
             del words[at:at + 2]
     cpp, rust = map(phases, words)
     rules, names = Rules(rank), ported(HERE + '/../../kernels')
-    more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
-    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
-        spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
-        module = importlib.util.module_from_spec(spec)
-        module.same = rules
-        spec.loader.exec_module(module)
+    load(rules, options['--more'])
 
     used, loose, left_open, unnamed, back = *(collections.Counter() for _ in range(3)), {}, {}
-
-    def in_both(side, lines, phase):
-        """The lines that `only` leaves."""
-        found = [rule for rule in rules.lines if rule[0] == side and rule[3].fullmatch(phase)]
-        for line in lines:
-            found = [rule for rule in found if not rule[4].search(line)]
-            reason = next((rule[2] for rule in found if rule[1].search(line)), None)
-            if reason: used[side, reason] += 1
-            else: yield line
 
     def name(line):
         """The buffer, stream or event that a line is about."""
@@ -182,15 +264,8 @@ def main():
             if count: used['rust', reason] += 1
         return line
 
-    def renamed(line):
-        def other(m):
-            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
-            offset += int(m[2] or 0)
-            return name + (f'+{offset}' if offset else '')
-        return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
-
     def follow(trace, buffer):
-        """For each phase: the numbers in this buffer after it, those that were sent in it, and how many copies did that.
+        """For each phase: the numbers in this buffer after it, those sent in it, and how many copies did that.
         These are gone from the trace."""
         change = re.compile(rf'(copy|fill)(?:-async)? (h2d |d2d )?{buffer}(?:\+(\d+))?(?: <-)? (\S+) (\d+)'
                             r'(?: = pages (.*?))?(?: on \S+)?')
@@ -264,21 +339,24 @@ def main():
             yield sum(left.values())
 
     def here(line):
-        """How a line of ds41-fast looks here. Without a rule for a launch, only its buffers are compared."""
+        """How a line of ds41-fast looks here, as one line or more, and if only the buffers of a launch are compared,
+        since it has no rule."""
         found = parse(line)
         if not found:
             for pattern, there, reason in rules.said:
                 line, count = pattern.subn(there, line)
                 if count: used['both', reason] += 1
-            return line, False
+            return [(line, False)]
         captured, launch = found
         rule = rules.launches.get(launch.name)
         if rule:
             try: name, arguments = rule(launch)
-            except (AssertionError, LookupError, ValueError) as error:
+            except (ArithmeticError, AssertionError, LookupError, ValueError) as error:
                 # It counts as a difference.
-                at = traceback.extract_tb(error.__traceback__)[-1]
-                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect: {line}', False
+                at = [it for it in traceback.extract_tb(error.__traceback__) if '/same/' in it.filename][-1]
+                why = f' ({error})' if isinstance(error, AssertionError) and launch.name in str(error) else ''
+                where = f'{os.path.basename(at.filename)}:{at.lineno}'
+                return [(f'the rule at {where} does not expect{why}: {line}', False)]
             # The trace of the mover has a bool as a number.
             arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:
@@ -287,8 +365,9 @@ def main():
             arguments = [a for each in arguments for a in each.strip('{}').split() if is_pointer(a)]
         shared = f' shared {launch.shared}' if launch.shared and launch.shared != '0' else ''
         marks = ''.join(' ' + mark for mark in launch.marks)
-        return (f'{captured}launch {name} grid {launch.grid} block {launch.block}{shared}{marks} '
-                f'({", ".join(arguments)}) on {launch.stream}'), not rule
+        line = (f'{captured}launch {name} grid {launch.grid} block {launch.block}{shared}{marks} '
+                f'({", ".join(arguments)}) on {launch.stream}')
+        return [(each, False) for each in launch.before] + [(line, not rule)]
 
     def same(a, b, is_loose):
         if is_loose:
@@ -326,11 +405,10 @@ def main():
         print(f'phases that only {side} has, not compared: {" ".join(sorted(trace.keys() - other.keys()))}')
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
-        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         rules.phase = phase
-        theirs = [renamed(line) for line in in_both('cpp', cpp[phase], phase)]
-        lines = [hosted(line) for line in in_both('rust', lines, phase)]
-        theirs = [here(line) for line in theirs]
+        theirs = [*map(rules.here(phase), rules.left('cpp', cpp[phase], phase, used))]
+        lines = [hosted(line) for line in rules.left('rust', lines, phase, used)]
+        theirs = [each for line in theirs for each in here(line)]
         for text, a, b in tables(phase): theirs.append((text.format(a), False)); lines.append(text.format(b))
         if phase in rules.mixed:
             there = {name(line) for line in rust[phase] if re.match('allocate|make|launch', line)}

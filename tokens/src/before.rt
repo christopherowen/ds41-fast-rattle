@@ -1,0 +1,97 @@
+//! Words that came before in the same prompt, with their tokens.
+//!
+//! The original joins each word anew. Most words of a long text are there many times, and joining is the dearest step.
+
+ghost { from Rattle.tokens.specs.Before use Knows };
+ghost { from Rattle.tokens.specs.Words use word_tokens };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+
+use crate::prompt::Part;
+use crate::vocabulary::{place_of, same, Vocabulary};
+use std::vec::Vec;
+
+/// There are never more places.
+const MOST: usize = 8192;
+/// A longer word isn't kept.
+const LONGEST: usize = 32;
+
+/// A word, and its tokens.
+#[derive(Drop)]
+pub(crate) struct Known {
+    word: Vec<char>,
+    tokens: Vec<u32>,
+}
+
+/// Each word has one place, and takes it from the word that was there. So the memory is limited.
+#[derive(Drop)]
+pub(crate) struct Before {
+    places: Vec<Known>,
+    ghost some: { 0 < length places },
+}
+
+/// Adds these tokens. For one or two this is quicker than `extend_from_slice`.
+#[total]
+pub(crate) fn push_all(out: &mut Vec<u32>, tokens: &[u32])
+    ensures { out.new ≡ out.old ++ tokens.now }
+{
+    let mut at = 0;
+    while at < tokens.len() {
+        out.push(tokens[at]);
+        at += 1;
+    }
+}
+
+impl Before {
+    /// Nothing came yet. There is a place for about each second word of a text with so many bytes.
+    #[total]
+    pub(crate) fn new(bytes: usize) -> Before
+        ensures { (vocabulary : _) → Knows vocabulary result }
+    {
+        let size = if bytes < 8 * MOST { bytes / 8 } else { MOST };
+        let mut places = Vec::new();
+        places.push(Known { word: Vec::new(), tokens: Vec::new() });
+        while places.len() < size {
+            places.push(Known { word: Vec::new(), tokens: Vec::new() });
+        }
+        Before { places }
+    }
+}
+
+impl Vocabulary {
+    /// Adds the tokens of a word. If it came before, and no other word took its place, nothing is joined.
+    #[total]
+    pub(crate) fn push_known(&self, word: &[char], before: &mut Before, tokens: &mut Vec<u32>)
+        requires { Knows self.now before.old }
+        ensures { tokens.new ≡ tokens.old ++ word_tokens self.now word.now }
+        ensures knows { Knows self.now before.new }
+    {
+        if word.len() > LONGEST {
+            push_all(tokens, &self.word(word));
+            return;
+        }
+        let at = place_of(word, before.places.len());
+        let known = &before.places[at];
+        if same(&known.word, word) {
+            push_all(tokens, &known.tokens);
+            return;
+        }
+        let made = self.word(word);
+        push_all(tokens, &made);
+        let mut copy = Vec::new();
+        copy.extend_from_copies(word);
+        before.places[at] = Known { word: copy, tokens: made };
+    }
+}
+
+/// How many bytes the texts of these parts have, as far as that makes a difference to `Before::new`.
+#[total]
+pub(crate) fn bytes_of(parts: &[Part]) -> usize {
+    let mut bytes = 0;
+    let mut at = 0;
+    while at < parts.len() && bytes < 8 * MOST {
+        bytes += if parts[at].text.len() < 8 * MOST { parts[at].text.len() } else { 8 * MOST };
+        at += 1;
+    }
+    bytes
+}

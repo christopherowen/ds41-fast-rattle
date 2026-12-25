@@ -152,7 +152,7 @@ pub mod search_wide_4 {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 49696, requires = (
         ratio >= 1, source < 4, queries.len() == positions.len(), slots.len() == positions.len(),
-        weights.len() == 32 * positions.len(), top_counts.len() == positions.len(),
+        weights.len() == 32 * positions.len(), top_counts.len() == positions.len(), positions.len() <= 4 * grid.x,
     ))]
     pub fn search_wide_4(
         queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], wide: &[WidePage],
@@ -318,7 +318,8 @@ pub mod search_wide {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 49808, requires = (
         ratio >= 1, source < 4, splits >= 1, queries.len() == positions.len(), slots.len() == positions.len(),
         weights.len() == 32 * positions.len(), top_counts.len() == positions.len(),
-        blocks.len() == 2048 * positions.len(), block_counts.len() == positions.len(),
+        blocks.len() == 2048 * positions.len(), block_counts.len() == positions.len(), splits <= grid.x,
+        positions.len() <= grid.y,
     ))]
     pub fn search_wide(
         queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], wide: &[WidePage],
@@ -491,7 +492,7 @@ pub mod join_wide {
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, top_counts.len() == positions.len(), part_counts.len() == splits * positions.len(),
-        part_keys.len() == 512 * part_counts.len(), part_scores.len() == part_keys.len(),
+        part_keys.len() == 512 * part_counts.len(), part_scores.len() == part_keys.len(), positions.len() <= grid.x,
     ))]
     pub fn join_wide(
         part_scores: &[f32], part_keys: &[i32], part_counts: &[i32], positions: &[i32], mut tops: DisjointSlice<i32>,
@@ -576,7 +577,8 @@ macro_rules! score_wide {
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 36992, requires = (
                 ratio >= 1, source < 4, splits >= 1, queries.len() == positions.len(),
                 slots.len() == positions.len(), weights.len() == 32 * positions.len(),
-                top_counts.len() == positions.len(), histogram.len() == 2048 * positions.len(),
+                top_counts.len() == positions.len(), histogram.len() == 2048 * positions.len(), splits <= grid.x,
+                positions.len() <= grid.y,
             ))]
             pub fn $name(
                 queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32],

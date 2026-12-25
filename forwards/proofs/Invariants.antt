@@ -40,3 +40,12 @@ flight-impl-Flight-new = record {
   loop-left = λ now. now.given ++ empties now.left ≡ empties (length now.parts);
   loop-left-measure = λ now. now.left;
 }
+
+abbrev pub scored-distinct-size {𝓁} : given.scored-distinct-size-type {𝓁}
+scored-distinct-size parts which slot = length which.now
+
+abbrev pub scored-locate-size {𝓁} : given.scored-locate-size-type {𝓁}
+scored-locate-size kind parts which at start rows found = length which.now
+
+abbrev pub scored-valid_rows-size {𝓁} : given.scored-valid_rows-size-type {𝓁}
+scored-valid_rows-size words rows size = rows

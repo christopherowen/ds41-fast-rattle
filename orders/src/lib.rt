@@ -22,6 +22,7 @@ ghost {
         token_fits, tokens_fit
 };
 
+use masks::reduced::consistent;
 use std::vec::Vec;
 use wire::words::{after, at, copy, from_bytes, number, push_options, push_wide, read_options, starts_with, wide, word};
 use wire::words::{to_bytes, ABSENT};
@@ -115,6 +116,8 @@ pub enum Order {
     Warm,
     /// A pass. `work` is what `share` wrote on rank 0.
     Run { as_many: bool, asked: Vec<Asked>, work: Vec<u32> },
+    /// Same work as Run. Keep each winner's score, including on a fault.
+    RunScored { as_many: bool, asked: Vec<Asked>, work: Vec<u32> },
     Draft { count: u32, slots: Vec<Drafting> },
     /// Ends the check of drafts.
     Shorten { slots: Vec<Cut> },
@@ -150,6 +153,8 @@ pub enum Answer {
     Full,
     /// Nothing for a row that had numbers that aren't any.
     Tokens { tokens: Vec<Option<u32>> },
+    /// Physical winners, each a token or ABSENT and the low and high words of its binary64 score.
+    Scored { words: Vec<u32> },
     /// What the drafter says. The drafts come slot by slot, for each as many as the `count` of `Draft`. Those of a slot
     /// after a missing one mean nothing.
     Drafts {
@@ -296,7 +301,7 @@ fn slot_fits(slot: u32) -> bool
 /// A temperature from 0 on, and `top_p` from 0 to 1. The bits of a float are in the order of its values, and those of
 /// the zero with a sign are 2^31.
 #[total]
-fn sample_fits(sample: &Sample) -> bool
+pub fn sample_fits(sample: &Sample) -> bool
     ensures { result ≡ sample_fits sample.now }
 {
     (sample.temperature < 0x7f80_0000 || sample.temperature == 0x8000_0000)
@@ -527,6 +532,9 @@ fn order_fits(order: &Order) -> bool
         Order::Run { as_many: _, asked, work } => {
             short(asked.len()) && short(work.len()) && all_asked_fit(asked.as_slice())
         }
+        Order::RunScored { as_many: _, asked, work } => {
+            short(asked.len()) && short(work.len()) && all_asked_fit(asked.as_slice())
+        }
         Order::Draft { count, slots } => {
             1 <= *count && *count <= 8 && short(slots.len()) && once(drafting_slots(slots.as_slice()).as_slice())
                 && all_drafting_fit(*count, slots.as_slice())
@@ -580,6 +588,7 @@ fn kind(order: &Order) -> u32
         Order::Unmap { .. } => 3,
         Order::Warm => 4,
         Order::Run { .. } => 5,
+        Order::RunScored { .. } => 48,
         Order::Draft { .. } => 6,
         Order::Shorten { .. } => 7,
         Order::Fork { .. } => 8,
@@ -706,6 +715,11 @@ fn body(order: &Order) -> Vec<u32>
         Order::Unmap { slabs } => push_list(&mut words, slabs.as_slice()),
         Order::Warm => {}
         Order::Run { as_many, asked, work } => {
+            words.extend_from_copies(&[if *as_many { 1 } else { 0 }, asked.len() as u32]);
+            push_asked(&mut words, asked.as_slice());
+            push_list(&mut words, work.as_slice());
+        }
+        Order::RunScored { as_many, asked, work } => {
             words.extend_from_copies(&[if *as_many { 1 } else { 0 }, asked.len() as u32]);
             push_asked(&mut words, asked.as_slice());
             push_list(&mut words, work.as_slice());
@@ -899,6 +913,10 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         15 => Order::Choose { slots: read_all_sampling(after(words, 1), one) },
         16 => Order::Ahead { slot: one, from: two, tokens: read_list(after(words, 2)) },
         32 => Order::Experts,
+        48 => {
+            let rest = after(words, 2);
+            Order::RunScored { as_many: one != 0, asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 6, two)) }
+        }
         56 => Order::Follow { before: one, token: two, wanted: three },
         _ => Order::Stop,
     }
@@ -922,6 +940,7 @@ fn lists_short(answer: &Answer) -> bool
         Answer::Done => true,
         Answer::Full => true,
         Answer::Tokens { tokens } => short(tokens.len()),
+        Answer::Scored { words } => words.len() <= 576,
         Answer::Drafts { tokens, sure, seen, others, after: next } => {
             short(tokens.len()) && short(sure.len()) && short(seen.len()) && short_twice(others.len())
                 && short_twice(next.len())
@@ -938,12 +957,22 @@ fn in_vocabulary(answer: &Answer) -> bool
 {
     match answer {
         Answer::Tokens { tokens } => are_tokens(tokens.as_slice()),
+        Answer::Scored { words } => scored_rows(words.as_slice()),
         Answer::Drafts { tokens, sure: _, seen: _, others, after: next } => {
             are_tokens(tokens.as_slice()) && all_likely_fit(others.as_slice()) && all_likely_fit(next.as_slice())
         }
         Answer::Experts { experts } => are_experts(experts.as_slice()),
         _ => true,
     }
+}
+
+/// The outer length is in words. Reject a partial row and check the token and score together.
+#[total]
+fn scored_rows(words: &[u32]) -> bool
+    ensures { result ≡ specs.scored_rows words.now }
+{
+    let [token, _, _, rest @ ..] = words else { return words.len() == 0 };
+    consistent(*token, wide(words, 1)) && scored_rows(rest)
 }
 
 /// Whether each row's token is one, or there is none.
@@ -1074,6 +1103,7 @@ fn answer_words(answer: &Answer) -> Vec<u32>
     match answer {
         Answer::Done => {}
         Answer::Full => {}
+        Answer::Scored { words: rows } => words.extend_from_copies(rows.as_slice()),
         Answer::Tokens { tokens } => {
             words.push(tokens.len() as u32);
             push_options(&mut words, tokens.as_slice());
@@ -1104,6 +1134,7 @@ fn answer_message(answer: &Answer) -> Vec<u32>
         Answer::Done => 1,
         Answer::Full => 2,
         Answer::Tokens { .. } => 3,
+        Answer::Scored { .. } => 48,
         Answer::Drafts { .. } => 4,
         Answer::Failed { .. } => 5,
         Answer::Experts { .. } => 32,
@@ -1127,6 +1158,11 @@ fn read_answer(kind: u32, words: &[u32]) -> Answer
         4 => read_drafts(words),
         5 => Answer::Failed { why: read_text(words) },
         32 => Answer::Experts { experts: read_pairs(read_list(words).as_slice()) },
+        48 => {
+            let mut rows = Vec::new();
+            rows.extend_from_copies(words);
+            Answer::Scored { words: rows }
+        }
         _ => Answer::Done,
     }
 }
@@ -1147,7 +1183,7 @@ fn read_drafts(words: &[u32]) -> Answer
     }
 }
 
-/// Whether an answer can be one to this order. How many tokens a pass gives depends on its work, so for `Run` the
+/// Whether an answer can be one to this order. How many tokens a pass gives depends on its work, so for `Run` and `RunScored` the
 /// caller has to look at that. The same holds for `Experts`, which is about the rows of the last pass.
 #[total]
 pub fn suits(order: &Order, answer: &Answer) -> bool
@@ -1156,6 +1192,7 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
     match answer {
         Answer::Done => match order {
             Order::Run { .. } => false,
+            Order::RunScored { .. } => false,
             Order::Draft { .. } => false,
             Order::Choose { .. } => false,
             Order::Experts => false,
@@ -1164,6 +1201,10 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
         },
         Answer::Full => match order {
             Order::Map { .. } => true,
+            _ => false,
+        },
+        Answer::Scored { .. } => match order {
+            Order::RunScored { .. } => true,
             _ => false,
         },
         Answer::Tokens { tokens } => match order {

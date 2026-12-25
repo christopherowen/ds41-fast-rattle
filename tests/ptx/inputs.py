@@ -100,3 +100,26 @@ def close_turns_of_one(rng, rows, positions, speeds):
             if found and (its ** 2).sum() + found[0] ** 2 + found[1] ** 2 < 400: its[448 + 2 * k:450 + 2 * k] = found[:2]
         for many in range(448, 0, -8): its[448 - many:456 - many] = to_bf16(np.sqrt((512 - (its ** 2).sum()) / many))
         rows[row] = bits(its)
+
+
+# ---------------------------------------------------------------- a row's six experts
+def six(rng, rows, experts=384):
+    """Six different ones for each row, in order, as the router leaves them. Some are popular, and some are never picked."""
+    odds = np.log(rng.permutation(1 / np.arange(1, experts + 1))) + np.where(rng.random(experts) < 0.8, 0, -np.inf)
+    return np.sort(np.argsort(-(odds + rng.gumbel(size=(rows, experts))), 1)[:, :6], 1).astype(np.uint32)
+
+
+# Experts that no row can have, as old bytes may say after a fault of the ring: 384, one twice, two in the wrong order, and
+# those of a buffer that nothing has come into.
+BROKEN = dict(none=(3, 9, 20, 77, 300, 384), twice=(3, 9, 9, 77, 300, 383), order=(9, 3, 20, 77, 300, 383), empty=(0,) * 6)
+
+
+def broken(experts, weights, row, how):
+    """Rows of which `row` is broken: the experts as they come, and the experts and weights that our kernels leave. ds41-fast's
+    kernels would take the row as it is, so they get what ours leave."""
+    old, mine, its = experts.copy(), experts.copy(), weights.copy(); old[row] = BROKEN[how]; mine[row] = range(6); its[row] = 0; return old, mine, its
+
+
+def saying(row):
+    """For `says`: `bad`, which our kernels write, and what has to be there in the end."""
+    return dict(bad=np.zeros(1, np.uint32), said=np.array([(row or 0) + 1], np.uint32))

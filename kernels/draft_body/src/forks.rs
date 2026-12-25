@@ -61,6 +61,7 @@ pub mod kernels {
     /// sources, and an empty pool stands for a null pointer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: a block has one entry after that of the forks, and only the launch says how many.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (ratio > 0, source < 4))]
     pub fn share_entries(
         forks: &[Forks], tables: &[i32], mut key: DisjointSlice<u32>, mut fp4: DisjointSlice<u32>,

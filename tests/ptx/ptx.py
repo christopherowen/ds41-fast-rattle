@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = None
     return lib
 
 
@@ -53,6 +53,8 @@ class Module:
         self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
         if not self.handle: raise Wrong(LIB.px_error().decode())
         self.found = {}
+        # ds41-fast has kernels that need more than they declare (docs/ds41-fast-bugs.md, 25). Ours must work wherever the driver puts their arrays.
+        if path.startswith(os.environ.get('RUST', '\0')): LIB.px_unlucky(self.handle)
 
     def names(self): return LIB.px_names(self.handle).decode().split('\n')[:-1]
 
@@ -70,7 +72,7 @@ class Module:
         if n < 1: raise Wrong(f'no variable {variable}')
 
     def align(self, name, variable, n):
-        """Places an array of a kernel in shared memory better than its declaration asks for. Before its first launch."""
+        """Places an array of a kernel in shared memory at a multiple of `n`, whatever its declaration asks for."""
         if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
 
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0, scales=(0, 0)):
@@ -239,8 +241,8 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), by_grid=()):
+        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says how blocks or warps order what looks like a race, if they do. `over` names the buffers in which they do so for blocks that write over each other's results, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
@@ -260,7 +262,11 @@ class Pair:
             weak = weaker(*(orders(m.line(n, i) for n in {x.name for x in calls} for i, x in enumerate(m.cover(n)) if x == '1' or m is self.rust) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))))
             if weak and not order: raise Wrong('orders memory less than the C++: no ' + ', no '.join(weak))
             # With a handover too: if two blocks write the same byte, then it depends on the GPU which one is last.
-            if more := self.overs[1] - self.overs[0]: raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
+            # If they take turns, one block may have done it all by chance, and then nobody came after it. So look again before that counts.
+            for turn, sizes in ((turn, sizes) for turn in range(8) for sizes in cases):
+                if not self.overs[1] - self.overs[0] - set(over): break
+                self.kept = None; self.once(make, 0, reverse=turn % 2 == 1, races=True, **sizes)
+            if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
@@ -321,6 +327,8 @@ def by_default(kernels):
 
 def test(name, module='runtime', **how):
     """Marks a function that makes the buffers and launches of a kernel. `module` has the C++ one."""
+    taken = {it for sizes in how.get('cases', ()) for it in sizes} & {'flip', 'reverse', 'races', 'fuse', 'scales', 'seed'}
+    if taken: raise Wrong(f'the cases of {name} set {taken}, which `once` has for itself')
     def keep(make): TESTS[name] = (module, make, how); return make
     return keep
 
@@ -338,4 +346,6 @@ def main(crate):
         if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
         left = [it for it in by_default(said) if not any(pair.has(it) for pair in pairs.values())]
         if left: bad += 1; print('FAIL: ds41-fast launches these by default, and no test compared them:\n  ' + '\n  '.join(left))
+        import widths
+        if widths.check([f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx']): bad += 1; print('FAIL: arrays are declared for less than a kernel needs, see above')
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))

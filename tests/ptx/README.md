@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, or of more than one last block, and what `named.py` says of a sum |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, and of arrays in unlucky places, and what `named.py` says of a sum |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -19,10 +19,18 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `pairs.py` | Says for each kernel of a crate whether `ptxas` fuses the same ones in the C++ and in the Rust |
 | `one_block.py` | Runs the tests with a single block: a kernel that goes round has to do all its work with it too |
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
+| `contracts.py` | Reads in the sources what each contract says of the number of blocks |
+| `agree.py` | Compares the contracts with the formulas of `one_block.py`, and with each launch in recordings of the mover |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 | `refused.py` | Shows that contracts refuse launches with which a kernel would quietly compute something else |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 | `named.py` | Says for each `fma` of a kernel whether the other side has it too, for the same three numbers |
+| `widths.py` | Finds the shared and local arrays that are declared for less than a kernel reads or writes at once |
+| `starts.py` | The same for the addresses that the mover gives to a kernel, from recordings of `tests/trace` |
+| `unaligned.py` | Puts each such array at a place that is too narrow, and expects the test of its kernel to stop there |
+| `boxes.py` | Reads finished programs: whether the boxes of tensor maps go to a multiple of 1024 in shared memory. `uncub.py` takes the machine code out of a program |
+| `record.py` | Writes down the launches of the tests of a crate, with their buffers |
+| `card.py` | Does those launches on a Spark's GPU, with the machine code of `libds41_fast.so` and of the mover |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -30,8 +38,12 @@ for crate in kernels/*/; do (cd $crate && cargo oxide build --arch sm_121a); don
 CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
+CPP=/tmp/original RUST=kernels RECORDINGS='FILE...' python3 tests/ptx/agree.py       # see `tests/trace/run.sh` for the recordings
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 CPP=/tmp/original RUST=kernels python3 tests/ptx/refused.py [KERNEL...]                # RECORDINGS='FILE...' adds those of the mover
+CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NAME...]
+python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
+python3 tests/ptx/boxes.py MOVER [BELLS...]                                          # finished programs. Needs nvdisasm, takes minutes
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
 ```
@@ -39,7 +51,13 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME..
 **A test chooses how many blocks it launches, and the mover chooses for itself.** A test that gives ours enough of them says
 nothing about a launch with fewer. That hid four kernels that did their work only once, where ds41-fast's go round. So there are
 two more questions, and each kernel needs an answer to one: `one_block.py` shows that a kernel goes round, and `least.py` that
-its contract refuses every grid that is too small. `least.py` takes the conditions from the sources of the kernels.
+its contract refuses every grid that is too small. `least.py` takes the conditions from the sources of the kernels, and
+`SHIFT=1`, `SHIFT=-1` and `LOOPS=0` try whether it finds a contract that is off by one block, and a kernel that no longer goes round.
+
+A contract that asks for too much is worse than one that asks for too little: the mover stops in the middle of a request. No byte
+test can see that, because it doesn't know the mover's launches. So `agree.py` takes recordings of the mover with all their launches,
+and no contract may refuse one. **After a change to a contract, run `least.py` for its crate, and `agree.py`.** At the end it lists
+the contracts that no launch has tried.
 
 **A kernel whose PTX is the same needn't be tested again.** `kernels/tested.txt` has a checksum of each kernel's PTX for that, and
 `tested.py` compares it with a build, also with the mover's own. When the tests of a kernel have passed, `tested.py --write COMMIT
@@ -54,6 +72,10 @@ What a test does, for each of its cases:
 - `handover='...'` says how the blocks hand over what looks like a race: mostly the last one counts the others and goes on alone.
   It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
   that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.
+  Where the C++ of a test has other buffers, `over=(...)` names those in which our blocks do so in turn.
+  If blocks take turns, one may have done it all by chance, and then nobody came after it. So the test looks up to eight more times.
+- Registers, shared memory and local memory hold random numbers at the start, other ones in each run, since nothing says what a
+  GPU leaves there. A kernel that reads one before it writes to it gives other bytes then.
 - It fails if the C++ asks more of the order of memory than the Rust: an atomic operation, an acquire, a release, a fence, or a
   load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
 - `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not
@@ -75,6 +97,10 @@ What a test does, for each of its cases:
   inputs.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
+- The shared and local arrays of the Rust kernel lie at the least lucky place that their alignment allows: one that is declared
+  for 4 bytes starts at 4 more than a multiple of 8. `ptxas` puts them where it likes, so a kernel that only works at a lucky
+  place may stop with the next compiler. Those of the C++ lie one after the other, each at the next multiple of its
+  alignment, much as `ptxas` has them. Some of its kernels need that ([number 25](../../docs/ds41-fast-bugs.md#25-shared-arrays-may-be-misaligned)).
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few
   do, the inputs are too tame.
 - It says how much of either kernel ran.
@@ -84,6 +110,54 @@ What a test does, for each of its cases:
 What it can't show: how fast a kernel is; what the GPU's `ex2`, `lg2`, `rcp`, `rsqrt`, `sin` and `cos` give, since here they give
 the nearest float (both kernels get the same from them); how a GPU orders two accesses to memory, for which
 `tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both, for which `pairs.py` is there.
+
+## Too few blocks
+
+ds41-fast limits the blocks of many launches, and those kernels go round: a block does the work that has its number, and then that
+of the block after the last. A port that does its work only once leaves the rest as it was. All other bytes are right then, and
+the traces are equal. So `one_block.py CRATE` runs each test again with a single block in the first dimension, and then with a
+single one in the second, for both kernels. For ours there are three ways to pass:
+
+- **It does all its work so.** Then it goes round, or one block was enough.
+- **It has a relation in `MAY_DIFFER`**, such as `rows <= 2 * grid.x`, without which it may not be launched. The test tries that
+  too. With the fewest blocks that the relation allows, all the work has to be done, and with one block less it may not be. If
+  there are recordings (`RECORDINGS`), each launch in them has to keep to it. A relation that isn't needed any more fails.
+- **It leaves out just what the C++ leaves out**, or, where `MAY_DIFFER` says `OTHER`, some other work in the same cases. The
+  test calls both OPEN and prints the names.
+
+**OPEN is work that's left, and no reason.** In all nine crates it's 932 of 1,282 tests, with 873 kernels. The recordings of the
+mover launch 256 of these. Another 68 kernels have a relation, which waits until it can stand in `requires`. Nothing refuses a
+launch of an OPEN kernel with too few blocks, and nothing here would notice one. The number of blocks is chosen by our own code in
+the mover. If that is wrong somewhere, only the comparison of the launches shows it, and only for the sizes that are recorded. So
+each of these kernels needs a contract that names the grid, first those that the mover launches.
+
+`agree.py` compares the relations with the contracts, and the contracts with recorded launches. A contract that is
+too strict would stop the mover in the middle of a prompt. `agree.py` needs `contracts.py`, which is still on `mover-contracts`.
+
+What `one_block.py` can't tell: 104 tests have no case with more than one block's work, and pass without showing anything. It
+prints their names. 45 of them are in `ring`, where most kernels ring or wait for a bell and only ever get one block. The others
+need a bigger case, or a reason. 38 tests don't end with one block, since their blocks wait for each other, and neither does the
+C++. 11 stop by themselves.
+
+One test fails for now: `project_8_in_40_by_terms` in `streams` counts its blocks in one dimension only, and waits for too few if
+the second one has more than one. The change is on `mover-contracts`, whose kernels aren't merged here yet. Seven tests of `moe`
+failed until 2026-12-24, because these kernels counted their finished blocks in another word of `Waves` than the C++.
+
+## What a kernel touches
+
+A test compares the bytes that are left at the end. A counter that goes up and is then set back to 0 leaves nothing, so a kernel
+may count in a word that belongs to another one, and pass. `touched.py CRATE` looks at the launches themselves. For each byte of
+each buffer it notes whether a kernel counts there (an atomic), writes there, or looks there (a read with an order), and both sides
+have to do that in the same places. Plain reads don't matter: a read of a wrong place gives wrong results.
+
+Which block takes a task is chance in some kernels. If a case differs, both sides run six more times in other orders, and only what
+is different in all runs together counts. What may differ stands in `MAY_DIFFER` with its reason, and an entry that nothing needs
+any more fails.
+
+`ring.py` also fills the words of `Waves` that a kernel has no business with (`counters`). So a kernel that counts in one of them
+never gets to its number, and the usual test fails.
+
+With `MOVER=mover/src` the tests of kernels that the mover launches come first, and a line says how they went.
 
 ## Pairs that ptxas may fuse
 
@@ -132,3 +206,20 @@ It prints which nvcc made the C++ side, since another one may choose otherwise. 
 the port is compared with a ds41-fast that another nvcc built, `original.sh` and `named.py` have to run with that one.
 
 `close_pair` in `inputs.py` makes numbers for which the bytes show it as well. The tests of the four kernels above have such a case.
+
+## The same launches on a GPU
+
+```sh
+CPP=/tmp/original RUST=kernels python3 tests/ptx/record.py /tmp/prefill prefill      # anywhere, writes prefill.json and prefill.bin
+tests/ptx/card.py libds41_fast.so mover /tmp/prefill --only pack_entries             # on a Spark whose GPU has nothing else to do
+```
+
+`card.py` shows what the interpreter can't: what a real GPU makes of both. It compares the buffers after each launch, and the 256
+bytes behind each one, which have to stay as they are. If a kernel differs from itself in a second run, it says that instead.
+Tests with tensor maps are left out so far, since theirs are made for the interpreter, and it says how many. So `ring`, `head` and
+much of `moe` need the engine's digests (`tests/digests`). A difference isn't always a fault: some buffers hold what only one side
+writes, and `ptx.py` knows from the test which bytes don't count, while this doesn't. A kernel may also throw lines out of the cache
+that nobody reads again (`discard`), and then they hold what was in memory before, or not. [Four Sparks](../../README.md#the-kernels-on-a-gpu)
+says what came of it.
+
+A kernel that the GPU stops ends `card.py`, with its name. Take it out with `--without`, and go on.

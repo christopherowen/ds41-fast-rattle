@@ -45,7 +45,7 @@ says_rank false it = ap (λ (links : Links). links.rank) it.outcome.0
 comes_rank : {first last kind place : ℕ} {old new : Links} {before after : List Exchange} (result : Next)
     → Comes first last kind place old (after_turn old) new before after result → new.rank ≡ old.rank
 comes_rank (Next.Got _) it = let (_, is, _, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
-comes_rank Next.Nothing it = let (_, is, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
+comes_rank Next.Nothing it = let (_, is, _) = it.outcome in ap (λ (links : Links). links.rank) is
 comes_rank Next.Broken it = ap (λ (links : Links). links.rank) it.outcome.0
 
 -- ## `from_mover`

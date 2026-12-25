@@ -243,3 +243,13 @@ push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
     let prompt = prompt_of(vocabulary, root, most as usize)?;
 =>
     let prompt = prompt_of(vocabulary, root, most as usize / 2)?;
+----
+    if has_image(tokens.as_slice()) {
+=>
+    if false {
+----
+        if token == IMAGE_ID {
+            return true;
+=>
+        if token == IMAGE_ID {
+            return false;

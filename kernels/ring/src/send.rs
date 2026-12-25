@@ -166,6 +166,7 @@ pub mod kernels {
     /// buffer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, from.len() == 4 * quarter,
     ))]
@@ -205,6 +206,7 @@ macro_rules! stage {
             $(#[$doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
             pub fn $name(from: &[$of], slab: &[Word<u8>], state: &[State]) {
                 let _ = launch;
@@ -301,6 +303,7 @@ pub mod wide {
     /// moves eight at a time, so that many loads are under way at once.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn stage_bytes_wide(from: &[Quad], slab: &[Word<u8>], state: &[State]) {
         let _ = launch;

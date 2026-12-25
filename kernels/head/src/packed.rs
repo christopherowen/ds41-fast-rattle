@@ -311,6 +311,7 @@ macro_rules! scan_all {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = ($threads, 1, 1), dynamic_shared = $bytes,
                 requires = (
@@ -408,6 +409,7 @@ macro_rules! scan_rests {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 640 * norms.len(), logits.len() == 32320 * norms.len(), best.len() == norms.len(),
                 seeds.len() == norms.len(), positions.len() == norms.len(), temperatures.len() == norms.len(),
@@ -546,7 +548,7 @@ pub mod pack_head {
     #[launch_bounds(160)]
     #[launch_contract(domain = 1, coordinates = u32, block = (160, 1, 1), requires = (
         weights.len() == 5120 * bounds.len(), coarse.len() == 1440 * bounds.len(), rest.len() == 1440 * bounds.len(),
-        finer.len() == bounds.len(),
+        finer.len() == bounds.len(), bounds.len() <= grid.x,
     ))]
     pub fn pack_head(
         weights: &[u16], mut coarse: DisjointSlice<u16>, mut rest: DisjointSlice<u16>, mut bounds: DisjointSlice<f32>,

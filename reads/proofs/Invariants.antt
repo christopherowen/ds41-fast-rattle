@@ -8,6 +8,15 @@ from std.Bool use true
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
+abbrev pub holds {𝓁} : given.holds-given {𝓁, _}
+holds = record { loop-key = λ now. specs.holds now.key-iterator now.wanted ≡ specs.holds now.keys.now now.wanted; }
+
+abbrev pub outside {𝓁} : given.outside-given {𝓁, _}
+outside = record {
+  loop-key = λ now.
+      now.found ++ specs.outside now.key-iterator now.keep.now ≡ specs.outside now.keys.now now.keep.now;
+}
+
 abbrev pub split {𝓁} : given.split-given {𝓁, _}
 split = record {
   loop-read = λ now.
@@ -32,4 +41,9 @@ rehearse = record {
   loop-answer = λ now.
       (specs.hear_all now.batch now.answer-iterator ≡ specs.hear_all (specs.new_batch now.pieces.now now.first now.fillers) now.answers.now)
       × (now.batch.left ≡ specs.count_open now.batch.waiting);
+}
+
+abbrev pub all_scales {𝓁} : given.all_scales-given {𝓁, _}
+all_scales = record {
+  loop-kind = λ now. specs.all_scales now.kind-iterator now.wanted ≡ specs.all_scales now.kinds.now now.wanted;
 }

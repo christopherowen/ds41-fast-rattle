@@ -22,7 +22,7 @@ macro_rules! start_rows {
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 x.len() == rows * width, norms.len() == rows, best.len() == rows, tokens.len() == rows,
-                counts.len() >= rows, counts.len() >= 3,
+                counts.len() >= rows, counts.len() >= 3, rows <= grid.x,
             ))]
             #[verify(
                 no_oob_idx(x, norms, best, tokens, counts, SUMS), no_data_race(SUMS),
@@ -107,7 +107,7 @@ macro_rules! best_of_parts {
             #[launch_bounds(32)]
             #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
                 part_scores.len() == out_scores.len() * parts, part_ids.len() == out_scores.len() * parts,
-                out_ids.len() == out_scores.len(), norms.len() == out_scores.len(),
+                out_ids.len() == out_scores.len(), norms.len() == out_scores.len(), out_scores.len() <= grid.x,
             ))]
             #[verify(
                 no_oob_idx(part_scores, part_ids, out_scores, out_ids, norms, reported),
@@ -187,7 +187,7 @@ macro_rules! keep_tokens {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                ids.len() == masks.len(),
+                ids.len() == masks.len(), tokens <= 256 * grid.x,
             ))]
             pub fn $name(
                 most: &[f32], best: &[u64], mut ids: DisjointSlice<u32>, mut masks: DisjointSlice<$mask>,
@@ -240,7 +240,9 @@ pub mod keep_tokens_96 {
     /// and the score's bound also counts as reached if it is no number.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (masks.len() == 2 * ids.len(),))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        masks.len() == 2 * ids.len(), tokens <= 256 * grid.x,
+    ))]
     pub fn keep_tokens_96(
         most: &[f32], best: &[u64], mut ids: DisjointSlice<u32>, mut masks: DisjointSlice<u64>,
         count: &[DeviceAtomicU32], tokens: u32,
