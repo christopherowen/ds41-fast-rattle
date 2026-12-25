@@ -37,8 +37,9 @@ const IN_A_SLOT: usize = AREA as usize / 4;
 const TP2_RSAG_MAX_ELEMS: usize = IN_A_SLOT - 128;
 /// Max bytes per rank in one slot (`12 MiB`).
 const BYTES_IN_A_SLOT: usize = AREA as usize;
-/// 1-CTA fast-path cap for TP2 small decode (`M <= 2` = `10_240` floats, `40 KiB`).
-const SINGLE_CTA_MAX: usize = 10_240;
+/// 1-CTA fast-path cap for TP2 decode & speculative decode (`M <= 8` = `40_960` floats, `160 KiB`):
+/// fuses wait + L2 weight prefetch + PDL EARLY_READER + cached-self canonical `r0+r1` into one CTA.
+const SINGLE_CTA_MAX: usize = 40_960;
 /// 1-CTA fast-path caps for TP2 gathers.
 const FEW_HALVES: usize = 20_480;
 const FEW_BYTES: usize = 32 << 10;

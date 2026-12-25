@@ -412,17 +412,34 @@ impl Worker {
 
         if job.has_sum() {
             // Wait for Round 1 FP32 shares from all active peers.
+            // On dual-rail medium shares (`count < SHARED_OUT`, cache-line-aligned halves), overlap Rail 0's
+            // canonical CPU reduction while Rail 1 is still in flight (matching TP4 `Worker::add`).
             let share = job.first(0, me, 0);
             let both = self.uses_both_rails_world(flags, share.len);
+            let count = (share.len / 4) as usize;
+            let apart = both && (share.len / 2).is_multiple_of(128) && count < SHARED_OUT;
+            let mut added = [false; 2];
             self.wait(|it, looks| {
-                let arrived = (0..peers as usize).all(|area| came(&slot.part_came[area], seq, both));
-                if !arrived {
+                let mut moved = false;
+                let has = |rail: usize| (0..peers as usize).all(|area| is_up(&slot.part_came[area][rail].0, seq));
+                let ranges = if apart { [(0, count / 2), (count / 2, count)] } else { [(0, count), (0, 0)] };
+                for rail in 0..2 {
+                    let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
+                    if added[rail] || !is_there {
+                        continue;
+                    }
+                    let (from, to) = ranges[rail];
+                    if from < to {
+                        it.add_world_range(at, job, from, to);
+                    }
+                    added[rail] = true;
+                    moved = true;
+                }
+                if !moved {
                     it.reap_now_and_then(looks)?;
                 }
-                Ok(arrived)
+                Ok(added == [true; 2])
             })?;
-            // Canonical FP32 sum -> RNE BF16 into this rank's `aux` (`sums`) buffer.
-            self.add_world(at, job);
             raise(&slot.summed.0, seq);
             // Round 2: broadcast this rank's BF16 partition to all peers.
             let piece = job.second(0, me);
@@ -442,13 +459,12 @@ impl Worker {
         Ok(())
     }
 
-    /// Canonical CPU FP32 -> BF16 reduction for `world in {Tp2, Tp3}` RS+AG Round 1.
-    fn add_world(&mut self, at: usize, job: &WorldJob) {
+    /// Canonical CPU FP32 -> BF16 reduction of `[from, to)` for `world in {Tp2, Tp3}` RS+AG Round 1.
+    fn add_world_range(&mut self, at: usize, job: &WorldJob, from: usize, to: usize) {
         let (me, w) = (self.me, self.world.as_u32());
         let share = job.first(0, me, 0);
-        let count = (share.len / 4) as usize;
         let sums = job.second(0, me).from as usize;
-        let numbers = |start: u64| start as usize..start as usize + 4 * count;
+        let numbers = |start: u64| start as usize + 4 * from..start as usize + 4 * to;
         let ptr_of = |rank: u32| -> *const f32 {
             if rank == me {
                 self.slab.outgoing(at, numbers(share.from)).cast_const().cast()
@@ -460,11 +476,11 @@ impl Worker {
         let p0 = ptr_of(0);
         let sum = Sum {
             parts: std::array::from_fn(|r| if (r as u32) < w { ptr_of(r as u32) } else { p0 }),
-            to: self.slab.sums(at, sums..sums + 2 * count).cast(),
-            count,
+            to: self.slab.sums(at, sums + 2 * from..sums + 2 * to).cast(),
+            count: to - from,
         };
         // SAFETY: `outgoing`, `incoming`, and `sums` checked the byte ranges; all Round-1 peer flags
-        // were acquired before calling `add_world`; `summed` is raised only after `add_world` returns.
+        // were acquired before calling `add_world_range`; `summed` is raised only after all ranges finish.
         unsafe { self.summer.add_world(self.world, &sum) };
     }
 
