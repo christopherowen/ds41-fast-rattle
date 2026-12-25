@@ -767,6 +767,7 @@ struct Run {
     }
     void touch(const Ins& i, const Block& b, const Warp& w, int lane, u64* wrote, u64* read, u64 at, u64 n, bool write, const string& where) {
         constexpr u64 BLOCKS = ~0ull, WARPS = 0xFFull << 24; u64 me = mark(b, w);  // many blocks, and many warps of one
+        if (write) for (u64 k = at; k < at + n; ++k) if (u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED); last && last >> 32 != me >> 32) { std::lock_guard<std::mutex> g(lock); notes.insert("over " + where); break; }
         for (u64 k = at; k < at + n; ++k) {
             u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED), seen = __atomic_load_n(&read[k], __ATOMIC_RELAXED); bool after = apart(last, b, w);
             if (after || (write && apart(seen, b, w))) {
