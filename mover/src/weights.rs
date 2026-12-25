@@ -92,6 +92,8 @@ pub struct Experts {
 pub struct Scales {
     pub scales: Table<u8>,
     pub rows: Table<u32>,
+    /// Owns the backing GPU scale slab when decoded from an external `DS41EXPB` file (`None` for embedded `Pack` scales).
+    _backing: Option<Fixed<u8>>,
 }
 
 pub struct PagedExperts {
@@ -451,7 +453,7 @@ fn tables(pack: &Pack, prefix: &str, count: usize, inner: usize, eager: bool) ->
     let mut pairs = scales.into_iter().zip(rows_at);
     let mut next = || {
         let (scales, rows) = pairs.next().expect("each matrix has both tables");
-        Scales { scales, rows }
+        Scales { scales, rows, _backing: None }
     };
     let scales = PagedExperts { w1: next(), w3: next(), w2: next() };
     Ok(Tables { found, weights, scales, coded })
@@ -487,7 +489,7 @@ fn bind_external_scales(device: &Device, file: &mut ExpertFile, layer: usize, co
             .collect::<Result<Vec<_>>>()?;
         let scales = device.table(&format!("layers.{layer}.ffn.experts.s{which}_at"), &places)?;
         let rows = device.table(&format!("layers.{layer}.ffn.experts.s{which}_rows"), &nowhere)?;
-        Ok(Scales { scales, rows })
+        Ok(Scales { scales, rows, _backing: Some(fixed) })
     };
     Ok(PagedExperts {
         w1: build("1", &slabs[0], strides[0])?,
@@ -520,7 +522,7 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result
     }
 
     let mut weights = weights.into_iter();
-    let mut next = |tiles, Scales { scales, rows }| {
+    let mut next = |tiles, Scales { scales, rows, .. }| {
         let weights = weights.next().expect("each eager matrix has its weights");
         Matrices { weights, scales, rows, tiles }
     };

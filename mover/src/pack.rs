@@ -470,21 +470,36 @@ fn unpack_compact_scale_table(
     Ok(out)
 }
 
+fn expb_covering(start: u64, bytes: usize, end: u64) -> Result<(u64, usize)> {
+    const PAGE: u64 = 4096;
+    let bytes_u64 = bytes as u64;
+    check!(
+        bytes > 0 && end.is_multiple_of(PAGE) && start <= end && bytes_u64 <= end - start,
+        "bad DS41EXPB read range {start}..+{bytes} in {end}"
+    );
+    let skip = start % PAGE;
+    let aligned_start = start - skip;
+    let aligned_len = (skip + bytes_u64).next_multiple_of(PAGE);
+    check!(aligned_start + aligned_len <= end, "DS41EXPB aligned read exceeds file length");
+    Ok((aligned_start, aligned_len as usize))
+}
+
 impl ExpbFile {
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
         let file = open(path).during(path.display())?;
         let actual_len = file.metadata().during("stat DS41EXPB")?.len();
+        check!(actual_len >= EXPB_HEADER as u64, "DS41EXPB file too short");
         let mut room = Vec::new();
-        let front_len = (actual_len as usize).min(ALIGNED);
-        check!(front_len >= EXPB_HEADER, "DS41EXPB file too short");
-        let hdr_buf = aligned(&mut room, front_len.next_multiple_of(4096).min(actual_len as usize).max(EXPB_HEADER));
-        file.read_exact_at(&mut hdr_buf[..EXPB_HEADER], 0).during("read DS41EXPB header")?;
+        let (h_first, h_len) = expb_covering(0, EXPB_HEADER, actual_len)?;
+        let hdr_buf = aligned(&mut room, h_len);
+        file.read_exact_at(hdr_buf, h_first).during("read DS41EXPB header")?;
         let header = parse_expb_header(&hdr_buf[..EXPB_HEADER], actual_len, rank, ranks)?;
 
         let num_entries = header.num_layers * header.experts_per_layer;
-        let read_end = header.data_offset.min(actual_len as usize);
-        let table_buf = aligned(&mut room, read_end);
-        file.read_exact_at(table_buf, 0).during("read DS41EXPB table")?;
+        let table_end = EXPB_HEADER + num_entries * EXPB_ENTRY;
+        let (t_first, t_len) = expb_covering(0, table_end, actual_len)?;
+        let table_buf = aligned(&mut room, t_len);
+        file.read_exact_at(table_buf, t_first).during("read DS41EXPB table")?;
 
         let mut index = vec![None; num_entries];
         let table_slice = &table_buf[EXPB_HEADER..EXPB_HEADER + num_entries * EXPB_ENTRY];
@@ -532,9 +547,8 @@ impl ExpbFile {
     fn read_verified_blob(&mut self, layer: usize, expert: usize) -> Result<Vec<u8>> {
         let entry = self.entry(layer, expert)?;
         let stride = self.header.blob_stride;
-        let (first, len) = mover_disk::rules::covering(entry.byte_offset, stride as u32, self.header.total_file_bytes)
-            .ok_or_else(|| Error(format!("bad DS41EXPB covering for ({layer}, {expert})")))?;
-        let buf = aligned(&mut self.room, len as usize);
+        let (first, len) = expb_covering(entry.byte_offset, stride, self.header.total_file_bytes)?;
+        let buf = aligned(&mut self.room, len);
         self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB ({layer}, {expert})"))?;
         let skip = (entry.byte_offset - first) as usize;
         let blob = &buf[skip..skip + stride];
