@@ -6,7 +6,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from native.List use drop, get_elem?, length };
+ghost { from native.List use drop, get_elem?, length, replicate };
 ghost {
     from Rattle.copies.specs use
         Right, Stands, add, before_end, bucket, bucket_at, copied, first, found_by, lesser, matched, places
@@ -65,6 +65,15 @@ fn bucket(a: u32, b: u32, c: u32, d: u32) -> usize
     (h % 32768) as usize
 }
 
+/// No bucket has a place yet. `from_zero` also takes a nonzero value.
+#[total]
+fn filled() -> Vec<u32>
+    ensures is { result ≡ replicate 32768 4294967295 }
+    ensures full { length result ≡ 32768 }
+{
+    std::vec::from_zero(NONE, BUCKETS)
+}
+
 impl Text {
     /// A text with the last tokens of the prompt, as many as a copy may come from.
     #[total]
@@ -72,10 +81,7 @@ impl Text {
         ensures right { Right result }
         ensures is { result.tokens ≡ drop (length prompt.now - 65536) prompt.now }
     {
-        let mut last = Vec::new();
-        while last.len() < BUCKETS {
-            last.push(NONE);
-        }
+        let last = filled();
         let mut text = Text { tokens: Vec::new(), before: Vec::new(), last };
         let mut at = low(prompt.len());
         while at < prompt.len() {
