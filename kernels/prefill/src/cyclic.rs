@@ -300,7 +300,7 @@ pub mod kernels {
         packed.len() == 1332 * stride, codes.len() == 320 * rows, scales.len() == 10 * rows, experts.len() == 6 * rows,
         weights.len() == 6 * rows, bad.len() == 1, rows <= grid.x,
     ))]
-    #[verify(no_oob_idx(codes, scales, experts, weights), disjoint_writes(codes, scales, experts, weights))]
+    #[verify(no_oob_idx(codes, scales, experts, weights, bad), disjoint_writes(codes, scales, experts, weights))]
     pub fn unpack_routed(
         packed: &[u128], codes: &mut [u128], scales: &mut [u128], experts: &mut [u32], weights: &mut [u32],
         bad: &[SystemAtomicU32], offset: u32, rows: u32, stride: u32,
