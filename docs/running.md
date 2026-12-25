@@ -95,6 +95,9 @@ export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSIO
 ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
 ```
 
+The toolkit there needs `ptxas` 13.5.79. The script asks the finished programs which one assembled their kernels, and deletes
+them if it was another. `tools/ptxas.py` says why.
+
 The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
 13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
