@@ -529,7 +529,9 @@ admit-miss-weight-identity memory room entries eid protect_eid slot fine right g
                   × Right (put memory eid slot) (admit_entries_with None room entries eid protect_eid)
             by_evict None ev_none never = absurd (grind only (ge_b, ev_none, never))
             by_evict (Some idx) ev_is eq_s =
-                let (_, (v, at_v, _, _)) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let (_, (v, at_v0, _, _)) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let idx0 : idx - 0 ≡ idx = omega only in
+                let at_v : get_elem? entries idx ≡ Some v = subst (λ k. get_elem? entries k ≡ Some v) idx0 at_v0 in
                 let slot_eq : v.slot ≡ slot = grind only (ge_b, ev_is, at_v, eq_s) in
                 let eq_es : admit_entries_with None room entries eid protect_eid ≡ set entries idx (entry_of eid slot false) =
                     grind only (ge_b, ev_is, at_v, slot_eq) in
