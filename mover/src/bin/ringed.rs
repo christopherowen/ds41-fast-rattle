@@ -364,7 +364,9 @@ impl Exam {
             launch!(self.kernels, on, 1 x 1, ring.send.prepare_signal,
                 signal(&control, &state, op::GATHER_BF16, each as u64, 2, self.ring.flags()?, -1));
             let all_weights = on.read(&self.weights, ..100_000)?;
-            self.ring.wait_placed(on, each, if each == 20480 { None } else { Some(&all_weights) })?;
+            let ahead = (each != 20480).then_some(&all_weights);
+            self.hints.set(self.hints.get() + usize::from(ahead.is_some()));
+            self.ring.wait_placed(on, each, ahead)?;
             self.ring.gather_placed(on, &mut on.write(&mut all, ..)?)?;
             self.same("gathered rows that were placed", &all, |i| value(i / each, i % each))?;
         }
