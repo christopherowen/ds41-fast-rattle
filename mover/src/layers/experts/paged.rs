@@ -7,7 +7,7 @@
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
 use super::offload::{
-    OffloadState, PagingGraphEligibility, PagingTelemetry, ResidencyMode, debug_small_cap_enabled,
+    OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
@@ -24,6 +24,7 @@ use mover_paging::budget::{
 };
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, WorldSize};
 use std::path::Path;
+use std::time::Instant;
 
 /// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
 /// `Head`, `Engram`, and lazy cold-miss `ExpertPool` entries on unified-memory GB10.
@@ -155,16 +156,31 @@ pub struct PagedShort {
     experts: Experts<Paged>,
 }
 
+/// Per-pass paging telemetry accumulated across layers `0..LAYERS`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassPagingStats {
+    pub rows: u32,
+    pub hit_layers: u32,
+    pub promoted_layers: u32,
+    pub staging_fallback_layers: u32,
+    pub hot_experts: u32,
+    pub cold_experts: u32,
+    pub nvme_us: u64,
+    pub gpu_put_us: u64,
+}
+
 pub(super) struct Paged {
     inner: usize,
     max_rows: usize,
     pool: ExpertPool,
     /// Per-layer persistent GPU-resident `MatrixSlots` (`resident_layers[layer]`), populated at load
-    /// so all-hit layers bind layer-specific resident slabs directly with ZERO host `stream.finish()`.
+    /// and updated in-place via LRU slot promotion so hot experts stay resident with ZERO staging copies.
     resident_layers: Vec<[MatrixSlots; 3]>,
-    /// Separate transient staging `MatrixSlots` for host cold-miss fallback (never clobbers `resident_layers`).
+    /// Separate transient staging `MatrixSlots` for wide-prefill fallback (`active.len() > cap`).
     matrices: [MatrixSlots; 3],
     offload: Option<OffloadState>,
+    pass_stats: PassPagingStats,
+    pass_index: u64,
 }
 
 /// Unified TP1-TP4 resident/offloaded routed experts with GPU-resident hit fast path.
@@ -282,10 +298,24 @@ impl PagedResident {
         self.experts.few.offload.as_ref().map_or([0; LAYERS], |o| *o.base_caps())
     }
 
-    /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`.
-    pub fn agree_lockstep_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<()> {
+    /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
+    /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
+    /// in-place promotions maintain exact 1:1 bijection.
+    pub fn agree_lockstep_caps(&mut self, device: &Device, agreed: &[u32; LAYERS]) -> Result<()> {
         if let Some(offload) = &mut self.experts.few.offload {
-            offload.lockstep_clamp_caps(agreed)?;
+            let evicted = offload.lockstep_clamp_caps(agreed)?;
+            let mut cleared_any = false;
+            for (layer, eids) in evicted.iter().enumerate() {
+                if !eids.is_empty() && layer < self.experts.few.resident_layers.len() {
+                    for slots in &mut self.experts.few.resident_layers[layer] {
+                        slots.clear_experts(device, eids)?;
+                    }
+                    cleared_any = true;
+                }
+            }
+            if cleared_any {
+                device.settle()?;
+            }
         }
         Ok(())
     }
@@ -310,12 +340,19 @@ impl PagedResident {
         }
     }
 
-    /// Strictly reclaims `WS_LOAN` slots before any prefill pass that writes beyond `WS_LOAN_HEAD_ROWS`.
+    /// Strictly reclaims `WS_LOAN` slots before any prefill pass that writes beyond `WS_LOAN_HEAD_ROWS`
+    /// and resets per-pass paging telemetry counters.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
         if let Some(offload) = &mut self.experts.few.offload {
             offload.reclaim_ws_loan_for_pass(rows, split, sliced)?;
         }
+        self.experts.few.pass_stats = PassPagingStats { rows, ..PassPagingStats::default() };
+        self.experts.few.pass_index += 1;
         Ok(())
+    }
+
+    pub fn last_pass_stats(&self) -> PassPagingStats {
+        self.experts.few.pass_stats
     }
 
     /// Runs one MoE layer on the GPU-resident hit fast path (ZERO host `stream.finish()`,
@@ -350,8 +387,32 @@ impl PagedResident {
         )?;
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
         rows.sum_and_share(on, mix, half.kept(), None)?;
+        if half.layer + 1 == LAYERS && self.weights.rank == 0 && paging_stats_enabled() {
+            let s = self.experts.few.pass_stats;
+            let idx = self.experts.few.pass_index;
+            let ws = self.world_size();
+            eprintln!(
+                "[tp{ws}_paging] pass#{idx} rows={} hit_layers={}/{LAYERS} promoted_layers={} \
+                 fallback_layers={} hot_experts={} cold_experts={} nvme_ms={:.2} put_ms={:.2}",
+                s.rows,
+                s.hit_layers,
+                s.promoted_layers,
+                s.staging_fallback_layers,
+                s.hot_experts,
+                s.cold_experts,
+                s.nvme_us as f64 / 1000.0,
+                s.gpu_put_us as f64 / 1000.0,
+            );
+        }
         Ok(tel)
     }
+}
+
+fn paging_stats_enabled() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_PAGING_STATS").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
 }
 
 impl PagedShort {
@@ -430,6 +491,8 @@ impl Experts<Paged> {
                 resident_layers: Vec::new(),
                 matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?],
                 offload: None,
+                pass_stats: PassPagingStats::default(),
+                pass_index: 0,
             })
         })
     }
@@ -467,10 +530,7 @@ impl Experts<Paged> {
             ];
             for (chunk_idx, chunk) in initial_ids.chunks(16).enumerate() {
                 let slot_base = chunk_idx * 16;
-                let mut batch = Vec::with_capacity(chunk.len());
-                for &eid in chunk {
-                    batch.push(pool.read_uncached(layer, eid as usize)?);
-                }
+                let batch = pool.read_uncached_many(layer, chunk)?;
                 for (plane, (slots, put_batch)) in layer_slots.iter_mut().zip(batches.iter_mut()).enumerate() {
                     slots.put_chunk(
                         put_batch,
@@ -504,6 +564,8 @@ impl Experts<Paged> {
                 resident_layers,
                 matrices: staging,
                 offload: Some(offload),
+                pass_stats: PassPagingStats::default(),
+                pass_index: 0,
             })
         })
     }
@@ -555,24 +617,68 @@ impl Experts<Paged> {
             check!((1..=pairs).contains(&n), "invalid number of active experts {n}");
             let active = device.get_now(&p.active, ..n)?;
             check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
-            let (_hot, cold, tel) = match &self.few.offload {
-                Some(offload) => offload.classify_layer(layer, &active)?,
-                None => (Vec::new(), active.clone(), PagingTelemetry::from_counts(0, active.len() as u32)),
+            let plan = match &mut self.few.offload {
+                Some(offload) => offload.plan_in_place_promotions(layer, &active)?,
+                None => PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)),
             };
-            if cold.is_empty() && layer < self.few.resident_layers.len()
-                && self.few.offload.as_ref().is_some_and(|o| o.is_layer_materialized(layer))
-            {
-                // All routed experts actually hit in layer's persistent resident table; no staging copy needed.
-                (true, tel)
-            } else {
-                // Stage active experts into the separate transient `matrices` buffer, leaving
-                // `resident_layers[layer]` completely untouched.
-                let batch = self.few.pool.load(layer, &active)?;
-                for (i, slots) in self.few.matrices.iter_mut().enumerate() {
-                    slots.put(device, active.iter().copied().zip(batch.iter().map(|w| w[i].as_slice())))?;
+            match plan {
+                PromotionPlan::AllResidentHit(tel) => {
+                    // All routed experts hit in layer's persistent resident table: ZERO copies, ZERO settle!
+                    self.few.pass_stats.hit_layers += 1;
+                    self.few.pass_stats.hot_experts += tel.layer_hits;
+                    (true, tel)
                 }
-                device.settle()?;
-                (false, tel)
+                PromotionPlan::PromoteInPlace { replacements, telemetry: tel } => {
+                    // Read ONLY the `k` cold experts in parallel from NVMe (`O_DIRECT` + SHA-256),
+                    // replace ONLY those `k` unpinned LRU victim slots in `resident_layers[layer]`,
+                    // and leave all other `cap - k` resident experts untouched on GPU!
+                    let cold_ids: Vec<u32> = replacements.iter().map(|r| r.new_eid).collect();
+                    let t_nvme = Instant::now();
+                    let cold_weights = self.few.pool.read_uncached_many(layer, &cold_ids)?;
+                    let nvme_us = t_nvme.elapsed().as_micros() as u64;
+
+                    let t_put = Instant::now();
+                    let layer_slots = &mut self.few.resident_layers[layer];
+                    for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                        let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                            .iter()
+                            .enumerate()
+                            .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
+                            .collect();
+                        slots.replace_slots(device, &repl_slices)?;
+                    }
+                    device.settle()?;
+                    let put_us = t_put.elapsed().as_micros() as u64;
+
+                    if let Some(offload) = &mut self.few.offload {
+                        offload.commit_in_place_promotions(layer, &replacements)?;
+                    }
+                    self.few.pass_stats.promoted_layers += 1;
+                    self.few.pass_stats.hot_experts += tel.layer_hits;
+                    self.few.pass_stats.cold_experts += tel.layer_misses;
+                    self.few.pass_stats.nvme_us += nvme_us;
+                    self.few.pass_stats.gpu_put_us += put_us;
+                    (true, tel)
+                }
+                PromotionPlan::StagingFallback(tel) => {
+                    // Wide prefill (`active.len() > cap`): stage active experts into transient `matrices`
+                    // without disturbing `resident_layers[layer]`.
+                    let t_nvme = Instant::now();
+                    let batch = self.few.pool.read_uncached_many(layer, &active)?;
+                    let nvme_us = t_nvme.elapsed().as_micros() as u64;
+                    let t_put = Instant::now();
+                    for (i, slots) in self.few.matrices.iter_mut().enumerate() {
+                        slots.put(device, active.iter().copied().zip(batch.iter().map(|w| w[i].as_slice())))?;
+                    }
+                    device.settle()?;
+                    let put_us = t_put.elapsed().as_micros() as u64;
+                    self.few.pass_stats.staging_fallback_layers += 1;
+                    self.few.pass_stats.hot_experts += tel.layer_hits;
+                    self.few.pass_stats.cold_experts += tel.layer_misses;
+                    self.few.pass_stats.nvme_us += nvme_us;
+                    self.few.pass_stats.gpu_put_us += put_us;
+                    (false, tel)
+                }
             }
         };
 

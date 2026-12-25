@@ -112,11 +112,35 @@ impl ResidencyMode {
     }
 }
 
+/// One in-place LRU slot replacement in `resident_layers[layer]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotReplacement {
+    pub slot: usize,
+    pub old_eid: Option<u32>,
+    pub new_eid: u32,
+}
+
+/// Decision for a layer's active experts in `PagedResident`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromotionPlan {
+    /// Every active expert is already resident in `resident_layers[layer]` (ZERO copies, ZERO settle!).
+    AllResidentHit(PagingTelemetry),
+    /// Promote `replacements` in-place into `resident_layers[layer]` (evicting unpinned LRU victims,
+    /// NEVER evicting any active expert in this batch), then run directly on `resident_layers[layer]`.
+    PromoteInPlace {
+        replacements: Vec<SlotReplacement>,
+        telemetry: PagingTelemetry,
+    },
+    /// Active expert count exceeds `base_caps[layer]` (wide prefill): stage into transient `matrices`
+    /// without disturbing `resident_layers[layer]`.
+    StagingFallback(PagingTelemetry),
+}
+
 /// Device-side resident indirection state & `WS_LOAN` guard for `PagedResident`.
 ///
 /// Weight-identity invariant: a `(layer, expert)` is marked present in `hot_slots` ONLY AFTER
 /// its canonical shard has actually been materialized into GPU `resident_layers[layer]` via
-/// [`OffloadState::record_gpu_loaded`].
+/// [`OffloadState::record_gpu_loaded`] or [`OffloadState::commit_in_place_promotions`].
 pub struct OffloadState {
     mode: ResidencyMode,
     gpu_doorbell: bool,
@@ -126,6 +150,11 @@ pub struct OffloadState {
     min_layer_cap: u32,
     /// Persistent resident slot map `[layer][expert] -> Option<u16>` (ONLY populated after GPU upload).
     hot_slots: Vec<[Option<u16>; EXPERTS]>,
+    /// Reverse bijection `[layer][slot] -> Option<u32>` (expert currently occupying `slot`).
+    slot_owner: Vec<[Option<u32>; EXPERTS]>,
+    /// Deterministic monotonic LRU clock (zero wall-clock inputs -> 100% lockstep across TP2 ranks).
+    step_clock: u64,
+    last_used: Vec<[u64; EXPERTS]>,
     /// True iff `resident_layers[layer]` has had its resident shards materialized on GPU.
     layer_materialized: [bool; LAYERS],
     /// Per-layer base capacities `[0..40]`.
@@ -159,6 +188,9 @@ impl OffloadState {
             ws_head_rows: WS_LOAN_HEAD_ROWS,
             min_layer_cap: min_cap,
             hot_slots: vec![[None; EXPERTS]; LAYERS],
+            slot_owner: vec![[None; EXPERTS]; LAYERS],
+            step_clock: 0,
+            last_used: vec![[0; EXPERTS]; LAYERS],
             layer_materialized: [false; LAYERS],
             base_caps,
             loaned_caps: [0; LAYERS],
@@ -175,9 +207,11 @@ impl OffloadState {
     /// Clamps logical resident capacities down to a cross-rank agreed `[u32; LAYERS]` vector
     /// (`agreed[l] = min_r(caps_r[l])`) so all ranks execute in exact lockstep even if live
     /// `/proc/meminfo` `MemAvailable` differed slightly across nodes at boot.
-    pub fn lockstep_clamp_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<()> {
+    /// Returns per-layer lists of evicted expert IDs so `MatrixSlots` clears their device pointers.
+    pub fn lockstep_clamp_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<Vec<Vec<u32>>> {
         check!(!self.loan_active, "cannot clamp base_caps while WS_LOAN is active");
         let floor = if debug_small_cap_enabled() { 1 } else { self.mode.min_layer_cap() };
+        let mut evicted_per_layer = vec![Vec::new(); LAYERS];
         for l in 0..LAYERS {
             check!(
                 agreed[l] >= floor && agreed[l] <= self.base_caps[l],
@@ -196,12 +230,15 @@ impl OffloadState {
                     && u32::from(slot) >= agreed[l]
                 {
                     self.hot_slots[l][e] = None;
+                    self.slot_owner[l][slot as usize] = None;
+                    self.last_used[l][slot as usize] = 0;
+                    evicted_per_layer[l].push(e as u32);
                 }
             }
             self.base_caps[l] = agreed[l];
         }
         self.min_layer_cap = self.base_caps.iter().copied().min().unwrap_or(0);
-        Ok(())
+        Ok(evicted_per_layer)
     }
 
     /// Records that `(layer, eid)` was materialized into GPU resident slot `slot` of `resident_layers[layer]`.
@@ -209,7 +246,89 @@ impl OffloadState {
         check!(layer < LAYERS && (eid as usize) < EXPERTS, "out-of-range gpu load ({layer}, {eid})");
         let eff = self.base_caps[layer] + self.loaned_caps[layer];
         check!(u32::from(slot) < eff, "slot {slot} >= effective cap {eff} in layer {layer}");
+        if let Some(prev_eid) = self.slot_owner[layer][slot as usize] {
+            self.hot_slots[layer][prev_eid as usize] = None;
+        }
         self.hot_slots[layer][eid as usize] = Some(slot);
+        self.slot_owner[layer][slot as usize] = Some(eid);
+        Ok(())
+    }
+
+    /// Deterministic lockstep LRU planner for in-place slot promotion in `resident_layers[layer]`.
+    ///
+    /// - Touches all resident active experts with the monotonic `step_clock` (zero wall-clock inputs).
+    /// - Never evicts any active expert in `active` or any slot with `inflight_pins > 0`.
+    /// - Breaks LRU ties canonically by ascending `slot` index so rank 0 and rank 1 agree bit-for-bit.
+    /// - Does NOT mutate `hot_slots` / `slot_owner` until `commit_in_place_promotions` succeeds after GPU copy!
+    pub fn plan_in_place_promotions(&mut self, layer: usize, active: &[u32]) -> Result<PromotionPlan> {
+        check!(layer < LAYERS, "layer {layer} out of range");
+        let mut hot_count = 0u32;
+        let mut cold = Vec::new();
+        let mut active_mask = [false; EXPERTS];
+        self.step_clock = self.step_clock.wrapping_add(1);
+        let now = self.step_clock;
+        for &eid in active {
+            check!((eid as usize) < EXPERTS, "expert {eid} out of range");
+            active_mask[eid as usize] = true;
+            if !self.mode.uses_nvme_offload() {
+                hot_count += 1;
+            } else if let Some(slot) = self.hot_slots[layer][eid as usize] {
+                hot_count += 1;
+                self.last_used[layer][slot as usize] = now;
+            } else {
+                cold.push(eid);
+            }
+        }
+        let tel = PagingTelemetry::from_counts(hot_count, cold.len() as u32);
+        if cold.is_empty() && self.layer_materialized[layer] {
+            return Ok(PromotionPlan::AllResidentHit(tel));
+        }
+        let cap = self.base_caps[layer] as usize;
+        if !self.layer_materialized[layer] || active.len() > cap {
+            return Ok(PromotionPlan::StagingFallback(tel));
+        }
+
+        // Collect all evictable slots in 0..cap (empty slots first, then unpinned non-active LRU slots).
+        let mut candidates: Vec<(u8, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
+        for s in 0..cap {
+            if self.inflight_pins[layer][s] > 0 {
+                continue;
+            }
+            match self.slot_owner[layer][s] {
+                None => candidates.push((0, 0, s, None)),
+                Some(owner) if !active_mask[owner as usize] => {
+                    candidates.push((1, self.last_used[layer][s], s, Some(owner)));
+                }
+                Some(_) => {}
+            }
+        }
+        if candidates.len() < cold.len() {
+            return Ok(PromotionPlan::StagingFallback(tel));
+        }
+        candidates.sort_unstable_by_key(|&(empty_rank, used, slot, _)| (empty_rank, used, slot));
+        let replacements = cold
+            .into_iter()
+            .zip(candidates.into_iter())
+            .map(|(new_eid, (_, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
+            .collect();
+        Ok(PromotionPlan::PromoteInPlace { replacements, telemetry: tel })
+    }
+
+    /// Atomically commits in-place slot promotions AFTER GPU `MatrixSlots::replace_slots` + `settle` succeed.
+    pub fn commit_in_place_promotions(&mut self, layer: usize, replacements: &[SlotReplacement]) -> Result<()> {
+        check!(layer < LAYERS, "layer {layer} out of range");
+        let cap = self.base_caps[layer] as usize;
+        let now = self.step_clock;
+        for &SlotReplacement { slot, old_eid, new_eid } in replacements {
+            check!(slot < cap && (new_eid as usize) < EXPERTS, "bad promotion ({slot}, {new_eid})");
+            check!(self.slot_owner[layer][slot] == old_eid, "stale victim at slot {slot} in layer {layer}");
+            if let Some(old) = old_eid {
+                self.hot_slots[layer][old as usize] = None;
+            }
+            self.hot_slots[layer][new_eid as usize] = Some(slot as u16);
+            self.slot_owner[layer][slot] = Some(new_eid);
+            self.last_used[layer][slot] = now;
+        }
         Ok(())
     }
 
@@ -275,6 +394,8 @@ impl OffloadState {
                     && (slot as usize) >= base
                 {
                     self.hot_slots[l][e] = None;
+                    self.slot_owner[l][slot as usize] = None;
+                    self.last_used[l][slot as usize] = 0;
                 }
             }
             self.loaned_caps[l] = 0;
@@ -298,5 +419,57 @@ impl OffloadState {
         }
         let tel = PagingTelemetry::from_counts(hot.len() as u32, cold.len() as u32);
         Ok((hot, cold, tel))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_place_lru_promotion_is_lockstep_never_evicts_active_and_hits_on_reuse() {
+        let mut caps = [192u32; LAYERS];
+        caps[0] = 200;
+        let mut r0 = OffloadState::new(ResidencyMode::Tp2Offload, caps, false, false).unwrap();
+        let mut r1 = OffloadState::new(ResidencyMode::Tp2Offload, caps, false, false).unwrap();
+        for l in 0..LAYERS {
+            for s in 0..caps[l] {
+                r0.record_gpu_loaded(l, s, s as u16).unwrap();
+                r1.record_gpu_loaded(l, s, s as u16).unwrap();
+            }
+            r0.mark_layer_materialized(l).unwrap();
+            r1.mark_layer_materialized(l).unwrap();
+        }
+
+        // Simulate rank 0 having 200 and rank 1 clamping to 192 -> evicted list returns 192..200.
+        let mut agreed = caps;
+        agreed[0] = 192;
+        let evicted = r0.lockstep_clamp_caps(&agreed).unwrap();
+        let _ = r1.lockstep_clamp_caps(&agreed).unwrap();
+        assert_eq!(evicted[0], (192..200u32).collect::<Vec<_>>());
+
+        // Step 1: 4 hot experts (0,1,2,3) + 2 cold experts (192, 350).
+        let active = [0, 1, 2, 3, 192, 350];
+        let p0 = r0.plan_in_place_promotions(0, &active).unwrap();
+        let p1 = r1.plan_in_place_promotions(0, &active).unwrap();
+        assert_eq!(p0, p1, "LRU promotion plan must be bit-identical across TP2 ranks");
+        let PromotionPlan::PromoteInPlace { replacements, telemetry } = p0 else {
+            panic!("expected PromoteInPlace");
+        };
+        assert_eq!((telemetry.layer_hits, telemetry.layer_misses), (4, 2));
+        assert_eq!(replacements.len(), 2);
+        for repl in &replacements {
+            assert!(!active.contains(&repl.old_eid.unwrap()), "active expert must NEVER be evicted!");
+            assert!(repl.slot < 192);
+        }
+        r0.commit_in_place_promotions(0, &replacements).unwrap();
+        r1.commit_in_place_promotions(0, &replacements).unwrap();
+
+        // Step 2: Same active experts -> 100% AllResidentHit (zero copies, zero NVMe!).
+        let p0_next = r0.plan_in_place_promotions(0, &active).unwrap();
+        assert!(matches!(
+            p0_next,
+            PromotionPlan::AllResidentHit(PagingTelemetry { layer_hits: 6, layer_misses: 0, p_cold_q16: 0 })
+        ));
     }
 }
