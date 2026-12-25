@@ -3,9 +3,12 @@
 //! stop. The lines are those of ds41-fast's include/ds41_gpu_direct_ring.hpp and, where it says so, its
 //! include/ds41_wormhole_roce.cuh.
 
-use crate::arrive::{a_turn, arrival, fetch, first_line, stopped, wait_for_bytes, wait_for_wave};
+use crate::arrive::{a_turn, arrival_world, fetch, first_line, stopped, wait_for_bytes, wait_for_wave};
 use crate::span::Word;
-use crate::state::{Control, Hints, MOST, STRIPE, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes};
+use crate::state::{
+    Control, Hints, MOST, STRIPE, State, Wait, op, part_len_world, peer_world, prefetch, second_wave_bytes,
+    world_ranks,
+};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{
     SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
@@ -75,8 +78,9 @@ fn fetch_and_note(first: &[u8], second: &[u8], stop: &BlockAtomicU32, cursor: &C
     }
 }
 
-/// The first warp waits for the second round of a sum of `count` floats, in which each rank sends its quarter as bf16.
-/// This rank's own comes from the CPU. `ds41_ring_wait_bf16ag_1thread_kernel` (:3515).
+/// The first warp waits for the second round of a sum of `count` floats, in which each rank sends its partition as
+/// bf16 (halves for W=2, thirds for W=3, quarters for W=4). This rank's own comes from the CPU.
+/// `ds41_ring_wait_bf16ag_1thread_kernel` (:3515).
 #[inline(always)]
 fn wait_for_sum(control: &Control, state: &State, count: u64, lag: u64, it: Wait) -> bool {
     let lane = warp::lane_id();
@@ -84,13 +88,18 @@ fn wait_for_sum(control: &Control, state: &State, count: u64, lag: u64, it: Wait
         state.settle(control);
     }
     warp::sync_mask(u32::MAX);
+    let world = world_ranks(control.world.load(Relaxed));
     let seq = state.seq.get().wrapping_sub(lag);
     let slot = state.slot_of(seq);
     let rank = state.rank.get();
-    let both = |k: u32| state.both_rails(2 * quarter_of(count, peer(rank, k)), slot);
+    let both = |k: u32| state.both_rails(2 * part_len_world(count, peer_world(rank, k, world), world), slot);
     let it = Wait { seq, ..it };
-    state.wait(control, slot, state.has_flags(slot, count), it, |lane| {
-        if lane == 6 { Some(&control.slots[slot].aux_ready) } else { arrival(&control.slots[slot], lane, both) }
+    state.wait(control, slot, state.has_flags_world(slot, count, world), it, |lane| {
+        if lane == 6 {
+            Some(&control.slots[slot].aux_ready)
+        } else {
+            arrival_world(&control.slots[slot], lane, world, both)
+        }
     })
 }
 
@@ -175,10 +184,11 @@ pub mod kernels {
         warp::sync_mask(u32::MAX);
         let seq = state.seq.get().wrapping_sub(lag);
         let slot = state.slot_of(seq);
+        let world = world_ranks(control.world.load(Relaxed));
         let rails = if state.both_rails(bytes, slot) { 2 } else { 1 };
         let flags = &control.slots[slot].arrived[which as usize];
         let it = Wait { seq, spins, decode: false, hints: Hints::none() };
-        state.wait(control, slot, state.has_flags(slot, bytes), it, |lane| {
+        state.wait(control, slot, state.has_flags_world(slot, bytes, world), it, |lane| {
             if lane < rails { Some(&flags[lane as usize]) } else { None }
         });
     }
@@ -200,11 +210,12 @@ pub mod kernels {
         let go = lane == 0 && state.band_sent[band].get() != 0 && !control.faulted();
         let mut ok = false;
         if warp::any_sync(u32::MAX, go) {
+            let world = world_ranks(control.world.load(Relaxed));
             let seq = state.band_seq[band].get();
             let slot = state.slot_of(seq);
             let both = state.both_rails(4 * count, slot);
-            ok = if state.has_flags(slot, count) {
-                control.wait_for_flags(arrival(&control.slots[slot], lane, |_| both), seq, spins, Hints::none())
+            ok = if state.has_flags_world(slot, count, world) {
+                control.wait_for_flags(arrival_world(&control.slots[slot], lane, world, |_| both), seq, spins, Hints::none())
             } else {
                 warp::any_sync(u32::MAX, lane == 0 && control.wait_for_cpu(&control.slots[slot], seq, spins))
             };
@@ -310,11 +321,12 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
         state.settle(control);
     }
     warp::sync_mask(u32::MAX);
+    let world = world_ranks(control.world.load(Relaxed));
     let seq = state.seq.get().wrapping_sub(lag);
     let at = state.slot_of(seq);
     let slot = &control.slots[at];
     let rows = state.rows[at].get() as u64;
-    let ok = if !state.has_flags(at, rows * HIDDEN as u64) {
+    let ok = if !state.has_flags_world(at, rows * HIDDEN as u64, world) {
         warp::any_sync(u32::MAX, lane == 0 && control.wait_for_cpu(slot, seq, spins))
     } else if two {
         let split = state.split[at].get();

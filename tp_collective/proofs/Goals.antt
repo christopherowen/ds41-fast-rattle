@@ -3,7 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.tp_collective.crate.needs {𝓁} as goal
 from Rattle.tp_collective.crate.proofs.Agreement use
     agree-bounds, agree-commutative, agree-fail-closed, close-rule1, close-rule2, close-rule3,

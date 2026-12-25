@@ -198,7 +198,8 @@ parts-cover-all = worlds _
     (λ total.
       let b = part_base 2 total in
       let bound : 2 * b ≤ total = omega only in
-      joined 0 b (1 * b) (total - 1 * b) total (omega only) (omega only bound))
+      joined (0 * b) b (1 * b) (total - 1 * b) total (omega only) (omega only bound)
+        ∙ ap (λ from. line from total) (omega only))
     (λ total.
       let b = part_base 3 total in
       let bound : 3 * b ≤ total = omega only in

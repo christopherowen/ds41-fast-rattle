@@ -8,7 +8,8 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 from Rattle.tp_collective.specs use
     Before_in, ValidSchedule, WR_BASE, asked, asked_next, asks, begins, begun, credit_grant,
     credit_wait, decode_wr_id, encode_wr_id, ends, has_read, in_phases, in_turn, lands, next_seq,
-    op_is_rooted, round1_disjoint_round2, sent_land, slot_of, uses_rx_credit, valid_world, waited
+    op_is_rooted, round1_disjoint_round2, sent_land, slot_of, then, uses_rx_credit, valid_world,
+    waited
 from RattleGenerated.Prelude use Some
 from std.Bool use Bool, false, true
 from std.Path use refl, subst, sym, ◌≡◌

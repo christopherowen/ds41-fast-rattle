@@ -8,12 +8,14 @@
 use crate::arrive::{fetch, wait_for_bytes};
 use crate::link::{add, narrow};
 use crate::span::{Loaded, Sink, Span, Word, first, pick, stride};
-use crate::state::{Control, Hints, Slab, State, Wait, peer, quarter_of};
+use crate::state::{
+    Control, Hints, Slab, State, Wait, part_len_world, part_offset_world, peer, peer_world, quarter_of, world_ranks,
+};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread};
 use ds41_common::{HIDDEN, Quad};
 
-/// The four ranks' parts of a collective.
+/// The ranks' parts of a collective (slots `world..4` alias slot `0` when `world < 4`).
 type Parts = [Span<u8>; 4];
 
 /// What the ranks sent, with this rank's own part from elsewhere.
@@ -23,6 +25,19 @@ fn parts(slab: &[Word<u8>], state: &State, slot: usize, own: Span<u8>) -> Parts 
         if rank == state.rank.get() { own } else { Slab(slab).at(state.part(slot, rank, 0)).read() }
     };
     [one(0), one(1), one(2), one(3)]
+}
+
+/// World-parameterized `parts` for `world in {2, 3, 4}`. Unused slots reuse rank 0's span so they never
+/// construct an out-of-bounds slab view.
+#[inline(always)]
+fn parts_world(slab: &[Word<u8>], state: &State, slot: usize, own: Span<u8>, world: u32) -> Parts {
+    let w = world_ranks(world);
+    let me = state.rank.get();
+    let one = |rank: u32| {
+        if rank == me { own } else { Slab(slab).at(state.part_world(slot, rank, 0, w)).read() }
+    };
+    let p0 = one(0);
+    [p0, one(1), if w > 2 { one(2) } else { p0 }, if w > 3 { one(3) } else { p0 }]
 }
 
 /// Two pairs of bf16 as floats, by shifts.
@@ -37,11 +52,33 @@ fn whole(from: &Parts) -> bool {
     from[0].aligned(16) && from[1].aligned(16) && from[2].aligned(16) && from[3].aligned(16)
 }
 
+/// Whether the first `count` active parts (`1..=4`) are at multiples of 16 bytes.
+#[inline(always)]
+fn whole_n(from: &Parts, count: usize) -> bool {
+    from[0].aligned(16)
+        && (count < 2 || from[1].aligned(16))
+        && (count < 3 || from[2].aligned(16))
+        && (count < 4 || from[3].aligned(16))
+}
+
 /// The sums of four floats of each rank.
 #[inline(always)]
 fn four_sums(from: &[Span<Quad>; 4], i: usize) -> Quad {
     let (a, b, c, d) = (from[0].fresh(i), from[1].fresh(i), from[2].fresh(i), from[3].fresh(i));
     add(add(a, b), add(c, d))
+}
+
+/// World-parameterized canonical FP32 vector sum:
+/// - `W = 2`: `rank0 + rank1`
+/// - `W = 3`: `(rank0 + rank1) + rank2`
+/// - `W = 4`: `(rank0 + rank1) + (rank2 + rank3)`
+#[inline(always)]
+fn four_sums_world(from: &[Span<Quad>; 4], i: usize, world: u32) -> Quad {
+    match world_ranks(world) {
+        2 => add(from[0].fresh(i), from[1].fresh(i)),
+        3 => add(add(from[0].fresh(i), from[1].fresh(i)), from[2].fresh(i)),
+        _ => four_sums(from, i),
+    }
 }
 
 /// The sum of a float of each rank.
@@ -50,6 +87,17 @@ fn one_sum(from: &[Span<u32>; 4], i: usize) -> f32 {
     let one = |k: usize| f32::from_bits(from[k].fresh(i));
     let (a, b, c, d) = (one(0), one(1), one(2), one(3));
     (a + b) + (c + d)
+}
+
+/// World-parameterized canonical FP32 scalar sum matching `four_sums_world` bit-for-bit.
+#[inline(always)]
+fn one_sum_world(from: &[Span<u32>; 4], i: usize, world: u32) -> f32 {
+    let one = |k: usize| f32::from_bits(from[k].fresh(i));
+    match world_ranks(world) {
+        2 => one(0) + one(1),
+        3 => (one(0) + one(1)) + one(2),
+        _ => one_sum(from, i),
+    }
 }
 
 /// The parts as elements of another size, for which they must be aligned.
@@ -74,6 +122,27 @@ fn add_ranks(from: &Parts, out: Sink<u32>, first: usize, stride: usize) {
     let from = cast(from);
     while i < n {
         out.put(i, one_sum(&from, i).to_bits());
+        i += stride;
+    }
+}
+
+/// World-parameterized FP32 all-reduce reduction for `world in {2, 3, 4}`.
+#[inline(always)]
+fn add_ranks_world(from: &Parts, out: Sink<u32>, first: usize, stride: usize, world: u32) {
+    let w = world_ranks(world);
+    let n = out.len();
+    let mut i = first;
+    if whole_n(from, w as usize) && out.aligned(16) {
+        let (from, to) = (cast(from), out.cast::<Quad>());
+        while i < n / 4 {
+            to.put(i, four_sums_world(&from, i, w));
+            i += stride;
+        }
+        i = n / 4 * 4 + first;
+    }
+    let from = cast(from);
+    while i < n {
+        out.put(i, one_sum_world(&from, i, w).to_bits());
         i += stride;
     }
 }
@@ -151,10 +220,59 @@ pub fn gather<T: Loaded>(
     }
 }
 
+/// World-parameterized `gather`: checks 16-byte alignment only across the active `0..copies` parts.
+#[inline(always)]
+pub fn gather_world<T: Loaded>(
+    from: &[Span<u8>; 4], ranks: &[u32; 4], copies: usize, out: Sink<T>, count: usize, apart: usize, first: usize,
+    stride: usize,
+) {
+    let each = size_of::<Quad>() / size_of::<T>();
+    let mut done = 0;
+    if whole_n(from, copies) && out.aligned(16) && apart % each == 0 && (each == 16 || count % each == 0) {
+        let (n, to) = (count / each, out.cast::<Quad>());
+        let mut i = first;
+        while i < copies * n {
+            let (k, at) = (i / n, i % n);
+            to.put(pick(ranks, k) as usize * (apart / each) + at, pick(from, k).cast::<Quad>().fresh(at));
+            i += stride;
+        }
+        done = n * each;
+    }
+    let n = count - done;
+    let mut i = first;
+    while i < copies * n {
+        let (k, at) = (i / n, done + i % n);
+        out.put(pick(ranks, k) as usize * apart + at, pick(from, k).cast::<T>().fresh(at));
+        i += stride;
+    }
+}
+
 /// The order in which parts are copied: the ranks', or that of the peers and then this rank.
 #[inline(always)]
 pub fn order(rank: u32, peers_only: bool) -> [u32; 4] {
     if peers_only { [peer(rank, 0), peer(rank, 1), peer(rank, 2), rank] } else { [0, 1, 2, 3] }
+}
+
+/// World-parameterized copy order for `world in {2, 3, 4}`.
+#[inline(always)]
+pub fn order_world(rank: u32, peers_only: bool, world: u32) -> [u32; 4] {
+    match world_ranks(world) {
+        2 => {
+            if peers_only {
+                [peer_world(rank, 0, 2), rank, 0, 0]
+            } else {
+                [0, 1, 0, 0]
+            }
+        }
+        3 => {
+            if peers_only {
+                [peer_world(rank, 0, 3), peer_world(rank, 1, 3), rank, 0]
+            } else {
+                [0, 1, 2, 0]
+            }
+        }
+        _ => order(rank, peers_only),
+    }
 }
 
 #[cuda_module]
@@ -247,8 +365,27 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `add_floats_of_ranks` for `world in {2, 3, 4}`:
+    /// `W=2`: `r0 + r1`, `W=3`: `(r0 + r1) + r2`, `W=4`: `(r0 + r1) + (r2 + r3)`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn add_floats_of_ranks_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() == 0 {
+            let slot = state.slot_of(state.seq.get());
+            let own = Slab(slab).at(state.send[slot].get()).read();
+            add_ranks_world(&parts_world(slab, state, slot, own, world), Sink::of(&mut out), first(), stride(), world);
+        }
+    }
+
     /// `ds41_ring_wait_and_reduce4_f32_1cta_kernel` (line 4107): `add_floats_of_ranks` in one block, which waits for
     /// the data itself. All warps but the first meanwhile ask for the weights `first` and `second`, if there are any.
+    /// Reads `control.world` so TP2 (`r0 + r1`), TP3 (`(r0 + r1) + r2`), and TP4 (`(r0 + r1) + (r2 + r3)`) share it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
@@ -259,6 +396,7 @@ pub mod kernels {
         second: &[u8], spins: u32,
     ) {
         static mut PARTS: SharedArray<u64, 4> = SharedArray::UNINIT;
+        static mut WORLD: SharedArray<u32, 1> = SharedArray::UNINIT;
         static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
@@ -277,8 +415,16 @@ pub mod kernels {
             let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * n, n, 0, wait);
             if me == 0 {
                 let slot = state.slot_of(state.seq.get());
-                let part = |rank: u32| if ok { state.part(slot, rank, state.send[slot].get()) } else { 0 };
-                unsafe { (PARTS[0], PARTS[1], PARTS[2], PARTS[3]) = (part(0), part(1), part(2), part(3)) };
+                let world = world_ranks(control.world.load(Relaxed));
+                let send = state.send[slot].get();
+                let p0 = if ok { state.part_world(slot, 0, send, world) } else { 0 };
+                let part = |rank: u32| {
+                    if ok && rank < world { state.part_world(slot, rank, send, world) } else { p0 }
+                };
+                unsafe {
+                    (PARTS[0], PARTS[1], PARTS[2], PARTS[3]) = (p0, part(1), part(2), part(3));
+                    WORLD[0] = world;
+                }
                 if fetches {
                     stop.store(1, Release);
                 }
@@ -287,10 +433,10 @@ pub mod kernels {
             fetch(second, stop);
         }
         thread::sync_threads();
-        let at = unsafe { [PARTS[0], PARTS[1], PARTS[2], PARTS[3]] };
+        let (at, world) = unsafe { ([PARTS[0], PARTS[1], PARTS[2], PARTS[3]], WORLD[0]) };
         if at[0] != 0 {
             let one = |k: usize| Slab(slab).at(at[k]).read();
-            add_ranks(&[one(0), one(1), one(2), one(3)], Sink::of(&mut out), me, 512);
+            add_ranks_world(&[one(0), one(1), one(2), one(3)], Sink::of(&mut out), me, 512, world);
         }
     }
 
@@ -355,6 +501,45 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `widen_quarters` for `world in {2, 3, 4}`:
+    /// widens each rank's bf16 RS+AG partition (halves for W=2, thirds for W=3, quarters for W=4) into `out`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn widen_parts_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let slot = state.slot_of(state.seq.get());
+        let own = state.aux[slot].get();
+        let (n, out) = (out.len(), Sink::of(&mut out));
+        let mut rank = 0;
+        while rank < w {
+            let count = part_len_world(n as u64, rank, w) as usize;
+            let out = out.from(part_offset_world(n as u64, rank, w) as usize);
+            let from = Slab(slab).at(state.part_world(slot, rank, own, w)).read();
+            let mut done = 0;
+            if count > 0 && from.aligned(16) && out.aligned(16) {
+                let (from, to) = (from.cast::<Quad>(), out.cast::<Quad>());
+                deal!(i in 0, count / 8 => {
+                    let it = from.fresh(i);
+                    to.put(2 * i, shift(it.0, it.1));
+                    to.put(2 * i + 1, shift(it.2, it.3));
+                });
+                done = count / 8 * 8;
+            }
+            let from = from.cast::<u16>();
+            deal!(i in done, count => { out.put(i, (from.fresh(i) as u32) << 16) });
+            rank += 1;
+        }
+    }
+
     /// `ds41_ring_unpack_allgather_bf16_vec_kernel` (line 4731) for one row: puts the ranks' `count` bf16 into `out`,
     /// each rank's `apart` from those before.
     #[kernel(launch_context = launch)]
@@ -369,6 +554,36 @@ pub mod kernels {
             let from = parts(slab, state, slot, Slab(slab).at(state.send[slot].get()).read());
             let out = Sink::of(&mut out);
             gather(&from, &order(0, false), 4, out, count as usize, apart as usize, first(), stride());
+        }
+    }
+
+    /// World-parameterized `gather_bf16` for `world in {2, 3, 4}`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn gather_bf16_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u16>, count: u64, apart: u64, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() == 0 {
+            let w = world_ranks(world);
+            let slot = state.slot_of(state.seq.get());
+            let from = parts_world(slab, state, slot, Slab(slab).at(state.send[slot].get()).read(), w);
+            let out = Sink::of(&mut out);
+            gather_world(
+                &from,
+                &order_world(0, false, w),
+                w as usize,
+                out,
+                count as usize,
+                apart as usize,
+                first(),
+                stride(),
+            );
         }
     }
 
@@ -393,6 +608,36 @@ pub mod kernels {
             let out = Sink::of(&mut out).from(at as usize);
             let from = [one(0), one(1), one(2), one(3)];
             gather(&from, &ranks, copies, out, count as usize, apart as usize, first(), stride());
+        }
+    }
+
+    /// World-parameterized `gather_bytes` for `world in {2, 3, 4}`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn gather_bytes_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u8>, count: u64, apart: u64, at: u64, lag: u64,
+        peers_only: u32, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() == 0 {
+            let w = world_ranks(world);
+            let peers_only = peers_only != 0;
+            let copies = if peers_only { w - 1 } else { w } as usize;
+            let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
+            let ranks = order_world(state.rank.get(), peers_only, w);
+            let own = state.send[slot].get();
+            let p0 = Slab(slab).at(state.part_world(slot, ranks[0], own, w)).read();
+            let one = |k: usize| {
+                if k < copies { Slab(slab).at(state.part_world(slot, ranks[k], own, w)).read() } else { p0 }
+            };
+            let out = Sink::of(&mut out).from(at as usize);
+            let from = [p0, one(1), one(2), one(3)];
+            gather_world(&from, &ranks, copies, out, count as usize, apart as usize, first(), stride());
         }
     }
 
@@ -424,6 +669,36 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `gather_bytes_wide` for `world in {2, 3, 4}` (`from..to`, where `world - 1` is `me`).
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, to <= world, 2 <= world, world <= 4,
+    ))]
+    pub fn gather_bytes_wide_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<Quad>, count: u64, apart: u64, at: u64, lag: u64,
+        from: u32, to: u32, world: u32,
+    ) {
+        let _ = launch;
+        let (state, out) = (&state[0], Sink::of(&mut out).from(at as usize));
+        if state.failed.get() != 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let peers = w - 1;
+        let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
+        let me = state.rank.get();
+        let mut k = from;
+        while k < to {
+            let rank = if k < peers { peer_world(me, k, w) } else { me };
+            let from = Slab(slab).at(state.part_world(slot, rank, state.send[slot].get(), w)).read().cast::<Quad>();
+            let out = out.from((rank as u64 * apart) as usize);
+            copy_eight!(count as usize, i => from.fresh(i), it => out.put(i, it));
+            k += 1;
+        }
+    }
+
     /// `ds41_ring_unpack_bcast_root0_bytes_kernel` (line 5194): puts what the first rank sent into `out`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -438,6 +713,33 @@ pub mod kernels {
         }
         let slot = state.slot_of(state.seq.get());
         let from = Slab(slab).at(state.part(slot, 0, 0)).read();
+        let (n, out) = (out.len(), Sink::of(&mut out));
+        let mut done = 0;
+        if from.aligned(16) && out.aligned(16) {
+            let (from, to) = (from.cast::<Quad>(), out.cast::<Quad>());
+            deal!(i in 0, n / 16 => { to.put(i, from.fresh(i)) });
+            done = n / 16 * 16;
+        }
+        deal!(i in done, n => { out.put(i, from.fresh(i)) });
+    }
+
+    /// World-parameterized `take_from_first` for `world in {2, 3, 4}`: copies what rank 0 sent into `out`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn take_from_first_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u8>, world: u32) {
+        let _ = launch;
+        let state = &state[0];
+        let rank = state.rank.get();
+        if state.failed.get() != 0 || rank == 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let slot = state.slot_of(state.seq.get());
+        let from = Slab(slab).at(state.part_world(slot, 0, 0, w)).read();
         let (n, out) = (out.len(), Sink::of(&mut out));
         let mut done = 0;
         if from.aligned(16) && out.aligned(16) {
@@ -469,6 +771,7 @@ macro_rules! wait_and_gather {
             ) {
                 static mut PARTS: SharedArray<u64, 4> = SharedArray::UNINIT;
                 static mut RANK: SharedArray<u32, 1> = SharedArray::UNINIT;
+                static mut WORLD: SharedArray<u32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let (control, state) = (&control[0], &state[0]);
                 let me = thread::threadIdx_x() as usize;
@@ -480,20 +783,29 @@ macro_rules! wait_and_gather {
                     if me == 0 {
                         let slot = state.slot_of(state.seq.get());
                         let rank = state.rank.get();
-                        let ranks = order(rank, peers_only);
-                        let part = |k: usize| if ok { state.part(slot, ranks[k], state.send[slot].get()) } else { 0 };
-                        unsafe { (PARTS[0], PARTS[1], PARTS[2], PARTS[3]) = (part(0), part(1), part(2), part(3)) };
-                        unsafe { RANK[0] = rank };
+                        let world = world_ranks(control.world.load(Relaxed));
+                        let copies = if peers_only { world - 1 } else { world } as usize;
+                        let ranks = order_world(rank, peers_only, world);
+                        let send = state.send[slot].get();
+                        let p0 = if ok { state.part_world(slot, ranks[0], send, world) } else { 0 };
+                        let part = |k: usize| {
+                            if ok && k < copies { state.part_world(slot, ranks[k], send, world) } else { p0 }
+                        };
+                        unsafe {
+                            (PARTS[0], PARTS[1], PARTS[2], PARTS[3]) = (p0, part(1), part(2), part(3));
+                            RANK[0] = rank;
+                            WORLD[0] = world;
+                        }
                     }
                 }
                 thread::sync_threads();
-                let (at, rank) = unsafe { ([PARTS[0], PARTS[1], PARTS[2], PARTS[3]], RANK[0]) };
+                let (at, rank, world) = unsafe { ([PARTS[0], PARTS[1], PARTS[2], PARTS[3]], RANK[0], WORLD[0]) };
                 if at[0] != 0 {
                     let one = |k: usize| Slab(slab).at(at[k]).read();
                     let from = [one(0), one(1), one(2), one(3)];
-                    let copies = if peers_only { 3 } else { 4 };
-                    let (out, ranks) = (Sink::of(&mut out), order(rank, peers_only));
-                    gather(&from, &ranks, copies, out, count as usize, apart as usize, me, $threads);
+                    let copies = if peers_only { world - 1 } else { world } as usize;
+                    let (out, ranks) = (Sink::of(&mut out), order_world(rank, peers_only, world));
+                    gather_world(&from, &ranks, copies, out, count as usize, apart as usize, me, $threads);
                 }
             }
         }

@@ -191,6 +191,67 @@ pub fn quarter_of(count: u64, rank: u32) -> u64 {
     if rank == 3 { count - 3 * quarter } else { quarter }
 }
 
+/// Normalizes a control-block `world` count into the active ring world size (`2`, `3`, or `4`).
+/// Defaults to `4` when `world` is `0` (legacy unset control block) or `4`.
+#[inline(always)]
+pub fn world_ranks(world: u32) -> u32 {
+    if world == 2 || world == 3 { world } else { 4 }
+}
+
+/// Number of peers for a ring of `world` ranks (`1` for TP2, `2` for TP3, `3` for TP4).
+#[inline(always)]
+pub fn world_peers(world: u32) -> u32 {
+    world_ranks(world) - 1
+}
+
+/// The k-th other rank for a ring of `world` ranks (`k in 0..world_peers(world)`):
+/// - `W = 2`: `rank ^ 1` (k = 0)
+/// - `W = 3`: `(rank + 1 + k) % 3` (port 0 -> next, port 1 -> prev)
+/// - `W = 4`: `rank ^ (k + 1)`
+#[inline(always)]
+pub fn peer_world(rank: u32, k: u32, world: u32) -> u32 {
+    match world_ranks(world) {
+        2 => rank ^ 1,
+        3 => (rank + 1 + k) % 3,
+        _ => peer(rank, k),
+    }
+}
+
+/// Exact inverse of `peer_world(me, k, world)` for `src != me`: returns the RX peer slot `k`.
+/// For `W = 3`, `(src + 3 - me) % 3 - 1` matches `mover-ring/src/topology.rs` and `tp_collective` 1:1.
+#[inline(always)]
+pub fn peer_index_world(me: u32, src: u32, world: u32) -> u32 {
+    match world_ranks(world) {
+        2 => 0,
+        3 => (src + 3 - me) % 3 - 1,
+        _ => (src ^ me) - 1,
+    }
+}
+
+/// Base RS+AG partition size per rank (`64`-elem aligned for TP2/TP3, `4`-elem aligned for TP4).
+#[inline(always)]
+pub fn part_base_world(count: u64, world: u32) -> u64 {
+    match world_ranks(world) {
+        2 => (count / 2) & !63,
+        3 => (count / 3) & !63,
+        _ => count / 4 & !3,
+    }
+}
+
+/// Starting element offset of `rank`'s RS+AG partition in `0..count`.
+#[inline(always)]
+pub fn part_offset_world(count: u64, rank: u32, world: u32) -> u64 {
+    rank as u64 * part_base_world(count, world)
+}
+
+/// Number of elements in `rank`'s RS+AG partition of `count` elements across `world` ranks.
+#[inline(always)]
+pub fn part_len_world(count: u64, rank: u32, world: u32) -> u64 {
+    let w = world_ranks(world);
+    let base = part_base_world(count, w);
+    if rank + 1 == w { count - (w - 1) as u64 * base } else { base }
+}
+
 /// Weights that the next kernels will read, two spans. Lanes with nothing to do while a warp waits ask for them, a
 /// cache line each.
 pub struct Hints {
@@ -366,6 +427,12 @@ impl State {
     /// `ds41_ring_slot_uses_direct_peer_flags_hbm` (:2307).
     #[inline(always)]
     pub fn has_flags(&self, slot: usize, count: u64) -> bool {
+        self.has_flags_world(slot, count, 4)
+    }
+
+    /// World-parameterized `has_flags` for `world in {2, 3, 4}`.
+    #[inline(always)]
+    pub fn has_flags_world(&self, slot: usize, count: u64, world: u32) -> bool {
         let room = self.receive_bytes.get();
         let half = room / 2 & !127;
         let rows = self.rows[slot].get() as u64;
@@ -390,7 +457,10 @@ impl State {
                     && half + rows * (split / 4) as u64 * 4 + second_wave_bytes(rows, split) <= room
                     && rows * 1280 * 2 <= half
             }
-            op::SCATTER_THEN_GATHER => quarter_of(count, 3) * 4 <= room / 2,
+            op::SCATTER_THEN_GATHER => {
+                let last = world_ranks(world) - 1;
+                part_len_world(count, last, world) * 4 <= room / 2
+            }
             _ => false,
         }
     }
@@ -448,6 +518,13 @@ impl State {
     pub fn part(&self, slot: usize, rank: u32, own: u64) -> u64 {
         let me = self.rank.get();
         if rank == me { own } else { self.receive[slot][(rank ^ me) as usize - 1].get() }
+    }
+
+    /// World-parameterized `part` for `world in {2, 3, 4}`.
+    #[inline(always)]
+    pub fn part_world(&self, slot: usize, rank: u32, own: u64, world: u32) -> u64 {
+        let me = self.rank.get();
+        if rank == me { own } else { self.receive[slot][peer_index_world(me, rank, world) as usize].get() }
     }
 
     /// The fault word for a kernel in which several blocks may note a fault while others still look for one.
