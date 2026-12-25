@@ -51,6 +51,8 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
 | 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
+| 39 | [After a fault of the ring, a long prompt can wait for good](#39-after-a-fault-of-the-ring-a-long-prompt-can-wait-for-good) | The process has to be killed, and the log doesn't say why | Read | Only after a fault of the ring, with a prompt of 640 rows or more | Open |
+| 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
 
 ## 1. Some long continuations are refused
 
@@ -493,6 +495,7 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
 | `include/ds41_sparknet_transport.cuh:772` | The ranks don't compare their maps, and what doesn't fit in one of them is only a warning in the log. If two maps differ, the start fails later, with `ibv_modify_qp(RTR,mesh): Connection timed out`, which names neither a rank nor a card. The port tries each cable then, and says which one |
 | `include/ds41_gpu_direct_ring.hpp:2527`, `:2593`, `:3335`, `include/ds41_wormhole_roce.cuh:1474` | A kernel that waits for the ring reads `fault_cached`, waits, and writes 0 there if all went well. It would take back what a kernel on another stream has noted meanwhile. **Can't happen** in what the engine launches with the default settings, up to chunks of 16,384 rows: in recordings of 744 passes no two launches on different streams write this word at the same time. The ring's own word, `fault`, would still have it too, and the engine reads that one before it uses a pass's results. The port writes the 0 only where it waits for a send buffer |
+| `include/ds41_decode_fused.cuh:4120`, `:4159` | The kernel reads `kv_cur` with `__ldg` and at its end writes to the same place. `__ldg` is only for memory that nobody writes while the kernel runs. It can't do harm here, since what is written depends on all that was read. The check for `.nc` in `tests/ptx` found it |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048`, `:1067` | Only with `DS41_W2_DIRECT_MR_CDFP16=1`. If the head of a coded band is wrong, the kernel notes that in `fault_cached` alone, and nothing on the CPU reads that. The rank sends nothing more and says nothing, and the others stop after their time limit. So the log blames the wrong ranks |
 
 ## 36. A silent connection blocks the start
@@ -560,6 +563,32 @@ A NaN can't cause this, since the router repairs its choice (`include/ds41_route
 
 A fix: look at the six when they come. The port's kernels give a row with experts that no row can have the first six and
 weights of zero, and note it. So the pass ends, and then it fails with the ring's fault.
+
+## 40. Lanes write what others may still be reading
+
+The lanes of a warp read a number in shared memory, compare theirs with it, and find the best by shuffles. Then the first lane writes
+it back. A shuffle or a vote makes lanes wait, but orders no memory, as in [9](#9-lanes-write-to-a-send-buffer-after-a-vote). So
+NVIDIA's memory model allows that a lane reads the new number where it should have the old one. The order check of `tests/ptx` reports it
+for these, at `6ada186`:
+
+- `src/runtime/11_csa2_flash_attn.cuh:699` and `:715`: the largest score of a head so far.
+- `include/ds41_dspark_int8_head.cuh:2297` and `:2331`, `:2372` and `:2407`: the best token of a draft. `:4541` and `:4555`: the best ones.
+- `dspark_markov_asym_p17f_part_kernel` in `include/ds41_dspark_fast_body.cuh`, for 16 drafts.
+- `include/ds41_prefill_mhc_direct_ag.cuh:775` and `:789`: here lanes read the codes of 32 columns after a barrier, and in the next step
+  others write the next codes to the same place.
+- The kernels that wait for the ring read `fault_cached` in all lanes, and the first one writes it after a vote
+  (`include/ds41_gpu_direct_ring.hpp:4171`, `:4832` and `:5398`, and the same in `include/ds41_pdl_fused_epilogue.cuh`).
+
+It likely can't go wrong on today's GPUs: a warp starts its reads and writes of shared memory in their order, and mostly the number
+that a lane gives to the shuffle depends on what it has read. So this is a promise that is missing, as in 8.
+
+In a few more places several blocks write the same word without an atomic: 1 for a fault, or the same sequence number
+(`include/ds41_cdfp16_ring_cuda.cuh:726` and `:812`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048` and `:1067`,
+`src/runtime/06_norm_rope_quant.cuh:258`). And some read a word plainly that others raise by atomics, to skip work
+(`src/runtime/16_lm_head.cuh:876`, `include/ds41_pb_cert_bv_cuda.cuh:1216`). An old value there only means that less is skipped.
+
+A fix: `__syncwarp()` before the first lane writes, and before the next step. The port has that. In v0.16.0 the two places at `:2297` and
+`:2372` are as they were. The others weren't looked at there.
 
 ## Kernels that nothing launches
 

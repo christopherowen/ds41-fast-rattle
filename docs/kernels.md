@@ -9,11 +9,16 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 1. **The same bytes.** `tests/ptx/<crate>.py` runs the C++ kernel's PTX and the Rust one's on the same random inputs, on
    the CPU, and compares every buffer that either writes. Give it each branch that a real launch can reach: a last block
    that isn't full, a row outside the range, an empty input, a null pointer where the C++ allows one.
-2. **No races.** The same run notes every byte that two warps touch without a barrier between them, or two blocks touch at
-   all. An asynchronous copy arrives as late as it may. A race in the Rust kernel fails the test. `handover='...'` says
-   why it is none, if a flag orders the accesses. A race in the C++ kernel is a candidate for `docs/ds41-fast-bugs.md`.
+2. **No races.** The same run follows for each lane what NVIDIA's memory model lets it know of the others, and notes every
+   two accesses to a byte that nothing orders, if one of them writes. An asynchronous copy arrives as late as it may. A race in
+   the Rust kernel fails the test, and no comment excuses it: `handover='...'` only describes how blocks pass on their work. A
+   race in the C++ kernel is a candidate for `docs/ds41-fast-bugs.md`. Mistakes that are easy to make:
+   - A shuffle or a vote orders nothing. If all lanes of a warp read a word, and the first then writes to it, there has to be a
+     `warp::sync_mask` between, also if a shuffle is there.
+   - The block that comes last has to count with `AcqRel`, or it may miss what the others wrote.
+   - A word that several blocks may write at the same time is an atomic, also if all write the same.
 3. **The same order.** Atomics, acquires, releases and fences are at least as strong as in the C++, and of the same scope. The
-   test compares them. `.sys` is what the CPU and the network card see: use the
+   test compares them. `tests/ptx/weaker.py` takes them away one at a time, and says which of them no test would miss. `.sys` is what the CPU and the network card see: use the
    `SystemAtomic…` types for their words. cuda-oxide dropped that scope from updates until `c7da8e0` of our fork.
    A kernel that is launched early waits for the one before (`wait_for_the_kernel_before`) where the C++ does, and touches
    nothing before that which the C++ only touches after. With `verify` it needs a kernel of its own, since Lean takes no

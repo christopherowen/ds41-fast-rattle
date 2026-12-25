@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, of arrays in unlucky places, of sums that take halves, of loads with `.nc`, and of stores with gaps, and what `named.py` says of a sum |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, of arrays in unlucky places, of sums that take halves, of loads with `.nc`, of stores with gaps, and of accesses that nothing orders, and what `named.py` says of a sum |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -23,6 +23,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `agree.py` | Compares the contracts with the formulas of `one_block.py`, and with each launch in recordings of the mover |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 | `refused.py` | Shows that contracts refuse launches with which a kernel would quietly compute something else |
+| `weaker.py` | Takes the instructions of a kernel that order memory away, one at a time, and prints those that its tests don't miss |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 | `named.py` | Says for each `fma` of a kernel whether the other side has it too, for the same three numbers |
 | `widths.py` | Finds the shared and local arrays that are declared for less than a kernel reads or writes at once |
@@ -44,6 +45,7 @@ CPP=/tmp/original RUST=kernels RECORDINGS='FILE...' python3 tests/ptx/agree.py  
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 CPP=/tmp/original RUST=kernels python3 tests/ptx/refused.py [KERNEL...]                # RECORDINGS='FILE...' adds those of the mover
 CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NAME...]
+CPP=/tmp/original RUST=kernels python3 tests/ptx/weaker.py core [PART-OF-A-NAME...]    # hours for all. PART=2/12 does a part
 python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
 python3 tests/ptx/boxes.py MOVER [BELLS...]                                          # finished programs. Needs nvdisasm, takes minutes
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
