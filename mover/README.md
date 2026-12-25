@@ -644,8 +644,8 @@ and each step of a batch is a function in `long/`:
 
 - Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
 - `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. The third
-  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
-  a word.
+  needs the scales of the experts in codes. A pack without them is refused at the start if passes can be that long, where
+  ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
 - A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
@@ -705,7 +705,9 @@ to do for it has the package's number:
   the head (`passes/draft_head.rs`), its packed matrices and its small head (`drafter/`), those of `wo_b`, `wq_b` and
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
-- **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **Weights** of another type or shape than the one that the kernels are for (`Pack::tensor`). The message has both.
+- **Scales of the experts that aren't coded** (5), if passes may have 14,336 rows or more. ds41-fast takes a slower kernel
+  then, and doesn't say so.
 - **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
   `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
   then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and

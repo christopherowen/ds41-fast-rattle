@@ -29,7 +29,7 @@ pub const PROCESSORS: usize = 48;
 /// From so many rows on, some threads of a block only load tiles for the others. `kW1W3P24dWsMinMAuto`.
 pub const FED: usize = 12000;
 /// From so many rows on, there is enough to do for each expert to have the next tiles on their way meanwhile.
-const PIPED: usize = 14336;
+pub const PIPED: usize = 14336;
 /// Up to so many rows, a turn is for 64 columns, and else for 256. `kPrefillMoeP13cMaxM`.
 const TURNING: usize = 2560;
 /// Rows of an expert and columns of a product that a task has.
@@ -332,7 +332,8 @@ impl Long {
     }
 
     /// The same with a block for each processor, which takes one task after the other. Only packs whose scales are
-    /// coded have what it needs. ds41-fast runs the kernel of `up_tiled` for others, and doesn't say so.
+    /// coded have what it needs, and `Weights::bind` refuses others if passes can be that long. ds41-fast runs the
+    /// kernel of `up_tiled` for them, and doesn't say so.
     /// `rt_prefill_moe_w1w3_pipe_kernel`.
     fn up_piped(&self, on: On<'_>, pairs: &mut Pairs, layer: &Layer, [a, b]: &[Batch; 2]) -> Result<()> {
         let On { kernels, stream, .. } = on;
@@ -340,7 +341,7 @@ impl Long {
         let last = 2 * TASKS - 2;
         stream.fill(&mut pairs.tasks, last..last + 1, 0)?;
         let Some(maps) = &experts.narrow_tiles else {
-            return Err(crate::error::Error::new("passes of 14336 rows need a pack with coded scales of the experts"));
+            return Err(crate::error::Error(format!("passes of {PIPED} rows need experts with coded scales")));
         };
         let ([tasks], [next]) = stream.parts(&mut pairs.tasks, [0..last], [last..last + 1])?;
         program.up_by_sm(

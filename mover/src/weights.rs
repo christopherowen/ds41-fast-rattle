@@ -8,6 +8,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Result};
 use crate::kernels::Kernels;
+use crate::long::experts::PIPED;
 use crate::memory::{Fixed, Place, Table};
 use crate::model::{
     CHOOSERS, DRAFT_EXPERTS, DRAFT_LAYERS, ENGRAM_LAYERS, EXPERTS, HEAD_ROWS, HEAD_WIDTH, HEADS, HIDDEN, INNER, LAYERS,
@@ -151,13 +152,17 @@ pub struct Weights {
 }
 
 impl Weights {
-    /// `bind_from_pack` and `build_lmhead_g16_from_bf16`.
-    pub fn bind(pack: &Pack, kernels: &Kernels) -> Result<Self> {
+    /// For passes of up to `most` rows. `bind_from_pack` and `build_lmhead_g16_from_bf16`.
+    pub fn bind(pack: &Pack, kernels: &Kernels, most: usize) -> Result<Self> {
         check!(pack.ranks == RANKS, "the pack is for {} ranks, and not for {RANKS}", pack.ranks);
         let embed = pack.tensor("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?;
         let norm = pack.tensor("norm.weight", Kind::Bf16, &[HIDDEN])?;
         let head = pack.tensor("head.weight", Kind::Bf16, &[HEAD_ROWS, HIDDEN])?;
-        let layers = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer)).collect::<Result<_>>()?;
+        let layers: Vec<Layer> = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer)).collect::<Result<_>>()?;
+        if let Some(plain) = layers.iter().position(|layer| layer.forward.experts.narrow_tiles.is_none()) {
+            check!(most < PIPED, "passes of {PIPED} rows need experts with coded scales, and layer {plain} has others. \
+                                  Load it for fewer rows than that");
+        }
         let draft = bind_draft(pack)?;
         let packed_head = pack_head(pack.device(), kernels, &head)?;
         Ok(Self { rank: pack.rank, embed, norm, head, layers, draft, packed_head })
