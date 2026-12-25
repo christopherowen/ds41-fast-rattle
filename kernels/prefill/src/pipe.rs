@@ -18,10 +18,9 @@ use cuda_device::{
 };
 use ds41_common::{BOXES, HIDDEN, Quad, inverse};
 
-/// A tile, and the columns of an expert.
+/// A tile, and the default TP4 columns of an expert.
 const TILE: usize = 96;
 const WIDE: usize = 192;
-const WIDTH: usize = 576;
 /// 64 of the inner elements make a step, and eight steps a run, whose scales come together.
 const STEPS: usize = HIDDEN / 64;
 const RUN: usize = 8;
@@ -180,25 +179,29 @@ unsafe fn add<const LIVE: usize>(
     });
 }
 
-#[cuda_module]
-pub mod up_by_sm {
-    use super::*;
+macro_rules! up_by_sm_kernel {
+    ($name:ident, $width:literal) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `rt_prefill_moe_w1w3_pipe_kernel` (:176): an expert multiplies the rows that picked it, e4m3 codes, by two
-    /// layers of e2m1 weights, and writes the gated product in e4m3 with a scale for each 32 columns, as `up_team`
-    /// does.
-    ///
-    /// Twelve warps compute. One looks for the next tile, its rows and their scales, and three ask for the steps, of
-    /// which four can be in shared memory, also of the next tile. `tasks` has the tiles: the first row, and the
-    /// expert's place in `active` with the number of the 192 columns above it. All blocks count in `next` who takes
-    /// which.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(512, 1)]
-    // Any grid: a block takes tasks until there are none.
-    #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 94720, requires = (
-        x_stride > 0, count.len() == 1, next.len() == 1, shares.len() == rows.len(), w1_maps.len() == w3_maps.len(),
-    ))]
-    pub fn up_by_sm(
+            const WIDTH: usize = $width;
+
+            /// `rt_prefill_moe_w1w3_pipe_kernel` (:176): an expert multiplies the rows that picked it, e4m3 codes, by
+            /// two layers of e2m1 weights, and writes the gated product in e4m3 with a scale for each 32 columns, as
+            /// `up_team` does.
+            ///
+            /// Twelve warps compute. One looks for the next tile, its rows and their scales, and three ask for the
+            /// steps, of which four can be in shared memory, also of the next tile. `tasks` has the tiles: the first
+            /// row, and the expert's place in `active` with the number of the 192 columns above it. All blocks count
+            /// in `next` who takes which.
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(512, 1)]
+            // Any grid: a block takes tasks until there are none.
+            #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 94720, requires = (
+                x_stride > 0, count.len() == 1, next.len() == 1, shares.len() == rows.len(), w1_maps.len() == w3_maps.len(),
+            ))]
+            pub fn $name(
         w1_maps: &[TmaDescriptor], w3_maps: &[TmaDescriptor], x: &[Quad], x_second: &[Quad], x_third: &[Quad],
         x_fourth: &[Quad], x_ends: [u32; 3], x_stride: u32, rows: &[u32], shares: &[f32], starts: &[u32],
         active: &[u32], w1: &[&[u128]], w3: &[&[u128]], w1_scales: &[&[u8]], w1_offsets: &[&[u32]], w3_scales: &[&[u8]],
@@ -628,4 +631,8 @@ pub mod up_by_sm {
             nth += 1;
         }
     }
+        }
+    };
 }
+up_by_sm_kernel!(up_by_sm, 576);
+up_by_sm_kernel!(up_by_sm_1152, 1152);

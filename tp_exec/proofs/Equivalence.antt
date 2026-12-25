@@ -15,8 +15,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Equivalence ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.specs use
-    CoversRange, Follows, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
-    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, stop_reason, subpasses, subpasses_go, walked
+    CoversRange, Follows, FollowsAlt, FollowsTree, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
+    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, stop_reason, subpasses, subpasses_go,
+    tree_takes_alt, tree_walked, walked
 from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -393,3 +394,217 @@ dead-loop-keeps-min (p ∷ rest) tau min_keep r surv last_live lt bound already 
   where
     nat-le-dec : (a b : ℕ) → (a ≤ b) ⊎ (b < a)
     nat-le-dec a b = grind
+
+-- ## 5. 2-Branch Speculative Tree: Exact K=0 Equivalence, Dominance over Linear Chain, & Unchosen-Branch Fault Isolation
+
+pub tree-walked-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a : List (Option ℕ))
+    → FollowsTree model history primary fork_at alt given_p given_a
+    → tree_walked eos left primary fork_at alt given_p given_a
+      ≡ run model history (length (tree_walked eos left primary fork_at alt given_p given_a))
+tree-walked-k0-exact _ _ _ zero _ _ _ _ _ _ = refl
+tree-walked-k0-exact _ _ _ (suc _) _ _ _ [] _ _ = refl
+tree-walked-k0-exact _ _ _ (suc _) _ _ _ (None ∷ _) _ _ = refl
+tree-walked-k0-exact model history eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a (fp, fa) =
+    go (ltb tok 129280) fp
+  where
+    step : (c : Bool) → (ends eos tok || not (eqb a0 tok)) ≡ c → (tok ≡ model history)
+        → (tok ∷ cond c [] (walked eos left alt_rest given_a))
+          ≡ run model history (length (tok ∷ cond c [] (walked eos left alt_rest given_a)))
+    step true _ is_tok = ap (λ one. [ one ]) is_tok
+    step false goes is_tok =
+        let same : a0 ≡ tok = grind only goes in
+        let next = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a fa in
+        ap (λ one. one ∷ walked eos left alt_rest given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left alt_rest given_a
+                        ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) []))
+    go false _ = refl
+    go true is_tok = step (ends eos tok || not (eqb a0 tok)) refl is_tok
+tree-walked-k0-exact model history _ (suc _) [] zero [] (Some tok ∷ _) _ (fp, _) =
+    go (ltb tok 129280) fp
+  where
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
+tree-walked-k0-exact model history _ (suc _) [] (suc _) _ (Some tok ∷ _) _ (fp, _) =
+    go (ltb tok 129280) fp
+  where
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a (fp, fa) =
+    go (ltb tok 129280) fp
+  where
+    pick_alt : (ea : Bool) → eqb a0 tok ≡ ea → (tok ≡ model history)
+        → (tok ∷ cond ea (walked eos left alt_rest given_a) [])
+          ≡ run model history (length (tok ∷ cond ea (walked eos left alt_rest given_a) []))
+    pick_alt false _ is_tok = ap (λ one. [ one ]) is_tok
+    pick_alt true eq_a is_tok =
+        let same : a0 ≡ tok = grind only eq_a in
+        let next = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a fa in
+        ap (λ one. one ∷ walked eos left alt_rest given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left alt_rest given_a
+                        ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+                (same ∙ is_tok) next)
+
+    pick_prim : (ep : Bool) → eqb draft tok ≡ ep → (tok ≡ model history)
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (tok ∷ cond ep (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))
+          ≡ run model history (length (tok ∷ cond ep (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) [])))
+    pick_prim true eq_p is_tok rest_fp =
+        let same : draft ≡ tok = grind only eq_p in
+        let next = walked-k0-exact model (history ++ [ draft ]) eos left drafts given_p rest_fp in
+        ap (λ one. one ∷ walked eos left drafts given_p) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left drafts given_p
+                        ≡ run model (history ++ [ one ]) (length (walked eos left drafts given_p)))
+                (same ∙ is_tok) next)
+    pick_prim false _ is_tok _ = pick_alt (eqb a0 tok) refl is_tok
+
+    pick_eos : (e : Bool) → (tok ≡ model history) → Follows model (history ++ [ draft ]) drafts given_p
+        → (tok ∷ cond e [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) [])))
+          ≡ run model history (length (tok ∷ cond e [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))))
+    pick_eos true is_tok _ = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok rest_fp = pick_prim (eqb draft tok) refl is_tok rest_fp
+
+    go : (b : Bool) → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) []))
+    go false _ = refl
+    go true (is_tok, rest_fp) = pick_eos (ends eos tok) is_tok rest_fp
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) zero [] (Some tok ∷ given_p) _ (fp, _) =
+    walked-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) fp
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a (fp, fa) =
+    go (ltb tok 129280) fp (tree-walked-k0-exact model (history ++ [ draft ]) eos left drafts f alt given_p given_a)
+  where
+    fa_shift : FollowsAlt model (history ++ [ draft ]) drafts f alt given_a
+    fa_shift = shift alt fa
+      where
+        shift : (al : List ℕ) → FollowsAlt model history (draft ∷ drafts) (suc f) al given_a
+            → FollowsAlt model (history ++ [ draft ]) drafts f al given_a
+        shift [] _ = tt
+        shift (a0 ∷ al_rest) h =
+            subst (λ prefix. Follows model prefix al_rest given_a)
+              (sym (append_assoc history [ draft ] (take f drafts ++ [ a0 ]))) h
+
+    step : (c : Bool) → (ends eos tok || not (eqb draft tok)) ≡ c
+        → (tok ≡ model history)
+        → (tree_walked eos left drafts f alt given_p given_a
+            ≡ run model (history ++ [ draft ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+        → (tok ∷ cond c [] (tree_walked eos left drafts f alt given_p given_a))
+          ≡ run model history (length (tok ∷ cond c [] (tree_walked eos left drafts f alt given_p given_a)))
+    step true _ is_tok _ = ap (λ one. [ one ]) is_tok
+    step false goes is_tok next =
+        let same : draft ≡ tok = grind only goes in
+        ap (λ one. one ∷ tree_walked eos left drafts f alt given_p given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. tree_walked eos left drafts f alt given_p given_a
+                        ≡ run model (history ++ [ one ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → (FollowsTree model (history ++ [ draft ]) drafts f alt given_p given_a
+            → tree_walked eos left drafts f alt given_p given_a
+              ≡ run model (history ++ [ draft ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+        → cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (tree_walked eos left drafts f alt given_p given_a)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (tree_walked eos left drafts f alt given_p given_a)) []))
+    go false _ _ = refl
+    go true (is_tok, rest_fp) ih =
+        step (ends eos tok || not (eqb draft tok)) refl is_tok (ih (rest_fp, fa_shift))
+
+pub tree-walked-dominates-linear : (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a : List (Option ℕ))
+    → length (walked eos left primary given_p)
+      ≤ length (tree_walked eos left primary fork_at alt given_p given_a)
+tree-walked-dominates-linear _ zero _ _ _ _ _ = omega
+tree-walked-dominates-linear _ (suc _) _ _ _ [] _ = omega
+tree-walked-dominates-linear _ (suc _) _ _ _ (None ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a =
+    go (ltb tok 129280)
+  where
+    go : (b : Bool)
+        → length (cond b [ tok ] [])
+          ≤ length (cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) [])
+    go false = omega
+    go true = omega
+tree-walked-dominates-linear _ (suc _) [] zero [] (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear _ (suc _) [] (suc _) _ (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok)
+  where
+    go : (b e eq_d : Bool)
+        → length (cond b (tok ∷ cond (e || not eq_d) [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) [])
+    go false _ _ = omega
+    go true true _ = omega
+    go true false true = omega
+    go true false false = omega
+tree-walked-dominates-linear _ (suc _) (_ ∷ _) zero [] (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a =
+    go (ltb tok 129280) (ends eos tok || not (eqb draft tok))
+      (tree-walked-dominates-linear eos left drafts f alt given_p given_a)
+  where
+    go : (b s : Bool)
+        → length (walked eos left drafts given_p) ≤ length (tree_walked eos left drafts f alt given_p given_a)
+        → length (cond b (tok ∷ cond s [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond s [] (tree_walked eos left drafts f alt given_p given_a)) [])
+    go false _ _ = omega
+    go true true _ = omega
+    go true false ih = omega only ih
+
+pub tree-unchosen-alt-isolated : (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a1 given_a2 : List (Option ℕ))
+    → tree_takes_alt eos left primary fork_at alt given_p ≡ false
+    → tree_walked eos left primary fork_at alt given_p given_a1
+      ≡ tree_walked eos left primary fork_at alt given_p given_a2
+tree-unchosen-alt-isolated _ zero _ _ _ _ _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) _ _ _ [] _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) _ _ _ (None ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb a0 tok) not_alt
+  where
+    go : (b e eq_a : Bool) → (b && not e && eq_a) ≡ false
+        → cond b (tok ∷ cond (e || not eq_a) [] (walked eos left alt_rest given_a1)) []
+          ≡ cond b (tok ∷ cond (e || not eq_a) [] (walked eos left alt_rest given_a2)) []
+    go false _ _ _ = refl
+    go true true _ _ = refl
+    go true false false _ = refl
+    go true false true bad = absurd (grind only bad)
+tree-unchosen-alt-isolated _ (suc _) [] zero [] (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) [] (suc _) _ (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok) (eqb a0 tok) not_alt
+  where
+    go : (b e eq_d eq_a : Bool) → (b && not e && not eq_d && eq_a) ≡ false
+        → cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond eq_a (walked eos left alt_rest given_a1) []))) []
+          ≡ cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond eq_a (walked eos left alt_rest given_a2) []))) []
+    go false _ _ _ _ = refl
+    go true true _ _ _ = refl
+    go true false true _ _ = refl
+    go true false false false _ = refl
+    go true false false true bad = absurd (grind only bad)
+tree-unchosen-alt-isolated _ (suc _) (_ ∷ _) zero [] (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok) not_alt
+      (tree-unchosen-alt-isolated eos left drafts f alt given_p given_a1 given_a2)
+  where
+    go : (b e eq_d : Bool)
+        → cond (b && not e && eq_d) (tree_takes_alt eos left drafts f alt given_p) false ≡ false
+        → (tree_takes_alt eos left drafts f alt given_p ≡ false
+            → tree_walked eos left drafts f alt given_p given_a1 ≡ tree_walked eos left drafts f alt given_p given_a2)
+        → cond b (tok ∷ cond (e || not eq_d) [] (tree_walked eos left drafts f alt given_p given_a1)) []
+          ≡ cond b (tok ∷ cond (e || not eq_d) [] (tree_walked eos left drafts f alt given_p given_a2)) []
+    go false _ _ _ _ = refl
+    go true true _ _ _ = refl
+    go true false false _ _ = refl
+    go true false true h ih = ap (λ rest. tok ∷ rest) (ih h)

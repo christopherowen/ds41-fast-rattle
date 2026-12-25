@@ -189,3 +189,59 @@ CoversRange start end _ [] = start ≡ end
 CoversRange start end max_per (span ∷ rest) =
     (span.start ≡ start) × (0 < span.len) × (span.len ≤ max_per) × (start + span.len ≤ end)
       × CoversRange (start + span.len) end max_per rest
+
+-- ## 2-Branch Speculative Tree (Hybrid DSpark + PLD, surpassing linear chain)
+
+abbrev pub FollowsAlt : Model → (history primary : List ℕ) → (fork_at : ℕ) → (alt : List ℕ)
+    → (given_a : List (Option ℕ)) → Type 0
+FollowsAlt _ _ _ _ [] _ = ⊤
+FollowsAlt model history primary fork_at (a0 ∷ alt_rest) given_a =
+    Follows model (history ++ (take fork_at primary ++ [ a0 ])) alt_rest given_a
+
+abbrev pub FollowsTree : Model → (history primary : List ℕ) → (fork_at : ℕ) → (alt : List ℕ)
+    → (given_p given_a : List (Option ℕ)) → Type 0
+FollowsTree model history primary fork_at alt given_p given_a =
+    Follows model history primary given_p × FollowsAlt model history primary fork_at alt given_a
+
+abbrev pub tree_walked : Option ℕ → (left : ℕ) → (primary : List ℕ) → (fork_at : ℕ)
+    → (alt : List ℕ) → (given_p given_a : List (Option ℕ)) → List ℕ
+tree_walked _ zero _ _ _ _ _ = []
+tree_walked _ (suc _) _ _ _ [] _ = []
+tree_walked _ (suc _) _ _ _ (None ∷ _) _ = []
+tree_walked eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a))
+        []
+tree_walked _ (suc _) [] _ _ (Some tok ∷ _) _ =
+    cond (ltb tok 129280) [ tok ] []
+tree_walked eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok) []
+            (cond (eqb draft tok)
+                (walked eos left drafts given_p)
+                (cond (eqb a0 tok) (walked eos left alt_rest given_a) [])))
+        []
+tree_walked eos (suc left) (draft ∷ drafts) zero [] (Some tok ∷ given_p) _ =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given_p))
+        []
+tree_walked eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (tree_walked eos left drafts f alt given_p given_a))
+        []
+
+abbrev pub tree_takes_alt : Option ℕ → (left : ℕ) → (primary : List ℕ) → (fork_at : ℕ)
+    → (alt : List ℕ) → (given_p : List (Option ℕ)) → Bool
+tree_takes_alt _ zero _ _ _ _ = false
+tree_takes_alt _ (suc _) _ _ _ [] = false
+tree_takes_alt _ (suc _) _ _ _ (None ∷ _) = false
+tree_takes_alt eos (suc _) [] zero (a0 ∷ _) (Some tok ∷ _) =
+    ltb tok 129280 && not (ends eos tok) && eqb a0 tok
+tree_takes_alt _ (suc _) [] _ _ (Some _ ∷ _) = false
+tree_takes_alt eos (suc _) (draft ∷ _) zero (a0 ∷ _) (Some tok ∷ _) =
+    ltb tok 129280 && not (ends eos tok) && not (eqb draft tok) && eqb a0 tok
+tree_takes_alt _ (suc _) (_ ∷ _) zero [] (Some _ ∷ _) = false
+tree_takes_alt eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) =
+    cond (ltb tok 129280 && not (ends eos tok) && eqb draft tok)
+        (tree_takes_alt eos left drafts f alt given_p)
+        false

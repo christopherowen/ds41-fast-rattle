@@ -18,6 +18,7 @@ pub mod graphs;
 pub mod prefill;
 pub mod spec;
 pub mod topology;
+pub mod tree;
 
 pub use topology::{
     CollectiveCapabilities, PagingGraphEligibility, PagingTelemetry, TpExecPolicy, WorldSize,
