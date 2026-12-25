@@ -136,10 +136,20 @@ pub struct OffloadState {
     inflight_pins: Vec<[u32; EXPERTS]>,
 }
 
+/// Opt-in debug flag (`DS41_DEBUG_SMALL_CAP=1`) allowing small resident caps (`>= 1`) for fast
+/// 2-second E2E bringup/debug cycles while keeping the strict `mode.min_layer_cap()` default intact.
+pub(crate) fn debug_small_cap_enabled() -> bool {
+    matches!(
+        std::env::var("DS41_DEBUG_SMALL_CAP").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 impl OffloadState {
     pub fn new(mode: ResidencyMode, base_caps: [u32; LAYERS], gpu_doorbell: bool, cold_beside: bool) -> Result<Self> {
         let min_cap = base_caps.iter().copied().min().unwrap_or(0);
-        check!(min_cap >= mode.min_layer_cap(), "layer cap {min_cap} below mode floor {}", mode.min_layer_cap());
+        let floor = if debug_small_cap_enabled() { 1 } else { mode.min_layer_cap() };
+        check!(min_cap >= floor, "layer cap {min_cap} below mode floor {floor}");
         check!(base_caps.iter().all(|&c| c <= EXPERTS as u32), "layer cap exceeds {EXPERTS}");
         Ok(Self {
             mode,
@@ -167,12 +177,12 @@ impl OffloadState {
     /// `/proc/meminfo` `MemAvailable` differed slightly across nodes at boot.
     pub fn lockstep_clamp_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<()> {
         check!(!self.loan_active, "cannot clamp base_caps while WS_LOAN is active");
+        let floor = if debug_small_cap_enabled() { 1 } else { self.mode.min_layer_cap() };
         for l in 0..LAYERS {
             check!(
-                agreed[l] >= self.mode.min_layer_cap() && agreed[l] <= self.base_caps[l],
-                "agreed cap {} at layer {l} outside [{}..={}]",
+                agreed[l] >= floor && agreed[l] <= self.base_caps[l],
+                "agreed cap {} at layer {l} outside [{floor}..={}]",
                 agreed[l],
-                self.mode.min_layer_cap(),
                 self.base_caps[l]
             );
             for s in agreed[l] as usize..self.base_caps[l] as usize {

@@ -6,7 +6,9 @@
 //!   `WS_LOAN` reclaim guards before prefill workspace use, and batched rows beyond `m <= 3`.
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
-use super::offload::{OffloadState, PagingGraphEligibility, PagingTelemetry, ResidencyMode};
+use super::offload::{
+    OffloadState, PagingGraphEligibility, PagingTelemetry, ResidencyMode, debug_small_cap_enabled,
+};
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
 use crate::device::Device;
@@ -69,7 +71,7 @@ pub(crate) fn solve_caps_from_budget(
         return Ok(([EXPERTS as u32; LAYERS], profile));
     }
 
-    let min_cap = world.min_layer_cap();
+    let min_cap = if debug_small_cap_enabled() { 1 } else { world.min_layer_cap() };
     let weights_ppm = cap_profile_weights_ppm(profile);
 
     if let Some(raw) = cap_env.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")) {
@@ -456,15 +458,29 @@ impl Experts<Paged> {
             ];
             let initial_ids: Vec<u32> = (0..cap).collect();
             // Stream initial resident shards directly into GPU MatrixSlots in 16-expert chunks (<135 MiB peak)
-            // via `read_uncached` so `ExpertPool` does not retain a 3.2 GiB duplicate copy in host RAM!
-            for chunk in initial_ids.chunks(16) {
+            // via `begin_put` / `put_chunk` / `finish_put` so ALL `0..cap` experts keep their aligned GPU
+            // slice pointers across chunks and `ExpertPool` does not retain a 3.2 GiB duplicate host copy!
+            let mut batches = [
+                layer_slots[0].begin_put(),
+                layer_slots[1].begin_put(),
+                layer_slots[2].begin_put(),
+            ];
+            for (chunk_idx, chunk) in initial_ids.chunks(16).enumerate() {
+                let slot_base = chunk_idx * 16;
                 let mut batch = Vec::with_capacity(chunk.len());
                 for &eid in chunk {
                     batch.push(pool.read_uncached(layer, eid as usize)?);
                 }
-                for (plane, slots) in layer_slots.iter_mut().enumerate() {
-                    slots.put(device, chunk.iter().copied().zip(batch.iter().map(|w| w[plane].as_slice())))?;
+                for (plane, (slots, put_batch)) in layer_slots.iter_mut().zip(batches.iter_mut()).enumerate() {
+                    slots.put_chunk(
+                        put_batch,
+                        device,
+                        chunk.iter().copied().enumerate().map(|(k, eid)| (slot_base + k, eid, batch[k][plane].as_slice())),
+                    )?;
                 }
+            }
+            for (slots, put_batch) in layer_slots.iter_mut().zip(batches) {
+                slots.finish_put(put_batch, device)?;
             }
             for (slot_idx, &eid) in initial_ids.iter().enumerate() {
                 offload.record_gpu_loaded(layer, eid, slot_idx as u16)?;
