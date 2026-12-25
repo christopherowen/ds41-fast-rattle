@@ -16,7 +16,7 @@ use cuda_device::{
 use cuda_device::{ptx_asm, thread, threadfence, warp};
 use ds41_common::{HIDDEN, Quad, inverse, let_the_next_kernel_start, wait_for_the_kernel_before};
 
-/// The experts' inner elements, in times 16 bytes of codes and in blocks of 32.
+/// The experts' inner elements per 576-wide chunk, in times 16 bytes of codes and in blocks of 32.
 const ROW: usize = 36;
 const BLOCKS: usize = 18;
 /// Four scales of 1.
@@ -56,28 +56,51 @@ fn plain(bytes: &[u8], at: usize) -> [u32; 5] {
     [four(bytes, at), four(bytes, at + 4), four(bytes, at + 8), four(bytes, at + 12), last]
 }
 
-/// The 18 scales of a row of a last layer, filled up with ones. Without `offsets` they are plain. Else a row begins
-/// with how it is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain.
-/// `decode_row_scales_k<18>` (include/ds41_decode_moe_opt.cuh:247).
+/// The 18 scales of chunk `chunk` (`0..CHUNKS`) of a row of a last layer (`18 * CHUNKS` blocks), filled up with ones.
+/// Without `offsets` they are plain. Else a row begins with how it is packed: 1 for a least scale and a bit for each,
+/// 2 for a least scale and two bits for each, or plain.
+/// `decode_row_scales_k<18>` (include/ds41_decode_moe_opt.cuh:247), generalized for `CHUNKS in {1, 2}` (576 / 1152).
 #[inline(always)]
-fn row_scales(bytes: &[u8], offsets: &[u32], row: usize) -> [u32; 5] {
+fn row_scales_chunk<const CHUNKS: usize>(bytes: &[u8], offsets: &[u32], row: usize, chunk: usize) -> [u32; 5] {
     if offsets.len() == 0 {
-        return plain(bytes, row * BLOCKS);
+        return plain(bytes, (row * CHUNKS + chunk) * BLOCKS);
     }
     let at = offsets[row] as usize;
     let kind = bytes[at];
     let byte = |i: usize| bytes[at + i] as u32;
     if kind == 1 {
         let least = byte(1);
-        let last = by_ones(least, byte(4)) & 0xFFFF | 0x7F7F_0000;
-        let (a, b) = (byte(2), byte(3));
-        [by_ones(least, a), by_ones(least, a >> 4), by_ones(least, b), by_ones(least, b >> 4), last]
+        let bits = if chunk == 0 {
+            byte(2) | byte(3) << 8 | byte(4) << 16
+        } else {
+            (byte(4) >> 2) | byte(5) << 6 | byte(6) << 14
+        };
+        let last = by_ones(least, bits >> 16) & 0xFFFF | 0x7F7F_0000;
+        [
+            by_ones(least, bits),
+            by_ones(least, bits >> 4),
+            by_ones(least, bits >> 8),
+            by_ones(least, bits >> 12),
+            last,
+        ]
     } else if kind == 2 {
         let least = byte(1);
-        let last = by_twos(least, byte(6)) & 0xFFFF | 0x7F7F_0000;
-        [by_twos(least, byte(2)), by_twos(least, byte(3)), by_twos(least, byte(4)), by_twos(least, byte(5)), last]
+        if chunk == 0 {
+            let last = by_twos(least, byte(6)) & 0xFFFF | 0x7F7F_0000;
+            [by_twos(least, byte(2)), by_twos(least, byte(3)), by_twos(least, byte(4)), by_twos(least, byte(5)), last]
+        } else {
+            let nibble_byte = |i: usize| (byte(i) >> 4) | ((byte(i + 1) & 0xF) << 4);
+            let last = by_twos(least, byte(10) >> 4) & 0xFFFF | 0x7F7F_0000;
+            [
+                by_twos(least, nibble_byte(6)),
+                by_twos(least, nibble_byte(7)),
+                by_twos(least, nibble_byte(8)),
+                by_twos(least, nibble_byte(9)),
+                last,
+            ]
+        }
     } else {
-        plain(bytes, at + 1)
+        plain(bytes, at + 1 + chunk * BLOCKS)
     }
 }
 
@@ -179,13 +202,18 @@ macro_rules! place_16 {
     }};
 }
 
-/// Copies `$count` rows of the experts' codes from row `$from` on, and fills up with zeros to `$end`.
+/// Copies `$count` rows of one 576-wide chunk (`$chunk` of `$chunks`) of the experts' codes from row `$from` on,
+/// and fills up with zeros to `$end`.
 macro_rules! put_codes {
-    ($x:ident, $codes:ident, $from:expr, $count:expr, $end:expr, $thread:ident) => {
+    ($x:ident, $codes:ident, $from:expr, $count:expr, $end:expr, $chunks:expr, $chunk:expr, $thread:ident) => {
         let mut at = $thread;
         while at < $end * ROW {
             let (row, k) = (at / ROW, at % ROW);
-            let it = if row < $count { $codes[($from + row) * ROW + k] } else { Quad(0, 0, 0, 0) };
+            let it = if row < $count {
+                $codes[(($from + row) * $chunks + $chunk) * ROW + k]
+            } else {
+                Quad(0, 0, 0, 0)
+            };
             place_16!($x[row * 40 + (k ^ row % 8)], it);
             at += 128;
         }
@@ -287,15 +315,15 @@ macro_rules! wire {
     };
 }
 
-/// `dspark_moe_w2_fused_combine_kernel<576, $rows / 16, 2, 3, $wire is ring>` (:1756): the experts' last layer, and the
-/// sums of each row's three experts and the shared one. A task is 64 columns of one expert, and the blocks take them
-/// one after another, by expert. The slots of a row add up in turns: slot k waits until `turns` has k for the row and
-/// its 64 columns, and then lets the next one go on. The last sets it back to 0.
+/// `dspark_moe_w2_fused_combine_kernel<576 * $chunks, $rows / 16, 2, 3, $wire is ring>` (:1756): the experts' last
+/// layer, and the sums of each row's three experts and the shared one. A task is 64 columns of one expert, and the
+/// blocks take them one after another, by expert. The slots of a row add up in turns: slot k waits until `turns` has k
+/// for the row and its 64 columns, and then lets the next one go on. The last sets it back to 0.
 ///
 /// `shared` has the shared expert's results, or nothing. `counter` counts the tasks.
 macro_rules! last_layers {
     (
-        $name:ident, $most:literal rows $subs:tt, at least $blocks:literal,
+        $name:ident, $most:literal rows $subs:tt, chunks $chunks:literal, at least $blocks:literal,
         $wire:ident ($($wired:ident: [$type:ty]),*) ($($number:ident),*)
     ) => {
         #[cuda_module]
@@ -322,6 +350,8 @@ macro_rules! last_layers {
                 static mut ROWS: SharedArray<u32, $most> = SharedArray::UNINIT;
                 static mut SLOTS: SharedArray<u8, $most> = SharedArray::UNINIT;
                 static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
+                const CHUNKS: usize = $chunks;
+                const STRIDE_B: usize = CHUNKS * BLOCKS;
                 let _ = launch;
                 let thread = thread::threadIdx_x() as usize;
                 let (warp, lane) = (thread / 32, thread % 32);
@@ -343,8 +373,8 @@ macro_rules! last_layers {
                     let (mut from, end) = (starts[at] as usize, starts[at + 1] as usize);
                     let expert = active[at] as usize;
                     let weights = w[expert];
-                    if thread < 64 {
-                        let its = row_scales(s[expert], array_of(o, expert), part * 64 + thread);
+                    if CHUNKS == 1 && thread < 64 {
+                        let its = row_scales_chunk::<CHUNKS>(s[expert], array_of(o, expert), part * 64 + thread, 0);
                         each!(K in [0 1 2 3 4] {
                             unsafe { W_SCALES[thread * 5 + K] = its[K] };
                         });
@@ -353,33 +383,59 @@ macro_rules! last_layers {
                         let some = (end - from).min($most);
                         let policy = if from + $most >= end { once } else { again };
                         if thread < some {
-                            let its = plain(scales, (from + thread) * BLOCKS);
                             unsafe {
                                 ROWS[thread] = rows[from + thread];
                                 SLOTS[thread] = slots[from + thread];
-                                each!(K in [0 1 2 3 4] {
-                                    X_SCALES[thread * 5 + K] = its[K];
-                                });
                             }
                         }
-                        put_codes!(X, codes, from, some, some, thread);
-                        let mut held = [Quad(0, 0, 0, 0); 5];
-                        ask_weights!(held, weights, part * 64 * BLOCKS, BLOCKS, policy, thread);
-                        keep_weights!(ROOM, held, thread);
-                        thread::sync_threads();
-                        let mut of_x = [[0u32; 5]; 2];
-                        scales_of_rows!(of_x, $subs, X_SCALES, some, thread);
                         let mut half = 0usize;
                         while half < 2 {
-                            if half == 0 {
-                                ask_weights!(held, weights, (part * 64 + 32) * BLOCKS, BLOCKS, policy, thread);
-                            }
-                            let mut of_w = [0u32; 5];
-                            each!(K in [0 1 2 3 4] {
-                                of_w[K] = unsafe { W_SCALES[(half * 32 + warp * 8 + g) * 5 + K] };
-                            });
                             let mut its = [[0.0f32; 4]; 2];
-                            last_products!(its, $subs, X, ROOM, of_x, of_w, some, thread);
+                            let mut chunk = 0usize;
+                            while chunk < CHUNKS {
+                                if CHUNKS > 1 && thread < 32 {
+                                    let ws = row_scales_chunk::<CHUNKS>(
+                                        s[expert],
+                                        array_of(o, expert),
+                                        part * 64 + half * 32 + thread,
+                                        chunk,
+                                    );
+                                    each!(K in [0 1 2 3 4] {
+                                        unsafe { W_SCALES[(half * 32 + thread) * 5 + K] = ws[K] };
+                                    });
+                                }
+                                if (CHUNKS > 1 || half == 0) && thread < some {
+                                    let xs = plain(scales, ((from + thread) * CHUNKS + chunk) * BLOCKS);
+                                    each!(K in [0 1 2 3 4] {
+                                        unsafe { X_SCALES[thread * 5 + K] = xs[K] };
+                                    });
+                                }
+                                if CHUNKS > 1 || half == 0 {
+                                    put_codes!(X, codes, from, some, some, CHUNKS, chunk, thread);
+                                }
+                                let mut held = [Quad(0, 0, 0, 0); 5];
+                                ask_weights!(
+                                    held,
+                                    weights,
+                                    (part * 64 + half * 32) * STRIDE_B + chunk * BLOCKS,
+                                    STRIDE_B,
+                                    policy,
+                                    thread
+                                );
+                                keep_weights!(ROOM, held, thread);
+                                thread::sync_threads();
+                                let mut of_x = [[0u32; 5]; 2];
+                                scales_of_rows!(of_x, $subs, X_SCALES, some, thread);
+                                let mut of_w = [0u32; 5];
+                                each!(K in [0 1 2 3 4] {
+                                    of_w[K] = unsafe { W_SCALES[(half * 32 + warp * 8 + g) * 5 + K] };
+                                });
+                                last_products!(its, $subs, X, ROOM, of_x, of_w, some, thread);
+                                chunk += 1;
+                                if chunk < CHUNKS {
+                                    thread::sync_threads();
+                                }
+                            }
                             if half == 0 && thread < some {
                                 let (row, slot) = unsafe { (ROWS[thread] as usize, SLOTS[thread] as u32) };
                                 if slot > 0 {
@@ -422,8 +478,6 @@ macro_rules! last_layers {
                             });
                             if half == 0 {
                                 thread::sync_threads();
-                                keep_weights!(ROOM, held, thread);
-                                thread::sync_threads();
                             }
                             half += 1;
                         }
@@ -446,14 +500,24 @@ macro_rules! last_layers {
         }
     };
 }
-last_layers!(last_layers_16, 16 rows [0], at least 4, none () ());
-last_layers!(last_layers_32, 32 rows [0 1], at least 3, none () ());
+last_layers!(last_layers_16, 16 rows [0], chunks 1, at least 4, none () ());
+last_layers!(last_layers_32, 32 rows [0 1], chunks 1, at least 3, none () ());
 last_layers!(
-    last_layers_16_to_ring, 16 rows [0], at least 4,
+    last_layers_16_to_ring, 16 rows [0], chunks 1, at least 4,
     ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
 );
 last_layers!(
-    last_layers_32_to_ring, 32 rows [0 1], at least 3,
+    last_layers_32_to_ring, 32 rows [0 1], chunks 1, at least 3,
+    ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+);
+last_layers!(last_layers_16_1152, 16 rows [0], chunks 2, at least 4, none () ());
+last_layers!(last_layers_32_1152, 32 rows [0 1], chunks 2, at least 3, none () ());
+last_layers!(
+    last_layers_16_to_ring_1152, 16 rows [0], chunks 2, at least 4,
+    ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+);
+last_layers!(
+    last_layers_32_to_ring_1152, 32 rows [0 1], chunks 2, at least 3,
     ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
 );
 
@@ -731,12 +795,13 @@ first_layers!(first_layers_16, false, 16 rows, at least 3);
 first_layers!(#[programmatic_dependent_launch] first_layers_8_early, true, 8 rows, at least 4);
 first_layers!(#[programmatic_dependent_launch] first_layers_16_early, true, 16 rows, at least 3);
 
-/// `dspark_moe_w2_compact_pdl_kernel<$early, $wire is ring, $most>` (:2711): the last layers of the shared expert and
-/// of all others, for up to `$most` rows, and the sums of each row's four. A block has 32 columns, and goes through the
-/// experts one after another. It loads the weights of the next one while it multiplies those of this one.
+/// `dspark_moe_w2_compact_pdl_kernel<$early, $wire is ring, $most, 576 * $chunks>` (:2854): the last layers of the
+/// shared expert and of all others, for up to `$most` rows and `CHUNKS` chunks of 576 inner elements (576 TP4 / 1152
+/// TP2, 0-ULP accumulation), and the sums of each row's four. A block has 32 columns, and goes through the experts one
+/// after another.
 macro_rules! all_last_layers {
     (
-        $(#[$how:meta])? $name:ident, $early:literal, $most:literal rows, at least $blocks:literal,
+        $(#[$how:meta])? $name:ident, $early:literal, $most:literal rows, chunks $chunks:literal, at least $blocks:literal,
         $wire:ident ($($wired:ident: [$type:ty]),*) ($($number:ident),*)
     ) => {
         #[cuda_module]
@@ -748,7 +813,7 @@ macro_rules! all_last_layers {
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
-                shared_codes.len() == 36 * count, shared_scales.len() == 18 * count,
+                shared_codes.len() == 36 * $chunks * count, shared_scales.len() == 18 * $chunks * count,
                 shared_w.len() == 64 * shared_w_scales.len(), sums.len() * 4 == count * width, width <= 32 * grid.x,
             ))]
             pub fn $name(
@@ -767,6 +832,9 @@ macro_rules! all_last_layers {
                 static mut SLOTS: SharedArray<u8, $most> = SharedArray::UNINIT;
                 // For each row the results of the shared expert, and of its own three.
                 static mut RESULTS: SharedArray<f32, { $most * 4 * 34 }, 16> = SharedArray::UNINIT;
+                const CHUNKS: usize = $chunks;
+                const STRIDE_R: usize = CHUNKS * ROW;
+                const STRIDE_B: usize = CHUNKS * BLOCKS;
                 let _ = launch;
                 let thread = thread::threadIdx_x() as usize;
                 let (warp, lane) = (thread / 32, thread % 32);
@@ -784,26 +852,19 @@ macro_rules! all_last_layers {
                         at += 128;
                     }
                     if thread < BLOCKS {
-                        unsafe { SHARED_W_SCALES[thread] = shared_w_scales[block * BLOCKS + thread] };
+                        unsafe { SHARED_W_SCALES[thread] = shared_w_scales[block * STRIDE_B + thread] };
                     }
-                    ask_weights!(held, shared_w, first * ROW, ROW, once, thread);
+                    ask_weights!(held, shared_w, first * STRIDE_R, STRIDE_R, once, thread);
                     keep_weights!(W, held, thread);
                 }
                 if $early {
                     wait_for_the_kernel_before();
                 }
                 if first < width {
-                    put_codes!(X, shared_codes, 0, count, $most, thread);
-                    let mut at = thread;
-                    while at < $most * BLOCKS {
-                        unsafe { SHARED_X_SCALES[at] = if at < count * BLOCKS { shared_scales[at] } else { 127 } };
-                        at += 128;
-                    }
-                    thread::sync_threads();
                     let mut its = [0.0f32; 4];
                     let of_codes = if $most == 8 { lane % 8 } else { lane % 16 };
                     let of_scale = if $most == 8 { g } else { g + t % 2 * 8 };
-                    // Half of the shared expert's inner elements.
+                    // Half of one 576-wide chunk of the shared expert's inner elements.
                     macro_rules! shared_products {
                         ($half:literal) => {
                             each!(K in [0 1 2 3 4 5 6 7 8] {
@@ -822,16 +883,43 @@ macro_rules! all_last_layers {
                             });
                         };
                     }
-                    ask_weights!(held, shared_w, first * ROW + BLOCKS, ROW, once, thread);
-                    shared_products!(0);
-                    thread::sync_threads();
-                    keep_weights!(W, held, thread);
-                    thread::sync_threads();
-                    let experts = (active_count[0] as i32).max(0).min(128) as usize;
-                    if experts > 0 {
-                        ask_weights!(held, w[active[0] as usize], first * BLOCKS, BLOCKS, once, thread);
+                    let mut chunk = 0usize;
+                    while chunk < CHUNKS {
+                        if chunk > 0 {
+                            if thread < BLOCKS {
+                                unsafe {
+                                    SHARED_W_SCALES[thread] =
+                                        shared_w_scales[block * STRIDE_B + chunk * BLOCKS + thread]
+                                };
+                            }
+                            ask_weights!(held, shared_w, first * STRIDE_R + chunk * ROW, STRIDE_R, once, thread);
+                            keep_weights!(W, held, thread);
+                        }
+                        put_codes!(X, shared_codes, 0, count, $most, CHUNKS, chunk, thread);
+                        let mut at = thread;
+                        while at < $most * BLOCKS {
+                            let (r, b) = (at / BLOCKS, at % BLOCKS);
+                            unsafe {
+                                SHARED_X_SCALES[at] = if r < count {
+                                    shared_scales[(r * CHUNKS + chunk) * BLOCKS + b]
+                                } else {
+                                    127
+                                };
+                            }
+                            at += 128;
+                        }
+                        thread::sync_threads();
+                        ask_weights!(held, shared_w, first * STRIDE_R + chunk * ROW + BLOCKS, STRIDE_R, once, thread);
+                        shared_products!(0);
+                        thread::sync_threads();
+                        keep_weights!(W, held, thread);
+                        thread::sync_threads();
+                        shared_products!(1);
+                        chunk += 1;
+                        if chunk < CHUNKS {
+                            thread::sync_threads();
+                        }
                     }
-                    shared_products!(1);
                     if g < count {
                         unsafe {
                             RESULTS[g * 4 * 34 + here] = its[0];
@@ -846,41 +934,61 @@ macro_rules! all_last_layers {
                     }
                     thread::sync_threads();
 
+                    let experts = (active_count[0] as i32).max(0).min(128) as usize;
                     let mut at = 0usize;
                     while at < experts {
                         let (from, end) = (starts[at] as usize, starts[at + 1] as usize);
                         let some = (end - from).min($most);
                         let expert = active[at] as usize;
-                        keep_weights!(W, held, thread);
-                        if thread < 32 {
-                            let its = row_scales(s[expert], array_of(o, expert), first + thread);
-                            each!(K in [0 1 2 3 4] {
-                                unsafe { W_SCALES[thread * 5 + K] = its[K] };
-                            });
-                        }
                         if thread < some {
-                            let its = plain(scales, (from + thread) * BLOCKS);
                             unsafe {
                                 ROWS[thread] = rows[from + thread];
                                 SLOTS[thread] = slots[from + thread];
-                                each!(K in [0 1 2 3 4] {
-                                    X_SCALES[thread * 5 + K] = its[K];
-                                });
                             }
                         }
-                        put_codes!(X, codes, from, some, some, thread);
-                        thread::sync_threads();
-                        if at + 1 < experts {
-                            ask_weights!(held, w[active[at + 1] as usize], first * BLOCKS, BLOCKS, once, thread);
-                        }
-                        let mut of_x = [[0u32; 5]; 1];
-                        scales_of_rows!(of_x, [0], X_SCALES, some, thread);
-                        let mut of_w = [0u32; 5];
-                        each!(K in [0 1 2 3 4] {
-                            of_w[K] = unsafe { W_SCALES[(warp * 8 + g) * 5 + K] };
-                        });
                         let mut its = [[0.0f32; 4]; 1];
-                        last_products!(its, [0], X, W, of_x, of_w, some, thread);
+                        let mut chunk = 0usize;
+                        while chunk < CHUNKS {
+                            ask_weights!(
+                                held,
+                                w[expert],
+                                first * STRIDE_B + chunk * BLOCKS,
+                                STRIDE_B,
+                                once,
+                                thread
+                            );
+                            keep_weights!(W, held, thread);
+                            if thread < 32 {
+                                let ws = row_scales_chunk::<CHUNKS>(
+                                    s[expert],
+                                    array_of(o, expert),
+                                    first + thread,
+                                    chunk,
+                                );
+                                each!(K in [0 1 2 3 4] {
+                                    unsafe { W_SCALES[thread * 5 + K] = ws[K] };
+                                });
+                            }
+                            if thread < some {
+                                let xs = plain(scales, ((from + thread) * CHUNKS + chunk) * BLOCKS);
+                                each!(K in [0 1 2 3 4] {
+                                    unsafe { X_SCALES[thread * 5 + K] = xs[K] };
+                                });
+                            }
+                            put_codes!(X, codes, from, some, some, CHUNKS, chunk, thread);
+                            thread::sync_threads();
+                            let mut of_x = [[0u32; 5]; 1];
+                            scales_of_rows!(of_x, [0], X_SCALES, some, thread);
+                            let mut of_w = [0u32; 5];
+                            each!(K in [0 1 2 3 4] {
+                                of_w[K] = unsafe { W_SCALES[(warp * 8 + g) * 5 + K] };
+                            });
+                            last_products!(its, [0], X, W, of_x, of_w, some, thread);
+                            chunk += 1;
+                            if chunk < CHUNKS {
+                                thread::sync_threads();
+                            }
+                        }
                         if g < some {
                             unsafe {
                                 let to = (ROWS[g] as usize * 4 + SLOTS[g] as usize + 1) * 34 + here;
@@ -920,24 +1028,33 @@ macro_rules! all_last_layers {
 }
 /// Makes the kernels that write to `sums`, and those that write to the ring.
 macro_rules! all_last_layers_both_ways {
-    ($(#[$how:meta])? $early:literal, $few:ident $many:ident $few_to_ring:ident $many_to_ring:ident) => {
-        all_last_layers!($(#[$how])? $few, $early, 8 rows, at least 4, none () ());
-        all_last_layers!($(#[$how])? $many, $early, 16 rows, at least 3, none () ());
+    ($(#[$how:meta])? $early:literal, chunks $chunks:literal, $few:ident $many:ident $few_to_ring:ident $many_to_ring:ident) => {
+        all_last_layers!($(#[$how])? $few, $early, 8 rows, chunks $chunks, at least 4, none () ());
+        all_last_layers!($(#[$how])? $many, $early, 16 rows, chunks $chunks, at least 3, none () ());
         all_last_layers!(
-            $(#[$how])? $few_to_ring, $early, 8 rows, at least 4,
+            $(#[$how])? $few_to_ring, $early, 8 rows, chunks $chunks, at least 4,
             ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
         );
         all_last_layers!(
-            $(#[$how])? $many_to_ring, $early, 16 rows, at least 3,
+            $(#[$how])? $many_to_ring, $early, 16 rows, chunks $chunks, at least 3,
             ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
         );
     };
 }
 all_last_layers_both_ways!(
-    false, all_last_layers_8 all_last_layers_16 all_last_layers_8_to_ring all_last_layers_16_to_ring
+    false, chunks 1, all_last_layers_8 all_last_layers_16 all_last_layers_8_to_ring all_last_layers_16_to_ring
 );
 all_last_layers_both_ways!(
     #[programmatic_dependent_launch]
-    true, all_last_layers_8_early all_last_layers_16_early all_last_layers_8_to_ring_early
+    true, chunks 1, all_last_layers_8_early all_last_layers_16_early all_last_layers_8_to_ring_early
     all_last_layers_16_to_ring_early
+);
+all_last_layers_both_ways!(
+    false, chunks 2, all_last_layers_8_1152 all_last_layers_16_1152 all_last_layers_8_to_ring_1152
+    all_last_layers_16_to_ring_1152
+);
+all_last_layers_both_ways!(
+    #[programmatic_dependent_launch]
+    true, chunks 2, all_last_layers_8_early_1152 all_last_layers_16_early_1152 all_last_layers_8_to_ring_early_1152
+    all_last_layers_16_to_ring_early_1152
 );
