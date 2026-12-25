@@ -71,14 +71,19 @@ What a test does, for each of its cases:
 
 - It runs both kernels twice with different inputs. In the second run the blocks and warps go in the opposite order, so a kernel
   whose result depends on that shows it.
-- The first run has a detector for races. It fails if two warps of a block touch the same byte without a barrier between
-  them, or two blocks at all, and one of them writes. Atomics and volatile accesses don't count. For the C++ it only says so.
+- The first run follows NVIDIA's memory model. For each lane it keeps what that lane knows of the others: up to which
+  instruction of theirs everything has happened before its own next one. It learns that at a barrier of the block or the warp, from
+  an acquire that reads what a release wrote, and from fences around relaxed accesses, each only as far as its scope goes. Two
+  accesses to a byte, one of them a write, need such an order, unless both are atomic. If nothing orders them, that fails for ours, and
+  for the C++ it is printed. Lanes of one warp count too: **a shuffle or a vote orders nothing**, though both make lanes wait.
+- The same run looks at each flag for the CPU or the network card. If a byte that the kernel wrote before isn't ordered before the
+  flag, the card may send the old one. That fails if it isn't so in the C++ as well.
 - The same run looks for loads with `.nc` from a place that the launch also writes to. NVIDIA's memory model leaves these loads
   out, so nothing makes them see the new value, no barrier and no flag either. In ours that fails, and in the C++ it is printed.
   The compiler chooses these loads, so this has to be looked at again when it changes. A kernel that starts before the one before it
   has ended may also read with `.nc` what that one wrote. No test here sees two kernels at once.
-- `handover='...'` says how the blocks hand over what looks like a race: mostly the last one counts the others and goes on alone.
-  It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
+- `handover='...'` says in words how the blocks hand over their results: mostly the last one counts the others and goes on alone.
+  That excuses nothing. It fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
   that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.
   Where the C++ of a test has other buffers, `over=(...)` names those in which our blocks do so in turn.
   If blocks take turns, one may have done it all by chance, and then nobody came after it. So the test looks up to eight more times.
@@ -116,8 +121,8 @@ What a test does, for each of its cases:
   other template arguments by default (`tests/trace/default_variants.txt`) and no test compared those.
 
 What it can't show: how fast a kernel is; what the GPU's `ex2`, `lg2`, `rcp`, `rsqrt`, `sin` and `cos` give, since here they give
-the nearest float (both kernels get the same from them); how a GPU orders two accesses to memory, for which
-`tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both, for which `pairs.py` is there.
+the nearest float (both kernels get the same from them); what a GPU makes of two accesses that
+nothing orders. `tests/litmus` tries small hand-overs in every order that the model allows, and here each kernel runs in one or two; and whether `ptxas` treats a pair that it may fuse the same way in both, for which `pairs.py` is there.
 
 ## Too few blocks
 

@@ -204,6 +204,8 @@ pub mod attend_in_tiles {
             total += warp::shuffle_xor_f32(total, 4);
             total += warp::shuffle_xor_f32(total, 2);
             total += warp::shuffle_xor_f32(total, 1);
+            // All have read the old maximum before the first lane changes it. A shuffle doesn't say so.
+            warp::sync_mask(u32::MAX);
             if key == 0 {
                 unsafe {
                     TOTAL[h] = TOTAL[h].mul_add(decay, total);

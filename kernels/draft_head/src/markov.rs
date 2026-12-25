@@ -436,6 +436,8 @@ macro_rules! best {
                             }
                         }
                         if warp::any_sync(mask, best > before || (best == before && chosen < its)) {
+                            // All have read the best before the first lane changes it. A vote doesn't say so.
+                            warp::sync_mask(mask);
                             let mut other = $wide / 2;
                             while other > 0 {
                                 let score = warp::shuffle_xor_f64_sync(mask, best, other);
@@ -641,6 +643,8 @@ macro_rules! several {
                         let mut left = warp::ballot_sync(mask, beats) & mask;
                         let loses = token >= 0 && !beats;
                         let exponent = if loses { value * unsafe { RESTS[slot + i].by } } else { NONE };
+                        // All have read the last of the best before the first lane changes them.
+                        warp::sync_mask(mask);
                         let mut most = exponent;
                         let mut other = $wide / 2;
                         while other > 0 {

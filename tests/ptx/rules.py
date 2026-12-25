@@ -7,7 +7,7 @@ import numpy as np
 
 import named
 from inputs import tensor_map
-from ptx import LIB, Call, Module, Pair, fixed
+from ptx import LIB, Call, Module, Pair, fixed, fresh
 
 HEAD = '.version 8.6\n.target sm_121a\n.address_size 64\n'
 KERNEL = """
@@ -181,8 +181,9 @@ END:
     ret;
 }}
 """
+APART = 'nothing orders this in the Rust kernel'  # who comes too early reads numbers that others may not have written yet
 OVER = "blocks of the Rust kernel write over what others wrote in count, sum, and those of the C++ don't"
-COUNTS = [('all_four', 'all_four', None, ()), ('all_four', 'each_two', OVER, ()), ('each_two', 'each_two', None, ()),
+COUNTS = [('all_four', 'all_four', None, ()), ('all_four', 'each_two', OVER, ()), ('each_two', 'each_two', APART, ()),
           ('all_four', 'each_two', OVER.replace('count, sum', 'count'), ('sum',))]  # `over` is only for the buffers that it names
 with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
     file.write(HEAD + ''.join(COUNTED.format(name=name, last=last) for name, last in dict(all_four=3, each_two=1).items())); file.flush()
@@ -298,7 +299,7 @@ PLACED = {name: BESIDE.format(name=name, to=to) for name, to in dict(apart='one'
 PLACED.update({f'box_{align}': BOX.format(name=f'box_{align}', align=align) for align in (128, 256, 512, 1024)})
 OTHER = "a tensor copy to an address or of a width that its map doesn't allow"
 # The kernel, what is said of it as a port of itself, and for a box how many bytes its rows have and how many the swizzle is about.
-PLACES = [('apart', None, ()), ('both', 'the Rust kernel races', ()), ('box_128', OTHER, (128, 128)), ('box_512', OTHER, (128, 128)), ('box_1024', None, (128, 128)),
+PLACES = [('apart', None, ()), ('both', 'nothing orders this', ()), ('box_128', OTHER, (128, 128)), ('box_512', OTHER, (128, 128)), ('box_1024', None, (128, 128)),
           ('box_256', OTHER, (64, 64)), ('box_512', None, (64, 64)), ('box_128', OTHER, (32, 32)), ('box_256', None, (32, 32)), ('box_128', None, (128, 0))]
 with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
     file.write(HEAD.replace('8.6', '9.0') + ''.join(PLACED.values())); file.flush()
@@ -404,4 +405,89 @@ for name, (*bodies, right) in {**STILLS, **GAPS}.items():
     with contextlib.redirect_stdout(io.StringIO()) as text: passed = Pair(Module(files[0].name), Module(files[1].name)).check(name, make, seeds=2, flips=0)
     text = text.getvalue(); fine = (passed and ('in C++, a load with .nc' in text) == (name == 'original_too')) if right is None else not passed and right in text; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} {"still" if name in STILLS else "gap"}: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS)) - bad} of {all} cases'); sys.exit(bool(bad))
+
+# What NVIDIA's memory model says of hand-overs, for each lane: `None` if all is in order, or what the note has in it. Every lane of a block writes its number to
+# `numbers`, then the blocks count themselves, and the last one reads what the others wrote.
+ORDER = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .b32 %r<16>;
+    .reg .b64 %rd<16>;
+    .reg .pred %p<8>;
+    .shared .align 8 .b8 {name}_near[1024];
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd9, [{name}_param_2];
+    mov.u32 %r1, %tid.x;
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %nctaid.x;
+    mov.u32 %r4, %ntid.x;
+    mad.lo.s32 %r5, %r2, %r4, %r1;
+    mul.wide.u32 %rd5, %r5, 4;
+    add.s64 %rd3, %rd1, %rd5;
+    mul.wide.u32 %rd6, %r1, 4;
+    add.s64 %rd4, %rd1, %rd6;
+    add.s64 %rd7, %rd2, %rd6;
+    mov.u64 %rd8, {name}_near;
+    add.s64 %rd8, %rd8, %rd6;
+    setp.eq.u32 %p1, %r1, 0;
+    sub.s32 %r6, %r3, 1;
+    mov.u32 %r7, 0;
+    {body}
+$END:
+    ret;
+}}
+"""
+WRITE, READ = 'st.global.u32 [%rd3], %r5;', 'ld.global.u32 %r9, [%rd4]; st.global.u32 [%rd7], %r9;'
+def last(count, before='bar.sync 0;', after='', share='bar.sync 0; ld.shared.u32 %r7, [{name}_near];'):
+    """The first lane counts the block, and says in shared memory whether it's the last."""
+    return f'{WRITE} {before} @%p1 {count.replace(";", "; @%p1", count.count(";") - 1)} {after} @%p1 st.shared.u32 [{{name}}_near], %r7; {share} setp.ne.u32 %p2, %r7, %r6; @%p2 bra $END; {READ}'
+ADD = 'atom{}.global.add.u32 %r7, [%rd9], 1;'
+TURN = '$L1: {} setp.ne.u32 %p2, %r7, %r2; @%p2 bra $L1; bar.sync 0; ld.global.u32 %r8, [%rd4]; add.s32 %r8, %r8, 1; st.global.u32 [%rd4], %r8; bar.sync 0; add.s32 %r9, %r2, 1; {}'
+ORDERS = dict(
+    last=(last(ADD.format('.acq_rel.gpu')), None),
+    last_acquires=(last(ADD.format('.acquire.gpu')), 'block'),
+    last_releases=(last(ADD.format('.release.gpu')), 'block'),
+    last_relaxed=(last(ADD.format('.relaxed.gpu')), 'block'),
+    last_near=(last(ADD.format('.acq_rel.cta')), 'block'),
+    fences=(last('fence.acq_rel.gpu; ' + ADD.format('.relaxed.gpu') + ' fence.acq_rel.gpu;'), None),
+    fences_full=(last('membar.gl; ' + ADD.format('.relaxed.gpu') + ' membar.sys;'), None),
+    fence_before=(last('fence.acq_rel.gpu; ' + ADD.format('.relaxed.gpu')), 'block'),
+    fence_after=(last(ADD.format('.relaxed.gpu') + ' fence.acq_rel.gpu;'), 'block'),
+    fences_near=(last('fence.acq_rel.cta; ' + ADD.format('.relaxed.gpu') + ' fence.acq_rel.cta;'), 'block'),
+    # Full fences are all in one order. With one in each lane on both sides, the counter may be relaxed. With weaker ones it may not.
+    full_fences=(last(ADD.format('.relaxed.gpu'), before='membar.gl; bar.sync 0;', share='bar.sync 0; membar.gl; ld.shared.u32 %r7, [{name}_near];'), None),
+    weak_fences=(last(ADD.format('.relaxed.gpu'), before='fence.acq_rel.gpu; bar.sync 0;', share='bar.sync 0; fence.acq_rel.gpu; ld.shared.u32 %r7, [{name}_near];'), 'block'),
+    full_and_weak=(last(ADD.format('.relaxed.gpu'), before='membar.gl; bar.sync 0;', share='bar.sync 0; fence.acq_rel.gpu; ld.shared.u32 %r7, [{name}_near];'), 'block'),
+    full_before=(last(ADD.format('.relaxed.gpu'), before='membar.gl; bar.sync 0;'), 'block'),
+    full_after=(last(ADD.format('.relaxed.gpu'), share='bar.sync 0; membar.gl; ld.shared.u32 %r7, [{name}_near];'), 'block'),
+    full_near=(last(ADD.format('.relaxed.gpu'), before='membar.cta; bar.sync 0;', share='bar.sync 0; membar.cta; ld.shared.u32 %r7, [{name}_near];'), 'block'),
+    # A fence hands on what its lane did, and what it knows of others.
+    fence_of_one=(last('fence.acq_rel.gpu; ' + ADD.format('.relaxed.gpu') + ' fence.acq_rel.gpu;', before=''), 'block'),
+    counts_too_early=(last(ADD.format('.acq_rel.gpu'), before=''), 'block'),
+    warp_only=(last(ADD.format('.acq_rel.gpu'), before='bar.warp.sync 0xffffffff;'), 'block'),
+    # The others see the lane's word before a vote, but not what it knows.
+    vote=(last(ADD.format('.acq_rel.gpu'), share='bar.warp.sync 0xffffffff; ld.shared.u32 %r7, [{name}_near];'), 'thread'),
+    # Turns: each block adds to the same numbers.
+    turns=(TURN.format('ld.acquire.gpu.global.u32 %r7, [%rd9];', '@%p1 st.release.gpu.global.u32 [%rd9], %r9;'), None),
+    turns_relaxed=(TURN.format('ld.relaxed.gpu.global.u32 %r7, [%rd9];', '@%p1 st.release.gpu.global.u32 [%rd9], %r9;'), 'block'),
+    turns_volatile=(TURN.format('ld.volatile.global.u32 %r7, [%rd9];', '@%p1 st.volatile.global.u32 [%rd9], %r9;'), 'block'),
+    turns_fenced=(TURN.format('ld.volatile.global.u32 %r7, [%rd9]; fence.acq_rel.gpu;', '@%p1 fence.acq_rel.gpu; @%p1 st.volatile.global.u32 [%rd9], %r9;'), None),
+    turns_fenced_late=(TURN.format('ld.volatile.global.u32 %r7, [%rd9]; fence.acq_rel.gpu;', '@%p1 st.volatile.global.u32 [%rd9], %r9; @%p1 fence.acq_rel.gpu;'), 'block'),
+    turns_plain=(TURN.format('ld.acquire.gpu.global.u32 %r7, [%rd9];', '@%p1 st.global.u32 [%rd9], %r9;'), 'block'),
+    # Lanes of one warp.
+    lanes=('st.shared.u32 [%rd8], %r5; bar.warp.sync 0xffffffff; xor.b32 %r8, %r1, 1; mul.wide.u32 %rd10, %r8, 4; mov.u64 %rd11, {name}_near; add.s64 %rd11, %rd11, %rd10; ld.shared.u32 %r9, [%rd11]; st.global.u32 [%rd3], %r9;', None),
+    lanes_shuffle=('st.shared.u32 [%rd8], %r5; shfl.sync.xor.b32 %r8, %r1, 1, 31, 0xffffffff; mul.wide.u32 %rd10, %r8, 4; mov.u64 %rd11, {name}_near; add.s64 %rd11, %rd11, %rd10; ld.shared.u32 %r9, [%rd11]; st.global.u32 [%rd3], %r9;', 'shared+'),
+    flag_near=('@%p1 st.shared.u32 [{name}_near], %r5; @%p1 st.release.cta.shared.u32 [{name}_near+4], 1; $L1: ld.acquire.cta.shared.u32 %r7, [{name}_near+4]; setp.eq.u32 %p2, %r7, 0; @%p2 bra $L1; ld.shared.u32 %r9, [{name}_near]; st.global.u32 [%rd3], %r9;', None),
+    flag_near_relaxed=('@%p1 st.shared.u32 [{name}_near], %r5; @%p1 st.release.cta.shared.u32 [{name}_near+4], 1; $L1: ld.relaxed.cta.shared.u32 %r7, [{name}_near+4]; setp.eq.u32 %p2, %r7, 0; @%p2 bra $L1; ld.shared.u32 %r9, [{name}_near]; st.global.u32 [%rd3], %r9;', 'shared+'),
+)
+for name, (body, right) in ORDERS.items():
+    near = name.startswith('flag_near')
+    if near: body = '@%p1 st.shared.u32 [{name}_near+4], 0; bar.sync 0; ' + body
+    with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+        file.write(HEAD + ORDER.format(name=name, body=body.replace('{name}', name))); file.flush(); notes = set()
+        for seed in range(2):
+            mine = dict(numbers=np.zeros(4 * 1024, np.uint8), out=np.zeros(1024, np.uint8), count=np.zeros(4, np.uint8)); module = Module(file.name)
+            module.run(name, 4, 64, [*mine], {n: fresh(b) for n, b in mine.items()}, races=True, reverse=seed == 1, seed=seed, jobs=1); notes |= {n for n in module.notes.split('\n') if n.startswith('unordered')}
+    fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} order: {name}: ' + (min(notes) if notes else 'in order'))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS)) - bad} of {all} cases'); sys.exit(bool(bad))

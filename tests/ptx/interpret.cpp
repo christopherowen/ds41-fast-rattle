@@ -144,12 +144,13 @@ enum Op : u8 {
     O_AND, O_OR, O_XOR, O_NOT, O_CNOT, O_SHL, O_SHR, O_SHFL, O_SHFR, O_PRMT, O_BFE, O_BFI, O_BFIND, O_BREV, O_POPC, O_CLZ, O_LOP3, O_SAD,
     O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_ISSPACE, O_DP4A, O_DP2A,
     O_CVTA_TO, O_CVTA_FROM, O_LD, O_ST, O_LDP, O_STP, O_ATOM, O_BRA, O_BRX, O_RET, O_TRAP, O_BAR, O_BARRED, O_WARPBAR, O_SHFLSYNC, O_VOTE, O_REDUX,
-    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY, O_BEFORE, O_NEXT };
+    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY, O_BEFORE, O_NEXT, O_FENCE };
 enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
 enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS };
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
 struct Ins {
     Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false, still = false;  // `still`: a load with .nc, see `changes`
+    u8 sem = 0, reach = 0;  // 1 for an acquire, 2 for a release, 3 for both, 7 for a full fence, and whom they reach: 1 the block, 2 the cluster, 3 the GPU, 4 the system
     int keep = -1; struct Way { int keep = -1; u8 sign = 0; bool open = false, exact = false; int from = -1; } ways[2];  // for `fuse_pairs`
     u8 way = 0; size_t at = 0; std::atomic<u32> rounded{0};  // which product `px_ways` fuses this sum with, its place in the module's text, and how often fusing mattered
     int guard = -1; bool gneg = false; int dw = 4;
@@ -159,7 +160,7 @@ struct Ins {
     Ins() = default;
     Ins(const Ins& o) { *this = o; }
     Ins& operator=(const Ins& o) {
-        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; still = o.still; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
+        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; still = o.still; sem = o.sem; reach = o.reach; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
         guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra; way = o.way; at = o.at;
         text = o.text; scope = o.scope; label = o.label; return *this;
     }
@@ -177,7 +178,7 @@ struct Program {
     // Keep each lane's host base aligned for atomic accesses without expanding PTX bounds.
     u64 local_stride() const { return (local_bytes + 15) / 16 * 16; }
     string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants; struct Named { int at, n; u64 mask; }; vector<Named> registers;
-    std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0, grain = 4; int reqntid[3] = {0, 0, 0};
+    std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0, fine = 4; int reqntid[3] = {0, 0, 0};
     std::map<string, u64> shared_at;
 };
 
@@ -369,7 +370,7 @@ struct Compiler {
         if (v.open) { open_align = std::max(open_align, v.align); return p.shared_at[name] = ~0ull; }  // after all others, see finish
         u64 align = v.align;
         for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = n;
-        if (m.unlucky) p.grain = std::min(p.grain, align);  // arrays may begin in the middle of a word now
+        if (m.unlucky) p.fine = std::min(p.fine, align);  // arrays may begin in the middle of a word now
         u64 at = aligned(p.shared_bytes, align, m.unlucky); p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
     u64 open_align = 1;
@@ -539,7 +540,8 @@ struct Compiler {
         I.t = ts.empty() ? NONE : ts.back(); I.ftz = has("ftz"); I.sat = has("sat"); I.integral = has("rni") || has("rzi") || has("rmi") || has("rpi");
         for (auto x : w) { if (x == "rz" || x == "rzi") I.rnd = RZ; if (x == "rm" || x == "rmi") I.rnd = RM; if (x == "rp" || x == "rpi") I.rnd = RP; }
         I.soft = has("volatile") || has("relaxed") || has("acquire") || has("release") || has("seq_cst") || k == "atom" || k == "red" || k == "mbarrier";
-        I.still = k == "ld" && has("nc");
+        I.still = k == "ld" && has("nc"); I.sem = has("acquire") ? 1 : has("release") ? 2 : has("acq_rel") || has("sc") ? 3 : 0;
+        I.reach = has("cta") || has("shared") || has("shared::cta") ? 1 : has("cluster") ? 2 : has("sys") || has("volatile") ? 4 : 3;
         for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared" || x == "shared::cta") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
         T dt = NONE;
         auto simple = [&](Op op, size_t from = 1) {
@@ -659,6 +661,7 @@ struct Compiler {
         if (k == "discard") { I.op = O_DISCARD; I.extra = {address(o[0], I.off, GLOBAL)}; I.s = {source(o[1])}; emit(I); return; }
         if (k == "prefetch") { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GENERIC)}; I.s = {constant(1)}; emit(I); return; }
         if (k == "griddepcontrol") { I.op = has("wait") ? O_BEFORE : O_NEXT; emit(I); return; }
+        if ((k == "membar" || k == "fence") && !has("proxy")) { I.op = O_FENCE; I.sem = k == "membar" || has("sc") ? 7 : 3; emit(I); return; }
         if (k == "membar" || k == "fence" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
         if (k == "createpolicy") { I.op = O_MOV; I.t = B64; I.d = {dest(o[0], &dt)}; I.dw = 8; I.s = {constant(0)}; emit(I); return; }
         fail("unknown instruction " + string(opc));
@@ -707,23 +710,45 @@ static void fuse_pairs(Program& p) {
 
 Program& Module::program(const string& name) {
     std::lock_guard<std::mutex> g(lock); auto& p = programs[name];
-    if (!p) { auto q = std::make_unique<Program>(); q->name = name; if (!entries.count(name)) fail("no kernel " + name); Compiler c(*this, *q); c.entry(name); fuse_pairs(*q); p = std::move(q); }
+    if (!p) { auto q = std::make_unique<Program>(); q->name = name; if (!entries.count(name)) fail("no kernel " + name); Compiler c(*this, *q); c.entry(name); fuse_pairs(*q); for (auto& i : q->code) if ((i.op == O_LD || i.op == O_ST) && (i.sp == SHARED || i.sp == GENERIC)) q->fine = std::min(q->fine, u64(bytes_of(i.t))); p = std::move(q); }
     return *p;
 }
 
 // ---------------------------------------------------------------- running
-struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; u8* ways = nullptr; u32 *still = nullptr, *changed = nullptr; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
+// Who knows of what, by NVIDIA's memory model (section 8 of the PTX manual), for each lane. A lane counts its steps, and a new one begins with each
+// thing that hands on what it did. A `Page` has for each thread of a block the step before which somebody knows all it did, and `Far` a page for each block.
+using Page = vector<u32>; using PageP = std::shared_ptr<const Page>; using Far = vector<PageP>; using FarP = std::shared_ptr<const Far>;
+static PageP both(const PageP& a, const PageP& b) {
+    if (a == b || !b) return a; if (!a) return b;
+    bool less = false, more = false; for (size_t k = 0; k < a->size(); ++k) { less |= (*a)[k] < (*b)[k]; more |= (*a)[k] > (*b)[k]; }
+    if (!less) return a; if (!more) return b;
+    auto it = std::make_shared<Page>(*a); for (size_t k = 0; k < it->size(); ++k) (*it)[k] = std::max((*it)[k], (*b)[k]); return it;
+}
+static FarP both(const FarP& a, const FarP& b) {
+    if (a == b || !b) return a; if (!a) return b;
+    vector<std::pair<size_t, PageP>> other; bool more = false; for (size_t k = 0; k < a->size(); ++k) if ((*a)[k] != (*b)[k]) { auto it = both((*a)[k], (*b)[k]); more |= it != (*b)[k]; if (it != (*a)[k]) other.push_back({k, it}); }
+    if (other.empty()) return a; if (!more) return b;
+    auto it = std::make_shared<Far>(*a); for (auto& [k, page] : other) (*it)[k] = page; return it;
+}
+struct Past { PageP near; FarP far; u32 step = 0; FarP all; bool system = false; };  // what a lane knew at its last fence, `all` as one thing, and whether the fence was for the system
+struct Knows { u32 step = 1; PageP near; FarP far, last; Past gave[2]; FarP saw[2], fenced, met; };  // `gave` and `saw` at fences for the block and for the GPU: what a later write hands on, and what earlier reads saw, which counts from the next fence
+// All full fences (`membar`) of a grid happen in one order. If a lane wrote a word after one, and another lane read it, then a full fence after the read comes
+// after the first, and knows all that the first knew. The writing and reading may be relaxed. `fenced` is what those fences knew that come before this lane's
+// place, by barriers of its block, and `met` what those knew that came before a write which it, or a lane before it, has seen.
+struct Word { FarP far, near, fenced; int by = -1, block = -1; };  // what is handed on with the value of a word: for all, by this block or by several (-2), and for one block alone
+struct Seen { u32 era = 0; vector<u64> by; };  // the lanes that read some bytes since the last write, but for those that all lanes know of since a barrier
+struct Buffer { u64 at, size; bool writable; string name; u64* wrote = nullptr; u8* both = nullptr; int early = 0; u8* ways = nullptr; u32 *still = nullptr, *changed = nullptr; std::unordered_map<u64, Seen> seen; };  // `both`: whether the launch writes a byte, so that its readers matter too. `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
 struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
     vector<Copy> copies; int groups[32] = {}; u32 carry = 0; u32 waited = 0;  // `waited` has the lanes that waited for the kernel before
-    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0; u32 phase = 1;  // `phase` is the number of the last barrier it passed
+    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0; 
+    vector<Knows> knows;
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };
-// `known` has for each two warps the number of the last barrier of the second of which the first knows, by barriers that they or others passed together.
-// `handed` has the same for a barrier in shared memory: what those know who arrived in this phase, and in the one that ended last.
-// `read` has for each four bytes of shared memory and each warp the number of the last barrier it had passed when it read them.
-struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote; vector<u32> read; u32 phase = 1; vector<u32> known; int index = 0; std::map<u64, vector<Copy>> bulk; std::map<u32, std::array<vector<u32>, 2>> handed; bool made = false; u32 cta[3]; };
+// `wrote` and `seen` say who touched each byte of shared memory, `words` what its flags hand on, and `ends` what a barrier there does: what those know who
+// arrived in this phase, and in the one that ended last. `era` is the number of the last barrier that all lanes passed.
+struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote; int index = 0; std::map<u64, vector<Copy>> bulk; bool made = false; u32 cta[3]; u32 era = 1; vector<Seen> seen; std::unordered_map<u64, Word> words; std::map<u32, std::array<FarP, 2>> ends; };
 // `swizzle` has the bytes in which a row's parts of 16 bytes change places, or 0.
 struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; u32 swizzle, unused; };
 
@@ -740,7 +765,7 @@ struct Trace {
 static Trace g_trace;
 
 struct Run {
-    Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1, fuse = 0; bool reverse = false, races = false; u64 seed = 0;
+    Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1, fuse = 0; bool reverse = false, races = false, brief = false; int weak = -1; u64 seed = 0;
     std::atomic<u64> done_ins{0}; std::mutex lock; string error; std::atomic<bool> stop{false}; std::set<string> notes; std::atomic<int> finished{0};
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
@@ -762,48 +787,97 @@ struct Run {
     [[noreturn]] void bad(const Ins& i, const Block& b, const Warp& w, int lane, const string& what) {
         char at[160]; snprintf(at, sizeof at, " [block %u,%u,%u warp %d lane %d]", b.cta[0], b.cta[1], b.cta[2], w.id, lane); fail(what + at + " at `" + i.text.substr(0, 220) + "` (instruction " + std::to_string(&i - p.code.data()) + ")");
     }
-    // Who touched each byte last, as the block, the warp and the number of the last barrier it had passed. Two warps of a block
-    // are in order if a barrier of both is between them, also one in shared memory, and two blocks never are. Accesses that are atomic or volatile don't count,
-    // so a kernel that hands data over with a flag gets a note that someone has to judge.
-    static u64 mark(const Block& b, const Warp& w) { return u64(b.index + 1) << 32 | u64(w.id) << 24 | (w.phase & 0xFFFFFF); }
-    // Whether nothing orders what was done at `a` before what the warp does now. Warp 255 stands for several.
-    static bool apart(u64 a, const Block& b, const Warp& w) {
-        if (!a) return false;
-        if (a >> 32 != u64(b.index + 1)) return true;
-        u32 its = a >> 24 & 0xFF, phase = a & 0xFFFFFF; size_t n = b.warps.size(); const u32* known = &b.known[w.id * n];
-        if (its != 0xFF) return its != u32(w.id) && known[its] <= phase;
-        for (size_t v = 0; v < n; ++v) if (v != size_t(w.id) && known[v] <= phase) return true;
-        return false;
-    }
-    void touch(const Ins& i, const Block& b, const Warp& w, int lane, u64* wrote, u64* read, u64 at, u64 n, bool write, const string& where) {
-        constexpr u64 BLOCKS = ~0ull, WARPS = 0xFFull << 24; u64 me = mark(b, w);  // many blocks, and many warps of one
-        if (write) for (u64 k = at; k < at + n; ++k) if (u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED); last && last >> 32 != me >> 32) { std::lock_guard<std::mutex> g(lock); notes.insert("over " + where); break; }
-        for (u64 k = at; k < at + n; ++k) {
-            u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED), seen = __atomic_load_n(&read[k], __ATOMIC_RELAXED); bool after = apart(last, b, w);
-            if (after || (write && apart(seen, b, w))) {
-                u64 it = after ? last : seen; string who = it == BLOCKS ? "other blocks" : "block " + std::to_string(int(it >> 32) - 1) + ((it & WARPS) == WARPS ? " warps" : " warp " + std::to_string(it >> 24 & 255));
-                note_race(i, "race: block " + std::to_string(b.index) + " warp " + std::to_string(w.id) + " lane " + std::to_string(lane) + (write ? " writes" : " reads") + " what " + who + (after ? " wrote" : " read") + ", at " + where + "+" + std::to_string(k) + " in `" + i.text.substr(0, 120) + "`"); return;
-            }
-            if (write) __atomic_store_n(&wrote[k], me, __ATOMIC_RELAXED);
-            else if (seen != me && seen != BLOCKS) __atomic_store_n(&read[k], seen && seen >> 32 != me >> 32 ? BLOCKS : apart(seen, b, w) ? (me & ~0xFFFFFFull) | WARPS | std::max(me & 0xFFFFFF, seen & 0xFFFFFF) : me, __ATOMIC_RELAXED);
-        }
-    }
-    // The same for shared memory, where each warp that read is known.
-    void touch_shared(const Ins& i, Block& b, const Warp& w, int lane, u64 at, u64 n, bool write) {
-        const size_t all = b.warps.size(); const u32* known = &b.known[w.id * all]; u64 me = mark(b, w);
-        auto race = [&](int its, const char* what, u64 k) { string of = " block " + std::to_string(b.index) + " warp "; note_race(i, "race:" + of + std::to_string(w.id) + " lane " + std::to_string(lane) + (write ? " writes" : " reads") + " what" + of + std::to_string(its) + what + ", at shared+" + std::to_string(k) + " in `" + i.text.substr(0, 120) + "`"); };
-        for (u64 k = at; k < at + n; ++k) { if (apart(b.wrote[k], b, w)) return race(b.wrote[k] >> 24 & 255, " wrote", k); if (write) b.wrote[k] = me; }
-        for (u64 k = at / p.grain; k <= (at + n - 1) / p.grain; ++k) {
-            u32* its = &b.read[k * all]; if (!write) { its[w.id] = w.phase; continue; }
-            for (size_t v = 0; v < all; ++v) if (v != size_t(w.id) && its[v] && known[v] <= its[v]) return race(int(v), " read", k * p.grain);
-        }
-    }
-    std::set<const Ins*> raced; int race_count = 0;
-    void note_race(const Ins& i, const string& s) { std::lock_guard<std::mutex> g(lock); ++race_count; if (raced.insert(&i).second && raced.size() <= 6) notes.insert(s); }
+    std::set<const Ins*> raced;
+    void note_race(const Ins& i, const string& s) { std::lock_guard<std::mutex> g(lock); if (raced.insert(&i).second && raced.size() <= 6) notes.insert(s); }
     void fill(Ins& i, Block& b, Warp& w, int lane, u64 to, u64 n) { for (u64 q = 0; q < n; ) { u64 k = n - q >= 16 ? 16 : n - q >= 8 ? 8 : 4; memset(mem(i, b, w, lane, SHARED, to + q, k, true), 0xA5, k); q += k; } }
     void finish(Ins& i, Block& b, Warp& w, const Copy& c, bool check) {
         u8* to = check ? mem(i, b, w, c.lane, SHARED, c.to, c.size, true) : b.shared.data() + c.to; memset(to, 0, c.size);
-        if (c.have) memcpy(to, mem(i, b, w, c.lane, GLOBAL, c.from, c.have, false), c.have);
+        quiet = true; if (c.have) memcpy(to, mem(i, b, w, c.lane, GLOBAL, c.from, c.have, false), c.have); quiet = false;  // `meet` looked when the lane asked
+    }
+    // Who touched each byte, as the block, the thread and its step. It's a race if one of two writes, they aren't both atomic or volatile, and the second doesn't
+    // know of the first: from a barrier, or from a flag or a counter that hands it on. A shuffle or a vote hands on nothing.
+    static constexpr u64 SOFT = 1ull << 29;
+    std::recursive_mutex order; std::unordered_map<u64, Word> words; static thread_local bool quiet; FarP rung;  // what is handed on with flags for the CPU and the network card
+    static u64 step(const Ins& i, const Block& b, const Warp& w, int lane) { return u64(b.index + 1) << 40 | u64(w.id * 32 + lane) << 30 | (i.soft ? SOFT : 0) | w.knows[lane].step; }
+    static bool knows(const Block& b, const Warp& w, int lane, u64 it) {
+        const int block = int(it >> 40) - 1, thread = int(it >> 30 & 1023); const u32 at = it & (SOFT - 1); auto& k = w.knows[lane];
+        if (block == b.index) return thread == w.id * 32 + lane || (k.near && (*k.near)[thread] > at);
+        return k.far && (*k.far)[block] && (*(*k.far)[block])[thread] > at;
+    }
+    void apart(const Ins& i, const Block& b, const Warp& w, int lane, bool write, u64 it, const char* what, const string& where) {
+        note_race(i, "unordered: block " + std::to_string(b.index) + " thread " + std::to_string(w.id * 32 + lane) + (write ? " writes" : " reads") + " what block " + std::to_string(int(it >> 40) - 1) + " thread " + std::to_string(it >> 30 & 1023) + what + ", at " + where + " in `" + i.text.substr(0, 120) + "`");
+    }
+    bool reads(const Ins& i, const Block& b, const Warp& w, int lane, Seen& seen, u64 me, bool write, const string& where) {
+        const bool soft = me & SOFT; size_t left = 0;
+        for (u64 it : seen.by) {
+            if (it >> 30 == me >> 30 && (it & SOFT) == (me & SOFT)) continue;
+            bool known = knows(b, w, lane, it); if (write && !known && !(soft && it & SOFT)) { apart(i, b, w, lane, write, it, " read", where); return false; }
+            if (!known) seen.by[left++] = it;
+        }
+        seen.by.resize(left); if (!write) seen.by.push_back(me); return true;
+    }
+    void meet(const Ins& i, const Block& b, const Warp& w, int lane, Buffer& q, u64 at, u64 n, bool write) {
+        std::lock_guard<std::recursive_mutex> g(order); const u64 me = step(i, b, w, lane);
+        if (write && !i.soft) for (u64 k = at; k < at + n; ++k) if (u64 last = q.wrote[k]; last && !(last & SOFT) && last >> 40 != me >> 40) { std::lock_guard<std::mutex> h(lock); notes.insert("over " + q.name); break; }
+        for (u64 k = at; k < at + n; ++k) {
+            if (u64 last = q.wrote[k]; last && !(i.soft && last & SOFT) && !knows(b, w, lane, last)) return apart(i, b, w, lane, write, last, " wrote", q.name + "+" + std::to_string(k));
+            if (write) { if (auto it = q.seen.find(k); it != q.seen.end()) { if (!reads(i, b, w, lane, it->second, me, true, q.name + "+" + std::to_string(k))) return; if (it->second.by.empty()) q.seen.erase(it); } q.wrote[k] = me; }
+            else if (q.both[k]) reads(i, b, w, lane, q.seen[k], me, false, "");
+        }
+    }
+    void meet_shared(const Ins& i, Block& b, const Warp& w, int lane, u64 at, u64 n, bool write) {
+        const u64 me = step(i, b, w, lane); auto where = [&](u64 k) { return "shared+" + std::to_string(k); };
+        for (u64 k = at; k < at + n; ++k) { if (u64 last = b.wrote[k]; last && !(i.soft && last & SOFT) && !knows(b, w, lane, last)) return apart(i, b, w, lane, write, last, " wrote", where(k)); if (write) b.wrote[k] = me; }
+        for (u64 k = at / p.fine; k <= (at + n - 1) / p.fine; ++k) {
+            auto& it = b.seen[k]; if (it.era != b.era) { it.era = b.era; it.by.clear(); }
+            if (!write && !it.by.empty() && it.by.back() == me) continue;
+            if (!reads(i, b, w, lane, it, me, write, where(k * p.fine))) return;
+        }
+    }
+    FarP all(const Block& b, int thread, const PageP& near, const FarP& far, u32 step) {
+        auto page = near ? std::make_shared<Page>(*near) : std::make_shared<Page>(threads_in_block, 0); (*page)[thread] = step;
+        auto it = far ? std::make_shared<Far>(*far) : std::make_shared<Far>(size_t(grid[0]) * grid[1] * grid[2]); (*it)[b.index] = page; return it;
+    }
+    static void learn(const Block& b, Knows& k, const FarP& it) { if (it && it != k.last) { k.last = it; k.near = both(k.near, (*it)[b.index]); k.far = both(k.far, it); } }
+    // What a word hands on that a lane has read or written with an order, or volatile. `order` is locked.
+    void pass(const Ins& i, Block& b, Warp& w, int lane, Space sp, u64 a, bool read, bool write) {
+        const bool shared = sp == SHARED || (a & TAG_MASK) == TAG_SHARED, wide = i.reach >= 3; const u8 sem = weak == int(&i - p.code.data()) ? 0 : i.sem; if (!shared && a & TAG_MASK) return;
+        Word& at = shared ? b.words[u32(a)] : words[a]; Knows& k = w.knows[lane];
+        if (read) {
+            const bool own = at.by == b.index; FarP near = at.block == b.index ? at.near : nullptr;
+            if (sem & 1) { if (wide || own) learn(b, k, at.far); learn(b, k, near); }
+            else { if (own) k.saw[0] = both(k.saw[0], at.far); else if (wide) k.saw[1] = both(k.saw[1], at.far); k.saw[0] = both(k.saw[0], near); }
+            if (wide) k.met = both(k.met, at.fenced);
+        }
+        if (!write) return;
+        FarP give[2]; const int thread = w.id * 32 + lane;
+        if (sem & 2) { ++k.step; give[wide] = all(b, thread, k.near, k.far, k.step); }
+        else for (int q = 0; q <= int(wide); ++q) if (auto& it = k.gave[q]; it.step) { if (!it.all) it.all = all(b, thread, it.near, it.far, it.step); give[q] = it.all; }
+        if (!shared && i.reach == 4 && give[1] && (sem & 2 || k.gave[1].system)) rung = both(rung, give[1]);
+        if (!read) at = Word();
+        if (wide) at.fenced = both(at.fenced, k.fenced);
+        if (give[1]) { at.by = at.far && at.by != b.index ? -2 : b.index; at.far = both(at.far, give[1]); }
+        if (give[0] && give[0] != give[1]) { at.near = at.block == b.index ? both(at.near, give[0]) : give[0]; at.block = b.index; }
+    }
+    void fence(const Block& b, Warp& w, int lane, int reach, bool full) {
+        const bool wide = reach >= 3;
+        Knows& k = w.knows[lane]; learn(b, k, k.saw[0]); k.saw[0] = nullptr; if (wide) { learn(b, k, k.saw[1]); k.saw[1] = nullptr; }
+        if (wide && full) { learn(b, k, k.met); k.met = nullptr; }
+        ++k.step; k.gave[0] = {k.near, k.far, k.step, nullptr, reach == 4}; if (wide) k.gave[1] = k.gave[0];
+        if (wide && full) { auto it = all(b, w.id * 32 + lane, k.near, k.far, k.step); k.gave[1].all = k.gave[0].all = it; k.fenced = both(k.fenced, it); }
+    }
+    // What a launch wrote and rang for, but not in order. Only the buffers that the CPU or the card reads matter, and the caller knows them.
+    void unsent() {
+        if (!rung) return;
+        for (auto& q : bufs) if (q.wrote) { u64 n = 0, first = 0; for (u64 k = 0; k < q.size; ++k) if (u64 it = q.wrote[k]; it && !(it & SOFT)) { auto& page = (*rung)[(it >> 40) - 1]; if (!page || (*page)[it >> 30 & 1023] <= (it & (SOFT - 1))) { if (!n++) first = k; } }
+            if (n) { u64 it = q.wrote[first]; notes.insert("unsent " + q.name + ": " + std::to_string(n) + " bytes, the first at " + std::to_string(first) + " by block " + std::to_string((it >> 40) - 1) + " thread " + std::to_string(it >> 30 & 1023)); } }
+    }
+    // These lanes of a block have passed a barrier together.
+    void join(vector<std::pair<Warp*, u32>> who) {
+        PageP near; FarP far, fenced, met; for (auto& [w, m] : who) for (u32 x = m; x; x &= x - 1) { auto& k = w->knows[__builtin_ctz(x)]; near = both(near, k.near); far = both(far, k.far); fenced = both(fenced, k.fenced); met = both(met, k.met); }
+        auto page = near ? std::make_shared<Page>(*near) : std::make_shared<Page>(threads_in_block, 0);
+        for (auto& [w, m] : who) for (u32 x = m; x; x &= x - 1) { int l = __builtin_ctz(x); (*page)[w->id * 32 + l] = ++w->knows[l].step; }
+        for (auto& [w, m] : who) for (u32 x = m; x; x &= x - 1) { auto& k = w->knows[__builtin_ctz(x)]; k.near = page; k.far = far; k.fenced = fenced; k.met = met; }
     }
     static void early(Buffer& q, const Warp& w, int lane, bool write) { if (!(w.waited >> lane & 1)) { int bit = write ? 2 : 1; if (!(__atomic_load_n(&q.early, __ATOMIC_RELAXED) & bit)) __atomic_fetch_or(&q.early, bit, __ATOMIC_RELAXED); } }
     // See `px_watch`.
@@ -826,9 +900,9 @@ struct Run {
         if (sp == SHARED) a = u32(a); else if (sp == LOCAL) a = u32(a);
         if (sp == GENERIC || sp == GLOBAL) { u64 tag = a & TAG_MASK; if (tag == TAG_SHARED) { sp = SHARED; a &= ~TAG_MASK; } else if (tag == TAG_LOCAL) { sp = LOCAL; a &= ~TAG_MASK; } else if (tag == TAG_PARAM) { a &= ~TAG_MASK; if (a + n > params.size() || write) bad(i, b, w, lane, "outside of the parameters"); return params.data() + a; } }
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
-        if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
+        if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !quiet) meet_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
         if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_stride() + a; }
-        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (q.still) changes(i, q, a - q.at, n, write); if (q.ways) watch(i, q.ways + (a - q.at), n, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
+        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (q.still) changes(i, q, a - q.at, n, write); if (q.ways) watch(i, q.ways + (a - q.at), n, write); if (races && !quiet && q.wrote) meet(i, b, w, lane, q, a - q.at, n, write); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
         if (c < int(bufs.size()) && a >= bufs[c].at && a + n <= bufs[c].at + bufs[c].size && (!write || bufs[c].writable)) return seen(bufs[c]);
         for (size_t q = 0; q < bufs.size(); ++q) if (a >= bufs[q].at && a + n <= bufs[q].at + bufs[q].size) { if (write && !bufs[q].writable) bad(i, b, w, lane, "writes to " + bufs[q].name); i.cache.store(int(q), std::memory_order_relaxed); return seen(bufs[q]); }
@@ -842,10 +916,10 @@ struct Run {
     }
     void make(Block& b, int index) {
         b.cta[0] = index % grid[0]; b.cta[1] = index / grid[0] % grid[1]; b.cta[2] = index / grid[0] / grid[1];
-        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / p.grain + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = trace && trace->named ? 0 : u8(x >> 56); }
-        int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
+        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.seen.resize(b.shared.size() / p.fine + 1); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = trace && trace->named ? 0 : u8(x >> 56); }
+        int n = threads_in_block; b.warps.resize((n + 31) / 32);
         for (size_t q = 0; q < b.warps.size(); ++q) {
-            Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); junk(w, index, q); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
+            Warp& w = b.warps[q]; w.id = int(q); if (races) w.knows.resize(32); w.r.assign(size_t(p.slots) * 32, 0); junk(w, index, q); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
             for (int l = 0; l < 32; ++l) {
                 int t = int(q) * 32 + l; auto set = [&](int s, u64 v) { w.r[size_t(s) * 32 + l] = v; };
                 set(TIDX, t % block[0]); set(TIDY, t / block[0] % block[1]); set(TIDZ, t / block[0] / block[1]); for (int c = 0; c < 3; ++c) { set(NTIDX + c, block[c]); set(CTAX + c, b.cta[c]); set(NCTAX + c, grid[c]); }
@@ -862,7 +936,7 @@ struct Run {
 
     void step(Block& b, Warp& w, Ins& i, u32 m);  // everything that isn't control
     void sync(Block& b, Warp& w, Ins& i, u32 m);
-    void hand(Block& b, Warp& w, u64 at, bool over);
+    void hand(Block& b, Warp& w, int lane, u64 at, bool over);
     void arrive(Ins& i, Block& b, Warp& w, int lane, u64 at, int count, i64 bytes);
     void late(Ins& i, Block& b, Warp& w, int lane, u64 bar, u64 to, u64 from, u64 n, bool in = true);
     void land(Ins& i, Block& b, Warp& w, u64 bar);
@@ -917,10 +991,10 @@ struct Run {
     }
 
     // The warps `who` have passed a barrier together: each now knows what any of them knew, and all that they did before.
-    void together(Block& b, u64 who) {
-        size_t n = b.warps.size(); vector<u32> all(n, 0); ++b.phase; progress = true;
-        for (size_t v = 0; v < n; ++v) { for (size_t u = 0; u < n; ++u) if (who >> u & 1) all[v] = std::max(all[v], b.known[u * n + v]); if (who >> v & 1) all[v] = b.phase; }
-        for (size_t u = 0; u < n; ++u) if (who >> u & 1) { std::copy(all.begin(), all.end(), b.known.begin() + u * n); b.warps[u].phase = b.phase; b.warps[u].turn = 0; }
+    void together(Block& b, u64 who, bool weaker = false) {
+        if (races && !weaker) { vector<std::pair<Warp*, u32>> all; bool every = true; for (auto& w : b.warps) if (w.alive) { if (who >> w.id & 1) all.push_back({&w, w.alive}); else every = false; } join(all); if (every) ++b.era; }
+        for (auto& w : b.warps) if (who >> w.id & 1) w.turn = 0;
+        progress = true;
     }
     // Lets lanes go that wait at a barrier for which enough have come: all that haven't ended, or as many threads as it names.
     // A barrier that names a number counts whole warps, and the others of the block don't matter to it.
@@ -934,16 +1008,16 @@ struct Run {
         }
         for (int id = 0; id < 16; ++id) if (count[id] && count[id] >= want[id]) {
             if (count[id] > want[id]) fail("barrier " + std::to_string(id) + " waits for " + std::to_string(want[id]) + " threads, and " + std::to_string(count[id]) + " have come");
-            u64 who = 0; some = true;
-            for (auto& w : b.warps) for (size_t q = 0; q < w.barred.size();) if (named(w, w.barred[q]) == id) { put(w.run, w.barred[q].pc, w.barred[q].mask); w.barred.erase(w.barred.begin() + q); who |= 1ull << w.id; } else ++q;
-            together(b, who);
+            u64 who = 0; some = true; bool weaker = false;
+            for (auto& w : b.warps) for (size_t q = 0; q < w.barred.size();) if (named(w, w.barred[q]) == id) { weaker |= w.barred[q].pc - 1 == weak; put(w.run, w.barred[q].pc, w.barred[q].mask); w.barred.erase(w.barred.begin() + q); who |= 1ull << w.id; } else ++q;
+            together(b, who, weaker);
         }
         if (!bar || bar != alive) return some;
         u32 all = 1, any = 0, yes = 0; bool red = false;
         for (auto& w : b.warps) for (auto& [i, m] : w.reds) { red = true; const u64* v = &w.r[size_t(i->s[0]) * 32]; for (u32 x = m; x; x &= x - 1) { u32 t = v[__builtin_ctz(x)] & 1; all &= t; any |= t; yes += t; } }
-        u64 who = 0;
+        u64 who = 0; bool weaker = false; for (auto& w : b.warps) for (auto& g : w.barred) weaker |= g.pc - 1 == weak;
         for (auto& w : b.warps) { if (red) for (auto& [i, m] : w.reds) for (u32 x = m; x; x &= x - 1) w.r[size_t(i->d[0]) * 32 + __builtin_ctz(x)] = i->sub == 0 ? all : i->sub == 1 ? any : yes; w.reds.clear(); for (auto& g : w.barred) put(w.run, g.pc, g.mask); w.barred.clear(); if (w.alive) who |= 1ull << w.id; }
-        together(b, who); return true;
+        together(b, who, weaker); return true;
     }
     // Where the lanes of a block are.
     string where(const Block& b) const {
@@ -959,7 +1033,7 @@ struct Run {
         u64 start = used;
         for (;;) {
             bool spins = false, any = false;
-            for (auto& w : b.warps) { if (stop) return true; if (w.run.empty()) continue; any = true; u64 u = 0; if (warp(b, w, 200000, u)) spins = true; used += u; }
+            for (auto& w : b.warps) { if (stop) return true; if (w.run.empty()) continue; any = true; u64 u = 0; if (warp(b, w, brief ? 5000 : 200000, u)) spins = true; used += u; }
             int alive = 0; for (auto& w : b.warps) alive += __builtin_popcount(w.alive);
             if (!alive) return true;
             if (release(b)) { if (used - start >= quantum) return false; continue; }
@@ -979,7 +1053,7 @@ struct Run {
                     if (n < total) { b = std::make_unique<Block>(); n = reverse ? total - 1 - n : n; make(*b, only.empty() ? n : only[n]); }
                     else { std::lock_guard<std::mutex> g(lock); if (!later.empty()) { b = std::move(later.front()); later.pop_front(); } }
                     if (!b) { std::this_thread::yield(); continue; }
-                    u64 used = 0; bool ended = run_block(*b, limit ? std::min<u64>(3000000, limit) : 3000000, used); u64 sum = done_ins += used;
+                    u64 used = 0; const u64 turn = brief ? 40000 : 3000000; bool ended = run_block(*b, limit ? std::min(turn, limit) : turn, used); u64 sum = done_ins += used;
                     if (limit && sum > limit) fail("no end after " + std::to_string(sum) + " instructions of a warp" + (ended ? "" : where(*b)));
                     if (ended) --left; else { std::lock_guard<std::mutex> g(lock); later.push_back(std::move(b)); }
                 }
@@ -988,6 +1062,8 @@ struct Run {
         vector<std::thread> t; for (int q = 1; q < std::min(jobs, total); ++q) t.emplace_back(work); work(); for (auto& x : t) x.join();
     }
 };
+
+thread_local bool Run::quiet = false;
 
 #define LANES(...) do { if (m == ~0u) { for (int l = 0; l < 32; ++l) { __VA_ARGS__; } } else for (u32 x_ = m; x_; x_ &= x_ - 1) { int l = __builtin_ctz(x_); __VA_ARGS__; } } while (0)
 #define S(k) (&w.r[size_t(i.s[k]) * 32])
@@ -1071,6 +1147,7 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
     }
     switch (i.op) {
         case O_NOP: return;
+        case O_FENCE: if (races && weak != int(&i - p.code.data())) LANES(fence(b, w, l, i.reach, i.sem == 7)); return;
         case O_NEXT: goes.store(true, std::memory_order_relaxed); return;
         case O_BEFORE: w.waited |= m; waits.store(true, std::memory_order_relaxed); return;
         case O_PREFETCH: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(hint(a[l] + u64(i.off), c[l])); return; }
@@ -1183,33 +1260,33 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
         case O_CVTA_FROM: { const u64* a = S(0); u64* d = D(0); u64 tag = i.sp == SHARED ? TAG_SHARED : i.sp == LOCAL ? TAG_LOCAL : i.sp == PARAM ? TAG_PARAM : 0; LANES(d[l] = a[l] | tag); return; }
         case O_LDP: { for (size_t k = 0; k < i.d.size(); ++k) { u64 v = 0; if (i.off + (k + 1) * n > params.size()) fail("outside of the parameters: " + i.text); memcpy(&v, &params[i.off + k * n], std::min(8, n)); if (sg) v = u64(sx(v, n)) & mask_of(i.dw); u64* d = D(k); LANES(d[l] = v); } return; }
         case O_LD: {
-            const u64* a = &w.r[size_t(i.extra[0]) * 32]; size_t c = i.d.size(); const u64 dk = mask_of(i.dw);
+            const u64* a = &w.r[size_t(i.extra[0]) * 32]; size_t c = i.d.size(); const u64 dk = mask_of(i.dw); std::unique_lock<std::recursive_mutex> held(order, std::defer_lock); if (races && i.soft) held.lock();
             LANES(const u8* q = mem(i, b, w, l, i.sp, a[l] + u64(i.off), u64(n) * c, false); if (n == 16) { memcpy(&D(0)[l], q, 8); memcpy(&D(0)[32 + l], q + 8, 8); }
-                  else for (size_t k = 0; k < c; ++k) { u64 v = 0; if (c == 1 && n == 4) v = __atomic_load_n(reinterpret_cast<const u32*>(q), __ATOMIC_ACQUIRE); else if (c == 1 && n == 8) v = __atomic_load_n(reinterpret_cast<const u64*>(q), __ATOMIC_ACQUIRE); else memcpy(&v, q + k * n, n); D(k)[l] = sg ? u64(sx(v, n)) & dk : v; });
+                  else for (size_t k = 0; k < c; ++k) { u64 v = 0; if (c == 1 && n == 4) v = __atomic_load_n(reinterpret_cast<const u32*>(q), __ATOMIC_ACQUIRE); else if (c == 1 && n == 8) v = __atomic_load_n(reinterpret_cast<const u64*>(q), __ATOMIC_ACQUIRE); else memcpy(&v, q + k * n, n); D(k)[l] = sg ? u64(sx(v, n)) & dk : v; } if (held) pass(i, b, w, l, i.sp, a[l] + u64(i.off), true, false));
             return; }
         case O_ST: {
-            const u64* a = &w.r[size_t(i.extra[0]) * 32]; size_t c = i.s.size();
+            const u64* a = &w.r[size_t(i.extra[0]) * 32]; size_t c = i.s.size(); std::unique_lock<std::recursive_mutex> held(order, std::defer_lock); if (races && i.soft) held.lock();
             if (i.bop) {  // `_` leaves what is there: st.global.v4.b64 [%rd3], {%rd1, _, _, %rd2}
                 LANES(u64 at = a[l] + u64(i.off); if (at % std::min<u64>(n * c, 16)) bad(i, b, w, l, "misaligned address " + std::to_string(at));
                       for (size_t k = 0; k < c; ++k) if (!(i.bop >> k & 1)) memcpy(mem(i, b, w, l, i.sp, at + k * n, n, true), &S(k)[l], n));
                 return;
             }
             LANES(u8* q = mem(i, b, w, l, i.sp, a[l] + u64(i.off), u64(n) * c, true); if (n == 16) { memcpy(q, &S(0)[l], 8); memcpy(q + 8, &S(0)[32 + l], 8); }
-                  else if (c == 1 && n == 4) __atomic_store_n(reinterpret_cast<u32*>(q), u32(S(0)[l]), __ATOMIC_RELEASE); else if (c == 1 && n == 8) __atomic_store_n(reinterpret_cast<u64*>(q), S(0)[l], __ATOMIC_RELEASE); else for (size_t k = 0; k < c; ++k) memcpy(q + k * n, &S(k)[l], n));
+                  else if (c == 1 && n == 4) __atomic_store_n(reinterpret_cast<u32*>(q), u32(S(0)[l]), __ATOMIC_RELEASE); else if (c == 1 && n == 8) __atomic_store_n(reinterpret_cast<u64*>(q), S(0)[l], __ATOMIC_RELEASE); else for (size_t k = 0; k < c; ++k) memcpy(q + k * n, &S(k)[l], n); if (held) pass(i, b, w, l, i.sp, a[l] + u64(i.off), false, true));
             return; }
         case O_ATOM: {
-            const u64* a = &w.r[size_t(i.extra[0]) * 32]; const u64* v = S(0); const u64* v2 = i.s.size() > 1 ? S(1) : nullptr;
+            const u64* a = &w.r[size_t(i.extra[0]) * 32]; const u64* v = S(0); const u64* v2 = i.s.size() > 1 ? S(1) : nullptr; std::unique_lock<std::recursive_mutex> held(order, std::defer_lock); if (races) held.lock();
             auto apply = [&](u64 old, u64 x, u64 y) -> u64 {
                 old &= mk; x &= mk; y &= mk;
                 switch (i.sub) { case A_ADD: return t == F32 ? of(f(old) + f(x)) : t == F64 ? of(g(old) + g(x)) : (old + x) & mk; case A_AND: return old & x; case A_OR: return old | x; case A_XOR: return old ^ x; case A_EXCH: return x; case A_CAS: return old == x ? y : old; case A_INC: return old >= x ? 0 : old + 1; case A_DEC: return old == 0 || old > x ? x : old - 1;
                     default: { bool less = t == F32 ? f(old) < f(x) : t == F64 ? g(old) < g(x) : sg ? sx(old, n) < sx(x, n) : old < x; return (i.sub == A_MIN) == less ? old : x; } } };
             LANES(u8* q = mem(i, b, w, l, i.sp, a[l] + u64(i.off), n, true); u64 old; if (n == 4) { u32* at = reinterpret_cast<u32*>(q); u32 o = __atomic_load_n(at, __ATOMIC_ACQUIRE); while (!__atomic_compare_exchange_n(at, &o, u32(apply(o, v[l], v2 ? v2[l] : 0)), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} old = o; }
-                  else { u64* at = reinterpret_cast<u64*>(q); u64 o = __atomic_load_n(at, __ATOMIC_ACQUIRE); while (!__atomic_compare_exchange_n(at, &o, apply(o, v[l], v2 ? v2[l] : 0), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} old = o; } if (!i.d.empty()) D(0)[l] = old);
+                  else { u64* at = reinterpret_cast<u64*>(q); u64 o = __atomic_load_n(at, __ATOMIC_ACQUIRE); while (!__atomic_compare_exchange_n(at, &o, apply(o, v[l], v2 ? v2[l] : 0), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} old = o; } if (held) pass(i, b, w, l, i.sp, a[l] + u64(i.off), true, i.sub != A_CAS || (old & mk) == (v[l] & mk)); if (!i.d.empty()) D(0)[l] = old);
             return; }
         case O_ACTIVE: { u64* d = D(0); LANES(d[l] = m); return; }
         case O_SHFLSYNC: sync(b, w, i, m); return;
         case O_CPASYNC: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = &w.r[size_t(i.extra[1]) * 32], *z = &w.r[size_t(i.extra[2]) * 32], *e = i.extra.size() > 3 ? &w.r[size_t(i.extra[3]) * 32] : z;
-            LANES(u64 k = u32(z[l]), have = u32(e[l]); if (have > k) bad(i, b, w, l, "copies more than there is room for"); fill(i, b, w, l, a[l] + i.targets[0], k); if (have) asks(w, l, c[l] + i.targets[1]); w.copies.push_back({u32(a[l] + i.targets[0]), c[l] + i.targets[1], u32(k), u32(have), -1, &i, l})); return; }
+            LANES(u64 k = u32(z[l]), have = u32(e[l]); if (have > k) bad(i, b, w, l, "copies more than there is room for"); fill(i, b, w, l, a[l] + i.targets[0], k); if (have) { asks(w, l, c[l] + i.targets[1]); if (races) mem(i, b, w, l, GLOBAL, c[l] + i.targets[1], have, false); } w.copies.push_back({u32(a[l] + i.targets[0]), c[l] + i.targets[1], u32(k), u32(have), -1, &i, l})); return; }
         // What a lane asked for is in shared memory only after it waits. Until then its bytes are spoiled.
         case O_CPCOMMIT: { LANES(++w.groups[l]); for (auto& c : w.copies) if (c.group < 0 && (m >> c.lane & 1)) c.group = w.groups[c.lane]; return; }
         case O_CPWAIT: { vector<Copy> left; for (auto& c : w.copies) if ((m >> c.lane & 1) && (i.off < 0 || (c.group >= 0 && c.group <= w.groups[c.lane] - i.off))) finish(i, b, w, c, true); else left.push_back(c); w.copies = left; return; }
@@ -1223,48 +1300,46 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
                       i64 gx = x0 + i64(x / tm.elem), gy = y0 + y; auto inside = [&](i64 at) { return at >= 0 && gy >= 0 && at < tm.dims[0] && gy < tm.dims[1]; };
                       k = x % 16 == 0 && x + 16 <= row && inside(gx) && inside(gx + 16 / tm.elem - 1) ? 16 : tm.elem; u64 q = y * row + x; q ^= (q >> 7 & turn) << 4;
                       late(i, b, w, l, u32(e[l] + u64(i.dw)), to + q, tm.base + u64(gy) * tm.stride[0] + u64(gx) * tm.elem, k, inside(gx)); }); return; }
-        case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32]; const bool gives = (i.sub == 1 || i.sub == 2) && !i.bop; if (gives) w.phase = ++b.phase;
-            LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); b.handed.erase(u32(at)); } else if (gives) hand(b, w, at, false);
+        case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32]; const bool gives = (i.sub == 1 || i.sub == 2) && !i.bop;
+            LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); b.ends.erase(u32(at)); } else if (gives) hand(b, w, l, at, false);
                   if (i.sub == 0) {} else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
-                  else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); if ((D(0)[l] & 1) && !i.bop) hand(b, w, at, true); }); return; }
+                  else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); if ((D(0)[l] & 1) && !i.bop) hand(b, w, l, at, true); }); return; }
         // Prefetched lines of 128 bytes are counted in a buffer `prefetched NAME`, a byte for each, if the test has one.
         case O_DISCARD: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(u64 k = c[l]; for (u64 q = 0; q < k; q += 16) memset(mem(i, b, w, l, GLOBAL, a[l] + u64(i.off) + q, 16, true), 0xDB, 16)); return; }
         default: bad(i, b, w, __builtin_ctz(m), "not modelled");
     }
 }
 // What the warp did before it arrives at a barrier in shared memory is known to those who see the end of the phase.
-void Run::hand(Block& b, Warp& w, u64 at, bool over) {
-    size_t n = b.warps.size(); auto& its = b.handed[u32(at)][over]; its.resize(n); u32* known = &b.known[w.id * n];
-    if (over) { for (size_t v = 0; v < n; ++v) known[v] = std::max(known[v], its[v]); return; }
-    for (size_t v = 0; v < n; ++v) its[v] = std::max(its[v], int(v) == w.id ? w.phase : known[v]);
+void Run::hand(Block& b, Warp& w, int lane, u64 at, bool over) {
+    if (races) { auto& it = b.ends[u32(at)]; auto& k = w.knows[lane]; if (over) learn(b, k, it[1]); else { ++k.step; it[0] = both(it[0], all(b, w.id * 32 + lane, k.near, k.far, k.step)); } }
 }
 // Arrivals and bytes at a barrier in shared memory. Copies end when they are issued, so their bytes only count down.
 // Bits 0 to 11 have how many arrive in a phase, 12 to 23 how many are left, 24 to 62 the bytes, and 63 the phase.
 void Run::arrive(Ins& i, Block& b, Warp& w, int lane, u64 at, int count, i64 bytes) {
     u8* q = mem(i, b, w, lane, SHARED, at, 8, true); u64 v; memcpy(&v, q, 8); u64 want = v & 0xFFF; i64 left = i64(v >> 12 & 0xFFF) - count, tx = i64(v >> 24 & 0x7FFFFFFFFFull) - (1ll << 29) + bytes; u64 phase = v >> 63;
     if (left < 0) bad(i, b, w, lane, "more arrivals than the barrier has");
-    if (left == 0 && tx == 0) { phase ^= 1; left = i64(want); auto& its = b.handed[u32(at)]; its[1] = std::move(its[0]); its[0].clear(); }
+    if (left == 0 && tx == 0) { phase ^= 1; left = i64(want); auto& ends = b.ends[u32(at)]; ends[1] = std::move(ends[0]); ends[0] = nullptr; }
     v = want | u64(left) << 12 | u64(tx + (1ll << 29)) << 24 | phase << 63; memcpy(q, &v, 8);
 }
 
 // A copy that a barrier in shared memory counts. Its bytes are there once somebody looks at the barrier, and spoiled before.
 void Run::late(Ins& i, Block& b, Warp& w, int lane, u64 bar, u64 to, u64 from, u64 n, bool in) {
     to = u32(to); if (to + n > b.shared.size()) bad(i, b, w, lane, "copies past the end of shared memory"); memset(b.shared.data() + to, 0xA5, n);
-    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); std::fill_n(b.read.begin() + to / p.grain * b.warps.size(), (n + p.grain - 1) / p.grain * b.warps.size(), 0); }
+    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); for (u64 k = to / p.fine; k < (to + n + p.fine - 1) / p.fine; ++k) b.seen[k].by.clear(); if (in) for (u64 q = 0; q < n;) { u64 k = std::min<u64>(16, n - q); mem(i, b, w, lane, GLOBAL, from + q, k, false); q += k; } }
     if (in) mem(i, b, w, lane, GLOBAL, from, n > 16 ? 16 : n, false);
     b.bulk[bar].push_back({to, from, u32(n), u32(in ? n : 0), 0, &i, lane});
 }
 void Run::land(Ins& i, Block& b, Warp& w, u64 bar) {
-    auto it = b.bulk.find(bar); if (it == b.bulk.end()) return; auto all = std::move(it->second); b.bulk.erase(it); i64 sum = 0;
+    auto it = b.bulk.find(bar); if (it == b.bulk.end()) return; auto all = std::move(it->second); b.bulk.erase(it); i64 sum = 0; quiet = true;
     for (auto& c : all) { memset(b.shared.data() + c.to, 0, c.size); for (u64 q = 0; q < c.have;) { u64 k = std::min<u64>(16, c.have - q); memcpy(b.shared.data() + c.to + q, mem(i, b, w, c.lane, GLOBAL, c.from + q, k, false), k); q += k; } sum += c.size; }
-    arrive(i, b, w, all[0].lane, bar, 0, -sum);
+    quiet = false; arrive(i, b, w, all[0].lane, bar, 0, -sum);
 }
 
 // Instructions that several lanes do together. `m` has the lanes that are here.
 void Run::sync(Block& b, Warp& w, Ins& i, u32 m) {
     const T t = i.t; const int n = bytes_of(t); const u64 mk = mask_of(n);
     switch (i.op) {
-        case O_WARPBAR: return;
+        case O_WARPBAR: if (races && weak != int(&i - p.code.data())) join({{&w, m}}); return;
         case O_SHFLSYNC: {
             const u64 *a = S(0), *c = S(1), *e = S(2); u64 o[32]; bool ok[32];
             LANES(int by = int(c[l]) & 31; u32 z = u32(e[l]); int seg = z >> 8 & 31; int top = (l & seg) | (int(z & 31) & ~seg); int low = l & seg; int j; bool v;
@@ -1366,18 +1441,33 @@ static int g_scales[2] = {0, 0}, g_differ = 0;
 void px_scales(int a, int b) { g_scales[0] = a & 2; g_scales[1] = b & 3; }
 // Whether the lanes disagreed on scales in the last launch, in the bytes that a product uses: 1 for A, 2 for B, 3 for both.
 int px_differ() { return g_differ; }
+// The next launch with clocks takes this instruction for one that orders nothing. What it does stays the same.
+static int g_weak = -1;
+void px_weak(int at) { g_weak = at; }
+// Whether an instruction orders memory: `a`, `r` or `b` for an acquire, a release or both, `f` for a fence, `w` for a barrier of a warp, `s` for one of a block, `m` for one in shared memory, or `-`.
+const char* px_ordering(void* m, const char* kernel) {
+    g_text.clear(); for (auto& i : static_cast<Module*>(m)->program(kernel).code) g_text += i.op == O_FENCE ? 'f' : i.op == O_WARPBAR ? 'w' : i.op == O_BAR || i.op == O_BARRED ? 's' : i.op == O_MBAR ? 'm' : i.sem && (i.op == O_LD || i.op == O_ST || i.op == O_ATOM) ? "-arb"[i.sem] : '-';
+    return g_text.c_str();
+}
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
 int px_run(void* m, const char* kernel, const int* grid, const int* block, const void* params, u64 nparams, u64 dyn, const u64* bufs, int nbufs, const char* names, int jobs, u64 limit, int flip, int reverse, int races, u64 seed, u64* out) {
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); for (int q = 0; q < 2; ++q) r.scales[q] = std::exchange(g_scales[q], 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = r.brief = races; r.weak = std::exchange(g_weak, -1); r.fuse = std::exchange(g_fuse, 0); for (int q = 0; q < 2; ++q) r.scales[q] = std::exchange(g_scales[q], 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         auto watched = std::exchange(g_watch, {}); for (size_t q = 0; q < watched.size() && q < r.bufs.size(); ++q) r.bufs[q].ways = watched[q];
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<void*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
-        if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); q.still = static_cast<u32*>(calloc(q.size, 4)); q.changed = static_cast<u32*>(calloc(q.size, 4)); for (void* it : {(void*)q.wrote, (void*)q.read, (void*)q.still, (void*)q.changed}) shadow.all.push_back(it); }
-        r.go(); r.changed(); *out = r.done_ins; g_hinted = r.hinted; g_differ = r.differ; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
+        if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.both = static_cast<u8*>(calloc(q.size, 1)); q.still = static_cast<u32*>(calloc(q.size, 4)); q.changed = static_cast<u32*>(calloc(q.size, 4)); for (void* it : {(void*)q.wrote, (void*)q.both, (void*)q.still, (void*)q.changed}) shadow.all.push_back(it); }
+        if (races) {
+            // A first run says which bytes the launch writes. Only for these does it matter who read them.
+            vector<std::pair<Buffer*, vector<u8>>> was; for (auto& q : r.bufs) if (q.writable) was.push_back({&q, vector<u8>(reinterpret_cast<u8*>(q.at), reinterpret_cast<u8*>(q.at) + q.size)});
+            Run first(p); first.bufs = r.bufs; for (auto& q : first.bufs) { q.wrote = nullptr; q.both = nullptr; q.ways = nullptr; } first.params = r.params; memcpy(first.grid, grid, 12); memcpy(first.block, block, 12); first.dyn = dyn; first.jobs = jobs; first.only = r.only; first.limit = limit; first.reverse = reverse; first.brief = true; for (int q = 0; q < 2; ++q) first.scales[q] = r.scales[q]; first.module = &M; first.seed = seed; first.threads_in_block = r.threads_in_block;
+            first.go(); if (!first.error.empty()) { g_error = first.error; return 1; }
+            for (auto& [q, bytes] : was) { memcpy(reinterpret_cast<void*>(q->at), bytes.data(), bytes.size()); for (u64 k = 0; k < q->size; ++k) { q->both[k] = q->changed[k] != 0; q->changed[k] = q->still[k] = 0; } }
+        }
+        r.go(); r.changed(); if (races) r.unsent(); *out = r.done_ins; g_hinted = r.hinted; g_differ = r.differ; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
         if (!r.error.empty()) { g_error = r.error; return 1; } return 0;
     } catch (std::exception& e) { g_error = e.what(); return 1; }
 }

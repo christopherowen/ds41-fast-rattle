@@ -484,6 +484,8 @@ macro_rules! best {
                                     }
                                 }
                             });
+                            // All lanes have read the list before the first one writes to it. The vote doesn't say so.
+                            warp::sync_mask(u32::MAX);
                             let finds = draft.races || warp::any_sync(u32::MAX, beats);
                             if finds {
                                 let mut k = 0;
