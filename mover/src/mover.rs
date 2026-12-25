@@ -293,6 +293,15 @@ impl PagedLoaded {
                 }
             }
         }
+        // Mirror `passes/prompt.rs`: if multi-chunk prefill stops at layer 20 (`halves.len() == TRIMS`),
+        // still compress all rows for layer 20's KV source before exiting.
+        if halves.len() == TRIMS {
+            let before = halves[TRIMS - 1];
+            let weights = resident.weights();
+            let own = before.from..before.end;
+            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+            attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
+        }
 
         let last = halves.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
         if let Some(last) = last {

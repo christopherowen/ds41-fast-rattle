@@ -7,7 +7,7 @@
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
 use super::offload::{OffloadState, PagingGraphEligibility, PagingTelemetry, ResidencyMode};
-use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, Parts, Rows, SCALED};
+use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
 use crate::device::Device;
 use crate::error::{Error, Result};
@@ -370,6 +370,9 @@ impl Experts<Paged> {
         } else {
             &self.few.matrices
         };
+        if count >= PARTED {
+            stream.fill(&mut p.next, ..2, 0)?;
+        }
         let program = &kernels.moe.up_tiles_16;
         let blocks = (pairs * (inner / 32)).min(192);
         program.up_tiles_16(
