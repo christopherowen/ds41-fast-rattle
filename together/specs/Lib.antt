@@ -25,5 +25,9 @@ abbrev pub later : Rule → (began until seen now there : ℕ) → ℕ
 later rule began until seen now there =
     cond (leb until now || leb there seen || ltb there 2) until (max until (min (now + rule.more) (began + rule.most)))
 
+-- How many requests have been counted then. After the end nobody counts any more.
+abbrev pub seen_by : (until seen now there : ℕ) → ℕ
+seen_by until seen now there = cond (leb until now) seen (max seen there)
+
 abbrev pub Right : Rule → (began until : ℕ) → Type 0
 Right rule began until = (began ≤ 2 ^ 62) × (until ≤ began + longest rule)

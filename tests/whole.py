@@ -866,6 +866,23 @@ class Whole(unittest.TestCase):
                     with self.subTest(kind=kind, streams=streams): self.ask(dice, kind, streams, most=200)
         self.stop()
 
+    def test_requests_that_come_together(self):
+        """Five requests within 4 ms run in one pass, though the engine has the first before the others are there. If the
+        computer is busy they may take longer to come, so this may need some tries."""
+        self.start()
+        dice, steps = random.Random(5), []
+        while 1 not in steps and len(steps) < 100:
+            asked = [self.request(dice, 'text', False, prompt=words(dice, 5), most=1) for _ in range(5)]
+            before, answers = self.numbers()['ds41_steps_total'], []
+            for path, body, _, _ in asked:
+                answers.append(Answer(path, body))
+                time.sleep(0.0006)
+            for answer, (_, _, tokens, want) in zip(answers, asked):
+                self.check(answer.whole(), want, tokens, 'text', False)
+            steps.append(self.numbers()['ds41_steps_total'] - before)
+        self.assertIn(1, steps)
+        self.stop()
+
     def test_many_at_a_time(self):
         self.start()
         self.at_once(16, 6)

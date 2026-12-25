@@ -1,14 +1,14 @@
 //! How long an engine with nothing to do waits for more requests before it starts the first one.
 //!
 //! Requests that come together are read in one pass that way. Without it the first of eight starts alone, and the seven
-//! others wait until its prompt is read. A port of `BurstWindow` in `front/src/main.rs` of ds41-fast v0.18.0, which also has
-//! rules for longer times than its own.
+//! others wait until its prompt is read. A port of `BurstWindow` in `front/src/main.rs` of ds41-fast v0.18.0. That one
+//! also has rules for longer times than its own.
 //!
 //! Times are in microseconds of a clock that never goes back.
 
 #![targets("x86_64-linux")]
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
 ghost { from Rattle.together.specs use first_until, later, longest, Right };
 
 /// How long the start waits. Some time after the first request it has to be, however many come.
@@ -62,15 +62,20 @@ impl Together {
     ///
     /// `longer`: the start never comes sooner for it. `soon`: nor does it ever wait longer than the rule says after the
     /// first request, so a client that sends one after another can't hold it up. `over`: once the time is over, nothing
-    /// brings it back.
+    /// brings it back. `again`: a second look at the same requests changes nothing.
     #[total]
     pub fn came(&mut self, now: u64, there: usize)
         requires { now ≤ 2 ^ 62 }
         ensures until { self.new.until ≡ later self.old.rule self.old.began self.old.until self.old.seen now there }
+        ensures seen { self.new.seen ≡ specs.seen_by self.old.until self.old.seen now there }
         ensures same { (self.new.rule ≡ self.old.rule) × (self.new.began ≡ self.old.began) }
         ensures longer { self.old.until ≤ self.new.until }
         ensures soon { self.new.until ≤ self.new.began + longest self.new.rule }
         ensures over { self.old.until ≤ now → self.new.until ≡ self.old.until }
+        ensures again {
+            (when : ℕ) → now ≤ when
+              → self.new.until ≡ later self.new.rule self.new.began self.new.until self.new.seen when there
+        }
     {
         if self.until <= now || there <= self.seen {
             return;
