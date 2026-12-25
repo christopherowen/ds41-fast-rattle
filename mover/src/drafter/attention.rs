@@ -1,23 +1,21 @@
 //! Attention in the drafter's layers. Each guess sees the rows in its slot's window and the other guesses, also the
 //! later ones. `run_dspark_attn_p15d` of `src/runtime/31_dspark_body.cuh`.
 
-use super::body::{Body, DIRECT, Half, With, results};
+use super::body::{Body, DIRECT, Half, SHARED_RESULTS, With, results};
 use super::products::{
-    Coded, GROUP, GROUPS, JOINED, MADE, OWN_HEADS, OWN_JOINED, PACKED, QUERY, Sizes, coded, codes_room, multiply,
-    multiply_wide, packed, product, room, tide_room,
+    Coded, DraftShard, GROUP, MADE, PACKED, QUERY, Sizes, coded, codes_room, multiply, multiply_wide, packed, product,
+    room, tide_room,
 };
 use crate::check;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::{EPSILON, Rows, SHARED_JOINED, SHARED_KEYS, SHARED_QUERIES};
-use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, RANKS, SCALED};
+use crate::model::{HEAD_WIDTH, HIDDEN, RANKS, SCALED};
 use crate::ring::Way;
 use crate::weights::Fp8;
 use ds41_common::Quad;
 use std::ops::Range;
 
-/// The heads of a rank.
-const OWN: usize = HEADS / RANKS;
 /// One over the root of `HEAD_WIDTH`.
 const SCALE: f32 = f32::from_bits(0x3d35_04f3);
 /// Bytes of a number in bf16, and what a rank makes of the queries and of the keys before they are gathered.
@@ -32,50 +30,84 @@ fn place(rows: &Rows, start: usize, count: usize, width: usize) -> Range<usize> 
 }
 
 /// The heads' queries. `d_q_local`.
-fn heads(count: usize) -> Range<usize> {
-    0..count * OWN_HEADS * BF16
+fn heads(count: usize, heads_row: usize) -> Range<usize> {
+    0..count * heads_row * BF16
 }
 
 /// What the rank's heads have made after the first matrix, in fp8. `d_o_mid_local`.
-fn joined(rows: &Rows, count: usize) -> [Range<usize>; 2] {
-    let Range { start, end } = place(rows, SHARED_JOINED, count, OWN_JOINED);
-    [start..end, end..end + count * OWN_JOINED / SCALED]
+fn joined(rows: &Rows, count: usize, part: usize) -> [Range<usize>; 2] {
+    let Range { start, end } = place(rows, SHARED_JOINED, count, part);
+    [start..end, end..end + count * part / SCALED]
 }
 
-/// A rank's own rows of a matrix, and their scales.
-fn own_rows<'a>(on: On<'_>, of: &'a Fp8, rows: usize, columns: usize, rank: usize) -> Result<Coded<'a>> {
-    let each = rows * columns;
-    // A scale is for 32 rows too.
-    let scales = rank * each / (SCALED * SCALED)..(rank + 1) * each / (SCALED * SCALED);
-    Ok(Coded {
-        codes: on.stream.read(&of.weight, rank * each..(rank + 1) * each)?,
-        scales: on.stream.read(&of.scale, scales)?,
-    })
+/// Some rows of a matrix, and their scales, starting at `first_row`.
+fn matrix_rows<'a>(
+    on: On<'_>, of: &'a Fp8, first_row: usize, rows: usize, columns: usize,
+) -> Result<Coded<'a>> {
+    let start = first_row * columns;
+    let end = (first_row + rows) * columns;
+    let scales = first_row / SCALED * (columns / SCALED)..(first_row + rows) / SCALED * (columns / SCALED);
+    Ok(Coded { codes: on.stream.read(&of.weight, start..end)?, scales: on.stream.read(&of.scale, scales)? })
 }
 
 impl Body {
     /// Reads `rows.codes`, and makes this rank's part of the output: in the ring's memory if there is a `way`, and else
     /// in `rows.output`.
-    pub(super) fn attend(
-        &mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>,
+    pub(super) fn attend<E>(
+        &mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, way: Option<Way>,
     ) -> Result<()> {
+        let shard = DraftShard::of(with.weights.rank, with.weights.ranks, &half.layer.attention)?;
         if half.keys() <= DIRECT {
-            self.project_together(on, with, half)?;
+            if with.weights.ranks == RANKS {
+                self.project_together(on, with, half)?;
+            } else {
+                self.project_local(on, with, half)?;
+            }
         } else {
             self.project_alone(on, with, half)?;
         }
         self.norm_queries(on, with, half)?;
         if half.is_first() {
-            self.spread(on, with, half)?;
+            self.spread(on, with, half, shard)?;
         } else {
-            self.turn_queries(on, with, half)?;
+            self.turn_queries(on, with, half, shard)?;
             if half.keys() <= DIRECT || !half.is_thinned() {
                 self.finish_keys(on, with, half)?;
             }
         }
-        self.look(on, with, half)?;
-        self.join_heads(on, with, half)?;
-        self.leave(on, with, half, way)
+        self.look(on, with, half, shard)?;
+        self.join_heads(on, with, half, shard)?;
+        self.leave(on, with, half, shard, way)
+    }
+
+    /// Local Q+KV projection for TP1–TP3 (`count <= DIRECT`), avoiding TP4's 4-rank QKV gather.
+    fn project_local<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
+        let (stream, attention, count) = (on.stream, &half.layer.attention, half.keys());
+        let queries = place(with.rows, SHARED_QUERIES, count, QUERY * BF16);
+        let keys = if half.is_first() { SHARED_JOINED } else { SHARED_KEYS };
+        let keys = place(with.rows, keys, count, HEAD_WIDTH * BF16);
+        let Rows { codes, scales, shared, .. } = &mut *with.rows;
+        let x = coded(on, codes, scales, count, HIDDEN)?;
+        multiply(on, x, &attention.down, Sizes::whole(count, QUERY, HIDDEN), stream.write(shared, queries.clone())?.of()?)?;
+        let x = coded(on, codes, scales, count, HIDDEN)?;
+        multiply(on, x, &attention.keys, Sizes::whole(count, HEAD_WIDTH, HIDDEN), stream.write(shared, keys)?.of()?)?;
+        if half.is_thinned() {
+            let program = &on.kernels.draft_body.rows;
+            let to = Self::queries(with.rows, half);
+            let quads = (QUERY * BF16 / size_of::<Quad>()) as u32;
+            let ([from], [to]) = stream.parts(&mut with.rows.shared, [queries], [to])?;
+            program.keep_rows(
+                stream,
+                &*on.kernels.two([1, half.rows()], [256, 1], |shape| program.prepare_keep_rows(shape))?,
+                &*from.of()?,
+                &mut *to.of()?,
+                half.drafts as u32,
+                half.length as u32,
+                half.kept as u32,
+                quads,
+            )?;
+        }
+        Ok(())
     }
 
     /// Where the queries are before their norm. The last layer has fewer of them than keys, and they are put side by
@@ -87,15 +119,15 @@ impl Body {
 
     /// A rank makes a quarter of the numbers for the queries and the keys, and gathers the others'.
     /// `rt_fused_qkv_shard_mxfp8_p12_kernel` and `launch_unpack_qkv_ag_bf16`.
-    fn project_together(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn project_together<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
         let (On { kernels, stream, ring, .. }, With { weights, rows, .. }) = (on, with);
         let (count, attention, own) = (half.keys(), &half.layer.attention, OWN_QUERY + OWN_KEY);
         let memory = ring.memory()?;
         macro_rules! launch {
             ($name:ident, $prepare:ident, $high:literal) => {{
                 let x = coded(on, &rows.codes, &rows.scales, count, HIDDEN)?;
-                let queries = own_rows(on, &attention.down, OWN_QUERY, HIDDEN, weights.rank)?;
-                let keys = own_rows(on, &attention.keys, OWN_KEY, HIDDEN, weights.rank)?;
+                let queries = matrix_rows(on, &attention.down, weights.rank * OWN_QUERY, OWN_QUERY, HIDDEN)?;
+                let keys = matrix_rows(on, &attention.keys, weights.rank * OWN_KEY, OWN_KEY, HIDDEN)?;
                 let program = &kernels.streams.$name;
                 program.$name(
                     stream,
@@ -171,7 +203,7 @@ impl Body {
     }
 
     /// The same for more than `DIRECT` rows, of which each rank makes all numbers.
-    fn project_alone(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn project_alone<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
         let (stream, attention, all) = (on.stream, &half.layer.attention, half.all());
         let keys = place(with.rows, SHARED_KEYS, all, HEAD_WIDTH * BF16);
         let queries = Self::queries(with.rows, half);
@@ -216,7 +248,7 @@ impl Body {
     }
 
     /// Norms the numbers for the queries, and rounds them. `rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel`.
-    fn norm_queries(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn norm_queries<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
         let (On { kernels, stream, .. }, rows, count) = (on, &mut *with.rows, half.queries());
         let (program, queries) = (&kernels.attention.norm_and_fp8, Self::queries(rows, half));
         program.norm_and_fp8(
@@ -235,29 +267,36 @@ impl Body {
 
     /// The heads' queries of all guesses in the first layer, from those rows that differ, and the keys. Only a guess's
     /// position tells it from the others. `launch_dspark_dedup_wq_b_rope` and `dspark_dedup_kv_norm_rope_qdq_kernel`.
-    fn spread(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn spread<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, shard: DraftShard) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let With { weights, speeds, rows, batch, .. } = with;
+        let With { speeds, rows, batch, .. } = with;
         let (once, all, attention) = (half.queries(), half.all(), &half.layer.attention);
         let (drafts, length) = (half.drafts as u32, half.length as u32);
+        let (own_heads, heads_row, up_row_start) = (shard.own_heads, shard.heads_row, shard.up_head_start * HEAD_WIDTH);
+        check!(
+            all * heads_row * BF16 <= rows.scale.len() * SHARED_RESULTS,
+            "drafter queries {} bytes overflow shared scratch before SHARED_RESULTS ({} bytes)",
+            all * heads_row * BF16,
+            rows.scale.len() * SHARED_RESULTS
+        );
         macro_rules! launch {
             ($name:ident, $prepare:ident, $threads:literal) => {{
                 let x = coded(on, &rows.codes, &rows.scales, once, QUERY)?;
-                let table = own_rows(on, &attention.up, OWN_HEADS, QUERY, weights.rank)?;
+                let table = matrix_rows(on, &attention.up, up_row_start, heads_row, QUERY)?;
                 let program = &kernels.draft_body.$name;
                 program.$name(
                     stream,
-                    &*kernels.one(OWN_HEADS / 32, $threads, |shape| program.$prepare(shape))?,
+                    &*kernels.one(heads_row / 32, $threads, |shape| program.$prepare(shape))?,
                     &*x.codes.of()?,
                     &*x.scales,
                     &*table.codes.of()?,
                     &*table.scales,
                     &*stream.read(&batch.positions, ..all)?,
                     &**speeds,
-                    &mut *stream.write(&mut rows.shared, heads(all))?.of()?,
+                    &mut *stream.write(&mut rows.shared, heads(all, heads_row))?.of()?,
                     drafts,
                     length,
-                    OWN_HEADS as u32,
+                    heads_row as u32,
                     (QUERY / SCALED) as u32,
                 )?
             }};
@@ -267,23 +306,23 @@ impl Body {
             ..=32 => launch!(first_queries_32, prepare_first_queries_32, 256),
             _ => {
                 let x = coded(on, &rows.codes, &rows.scales, once, QUERY)?;
-                let sizes = Sizes { row: weights.rank * OWN_HEADS, ..Sizes::whole(once, OWN_HEADS, QUERY) };
-                let place = results(rows, once * OWN_HEADS * BF16);
+                let sizes = Sizes { row: up_row_start, ..Sizes::whole(once, heads_row, QUERY) };
+                let place = results(rows, once * heads_row * BF16);
                 let mut to = stream.write(&mut rows.shared, place.clone())?.of()?;
                 product!(on, moe.decode_64x32_bf16, prepare_decode_64x32_bf16, [32, 64], 512, x, &attention.up, sizes,
                          [&mut *to]);
                 let program = &kernels.draft_body.attention;
-                let ([from], [to]) = stream.parts(&mut rows.shared, [place], [heads(all)])?;
+                let ([from], [to]) = stream.parts(&mut rows.shared, [place], [heads(all, heads_row)])?;
                 program.spread_queries(
                     stream,
-                    &*kernels.two([OWN, all], [64, 1], |shape| program.prepare_spread_queries(shape))?,
+                    &*kernels.two([own_heads, all], [64, 1], |shape| program.prepare_spread_queries(shape))?,
                     &*from.of()?,
                     &*stream.read(&batch.positions, ..all)?,
                     &**speeds,
                     &mut *to.of()?,
                     drafts,
                     length,
-                    OWN as u32,
+                    own_heads as u32,
                 )?;
             }
         }
@@ -309,26 +348,33 @@ impl Body {
 
     /// The heads' queries in the other layers, turned by their positions. `try_launch_dspark_wq_b_rope` and
     /// `launch_wq_b_rope_p12`.
-    fn turn_queries(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn turn_queries<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, shard: DraftShard) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let With { weights, speeds, rows, batch, .. } = with;
+        let With { speeds, rows, batch, .. } = with;
         let (count, table) = (half.rows(), &half.layer.attention.up);
+        let (own_heads, heads_row, up_row_start) = (shard.own_heads, shard.heads_row, shard.up_head_start * HEAD_WIDTH);
+        check!(
+            count * heads_row * BF16 <= rows.scale.len() * SHARED_RESULTS,
+            "drafter queries {} bytes overflow shared scratch before SHARED_RESULTS ({} bytes)",
+            count * heads_row * BF16,
+            rows.scale.len() * SHARED_RESULTS
+        );
         let up = &self.packs[half.number].up;
         let x = coded(on, &rows.codes, &rows.scales, count, QUERY)?;
-        let sizes = Sizes { row: weights.rank * OWN_HEADS, ..Sizes::whole(count, OWN_HEADS, QUERY) };
+        let sizes = Sizes { row: up_row_start, ..Sizes::whole(count, heads_row, QUERY) };
         let positions = stream.read(self.positions(batch, half), ..count)?;
-        let to = stream.write(&mut rows.shared, heads(count))?;
+        let to = stream.write(&mut rows.shared, heads(count, heads_row))?;
         if count > DIRECT {
             multiply_wide(on, x, table, sizes, to)?;
             let program = &kernels.attention.rotate_head;
             program.rotate_head(
                 stream,
-                &*kernels.two([OWN, count], [32, 1], |shape| program.prepare_rotate_head(shape))?,
-                &mut *stream.write(&mut rows.shared, heads(count))?.of()?,
+                &*kernels.two([own_heads, count], [32, 1], |shape| program.prepare_rotate_head(shape))?,
+                &mut *stream.write(&mut rows.shared, heads(count, heads_row))?.of()?,
                 &*positions,
                 &**speeds,
                 count as u32,
-                OWN as u32,
+                own_heads as u32,
                 HEAD_WIDTH as u32,
                 0,
             )?;
@@ -372,7 +418,7 @@ impl Body {
 
     /// Norms the keys of all guesses, turns them, and rounds them as those in the windows.
     /// `rt_dspark_kv_norm_rope_qdq_scatter_kernel`.
-    fn finish_keys(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn finish_keys<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (With { speeds, rows, batch, .. }, count) = (with, half.all());
         let program = &kernels.draft_body.keys;
@@ -392,20 +438,22 @@ impl Body {
 
     /// Looks at the windows and the guesses, and rounds what the heads have found. `rt_dspark_bidir_attn_kernel` and
     /// `dspark_inv_rope_tail64_quant_fp8_kernel`.
-    fn look(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn look<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, shard: DraftShard) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let With { weights, speeds, slots, rows, batch, .. } = with;
+        let With { speeds, slots, rows, batch, .. } = with;
         let (count, drafts) = (half.rows(), half.drafts);
-        let found = results(rows, count * OWN_HEADS * BF16);
+        let (own_heads, heads_row) = (shard.own_heads, shard.heads_row);
+        let found = results(rows, count * heads_row * BF16);
         let keys = place(rows, SHARED_KEYS, half.all(), HEAD_WIDTH * BF16);
-        let ([queries, keys], [to]) = stream.parts(&mut rows.shared, [heads(count), keys], [found.clone()])?;
+        let ([queries, keys], [to]) =
+            stream.parts(&mut rows.shared, [heads(count, heads_row), keys], [found.clone()])?;
         let mut to = to.of()?;
         macro_rules! launch {
             ($name:ident, $prepare:ident, $heads:literal) => {{
                 let program = &kernels.draft_body.$name;
                 program.$name(
                     stream,
-                    &*kernels.two([OWN / $heads, count], [32, $heads], |shape| program.$prepare(shape))?,
+                    &*kernels.two([own_heads / $heads, count], [32, $heads], |shape| program.$prepare(shape))?,
                     &*queries.of()?,
                     &*stream.read(&slots.drafter[half.number], ..)?.of()?,
                     &*stream.read(&batch.slots, ..drafts)?,
@@ -417,8 +465,8 @@ impl Body {
                     &mut *to,
                     SCALE,
                     half.length as u32,
-                    OWN as u32,
-                    (weights.rank * OWN) as u32,
+                    own_heads as u32,
+                    shard.sink_head_start as u32,
                     half.kept as u32,
                 )?
             }};
@@ -431,50 +479,51 @@ impl Body {
         let program = &kernels.draft_body.attention;
         program.turn_back_and_quantize(
             stream,
-            &*kernels.two([OWN, count], [128, 1], |shape| program.prepare_turn_back_and_quantize(shape))?,
+            &*kernels.two([own_heads, count], [128, 1], |shape| program.prepare_turn_back_and_quantize(shape))?,
             &*stream.read(&rows.shared, found)?.of()?,
             &*stream.read(self.positions(batch, half), ..count)?,
             &**speeds,
-            &mut *stream.write(&mut rows.codes, ..count * OWN_HEADS)?.of()?,
-            &mut *stream.write(&mut rows.scales, ..count * OWN_HEADS / SCALED)?,
-            OWN as u32,
+            &mut *stream.write(&mut rows.codes, ..count * heads_row)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..count * heads_row / SCALED)?,
+            own_heads as u32,
         )?;
         Ok(())
     }
 
     /// The first matrix on the way back to a row, and its results in fp8: up to `DIRECT` rows in `joined`, and else in
     /// `rows.codes`. `try_launch_dspark_wo_a_fp8` and `launch_wo_a_fp8_p12`.
-    fn join_heads(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
-        let (On { kernels, stream, .. }, With { weights, rows, .. }, count) = (on, with, half.rows());
+    fn join_heads<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, shard: DraftShard) -> Result<()> {
+        let (On { kernels, stream, .. }, With { rows, .. }, count) = (on, with, half.rows());
         let (join, table) = (&self.packs[half.number].join, &half.layer.attention.join);
-        let row = weights.rank * OWN_JOINED;
-        let sizes = Sizes { rows: count, made: MADE, looked: GROUP, groups: GROUPS, row, column: 0, columns: GROUP };
+        let (own_groups, heads_row, part) = (shard.own_groups, shard.heads_row, shard.part);
+        let row = shard.join_group_start * MADE;
+        let sizes = Sizes { rows: count, made: MADE, looked: GROUP, groups: own_groups, row, column: 0, columns: GROUP };
         if count > DIRECT {
-            let place = place(rows, SHARED_JOINED, count, OWN_JOINED * BF16);
-            let x = coded(on, &rows.codes, &rows.scales, count, OWN_HEADS)?;
+            let place = place(rows, SHARED_JOINED, count, part * BF16);
+            let x = coded(on, &rows.codes, &rows.scales, count, heads_row)?;
             multiply_wide(on, x, table, sizes, stream.write(&mut rows.shared, place.clone())?)?;
             let program = &kernels.head.taps;
             program.quantize_rows(
                 stream,
                 // A thread takes four numbers.
-                &*kernels.one(count * OWN_JOINED / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+                &*kernels.one(count * part / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
                 &*stream.read(&rows.shared, place)?.of()?,
-                &mut *stream.write(&mut rows.codes, ..count * OWN_JOINED)?.of()?,
-                &mut *stream.write(&mut rows.scales, ..count * OWN_JOINED / SCALED)?,
+                &mut *stream.write(&mut rows.codes, ..count * part)?.of()?,
+                &mut *stream.write(&mut rows.scales, ..count * part / SCALED)?,
             )?;
             return Ok(());
         }
-        let places = joined(rows, count);
+        let places = joined(rows, count, part);
         let ([], [codes, mut scales]) = stream.parts(&mut rows.shared, [], places)?;
         let mut codes = codes.of()?;
-        let x = coded(on, &rows.codes, &rows.scales, count, OWN_HEADS)?;
+        let x = coded(on, &rows.codes, &rows.scales, count, heads_row)?;
         macro_rules! launch {
             ($name:ident, $prepare:ident) => {{
                 let (program, room) = (&kernels.moe.$name, codes_room(join));
                 program.$name(
                     stream,
                     &*kernels
-                        .two_sharing([MADE / 8, GROUPS], [32, 1], 4 * room as u32, |shape| program.$prepare(shape))?,
+                        .two_sharing([MADE / 8, own_groups], [32, 1], 4 * room as u32, |shape| program.$prepare(shape))?,
                     &*x.codes.of()?,
                     &*x.scales,
                     &*stream.read(&join.panels, ..)?,
@@ -490,9 +539,9 @@ impl Body {
                     &mut *scales,
                     count as u32,
                     MADE as u32,
-                    OWN_HEADS as u32,
+                    heads_row as u32,
                     GROUP as u32,
-                    OWN_JOINED as u32,
+                    part as u32,
                     MADE as u32,
                     room as u32,
                 )?
@@ -523,27 +572,37 @@ impl Body {
             (..=32, _) => packed_and_coded!(many_32, prepare_many_32),
             (..=PACKED, _) => packed_and_coded!(many_48, prepare_many_48),
             (..=64, _) => product!(on, streams.coded_64_wide_early, prepare_coded_64_wide_early, [32, 64], 512, x,
-                                   table, sizes, [&mut *codes, &mut *scales], GROUPS as u32),
+                                   table, sizes, [&mut *codes, &mut *scales], own_groups as u32),
             _ => product!(on, streams.coded_32, prepare_coded_32, [32, 32], 256, x, table, sizes,
-                          [&mut *codes, &mut *scales], GROUPS as u32),
+                          [&mut *codes, &mut *scales], own_groups as u32),
         }
         Ok(())
     }
 
     /// The last matrix, whose results are summed up over the ranks. `try_launch_dspark_wo_b` and `launch_wo_b_p12`.
-    fn leave(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>) -> Result<()> {
-        let (On { stream, ring, .. }, With { weights, rows, .. }, count) = (on, with, half.rows());
+    fn leave<E>(
+        &mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, shard: DraftShard, way: Option<Way>,
+    ) -> Result<()> {
+        let (On { stream, ring, .. }, With { rows, .. }, count) = (on, with, half.rows());
         let (out, table) = (&self.packs[half.number].out, &half.layer.attention.out);
-        let column = weights.rank * OWN_JOINED;
-        let sizes = Sizes { column, columns: JOINED, ..Sizes::whole(count, HIDDEN, OWN_JOINED) };
+        let part = shard.part;
+        let sizes = Sizes { column: shard.out_col_start, columns: shard.out_columns, ..Sizes::whole(count, HIDDEN, part) };
         let Some(way) = way else {
-            let x = coded(on, &rows.codes, &rows.scales, count, OWN_JOINED)?;
+            let x = if count > DIRECT {
+                coded(on, &rows.codes, &rows.scales, count, part)?
+            } else {
+                let [codes, scales] = joined(rows, count, part);
+                Coded { codes: stream.read(&rows.shared, codes)?, scales: stream.read(&rows.shared, scales)? }
+            };
             let mut to = stream.write(&mut rows.output, ..count * HIDDEN)?.of()?;
-            check!(!sizes.is_small(), "{count} rows don't go through the ring's memory");
-            product!(on, moe.coded_128x128, prepare_coded_128x128, [128, 128], 256, x, table, sizes, [&mut *to], false);
+            if sizes.is_small() {
+                product!(on, moe.coded_64x64, prepare_coded_64x64, [64, 64], 256, x, table, sizes, [&mut *to], false);
+            } else {
+                product!(on, moe.coded_128x128, prepare_coded_128x128, [128, 128], 256, x, table, sizes, [&mut *to], false);
+            }
             return Ok(());
         };
-        let [codes, scales] = joined(rows, count);
+        let [codes, scales] = joined(rows, count, part);
         let x = Coded { codes: stream.read(&rows.shared, codes)?, scales: stream.read(&rows.shared, scales)? };
         macro_rules! many {
             ($name:ident, $prepare:ident) => {

@@ -16,8 +16,9 @@ use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::Rows;
 use crate::memory::{Buffer, Pinned, Values};
-use crate::model::{HEAD_ROWS, HIDDEN, RANKS, VOCABULARY};
+use crate::model::{HIDDEN, RANKS, VOCABULARY};
 use crate::passes::draft_head::DraftHead;
+use crate::passes::head::{head_row_offset_for_world, head_rows_for_world};
 use crate::weights::Weights;
 use ds41_common::Quad;
 use ds41_draft_body::{choice::Choice, picks::Found};
@@ -29,9 +30,20 @@ const NARROW: usize = 256;
 const FEW: usize = 8;
 /// The parts of the logits in which blocks look for the best ones. `kDsparkNumCtas`.
 const PARTS: usize = 48;
-/// How many tokens each rank sends. The first quarter of the vocabulary has most of those that are ever chosen.
-/// `asym_rank_k_local`.
-const LISTED: [u32; RANKS] = [12, 2, 1, 1];
+/// How many tokens each rank sends, summing to `<= 16` across all ranks (`asym_rank_k_local`).
+const fn listed_for_world(rank: usize, world_size: usize) -> Option<u32> {
+    match (world_size, rank) {
+        (4, 0) => Some(12),
+        (4, 1) => Some(2),
+        (4, 2) | (4, 3) => Some(1),
+        (3, 0) => Some(12),
+        (3, 1) | (3, 2) => Some(2),
+        (2, 0) => Some(12),
+        (2, 1) => Some(4),
+        (1, 0) => Some(12),
+        _ => None,
+    }
+}
 /// The words of a `Choice`.
 const WORDS: u32 = (size_of::<Choice>() / 4) as u32;
 /// When another token than the best one is chosen, for a `top_p` below 1 and for 1: `Top8SwitchConfig`.
@@ -41,6 +53,9 @@ const WHOLE: [f64; 3] = [1.1, 0.05, 3.5];
 const SPREAD: f64 = 0.85;
 
 pub struct Rollout {
+    head_rows: usize,
+    head_offset: usize,
+    world_size: usize,
     /// This rank's rows of the small head with eight bits for each number, and what a code of each row is worth.
     /// `d_dspark_mk_i8_w` and `d_dspark_mk_i8_sc`.
     small: Buffer<u64>,
@@ -81,26 +96,34 @@ struct Step {
 }
 
 impl Rollout {
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights) -> Result<Self> {
-        let mut small = device.unwritten("d_dspark_mk_i8_w", HEAD_ROWS * NARROW / 8)?;
-        let mut small_scales = device.unwritten("d_dspark_mk_i8_sc", HEAD_ROWS)?;
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
+        let world_size = weights.ranks;
+        let head_rows = head_rows_for_world(weights.rank, world_size)
+            .ok_or_else(|| Error::new(format!("invalid drafter rollout (rank={}, ranks={world_size})", weights.rank)))?;
+        let head_offset = head_row_offset_for_world(weights.rank, world_size)
+            .ok_or_else(|| Error::new(format!("invalid drafter rollout offset (rank={}, ranks={world_size})", weights.rank)))?;
+        let mut small = device.unwritten("d_dspark_mk_i8_w", head_rows * NARROW / 8)?;
+        let mut small_scales = device.unwritten("d_dspark_mk_i8_sc", head_rows)?;
         let (On { kernels, stream, .. }, program) = (on, &on.kernels.draft_head.weights);
         program.shorten_head(
             stream,
-            &*kernels.one(HEAD_ROWS / 4, 128, |shape| program.prepare_shorten_head(shape))?,
+            &*kernels.one(head_rows / 4, 128, |shape| program.prepare_shorten_head(shape))?,
             &*stream.read(&weights.draft.markov_head, ..)?.of()?,
             &mut *stream.write(&mut small, ..)?,
             &mut *stream.write(&mut small_scales, ..)?,
             VOCABULARY as u32,
-            (weights.rank * HEAD_ROWS) as u32,
-            HEAD_ROWS as u32,
+            head_offset as u32,
+            head_rows as u32,
             NARROW as u32,
         )?;
         Ok(Self {
+            head_rows,
+            head_offset,
+            world_size,
             small,
             small_scales,
             head: None,
-            logits: device.zeros("d_logits_local", ROWS * HEAD_ROWS)?,
+            logits: device.zeros("d_logits_local", ROWS * head_rows)?,
             found: device.zeros("d_dspark_part_top2", 4096)?,
             own: device.zeros("d_dspark_step_pack", 64)?,
             all: device.zeros("d_dspark_gather_pack", 64 * RANKS)?,
@@ -116,10 +139,10 @@ impl Rollout {
             return Ok(());
         }
         let (On { kernels, stream, .. }, program) = (on, &on.kernels.draft_body.setup);
-        let mut raw = stream.device().unwritten("head.int8", HEAD_ROWS * HIDDEN / size_of::<Quad>())?;
+        let mut raw = stream.device().unwritten("head.int8", self.head_rows * HIDDEN / size_of::<Quad>())?;
         program.unpack_head(
             stream,
-            &*kernels.one(HEAD_ROWS * HIDDEN / 4096, 256, |shape| program.prepare_unpack_head(shape))?,
+            &*kernels.one(self.head_rows * HIDDEN / 4096, 256, |shape| program.prepare_unpack_head(shape))?,
             &*stream.read(&head.tiles, ..)?.of()?,
             &*stream.read(&head.low, ..)?,
             &*stream.read(&head.seventh, ..)?,
@@ -132,8 +155,8 @@ impl Rollout {
     }
 
     /// Everything after the body.
-    pub fn run(
-        &mut self, on: On<'_>, weights: &Weights, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
+    pub fn run<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
     ) -> Result<()> {
         let Shape { drafts, depth } = shape;
         self.multiply(on, head, &rows.input, drafts * depth)?;
@@ -159,8 +182,8 @@ impl Rollout {
 
     /// Guesses again what comes after place `before` of the last batch, which had one slot, if that is the token
     /// `batch` begins with now. It makes `wanted` guesses. `draft_dspark_fork_continuation`.
-    pub fn follow(
-        &mut self, on: On<'_>, weights: &Weights, rows: &Rows, batch: &mut Batch, depth: usize, before: usize,
+    pub fn follow<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, rows: &Rows, batch: &mut Batch, depth: usize, before: usize,
         wanted: usize,
     ) -> Result<()> {
         check!(0 < wanted && before + 1 + wanted <= depth, "{wanted} guesses after place {before} of {depth}");
@@ -195,8 +218,9 @@ impl Rollout {
         let On { kernels, stream, .. } = on;
         check!(0 < count && count <= ROWS, "the logits of {count} guesses");
         let x = stream.read(input, ..count * HIDDEN)?.of()?;
-        let logits = ..count * HEAD_ROWS;
-        let n = HEAD_ROWS as u32;
+        let head_rows = self.head_rows;
+        let logits = ..count * head_rows;
+        let n = head_rows as u32;
         macro_rules! few {
             ($($name:ident $prepare:ident $rows:literal)*) => {
                 match count {
@@ -204,7 +228,7 @@ impl Rollout {
                         let program = &kernels.draft_head.$name;
                         program.$name(
                             stream,
-                            &*kernels.two([HEAD_ROWS / 4, 1], [32, 4], |shape| program.$prepare(shape))?,
+                            &*kernels.two([head_rows / 4, 1], [32, 4], |shape| program.$prepare(shape))?,
                             &*x,
                             &*stream.read(&head.coarse, ..)?.of()?,
                             &*stream.read(&head.scales, ..)?,
@@ -229,7 +253,7 @@ impl Rollout {
             }
             let program = &kernels.draft_head.heads;
             // A block takes 256 of the tokens.
-            let blocks = [HEAD_ROWS.div_ceil(256), count];
+            let blocks = [head_rows.div_ceil(256), count];
             program.refine_best(
                 stream,
                 &*kernels.two(blocks, [32, 4], |shape| program.prepare_refine_best(shape))?,
@@ -251,7 +275,7 @@ impl Rollout {
                 match count {
                     $($rows => {
                         let program = &kernels.draft_head.$name;
-                        let blocks = [HEAD_ROWS.div_ceil($wide), count.div_ceil($high)];
+                        let blocks = [head_rows.div_ceil($wide), count.div_ceil($high)];
                         program.$name(
                             stream,
                             &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
@@ -299,10 +323,11 @@ impl Rollout {
         Ok(())
     }
 
-    fn step(&mut self, on: On<'_>, weights: &Weights, rows: &Rows, batch: &mut Batch, step: Step) -> Result<()> {
+    fn step<E>(&mut self, on: On<'_>, weights: &Weights<E>, rows: &Rows, batch: &mut Batch, step: Step) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
         let Step { drafts, twins, depth, at, .. } = step;
         let (n, its) = (drafts as u32, &weights.draft);
+        let (head_rows, head_offset, world_size) = (self.head_rows, self.head_offset, self.world_size);
         // The slots have their guesses one after the other. Twins read the same ones.
         let slots = if twins { 1 } else { drafts };
         let guesses = slots * depth;
@@ -326,7 +351,8 @@ impl Rollout {
 
         // The best tokens of each part, and then those of the rank. `launch_dspark_markov_asym_p17f_part` and
         // `launch_dspark_asym_lse_final_pack_p17f`.
-        let listed = LISTED[weights.rank];
+        let listed = listed_for_world(weights.rank, world_size)
+            .ok_or_else(|| Error::new(format!("invalid drafter listed count for rank={} world={world_size}", weights.rank)))?;
         macro_rules! best {
             ($name:ident, $prepare:ident, $most:literal, $threads:literal) => {{
                 let program = &kernels.draft_body.$name;
@@ -334,7 +360,7 @@ impl Rollout {
                 program.$name(
                     stream,
                     &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
-                    &*stream.read(&self.logits, ..guesses * HEAD_ROWS)?,
+                    &*stream.read(&self.logits, ..guesses * head_rows)?,
                     &*stream.read(&batch.last_tokens, ..drafts)?,
                     &*stream.read(&its.markov_embed, ..)?.of()?,
                     &*stream.read(&its.markov_head, ..)?.of()?,
@@ -357,8 +383,8 @@ impl Rollout {
                     at as u32,
                     if twins { 0 } else { depth as u32 },
                     at as u32,
-                    HEAD_ROWS as u32,
-                    (weights.rank * HEAD_ROWS) as u32,
+                    head_rows as u32,
+                    head_offset as u32,
                     PARTS as u32,
                     listed,
                     listed,
@@ -398,8 +424,13 @@ impl Rollout {
             ..=4 => join!(join_4, prepare_join_4),
             _ => join!(join_12, prepare_join_12),
         }
-        let own = stream.read(&self.own, ..drafts)?.of()?;
-        ring.gather_small(stream, &own, &mut stream.write(&mut self.all, ..drafts * RANKS)?.of()?)?;
+        if world_size == 1 {
+            let own = stream.read(&self.own, ..drafts)?;
+            stream.copy(stream.write(&mut self.all, ..drafts)?, own)?;
+        } else {
+            let own = stream.read(&self.own, ..drafts)?.of()?;
+            ring.gather_small(stream, &own, &mut stream.write(&mut self.all, ..drafts * world_size)?.of()?)?;
+        }
 
         // The choice. `dspark_reduce_asym_top16_lse_pack_p17f_kernel`.
         let program = &kernels.draft_body.choice;
@@ -408,7 +439,7 @@ impl Rollout {
         program.choose_drafts(
             stream,
             &*kernels.one(drafts, 32, |shape| program.prepare_choose_drafts(shape))?,
-            &*stream.read(&self.all, ..drafts * RANKS)?,
+            &*stream.read(&self.all, ..drafts * world_size)?,
             &*stream.read(&batch.seeds, ..drafts)?,
             &*stream.read(&batch.steps, ..drafts)?,
             &*stream.read(&batch.temperatures, ..drafts)?,
@@ -431,7 +462,7 @@ impl Rollout {
             true,
             false,
             false,
-            RANKS as u32,
+            world_size as u32,
             n,
             at as u32,
             step.first as u32,

@@ -15,17 +15,21 @@ mod window;
 
 use crate::check;
 use crate::device::Device;
+use crate::engram::Engram;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::model::{VOCABULARY, WINDOW};
+use crate::layers::Rows;
+use crate::layers::attention::Attention;
+use crate::model::{HIDDEN, INNER, RANKS, VOCABULARY, WINDOW};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Drafting, Drafts, Guess};
 use crate::pass::{FEW, Pass};
+use crate::passes::draft_head::DraftHead;
 use crate::slots::{Slots, TAPPED};
 use crate::weights::Weights;
 use crate::work::{SLOTS, Work};
 use batch::{Batch, DEEPEST, ROWS, Shape};
-use body::{Body, With};
+use body::{Body, DraftScratch, DraftWorkspace, With};
 use ds41_draft_body::choice::Choice;
 use graphs::Graphs;
 use rollout::Rollout;
@@ -37,20 +41,33 @@ pub struct Drafter {
     body: Body,
     rollout: Rollout,
     graphs: Graphs,
+    /// Standalone scratch for TP1/TP2 `PagedLoaded` (None on TP4 `Loaded`, which borrows `layers.experts`).
+    scratch: Option<DraftScratch>,
     /// How many guesses the slot of the last `draft` got, if that had only one and `follow` may still come.
     /// `last_dspark_cont_ctx_`.
     last: Option<usize>,
 }
 
 impl Drafter {
-    /// `on` has to finish before anybody drafts.
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights) -> Result<Self> {
+    /// `on` has to finish before anybody drafts. Works for TP1–TP4 (`&Weights<E>`, including `PagedExperts`).
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
+        let scratch = if weights.ranks != RANKS {
+            let inner = weights
+                .draft
+                .layers
+                .first()
+                .map_or(INNER, |l| l.forward.shared.w2.weight.len() / HIDDEN);
+            Some(DraftScratch::new(device, inner)?)
+        } else {
+            None
+        };
         Ok(Self {
             window: Window::new(device)?,
             batch: Batch::new(device)?,
             body: Body::new(device, on, weights)?,
             rollout: Rollout::new(device, on, weights)?,
             graphs: Graphs::default(),
+            scratch,
             last: None,
         })
     }
@@ -58,6 +75,139 @@ impl Drafter {
     /// Something else may have used the memory that the last draft left its rows in.
     pub fn moves_on(&mut self) {
         self.last = None;
+    }
+
+    /// Generic TP1–TP4 neural DSpark drafting for `PagedLoaded` (`Weights<PagedExperts>` or any `Weights<E>`),
+    /// using our compiled SM121a `*_1152` kernels on TP2 and standalone `DraftScratch`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draft_for_world<E>(
+        &mut self,
+        on: On<'_>,
+        weights: &Weights<E>,
+        slots: &mut Slots,
+        rows: &mut Rows,
+        attention: &Attention,
+        engram: &mut Engram,
+        draft_head: &DraftHead,
+        count: u32,
+        drafting: &[Drafting],
+    ) -> Result<Drafts> {
+        let depth = count as usize;
+        check!(0 < depth && depth <= DEEPEST && !drafting.is_empty(), "{count} guesses for {} slots", drafting.len());
+        let most = ROWS / Shape { drafts: drafting.len(), depth }.length();
+        let mut drafts = Drafts::default();
+        for some in drafting.chunks(most) {
+            let shape = Shape { drafts: some.len(), depth };
+            self.run_for_world(on, weights, slots, rows, attention, engram, draft_head, shape, some)?;
+            let choices = self.rollout.read(shape.drafts * depth + shape.after())?;
+            add(&mut drafts, &choices, shape)?;
+        }
+        if drafting.len() == 1 {
+            let choices = self.rollout.read(depth + Shape { drafts: 1, depth }.after())?;
+            (drafts.other, drafts.after) = others(&choices, depth)?;
+            drop(choices);
+            self.last = Some(depth);
+        }
+        Ok(drafts)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_for_world<E>(
+        &mut self,
+        on: On<'_>,
+        weights: &Weights<E>,
+        its: &mut Slots,
+        rows: &mut Rows,
+        attention: &Attention,
+        engram: &mut Engram,
+        head: &DraftHead,
+        shape: Shape,
+        slots: &[Drafting],
+    ) -> Result<()> {
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        let mut known = Vec::with_capacity(slots.len());
+        let mut missing = Vec::new();
+        for one in slots {
+            let (position, length) = (one.position, its.length(one.slot as usize));
+            check!(position > 0 && position == length, "slot {} doesn't end at {position}", one.slot);
+            let of = self.window.known(its, one.slot);
+            if of.end != position || of.count == 0 {
+                missing.push(Row { slot: one.slot, position: position - 1 });
+            }
+        }
+        self.window.seed_last(&mut tools, its, &missing)?;
+        known.extend(slots.iter().map(|one| (*one, self.window.known(its, one.slot))));
+        drop(tools);
+
+        let Self { batch, body, rollout, graphs, scratch, .. } = self;
+        let scratch = scratch
+            .as_mut()
+            .ok_or_else(|| crate::error::Error::new("Drafter::draft_for_world requires non-TP4 DraftScratch"))?;
+        batch.fill(on.stream, shape, &known)?;
+        rollout.prepare(on, head, shape)?;
+        graphs.run(on.stream, shape, || {
+            batch.send(on, shape)?;
+            let speeds = attention.speeds_of(on.stream, 0)?;
+            let workspace = scratch.workspace();
+            body.run(on, &mut With { weights, speeds, slots: its, rows, workspace, batch }, shape)?;
+            rollout.run(on, weights, head, rows, batch, shape)?;
+            on.side.join(on.stream)
+        })?;
+        rollout.fetch(on.stream, shape.drafts * shape.depth + shape.after())?;
+        if engram.is_present() && weights.ranks == RANKS {
+            engram.early.read_layer_0(on, weights, weights.rank)?;
+        }
+        on.stream.finish()?;
+        if weights.ranks > 1 {
+            on.ring.check()?;
+        }
+        Ok(())
+    }
+
+    /// Seeds the drafter's 128-row window from `Slots::pass_taps` for any `Weights<E>` (TP1–TP4).
+    pub fn seed_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, slots: &mut Slots, rows: &mut Rows, attention: &Attention,
+        work: &Work,
+    ) -> Result<()> {
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        self.window.seed(&mut tools, slots, Taps::Pass(0), &rows_of(work).collect::<Vec<_>>())
+    }
+
+    /// Notes & flushes prompt tail taps into the drafter's 128-row window for any `Weights<E>` (TP1–TP4).
+    #[allow(clippy::too_many_arguments)]
+    pub fn seed_prompts_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, slots: &mut Slots, rows: &mut Rows, attention: &Attention,
+        work: &Work, kept: usize, later: bool,
+    ) -> Result<()> {
+        let total = work.rows();
+        check!(0 < kept && kept <= WINDOW.min(total), "the last {kept} of {total} rows");
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        let tail = if work.parts.len() > 1 && later && total > FEW { total } else { total - kept };
+        self.window.note_tail(rows_of(work).skip(tail));
+        self.window.note(before_tail(work, tail).into_iter());
+        if !later {
+            self.window.catch_up(&mut tools, slots)?;
+        }
+        Ok(())
+    }
+
+    /// Flushes any deferred drafter window seeds before a pass or draft for any `Weights<E>`.
+    pub fn catch_up_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, slots: &mut Slots, rows: &mut Rows, attention: &Attention,
+    ) -> Result<()> {
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        self.window.catch_up(&mut tools, slots)
+    }
+
+    /// Truncates a slot's drafter window on rollback (after speculative rejection).
+    pub fn forget_slot(&mut self, slot: u32, from: u32) -> Result<()> {
+        check!((slot as usize) < SLOTS, "there is no slot {slot}");
+        self.window.forget(slot, from);
+        Ok(())
     }
 }
 
@@ -109,8 +259,8 @@ fn run(all: &mut Loaded, shape: Shape, slots: &[Drafting]) -> Result<()> {
     graphs.run(on.stream, shape, || {
         batch.send(on, shape)?;
         let speeds = layers.attention.speeds_of(on.stream, 0)?;
-        let (rows, experts) = (&mut layers.rows, &mut layers.experts);
-        body.run(on, &mut With { weights, speeds, slots: its, rows, experts, batch }, shape)?;
+        let (rows, workspace) = (&mut layers.rows, DraftWorkspace::from_experts(&mut layers.experts));
+        body.run(on, &mut With { weights, speeds, slots: its, rows, workspace, batch }, shape)?;
         rollout.run(on, weights, head, rows, batch, shape)?;
         on.side.join(on.stream)
     })?;
@@ -373,10 +523,16 @@ impl PldSpecController {
         self.governor.update_resident_caps(avg_cap, min_layer_cap);
     }
 
+    /// Returns the lockstep `DynamicKGovernor` speculative depth `K` for this step, bounded by
+    /// single-pass residency cap and cold-miss pressure.
+    pub fn choose_k(&mut self, active_reqs: u32, max_k: u32) -> u32 {
+        self.governor.choose_k(active_reqs, max_k).chosen_k
+    }
+
     /// Proposes up to `K` speculative draft tokens via PLD, bounded by `DynamicKGovernor`,
     /// single-pass residency cap, and remaining output room.
     pub fn propose_pld(&mut self, active_reqs: u32, remaining_room: u32) -> Vec<u32> {
-        let cap = self.governor.choose_k(active_reqs, mover_exec::spec::MAX_SPEC_K).chosen_k;
+        let cap = self.choose_k(active_reqs, mover_exec::spec::MAX_SPEC_K);
         let room = cap.min(remaining_room);
         if room == 0 {
             return Vec::new();

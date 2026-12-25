@@ -11,20 +11,25 @@
 //! - `PagedPrefill1152`: wraps our compiled SM121a `kernels/prefill` `INNER = 1152` kernels
 //!   (`down_32_by_64_1152`, `down_by_expert_1152`) for batched TP2 prefill (`m >= 32`).
 
+use super::draft_head::DraftHead;
 use super::graphs::{GraphGate, Graphs, Key};
-use super::head::{Head, Suspects};
+use super::head::{Head, Suspects, head_rows_for_world};
 use super::states;
 use crate::check;
+use crate::device::Device;
+use crate::drafter::{Drafter, PldSpecController};
 use crate::engram::Engram;
 use crate::error::Result;
-use crate::kernels::On;
+use crate::kernels::{Kernels, On};
 use crate::layers::attention::Attention;
 use crate::layers::experts::PagedResident;
 use crate::layers::mixes::Half;
-use crate::layers::{EPSILON, Form, Rows, plan};
+use crate::layers::plan::{self, Form, TRIMS};
+use crate::layers::{EPSILON, Rows};
 use crate::long::experts::{PICKED, Pairs, TILES};
 use crate::memory::{Read, Table, Write};
-use crate::model::{ENGRAM_LAYERS, EXPERTS, HIDDEN, LAYERS, SCALED};
+use crate::model::{ENGRAM_LAYERS, EXPERTS, HIDDEN, LAYERS, SCALED, WINDOW};
+use crate::orders::{Asked, Drafting, Sample};
 use crate::pass::Pass;
 use crate::slots::{Slots, UNSURE};
 use crate::weights::Weights;
@@ -175,6 +180,292 @@ impl PagedDecode {
             }
         }
         super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)
+    }
+}
+
+/// Batched chunked prefill driver for `PagedResident` (`TP1`–`TP4`) with:
+/// - `DS41_PREFILL_EVEN_ROWS` chunk splitting (`partition_prompt_chunks`, e.g. 24K -> 12K + 12K),
+/// - `DS41_CED_TAIL_ROWS` automatic unread-tail trimming in layers `20..40`,
+/// - `TRIMS` (layer 20) KV compression (including multi-chunk `halves.len() == TRIMS` guard),
+/// - DSpark 128-row window seeding (`states::keep_means` + `Drafter::seed_prompts_for_world`)
+///   so decode step 0 can immediately launch neural DSpark `K=1..5` + PLD `K=8` drafting!
+pub struct PagedPrefill;
+
+impl PagedPrefill {
+    /// Plans even-balanced prompt chunks (`DS41_PREFILL_EVEN_ROWS = 10_240` on TP2/TP3/TP4).
+    pub fn plan_chunks(
+        world_size: u8,
+        total_tokens: u32,
+        max_chunk: u32,
+    ) -> Result<Vec<mover_exec::prefill::ChunkSpan>> {
+        let even_rows = if world_size >= 2 { 10_240 } else { 0 };
+        mover_exec::prefill::partition_prompt_chunks(total_tokens, max_chunk, even_rows)
+    }
+
+    /// Runs a batched prefill chunk (`Kind::Prompt` or `Kind::PromptEnd`, `m = 1..=max_rows`)
+    /// on `PagedResident`, keeping `Form::Many` + `cuBLASLt` + TMA `tiles::{queries_of,join_of}`
+    /// (`m >= 512`), `CED_TAIL_ROWS` tail trimming, `TRIMS` KV compression, and optional DSpark
+    /// window seeding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_prefill(
+        on: On<'_>,
+        resident: &mut PagedResident,
+        slots: &mut Slots,
+        pass: &mut Pass,
+        rows: &mut Rows,
+        attention: &mut Attention,
+        engram: &mut Engram,
+        head: &mut Head,
+        mut drafter: Option<&mut Drafter>,
+        work: &Work,
+        asked: &[Asked],
+    ) -> Result<Vec<Candidate>> {
+        let world_size = on.ring.world_size() as usize;
+        let kind = work.kind()?;
+        check!(matches!(kind, Kind::Prompt | Kind::PromptEnd), "PagedPrefill requires Prompt/PromptEnd, got {kind:?}");
+        check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
+        let rows_count = work.rows();
+        check!((work.from, work.to) == (0, LAYERS as u32), "paged prefill requires full 0..{LAYERS} layers");
+
+        if let Some(d) = drafter.as_deref_mut() {
+            d.catch_up_for_world(on, resident.weights(), slots, rows, attention)?;
+        }
+
+        let all_resident_hit = resident.all_resident();
+        resident.before_pass(rows_count as u32, false, false)?;
+
+        let after = match (&work.parts[..], asked) {
+            ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
+            _ => None,
+        };
+        let halves = plan::plan_for_world(1, kind, rows_count, after)?;
+        let engram_active = engram.is_present();
+        if engram_active {
+            engram.begin(on, take(&mut slots.fours), Form::Many, None)?;
+        } else {
+            slots.fours.clear();
+        }
+
+        super::embed_into(on, resident.weights(), pass, rows, attention)?;
+        pass.send_marks(on.stream)?;
+
+        let rank = resident.weights().rank;
+        let top = halves.last().filter(|half| half.layer + 1 == LAYERS);
+        let tail = top.map_or(0, |half| half.rows().min(WINDOW));
+
+        for half in &halves {
+            if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
+                if half.layer == TRIMS {
+                    let weights = resident.weights();
+                    let own = before.from..before.end;
+                    states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+                    attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
+                }
+                pass.leave_out(on, before.from, half.from)?;
+            }
+
+            states::keep_means(on, *half, tail, rank, rows, pass, slots)?;
+
+            let (number, count, kept) = (half.layer, half.rows(), half.kept());
+            let parted = half.is_parted();
+            {
+                let weights = resident.weights();
+                if engram_active && weights.layers[number].engram.is_some() {
+                    engram.run(on, *half, weights, pass.images(), rows)?;
+                }
+                let layer = &weights.layers[number];
+                let whole = layer.chooser.is_some();
+                if half.starts && parted {
+                    rows.start(on, &layer.attention_mix, count, whole)?;
+                } else if half.starts {
+                    rows.start_wide(on, &layer.attention_mix, half.from, count, whole)?;
+                }
+                if rows.projected && kept > 0 {
+                    rows.balance(on, &layer.attention_mix, half.first - half.from, 0, kept, false)?;
+                } else if !parted && kept > 0 {
+                    rows.share(on, &layer.attention_mix, count, kept)?;
+                }
+                attention.run(on, *half, weights, slots, pass, rows)?;
+                if kept == 0 {
+                    continue;
+                }
+                if parted {
+                    rows.go_on(on, &layer.forward_mix, count, true)?;
+                } else {
+                    rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
+                    rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
+                }
+            }
+            resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
+            if !half.goes_on {
+                rows.update(on, half.first, kept)?;
+            } else {
+                let next = &resident.weights().layers[number + 1];
+                let whole_next = next.chooser.is_some();
+                if parted {
+                    rows.go_on(on, &next.attention_mix, count, whole_next)?;
+                } else {
+                    rows.go_on_wide(on, &next.attention_mix, 0, half.first, kept, whole_next)?;
+                }
+            }
+            rows.show(on, half, rank)?;
+        }
+
+        if halves.len() == TRIMS {
+            let weights = resident.weights();
+            let before = halves[TRIMS - 1];
+            let own = before.from..before.end;
+            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+            attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
+        }
+
+        let last = halves.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
+        if let Some(last) = last {
+            states::keep_last(on, last.first..last.end, rows, pass, slots, false)?;
+        }
+        let chooses = last.is_some() && kind == Kind::PromptEnd;
+        if tail > 0 {
+            if let Some(d) = drafter.as_deref_mut() {
+                d.seed_prompts_for_world(
+                    on,
+                    resident.weights(),
+                    slots,
+                    rows,
+                    attention,
+                    work,
+                    tail,
+                    chooses && rows_count > 1,
+                )?;
+            }
+        }
+        if !chooses {
+            on.side.join(on.stream)?;
+            on.stream.finish()?;
+            if world_size > 1 {
+                on.ring.check()?;
+            }
+            if engram_active {
+                engram.end()?;
+            }
+            return Ok(Vec::new());
+        }
+
+        let mut wanted = Vec::with_capacity(work.parts.len());
+        let mut samples = Vec::with_capacity(work.parts.len());
+        let mut end = 0usize;
+        for (at, (part, asked)) in work.parts.iter().zip(asked).enumerate() {
+            end += part.len();
+            states::norm(on, &resident.weights().norm, rows, end - 1..end, at, false)?;
+            let position = part.from + part.len() as u32 - 1;
+            wanted.push((part.slot as usize, position));
+            samples.push((position, asked.sample));
+        }
+        rows.show_heads(on, rows_count - wanted.len()..rows_count)?;
+        pass.send_samples(on.stream, &samples)?;
+        head.choose_for_world(on, resident.weights(), &rows.input, pass, &slots.faults, wanted.len(), false, world_size)?;
+        on.side.join(on.stream)?;
+        head.pack(on, pass, &slots.faults, wanted.len(), Suspects::None, false)?;
+        head.send(on, wanted.len())?;
+        on.stream.finish()?;
+        if world_size > 1 {
+            on.ring.check()?;
+        }
+        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
+        if engram_active {
+            engram.end()?;
+        }
+        Ok(winners)
+    }
+}
+
+/// Live hybrid neural DSpark (`K=1..5`, `*_1152` SM121a cubins) + Prompt-Lookup (`PLD`, `K=1..8`)
+/// + AnTT-proved lossless verification runner for `PagedLoaded` (`TP1`–`TP4`).
+pub struct PagedSpecRunner {
+    pub decode: PagedDecode,
+    pub drafter: Drafter,
+    pub draft_head: DraftHead,
+    pub controller: PldSpecController,
+}
+
+impl PagedSpecRunner {
+    pub fn new<E>(
+        device: &Device,
+        kernels: &Kernels,
+        on: On<'_>,
+        weights: &Weights<E>,
+        avg_resident_cap: u32,
+        min_layer_cap: u32,
+    ) -> Result<Self> {
+        let head_rows = head_rows_for_world(weights.rank, weights.ranks)
+            .ok_or_else(|| crate::error::Error::new("invalid head_rows for PagedSpecRunner"))?;
+        let draft_head = DraftHead::with_rows(device, kernels, &weights.head, head_rows)?;
+        let drafter = Drafter::new(device, on, weights)?;
+        let controller = PldSpecController::new(weights.ranks as u8, avg_resident_cap, min_layer_cap)?;
+        Ok(Self { decode: PagedDecode::new(), drafter, draft_head, controller })
+    }
+
+    /// Proposes speculative draft tokens for one slot:
+    /// 1. Tries zero-GPU-cost `PLD` (`K=1..8`) first when the context has an n-gram match.
+    /// 2. Otherwise runs full 3-layer neural `DSpark` (`K=1..5`, capped by `DynamicKGovernor`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn propose_for_slot<E>(
+        &mut self,
+        on: On<'_>,
+        weights: &Weights<E>,
+        slots: &mut Slots,
+        rows: &mut Rows,
+        attention: &Attention,
+        engram: &mut Engram,
+        slot: u32,
+        position: u32,
+        last_token: u32,
+        sample: Sample,
+        active_reqs: u32,
+        remaining_room: u32,
+    ) -> Result<Vec<u32>> {
+        let pld_drafts = self.controller.propose_pld(active_reqs, remaining_room);
+        if !pld_drafts.is_empty() {
+            return Ok(pld_drafts);
+        }
+        let max_k = self.controller.choose_k(active_reqs, mover_exec::spec::DEFAULT_SPEC_K).min(remaining_room);
+        if max_k == 0 {
+            return Ok(Vec::new());
+        }
+        self.drafter.catch_up_for_world(on, weights, slots, rows, attention)?;
+        let drafting = [Drafting { slot, token: last_token, position, depth: max_k, sample }];
+        let out = self.drafter.draft_for_world(
+            on,
+            weights,
+            slots,
+            rows,
+            attention,
+            engram,
+            &self.draft_head,
+            max_k,
+            &drafting,
+        )?;
+        Ok(out.tokens.into_iter().take_while(Option::is_some).flatten().collect())
+    }
+
+    /// Verifies proposed drafts against target winners (`m = drafts.len() + 1` from `PagedDecode::run_decode`)
+    /// with 100% AnTT-proved `K=0` greedy equivalence, updates `DynamicKGovernor`/`PLD` state, and
+    /// rolls back `drafter` window on any rejected suffix.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_and_commit(
+        &mut self,
+        slot: u32,
+        pos_before: u32,
+        drafts: &[u32],
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> Result<mover_exec::spec::VerifyOutcome> {
+        let outcome = self.controller.verify_linear_and_observe(drafts, target_winners, eos, max_left, telemetry)?;
+        if (outcome.accepted_drafts as usize) < drafts.len() {
+            self.drafter.forget_slot(slot, pos_before + outcome.kept_rows)?;
+        }
+        Ok(outcome)
     }
 }
 
@@ -369,5 +660,14 @@ mod tests {
         assert!(!PagedDecode::supports(Kind::Decode, MAX_FAST_DECODE_ROWS + 1, 0, LAYERS));
         assert!(!PagedDecode::supports(Kind::PromptEnd, 1, 0, LAYERS));
         assert!(!PagedDecode::supports(Kind::Decode, 1, 0, LAYERS - 1));
+    }
+
+    #[test]
+    fn paged_prefill_even_rows_splits_24k_evenly_on_tp2() {
+        let chunks = PagedPrefill::plan_chunks(2, 24_576, 16_384).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].len, 12_288);
+        assert_eq!(chunks[1].len, 12_288);
+        assert!(chunks[1].is_last);
     }
 }

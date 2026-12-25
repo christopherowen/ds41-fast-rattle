@@ -4,24 +4,114 @@
 
 use crate::check;
 use crate::device::Device;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::memory::{Buffer, Read, Write};
-use crate::model::{INNER, SCALED};
+use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, INNER, SCALED, heads_for_world};
 use crate::packed::Packed;
-use crate::weights::{Fp8, Weights};
+use crate::weights::{self, Fp8, Weights};
 use std::ops::Range;
 
 /// What the heads' queries are made of, and how long the results of a rank's heads are, before and after the first
-/// matrix on the way back to a row. That one has two groups of rows on a rank, each for half of the results.
+/// matrix on the way back to a row.
 pub const QUERY: usize = 1280;
 pub const OWN_HEADS: usize = 8192;
 pub const JOINED: usize = 8192;
 pub const OWN_JOINED: usize = 2048;
 pub const GROUPS: usize = 2;
-/// How long the rows of that matrix are, and how many of them a group has.
+/// Total attention output groups across all 64 heads (8 heads per group).
+pub const TOTAL_GROUPS: usize = 8;
+/// How long the rows of `wo_a` are per group, and how many output channels a group produces.
 pub const GROUP: usize = OWN_HEADS / GROUPS;
 pub const MADE: usize = OWN_JOINED / GROUPS;
+
+/// Per-rank drafter attention sharding geometry for TP1–TP4, supporting both replicated (64-head / 8192)
+/// and rank-sharded (e.g. TP2 32-head / 4096) packs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DraftShard {
+    pub own_heads: usize,
+    pub heads_row: usize,
+    pub own_groups: usize,
+    pub part: usize,
+    pub up_head_start: usize,
+    pub sink_head_start: usize,
+    pub join_group_start: usize,
+    pub out_columns: usize,
+    pub out_col_start: usize,
+}
+
+impl DraftShard {
+    pub fn of(rank: usize, ranks: usize, own: &weights::Attention) -> Result<Self> {
+        let own_heads = heads_for_world(rank, ranks)
+            .ok_or_else(|| Error::new(format!("invalid drafter attention (rank={rank}, ranks={ranks})")))?;
+        let mut head_offset = 0usize;
+        for r in 0..rank {
+            head_offset += heads_for_world(r, ranks).unwrap_or(0);
+        }
+        let own_groups = own_heads / (HEADS / TOTAL_GROUPS);
+        let group_offset = head_offset / (HEADS / TOTAL_GROUPS);
+        let part = own_groups * MADE;
+        let part_offset = group_offset * MADE;
+        let heads_row = own_heads * HEAD_WIDTH;
+
+        let up_rows = own.up.weight.len() / QUERY;
+        let up_head_start = if up_rows == HEADS * HEAD_WIDTH {
+            head_offset
+        } else {
+            check!(
+                up_rows == heads_row,
+                "drafter wq_b rows {up_rows} matches neither full {} nor sharded {heads_row}",
+                HEADS * HEAD_WIDTH
+            );
+            0
+        };
+
+        let sink_head_start = if own.sink.len() == HEADS {
+            head_offset
+        } else {
+            check!(
+                own.sink.len() == own_heads,
+                "drafter attn_sink len {} matches neither full {HEADS} nor sharded {own_heads}",
+                own.sink.len()
+            );
+            0
+        };
+
+        let join_rows = own.join.weight.len() / GROUP;
+        let join_group_start = if join_rows == JOINED {
+            group_offset
+        } else {
+            check!(
+                join_rows == part,
+                "drafter wo_a rows {join_rows} matches neither full {JOINED} nor sharded {part}"
+            );
+            0
+        };
+
+        let out_total_cols = own.out.weight.len() / HIDDEN;
+        let (out_columns, out_col_start) = if out_total_cols == JOINED {
+            (JOINED, part_offset)
+        } else {
+            check!(
+                out_total_cols == part,
+                "drafter wo_b cols {out_total_cols} matches neither full {JOINED} nor sharded {part}"
+            );
+            (part, 0)
+        };
+
+        Ok(Self {
+            own_heads,
+            heads_row,
+            own_groups,
+            part,
+            up_head_start,
+            sink_head_start,
+            join_group_start,
+            out_columns,
+            out_col_start,
+        })
+    }
+}
 
 /// Up to so many rows go through the packed matrices.
 pub const PACKED: usize = 48;
@@ -44,18 +134,23 @@ pub struct Packs {
 }
 
 impl Packs {
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights, number: usize) -> Result<Self> {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, number: usize) -> Result<Self> {
         let (layer, rank, name) = (&weights.draft.layers[number], weights.rank, format!("mtp.{number}"));
         let of = |part: &str| format!("{name}.{part}");
         let attention = &layer.attention;
-        let up = own_rows(&attention.up, rank * OWN_HEADS..(rank + 1) * OWN_HEADS, QUERY)?;
-        let join = own_rows(&attention.join, rank * OWN_JOINED..(rank + 1) * OWN_JOINED, GROUP)?;
-        let own = rank * OWN_JOINED..(rank + 1) * OWN_JOINED;
+        let shard = DraftShard::of(rank, weights.ranks, attention)?;
+        let inner = layer.forward.shared.w2.weight.len() / HIDDEN;
+        check!(matches!(inner, INNER | 768 | 1152 | 2304), "unsupported drafter inner {inner}");
+        let up_start = shard.up_head_start * HEAD_WIDTH;
+        let up = own_rows(&attention.up, up_start..up_start + shard.heads_row, QUERY)?;
+        let join_start = shard.join_group_start * MADE;
+        let join = own_rows(&attention.join, join_start..join_start + shard.part, GROUP)?;
+        let own = shard.out_col_start..shard.out_col_start + shard.part;
         let packs = Self {
             up: Packed::new(device, on, &of("attn.wq_b"), &up, QUERY)?,
             join: Packed::new(device, on, &of("attn.wo_a"), &join, GROUP)?,
-            out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, JOINED, own)?,
-            shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, INNER)?,
+            out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, shard.out_columns, own)?,
+            shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, inner)?,
         };
         check!(packs.up.most + 8 <= TIDE_ROOMS[3], "`{name}` has {} words of extra exponents in `wq_b`", packs.up.most);
         // The original goes on with this matrix as it was, and only this rank would.

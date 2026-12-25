@@ -7,15 +7,16 @@
 //! the keys of all guesses, but queries only for those that somebody has asked for.
 
 use super::batch::{Batch, ROWS, Shape};
-use super::products::Packs;
+use super::products::{DraftShard, Packs};
 use crate::check;
 use crate::device::{Device, Event};
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::experts::Experts;
 use crate::layers::{EPSILON, Rows};
+use crate::long::experts::{PICKED, Pairs};
 use crate::memory::{Buffer, Fixed, Read};
-use crate::model::{HIDDEN, SCALED};
+use crate::model::{HIDDEN, INNER, RANKS, SCALED};
 use crate::ring::{DraftMixing, Sent, Then, Way};
 use crate::slots::Slots;
 use crate::weights::{DraftLayer, Mix, Weights};
@@ -27,16 +28,81 @@ pub const DIRECT: usize = 128;
 /// Eight parts of a row's 24 numbers, which the kernel for its mixes adds up, in f32.
 const PARTS: usize = 192;
 /// Where `d_o_local` starts in `Rows::shared`, for each row that there is room for.
-const SHARED_RESULTS: usize = 16384;
+pub(super) const SHARED_RESULTS: usize = 16384;
+
+/// Standalone tiny scratch workspace used by `Drafter` when running alongside `PagedResident` (TP1/TP2)
+/// instead of TP4's `Experts<Few>`. Keeps `PagedResident` / `Experts<Paged>` 100% untouched.
+pub struct DraftScratch {
+    pub pairs: Pairs,
+    pub places: Buffer<u32>,
+    pub sums: Buffer<f32>,
+    pub arrived: Buffer<u32>,
+    pub begins: Event,
+    pub shared_made: Event,
+}
+
+impl DraftScratch {
+    pub fn new(device: &Device, inner: usize) -> Result<Self> {
+        let mut pairs = Pairs::new(device, ROWS)?;
+        if inner != INNER {
+            let pair_count = (ROWS + 3).next_multiple_of(4) * PICKED;
+            pairs.codes = device.zeros("d_dspark_moe_act_fp8", pair_count * inner)?;
+            pairs.scales = device.zeros("d_dspark_moe_act_sc", pair_count * inner / SCALED)?;
+        }
+        Ok(Self {
+            pairs,
+            places: device.zeros("d_dspark_tok_to_pairs", (ROWS + 3).next_multiple_of(4) * PICKED)?,
+            sums: device.zeros("d_dspark_sh_p12_scratch", 2 * ROWS * inner)?,
+            arrived: device.zeros("d_dspark_sh_p12_ctr", ROWS.div_ceil(32) * inner / SCALED)?,
+            begins: device.event("ev_dspark_moe_in_ready")?,
+            shared_made: device.event("ev_dspark_shared_done")?,
+        })
+    }
+
+    pub fn workspace(&mut self) -> DraftWorkspace<'_> {
+        DraftWorkspace {
+            pairs: &mut self.pairs,
+            places: &mut self.places,
+            sums: &mut self.sums,
+            arrived: &mut self.arrived,
+            begins: &self.begins,
+            shared_made: &self.shared_made,
+        }
+    }
+}
+
+/// Mutable scratch buffers shared by `Body::think` / `Body::share`, borrowed from either TP4 `Experts`
+/// or TP1/TP2 `DraftScratch`.
+pub struct DraftWorkspace<'a> {
+    pub pairs: &'a mut Pairs,
+    pub places: &'a mut Buffer<u32>,
+    pub sums: &'a mut Buffer<f32>,
+    pub arrived: &'a mut Buffer<u32>,
+    pub begins: &'a Event,
+    pub shared_made: &'a Event,
+}
+
+impl<'a> DraftWorkspace<'a> {
+    pub fn from_experts(experts: &'a mut Experts) -> Self {
+        Self {
+            pairs: &mut experts.pairs,
+            places: &mut experts.places,
+            sums: &mut experts.few.sums,
+            arrived: &mut experts.few.arrived,
+            begins: &experts.begins,
+            shared_made: &experts.shared_made,
+        }
+    }
+}
 
 /// What belongs to others, and the batch.
-pub struct With<'a> {
-    pub weights: &'a Weights,
+pub struct With<'a, E = crate::weights::Experts> {
+    pub weights: &'a Weights<E>,
     /// `d_rope_freqs`, of which the first half is for the drafter too.
     pub speeds: Read<'a, f32>,
     pub slots: &'a Slots,
     pub rows: &'a mut Rows,
-    pub experts: &'a mut Experts,
+    pub workspace: DraftWorkspace<'a>,
     pub batch: &'a Batch,
 }
 
@@ -99,15 +165,23 @@ pub struct Body {
 }
 
 impl Body {
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights) -> Result<Self> {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
         let packs = (0..weights.draft.layers.len()).map(|number| Packs::new(device, on, weights, number));
+        let max_groups = weights
+            .draft
+            .layers
+            .first()
+            .map(|layer| DraftShard::of(weights.rank, weights.ranks, &layer.attention).map(|s| s.own_groups))
+            .transpose()?
+            .unwrap_or(2);
+        let group_scale = (max_groups / 2).max(1);
         Ok(Self {
             mixes: [device.event("ev_dspark_mhc_start")?, device.event("ev_dspark_mhc_done")?],
             parts: device.zeros("d_dspark_mhc_split", ROWS * PARTS)?,
             arrived: device.zeros("d_dspark_mhc_arrive", ROWS)?,
             packs: packs.collect::<Result<_>>()?,
-            joined: device.zeros("d_dspark_joined", 49152)?,
-            joins: device.zeros("d_dspark_joins", 64)?,
+            joined: device.zeros("d_dspark_joined", 49152 * group_scale)?,
+            joins: device.zeros("d_dspark_joins", 64 * group_scale)?,
             kept_positions: device.zeros("d_dspark_kept_pos", ROWS)?,
         })
     }
@@ -119,7 +193,7 @@ impl Body {
 
     /// All three layers. They leave the rows for the head in `rows.input`, and the same before their norm in
     /// `results`. `run_dspark_body_eager_p15d`.
-    pub fn run(&mut self, on: On<'_>, with: &mut With<'_>, shape: Shape) -> Result<()> {
+    pub fn run<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, shape: Shape) -> Result<()> {
         check!(shape.rows() <= ROWS, "{} guesses at once", shape.rows());
         self.start(on, with, shape)?;
         let weights = with.weights;
@@ -148,7 +222,7 @@ impl Body {
 
     /// The four streams of the first rows, and what goes into the first half.
     /// `dspark_dedup_embed_mhc_init_norm_quant_kernel`.
-    fn start(&mut self, on: On<'_>, with: &mut With<'_>, shape: Shape) -> Result<()> {
+    fn start<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, shape: Shape) -> Result<()> {
         let (On { kernels, stream, .. }, With { weights, rows, batch, .. }, count) = (on, with, shape.once());
         let program = &kernels.draft_body.start_streams;
         program.start_streams(
@@ -171,7 +245,7 @@ impl Body {
 
     /// Puts the rows that the last layer makes side by side: their streams, one over the root mean square of these, and
     /// their positions. `rt_dspark_compact_mtp2_h4_meta_kernel`.
-    fn thin(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+    fn thin<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
         let (On { kernels, stream, .. }, With { rows, batch, .. }) = (on, with);
         let (all, count) = (half.all(), half.rows());
         let program = &kernels.draft_body.rows;
@@ -190,33 +264,46 @@ impl Body {
         Ok(())
     }
 
-    fn attention(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
-        let (way, mix) = (way(on, half.rows())?, &half.layer.attention_mix);
-        if half.all() > DIRECT {
+    fn attention<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
+        let world_size = with.weights.ranks;
+        let (way, mix) = (way(on, world_size, half.rows())?, &half.layer.attention_mix);
+        let beside = half.all() <= DIRECT && world_size > 1;
+        if !beside {
             self.mix(on, with.rows, mix, half.queries(), half.is_thinned())?;
         }
         self.attend(on, with, half, way)?;
-        if half.all() <= DIRECT {
+        if beside {
             self.mix_beside(on, with.rows, mix, half.queries(), half.is_thinned())?;
         }
-        self.go_on(on, with.rows, half, way, half.is_first(), Next::Half(&half.layer.forward_mix.norm))
+        self.go_on(
+            on,
+            with.rows,
+            half,
+            world_size,
+            way,
+            beside,
+            half.is_first(),
+            Next::Half(&half.layer.forward_mix.norm),
+        )
     }
 
     /// The experts of a layer. After those of the last one come the heads.
-    fn forward(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, next: Option<&DraftLayer>) -> Result<()> {
-        let (way, mix) = (way(on, half.rows())?, &half.layer.forward_mix);
-        if half.all() > DIRECT {
+    fn forward<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, next: Option<&DraftLayer>) -> Result<()> {
+        let world_size = with.weights.ranks;
+        let (way, mix) = (way(on, world_size, half.rows())?, &half.layer.forward_mix);
+        let beside = half.all() <= DIRECT && world_size > 1;
+        if !beside {
             self.mix(on, with.rows, mix, half.rows(), false)?;
         }
         self.think(on, with, half, way)?;
-        if half.all() <= DIRECT {
+        if beside {
             self.mix_beside(on, with.rows, mix, half.rows(), false)?;
         }
         let next = match next {
             Some(next) => Next::Half(&next.attention_mix.norm),
             None => Next::Heads(&with.weights.draft.norm),
         };
-        self.go_on(on, with.rows, half, way, false, next)
+        self.go_on(on, with.rows, half, world_size, way, beside, false, next)
     }
 
     /// The mixes on `side.aux`, while the ring brings the rows. `after_stage_cb`.
@@ -271,11 +358,15 @@ impl Body {
 
     /// Adds up the half's output over all ranks, adds that to the streams, and makes the next half's input. With
     /// `is_once` the streams have only the rows that differ before the first half.
+    #[allow(clippy::too_many_arguments)]
     fn go_on(
-        &mut self, on: On<'_>, rows: &mut Rows, half: Half<'_>, way: Option<Way>, is_once: bool, next: Next<'_>,
+        &mut self, on: On<'_>, rows: &mut Rows, half: Half<'_>, world_size: usize, way: Option<Way>, beside: bool,
+        is_once: bool, next: Next<'_>,
     ) -> Result<()> {
-        if half.all() > DIRECT {
-            return self.go_on_alone(on, rows, half, way, is_once, next);
+        // Only TP4 uses the 4-rank `wait_for_draft`/`sum_and_mix_draft` ring kernels.
+        // TP1/TP2/TP3 reduce via `Sent::placed(way).sum` (-> `take_sum_tp2` / `take_sum_tp3`) + `update_draft_streams`.
+        if half.all() > DIRECT || world_size != RANKS {
+            return self.go_on_alone(on, rows, half, world_size, way, beside, is_once, next);
         }
         let (On { stream, ring, .. }, count) = (on, half.rows());
         let from = if is_once { half.drafts + 1 } else { count };
@@ -310,17 +401,25 @@ impl Body {
         ring.sum_and_mix_draft(stream, way, mixing)
     }
 
-    /// The same for more rows, with a kernel of its own after the sum. `launch_dspark_mhc_post_update_norm_quant`.
+    /// The same for more rows (or TP1–TP3 worlds), with `update_draft_streams` after the world-aware sum.
+    /// `launch_dspark_mhc_post_update_norm_quant`.
+    #[allow(clippy::too_many_arguments)]
     fn go_on_alone(
-        &mut self, on: On<'_>, rows: &mut Rows, half: Half<'_>, way: Option<Way>, is_once: bool, next: Next<'_>,
+        &mut self, on: On<'_>, rows: &mut Rows, half: Half<'_>, world_size: usize, way: Option<Way>, beside: bool,
+        is_once: bool, next: Next<'_>,
     ) -> Result<()> {
         let (On { kernels, stream, ring, .. }, count) = (on, half.rows());
         let from = if is_once { half.drafts + 1 } else { count };
         let before = results(rows, count * HIDDEN * size_of::<u16>());
-        let mut output = stream.write(&mut rows.output, ..count * HIDDEN)?;
-        match way {
-            Some(way) => Sent::placed(way).sum(ring, stream, &mut output, None)?,
-            None => ring.sum(stream, &mut output, None)?,
+        if world_size > 1 {
+            let mut output = stream.write(&mut rows.output, ..count * HIDDEN)?;
+            match way {
+                Some(way) => Sent::placed(way).sum(ring, stream, &mut output, None)?,
+                None => ring.sum(stream, &mut output, None)?,
+            }
+        }
+        if beside {
+            stream.wait_for(&self.mixes[1])?;
         }
         // What only another half needs, and what only the heads do.
         let (norm, there, of_heads) = match next {
@@ -359,10 +458,9 @@ enum Next<'a> {
     Heads(&'a Fixed<u16>),
 }
 
-/// How the kernel that ends a half sends its rows, if there are few enough. It goes by the rows that the half makes.
-/// Whether the ring's kernel mixes them too goes by all rows of the batch.
-fn way(on: On<'_>, count: usize) -> Result<Option<Way>> {
-    if count > DIRECT { Ok(None) } else { on.ring.way(count * HIDDEN).map(Some) }
+/// How the kernel that ends a half sends its rows, if there are few enough. On TP1 there is no ring.
+fn way(on: On<'_>, world_size: usize, count: usize) -> Result<Option<Way>> {
+    if world_size <= 1 || count > DIRECT { Ok(None) } else { on.ring.way(count * HIDDEN).map(Some) }
 }
 
 /// The next half has what this one has made.
