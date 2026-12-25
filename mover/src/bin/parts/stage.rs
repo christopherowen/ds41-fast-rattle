@@ -12,7 +12,7 @@
 use super::{Recorder, SAMPLE, GREEDY, Told, entries};
 use mover::check;
 use mover::device::Device;
-use mover::engram::fours::IMAGE;
+use mover::engram::fours::{BEFORE, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result};
 use mover::kernels::Kernels;
@@ -660,6 +660,10 @@ impl Run<'_> {
                 };
                 add(of().any(left), "rows are left out above that this prompt needs");
                 add(of().any(|(part, _)| !seen.slot(part.slot).window), state);
+                let alone = |part: &Rows| {
+                    seen.slot(part.slot).last < part.from.min(BEFORE as u32) && part.tokens.first() == Some(&IMAGE)
+                };
+                add(of().any(|(part, _)| alone(part)), "a first token that looks up nothing before it, as 129264 does");
                 let other = self.half.as_ref().is_some_and(|(_, old)| work.from > 0 && *old != *asked);
                 add(other, "a chunk that goes on as part of another prompt");
                 let end = |(part, asked): (&Rows, &Asked)| part.from + part.len() as u32 >= asked.prompt;
