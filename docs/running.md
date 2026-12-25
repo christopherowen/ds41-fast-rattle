@@ -6,9 +6,9 @@ files, and what runs there now keeps running.
 
 ## What you need
 
-- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `launch/`, the small tests `try_kernels.py` and
-  `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that folder, if
-  they don't say where.
+- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `try_pack`, `launch/`, the small tests `try_kernels.py`
+  and `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that
+  folder, if they don't say where.
 - Four Sparks, and one computer to start them from. That can be one of the four. `ssh HOST true` has to work from there for
   all four without asking for anything, also for the one that it runs on: the scripts reach each rank like that.
 - The weights, see the next step, and for a ring of cables [one more library](#the-library-for-a-ring-of-cables) and a map.
@@ -74,6 +74,21 @@ cd ~/models/ds41-pack-tp4 && while read -r sum file; do
 done <SHA256SUMS
 ```
 
+Then ask on each node whether a mover can start with its pack. This comes before the first start:
+
+```sh
+~/ds41-run/try_pack ~/models/ds41-pack-tp4; echo "ended with $?"
+```
+
+The last line has to be `YES`, and the status 0. **With the real weights it is `NO` until a gate is repaired:** `only the 3
+gates keep the mover from starting with it` stands before that line then, and nothing else is wrong. When it starts, the mover
+packs 100 of the matrices once more, and it only starts if they get smaller and if some numbers of three of them fit into the
+room that the kernels have. With the real weights they do, on all four ranks: the largest keeps 92.67 % of its bytes, where 96
+are too many. `try_pack` does the same with the mover's own code, needs neither the GPU nor its driver, and changes nothing. But
+it reads all of the pack and uses up to 16 processors for a minute or more, so nobody may measure anything on that Spark
+meanwhile. If it says `NO`, the lines before it have `DOES NOT FIT` or say why the mover can't start. [Its
+guide](../mover-pack/README.md) says what that means.
+
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
 writes as much again, which slows down anything else that uses the disk.
 
@@ -85,6 +100,8 @@ Two for ARM64, the same on all nodes. Neither is built on a Spark.
 | :--- | :--- | :--- |
 | `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
 | `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
+
+`try_pack` of the step before comes from `tools/mover-arm64.sh std pack` in the same container, in seconds. It has no kernels.
 
 The mover is built in the container of `kernels/core/Cargo.toml`, with cuda-oxide's backend that embeds machine code. The
 sources have to be those of one commit, in a folder that nothing else changes meanwhile. `std` takes minutes and is needed
