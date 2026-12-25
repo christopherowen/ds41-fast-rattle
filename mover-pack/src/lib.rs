@@ -24,7 +24,9 @@ pub mod pack;
 #[path = "../../mover/src/packed.rs"]
 #[allow(dead_code)]
 mod packed;
+// On ARM64 it uses the processor's own instructions for SHA-256.
 #[path = "../../mover/src/sha256.rs"]
+#[allow(unsafe_code)]
 mod sha256;
 #[path = "../../mover/src/weights.rs"]
 #[allow(dead_code)]

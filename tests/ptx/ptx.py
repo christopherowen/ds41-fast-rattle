@@ -239,8 +239,8 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=()):
+        """`handover` says how blocks or warps order what looks like a race, if they do. `over` names the buffers in which they do so for blocks that write over each other's results, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
@@ -260,7 +260,7 @@ class Pair:
             weak = weaker(*(orders(m.line(n, i) for n in {x.name for x in calls} for i, x in enumerate(m.cover(n)) if x == '1' or m is self.rust) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))))
             if weak and not order: raise Wrong('orders memory less than the C++: no ' + ', no '.join(weak))
             # With a handover too: if two blocks write the same byte, then it depends on the GPU which one is last.
-            if more := self.overs[1] - self.overs[0]: raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
+            if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
