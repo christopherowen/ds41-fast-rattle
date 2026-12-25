@@ -1,0 +1,358 @@
+-- Core equivalence & safety lemmas for unified TP1-TP4 execution:
+--   1. Non-linear arithmetic lemmas (`div-mul-le`, `mul-div-le`, `div-ge-one`, `mul-le-mono-right`,
+--      `mul-128-even`, `dynamic-k-cap-safe`, `next-chunk-progress`, `next-chunk-even`).
+--   2. `follows-take`: trimming drafts via DEAD_ROWS_TAU or DYNAMIC_K preserves target `Follows`.
+--   3. `walked-k0-exact`: speculative greedy walk equals K=0 sequential `run model history`.
+--   4. `walked-inputs-exact`: kept speculative rows match committed token inputs (zero leak).
+--   5. `verify-k0-equiv` & `verify-kept-exact`: end-to-end K=0 equivalence (including fault rollback -> []).
+--   6. `ced-dropped-unread`: every row dropped by CED_TAIL_ROWS is strictly outside downstream SWA cones.
+--   7. `chunk-pos-kv-engram-equiv`: chunked prefill preserves global position, 2:1/1:1 KV page, and
+--      Engram 4-gram window `[tok(p), tok(p-1), tok(p-2), tok(p-3)]` across chunk/prefix boundaries.
+--   8. `subpasses-cover`: sub-pass slicing covers [start, end) contiguously and disjointly.
+--   9. `dead-loop-bounds` & `dead-loop-keeps-min`: Q16 dead-row pruning bounds & minimum preservation.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Equivalence ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.tp_exec.specs use
+    CoversRange, Follows, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
+    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, subpasses, walked
+from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use take
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## 1. Non-linear arithmetic lemmas (explicitly factored out of `omega`)
+
+pub div-mul-le : (a b : ℕ) → 0 < b → (a / b) * b ≤ a
+div-mul-le a b pos = grind only pos
+
+pub mul-div-le : (a b : ℕ) → 0 < b → b * (a / b) ≤ a
+mul-div-le a b pos = grind only pos
+
+pub div-ge-one : (a b : ℕ) → 0 < b → b ≤ a → 1 ≤ a / b
+div-ge-one a b pos le = grind only (pos, le)
+
+pub mul-le-mono-right : (a b c : ℕ) → a ≤ b → a * c ≤ b * c
+mul-le-mono-right a b c le = grind only le
+
+pub mul-128-even : (q : ℕ) → (q * 128) % 2 ≡ 0
+mul-128-even q = omega only
+
+-- Single-pass capacity bound: when `0 < active_reqs` and `active_reqs * 6 <= min_layer_cap`,
+-- `active_reqs <= max_m = min_layer_cap / 6`, so `cap_k = max_m / active_reqs - 1` never underflows
+-- and `active_reqs * (min cap_k ceiling_k + 1) * 6 <= min_layer_cap`.
+pub dynamic-k-cap-safe : (active_reqs min_layer_cap ceiling_k : ℕ)
+    → 0 < active_reqs → active_reqs * 6 ≤ min_layer_cap
+    → (1 ≤ (min_layer_cap / 6) / active_reqs)
+      × (active_reqs * (min ((min_layer_cap / 6) / active_reqs - 1) ceiling_k + 1) * 6 ≤ min_layer_cap)
+dynamic-k-cap-safe active_reqs min_layer_cap ceiling_k pos le =
+    let max_m = min_layer_cap / 6 in
+    let active_le_max_m : active_reqs ≤ max_m = grind only le in
+    let ge_one : 1 ≤ max_m / active_reqs = div-ge-one max_m active_reqs pos active_le_max_m in
+    let step1 : active_reqs * (max_m / active_reqs) ≤ max_m = mul-div-le max_m active_reqs pos in
+    let step2 : max_m * 6 ≤ min_layer_cap = div-mul-le min_layer_cap 6 omega in
+    let chosen_le : min (max_m / active_reqs - 1) ceiling_k + 1 ≤ max_m / active_reqs = omega only ge_one in
+    let rows_le_max_m : active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1) ≤ max_m =
+      grind only (chosen_le, step1) in
+    let experts_le : active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1) * 6 ≤ max_m * 6 =
+      mul-le-mono-right (active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1)) max_m 6 rows_le_max_m in
+    (ge_one, omega only (experts_le, step2))
+
+-- `next_chunk` progress: always returns in `[1, min rem chunk]`.
+pub next-chunk-progress : (rem chunk even_rows : ℕ) → 0 < rem → 0 < chunk
+    → (0 < next_chunk rem chunk even_rows)
+      × (next_chunk rem chunk even_rows ≤ rem)
+      × (next_chunk rem chunk even_rows ≤ chunk)
+next-chunk-progress rem chunk even_rows pos_r pos_c =
+    elim (bool-dec (leb rem chunk)) [
+      | inl small ↦ rw small (omega only (pos_r, small))
+      | inr big ↦
+          let gt : chunk < rem = omega only big in
+          let n = (rem - 1) / chunk + 1 in
+          let rest = rem - (n - 1) * chunk in
+          let per = rem / n in
+          let rounded = ((per + 127) / 128) * 128 in
+          let even = min rounded chunk in
+          let n_pos : 0 < n = omega in
+          let n_le_rem : n ≤ rem = grind only (pos_c, gt) in
+          let per_ge_one : 1 ≤ per = div-ge-one rem n n_pos n_le_rem in
+          let rounded_pos : 0 < rounded = omega only per_ge_one in
+          let even_pos : 0 < even = omega only (rounded_pos, pos_c) in
+          let even_le_c : even ≤ chunk = omega in
+          rw big (elim (bool-dec (eqb even_rows 0 || leb even_rows rest || ltb rest 1025 || ltb even even_rows)) [
+            | inl use_c ↦ rw use_c (omega only (pos_c, gt))
+            | inr use_e ↦ rw use_e (omega only (even_pos, even_le_c, gt))
+          ])
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+-- `next_chunk` parity: every non-final chunk (`chunk < rem`) is even when `chunk` is even,
+-- keeping 2:1 compressed KV pairs intact.
+pub next-chunk-even : (rem chunk even_rows : ℕ) → 0 < rem → 0 < chunk → chunk < rem → chunk % 2 ≡ 0
+    → next_chunk rem chunk even_rows % 2 ≡ 0
+next-chunk-even rem chunk even_rows pos_r pos_c gt even_c =
+    let not_small : leb rem chunk ≡ false = omega only gt in
+    let n = (rem - 1) / chunk + 1 in
+    let rest = rem - (n - 1) * chunk in
+    let per = rem / n in
+    let rounded = ((per + 127) / 128) * 128 in
+    let even = min rounded chunk in
+    let rounded_even : rounded % 2 ≡ 0 = mul-128-even ((per + 127) / 128) in
+    let even_is_even : even % 2 ≡ 0 = omega only (rounded_even, even_c) in
+    rw not_small (elim (bool-dec (eqb even_rows 0 || leb even_rows rest || ltb rest 1025 || ltb even even_rows)) [
+      | inl use_c ↦ rw use_c even_c
+      | inr use_e ↦ rw use_e even_is_even
+    ])
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+-- ## 2. Prefix trimming & K=0 greedy losslessness
+
+pub follows-take : (model : Model) (history drafts : List ℕ) (given : List (Option ℕ)) (n : ℕ)
+    → Follows model history drafts given
+    → Follows model history (take n drafts) given
+follows-take _ _ _ [] _ _ = ()
+follows-take _ _ _ (None ∷ _) _ _ = ()
+follows-take _ _ [] (Some _ ∷ _) zero follow = follow
+follows-take _ _ [] (Some _ ∷ _) (suc _) follow = follow
+follows-take model history (draft ∷ drafts) (Some tok ∷ given) zero follow =
+    elim (ltb-dec tok 129280) [
+      | inl ok ↦ rw ok (rw ok follow).0
+      | inr bad ↦ rw bad ()
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+follows-take model history (draft ∷ drafts) (Some tok ∷ given) (suc n) follow =
+    elim (ltb-dec tok 129280) [
+      | inl ok ↦
+          let (is_tok, rest) = rw ok follow in
+          rw ok (is_tok, follows-take model (history ++ [ draft ]) drafts given n rest)
+      | inr bad ↦ rw bad ()
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+
+goes-on : (eos : Option ℕ) (draft tok : ℕ)
+    → ((ends eos tok || not (eqb draft tok)) ≡ true)
+      ⊎ (((ends eos tok || not (eqb draft tok)) ≡ false) × (draft ≡ tok))
+goes-on eos draft tok = grind
+
+pub walked-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (drafts : List ℕ) (given : List (Option ℕ))
+    → Follows model history drafts given
+    → walked eos left drafts given ≡ run model history (length (walked eos left drafts given))
+walked-k0-exact _ _ _ zero _ _ _ = refl
+walked-k0-exact _ _ _ (suc _) _ [] _ = refl
+walked-k0-exact _ _ _ (suc _) _ (None ∷ _) _ = refl
+walked-k0-exact model history _ (suc _) [] (Some tok ∷ _) follow =
+    elim (ltb-dec tok 129280) [
+      | inl ok ↦ rw ok (ap (λ one. [ one ]) (rw ok follow))
+      | inr bad ↦ rw bad refl
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+walked-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given) follow =
+    elim (ltb-dec tok 129280) [
+      | inr bad ↦ rw bad refl
+      | inl ok ↦
+          let (is_tok, rest_follow) = rw ok follow in
+          rw ok (elim (goes-on eos draft tok) [
+            | inl stops ↦ rw stops (ap (λ one. [ one ]) is_tok)
+            | inr (goes, same) ↦
+                let next = walked-k0-exact model (history ++ [ draft ]) eos left drafts given rest_follow in
+                rw goes (
+                  ap (λ one. one ∷ walked eos left drafts given) is_tok
+                    ∙ ap (λ rest. model history ∷ rest)
+                        (subst (λ one. walked eos left drafts given
+                                  ≡ run model (history ++ [ one ]) (length (walked eos left drafts given)))
+                          (same ∙ is_tok) next))
+          ])
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+
+pub walked-inputs-exact : (before : ℕ) (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → take (length (walked eos left drafts given)) (before ∷ drafts)
+      ≡ take (length (walked eos left drafts given)) (before ∷ walked eos left drafts given)
+walked-inputs-exact _ _ zero _ _ = refl
+walked-inputs-exact _ _ (suc _) _ [] = refl
+walked-inputs-exact _ _ (suc _) _ (None ∷ _) = refl
+walked-inputs-exact _ _ (suc _) [] (Some tok ∷ _) =
+    elim (ltb-dec tok 129280) [
+      | inl ok ↦ rw ok refl
+      | inr bad ↦ rw bad refl
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+walked-inputs-exact before eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    elim (ltb-dec tok 129280) [
+      | inr bad ↦ rw bad refl
+      | inl ok ↦
+          rw ok (elim (goes-on eos draft tok) [
+            | inl stops ↦ rw stops refl
+            | inr (goes, same) ↦
+                rw goes (ap (λ rest. before ∷ rest)
+                  (walked-inputs-exact draft eos left drafts given
+                    ∙ ap (λ one. take (length (walked eos left drafts given)) (one ∷ walked eos left drafts given)) same))
+          ])
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+
+pub verify-k0-equiv : {drafts : List ℕ} {given : List (Option ℕ)} {last_live left : ℕ} {eos : Option ℕ} {it : VerifyStep}
+    → VerifyWhole drafts given last_live eos left it
+    → (model : Model) (history : List ℕ) → Follows model history drafts given
+    → it.tokens ≡ run model history (length it.tokens)
+verify-k0-equiv {drafts} {given} {last_live} {left} {eos} {it} whole model history follow =
+    elim (bool-dec (faulted eos left (take last_live drafts) given)) [
+      | inl bad ↦
+          let (empty, _, _, _) = rw bad whole in
+          rw empty refl
+      | inr ok ↦
+          let (toks_eq, _, _, _) = rw ok whole in
+          rw toks_eq (walked-k0-exact model history eos left (take last_live drafts) given
+            (follows-take model history drafts given last_live follow))
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+pub verify-kept-exact : {drafts : List ℕ} {given : List (Option ℕ)} {last_live left : ℕ} {eos : Option ℕ} {it : VerifyStep}
+    → last_live ≤ length drafts
+    → VerifyWhole drafts given last_live eos left it
+    → (before : ℕ) → KeptExact before drafts it
+verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} bound whole before =
+    elim (bool-dec (faulted eos left (take last_live drafts) given)) [
+      | inl bad ↦
+          let (empty, zero_kept, _, _) = rw bad whole in
+          (zero_kept ∙ sym (ap length empty), rw zero_kept refl)
+      | inr ok ↦
+          let (toks_eq, kept_eq, _, _) = rw ok whole in
+          let take_len : length (walked eos left (take last_live drafts) given) ≤ suc last_live =
+            walked-len-bound eos left (take last_live drafts) given in
+          let pref_eq : take (length (walked eos left (take last_live drafts) given)) (before ∷ take last_live drafts)
+              ≡ take (length (walked eos left (take last_live drafts) given)) (before ∷ drafts) =
+            take-before-take before drafts last_live (length (walked eos left (take last_live drafts) given)) take_len in
+          (kept_eq ∙ sym (ap length toks_eq),
+            rw kept_eq (rw toks_eq (sym pref_eq ∙ walked-inputs-exact before eos left (take last_live drafts) given)))
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+    walked-len-bound : (e : Option ℕ) (l : ℕ) (ds : List ℕ) (gs : List (Option ℕ))
+        → length (walked e l ds gs) ≤ suc (length ds)
+    walked-len-bound _ zero _ _ = omega
+    walked-len-bound _ (suc _) _ [] = omega
+    walked-len-bound _ (suc _) _ (None ∷ _) = omega
+    walked-len-bound _ (suc _) [] (Some tok ∷ _) = grind
+    walked-len-bound e (suc l) (d ∷ ds) (Some tok ∷ gs) =
+        elim (bool-dec (ltb tok 129280)) [
+          | inr bad ↦ rw bad omega
+          | inl ok ↦
+              rw ok (elim (bool-dec (ends e tok || not (eqb d tok))) [
+                | inl stops ↦ rw stops omega
+                | inr goes ↦
+                    let ih = walked-len-bound e l ds gs in
+                    rw goes (omega only ih)
+              ])
+        ]
+
+    take-take : (xs : List ℕ) (m n : ℕ) → m ≤ n → take m (take n xs) ≡ take m xs
+    take-take _ zero _ _ = refl
+    take-take [] (suc _) _ _ = refl
+    take-take (_ ∷ _) (suc _) zero le = absurd (omega only le)
+    take-take (x ∷ xs) (suc m) (suc n) le = ap (λ rest. x ∷ rest) (take-take xs m n (omega only le))
+
+    take-before-take : (b : ℕ) (ds : List ℕ) (n k : ℕ) → k ≤ suc n
+        → take k (b ∷ take n ds) ≡ take k (b ∷ ds)
+    take-before-take _ _ _ zero _ = refl
+    take-before-take b ds n (suc k) le = ap (λ rest. b ∷ rest) (take-take ds k n (omega only le))
+
+-- ## 3. CED_TAIL_ROWS safety & chunked/prefix KV + Engram equivalence
+
+pub ced-dropped-unread : (total rows layer r : ℕ)
+    → 20 ≤ layer → layer < 40 → rows ≤ total
+    → r < ced_dead rows (min rows (ced_tail (layer + 1)))
+    → (total - rows) + r + ced_tail (layer + 1) < total
+ced-dropped-unread total rows layer r ge20 lt40 le_tot lt_dead =
+    omega only (ge20, lt40, le_tot, lt_dead)
+
+pub chunk-pos-kv-engram-equiv : (tokens : List ℕ) (chunk_start local_row global_pos : ℕ) (paired : Bool)
+    → chunk_start + local_row ≡ global_pos
+    → (kv_page (chunk_start + local_row) paired ≡ kv_page global_pos paired)
+      × (engram_four tokens (chunk_start + local_row) ≡ engram_four tokens global_pos)
+chunk-pos-kv-engram-equiv tokens _ _ _ paired eq =
+    (ap (λ p. kv_page p paired) eq, ap (engram_four tokens) eq)
+
+-- ## 4. Sub-pass coverage & dead-row loop bounds
+
+pub subpasses-cover : (start end max_per : ℕ) → start ≤ end → 0 < max_per
+    → CoversRange start end max_per (subpasses start end max_per)
+subpasses-cover start end max_per le pos = go (end - start) start end max_per refl le pos
+  where
+    go : (rem s e m : ℕ) → rem ≡ e - s → s ≤ e → 0 < m → CoversRange s e m (subpasses s e m)
+    go zero s e m eq le_se pos_m =
+        let done : leb e s ≡ true = omega only (eq, le_se) in
+        rw done (omega only (eq, le_se))
+    go (suc rem) s e m eq le_se pos_m =
+        let not_done : (leb e s || eqb m 0) ≡ false = omega only (eq, le_se, pos_m) in
+        let step = min (e - s) m in
+        let rem' = e - (s + step) in
+        rw not_done (refl, omega only (eq, le_se, pos_m), omega only (eq, le_se, pos_m), omega only (eq, le_se, pos_m),
+          go rem' (s + step) e m refl (omega only (eq, le_se, pos_m)) pos_m)
+
+pub dead-loop-bounds : (confs : List ℕ) (tau min_keep r surv last_live : ℕ)
+    → last_live < r
+    → (dead_loop confs tau min_keep r surv last_live < r + length confs)
+      × (last_live ≤ dead_loop confs tau min_keep r surv last_live)
+dead-loop-bounds [] _ _ r _ last_live lt = (omega only lt, omega)
+dead-loop-bounds (p ∷ rest) tau min_keep r surv last_live lt =
+    let next_surv = (surv * p) / 65536 in
+    elim (bool-dec (leb r min_keep || leb tau next_surv)) [
+      | inl keep ↦
+          let (hi, lo) = dead-loop-bounds rest tau min_keep (suc r) next_surv r omega in
+          rw keep (omega only hi, omega only (lt, lo))
+      | inr stop ↦ rw stop (omega only lt, omega)
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+pub dead-loop-keeps-min : (confs : List ℕ) (tau min_keep r surv last_live : ℕ)
+    → last_live < r → min_keep < r + length confs → (min_keep < r → min_keep ≤ last_live)
+    → min_keep ≤ dead_loop confs tau min_keep r surv last_live
+dead-loop-keeps-min [] _ min_keep r _ last_live _ bound already =
+    already (omega only bound)
+dead-loop-keeps-min (p ∷ rest) tau min_keep r surv last_live lt bound already =
+    elim (nat-le-dec r min_keep) [
+      | inl forced ↦
+          let next_surv = (surv * p) / 65536 in
+          let branch : (leb r min_keep || leb tau next_surv) ≡ true = omega only forced in
+          rw branch (dead-loop-keeps-min rest tau min_keep (suc r) next_surv r omega (omega only bound)
+            (λ gt. omega only (forced, gt)))
+      | inr past ↦
+          let (_, lo) = dead-loop-bounds (p ∷ rest) tau min_keep r surv last_live lt in
+          omega only (already (omega only past), lo)
+    ]
+  where
+    nat-le-dec : (a b : ℕ) → (a ≤ b) ⊎ (b < a)
+    nat-le-dec a b = grind

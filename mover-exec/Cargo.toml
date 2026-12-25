@@ -1,0 +1,18 @@
+[package]
+name = "ds41-mover-exec"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Unified TP1-TP4 execution fast paths: batched chunked prefill, CUDA graph gating, batched multi-slot decode, and lockstep speculative decoding."
+
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_exec"
+
+[dependencies]
+ds41-mover-common = { path = "../mover-common" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -24,13 +24,20 @@ use std::ops::RangeInclusive;
 const COMPARED: RangeInclusive<usize> = 16..=128;
 
 pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candidate>> {
+    run_for_world(all, work, asked, crate::model::RANKS)
+}
+
+/// Unified TP1–TP4 batched chunked prefill pass (`m = 1..16384`).
+/// Replaces TP2's `m <= 3` single/3-row grouping with full batched prefill, cuBLASLt/tiled MoE dispatch,
+/// CED tail-row trimming, and unified head reduction across `world_size in 1..=4`.
+pub fn run_for_world(all: &mut Loaded, work: &Work, asked: &[Asked], world_size: usize) -> Result<Vec<Candidate>> {
     let rows = work.rows();
     // How many tokens of a prompt that is alone come in later passes.
     let after = match (&work.parts[..], asked) {
         ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
         _ => None,
     };
-    let mut halves = plan::plan(work.kind()?, rows, after)?;
+    let mut halves = plan::plan_for_world(world_size, work.kind()?, rows, after)?;
     if all.pass.images().is_some() {
         plan::in_one_batch(&mut halves);
     }
@@ -52,7 +59,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
         }
         if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
             if half.layer == TRIMS {
-                compress(on, before, weights, slots, pass, layers)?;
+                compress_for_world(on, before, world_size, weights, slots, pass, layers)?;
             }
             moves::follow(on, before, *half, rank, &mut layers.rows, pass)?;
         }
@@ -62,7 +69,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
     }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
     if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
-        compress(on, halves[TRIMS - 1], weights, slots, pass, layers)?;
+        compress_for_world(on, halves[TRIMS - 1], world_size, weights, slots, pass, layers)?;
     }
     if to < LAYERS {
         all.passes.paused = Some(Paused::stop(all, work, &halves)?);
@@ -86,7 +93,9 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
     if !chooses {
         on.side.join(on.stream)?;
         on.stream.finish()?;
-        on.ring.check()?;
+        if world_size > 1 {
+            on.ring.check()?;
+        }
         layers.long.check()?;
         engram.end()?;
         return Ok(Vec::new());
@@ -105,9 +114,10 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
     }
     layers.rows.show_heads(on, rows - wanted.len()..rows)?;
     pass.send_samples(on.stream, &samples)?;
-    head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
+    head.choose_for_world(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false, world_size)?;
     on.side.join(on.stream)?;
-    let compared = wanted.len() == 1 && COMPARED.contains(&rows);
+    // 4-rank GPU gather/send_gathered (`RANKS == 4`) is only valid on TP4; TP1–TP3 route through `by_host_for_world`.
+    let compared = world_size == crate::model::RANKS && wanted.len() == 1 && COMPARED.contains(&rows);
     let suspects = if compared { Suspects::One(wanted[0].0) } else { Suspects::None };
     head.pack(on, pass, &slots.faults, wanted.len(), suspects, false)?;
     if compared {
@@ -117,12 +127,15 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
         head.send(on, wanted.len())?;
     }
     on.stream.finish()?;
-    on.ring.check()?;
+    if world_size > 1 {
+        on.ring.check()?;
+    }
     layers.long.check()?;
     let rows = if compared {
-        vec![head::best(head.sent_gathered()?, weights.rank)]
+        let gathered = head.sent_gathered()?;
+        vec![head::best_for_world(&gathered, weights.rank, world_size)?]
     } else {
-        super::by_host(on, weights, slots, head, &wanted)?
+        super::by_host_for_world(on, weights, slots, head, &wanted, world_size)?
     };
     engram.end()?;
     Ok(rows)
@@ -130,15 +143,16 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
 
 /// Makes the entries of all rows for the layers from 20 on, as the layer before has left the rows. They come from a
 /// norm of their own in all forms, so that a prompt has the same ones whether it is alone in a pass or not.
-fn compress(
-    on: On<'_>, before: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, layers: &mut Layers,
+fn compress_for_world(
+    on: On<'_>, before: Halves, world_size: usize, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
+    layers: &mut Layers,
 ) -> Result<()> {
     let split = if before.form == Form::Two { plan::first_batch(before.end) } else { before.end };
     for batch in [0..split, split..before.end] {
         if batch.is_empty() {
             continue;
         }
-        let own = plan::own(before.form, weights.rank, batch.start, batch.end);
+        let own = plan::own_for_world(world_size, before.form, weights.rank, batch.start, batch.end);
         if !own.is_empty() {
             let to = own.start;
             states::norm(on, &weights.layers[TRIMS].attention_mix.norm, &mut layers.rows, own, to, false)?;

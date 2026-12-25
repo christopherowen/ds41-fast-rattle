@@ -68,7 +68,16 @@ pub fn run(all: &mut Loaded, as_many: bool, asked: &[Asked], work: &[u32]) -> Re
     pass(all, as_many, asked, work, false)
 }
 
-pub(crate) fn pass(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
+pub(crate) fn pass(all: &mut Loaded, as_many: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
+    pass_for_world(all, as_many, asked, work, scores, RANKS, graphs::GraphGate::tp4_resident())
+}
+
+/// Unified TP1–TP4 pass entry point parameterized by `world_size` and `GraphGate`.
+pub fn pass_for_world(
+    all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32], scores: bool, world_size: usize,
+    gate: graphs::GraphGate,
+) -> Result<Answer> {
+    check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
     drafter::catch_up(all)?;
@@ -84,8 +93,8 @@ pub(crate) fn pass(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u3
         digests.begin(&work)?;
     }
     let rows = match work.kind()? {
-        Kind::Decode => decode::run(all, &work),
-        Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
+        Kind::Decode => decode::run_for_world(all, &work, world_size as u8, gate),
+        Kind::Prompt | Kind::PromptEnd => prompt::run_for_world(all, &work, asked, world_size),
     }?;
     reply(&rows, scores)
 }
@@ -133,18 +142,28 @@ pub fn experts(all: &Loaded) -> Result<Answer> {
 ///
 /// Whatever a rank has found out about its own machine, and goes by when it launches, belongs into `own`.
 pub fn warm(all: &mut Loaded) -> Result<Answer> {
+    warm_for_world(all, RANKS)
+}
+
+/// Unified TP1–TP4 startup warmup agreement. On TP1 (`world_size == 1`), skips cross-rank host gather/vote.
+pub fn warm_for_world(all: &mut Loaded, world_size: usize) -> Result<Answer> {
+    check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     let Loaded { gpu, slots, pass, layers, engram, .. } = all;
-    let own = [pass.most() as u64, slots.pages.count() as u64, slots.pages.slab() as u64, layers.rows.large.chosen()];
-    let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
-    let said = gpu.ring.gather_host(&bytes)?;
-    check!(said.len() == RANKS * bytes.len(), "{} bytes from all ranks", said.len());
-    for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
-        check!(theirs == bytes, "rank {rank} has other room for rows and pages, or another cuBLASLt, than {own:?}");
+    if world_size > 1 {
+        let own = [pass.most() as u64, slots.pages.count() as u64, slots.pages.slab() as u64, layers.rows.large.chosen()];
+        let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
+        let said = gpu.ring.gather_host(&bytes)?;
+        check!(said.len() == world_size * bytes.len(), "{} bytes from all ranks", said.len());
+        for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
+            check!(theirs == bytes, "rank {rank} has other room for rows and pages, or another cuBLASLt, than {own:?}");
+        }
+        engram.agree()?;
     }
-    engram.agree()?;
     gpu.stream.finish()?;
-    gpu.ring.check()?;
-    check!(gpu.ring.vote(true)?, "another rank isn't ready");
+    if world_size > 1 {
+        gpu.ring.check()?;
+        check!(gpu.ring.vote(true)?, "another rank isn't ready");
+    }
     Ok(Answer::Done)
 }
 
@@ -153,6 +172,12 @@ pub fn warm(all: &mut Loaded) -> Result<Answer> {
 /// Each slot's row goes into the first of four streams that are empty otherwise, and is weighed with 1, so that the
 /// same norm runs as at the end of a pass.
 pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
+    sample_for_world(all, asked, RANKS)
+}
+
+/// Unified TP1–TP4 sampling from slots' last hidden states.
+pub fn sample_for_world(all: &mut Loaded, asked: &[Sampling], world_size: usize) -> Result<Answer> {
+    check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     let count = asked.len();
     check!(0 < count && count <= SLOTS, "a token for {count} slots");
     pause::check_whole(all, asked.iter().map(|of| of.slot))?;
@@ -170,12 +195,12 @@ pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
     let head = &mut passes.head;
     states::norm(on, &weights.norm, rows, 0..count, 0, false)?;
     pass.send_samples(stream, &samples)?;
-    head.choose(on, weights, &rows.input, pass, &slots.faults, count, false)?;
+    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, false, world_size)?;
     head.pack(on, pass, &slots.faults, count, Suspects::None, false)?;
     head.send(on, count)?;
     stream.finish()?;
     let asked: Vec<_> = asked.iter().map(|of| (of.slot as usize, of.position)).collect();
-    Ok(tokens(&by_host(on, weights, slots, head, &asked)?))
+    Ok(tokens(&by_host_for_world(on, weights, slots, head, &asked, world_size)?))
 }
 
 fn tokens(rows: &[Candidate]) -> Answer {
@@ -202,11 +227,31 @@ fn scored(rows: &[Candidate]) -> Result<Vec<u32>> {
 fn by_host(
     on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)],
 ) -> Result<Vec<Candidate>> {
-    gather(on.ring, weights.rank, head.sent(asked.len())?, asked, |slot| slots.faults.first(slot))
+    by_host_for_world(on, weights, slots, head, asked, RANKS)
+}
+
+fn by_host_for_world(
+    on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)], world_size: usize,
+) -> Result<Vec<Candidate>> {
+    gather_for_world(
+        on.ring,
+        weights.rank,
+        world_size,
+        head.sent(asked.len())?,
+        asked,
+        |slot| slots.faults.first(slot),
+    )
 }
 
 fn gather(
-    ring: &dyn crate::ring::Ring, rank: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
+    ring: &dyn crate::ring::Ring, rank: usize, own: Vec<Candidate>, asked: &[(usize, u32)],
+    first_fault: impl Fn(usize) -> Option<u32>,
+) -> Result<Vec<Candidate>> {
+    gather_for_world(ring, rank, RANKS, own, asked, first_fault)
+}
+
+fn gather_for_world(
+    ring: &dyn crate::ring::Ring, rank: usize, world_size: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
     first_fault: impl Fn(usize) -> Option<u32>,
 ) -> Result<Vec<Candidate>> {
     check!(own.len() == asked.len(), "wrong number of candidates");
@@ -215,7 +260,7 @@ fn gather(
             candidate.0 = f64::INFINITY.to_bits();
         }
     }
-    head::best_by_host(ring, rank, &own)
+    head::best_by_host_for_world(ring, rank, world_size, &own)
 }
 
 #[cfg(test)]

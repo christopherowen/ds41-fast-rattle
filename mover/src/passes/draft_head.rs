@@ -28,20 +28,64 @@ pub struct DraftHead {
     pub patches: Fixed<u16>,
 }
 
+/// Shared G16 draft head policy (`DS41_DSPARK_HEAD_G16` + `DS41_DSPARK_HEAD_BF16_REFINE`).
+/// Reuses the target LM head's coarse 4-bit plane on TP1/TP2 (saving 562 MiB on TP1, 281 MiB/rank on TP2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedG16Policy {
+    pub enabled: bool,
+    pub refine_from_bf16: bool,
+    pub max_rows: usize,
+    pub vocab_local: usize,
+}
+
+impl SharedG16Policy {
+    pub const MAX_ROWS: usize = 56;
+
+    pub const fn for_world(world_size: usize, vocab_local: usize, save_draft_logits: bool) -> Self {
+        let valid_shard = matches!(vocab_local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320);
+        let default_on = matches!(world_size, 1 | 2);
+        let enabled = default_on && valid_shard && !save_draft_logits;
+        Self { enabled, refine_from_bf16: enabled, max_rows: Self::MAX_ROWS, vocab_local }
+    }
+
+    pub const fn can_launch(&self, rows: usize) -> bool {
+        self.enabled && rows >= 1 && rows <= self.max_rows
+    }
+
+    pub const fn refine_cap(rows: usize) -> usize {
+        if rows <= 8 {
+            128
+        } else if rows <= 16 {
+            96
+        } else {
+            64
+        }
+    }
+}
+
 impl DraftHead {
     pub fn new(device: &Device, kernels: &Kernels, head: &Fixed<u16>) -> Result<Self> {
-        let mut codes = device.unwritten::<i8>("head.int8", HEAD_ROWS * HIDDEN)?;
-        let mut scales = device.unwritten("head.int8_scale", HEAD_ROWS)?;
+        Self::with_rows(device, kernels, head, HEAD_ROWS)
+    }
+
+    /// Build the drafter head for any TP1–TP4 local vocabulary shard (`129_280`, `64_640`, `43_104`, `43_072`, `32_320`).
+    pub fn with_rows(device: &Device, kernels: &Kernels, head: &Fixed<u16>, local: usize) -> Result<Self> {
+        crate::check!(
+            matches!(local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320) && head.len() == local * HIDDEN,
+            "wrong physical draft head width {local}"
+        );
+        let mut codes = device.unwritten::<i8>("head.int8", local * HIDDEN)?;
+        let mut scales = device.unwritten("head.int8_scale", local)?;
         // Nobody reads these two: they bound a score by the codes, and drafts need no bounds.
-        let mut norms = device.unwritten("head.int8_norm", HEAD_ROWS)?;
-        let mut bounds = device.unwritten("head.int8_bound", HEAD_ROWS)?;
-        let mut coarse = device.unwritten("head.draft", HEAD_ROWS * HIDDEN / TILE * size_of::<Draft5>() / 8)?;
+        let mut norms = device.unwritten("head.int8_norm", local)?;
+        let mut bounds = device.unwritten("head.int8_bound", local)?;
+        let mut coarse = device.unwritten("head.draft", local * HIDDEN / TILE * size_of::<Draft5>() / 8)?;
         let stream = device.default_stream();
 
         let program = &kernels.head.pack_int8;
         program.pack_int8(
             &stream,
-            &*kernels.one(HEAD_ROWS, 256, |shape| program.prepare_pack_int8(shape))?,
+            &*kernels.one(local, 256, |shape| program.prepare_pack_int8(shape))?,
             &*stream.read(head, ..)?,
             &mut *stream.write(&mut codes, ..)?,
             &mut *stream.write(&mut scales, ..)?,
@@ -52,7 +96,7 @@ impl DraftHead {
         let program = &kernels.draft_body.setup;
         program.pack_draft(
             &stream,
-            &*kernels.one((HEAD_ROWS * HIDDEN / LANE).div_ceil(128), 128, |shape| program.prepare_pack_draft(shape))?,
+            &*kernels.one((local * HIDDEN / LANE).div_ceil(128), 128, |shape| program.prepare_pack_draft(shape))?,
             &*stream.read(&codes, ..)?.of()?,
             &*stream.write(&mut coarse, ..)?.shared::<Draft5>()?,
         )?;

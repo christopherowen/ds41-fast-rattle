@@ -1,0 +1,534 @@
+//! Formal verification of unified TP1–TP4 execution invariants for `ds41-fast` v0.19.0 parity:
+//!
+//! 1. Speculative verify / Cut / rollback / `DYNAMIC_K` / `DEAD_ROWS_TAU` / PLD losslessness:
+//!    accepted tokens, accepted draft counts, EOS handling, length truncation, and KV/state
+//!    rollback are strictly identical to `K=0` greedy target decode, with zero leaked tentative
+//!    state across concurrent slots.
+//! 2. Chunked prefill & prefix-cache equivalence:
+//!    chunked batching (`PREFILL_EVEN_ROWS`), decoder tail-row trimming (`CED_TAIL_ROWS`),
+//!    and prefix-cache cone resume preserve exact token positions, 2:1 / 1:1 KV page mappings,
+//!    and Engram 4-gram window alignment.
+//! 3. Unified TP1–TP4 CUDA graph eligibility, `WS_LOAN` reclaim boundary, and single-pass
+//!    capacity sub-pass partitioning.
+//!
+//! Mirrors `mover-exec/src/{spec.rs, prefill.rs, graphs.rs, decode.rs}` 1:1 in pure integer math.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.tp_exec.specs use
+        CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail,
+        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, run, subpasses
+};
+ghost { from native.List use get_elem?, get_or, length, take };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [] };
+ghost { from std.Logic use ◌⊎◌ };
+
+use std::vec::Vec;
+
+/// Fixed-point Q16 unit (`1.0`).
+pub const Q16_ONE: u32 = 65_536;
+/// Maximum Q16 dead-row threshold (`0.99`).
+pub const Q16_MAX_TAU: u32 = 64_880;
+/// Number of transformer layers (`20` encoder + `20` decoder).
+pub const LAYERS: u32 = 40;
+/// Layer at which compressed KV is written and decoder tail trimming begins.
+pub const TRIMS_LAYER: u32 = 20;
+/// Sliding-window attention span (`kSwaWindow`).
+pub const SWA_WINDOW: u32 = 128;
+/// Routed experts selected per row (`kTopK`).
+pub const TOP_K: u32 = 6;
+/// Page-aligned prefix granule (`2 * 64 = 128` positions).
+pub const PREFIX_GRANULE: u32 = 128;
+/// Exact encoder SWA cone (`(128 - 1) * 20 = 2540`).
+pub const ENCODER_CONE: u32 = 2540;
+/// Conservative trapezoid rows (`2560`).
+pub const TRAP_ROWS: u32 = 2560;
+/// Minimum replay rows for cone prefix resume (`2540 + 2560 = 5100`).
+pub const PREFIX_MIN_REPLAY: u32 = 5100;
+/// BINV small-M regime upper bound (`1024`).
+pub const BINV_SMALL_MAX_M: u32 = 1024;
+/// Dead-row sentinel (`0xFFFF_FFFF`).
+pub const DEAD_ROW_SENTINEL: u32 = 4_294_967_295;
+/// Model vocabulary size.
+pub const VOCABULARY: u32 = 129_280;
+/// Engram BOS/pad token ID used before position 0.
+pub const ENGRAM_PAD: u32 = 2;
+
+/// Stop reason for a speculative verification step.
+#[derive(Clone, Copy, Drop)]
+pub enum VerifyReason {
+    End,
+    Length,
+    Fault,
+}
+
+/// Verified outcome for one slot in a batched decode step.
+#[derive(Drop)]
+pub struct VerifyStep {
+    pub tokens: Vec<u32>,
+    /// Number of rows retained in KV/Engram/drafter (`0` on `Fault` rollback).
+    pub kept_rows: usize,
+    pub accepted_drafts: usize,
+    pub reason: Option<VerifyReason>,
+}
+
+/// One contiguous chunk span of a prompt partition.
+#[derive(Clone, Copy)]
+pub struct ChunkSpan {
+    pub start: u32,
+    pub len: u32,
+}
+
+/// Exact position, KV page, and Engram 4-gram alignment of a token inside a chunked/restored pass.
+#[derive(Clone, Copy)]
+pub struct TokenAlign {
+    pub global_pos: u32,
+    pub kv_page_id: u32,
+    pub engram_0: u32,
+    pub engram_1: u32,
+    pub engram_2: u32,
+    pub engram_3: u32,
+}
+
+// ============================================================================
+// 1. Dead-Row Pruning (`DS41_TP2_DEAD_ROWS_TAU`) — Integer Q16
+// ============================================================================
+
+/// Computes the last live verification row `L` in `0..=confs.len()` strictly causally
+/// from Q16 draft confidences `confs`. Row `0` (anchor) is always alive.
+/// Any invalid confidence (`> Q16_ONE`) fails safe by keeping all rows alive.
+#[total]
+pub fn dead_rows_last_live(confs: &[u32], tau_q16: u32, min_live: u32) -> u32
+    requires bounded_len { length confs.now ≤ 8 }
+    requires bounded_tau { tau_q16 ≤ 64880 }
+    ensures exact { result ≡ dead_last_live confs.now tau_q16 min_live }
+    ensures within { result ≤ length confs.now }
+    ensures keeps_min { min_live ≤ length confs.now → min_live ≤ result }
+{
+    let k = confs.len() as u32;
+    if tau_q16 == 0 || k == 0 {
+        return k;
+    }
+    let mut i = 0;
+    while i < confs.len() {
+        if confs[i] > Q16_ONE {
+            return k;
+        }
+        i += 1;
+    }
+    let min_keep = if min_live < k { min_live } else { k };
+    let mut surv: u64 = Q16_ONE as u64;
+    let mut last_live: u32 = 0;
+    let mut r: u32 = 1;
+    while r <= k {
+        let p = confs[(r - 1) as usize] as u64;
+        surv = (surv * p) / (Q16_ONE as u64);
+        if r <= min_keep || surv >= tau_q16 as u64 {
+            last_live = r;
+            r += 1;
+        } else {
+            return last_live;
+        }
+    }
+    last_live
+}
+
+// ============================================================================
+// 2. Lossless Greedy Speculative Verification & Rollback
+// ============================================================================
+
+#[total]
+fn is_eos(eos: Option<u32>, token: u32) -> bool
+    ensures { result ≡ specs.ends eos token }
+{
+    match eos {
+        Some(end) => token == end,
+        None => false,
+    }
+}
+
+/// Verifies `drafts[0..last_live]` against `given[0..=last_live]` (covering DSpark,
+/// PLD up to K=8, `DYNAMIC_K`, and `DEAD_ROWS_TAU` clamping).
+///
+/// On any reachable numerical fault (`None`, `DEAD_ROW_SENTINEL`, or `>= VOCABULARY`),
+/// discards the entire tentative step (`tokens = []`, `kept_rows = 0`, `accepted_drafts = 0`,
+/// `reason = Some(Fault)`). Otherwise emits the exact `K=0` greedy target sequence with
+/// `accepted_drafts` matching `specs.accepted_count`.
+#[total]
+pub fn verify_greedy(
+    drafts: &[u32],
+    given: &[Option<u32>],
+    last_live: usize,
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires live_bound { last_live ≤ length drafts.now }
+    ensures whole { VerifyWhole drafts.now given.now last_live eos left result }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+    ensures kept { (before : _) → KeptExact before drafts.now result }
+{
+    let mut tokens = Vec::new();
+    let mut accepted: usize = 0;
+    let mut row: usize = 0;
+    while row <= last_live {
+        if row >= given.len() {
+            return VerifyStep {
+                tokens: Vec::new(),
+                kept_rows: 0,
+                accepted_drafts: 0,
+                reason: Some(VerifyReason::Fault),
+            };
+        }
+        let Some(tok) = given[row] else {
+            return VerifyStep {
+                tokens: Vec::new(),
+                kept_rows: 0,
+                accepted_drafts: 0,
+                reason: Some(VerifyReason::Fault),
+            };
+        };
+        if tok == DEAD_ROW_SENTINEL || tok >= VOCABULARY {
+            return VerifyStep {
+                tokens: Vec::new(),
+                kept_rows: 0,
+                accepted_drafts: 0,
+                reason: Some(VerifyReason::Fault),
+            };
+        }
+        tokens.push(tok);
+        if is_eos(eos, tok) {
+            let kept = tokens.len();
+            return VerifyStep {
+                tokens,
+                kept_rows: kept,
+                accepted_drafts: accepted,
+                reason: Some(VerifyReason::End),
+            };
+        }
+        if tokens.len() >= left {
+            let kept = tokens.len();
+            return VerifyStep {
+                tokens,
+                kept_rows: kept,
+                accepted_drafts: accepted,
+                reason: Some(VerifyReason::Length),
+            };
+        }
+        if row == last_live {
+            let kept = tokens.len();
+            return VerifyStep {
+                tokens,
+                kept_rows: kept,
+                accepted_drafts: accepted,
+                reason: None,
+            };
+        }
+        if tok != drafts[row] {
+            let kept = tokens.len();
+            return VerifyStep {
+                tokens,
+                kept_rows: kept,
+                accepted_drafts: accepted,
+                reason: None,
+            };
+        }
+        accepted += 1;
+        row += 1;
+    }
+    let kept = tokens.len();
+    VerifyStep { tokens, kept_rows: kept, accepted_drafts: accepted, reason: None }
+}
+
+/// Multi-slot commit / rollback isolation: slot `i`'s post-cut position depends ONLY on
+/// slot `i`'s own `(base[i], kept[i], fault[i])`, with zero cross-slot contamination.
+#[total]
+pub fn slot_cut_isolated(bases: &[u32], kept: &[u32], faults: &[bool]) -> Vec<u32>
+    requires same_len { (length bases.now ≡ length kept.now) × (length bases.now ≡ length faults.now) }
+    requires no_overflow {
+        (i : ℕ) → i < length bases.now → get_or bases.now i 0 + get_or kept.now i 0 < 2 ^ 32
+    }
+    ensures len_eq { length result ≡ length bases.now }
+    ensures isolated {
+        (i : ℕ) → i < length bases.now
+        → get_or result i 0
+          ≡ cond (get_or faults.now i false) (get_or bases.now i 0) (get_or bases.now i 0 + get_or kept.now i 0)
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bases.len() {
+        let next_pos = if faults[i] { bases[i] } else { bases[i] + kept[i] };
+        out.push(next_pos);
+        i += 1;
+    }
+    out
+}
+
+// ============================================================================
+// 3. Single-Pass Capacity Cap & K=0 Probe Liveness (`DS41_TP2_DYNAMIC_K`)
+// ============================================================================
+
+/// Single-pass expert capacity clamp: enforces `active_reqs * (K + 1) * 6 <= min_layer_cap`.
+#[total]
+pub fn dynamic_k_cap(active_reqs: u32, min_layer_cap: u32, ceiling_k: u32) -> u32
+    ensures bounded { result ≤ ceiling_k }
+    ensures cap_safe {
+        0 < active_reqs → active_reqs * 6 ≤ min_layer_cap → active_reqs * (result + 1) * 6 ≤ min_layer_cap
+    }
+    ensures over_cap_zero { min_layer_cap / 6 < active_reqs → result ≡ 0 }
+{
+    let max_m = min_layer_cap / TOP_K;
+    if active_reqs == 0 || active_reqs > max_m {
+        return 0;
+    }
+    let cap_k = max_m / active_reqs - 1;
+    if cap_k < ceiling_k { cap_k } else { ceiling_k }
+}
+
+/// K=0 probe liveness: guarantees drafting never stalls forever at K=0 once
+/// `steps_since_draft + 1 >= probe_period` and `max_allowed_k > 0`.
+#[total]
+pub fn k0_probe_step(chosen_k: u32, max_allowed_k: u32, steps_since_draft: u32, probe_period: u32) -> u32
+    requires valid { chosen_k ≤ max_allowed_k }
+    ensures bounded { result ≤ max_allowed_k }
+    ensures live {
+        0 < max_allowed_k → 0 < probe_period → probe_period ≤ steps_since_draft + 1 → 0 < result
+    }
+{
+    if chosen_k == 0 && max_allowed_k > 0 && probe_period > 0 && steps_since_draft >= probe_period - 1 {
+        1
+    } else {
+        chosen_k
+    }
+}
+
+// ============================================================================
+// 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
+// ============================================================================
+
+/// Exact CED window tail entering `layer`: `1 + 127 * (40 - layer)` for `layer < 40`, else `0`.
+#[total]
+pub fn ced_tail_rows(layer: u32) -> u32
+    ensures exact { result ≡ ced_tail layer }
+    ensures monotone { (next : ℕ) → layer ≤ next → ced_tail next ≤ result }
+{
+    if layer >= LAYERS {
+        0
+    } else {
+        1 + (SWA_WINDOW - 1) * (LAYERS - layer)
+    }
+}
+
+/// Front rows dropped by MoE experts under `DS41_CED_TAIL_ROWS`.
+/// Always retains at least 1 live row when `rows > 0`, and never drops any row
+/// within the downstream SWA cone `live`.
+#[total]
+pub fn ced_dead_rows(rows: u32, live: u32) -> u32
+    ensures exact { result ≡ ced_dead rows live }
+    ensures keeps_one { 0 < rows → result < rows }
+    ensures keeps_live { min rows live ≤ rows - result }
+{
+    if rows <= 1 {
+        return 0;
+    }
+    let keep = if live == 0 {
+        1
+    } else if live < rows {
+        live
+    } else {
+        rows
+    };
+    rows - keep
+}
+
+/// Front rows dropped by MoE experts at decoder `layer` (`20..40`) for a trailing chunk of
+/// `rows` rows of a prompt of length `total`.
+/// Proves that EVERY dropped front row `r < result` lies strictly outside the downstream
+/// SWA window cone `ced_tail(layer + 1)`, so no later layer `> layer` can ever read it.
+#[total]
+pub fn ced_layer_dead_rows(total: u32, rows: u32, layer: u32) -> u32
+    requires decoder_layer { (TRIMS_LAYER ≤ layer) × (layer < LAYERS) × (rows ≤ total) }
+    ensures exact { result ≡ ced_dead rows (min rows (ced_tail (layer + 1))) }
+    ensures keeps_one { 0 < rows → result < rows }
+    ensures unread_downstream {
+        (r : ℕ) → r < result → (total - rows) + r + ced_tail (layer + 1) < total
+    }
+{
+    let downstream = ced_tail_rows(layer + 1);
+    let live = if rows < downstream { rows } else { downstream };
+    ced_dead_rows(rows, live)
+}
+
+/// Balanced long-prompt chunk sizing (`DS41_PREFILL_EVEN_ROWS`):
+/// preserves exact 2:1 KV pairing (`result % 2 == 0`) on every non-final chunk.
+#[total]
+pub fn next_long_chunk(remaining: u32, chunk: u32, even_rows: u32) -> u32
+    requires pos { (0 < remaining) × (0 < chunk) × (chunk ≤ 65536) }
+    ensures exact { result ≡ next_chunk remaining chunk even_rows }
+    ensures progress { (0 < result) × (result ≤ remaining) × (result ≤ chunk) }
+    ensures even_pairs { chunk < remaining → chunk % 2 ≡ 0 → result % 2 ≡ 0 }
+{
+    if remaining <= chunk {
+        return remaining;
+    }
+    let n = (remaining - 1) / chunk + 1;
+    let rest = remaining - (n - 1) * chunk;
+    let per = remaining / n;
+    let rounded = ((per + PREFIX_GRANULE - 1) / PREFIX_GRANULE) * PREFIX_GRANULE;
+    let even = if rounded < chunk { rounded } else { chunk };
+    if even_rows == 0 || rest >= even_rows || rest < BINV_SMALL_MAX_M + 1 || even < even_rows {
+        chunk
+    } else {
+        even
+    }
+}
+
+/// Exact KV page index for global `pos` on a 2:1 (`paired = true`) or 1:1 (`paired = false`) source.
+#[total]
+pub fn kv_page_of(pos: u32, paired: bool) -> u32
+    ensures { result ≡ kv_page pos paired }
+{
+    let entry = if paired { pos / 2 } else { pos };
+    entry / 64
+}
+
+/// Token at `pos - delta` in `tokens`, or `ENGRAM_PAD` (2) before position 0.
+#[total]
+fn engram_elem(tokens: &[u32], pos: usize, delta: usize) -> u32
+    ensures { result ≡ engram_tok tokens.now pos delta }
+{
+    if pos >= delta && pos - delta < tokens.len() {
+        tokens[pos - delta]
+    } else {
+        ENGRAM_PAD
+    }
+}
+
+/// Exact global position, KV page mapping, and Engram 4-gram window for `local_row` inside a
+/// chunk starting at `chunk_start` (including after prefix-cache restore at `chunk_start`).
+/// Proves strict identity with monolithic single-pass prefill at `global_pos = chunk_start + local_row`.
+#[total]
+pub fn chunked_token_align(
+    tokens: &[u32],
+    chunk_start: u32,
+    local_row: u32,
+    paired: bool,
+) -> TokenAlign
+    requires in_bounds { chunk_start + local_row < length tokens.now }
+    ensures pos_exact { result.global_pos ≡ chunk_start + local_row }
+    ensures kv_exact {
+        (global_pos : ℕ) → chunk_start + local_row ≡ global_pos
+        → result.kv_page_id ≡ kv_page global_pos paired
+    }
+    ensures engram_exact {
+        (global_pos : ℕ) → chunk_start + local_row ≡ global_pos
+        → (result.engram_0, result.engram_1, result.engram_2, result.engram_3)
+          ≡ engram_four tokens.now global_pos
+    }
+{
+    let gpos = chunk_start + local_row;
+    let p = gpos as usize;
+    TokenAlign {
+        global_pos: gpos,
+        kv_page_id: kv_page_of(gpos, paired),
+        engram_0: engram_elem(tokens, p, 0),
+        engram_1: engram_elem(tokens, p, 1),
+        engram_2: engram_elem(tokens, p, 2),
+        engram_3: engram_elem(tokens, p, 3),
+    }
+}
+
+/// Prefix-resume cone safety predicate (`DS41_PREFIX_RESUME`).
+#[total]
+pub fn prefix_resume_valid(
+    s: u32,
+    w: u32,
+    lcp: u32,
+    donor_len: u32,
+    prompt_len: u32,
+    chunk: u32,
+    first_chunk: u32,
+) -> bool
+    requires no_overflow { s + first_chunk < 2 ^ 32 }
+    ensures sound { result ≡ true → PrefixConeSafe s w lcp donor_len prompt_len chunk first_chunk }
+{
+    if chunk < TRAP_ROWS + PREFIX_GRANULE || chunk % PREFIX_GRANULE != 0 {
+        return false;
+    }
+    let b1 = s + first_chunk;
+    s >= PREFIX_GRANULE
+        && s % PREFIX_GRANULE == 0
+        && w % PREFIX_GRANULE == 0
+        && s + ENCODER_CONE <= w
+        && w <= lcp
+        && w <= donor_len
+        && lcp <= prompt_len
+        && prompt_len - s >= PREFIX_MIN_REPLAY
+        && first_chunk > BINV_SMALL_MAX_M
+        && first_chunk <= chunk
+        && w <= b1
+        && (b1 == prompt_len || b1 % chunk == 0)
+}
+
+// ============================================================================
+// 5. CUDA Graph Eligibility Gate, `WS_LOAN` Reclaim, & Sub-Pass Partitioning
+// ============================================================================
+
+/// Unified TP1–TP4 CUDA graph capture eligibility gate.
+#[total]
+pub fn is_graph_eligible(
+    world_size: u32,
+    gpu_direct: bool,
+    all_resident_hit: bool,
+    gpu_doorbell_cold: bool,
+) -> bool
+    ensures exact { result ≡ graph_eligible world_size gpu_direct all_resident_hit gpu_doorbell_cold }
+    ensures tp1_tp4_supported {
+        (1 ≤ world_size) × (world_size ≤ 4)
+        → ((world_size ≡ 1) ⊎ (gpu_direct ≡ true))
+        → ((all_resident_hit ≡ true) ⊎ (gpu_doorbell_cold ≡ true))
+        → result ≡ true
+    }
+{
+    let valid_world = world_size >= 1 && world_size <= 4;
+    let collective_ok = world_size == 1 || gpu_direct;
+    let paging_ok = all_resident_hit || gpu_doorbell_cold;
+    valid_world && collective_ok && paging_ok
+}
+
+/// Whether `WS_LOAN` expert slots must be reclaimed before a prefill pass of `rows`.
+#[total]
+pub fn ws_loan_must_reclaim(rows: u32, head_rows: u32) -> bool
+    ensures { result ≡ ltb head_rows rows }
+{
+    rows > head_rows
+}
+
+/// Partition `active_slots` into contiguous disjoint sub-passes of at most `max_per_pass` slots.
+#[total]
+pub fn subpass_slices(active_slots: u32, max_per_pass: u32) -> Vec<ChunkSpan>
+    requires pos { 0 < max_per_pass }
+    ensures exact { result ≡ subpasses 0 active_slots max_per_pass }
+    ensures covers { CoversRange 0 active_slots max_per_pass result }
+{
+    let mut out = Vec::new();
+    let mut start: u32 = 0;
+    while start < active_slots {
+        let rem = active_slots - start;
+        let len = if rem < max_per_pass { rem } else { max_per_pass };
+        out.push(ChunkSpan { start, len });
+        start += len;
+    }
+    out
+}

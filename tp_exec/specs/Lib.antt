@@ -1,0 +1,186 @@
+-- Specification of unified TP1-TP4 execution invariants:
+--   1. Speculative verify / Cut / rollback / DYNAMIC_K / DEAD_ROWS_TAU / PLD losslessness
+--   2. Chunked prefill, CED_TAIL_ROWS, PREFILL_EVEN_ROWS, Engram 4-gram alignment, and prefix-cache equivalence
+--   3. Unified TP1-TP4 CUDA graph eligibility, WS_LOAN reclaim boundary, and sub-pass coverage
+
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.tp_exec.types use ChunkSpan, VerifyReason, VerifyStep, End, Fault, Length
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ⊥, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, get_or, take
+
+-- ## Target model & K=0 greedy reference
+
+abbrev pub Model : Type 0
+Model = List ℕ → ℕ
+
+-- K=0 greedy sequential decode of `count` tokens from `history`.
+abbrev pub run : Model → (history : List ℕ) → (count : ℕ) → List ℕ
+run _ _ zero = []
+run model history (suc count) = model history ∷ run model (history ++ [ model history ]) count
+
+-- What the target model produces before the first draft and after each draft prefix.
+-- Nothing is assumed after a faulted row (`None`, `4294967295`, or `>= 129280`).
+abbrev pub valid_tok : Option ℕ → Bool
+valid_tok None = false
+valid_tok (Some tok) = ltb tok 129280
+
+abbrev pub Follows : Model → (history drafts : List ℕ) → (given : List (Option ℕ)) → Type 0
+Follows _ _ _ [] = ⊤
+Follows _ _ _ (None ∷ _) = ⊤
+Follows model history [] (Some tok ∷ _) =
+    cond (ltb tok 129280) (tok ≡ model history) ⊤
+Follows model history (draft ∷ drafts) (Some tok ∷ given) =
+    cond (ltb tok 129280) ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+
+-- ## Dead-row survival pruning (Q16 integer math)
+
+abbrev pub all_valid_confs : List ℕ → Bool
+all_valid_confs [] = true
+all_valid_confs (c ∷ rest) = leb c 65536 && all_valid_confs rest
+
+abbrev pub dead_loop : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+dead_loop [] _ _ _ _ last_live = last_live
+dead_loop (p ∷ rest) tau min_keep r surv last_live =
+    let next_surv = (surv * p) / 65536 in
+    cond (leb r min_keep || leb tau next_surv)
+        (dead_loop rest tau min_keep (suc r) next_surv r)
+        last_live
+
+abbrev pub dead_last_live : List ℕ → ℕ → ℕ → ℕ
+dead_last_live confs tau min_live =
+    let k = length confs in
+    cond (eqb tau 0 || eqb k 0 || not (all_valid_confs confs))
+        k
+        (dead_loop confs tau (min min_live k) 1 65536 0)
+
+-- ## Speculative greedy acceptance walk, exact accepted count, & fault rollback
+
+abbrev pub ends : Option ℕ → ℕ → Bool
+ends None _ = false
+ends (Some end) tok = eqb tok end
+
+-- Walks `take last_live drafts` against `given[0..=last_live]`.
+abbrev pub walked : Option ℕ → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → List ℕ
+walked _ zero _ _ = []
+walked _ (suc _) _ [] = []
+walked _ (suc _) _ (None ∷ _) = []
+walked _ (suc _) [] (Some tok ∷ _) = cond (ltb tok 129280) [ tok ] []
+walked eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given))
+        []
+
+-- Exact number of draft tokens accepted along the greedy walk (stops at EOS, budget `left`,
+-- mismatch, or end of live drafts).
+abbrev pub accepted_count : Option ℕ → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → ℕ
+accepted_count _ zero _ _ = 0
+accepted_count _ (suc _) _ [] = 0
+accepted_count _ (suc _) _ (None ∷ _) = 0
+accepted_count _ (suc _) [] _ = 0
+accepted_count eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    cond (ltb tok 129280)
+        (cond (ends eos tok || eqb left 0 || not (eqb draft tok))
+            0
+            (suc (accepted_count eos left drafts given)))
+        0
+
+-- True iff the greedy walk encounters a faulted/missing row before terminating cleanly.
+abbrev pub faulted : Option ℕ → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → Bool
+faulted _ zero _ _ = false
+faulted _ (suc _) _ [] = true
+faulted _ (suc _) _ (None ∷ _) = true
+faulted _ (suc _) [] (Some tok ∷ _) = not (ltb tok 129280)
+faulted eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    cond (ltb tok 129280)
+        (cond (ends eos tok || not (eqb draft tok)) false (faulted eos left drafts given))
+        true
+
+abbrev pub last_tok : List ℕ → ℕ
+last_tok [] = 0
+last_tok (t ∷ []) = t
+last_tok (_ ∷ t ∷ rest) = last_tok (t ∷ rest)
+
+abbrev pub stop_reason : Bool → Option ℕ → ℕ → List ℕ → Option VerifyReason
+stop_reason true _ _ _ = Some Fault
+stop_reason false eos left toks =
+    cond (ends eos (last_tok toks)) (Some End) (cond (leb left (length toks)) (Some Length) None)
+
+abbrev pub VerifyWhole : (drafts : List ℕ) → (given : List (Option ℕ)) → (last_live : ℕ) → Option ℕ → (left : ℕ) → VerifyStep → Type 0
+VerifyWhole drafts given last_live eos left it =
+    let live_drafts = take last_live drafts in
+    let bad = faulted eos left live_drafts given in
+    let toks = walked eos left live_drafts given in
+    let acc = accepted_count eos left live_drafts given in
+    cond bad
+        ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+        ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+            × (it.reason ≡ stop_reason false eos left toks))
+
+-- Every kept row input equals the corresponding committed prefix token (zero leaked tentative state).
+abbrev pub KeptExact : (before : ℕ) → (drafts : List ℕ) → VerifyStep → Type 0
+KeptExact before drafts it =
+    (it.kept_rows ≡ length it.tokens)
+      × (take it.kept_rows (before ∷ drafts) ≡ take it.kept_rows (before ∷ it.tokens))
+
+-- ## Chunked prefill, CED tail trimming, Engram 4-gram alignment, and prefix-cache cone safety
+
+abbrev pub ced_tail : ℕ → ℕ
+ced_tail layer = cond (leb 40 layer) 0 (1 + 127 * (40 - layer))
+
+abbrev pub ced_dead : ℕ → ℕ → ℕ
+ced_dead rows live =
+    cond (leb rows 1) 0 (rows - cond (eqb live 0) 1 (min rows live))
+
+abbrev pub next_chunk : ℕ → ℕ → ℕ → ℕ
+next_chunk rem chunk even_rows =
+    cond (leb rem chunk) rem (
+        let n = (rem - 1) / chunk + 1 in
+        let rest = rem - (n - 1) * chunk in
+        let per = rem / n in
+        let rounded = ((per + 127) / 128) * 128 in
+        let even = min rounded chunk in
+        cond (eqb even_rows 0 || leb even_rows rest || ltb rest 1025 || ltb even even_rows) chunk even
+    )
+
+abbrev pub kv_page : ℕ → Bool → ℕ
+kv_page pos paired = (cond paired (pos / 2) pos) / 64
+
+abbrev pub engram_tok : List ℕ → ℕ → ℕ → ℕ
+engram_tok tokens pos delta =
+    cond (leb delta pos && ltb (pos - delta) (length tokens))
+        (get_or tokens (pos - delta) 2)
+        2
+
+abbrev pub engram_four : List ℕ → ℕ → (ℕ × ℕ × ℕ × ℕ)
+engram_four tokens pos =
+    (engram_tok tokens pos 0, engram_tok tokens pos 1, engram_tok tokens pos 2, engram_tok tokens pos 3)
+
+abbrev pub PrefixConeSafe : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+PrefixConeSafe s w lcp donor_len prompt_len chunk first_chunk =
+    let b1 = s + first_chunk in
+    (2688 ≤ chunk) × (chunk % 128 ≡ 0)
+      × (128 ≤ s) × (s % 128 ≡ 0) × (w % 128 ≡ 0)
+      × (s + 2540 ≤ w) × (w ≤ lcp) × (w ≤ donor_len) × (lcp ≤ prompt_len)
+      × (5100 ≤ prompt_len - s)
+      × (1024 < first_chunk) × (first_chunk ≤ chunk) × (w ≤ b1)
+      × ((b1 ≡ prompt_len) ⊎ (b1 % chunk ≡ 0))
+
+-- ## CUDA graph eligibility & sub-pass partitioning
+
+abbrev pub graph_eligible : ℕ → Bool → Bool → Bool → Bool
+graph_eligible world gpu_direct resident_hit doorbell_cold =
+    (leb 1 world && leb world 4) && (eqb world 1 || gpu_direct) && (resident_hit || doorbell_cold)
+
+abbrev pub subpasses : ℕ → ℕ → ℕ → List ChunkSpan
+subpasses start end max_per =
+    cond (leb end start || eqb max_per 0) [] (
+        let len = min (end - start) max_per in
+        record { start = start; len = len; } ∷ subpasses (start + len) end max_per
+    )
+
+abbrev pub CoversRange : ℕ → ℕ → ℕ → List ChunkSpan → Type 0
+CoversRange start end _ [] = start ≡ end
+CoversRange start end max_per (span ∷ rest) =
+    (span.start ≡ start) × (0 < span.len) × (span.len ≤ max_per) × (start + span.len ≤ end)
+      × CoversRange (start + span.len) end max_per rest
