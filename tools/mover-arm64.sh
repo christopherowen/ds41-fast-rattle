@@ -54,6 +54,15 @@ build() {
   export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="--sysroot=$at/sysroot -isystem $headers"
   cd "$here/mover"
   cargo +$version oxide build --arch sm_121a --cargo-target-dir "$at/target" -- --release --target $host --offline "$@"
+  # With the kernels as machine code, what was checked of them holds for one version of ptxas only.
+  [ "${CUDA_OXIDE_EMBED:-ptx}" = ptx ] || made_by_ptxas "$@"
+}
+
+made_by_ptxas() {
+  local made=$at/target/$host/release name programs=()
+  for name in ${*:-mover traced bells digests}; do [ "$name" = --bin ] || programs+=("$made/$name"); done
+  # A program that isn't right doesn't stay where somebody would take it.
+  python3 -I "$here/tools/ptxas.py" "${programs[@]}" || { rm -f "${programs[@]}"; return 1; }
 }
 
 mover() { build --bin mover --bin bells --bin both_ways --bin digests; }
