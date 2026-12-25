@@ -386,6 +386,18 @@ mover/target/release/both_ways PACK                     # `--rounds 0` leaves ou
 - Then it takes the time of both ways, going from matrix to matrix, so that the weights come from memory as in a pass.
 - The last line is `PASS` or `FAIL`.
 
+On a Spark, with the real pack of rank 2, it passed: 51 matrices, 204 products both ways, 0 differ. These are the times
+of a product, in us, the middle one of 40 rounds:
+
+| Matrices | Way | 1 row | 8 rows | 9 rows | 16 rows |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `wq_b` of the index, 8 | plain | 31.0 | 30.8 | 31.1 | 31.1 |
+| | packed | 24.7 | 24.7 | 24.7 | 24.7 |
+| `w2` of the shared experts, 40 | plain | 15.9 | 18.2 | 20.2 | 21.2 |
+| | packed | 16.5 | 16.5 | 15.8 | 15.8 |
+| the drafter's `wq_b`, 3 | plain | 43.9 | 43.9 | 44.7 | 44.6 |
+| | packed | 39.8 | 39.7 | 39.9 | 39.8 |
+
 ### For the Sparks
 
 A Spark has an ARM64 processor, and memory pages of 4 or of 64 KiB, which is up to its kernel. `tools/mover-arm64.sh`
@@ -741,7 +753,8 @@ to do for it has the package's number:
   `wq_b` of the index in all eight layers, for five to seven of the 40 `w2`, which are others on each rank, and for two
   or three of the drafter's `wq_b`. Here the room goes up to 1288 and 584 words. No matrix can have more: a row of tiles
   has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
-  the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`).
+  the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
+  and on a Spark with all of rank 2 (`both_ways`).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.
