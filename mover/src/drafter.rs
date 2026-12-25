@@ -283,6 +283,49 @@ pub fn forget_kept(all: &mut Loaded, number: u32) {
     all.drafter.window.forget_kept(number);
 }
 
+/// Lockstep integer-only speculative depth cap for TP1–TP4 (`tp_exec/src/lib.rt::dynamic_k_cap`).
+/// Enforces `active_reqs * (K + 1) * 6 <= min_layer_cap` when NVMe expert offload is active.
+pub const fn dynamic_k_single_pass_cap(active_reqs: u32, min_layer_cap: u32, ceiling_k: u32) -> u32 {
+    let max_m = min_layer_cap / 6;
+    if active_reqs == 0 || active_reqs > max_m {
+        return 0;
+    }
+    let cap_k = max_m / active_reqs - 1;
+    if cap_k < ceiling_k { cap_k } else { ceiling_k }
+}
+
+/// Lockstep Q16 dead-row survival cutoff (`DS41_TP2_DEAD_ROWS_TAU`, `tp_exec/src/lib.rt::dead_rows_last_live`).
+/// Returns the last live verification row `L in 0..=confs_q16.len()`. Invalid confidences (`> 65536`) fail safe.
+pub fn dead_rows_last_live_q16(confs_q16: &[u32], tau_q16: u32, min_live: u32) -> usize {
+    const Q16: u64 = 65_536;
+    let k = confs_q16.len();
+    if tau_q16 == 0 || k == 0 || confs_q16.iter().any(|&c| c as u64 > Q16) {
+        return k;
+    }
+    let min_keep = (min_live as usize).min(k);
+    let mut surv = Q16;
+    let mut last_live = 0usize;
+    for (idx, &p) in confs_q16.iter().enumerate() {
+        let r = idx + 1;
+        surv = (surv * p as u64) / Q16;
+        if r <= min_keep || surv >= tau_q16 as u64 {
+            last_live = r;
+        } else {
+            break;
+        }
+    }
+    last_live
+}
+
+/// Maximum PLD copy depth by world size (`DS41_C1_PLD_MAX_K=8` on TP2/TP3/TP4 when previous copy held 100%).
+pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u32 {
+    match world_size {
+        2..=4 if prev_copy_full_hit => 8,
+        1..=4 => 5,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

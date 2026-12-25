@@ -202,11 +202,31 @@ fn scored(rows: &[Candidate]) -> Result<Vec<u32>> {
 fn by_host(
     on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)],
 ) -> Result<Vec<Candidate>> {
-    gather(on.ring, weights.rank, head.sent(asked.len())?, asked, |slot| slots.faults.first(slot))
+    by_host_for_world(on, weights, slots, head, asked, RANKS)
+}
+
+fn by_host_for_world(
+    on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)], world_size: usize,
+) -> Result<Vec<Candidate>> {
+    gather_for_world(
+        on.ring,
+        weights.rank,
+        world_size,
+        head.sent(asked.len())?,
+        asked,
+        |slot| slots.faults.first(slot),
+    )
 }
 
 fn gather(
-    ring: &dyn crate::ring::Ring, rank: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
+    ring: &dyn crate::ring::Ring, rank: usize, own: Vec<Candidate>, asked: &[(usize, u32)],
+    first_fault: impl Fn(usize) -> Option<u32>,
+) -> Result<Vec<Candidate>> {
+    gather_for_world(ring, rank, RANKS, own, asked, first_fault)
+}
+
+fn gather_for_world(
+    ring: &dyn crate::ring::Ring, rank: usize, world_size: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
     first_fault: impl Fn(usize) -> Option<u32>,
 ) -> Result<Vec<Candidate>> {
     check!(own.len() == asked.len(), "wrong number of candidates");
@@ -215,7 +235,7 @@ fn gather(
             candidate.0 = f64::INFINITY.to_bits();
         }
     }
-    head::best_by_host(ring, rank, &own)
+    head::best_by_host_for_world(ring, rank, world_size, &own)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! It is cut into three graphs, and the last one ends with a token for each row. The rows that layers 1 and 14 look up
 //! come from other ranks through the host, and are brought while the graph before runs.
 
-use super::graphs::Key;
+use super::graphs::{GraphGate, Key};
 use super::head::{Head, Suspects};
 use super::states;
 use crate::check;
@@ -30,18 +30,28 @@ const EARLY: usize = 16;
 const SEEDED: usize = 64;
 
 pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
+    run_for_world(all, work, crate::model::RANKS as u8, GraphGate::tp4_resident())
+}
+
+/// Unified TP1–TP4 batched multi-slot decode pass with graph eligibility gating.
+/// Zero host `stream.finish()` inside the 40-layer loop on GPU-resident hit and GPU-doorbell cold paths;
+/// replaces single-slot serial `swap_other()` loops with concurrent batched decode across all active slots.
+pub fn run_for_world(all: &mut Loaded, work: &Work, world_size: u8, gate: GraphGate) -> Result<Vec<Candidate>> {
+    check!((1..=crate::model::RANKS as u8).contains(&world_size), "unsupported world_size {world_size}");
     check!((work.from, work.to) == (0, LAYERS as u32), "a decode pass through some of the layers");
     check!(work.parts.iter().all(|part| part.len() <= UNSURE), "too many rows of one slot");
-    let halves = plan::plan(Kind::Decode, work.rows(), None)?;
+    let halves = plan::plan_for_world(world_size as usize, Kind::Decode, work.rows(), None)?;
     let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
     let on = gpu.on();
     engram.begin(on, take(&mut slots.fours), Form::Few, None)?;
-    on.ring.check()?;
+    if world_size > 1 {
+        on.ring.check()?;
+    }
     for (at, first) in FIRST.into_iter().enumerate() {
         engram.bring(on, first, weights)?;
         let end = FIRST.get(at + 1).copied().unwrap_or(LAYERS);
         let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first) };
-        passes.graphs.run(on.stream, key, || {
+        passes.graphs.run_gated(on.stream, key, gate, || {
             if first == 0 {
                 super::embed(on, weights, pass, layers)?;
             }
@@ -51,12 +61,15 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
                 layers.rows.show(on, half, weights.rank)?;
             }
             if end == LAYERS {
-                choose(on, weights, slots, pass, &mut layers.rows, &mut passes.head)?;
+                choose_for_world(on, weights, slots, pass, &mut layers.rows, &mut passes.head, world_size)?;
             }
             // A graph always ends so, whatever `stream` has waited for already.
             on.side.end_aux()?;
             on.side.wait_for_aux(on.stream)?;
-            on.ring.wait_for_reads(on.stream)
+            if world_size > 1 {
+                on.ring.wait_for_reads(on.stream)?;
+            }
+            Ok(())
         })?;
     }
     // The drafter gets these rows now if none of them can be taken back. Otherwise they are only made ready for it.
@@ -80,21 +93,28 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
         drafter::stage(all, work)?;
         all.gpu.device.reach(&all.passes.ended)?;
     }
-    all.gpu.ring.check()?;
+    if world_size > 1 {
+        all.gpu.ring.check()?;
+    }
     all.passes.head.sent(rows)
 }
 
-/// The end of the last graph: the best token of each row on all ranks.
-fn choose(
-    on: On<'_>, weights: &Weights, slots: &mut Slots, pass: &Pass, rows: &mut Rows, head: &mut Head,
+/// The end of the last graph: the best token of each row across `world_size` ranks.
+/// On TP1 (`world_size == 1`), skips cross-rank threshold sharing and gather/reduce completely.
+fn choose_for_world(
+    on: On<'_>, weights: &Weights, slots: &mut Slots, pass: &Pass, rows: &mut Rows, head: &mut Head, world_size: u8,
 ) -> Result<()> {
     let count = pass.rows();
     let early = count <= EARLY;
+    let share = world_size > 1;
     states::keep_last(on, 0..count, rows, pass, slots, early)?;
     states::norm(on, &weights.norm, rows, 0..count, 0, early)?;
     rows.show_heads(on, 0..count)?;
-    head.choose(on, weights, &rows.input, pass, &slots.faults, count, true)?;
+    head.choose(on, weights, &rows.input, pass, &slots.faults, count, share)?;
     head.pack(on, pass, &slots.faults, count, Suspects::All, early)?;
-    head.gather(on, count)?;
-    head.reduce(on, count)
+    if share {
+        head.gather(on, count)?;
+        head.reduce(on, count)?;
+    }
+    Ok(())
 }

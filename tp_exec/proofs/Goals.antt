@@ -1,0 +1,87 @@
+-- Proof obligations connecting `tp_exec/src/lib.rt` to `tp_exec/specs/Lib.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.tp_exec.crate.needs {𝓁} as goal
+from Rattle.tp_exec.crate.proofs.Equivalence use
+    dead-loop-bounds, dead-loop-keeps-min, subpasses-cover, verify-k0-equiv, verify-kept-exact
+from Rattle.tp_exec.specs use
+    CoversRange, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail, dead_last_live, dead_loop,
+    ends, faulted, graph_eligible, kv_page, next_chunk, stop_reason, subpasses, walked
+from Rattle.tp_exec.types use VerifyReason, VerifyStep, End, Fault, Length
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, min, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, take
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub dead_rows_last_live-returns-clause-within : goal.dead_rows_last_live-returns-clause-within-goal
+dead_rows_last_live-returns-clause-within it =
+    let (hi, _) = dead-loop-bounds it.args.confs.now it.args.tau_q16 (min it.args.min_live (length it.args.confs.now)) 1 65536 0 omega in
+    omega only (it.result-exact, hi)
+
+pub dead_rows_last_live-returns-clause-keeps_min : goal.dead_rows_last_live-returns-clause-keeps_min-goal
+dead_rows_last_live-returns-clause-keeps_min it le =
+    let kept = dead-loop-keeps-min it.args.confs.now it.args.tau_q16 (min it.args.min_live (length it.args.confs.now)) 1 65536 0
+      omega (omega only le) (λ lt. omega only lt) in
+    omega only (it.result-exact, le, kept)
+
+pub verify_greedy-returns-clause-exact_k0 : goal.verify_greedy-returns-clause-exact_k0-goal
+verify_greedy-returns-clause-exact_k0 it model history follow =
+    verify-k0-equiv (it.ensures-whole) model history follow
+
+pub verify_greedy-returns-clause-rollback_zero : goal.verify_greedy-returns-clause-rollback_zero-goal
+verify_greedy-returns-clause-rollback_zero it is_fault =
+    grind only (it.ensures-whole, is_fault)
+
+pub verify_greedy-returns-clause-kept : goal.verify_greedy-returns-clause-kept-goal
+verify_greedy-returns-clause-kept it before =
+    verify-kept-exact it.requires.live_bound it.ensures-whole before
+
+pub dynamic_k_cap-returns-clause-bounded : goal.dynamic_k_cap-returns-clause-bounded-goal
+dynamic_k_cap-returns-clause-bounded it = omega
+
+pub dynamic_k_cap-returns-clause-cap_safe : goal.dynamic_k_cap-returns-clause-cap_safe-goal
+dynamic_k_cap-returns-clause-cap_safe it pos le = omega only (pos, le)
+
+pub dynamic_k_cap-returns-clause-over_cap_zero : goal.dynamic_k_cap-returns-clause-over_cap_zero-goal
+dynamic_k_cap-returns-clause-over_cap_zero it over = omega only over
+
+pub k0_probe_step-returns-clause-bounded : goal.k0_probe_step-returns-clause-bounded-goal
+k0_probe_step-returns-clause-bounded it = omega only it.requires.valid
+
+pub k0_probe_step-returns-clause-live : goal.k0_probe_step-returns-clause-live-goal
+k0_probe_step-returns-clause-live it max_pos period_pos reached =
+    omega only (max_pos, period_pos, reached)
+
+pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
+ced_tail_rows-returns-clause-monotone it next le = omega only le
+
+pub ced_dead_rows-returns-clause-keeps_one : goal.ced_dead_rows-returns-clause-keeps_one-goal
+ced_dead_rows-returns-clause-keeps_one it pos = omega only pos
+
+pub ced_dead_rows-returns-clause-keeps_live : goal.ced_dead_rows-returns-clause-keeps_live-goal
+ced_dead_rows-returns-clause-keeps_live it = omega
+
+pub next_long_chunk-returns-clause-progress : goal.next_long_chunk-returns-clause-progress-goal
+next_long_chunk-returns-clause-progress it = omega only it.requires.pos
+
+pub next_long_chunk-returns-clause-even_pairs : goal.next_long_chunk-returns-clause-even_pairs-goal
+next_long_chunk-returns-clause-even_pairs it gt even_c =
+    -- When remaining > chunk: either returns `chunk` (which is even by `even_c`),
+    -- or returns `even = min(rounded, chunk)` where `rounded` is a multiple of 128 (hence even)
+    -- and `chunk` is even, so `result % 2 ≡ 0` in every branch.
+    omega only (it.requires.pos, gt, even_c)
+
+pub prefix_resume_valid-returns-clause-sound : goal.prefix_resume_valid-returns-clause-sound-goal
+prefix_resume_valid-returns-clause-sound it ok = grind only (it.requires.no_overflow, ok)
+
+pub is_graph_eligible-returns-clause-tp1_tp4_supported : goal.is_graph_eligible-returns-clause-tp1_tp4_supported-goal
+is_graph_eligible-returns-clause-tp1_tp4_supported it world_ok coll_ok page_ok =
+    grind only (world_ok, coll_ok, page_ok)
+
+pub subpass_slices-returns-clause-covers : goal.subpass_slices-returns-clause-covers-goal
+subpass_slices-returns-clause-covers it =
+    subst (CoversRange 0 it.args.active_slots it.args.max_per_pass) (sym it.ensures-exact)
+      (subpasses-cover 0 it.args.active_slots it.args.max_per_pass omega it.requires.pos)

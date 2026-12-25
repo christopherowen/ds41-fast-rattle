@@ -1,0 +1,68 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.tp_exec.crate.given use
+    dead_rows_last_live-given, slot_cut_isolated-given, subpass_slices-given, verify_greedy-given
+use Rattle.tp_exec.specs as specs
+from Rattle.tp_exec.specs use
+    CoversRange, all_valid_confs, dead_loop, faulted, subpasses, walked
+from RattleGenerated.Prelude use cond, get_or, length, min, ◌++◌, ◌-◌, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌
+from native.List use drop, take
+
+-- Loop invariants for dead_rows_last_live
+abbrev pub dead_rows_last_live {𝓁} : dead_rows_last_live-given {𝓁, _}
+dead_rows_last_live = record {
+  loop-i = λ now.
+    (now.i ≤ length now.args.confs.now)
+      × (all_valid_confs (take now.i now.args.confs.now) ≡ true);
+  loop-i-measure = λ now. length now.args.confs.now - now.i;
+  loop-r = λ now.
+    (1 ≤ now.r) × (now.r ≤ now.k + 1) × (now.last_live < now.r)
+      × (now.surv ≤ 65536)
+      × (dead_loop (drop (now.r - 1) now.args.confs.now) now.args.tau_q16 now.min_keep now.r now.surv now.last_live
+          ≡ dead_loop now.args.confs.now now.args.tau_q16 now.min_keep 1 65536 0);
+  loop-r-measure = λ now. now.k + 1 - now.r;
+}
+
+-- Loop invariant for verify_greedy: remaining walk from `row` appends onto `tokens`
+-- and matches the full walk on `take last_live drafts`.
+abbrev pub verify_greedy {𝓁} : verify_greedy-given {𝓁, _}
+verify_greedy = record {
+  loop-row = λ now.
+    (now.row ≤ now.args.last_live)
+      × (length now.tokens.old ≡ now.row)
+      × (now.accepted ≡ now.row)
+      × (length now.tokens.old < now.args.left)
+      × (take now.row now.args.drafts.now ≡ now.tokens.old)
+      × (now.tokens.old ++ walked now.args.eos (now.args.left - now.row)
+            (drop now.row (take now.args.last_live now.args.drafts.now)) (drop now.row now.args.given.now)
+          ≡ walked now.args.eos now.args.left (take now.args.last_live now.args.drafts.now) now.args.given.now)
+      × (faulted now.args.eos (now.args.left - now.row)
+            (drop now.row (take now.args.last_live now.args.drafts.now)) (drop now.row now.args.given.now)
+          ≡ faulted now.args.eos now.args.left (take now.args.last_live now.args.drafts.now) now.args.given.now);
+  loop-row-measure = λ now. now.args.last_live + 1 - now.row;
+}
+
+-- Loop invariant for slot_cut_isolated: every processed slot j < i is updated solely from its own inputs.
+abbrev pub slot_cut_isolated {𝓁} : slot_cut_isolated-given {𝓁, _}
+slot_cut_isolated = record {
+  loop-i = λ now.
+    (now.i ≤ length now.args.bases.now)
+      × (length now.out.old ≡ now.i)
+      × ((j : _) → j < now.i
+          → get_or now.out.old j 0
+            ≡ cond (get_or now.args.faults.now j false)
+                   (get_or now.args.bases.now j 0)
+                   (get_or now.args.bases.now j 0 + get_or now.args.kept.now j 0));
+  loop-i-measure = λ now. length now.args.bases.now - now.i;
+}
+
+-- Loop invariant for subpass_slices: accumulated spans cover [0, start) and remaining spans cover [start, active_slots).
+abbrev pub subpass_slices {𝓁} : subpass_slices-given {𝓁, _}
+subpass_slices = record {
+  loop-start = λ now.
+    (now.start ≤ now.args.active_slots)
+      × (now.out.old ++ subpasses now.start now.args.active_slots now.args.max_per_pass
+          ≡ subpasses 0 now.args.active_slots now.args.max_per_pass)
+      × CoversRange 0 now.start now.args.max_per_pass now.out.old;
+  loop-start-measure = λ now. now.args.active_slots - now.start;
+}

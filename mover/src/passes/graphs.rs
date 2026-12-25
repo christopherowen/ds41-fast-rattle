@@ -32,13 +32,72 @@ pub struct Graphs {
     runs: u64,
 }
 
+/// Cross-track CUDA graph eligibility gate (`PARITY_PLAN.md` Section 5 & `tp_exec/src/lib.rt::is_graph_eligible`).
+/// Allows graph capture across TP1–TP4 whenever collectives are zero-host-sync (TP1 identity or TP2/3/4 GPU-direct)
+/// and expert paging is on the GPU-resident hit fast path or GPU-doorbell cold path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraphGate {
+    pub world_size: u8,
+    pub gpu_direct: bool,
+    pub collective_capturable: bool,
+    pub all_resident_hit: bool,
+    pub gpu_doorbell_cold: bool,
+}
+
+impl GraphGate {
+    /// Default all-resident GPU-direct gate for TP4 (and TP3).
+    pub const fn tp4_resident() -> Self {
+        Self::for_world(4, true, true, false)
+    }
+
+    pub const fn for_world(
+        world_size: u8,
+        gpu_direct: bool,
+        all_resident_hit: bool,
+        gpu_doorbell_cold: bool,
+    ) -> Self {
+        Self {
+            world_size,
+            gpu_direct,
+            collective_capturable: world_size == 1 || gpu_direct,
+            all_resident_hit,
+            gpu_doorbell_cold,
+        }
+    }
+
+    /// True iff this decode segment can be captured and replayed without host `stream.finish()`.
+    #[inline]
+    pub const fn is_capturable(&self) -> bool {
+        let valid_world = self.world_size >= 1 && self.world_size <= 4;
+        let collective_ok = (self.world_size == 1 || self.gpu_direct) && self.collective_capturable;
+        let paging_ok = self.all_resident_hit || self.gpu_doorbell_cold;
+        valid_world && collective_ok && paging_ok
+    }
+}
+
 impl Graphs {
     /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give`
     /// isn't called. `exec_decode_segment`.
     ///
     /// What it changes of the mover's own state has to be as before when it ends, since a graph doesn't change that.
     pub fn run(&mut self, stream: &Stream, key: Key, give: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.run_gated(stream, key, GraphGate::tp4_resident(), give)
+    }
+
+    /// Unified TP1–TP4 graph runner gated on `GraphGate`.
+    /// When a genuine non-capturable host expert miss occurs (`!gate.is_capturable()`), executes `give` eagerly
+    /// without invalidating or evicting previously captured hot-hit graphs.
+    pub fn run_gated(
+        &mut self,
+        stream: &Stream,
+        key: Key,
+        gate: GraphGate,
+        give: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.runs += 1;
+        if !gate.is_capturable() {
+            return give();
+        }
         if let Some(kept) = self.kept.get_mut(&key) {
             kept.used = self.runs;
             return stream.run(&kept.graph);

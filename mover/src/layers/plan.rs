@@ -100,16 +100,69 @@ impl Halves {
 /// Where a rank has the rows from `first` to `end`, in the buffers of the streams. In blocks these are at their own
 /// places. Of the fourths, row `n` is the one at `n / 4` of rank `n % 4`.
 pub fn own(form: Form, rank: usize, first: usize, end: usize) -> Range<usize> {
-    let before = |row: usize| (row + RANKS - 1 - rank) / RANKS;
+    own_for_world(RANKS, form, rank, first, end)
+}
+
+/// Unified TP1–TP4 row ownership (`ds41::tp::sp_stride` / `sp_rows` / `CyclicRows`).
+/// TP2 and TP3 round block strides up to even so 2:1 compressed KV pairs never straddle ranks.
+pub fn own_for_world(world_size: usize, form: Form, rank: usize, first: usize, end: usize) -> Range<usize> {
+    if world_size <= 1 {
+        return first..end;
+    }
+    let before = |row: usize| (row + world_size - 1 - rank) / world_size;
     match form {
         Form::Few | Form::Many => first..end,
         Form::Blocks | Form::Two => {
-            let each = (end - first).div_ceil(RANKS);
-            let at = |rank: usize| (first + rank * each).min(end);
+            let len = end.saturating_sub(first);
+            let raw = len.div_ceil(world_size);
+            let each = if world_size == 2 || world_size == 3 { (raw + 1) & !1 } else { raw };
+            let at = |r: usize| (first + r * each).min(end);
             at(rank)..at(rank + 1)
         }
         Form::Fourths => before(first)..before(end),
     }
+}
+
+/// Front rows skipped by MoE experts under `DS41_CED_TAIL_ROWS` (`tp_exec/src/lib.rt::ced_dead_rows`).
+/// Always leaves at least one live row when `rows > 0`, and never drops any row read downstream.
+pub const fn ced_dead_rows(rows: usize, live: usize) -> usize {
+    if rows <= 1 {
+        return 0;
+    }
+    let keep = if live == 0 {
+        1
+    } else if live < rows {
+        live
+    } else {
+        rows
+    };
+    rows - keep
+}
+
+/// Balanced long-prompt chunk sizing (`DS41_PREFILL_EVEN_ROWS`, `tp_exec/src/lib.rt::next_long_chunk`).
+pub const fn next_long_chunk(remaining: usize, chunk: usize, even_rows: usize) -> usize {
+    const GRANULE: usize = 128;
+    const MIN_REST: usize = 1025;
+    if remaining == 0 || chunk == 0 {
+        return 0;
+    }
+    if remaining <= chunk {
+        return remaining;
+    }
+    let n = remaining.div_ceil(chunk);
+    let rest = remaining - (n - 1) * chunk;
+    let rounded = (remaining / n).div_ceil(GRANULE) * GRANULE;
+    let even = if rounded < chunk { rounded } else { chunk };
+    if even_rows == 0 || rest >= even_rows || rest < MIN_REST || even < even_rows {
+        chunk
+    } else {
+        even
+    }
+}
+
+/// Whether `WS_LOAN` slots must be reclaimed before this pass uses the prefill workspace (`rows > 640`).
+pub const fn ws_loan_must_reclaim(rows: usize) -> bool {
+    rows > SHARED
 }
 
 /// How many of a long prompt's rows are in the first of its two batches: about half of them, in whole tiles of the
@@ -131,7 +184,16 @@ fn tail(layer: usize) -> usize {
 /// in later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to
 /// do.
 pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>> {
+    plan_for_world(RANKS, kind, rows, after)
+}
+
+/// Unified TP1–TP4 layer planner: eliminates TP2 `m <= 3` bottlenecks and supports full batched chunked prefill
+/// (`m = 1..16384`), TP1 replicated batched prefill (`Form::Many`), TP2 block-SP + CED tail trimming,
+/// TP3 `sp_min = 256` + cyclic-3 tail, and TP4 reference layout.
+pub fn plan_for_world(world_size: usize, kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>> {
+    check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     check!(rows > 0, "a pass without rows");
+    let sp_min = if world_size == 3 { 256 } else { SHARED };
     let mut form = match kind {
         Kind::Decode => {
             check!(rows <= FEW && after.is_none(), "{rows} rows of slots that write");
@@ -140,10 +202,14 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
         Kind::Prompt | Kind::PromptEnd => {
             check!(after.is_some() || rows <= TOGETHER, "{rows} rows of several prompts");
             check!(kind == Kind::Prompt || after.is_none_or(|after| after == 0), "the end of a prompt that goes on");
-            match rows {
-                LONG.. if after.is_some() => Form::Two,
-                SHARED.. => Form::Blocks,
-                _ => Form::Many,
+            if world_size == 1 {
+                Form::Many
+            } else if rows >= LONG && after.is_some() {
+                Form::Two
+            } else if rows >= sp_min {
+                Form::Blocks
+            } else {
+                Form::Many
             }
         }
     };
@@ -158,10 +224,12 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
         if from == rows {
             break;
         }
+        let cyclic_ok = world_size >= 3;
         form = match form {
             Form::Two | Form::Blocks if layer >= TRIMS && after.is_some() => match rows - from {
                 _ if first == 0 && layer < WHOLE => form,
-                SHARED.. if layer < WHOLE => Form::Fourths,
+                m if cyclic_ok && m >= sp_min && layer < WHOLE => Form::Fourths,
+                m if !cyclic_ok && world_size == 2 && m >= sp_min => Form::Blocks,
                 _ => Form::Many,
             },
             Form::Fourths if layer >= WHOLE || rows - from < STILL_SHARED => Form::Many,

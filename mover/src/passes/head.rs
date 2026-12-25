@@ -388,6 +388,22 @@ pub fn best(of: [Candidate; RANKS], rank: usize) -> Candidate {
     better(pair(rank), pair(rank ^ 2))
 }
 
+/// Unified TP1–TP4 candidate reduction matching `ds41-fast` v0.19.0.
+pub fn best_for_world(of: &[Candidate], rank: usize, world_size: usize) -> Result<Candidate> {
+    check!(
+        (1..=RANKS).contains(&world_size) && of.len() == world_size && rank < world_size,
+        "invalid candidate reduction world_size={world_size} rank={rank} len={}",
+        of.len()
+    );
+    Ok(match world_size {
+        1 => of[0],
+        2 => better(of[rank], of[rank ^ 1]),
+        3 => better(better(of[0], of[1]), of[2]),
+        4 => best([of[0], of[1], of[2], of[3]], rank),
+        _ => unreachable!(),
+    })
+}
+
 fn better(own: Candidate, other: Candidate) -> Candidate {
     let is_better = match f64::from_bits(other.0).partial_cmp(&f64::from_bits(own.0)) {
         Some(Ordering::Greater) => true,
@@ -399,16 +415,32 @@ fn better(own: Candidate, other: Candidate) -> Candidate {
 
 /// The best of all ranks for each candidate of this one, by way of the host. `allreduce_argmax`.
 pub fn best_by_host(ring: &dyn Ring, rank: usize, own: &[Candidate]) -> Result<Vec<Candidate>> {
+    best_by_host_for_world(ring, rank, RANKS, own)
+}
+
+/// Unified TP1–TP4 host candidate reduction. On TP1 (`world_size == 1`), returns `own` directly with zero I/O.
+pub fn best_by_host_for_world(
+    ring: &dyn Ring, rank: usize, world_size: usize, own: &[Candidate],
+) -> Result<Vec<Candidate>> {
+    check!((1..=RANKS).contains(&world_size) && rank < world_size, "bad world_size={world_size} rank={rank}");
+    if world_size == 1 {
+        return Ok(own.to_vec());
+    }
     let words = own.iter().flat_map(|of| [of.0, of.1.into()]);
     let bytes: Vec<u8> = words.flat_map(u64::to_le_bytes).collect();
     let all = ring.gather_host(&bytes)?;
-    check!(all.len() == RANKS * bytes.len(), "{} bytes of the ranks' candidates", all.len());
+    check!(all.len() == world_size * bytes.len(), "{} bytes of the ranks' candidates", all.len());
     let word = |at: usize| u64::from_le_bytes(std::array::from_fn(|byte| all[8 * at + byte]));
-    let of = |rank: usize, row: usize| {
-        let at = 2 * (rank * own.len() + row);
+    let of = |r: usize, row: usize| {
+        let at = 2 * (r * own.len() + row);
         Candidate(word(at), word(at + 1) as u32, 0)
     };
-    Ok((0..own.len()).map(|row| best(std::array::from_fn(|rank| of(rank, row)), rank)).collect())
+    (0..own.len())
+        .map(|row| {
+            let cands: Vec<Candidate> = (0..world_size).map(|r| of(r, row)).collect();
+            best_for_world(&cands, rank, world_size)
+        })
+        .collect()
 }
 
 #[cfg(test)]
