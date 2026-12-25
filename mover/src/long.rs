@@ -18,16 +18,18 @@ pub mod plan;
 use crate::check;
 use crate::device::{Device, Event};
 use crate::engram::Engram;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::{Halves, Layers};
-use crate::memory::Buffer;
+use crate::memory::{Buffer, Read, Words};
 use crate::model::{HIDDEN, SCALED, WINDOW};
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
+use cuda_device::atomic::SystemAtomicU32;
 use mixes::Places;
 use plan::Batch;
+use std::sync::atomic::Ordering::Acquire;
 
 /// The bytes of a row's own keys: 512 numbers in fp8, and their scales.
 pub const ROW: usize = 512 + 512 / SCALED;
@@ -63,6 +65,8 @@ pub struct Long {
     /// and `sp_comm_done_ev`.
     pub gathered: Event,
     summed: Event,
+    /// A kernel met a row with experts that no row can have, and this is its number plus one.
+    broken: Words,
 }
 
 impl Long {
@@ -88,7 +92,22 @@ impl Long {
             free: bands("sp_w2_tx_ev")?,
             gathered: device.event("sp_moe_ag_done_ev")?,
             summed: device.event("sp_comm_done_ev")?,
+            broken: device.words("h_broken_row", 1)?,
         })
+    }
+
+    /// Where a kernel that takes the packets of all ranks apart says that a row is broken.
+    pub fn broken(&self) -> Result<Read<'_, SystemAtomicU32>> {
+        self.broken.read(..)
+    }
+
+    /// Fails if a row was broken since the last time. This comes where the ring is asked, and after it: if the ring
+    /// had a fault, that is the reason. Without one, the packet of another rank was wrong.
+    pub fn check(&self) -> Result<()> {
+        match self.broken[0].swap(0, Acquire) {
+            0 => Ok(()),
+            row => Err(Error(format!("row {} of a batch has come with experts that no row can have", row - 1))),
+        }
     }
 
     /// Whether the output of a layer still has to go into the streams.

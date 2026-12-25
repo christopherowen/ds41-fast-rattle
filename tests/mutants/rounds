@@ -181,3 +181,23 @@ if step == 0 { 0 } else if step == 1 { 1 } else { 2 }
 (to ^ from) - 1, source(me, from))
 =>
 (to ^ from) - 1, source(me, to))
+----
+me >= ranks { 0 }
+=>
+me > ranks { 0 }
+----
+ranks == 2 { 1 }
+=>
+ranks == 2 { 2 }
+----
+ranks == 4 { 2 } else { 0 }
+=>
+ranks == 4 { 2 } else { 1 }
+----
+(me, peer, 1)
+=>
+(peer, me, 1)
+----
+(me / 2 * 2, peer / 2 * 2, 2)
+=>
+(me / 2 * 2, peer / 2 * 2, 1)

@@ -8,6 +8,7 @@ use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Round use
     Breaks, Closes, Fits, Gathers, HeardPart, Hears, RootBreaks, RoundBreaks, Says, Talks, ToldPart, WorkerBreaks, after_turn,
     broken, heard, misquoted, next, part, round, told, while_asking, while_hearing, while_telling, while_waiting
+from Rattle.links.specs.Talk use talking
 from Rattle.links.types use star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
 from RattleGenerated.Prelude use cond, ⊤
@@ -71,22 +72,22 @@ mod _ {deadline kind : ℕ} {own : List ℕ} {old : Links} {before after : List 
 
   root_round : {all : List ℕ} → old.rank ≡ 0
       → Talks deadline before
-          (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets) after
-      → Talks deadline before (round old kind own all) after
+          (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets) after talking
+      → Talks deadline before (round old kind own all) after talking
   root_round {all} is = subst (λ test. Talks deadline before
       (cond test
         (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets)
-        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after)
+        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after talking)
     (sym (is_zero is))
 
   worker_round : {all : List ℕ} → (old.rank ≡ 0 → ⊥)
       → Talks deadline before
-          (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all) after
-      → Talks deadline before (round old kind own all) after
+          (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all) after talking
+      → Talks deadline before (round old kind own all) after talking
   worker_round {all} not_so = subst (λ test. Talks deadline before
       (cond test
         (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets)
-        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after)
+        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after talking)
     (sym (is_not_zero old.rank not_so))
 
 -- ## The steps together
@@ -104,7 +105,7 @@ mod _ {deadline kind : ℕ} {own others : List ℕ} {old asked new : Links} {bef
         ap (λ offset. take (length own) (drop offset (own ++ others)))
             (ap (length own *◌) is ∙ no_offset (length own)) ∙ front_of own others,
         root_round is (talks_all
-          (subst (λ those. Talks deadline before (heard old.turn kind (length own) old.sockets those) middle)
+          (subst (λ those. Talks deadline before (heard old.turn kind (length own) old.sockets those) middle talking)
             (sym (back_of own others)) first)
           second))); }
 
@@ -122,7 +123,7 @@ mod _ {deadline kind : ℕ} {own all : List ℕ} {old asked new : Links} {before
       → Says deadline kind own old asked before middle true
       → Hears deadline kind (asked.ranks * length own) asked new middle after (some all)
       → (0 < length old.sockets) × (new ≡ after_turn (after_turn old)) × (length all ≡ old.ranks * length own) × AreWords all
-        × Talks deadline before (round old kind own all) after
+        × Talks deadline before (round old kind own all) after talking
   worker_heard fits works not_so says hears =
       let (works_now, asked_is, first) = says.outcome in
       let (_, new_is, size, small, second) =

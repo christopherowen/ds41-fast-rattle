@@ -23,9 +23,9 @@ pub enum Entries {
 
 /// A slot that has the start of a prompt, or will have it soon.
 #[derive(Drop)]
-pub struct Donor {
+pub struct Donor<'a> {
     /// Its own prompt.
-    pub tokens: Vec<u32>,
+    pub tokens: &'a [u32],
     /// No more of its tokens count than this. It is 0 for a slot that can't share: one that waits itself, or that
     /// failed, or that has another model or salt.
     pub most: u32,
@@ -70,7 +70,7 @@ pub enum Choice {
 pub fn choose(engine: &Engine, prompt: &[u32], parked: &Parked, donors: &[Donor]) -> Choice
     requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
     requires fits { (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) }
-    requires donors_fit { (place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31 }
+    requires donors_fit { (place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens.now < 2 ^ 31 }
     ensures picked { Picked engine.now prompt.now parked.now donors.now result }
     ensures exact { SafeChoice prompt.now donors.now result }
 {
@@ -130,7 +130,7 @@ fn shares(prompt: &[u32], donor: &Donor) -> u32
     requires fits { length prompt.now < 2 ^ 31 }
     ensures { result ≡ shares prompt.now donor.now }
 {
-    let same = common(donor.tokens.as_slice(), prompt);
+    let same = common(donor.tokens, prompt);
     if same < donor.most as usize { same as u32 } else { donor.most }
 }
 
@@ -152,7 +152,7 @@ fn offer_now(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, sh
 #[total]
 fn offer_later(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, shared: u32) -> Option<Plan>
     requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
-    requires fits { (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) × (length donor.now.tokens < 2 ^ 31) }
+    requires fits { (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) × (length donor.now.tokens.now < 2 ^ 31) }
     requires shared { shared ≡ shares prompt.now donor.now }
     ensures offers { OffersLater engine.now prompt.now parked.now donor.now result }
     ensures exact { (plan : _) → result ≡ Some plan → SafeLater prompt.now donor.now plan }
@@ -191,7 +191,7 @@ fn offer(
 #[total]
 fn finish(engine: &Engine, donor: &Donor) -> u32
     requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
-    requires fits { length donor.now.tokens < 2 ^ 31 }
+    requires fits { length donor.now.tokens.now < 2 ^ 31 }
     ensures finished { Finished engine.now donor.now result }
 {
     let prompt = donor.tokens.len() as u32;

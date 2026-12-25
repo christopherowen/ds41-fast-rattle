@@ -3,10 +3,10 @@
 //!
 //! The lines are those of ds41-fast's include/ds41_prefill_tma.cuh.
 
-use crate::experts::{ONES, ask_box, gated, wait_for};
+use crate::experts::{ONES, ask_box, wait_for};
 use crate::prim::{
-    evict_first, evict_last, four_scales, fp8_pair, fp8x4, inverse, inverse_pair, largest_of_32, load2,
-    mma_codes_of, scale_for_fp8, sin_cos, store2, store4, store4_cg,
+    evict_first, evict_last, four_scales, fp8x4, inverse_pair, largest_of_32, load2, mma_codes_of,
+    scale_for_fp8, sin_cos, store2, store4, store4_cg,
 };
 use crate::{each, place};
 use cuda_device::barrier::{
@@ -165,8 +165,6 @@ struct Product<
     at: Place,
     x: Side<'a>,
     w: Side<'a>,
-    /// Other weights for the second half of the columns.
-    second: Option<Side<'a>>,
     slices: usize,
     /// Steps and blocks of 32 elements in a slice.
     steps: usize,
@@ -183,11 +181,11 @@ impl<'a, const WIDE: usize, const QUADS: usize, const STAGES: usize, const LINES
     /// Sets the barriers up and asks for the first steps. All threads of the block call it.
     #[inline(always)]
     fn new(
-        room: *mut Room<WIDE, QUADS, STAGES, LINES, BARS, S>, at: Place, x: Side<'a>, w: Side<'a>,
-        second: Option<Side<'a>>, slices: usize, k: usize,
+        room: *mut Room<WIDE, QUADS, STAGES, LINES, BARS, S>, at: Place, x: Side<'a>, w: Side<'a>, slices: usize,
+        k: usize,
     ) -> Self {
         let steps = (k + QUADS * 16 - 1) / (QUADS * 16);
-        let mut it = Self { room, at, x, w, second, slices, steps, blocks: k / 32, next: (0, 0), stage: 0, phases: 0 };
+        let mut it = Self { room, at, x, w, slices, steps, blocks: k / 32, next: (0, 0), stage: 0, phases: 0 };
         if steps == 0 {
             it.next = (slices, 0);
         }
@@ -230,9 +228,6 @@ impl<'a, const WIDE: usize, const QUADS: usize, const STAGES: usize, const LINES
                 ask_box(to, x.map, (x.column + at) as u32, x.row as u32, bar, x.policy);
                 let to = &raw mut (*room).w[stage][0][0];
                 ask_box(to, w.map, (w.column + at) as u32, w.row as u32, bar, w.policy);
-                if let Some(w) = &self.second {
-                    ask_box(to.add(WIDE / 2 * QUADS), w.map, (w.column + at) as u32, w.row as u32, bar, w.policy);
-                }
             }
         }
         let whole = step * (QUADS / 2) + 4 <= self.blocks;
@@ -240,11 +235,7 @@ impl<'a, const WIDE: usize, const QUADS: usize, const STAGES: usize, const LINES
             unsafe { (*room).of_x[stage][thread] = S::of(self.x.scale::<QUADS>(thread, slice, step, whole)) };
         }
         if thread < LINES {
-            let scales = match &self.second {
-                Some(w) if thread >= LINES / 2 => w.scale::<QUADS>(thread - LINES / 2, slice, step, whole),
-                _ => self.w.scale::<QUADS>(thread, slice, step, whole),
-            };
-            unsafe { (*room).of_w[stage][thread] = S::of(scales) };
+            unsafe { (*room).of_w[stage][thread] = S::of(self.w.scale::<QUADS>(thread, slice, step, whole)) };
         }
         self.next = if step + 1 == self.steps { (slice + 1, 0) } else { (slice, step + 1) };
     }
@@ -408,7 +399,7 @@ pub mod mapped {
             map: w, column: 0, row: w_row + column, policy: first, scales: w_scales,
             first: (w_row + column) / 32 * stride, stride, slice: 0, some: n.saturating_sub(column).div_ceil(32),
         };
-        let sums = Product::new(room, at, x, w, None, 1, k).slice();
+        let sums = Product::new(room, at, x, w, 1, k).slice();
         let values = room as *mut u32;
         unsafe { gather::<128, 4>(values, &sums, at) };
         thread::sync_threads();
@@ -462,7 +453,7 @@ pub mod mapped {
             first: (w_row + column) / 32 * (k / 32), stride: k / 32, slice: 0,
             some: n.saturating_sub(column).div_ceil(32),
         };
-        let sums = Product::new(room, at, x, w, None, 1, k).slice();
+        let sums = Product::new(room, at, x, w, 1, k).slice();
         let values = room as *mut u32;
         unsafe { gather::<256, 8>(values, &sums, at) };
         thread::sync_threads();
@@ -512,7 +503,7 @@ pub mod mapped {
             first: (w_row + column) / 32 * stride + w_column / 32, stride, slice: 0,
             some: n.saturating_sub(column).div_ceil(32),
         };
-        let sums = Product::new(room, at, x, w, None, 1, k).slice();
+        let sums = Product::new(room, at, x, w, 1, k).slice();
         // The result has room for only half of the rows, and the parts of a row change places here too.
         let values = room as *mut Quad;
         let policy = if keep { last } else { first };
@@ -590,7 +581,7 @@ macro_rules! two {
                     map: w, column: 0, row: column, policy: last, scales, first: column / 32 * stride, stride, slice: 0,
                     some: n.saturating_sub(column).div_ceil(32),
                 };
-                let sums = Product::new(room, at, x, w, None, 1, k).slice();
+                let sums = Product::new(room, at, x, w, 1, k).slice();
                 unsafe { gather::<$wide, $lines>(room as *mut u32, &sums, at) };
                 thread::sync_threads();
                 let values = room as *const Quad;
@@ -652,7 +643,7 @@ pub mod mapped_output {
         let at = Place::new(32, 0);
         let room = DynamicSharedArray::<Room<128, 8, 2, 4, 2, u32>, 128>::get();
         let (x, w) = sides(x, w, x_scales, w_scales, row, column, m, n, k, x_stride, x_slice, w_stride, first);
-        let mut product = Product::new(room, at, Side { policy: last, ..x }, w, None, 4, k);
+        let mut product = Product::new(room, at, Side { policy: last, ..x }, w, 4, k);
         let first_two = product.slice();
         let first_two = sum(&first_two, &product.slice());
         let third = product.slice();
@@ -680,7 +671,7 @@ pub mod mapped_output {
         let room = DynamicSharedArray::<[Quad; 98944 / 16], 128>::get() as *mut Room<128, 4, 2, 4, 2, u16>;
         let kept = unsafe { room.add(1) } as *mut [f32; 2];
         let (x, w) = sides(x, w, x_scales, w_scales, row, column, m, n, k, x_stride, x_slice, w_stride, last);
-        let mut product = Product::new(room, at, x, w, None, 4, k);
+        let mut product = Product::new(room, at, x, w, 4, k);
         // Goes through the warp's pairs: two of its sums, and their place in rows of 128.
         macro_rules! pairs {
             (|$sum:ident, $to:ident| $do:expr, $sums:expr) => {
@@ -891,73 +882,5 @@ pub mod mapped_output {
             }
             tile += blocks;
         }
-    }
-}
-
-/// `rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel` (:1604): the first half of the shared expert. `x` times two layers,
-/// of which the first gates the second. The result is e4m3 with a scale for each 32 values. `n` and `k` are multiples
-/// of 128.
-#[cuda_module]
-pub mod mapped_gate {
-    use super::*;
-
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456)]
-    pub fn mapped_gate(
-        #[grid_constant] x: &TmaDescriptor, #[grid_constant] w1: &TmaDescriptor, #[grid_constant] w3: &TmaDescriptor,
-        x_scales: &[u16], w1_scales: &[u16], w3_scales: &[u16], mut codes: DisjointSlice<Quad, Grid>,
-        mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32, k: u32, x_stride: u32,
-    ) {
-        let _ = launch;
-        let (m, n, k, x_stride) = (m as usize, n as usize, k as usize, x_stride as usize);
-        let (row, column) = corner(128);
-        let (first, last) = (evict_first(), evict_last());
-        let at = Place::new(32, 128);
-        let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, 128>::get();
-        let x = Side {
-            map: x, column: 0, row, policy: last, scales: x_scales, first: row * x_stride, stride: x_stride, slice: 0,
-            some: m.saturating_sub(row),
-        };
-        let w1 = Side {
-            map: w1, column: 0, row: column, policy: last, scales: w1_scales, first: column / 32 * (k / 32),
-            stride: k / 32, slice: 0, some: n.saturating_sub(column) / 32,
-        };
-        let w3 = Side { map: w3, scales: w3_scales, ..w1 };
-        let sums = Product::new(room, at, x, w1, Some(w3), 1, k).slice();
-        let to = room as *mut u16;
-        each!(I in [0 1 2 3] {
-            each!(HALF in [0 1] {
-                let line = at.top + I * 16 + HALF * 8 + at.g;
-                let mut h = [0.0f32; 8];
-                let mut most = 0.0f32;
-                each!(J in [0 1 2 3] {
-                    h[J * 2] = gated(sums[I][J][HALF * 2], sums[I][4 + J][HALF * 2]);
-                    h[J * 2 + 1] = gated(sums[I][J][HALF * 2 + 1], sums[I][4 + J][HALF * 2 + 1]);
-                    most = most.max(h[J * 2].abs().max(h[J * 2 + 1].abs()));
-                });
-                most = most.max(warp::shuffle_xor_f32(most, 1));
-                most = most.max(warp::shuffle_xor_f32(most, 2));
-                let scale = scale_for_fp8(most);
-                let by = inverse(scale);
-                each!(J in [0 1 2 3] {
-                    unsafe {
-                        *to.add(line * 64 + at.left / 2 + J * 4 + at.t) = fp8_pair(h[J * 2] * by, h[J * 2 + 1] * by);
-                    };
-                });
-                if at.t == 0 && row + line < m && column + at.left < n {
-                    put!(scales, (row + line) * (n / 32) + (column + at.left) / 32, scale as u8);
-                }
-            });
-        });
-        thread::sync_threads();
-        each!(I in [0 1 2 3] {
-            let nth = I * 256 + at.thread;
-            let (row, column) = (row + nth / 8, column + nth % 8 * 16);
-            if row < m && column < n {
-                let to = place!(codes, (row * n + column) / 16, 1);
-                unsafe { store4(to, *(room as *const Quad).add(nth), first) };
-            }
-        });
     }
 }

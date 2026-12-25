@@ -20,6 +20,59 @@ pub struct Read {
     pub len: u32,
 }
 
+/// The mover binds W1, W3 and W2 scales of every expert with one encoding. See `reads::expert_scales`.
+pub fn expert_scales(kinds: &[u32], experts: u32) -> Option<bool> {
+    let count = usize::try_from(experts).ok()?.checked_mul(3)?;
+    if experts == 0 || kinds.len() != count {
+        return None;
+    }
+    let kind = *kinds.first()?;
+    (matches!(kind, 3 | 5) && kinds.iter().all(|&k| k == kind)).then_some(kind == 5)
+}
+
+/// Start and exclusive end of the next nonempty tensor in the resident pack. See `reads::place`.
+pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)> {
+    let begin = end.checked_next_multiple_of(256)?;
+    let after = begin.checked_add(bytes)?;
+    (bytes != 0 && after <= room).then_some((begin, after))
+}
+
+/// How many of the unprotected experts to evict. See `reads::evictions`.
+pub fn evictions(room: u32, used: u32, misses: u32, spare: u32) -> Option<u32> {
+    let free = room.checked_sub(used)?;
+    let take = misses.saturating_sub(free);
+    (spare <= used && take <= spare).then_some(take)
+}
+
+/// Keep the order of `keys` and skip every occurrence of the protected keys. See `reads::outside`.
+pub fn outside(keys: &[u32], keep: &[u32]) -> Vec<u32> {
+    let held: std::collections::HashSet<_> = keep.iter().copied().collect();
+    keys.iter().copied().filter(|key| !held.contains(key)).collect()
+}
+
+/// Bytes of one hybrid scale row, including the tag. See `reads::scale_row`.
+pub fn scale_row(mode: u32, columns: u32, room: u64) -> Option<u64> {
+    let n = u64::from(columns);
+    let size = match mode {
+        0 => 1 + n,
+        1 => 2 + n.div_ceil(8),
+        2 => 2 + n.div_ceil(4),
+        _ => return None,
+    };
+    (size <= room).then_some(size)
+}
+
+/// Start and length of the smallest run of 64 KiB blocks covering a nonempty tensor of a rank pack.
+/// The file ends at a block boundary. The tensor need not start at one.
+pub fn covering(start: u64, bytes: u32, end: u64) -> Option<(u64, u64)> {
+    if bytes == 0 || !end.is_multiple_of(65536) || start > end || bytes as u64 > end - start {
+        return None;
+    }
+    let skip = start % 65536;
+    let len = (skip + u64::from(bytes)).div_ceil(65536) * 65536;
+    Some((start - skip, len))
+}
+
 /// `split_requests_for_mdts`: the reads in pieces of at most `most` bytes. Nothing if one isn't aligned or leaves the
 /// buffer, which has `room` bytes. An empty read has no piece, wherever it is.
 pub fn split(reads: &[Read], most: u32, room: u64) -> Option<Vec<Read>> {

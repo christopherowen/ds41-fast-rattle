@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.lead.crate.given as given
 use Rattle.lead.specs as specs
+from Rattle.lead.specs.Owed use is_owed
 use Rattle.share.specs as share
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
 from native.List use get_or, length
@@ -55,4 +56,9 @@ impl-Others-sent = record {
       × (specs.marked now.self.old.known now.part-iterator ≡ specs.marked now.args.self.old.known now.work.parts)
       × (length now.self.old.tables.lists ≡ length now.args.self.old.tables.lists)
       × (length now.self.old.known ≡ length now.args.self.old.known);
+}
+
+abbrev pub impl-Others-owes {𝓁} : given.impl-Others-owes-given {𝓁, _}
+impl-Others-owes = record {
+  loop-copy = λ now. is_owed now.slab now.size now.copy-iterator ≡ is_owed now.slab now.size now.self.now.copies;
 }

@@ -59,7 +59,11 @@ Not in it yet:
   same. `plan` makes the groups of the prompts.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
-  program `pictures` makes the numbers that the model reads. Nothing calls them yet.
+  program `pictures` makes the numbers that the model reads. Nothing calls them yet. The port has these kernels for chunks
+  with an image, which ds41-fast launches by default and the mover doesn't: `attend_4`, `attend_4_shared`, `attend_8` and
+  `attend_8_shared` in `attention`; `shared_8_early`, `shared_16_early`, `shared_32` and `update_row_and_norm_short` in
+  `streams`; `decode_16_chance`, `decode_32_chance`, `linear_128x128_chance`, `gate_128_rows`, `coded_128x128_codes` and
+  `up_16` in `moe`; and `pack_expert_ids` in `core`.
 - Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
   the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
   with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
@@ -153,6 +157,11 @@ Not in it yet:
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120
   columns after 3,840 or 4,096. Nothing on the default path asks for them.
+- **The `mover`, a graph without memory.** The mover records the launches of a decode pass once for each number of rows, and the
+  driver needs memory for that. If there is none, the mover ends, and the engine with it. In the C++ that rank launches the
+  kernels one by one, says so, and goes on, more slowly
+  (`src/runtime/29_decode_forward.cuh:1473`). For the memory of a checkpoint there is no difference: if one rank gets
+  none, both end (`src/engine/10_step_common.cuh:990`).
 - **`mover-ring` and `mover-disk`** have lists of their own: [the ring](../mover-ring/README.md) and
   [the disk](../mover-disk/README.md).
 - **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
@@ -398,6 +407,9 @@ Not in it yet:
   says if a file is broken. So with two mistakes in a request, the answer may name the other one.
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 - **`intake`, what isn't there.** A request that asks for the probabilities of its prompt's tokens gets 501.
+- **`intake`, the token 129264.** The rows of an image have it. A client that sends it in a list of tokens gets 400, and
+  `drive` takes no prompt with it either, as long as no order says what is in an image. The C++ runs it as text. If the
+  model writes it, it is text here too, also when the request goes on or runs again.
 - **`job`, tokens that come with a fault.** They still reach the client, before the error. The original drops them.
 - **`job`, `created`.** In a whole answer it is when the request came, as in a stream. The original takes the time when it
   writes the answer.
@@ -517,47 +529,85 @@ one count and an estimate of a Spark's speed, not measured:
 
 ## What Rattle and its ARM64 backend still lack for this
 
-- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The proof about threads is for x86-64's memory
-  order, and ARM64's is weaker, so it needs a model of that first.
-- **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
+- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The backend has threads now, and a
+  theorem about ARM64's own, weaker memory. The engine doesn't use them yet.
+- **Floats.** The backend has them now. Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
+- **Pages of 4 KiB.** The theorem about whole executables is for Linux with pages of 64 KiB. Many Sparks run a kernel with
+  4 KiB. Nothing there is known to go wrong, but it isn't proved.
 - **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
-  for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
-  for one step of plain decoding (d6003fcb…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
+  for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  | Streams at once, with this `max_tokens` | 1, 1,500 | 8, 1,500 | 16, 1,500 | 16, 8,192 | 32, 1,500 | 32, 8,192 |
-  |---|---|---|---|---|---|---|
-  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.7 | 6.1 | 8.1 | 10.8 | 17.0 |
-  | More, if another rank's answer comes later than rank 0's own | 0.2 | 0.7 | 1.4 | 1.4 | 2.9 | 2.9 |
-  | Rank 0 after the order: text, JSON and sockets | 0.2 | 1.5 | 3.0 | 3.0 | 6.9 | 6.9 |
+  A pass with drafts has three orders, and before each the GPUs wait for rank 0. These are the ARM64 engine's instructions
+  for one pass (cea02e24…, `DS41_KV_TOKENS=20971520`, `max_tokens` 8,192, 32 slots, toy movers), in millions:
 
-  A request without `max_tokens` counts as one with 8,192. Rank 1 needs 0.2 million instructions with one stream and 0.9 with
-  16, from the order's arrival to its mover having it. Twice a second the look at the slabs adds 3.2 million on rank 0.
+  | Streams that get text in the pass | 1 | 8 | 16 |
+  |---|---|---|---|
+  | Rank 0, from each answer of its mover to its mover having the next order, all three together. The GPUs wait for this | 3.7 | 7.2 | 13.0 |
+  | The largest of the three, the one for the pass itself. The others are for the drafts | 2.0 | 4.2 | 7.2 |
+  | Rank 0 after the orders: text, JSON and sockets, while the GPUs work | 0.5 | 2.9 | 6.4 |
 
-  Nobody has measured on a Spark how long that takes. If one of its cores does 2.6 to 11.7 billion instructions in a second,
-  17.0 million would be 1.5 to 6.5 milliseconds. Most of it is `drive` choosing what comes next, and up to a quarter is
-  writing the order, once for each rank. No text for a client is made before the order is out. But a new prompt is read in
-  one go: 95,000 tokens took 1,250 million instructions, 0.1 to 0.5 seconds, in which no other stream gets on.
+  So two thirds of a pass are on the path that the GPUs wait for, 3 million and 0.6 for each stream. With 32 streams that
+  would be about 22 million. Rank 1 takes another 1.1 million from an order's arrival to its mover having it, in the middle
+  of a run that went from one stream to 19, so 3.4 for the three. Rank 0 sends an order to the others when it's nearly done
+  with it, so this comes on top. Twice a second the look at the slabs adds 3.2 million on rank 0.
+
+  Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
+  for text (see below). At that speed the GPUs would wait 3.4 to 6.8 milliseconds in each pass with 16 streams, with rank 1's
+  part. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens took 1,250
+  million instructions, 0.26 to 0.52 seconds, in which no other stream gets on.
+
+### Speed: must the GPUs wait for all three orders?
+
+This comes from reading both engines. Nothing of it was built or timed. The instructions are counted, in millions, in the
+middle of all passes of a run, so with 16 streams they are a little less than in the table above:
+
+| When the mover has answered | rank 0 writes | 1 | 8 | 16 | and needs from that answer |
+|---|---|---|---|---|---|
+| `Run` | `Shorten` | 0.8 | 1.4 | 2.2 | the tokens |
+| `Shorten` | `Draft` | 0.9 | 1.6 | 2.4 | nothing: it only says that all went well |
+| `Draft` | `Run` | 2.0 | 4.1 | 7.0 | the drafts, and how many each slot gets |
+
+- **`Draft` needn't wait for `Shorten`.** The mover starts the kernels for `Shorten` and answers without waiting for the GPU.
+  The original sends what is cut along with the next draft, unless `DS41_CTRL_COALESCE_TRUNC` is 0. Here `crew` gives an
+  order only once all ranks have answered the last one. Either one order would say both, or a second one could go out behind
+  one whose answer has nothing in it. That saves a message to the mover and to all ranks, and the way back, which nobody has
+  measured. In the second case the ranks also shorten while rank 0 writes the draft. It changes `orders` or `crew` with its
+  proofs, `stage`, `drive` and the mover.
+- **`Draft` can't go out before the tokens of the pass are there**, since it begins with the last one that was accepted. The
+  original has a way around this too, for one stream: with `DS41_C1_GPU_PIPELINE` the GPU itself compares the tokens and
+  starts the next draft, while rank 0 does its books. But it's off unless somebody asks for it. The comment there says that
+  a waiting draft of 5 tokens keeps the engine from going up to 7, and that each step pays for more kernels. So a
+  comparison with the original as it is by default has no draft that starts early in this way.
+- **`Run` needs the drafts**, and has the largest part. Which slots run, and which pages they have, is known while the GPUs
+  still draft. How many rows each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
+
+Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
+`Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.
 
 ### Speed: what grows with the requests
 
-These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes and the
-tokenizer were counted twice: with the ARM64 engine ff8aeeb7…, which looked at all pages in each pass, and with cea02e24…, which
-doesn't. The other rows are of an older one, d6003fcb…, without drafts. *Counted* is what QEMU's user mode ran. *Reckoned*
-follows from the counts for one page, token or byte, for sizes that nobody ran, or from reading the source where it says so. The
-times take 2.6 to 11.7 billion instructions for a second. That is an estimate too, and nobody has measured it on a Spark.
+These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes, the
+tokenizer and a request that gets a slot were counted twice: with the ARM64 engine ff8aeeb7…, which looked at all pages in each
+pass and copied the prompts, and with cea02e24…, which doesn't. The other rows are of an older one, d6003fcb…, without drafts.
+*Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that nobody
+ran, or from reading the source where it says so. The times take 2.4 to 4.8 billion instructions for a second. That
+comes from sp2, a Spark, and from counts that weren't made in the same run: reading DeepSeek's tokenizer takes 39 billion
+instructions in QEMU, and took 10.8 s on a fast core, so 3.6 billion a second, and 2.4 on a slow one. 256 KB of English took
+0.785 s on a fast core, which is 4.4 to 4.8 billion a second, with 13,197 or 14,434 instructions for a byte. Passes weren't
+timed there.
 
 | What | Counted | Reckoned |
 |---|---|---|
-| **Each pass**, all of it: up to the next order, and then the text and the sockets. A request gets its pages for the prompt and `max_tokens` when it comes in, and they are looked at only before its first pass | 6 texts of 16,000 tokens: 11.0 to 11.3 million, and 21.6 to 21.9 before. 16 of 200 with `max_tokens` 8,000: 20.2 to 20.7, and 26.2 to 26.9 before. 32 of these: 36.5 to 37.7, and 49.9 to 51.2 before | 5 million, and 1 for each running request. 64 short chats: 69 million, 6 to 27 ms. Pages add nothing now. Before, each added 0.001, so 0.8 billion for all of them, 0.07 to 0.3 s |
-| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 13,197 for a byte, and 11,646 if the same text came before. 14,545 and 12,940 without the table for ASCII. 131 KB: 1.7 billion | 100,000 tokens: 0.3 to 1.5 s. 1,000,000 tokens: 3 to 15 s |
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. A request gets its pages for the prompt and `max_tokens` when it comes in, and they are looked at only before its first pass | 6 texts of 16,000 tokens: 11.0 to 11.3 million, and 21.6 to 21.9 before. 16 of 200 with `max_tokens` 8,000: 20.2 to 20.7, and 26.2 to 26.9 before. 32 of these: 36.5 to 37.7, and 49.9 to 51.2 before | 5 million, and 1 for each running request. 64 short chats: 69 million, 14 to 29 ms. Pages add nothing now. Before, each added 0.001, so 0.8 billion for all of them, 0.17 to 0.33 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 13,197 for a byte, and 11,646 if the same text came before. 14,545 and 12,940 without the table for ASCII. 131 KB: 1.7 billion | 100,000 tokens: 0.8 to 1.6 s. 1,000,000 tokens: 8 to 16 s |
 | `tokens::kind_of`, 0.9 % of that | 120 for an ASCII character, from a table. 1,419 without it, a tenth of all | Other characters still take about 1,400 |
-| **A request that gets a slot**: `begin::donors` copies the prompts of all that run, twice | 6 of 16,000 tokens: 65 million, 335 for a token and copy | 32 of 100,000: 2.1 billion, 0.2 to 0.8 s |
-| **A request that waits for pages** while a slot is free: the same copies before every pass | | From reading: 0.6 to 2.7 s for each pass if long prompts fill all pages |
+| **A request that gets a slot**: its prompt is compared with those that the slots hold, where they are | 20 tokens, while 6 of 16,000 run: 0.7 million, and 68.4 while these were copied twice. 100,000 tokens that begin like one that a slot holds: 127 million, 212 for a token in each of 6 comparisons | 32 slots that all hold the same 100,000 tokens: up to 4 billion, 0.8 to 1.7 s |
+| **A request that waits for pages** while a slot is free: once for each order that maps slabs, and not at all if no slab can come | | From reading: a look at the list of slabs in each pass. Before, the same copies in each pass, 1.5 to 2.9 s if long prompts fill all pages |
 | **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
-| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 0.5 to 2.3 s, once. All 400: 8 to 36 s |
+| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 1.2 to 2.5 s, once. All 400: 20 to 39 s |
 | **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
 
 ## Which cuda-oxide
@@ -588,6 +638,14 @@ what such a sum was. This changes their PTX, so all three come after the first s
 That they stay within their buffers (`no_oob_idx`) can't be proved alone either. They write through a `DisjointSlice`, whose check
 ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no trap, and then cuda-oxide wants the proof of
 `disjoint_writes` as well. So the check stays in these kernels, and stops one that would write past the end.
+
+## After the first start
+
+- **`tests/drive_check.cpp`: schedules with more cancelled requests while memory is short.** A page once lost its memory
+  before it was copied. The movers of this test would have noticed the wrong entries, but no random schedule came by it in
+  hours, and `lose_a_page` had to play it by hand. It takes three things in a row between two passes: a request goes on from
+  another one's pages, that one's slot is emptied, and slabs lose their memory and get it again. A kind of schedule that
+  prefers these would find such faults by itself.
 
 ## Rules
 

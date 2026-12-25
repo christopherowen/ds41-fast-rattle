@@ -38,8 +38,11 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 Port what ds41-fast launches: `kernels/launched.txt` says which kernels those are, and `tests/ptx/lists.py CRATE` whether a
 crate's list agrees. A template needs only the arguments that some launch has: they are in the PTX, and so is
 how many there are. One Rust kernel can stand for several if the difference is an argument that costs nothing. Kernels
-that no code launches stay out, and are listed in [ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and their defaults are in
-`src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+that no code launches stay out, and so do those that this model never reaches. Both are listed in
+[ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and
+their defaults are in `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+`kernels/unlaunched.txt` names each kernel of ours that the mover doesn't launch, and why: most wait for a setting, some are
+what ds41-fast falls back to when something is missing. `tests/trace/unlaunched.py MOVER` compares it with the program.
 
 ## The crate
 

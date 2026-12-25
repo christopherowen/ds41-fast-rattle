@@ -123,8 +123,15 @@ prompt_in vocabulary start text = unless_empty (record {
   text = cond start None (Some (read text));
 })
 
+-- Whether one of these stands for a row of an image. `encode` makes such rows, and knows whose they are.
+abbrev pub has_image : List ℕ → Bool
+has_image [] = false
+has_image (token ∷ rest) = eqb token 129264 || has_image rest
+
 abbrev pub prompt_ids : List ℕ × Bool → Or Prompt
-prompt_ids (tokens, true) = Ok (record { tokens = tokens; text = None; })
+prompt_ids (tokens, true) =
+    cond (has_image tokens) (Err (invalid (ascii "prompt") (ascii "Token ID 129264 is reserved for images")))
+      (Ok (record { tokens = tokens; text = None; }))
 prompt_ids (_, false) =
     Err (invalid (ascii "prompt") (ascii "Token IDs must be valid tokenizer IDs in [0, 129280)"))
 

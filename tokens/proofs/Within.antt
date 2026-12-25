@@ -7,6 +7,7 @@ from Rattle.tokens.crate.proofs.Prompt {𝓁} use placed-image, placed-other
 from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
 from Rattle.tokens.crate.proofs.Words {𝓁} use next-piece
 use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Before use Knows
 from Rattle.tokens.specs.Prompt use
     is_image, many, misfit_of, part_tokens, placed, places, prompt_tokens, with_images, within
 from Rattle.tokens.specs.Split use split
@@ -18,7 +19,7 @@ from native.List use drop, drop-take, get_elem?, length, length-append, length-d
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Lemmas
 
@@ -153,43 +154,43 @@ within-misfit_of-loop-at-preserved it =
           grind only (step, same, it.at.is, way.count-is, way.if-is_image.is, it.is_image.ensures.value))
     ]
 
-pub within-impl-Vocabulary-push_text_within-overflow_add-at :
-  goal.within-impl-Vocabulary-push_text_within-overflow_add-at-goal
-within-impl-Vocabulary-push_text_within-overflow_add-at it =
+pub within-impl-Vocabulary-push_known_within-overflow_add-at :
+  goal.within-impl-Vocabulary-push_known_within-overflow_add-at-goal
+within-impl-Vocabulary-push_known_within-overflow_add-at it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     omega (in_text, it.len.ensures.value, it.len.range)
 
-pub within-impl-Vocabulary-push_text_within-index-2-requires :
-  goal.within-impl-Vocabulary-push_text_within-index-2-requires-goal
-within-impl-Vocabulary-push_text_within-index-2-requires it =
+pub within-impl-Vocabulary-push_known_within-index-2-requires :
+  goal.within-impl-Vocabulary-push_known_within-index-2-requires-goal
+within-impl-Vocabulary-push_known_within-index-2-requires it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     (omega, grind only (in_text, it.deref-3.ensures.value))
 
-pub within-impl-Vocabulary-push_text_within-overflow_add-at-2 :
-  goal.within-impl-Vocabulary-push_text_within-overflow_add-at-2-goal
-within-impl-Vocabulary-push_text_within-overflow_add-at-2 it =
+pub within-impl-Vocabulary-push_known_within-overflow_add-at-2 :
+  goal.within-impl-Vocabulary-push_known_within-overflow_add-at-2-goal
+within-impl-Vocabulary-push_known_within-overflow_add-at-2 it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     omega (in_text, it.len.ensures.value, it.len.range)
 
-pub within-impl-Vocabulary-push_text_within-loop-at-preserved :
-  goal.within-impl-Vocabulary-push_text_within-loop-at-preserved-goal
-within-impl-Vocabulary-push_text_within-loop-at-preserved it =
+pub within-impl-Vocabulary-push_known_within-loop-at-preserved :
+  goal.within-impl-Vocabulary-push_known_within-loop-at-preserved-goal
+within-impl-Vocabulary-push_known_within-loop-at-preserved it =
     let codes = it.characters-codes.result in
     let vocabulary = it.args.self.now in
     let (small, in_text, next) = next-piece codes it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
-    let (_, same, soon) = it.loop-at.invariant in
+    let (_, same, soon, _) = it.loop-at.invariant in
     let word = take it.piece-len.result (drop it.loop-at.at codes) in
     let count : (it.loop-at.at + it.piece-len.result) - it.loop-at.at ≡ it.piece-len.result = omega in
-    let one : it.borrow-push_word.new ≡ it.loop-at.tokens ++ word_tokens vocabulary word =
-        it.push_word.ensures.value ∙ ap (λ word. it.loop-at.tokens ++ word_tokens vocabulary word)
+    let one : it.borrow-push_known.new ≡ it.loop-at.tokens ++ word_tokens vocabulary word =
+        it.push_known.ensures.value ∙ ap (λ word. it.loop-at.tokens ++ word_tokens vocabulary word)
           (it.index-2.ensures.value
             ∙ ap (λ list. between list it.loop-at.at (it.loop-at.at + it.piece-len.result)) it.deref-3.ensures.value
             ∙ drop-take it.loop-at.at (it.loop-at.at + it.piece-len.result) codes
@@ -206,11 +207,12 @@ within-impl-Vocabulary-push_text_within-loop-at-preserved it =
         ∙ sym (one-more vocabulary it.args.most it.loop-at.tokens word
             (split (drop (it.loop-at.at + it.piece-len.result) codes))
             (grind only (it.if-len-most.is, it.len-2.ensures.value)))
-        ∙ ap (filled vocabulary it.args.most it.loop-at.tokens) (sym next) ∙ soon)
+        ∙ ap (filled vocabulary it.args.most it.loop-at.tokens) (sym next) ∙ soon,
+      it.push_known.ensures.knows)
 
-pub within-impl-Vocabulary-push_text_within-loop-at-smaller :
-  goal.within-impl-Vocabulary-push_text_within-loop-at-smaller-goal
-within-impl-Vocabulary-push_text_within-loop-at-smaller it =
+pub within-impl-Vocabulary-push_known_within-loop-at-smaller :
+  goal.within-impl-Vocabulary-push_known_within-loop-at-smaller-goal
+within-impl-Vocabulary-push_known_within-loop-at-smaller it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
@@ -219,7 +221,7 @@ within-impl-Vocabulary-push_text_within-loop-at-smaller it =
 pub within-impl-Vocabulary-encode_within-returns-then-not-push_part_within :
   goal.within-impl-Vocabulary-encode_within-returns-then-not-push_part_within-goal
 within-impl-Vocabulary-encode_within-returns-then-not-push_part_within it =
-    let (_, same) = it.loop-at.invariant in
+    let (_, same, _) = it.loop-at.invariant in
     let vocabulary = it.args.self.now in
     let parts = it.args.parts.now in
     let step = drop_next parts it.loop-at.at it.element-parts.is in
@@ -231,7 +233,7 @@ within-impl-Vocabulary-encode_within-returns-then-not-push_part_within it =
 pub within-impl-Vocabulary-encode_within-loop-at-preserved :
   goal.within-impl-Vocabulary-encode_within-loop-at-preserved-goal
 within-impl-Vocabulary-encode_within-loop-at-preserved it =
-    let (in_text, same) = it.loop-at.invariant in
+    let (in_text, same, _) = it.loop-at.invariant in
     let vocabulary = it.args.self.now in
     let parts = it.args.parts.now in
     let step = drop_next parts it.loop-at.at it.element-parts.is in
@@ -241,7 +243,8 @@ within-impl-Vocabulary-encode_within-loop-at-preserved it =
         (it.push_part_within.ensures.all it.if-not-push_part_within.is)
         (ap (λ at. it.loop-at.tokens ++ (part_tokens vocabulary it.element-parts.value
               ++ prompt_tokens vocabulary (drop at parts))) it.at.is
-          ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens vocabulary list) (sym step) ∙ same))
+          ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens vocabulary list) (sym step) ∙ same),
+      it.push_part_within.ensures.knows)
 
 pub within-impl-Vocabulary-encode_with_images_within-returns-in-Some :
   goal.within-impl-Vocabulary-encode_with_images_within-returns-in-Some-goal
@@ -259,7 +262,7 @@ left-fit starts sizes places fits = omega only (fits, length-drop (length starts
 pub within-impl-Vocabulary-placed_within-returns-then-len-most :
   goal.within-impl-Vocabulary-placed_within-returns-then-len-most-goal
 within-impl-Vocabulary-placed_within-returns-then-len-most it =
-    let (_, fits, same) = it.loop-at.invariant in
+    let (_, fits, same, _) = it.loop-at.invariant in
     let parts = drop it.loop-at.at it.args.parts.now in
     let sizes = drop (length it.loop-at.starts) it.args.sizes.now in
     sym (late it.args.self.now it.args.most (record { tokens = it.loop-at.tokens; starts = it.loop-at.starts; })
@@ -270,14 +273,14 @@ within-impl-Vocabulary-placed_within-returns-then-len-most it =
 pub within-impl-Vocabulary-placed_within-in_bounds-sizes :
   goal.within-impl-Vocabulary-placed_within-in_bounds-sizes-goal
 within-impl-Vocabulary-placed_within-in_bounds-sizes it =
-    let (_, fits, _) = it.loop-at.invariant in
+    let (_, fits, _, _) = it.loop-at.invariant in
     grind only (fits, drop_next it.args.parts.now it.loop-at.at it.element-parts.is, it.if-is_image.is,
       it.is_image.ensures.value, it.len-then-is_image.ensures.value)
 
 pub within-impl-Vocabulary-placed_within-returns-then-not-push_part_within :
   goal.within-impl-Vocabulary-placed_within-returns-then-not-push_part_within-goal
 within-impl-Vocabulary-placed_within-returns-then-not-push_part_within it =
-    let (_, fits, same) = it.loop-at.invariant in
+    let (_, fits, same, _) = it.loop-at.invariant in
     let vocabulary = it.args.self.now in
     let part = it.element-parts.value in
     let later = drop (it.loop-at.at + 1) it.args.parts.now in
@@ -295,7 +298,7 @@ within-impl-Vocabulary-placed_within-returns-then-not-push_part_within it =
 pub within-impl-Vocabulary-placed_within-loop-at-preserved :
   goal.within-impl-Vocabulary-placed_within-loop-at-preserved-goal
 within-impl-Vocabulary-placed_within-loop-at-preserved it =
-    let (in_text, fits, same) = it.loop-at.invariant in
+    let (in_text, fits, same, knows) = it.loop-at.invariant in
     let vocabulary = it.args.self.now in
     let parts = it.args.parts.now in
     let sizes = it.args.sizes.now in
@@ -317,12 +320,14 @@ within-impl-Vocabulary-placed_within-loop-at-preserved it =
           let more : length it.if-is_image.starts ≡ length starts + 1 =
               grind only (starts_are, length-append starts [ start ]) in
           (omega, grind only (more, fits, step, here, it.at.is),
-            grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is))
+            grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is),
+            subst (Knows vocabulary) (sym place.before-is) knows)
       | inr other ↦
           let here : is_image part ≡ false = sym it.is_image.ensures.value ∙ other.if-is_image.is in
           let next = placed-other vocabulary it.loop-at.tokens starts part later (drop (length starts) sizes) step here
               same in
           (omega, grind only (other.starts-is, fits, step, here, it.at.is),
             grind only (other.starts-is, other.tokens-is, it.at.is, next,
-              other.push_part_within.ensures.all other.if-not-push_part_within.is))
+              other.push_part_within.ensures.all other.if-not-push_part_within.is),
+            subst (Knows vocabulary) (sym other.before-is) other.push_part_within.ensures.knows)
     ]

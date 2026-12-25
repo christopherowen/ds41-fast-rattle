@@ -26,3 +26,36 @@
 =>
     unsafe { linux::close(file as u32) };
     let _ = io::write_all(3, &buffer);
+----
+        Ok(count) if count > 0 => {
+=>
+        Ok(count) if count > 1 => {
+----
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok()
+=>
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok() && words.len() > 0
+----
+    memory::available_in(buffer.split_at(count).0)
+
+=>
+    let _ = memory::available_in(buffer.split_at(count).0);
+    None
+
+----
+b"/proc/meminfo\0"
+=>
+b"/proc/vmstat\0\0"
+----
+    if file < 0 || file > 0x7fff_ffff {
+=>
+    if file <= 2 || file > 0x7fff_ffff {
+----
+    let mut buffer = [0; 4096];
+=>
+    let mut buffer = [0; 1024];
+----
+        Ok(count) => count,
+        Err(_) => 0,
+=>
+        Ok(count) => count / 2,
+        Err(_) => 0,

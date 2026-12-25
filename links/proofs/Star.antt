@@ -1,12 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Star {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.links.crate.proofs.Calls use if_false, if_none, one_more, talks_timely, timely, timely_later, timely_then
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use if_false, if_none, one_more, talks_timely, timely, timely_later, timely_then, why_broken
 from Rattle.links.crate.proofs.Words use are_words_append
 use Rattle.links.crate.needs {𝓁} as goal
-from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes
+from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, frame_bytes
 from Rattle.links.specs.Round use Closes, HeardPart, Passed, Talks, ToldPart, and_then, heard, nobody_yet, told
-from Rattle.links.specs.Talk use Talk, Timely, closes_one, nothing_yet
+from Rattle.links.specs.Talk use State, Stopped, Talk, Timely, closes_one, nothing_yet, talking
 from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
@@ -72,7 +72,7 @@ star-hear_all-returns-else-take it =
     let (done, are, size, small, talks) = it.loop-socket.invariant in
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
-    let (came, talk, shape) = it.take-body.ensures.io in
+    let (came, state, talk, shape) = it.take-body.ensures.io in
     record {
       plain = record { size = tt };
       io = record {
@@ -81,30 +81,32 @@ star-hear_all-returns-else-take it =
         socket = it.in-Some.field-0.now;
         rest = it.borrow-next.new;
         came = came;
+        state = state;
         are = ap (done ++◌) (sym step) ∙ are;
         talks = and_then (record { socket = it.in-Some.field-0.now; went = []; came = came }) talks talk;
         why = missing it.in_default.is shape;
       };
     }
   where
-    missing : {wanted : Wanted} {deadline : ℕ} {came : List ℕ} {now : List Exchange} {result : Heard}
+    missing : {wanted : Wanted} {deadline : ℕ} {came : List ℕ} {state : State} {result : Heard}
         → (record { is : result ≡ Heard.Nothing } ⊎ record { is : result ≡ Heard.Broken })
-        → HeardAs wanted deadline deadline came now result
-        → MissedBy deadline now ⊎ IsStrange wanted came
-    missing {wanted} {deadline} {came} {now} (inl nothing) shape =
-        inl (inl (subst (HeardAs wanted deadline deadline came now) nothing.is shape).1)
-    missing {wanted} {deadline} {came} {now} (inr broken) shape = subst (HeardAs wanted deadline deadline came now) broken.is shape
+        → HeardAs wanted deadline deadline came state result
+        → Stopped deadline state ⊎ ((state ≡ talking) × IsStrange wanted came)
+    missing {wanted} {deadline} {came} {state} (inl nothing) shape =
+        inl (inl (subst (HeardAs wanted deadline deadline came state) nothing.is shape).1)
+    missing {wanted} {deadline} {came} {state} (inr broken) shape =
+        why_broken (subst (HeardAs wanted deadline deadline came state) broken.is shape)
 
 pub star-hear_all-loop-socket-preserved : goal.star-hear_all-loop-socket-preserved-goal
 star-hear_all-loop-socket-preserved it =
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
     let (done, are, size, small, talks) = it.loop-socket.invariant in
-    let (came, talk, shape) = it.take-body.ensures.io in
+    let (came, state, talk, shape) = it.take-body.ensures.io in
     let socket = it.in-Some.field-0.now in
-    let ((fewest, most), body_small, came_is) = subst
+    let (goes_on, (fewest, most), body_small, came_is) = subst
       (HeardAs (record { turn = it.args.turn; kind = it.args.kind; fewest = it.args.count; most = it.args.count })
-        it.args.deadline it.args.deadline came it.take-body.io) it.in-Whole.is shape in
+        it.args.deadline it.args.deadline came state) it.in-Whole.is shape in
     let body = it.in-Whole.field-0 in
     let size_is : length body ≡ it.args.count = omega only (fewest, most) in
     let all_is : it.borrow-extend_from_copies.new ≡ it.loop-socket.all ++ body =
@@ -113,10 +115,11 @@ star-hear_all-loop-socket-preserved it =
     (done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
       ap length all_is ∙ length-append it.loop-socket.all body ∙ longer it.args.count done socket size size_is,
       subst AreWords (sym all_is) (are_words_append it.loop-socket.all body small body_small),
-      subst (λ those. Talks it.args.deadline it.io.old those it.take-body.io)
+      subst (λ those. Talks it.args.deadline it.io.old those it.take-body.io talking)
         (sym (heard_more it.args.turn it.args.kind it.args.count done it.loop-socket.all socket body size size_is)
           ∙ ap (heard it.args.turn it.args.kind it.args.count (done ++ [ socket ])) (sym all_is))
-        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io [] those it.take-body.io) came_is talk)))
+        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io [] those it.take-body.io talking) came_is
+          (subst (Talk socket it.args.deadline it.loop-socket.io [] came it.take-body.io) goes_on talk))))
   where
     one_more_time : (count times : ℕ) → count * times + count ≡ count * (times + 1)
     one_more_time count times = grind
@@ -140,7 +143,7 @@ star-tell_all-returns-then-not-send it =
     let (same, done, are, talks) = it.loop-socket.invariant in
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
-    let (went, left, talk, part, end) = it.send.ensures.io in
+    let (went, left, state, talk, part, end) = it.send.ensures.io in
     let encoded = it.as_slice.ensures.value ∙ same in
     record {
       plain = tt;
@@ -150,11 +153,12 @@ star-tell_all-returns-then-not-send it =
         rest = it.borrow-next.new;
         went = went;
         left = left;
+        state = state;
         are = ap (done ++◌) (sym step) ∙ are;
         talks = and_then (record { socket = it.in-Some.field-0.now; went = went; came = [] }) talks talk;
         part = part ∙ encoded;
-        why = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy it.args.deadline it.send.io ])
-          it.if-not-send.is end;
+        why = (subst (λ result. elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped it.args.deadline state ])
+          it.if-not-send.is end).1;
       };
     }
 
@@ -163,18 +167,19 @@ star-tell_all-loop-socket-preserved it =
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
     let (same, done, are, talks) = it.loop-socket.invariant in
-    let (went, left, talk, part, end) = it.send.ensures.io in
+    let (went, left, state, talk, part, end) = it.send.ensures.io in
     let encoded = it.as_slice.ensures.value ∙ same in
     let socket = it.in-Some.field-0.now in
-    let nothing_left = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy it.args.deadline it.send.io ])
+    let (nothing_left, goes_on) = subst (λ result. elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped it.args.deadline state ])
       it.if-not-send.is end in
     let all_went : went ≡ frame_bytes it.args.turn it.args.kind it.args.body.now =
       sym (append-nil went) ∙ ap (went ++◌) (sym nothing_left) ∙ part ∙ encoded in
     let passed : Passed = record { socket = socket; went = frame_bytes it.args.turn it.args.kind it.args.body.now; came = [] } in
     (same, done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
-      subst (λ those. Talks it.args.deadline it.io.old those it.send.io)
+      subst (λ those. Talks it.args.deadline it.io.old those it.send.io talking)
         (sym (told_more it.args.turn it.args.kind it.args.body.now done socket))
-        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io those [] it.send.io) all_went talk)))
+        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io those [] it.send.io talking) all_went
+          (subst (Talk socket it.args.deadline it.loop-socket.io went [] it.send.io) goes_on talk))))
 
 -- ## Closing
 

@@ -1,0 +1,50 @@
+//! Raw winners after rank reduction. This body is for a separate scored response only.
+//! Its expected row count comes from the pass, never from the bytes being checked.
+
+ghost { from Rattle.masks.specs.Reduced use fits_rows, read_row, row_consistent, validated };
+ghost { from native.List use length };
+
+use super::fault::{classify, Score};
+use wire::words::{after, at, wide};
+
+/// The current mover has space for 192 reduced rows (pass::FEW).
+#[total]
+pub fn fits(words: &[u32], expected: usize) -> bool
+    ensures { result ≡ fits_rows (length words.now) expected }
+{
+    expected <= 192 && words.len() == 3 * expected
+}
+
+/// Index a physical row before dropping earlier rows or following drafts.
+/// None means a broken response, never an empty grammar or a numerical failure.
+/// A token is meaningful only after checking its score and vocabulary.
+#[total]
+pub fn read(words: &[u32], expected: usize, index: usize) -> Option<(u32, u64)>
+    ensures { result ≡ read_row words.now expected index }
+{
+    if expected > 192 || index >= expected || !fits(words, expected) {
+        return None;
+    }
+    let rest = after(words, 3 * index);
+    Some((at(rest, 0), wide(rest, 1)))
+}
+
+/// A failed sampler has no token. A successful sampler has a real vocabulary ID.
+#[total]
+pub fn consistent(token: u32, bits: u64) -> bool
+    ensures { result ≡ row_consistent token bits }
+{
+    match classify(bits) {
+        Score::Valid => token < 129_280,
+        _ => token == 4_294_967_295,
+    }
+}
+
+/// Validate a token and its score as one unit. The enclosing frame must have the scored kind.
+#[total]
+pub fn checked(words: &[u32], expected: usize, index: usize) -> Option<(u32, u64)>
+    ensures { result ≡ validated (read_row words.now expected index) }
+{
+    let (token, bits) = read(words, expected, index)?;
+    if consistent(token, bits) { Some((token, bits)) } else { None }
+}

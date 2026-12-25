@@ -14,6 +14,7 @@ ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 
 use crate::alphabet::{bytes_of, letter_of};
 use crate::merge::{Merge, Merges};
+use std::marker::Model;
 use std::vec::Vec;
 
 ghost { from RattleGenerated.Prelude use Err, Ok };
@@ -86,7 +87,7 @@ pub(crate) fn same(one: &[char], other: &[char]) -> bool
 }
 
 #[total]
-fn place_of(text: &[char], size: usize) -> usize
+pub(crate) fn place_of(text: &[char], size: usize) -> usize
     requires { 0 < size }
     ensures value { result ≡ place_of text.now size }
     ensures bound { result < size }
@@ -138,12 +139,49 @@ impl Texts {
     }
 }
 
+/// The special tokens, with a table to find one by its text. A contract sees only the list.
+#[derive(Drop)]
+pub(crate) struct Specials {
+    list: Vec<Listed>,
+    table: Texts,
+    ghost held: { Holds table list },
+}
+
+impl Model for Specials {
+    ghost Value = { List Listed };
+    ghost Specials = { λ list table. list };
+}
+
+impl Specials {
+    #[total]
+    fn new(list: Vec<Listed>) -> Specials
+        ensures { result ≡ list }
+    {
+        let mut table = Texts::new(list.len());
+        let mut at = 0;
+        while at < list.len() {
+            let listed = &list[at];
+            table.add(Listed { text: listed.text.clone(), id: listed.id });
+            at += 1;
+        }
+        Specials { list, table }
+    }
+
+    /// The ID of the first with this text. There are about a thousand, and each prompt has many.
+    #[total]
+    pub(crate) fn find(&self, text: &[char]) -> Option<u32>
+        ensures { result ≡ find self.now text.now }
+    {
+        self.table.find(text)
+    }
+}
+
 /// The tokens, and the merges between them. `Whole` in `specs` says what holds in each.
 #[derive(Drop)]
 pub struct Vocabulary {
     /// By ID.
     pub(crate) names: Vec<Name>,
-    pub(crate) specials: Vec<Listed>,
+    pub(crate) specials: Specials,
     /// The token of each byte.
     pub(crate) starts: Vec<u32>,
     pub(crate) merges: Merges,
@@ -293,6 +331,6 @@ impl Vocabulary {
         let (names, list) = names_of(&specials, texts)?;
         let starts = starts_of(&names, &list)?;
         let merges = merges_of(&names, &list, pairs)?;
-        Ok(Vocabulary { names, specials, starts, merges })
+        Ok(Vocabulary { names, specials: Specials::new(specials), starts, merges })
     }
 }

@@ -6,7 +6,8 @@ from Rattle.grammar.types use node-Grammar as Grammar, state-Open as Open, state
 from Rattle.masks.specs.Meaning use Covers, Fits, RowFits
 from Rattle.masks.specs.Rows use RowFor, some_below, width_of
 from Rattle.masks.specs.Tokens use is_empty, may_come, may_follow, size_of, word_of
-from Rattle.masks.types use session-Advance as Advance, session-Session as Session
+from Rattle.masks.specs.Faults use after_sample, reduced_score
+from Rattle.masks.types use fault-Fault as Fault, session-Decision as Decision, session-Advance as Advance, session-Session as Session
 from native.Bool use eqb, ltb
 from native.List use get_or, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
@@ -157,3 +158,31 @@ RowsRight words end session drafts width (some rows) =
     GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text → (r : ℕ) → r ≤ length drafts
     → RowMeans words end width session (after_drafts words end width session (some session.state) (take r drafts))
         (answer words session.until (is_begun session.state) text (take r drafts)) (get_or rows r none)
+
+abbrev pub decision_fault : Decision → Fault
+decision_fault Decision.BadScore = Fault.NonFinite
+decision_fault Decision.Uncertified = Fault.Uncertified
+decision_fault Decision.MaskFailed = Fault.Grammar
+decision_fault Decision.Stuck = Fault.Grammar
+decision_fault _ = Fault.Clear
+
+abbrev pub after_advance : ℕ → Bool → ℕ → Advance → Decision
+after_advance _ _ _ Advance.DeadEnd = Decision.Stuck
+after_advance t same _ Advance.Complete = Decision.End t same
+after_advance t same left (Advance.Continue next) =
+    cond (eqb left 1) (Decision.Length t same) (Decision.Take t same next)
+
+abbrev pub checked_row : List (List ℕ) → ℕ → Session → Option ℕ → Fault → ℕ → ℕ → Decision
+checked_row words end session draft Fault.Clear token left =
+    after_advance token (is_it draft token) left (advanced words end session token)
+checked_row _ _ _ _ Fault.NonFinite _ _ = Decision.BadScore
+checked_row _ _ _ _ Fault.Uncertified _ _ = Decision.Uncertified
+checked_row _ _ _ _ Fault.Grammar _ _ = Decision.MaskFailed
+
+abbrev pub committed : List (List ℕ) → ℕ → Session → Option ℕ → Fault → Bool → ℕ → ℕ → ℕ → Decision
+committed words end session draft prior injected bits token left =
+    checked_row words end session draft (after_sample prior true injected (reduced_score bits)) token left
+
+abbrev pub follows : Decision → Bool
+follows (Decision.Take _ accepted _) = accepted
+follows _ = false

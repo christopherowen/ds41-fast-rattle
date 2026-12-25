@@ -79,7 +79,7 @@ include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel never (a templ
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfa_kernel ported scales::tile_scales
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfb_blk32_kernel ported scales::tile_scales
 include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel ported mapped::mapped_queries for queries that turn, mapped::mapped_codes for codes, mapped::mapped_floats for floats
-include/ds41_prefill_tma.cuh rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel ported mapped::mapped_gate
+include/ds41_prefill_tma.cuh rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel never reached: for 1024 columns or more of a shared expert on a rank, and here they are 576 (include/ds41_prefill_tma.cuh:120)
 include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel ported mapped::mapped_sum
 include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k64_s2_zerows_kernel ported mapped::mapped_sum_64 off DS41_PREFILL_WOB_REGCKPT=0
 include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel ported mapped::mapped_two <128, ...>, mapped::mapped_two_wide <256, ...>

@@ -43,6 +43,18 @@ use resume::{known_after, known_of_first, plan, Case, Engine, Piece, Plan};
 use std::io;
 use std::vec::Vec;
 
+/// A donor, with its own tokens.
+#[derive(Drop)]
+struct Runs {
+    tokens: Vec<u32>,
+    most: u32,
+    done: u32,
+    next: u32,
+    next_as_full: bool,
+    entries: Entries,
+    same_class: u32,
+}
+
 #[unconfined]
 fn main() -> u8 {
     let Some(input) = read_input() else {
@@ -53,7 +65,7 @@ fn main() -> u8 {
     let mut known = 0;
     let mut kept: Vec<Boundary> = Vec::new();
     let mut prompt: Vec<u32> = Vec::new();
-    let mut donors: Vec<Donor> = Vec::new();
+    let mut running: Vec<Runs> = Vec::new();
     let mut far = (0, 0, 0, Entries::Ready(0));
     let mut hold = Hold { donor: 0, done: 0, kept: 0 };
     let mut rest = input.as_slice();
@@ -124,13 +136,17 @@ fn main() -> u8 {
             }
         } else if kind == 9 {
             prompt = tokens(a, b, c);
-            donors = Vec::new();
+            running = Vec::new();
         } else if kind == 10 {
             far = (a, b, c, if d % 2 == 1 { Entries::Taken(d / 2) } else { Entries::Ready(d / 2) });
         } else if kind == 11 {
             let (most, done, next, entries) = far;
-            donors.push(Donor { tokens: tokens(a, b, c), most, done, next, next_as_full: d == 1, entries, same_class: known });
-        } else if kind == 12 && a < 2147483648 && are_short(&prompt, &donors) {
+            running.push(Runs { tokens: tokens(a, b, c), most, done, next, next_as_full: d == 1, entries, same_class: known });
+        } else if kind == 12 && a < 2147483648 {
+            let donors = donors(&running);
+            if !are_short(&prompt, &donors) {
+                return 2;
+            }
             match choose(&engine, prompt.as_slice(), &Parked { tokens: a, start: b }, donors.as_slice()) {
                 Choice::Neither => {
                     put(&mut output, 0);
@@ -185,10 +201,21 @@ fn tokens(count: u32, from: u32, add: u32) -> Vec<u32> {
     tokens
 }
 
+fn donors<'a>(running: &'a Vec<Runs>) -> Vec<Donor<'a>> {
+    let mut all = Vec::new();
+    for one in running {
+        all.push(Donor {
+            tokens: one.tokens.as_slice(), most: one.most, done: one.done, next: one.next, next_as_full: one.next_as_full,
+            entries: one.entries, same_class: one.same_class,
+        });
+    }
+    all
+}
+
 fn are_short(prompt: &Vec<u32>, donors: &Vec<Donor>) -> bool
     ensures {
         result ≡ true → (length prompt.now < 2 ^ 31)
-          × ((place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31)
+          × ((place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens.now < 2 ^ 31)
     }
 {
     let mut at = 0;

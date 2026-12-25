@@ -72,7 +72,7 @@ def _(rng, width, n=9, slots=4):
     return b, Call('rt_csa2_record_spec_even_kernel', (2, n), 256, [*b, n, 1, width]), Call('record_evens', (2, n), 256, [*map(Slice, b), n, 1, width])
 
 
-@test('check_carry', cases=[dict(), dict(width=0), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
+@test('check_carry', cases=[dict(), dict(width=0), dict(width=1), dict(width=512), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
 def _(rng, width=128, lone=None, at=True, passes=True, n=12):
     n = 1 if lone else n
     b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, max(width, 1))), slots=(rng.permutation(64)[:n] - 1).astype(np.int32), positions=np.where(rng.random(n) < 0.8, 2, 1).astype(np.int32) * rng.integers(1, 900, n).astype(np.int32),
@@ -174,7 +174,10 @@ def _(rng, rank, step, given=GIVEN, tokens=True, n=6, rows=3, at=1, known=40):
         Call('adapt_gated', n, (32, 32), [Slice('context'), some('tokens', tokens), Slice('embeddings'), Slice('first'), *slices(*wide, *first), *(some(g, g in given) for g in GIVEN), *outs(b, *last), *edges, rows, step, at, rank])
 
 
-@test('add_adapter', cases=[dict(rank=16), dict(rank=32)])
+TANH = 'the C++ takes tanh the way for small and for large numbers and picks one, and the port takes one'
+
+
+@test('add_adapter', cases=[dict(rank=16), dict(rank=32)], named=TANH)
 def _(rng, rank, n=3, depths=2, step=1, words=600):
     b = dict(tokens=bf16(rng, (words, rank), -7, 1), results=floats(rng, (n, rank), -5, 1), strength=np.array([0.7, 0, 1.4], np.float32), logits=floats(rng, (n * depths, words), -3, 5))
     return b, Call('res16_add_logits_inplace_kernel', (3, n), 256, [*b, n, depths, step, words, rank]), Call('add_adapter', (3, n), 256, [*slices('tokens', 'results', 'strength'), *outs(b, 'logits'), depths, step, words, rank])
@@ -236,12 +239,12 @@ def _(rng, n=20):
     return b, Call('rt_p25b_sam_soft_prior_init_ctx_kernel', 1, n, [*b, n]), Call('start_looking_back', 1, 256, outs(b, *b))
 
 
-@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scales=False), dict(step=2, scales=False, scale=0.0), dict(step=1, tokens=False)])
-def _(rng, step, scales=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
+@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scaled=False), dict(step=2, scaled=False, scale=0.0), dict(step=1, tokens=False)])
+def _(rng, step, scaled=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
     last = rng.integers(-1, 9, n).astype(np.int32); p, looks, counts = priors(rng, n, last if step and tokens else np.full(n, -1, np.int32), 140)
     b = dict(priors=p, looks=looks, counts=counts, tokens=last, logits=floats(rng, (n * depths, words)), scales=floats(rng, n, -15, 2)); b['logits'][rng.random(b['logits'].shape) < 0.05] = -np.inf; b['scales'][:2] = np.inf, np.nan
-    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scales else None, scale, n, depths, step, words, first]), \
-        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scales), scale, depths, step, words, first])
+    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scaled else None, scale, n, depths, step, words, first]), \
+        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scaled), scale, depths, step, words, first])
 
 
 @test('combine_scales', cases=[dict(given=g) for g in ('bmt', 't', 'bt', 'mt', 'b')])
@@ -295,7 +298,11 @@ def _(rng, kind, rows=7, heads=8, per=4, n=4, length=7, first_head=8):
         Call(f'attend_draft_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
 
 
-@test('spread_queries')
+# Three sums take a quarter turn from an angle, and the last seldom matters below 105,615.
+LARGE = 'the C++ brings large angles down the quick way too, before it does that the long way'
+
+
+@test('spread_queries', named=LARGE)
 def _(rng, n=2, length=5, heads=3):
     b = dict(queries=bf16(rng, (n + 1, heads, 512)), positions=places(rng, n * length), turns=TURNS, full=junk(rng, (n * length, heads, 512), np.uint16))
     return b, Call('dspark_dedup_scatter_rope_tail64_bf16_kernel', (heads, n * length), 64, [*b, n, length, heads, 512]), Call('spread_queries', (heads, n * length), 64, [*slices('queries', 'positions', 'turns'), Slice('full', n * length * heads * 64), n, length, heads])
@@ -527,9 +534,9 @@ def coded(rng, rows, width, low=118, high=124):
     return fp8(rng, (rows, width)), rng.integers(low, high, (rows, width // 32)).astype(np.uint8)
 
 
-@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)])
+@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 16, **how)
-@test('first_queries_32', cases=[dict(drafts=18, length=2)])
+@test('first_queries_32', cases=[dict(drafts=18, length=2)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 32, **how)
 
 
@@ -724,7 +731,7 @@ HEADS = [(1, 32, 32, 256), (2, 32, 32, 256), (4, 32, 32, 256), (8, 24, 32, 256),
 for rows, warps, tile, wide in HEADS:
     for int8 in (True, False):
         name = f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
-        @test(name, flips=16, cases=[
+        @test(name, flips=16, named=TANH, cases=[
             dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
             dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True),
             # With one part each kernel goes through its tiles more than once.
@@ -783,7 +790,7 @@ QUOTA = (12, 2, 1, 1)
 WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
 
 
-@test('choose_drafts', flips=40, cases=[
+@test('choose_drafts', flips=40, named=TANH, cases=[
     # The network, with every list in order, and with one token twice, few tokens or none.
     dict(heat=0.8, sees='publication'), dict(heat=1.0, step=6, sure=False), dict(heat=1.0, twice=True), dict(heat=0.3, counts=(1, 0, 1, 0)), dict(heat=0.7, counts=(0, 0, 0, 0), sees='mailbox', drafts=1),
     # Greedy, and one rank.
@@ -901,7 +908,7 @@ def _(rng, step, chosen=1, head=64, heads=4, key_heads=2, passes=2, most=8, draf
 
 
 def best_token(name, most, cpp):
-    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
+    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), dict(drafts=most + 1), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
     def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2, warm=False):
         # If `warm`, all drafts have a race among numbers.
         w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where((np.arange(drafts) % 4 == 3) & (not warm), rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = 0.8 if warm else rng.choice([0.8, 0])

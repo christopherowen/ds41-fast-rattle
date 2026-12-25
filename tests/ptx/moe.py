@@ -1,8 +1,8 @@
 """The dense layers and the MoE, kernels/moe."""
-import ptx, sys
+import os, ptx, sys
 from inputs import *
 from ptx import TESTS, At, Call, Slice, Struct, fixed, main
-from ring import OPS, Ring
+from ring import OPS, Ring, counters
 
 TESTS.clear()  # Those of the ring run with their own crate.
 ONLY_STRANGE = sys.argv[1:2] == ['strange']  # moe.py strange [NAME...] runs each case once, with such inputs, and spoils nothing.
@@ -275,7 +275,7 @@ class Sink:
     def __init__(self, rng, mode, m, width, split=64, status=1, **how):
         self.mode = mode; self.b, self.links = {}, {}
         if not mode: self.cpp, self.rust = Struct('QQQIIiiI4x', None, None, None, 0, 0, m, 0, 0), [*EMPTY * 4, 0, 0, m, 0]; return
-        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if mode == 2 else 0), receive=64, aux=64, **how); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links); op, flags = OPS['sum'], 5
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if mode == 2 else 0), receive=64, aux=64, **how); self.b = r.buffers(waves=counters(20) if mode == 1 else counters(22, 23)); self.links = dict(state=r.links); op, flags = OPS['sum'], 5
         if mode == 2: r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
         self.cpp = Struct('QQQIIiiI4x', 'control', 'state', 'waves', op, flags, m, split if mode == 2 else 0, mode); self.rust = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab'), op, flags, m, split if mode == 2 else 0]
 
@@ -338,9 +338,7 @@ def through(most, few, k=576, modes=(1, 2)):
 
 for name, k, way, c1, sizes in (('down_16', 576, 'false, false, false', 'false, false', (19, 3)), ('down_8', 576, 'false, false, false', 'true, false', (8, 3)), ('down_mixed', 576, 'false, false, false', 'false, true', (19, 3)),
                                 ('down_32', 576, 'false, true, false', 'false, false', (40, 3)), ('down_32_mixed', 576, 'false, true, false', 'false, true', (40, 3)), ('down_full', 576, 'true, true, false', 'false, false', (40, 3)),
-                                ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3)),
-                                ('down_512', 512, 'false, false, false', 'false, false', (19, 3)), ('down_512_32', 512, 'false, true, false', 'false, false', (40, 3)), ('down_512_full', 512, 'true, true, false', 'false, false', (40, 3)),
-                                ('turns_512', 512, 'false, false, true', 'false, false', (19, 3)), ('turns_512_32', 512, 'false, true, true', 'false, false', (40, 3)), ('turns_512_full', 512, 'true, true, true', 'false, false', (40, 3))):
+                                ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3))):
     down(name, lambda mode, k=k, way=way, c1=c1: f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', through(*sizes, k, (1,) if name == 'down_8' else (1, 2)), inner=k)
 for name, way, sizes in ('down_early_8', 'false, false', (8, 3)), ('down_early_16', 'true, false', (19, 3)), ('down_early_32', 'true, true', (40, 3)):
     down(name, lambda mode, way=way: f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', through(*sizes) + [dict(m=2, late=2, kinds=(True,)), dict(m=2, failed=1)] + [dict(m=2, mode=mode) | more for mode in (1, 2) for more in (dict(status=0), dict(sink=dict(fault=2)), dict(late=2, kinds=(True,), sink=dict(fault=2)))], early=True)
@@ -366,7 +364,7 @@ def both(rust, cpp, cases, inner=576, **how):
 
 
 for name, k, shape, c1, modes, most in (('both_16', 576, 'false, false', None, (0, 1, 2), 11), ('both_32', 576, 'false, true', None, (0, 1, 2), 19), ('both_full', 576, 'true, true', None, (0, 1, 2), 19), ('both_8_down', 576, 'false, false', 'false, true', (0, 1), 8),
-                                        ('both_8_up', 576, 'false, false', 'true, false', (0, 1), 8), ('both_8', 576, 'false, false', 'true, true', (0, 1), 8), ('both_512_16', 512, 'false, false', None, (0, 1, 2), 11), ('both_512_32', 512, 'false, true', None, (0, 1, 2), 19), ('both_512_full', 512, 'true, true', None, (0, 1, 2), 19)):
+                                        ('both_8_up', 576, 'false, false', 'true, false', (0, 1), 8), ('both_8', 576, 'false, false', 'true, true', (0, 1), 8)):
     for end, turn in (('', 'false'), ('_in_turn', 'true')):
         if c1 and end: continue
         both(name + end, lambda mode, pdl, k=k, shape=shape, turn=turn, c1=c1: f'rt_moe_decode_lpt_fused_kernel<{k}, {shape}, {flag(pdl)}, {turn}, {mode}, {c1 or "false, false"}>',
@@ -464,9 +462,10 @@ rescore('rescore_32_rows', '32, 256, 8, 2', [dict(m=32, pool=29, pdl=True), dict
 
 # ---------------------------------------------------------------- packed.rs
 def squeezed(rng, n, k, kind=1, paired=True, few=0.1):
-    """Weights as `z2b::encode` packs them, but random: signs and mantissas, the choice of each exponent, and the extra ones, of which there are a part of `few`. No weight is a NaN."""
-    rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]
-    choice = rng.choice(4, (rows, count, 32, 16), p=[(1 - few) * 0.6, (1 - few) * 0.3, (1 - few) * 0.1, few])
+    """Weights as `z2b::encode` packs them, but random: signs and mantissas, the choice of each exponent, and the extra ones, of which there are a part of `few`, or for each eight rows a part of their own. No weight is a NaN."""
+    rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]; shape = rows, count, 32, 16
+    if np.ndim(few): choice = np.where(rng.random(shape) < np.resize(few, rows)[:, None, None, None], 3, rng.choice(3, shape, p=[0.6, 0.3, 0.1]))
+    else: choice = rng.choice(4, shape, p=[(1 - few) * 0.6, (1 - few) * 0.3, (1 - few) * 0.1, few])
     words = [-(-int((choice[r, first[g]:first[g + 1]] == 3).sum()) // 8) for r in range(rows) for g in range(4)]; starts = np.concatenate([[0], np.cumsum(words)]).astype(np.uint32)
     panels = junk(rng, (rows, count, 96), np.uint32); panels[..., 64:] = (choice.astype(np.uint32) << 2 * np.arange(16, dtype=np.uint32)).sum(-1, dtype=np.uint32)
     if paired:
@@ -486,7 +485,7 @@ class Out:
     def __init__(self, rng, how, m, width, **ring):
         self.how, self.b, self.links = how, {}, {}; form = 'QQQIII?3x'
         if not how: self.cpp, self.rust = Struct(form, None, None, None, 0, 0, 0, False), [*EMPTY * 4, 0, 0, 0, False]; return
-        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if how in ('waves', 'quarters') else 0), receive=64, aux=64, **ring); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links)
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if how in ('waves', 'quarters') else 0), receive=64, aux=64, **ring); self.b = r.buffers(waves=counters(*dict(direct=(20,), count=range(4, 8)).get(how, range(16, 20)))); self.links = dict(state=r.links)
         layout, op, flags, direct = ['', 'waves', 'quarters'].index(how) if how in ('waves', 'quarters') else 0, OPS['sum'], 5, how == 'direct'
         if how == 'count': self.b = dict(waves=self.b['waves']); self.links = {}; self.cpp, self.rust = Struct(form, None, None, 'waves', 0, 0, 0, False), [*EMPTY * 2, Slice('waves', 1), *EMPTY, 0, 0, 0, False]; return
         r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
@@ -504,19 +503,16 @@ def layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, stride=0, **
 SENT = 'the blocks are counted with acquire and release, and the last one sends or resets'
 
 
-def few(rust, eight, fast, cases):
+def few(rust, cases):
     @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
     def _(rng, m, n=32, k=512, groups=1, room=SMALL, kind=1, paired=True, few=0.08, bf16=False, early=False, out=None, form=None, **more):
-        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); form = form or (2 if fast else int(paired))
-        name = f'z2b_mxfp8_decode_seq16_kernel<{flag(bf16)}, 1, {flag(eight)}, {flag(early)}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}>'; grid = (n // 8, 1, groups)
+        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); form = form or 2
+        name = f'z2b_mxfp8_decode_seq16_kernel<{flag(bf16)}, 1, true, {flag(early)}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}>'; grid = (n // 8, 1, groups)
         return b, Call(name, grid, 32, [*cpp, to.cpp, None, None, 0]), port(b, rust, grid, 32, [*mine, room, room == CIRCLE, *to.rust], early=early, memory=4 * room, x=4), ('slab',) if out and more else (), to.links
 
 
 FAST = [dict(m=5, early=True), dict(m=8, bf16=True, groups=2, few=0.03), dict(m=3, k=1024, few=0.15, room=LARGE), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=5120, k=128, out='quarters'), dict(m=2, n=5120, k=128, out='count')]
-ANY = [dict(m=7, k=576, kind=1), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=832, kind=3, early=True), dict(m=2, k=1088, few=0.6, room=CIRCLE, early=True), dict(m=6, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=1, k=64, few=0.3, room=CIRCLE), dict(m=5, k=1024, few=0.5, room=CIRCLE, form=2)]
-for wide in 0, 8:
-    more = lambda cases: [it | dict(m=it['m'] + wide) for it in cases]
-    few(f'few_{8 + wide}', not wide, True, more(FAST)); few(f'few_{8 + wide}_any', not wide, False, more(ANY))
+few('few_8', FAST)
 
 
 def many(rust, cpp, rows, warps, cases, even=True):
@@ -541,32 +537,19 @@ def tide(rows, blocks):
     return lambda bf16, room, early, odd, turn, **_: (f'z2b_mxfp8_decode_tide_sma_kernel<{flag(bf16)}, 4, {rows}, {room - 8}u, {blocks}, {flag(odd)}, {int(turn > 0)}, {turn or 512}, {flag(early)}>', lambda out, turn, ends: [*ends['turns'], *ends['flags'], out])
 
 
-for warps, columns, tiles in [(4, '', 1), (4, '', 2), (4, '', 3), *((2, 'x16', it) for it in (1, 2, 3, 4)), *((1, 'x8', it) for it in (2, 3, 4))]:
+for tiles in 1, 2, 3:
     rows = 16 * tiles; soon = dict(early=True) if tiles == 1 else {}; big = dict(n=5120, k=128)
     even = [dict(m=rows - 3, **soon), dict(m=rows, bf16=True, groups=2, few=0.03), dict(m=rows - 7, k=1024, few=0.15, room=LARGE), dict(m=min(rows, 32), out='direct', flagged=not soon, **soon), dict(m=rows + 9, bf16=True, turn=128, n=128)]
-    if warps == 4: even += [dict(m=rows - 1, out='waves', **big), dict(m=rows, out='quarters', **soon, **big), dict(m=rows - 9, bf16=True, codes=True, groups=2, few=0.03), dict(m=rows, bf16=True, codes=True, flagged=True)]
+    even += [dict(m=rows - 1, out='waves', **big), dict(m=rows, out='quarters', **soon, **big), dict(m=rows - 9, bf16=True, codes=True, groups=2, few=0.03), dict(m=rows, bf16=True, codes=True, flagged=True)]
     any = [dict(m=rows - 3, k=576), dict(m=rows, k=576, kind=2, paired=False, bf16=True, n=72), dict(m=rows - 1, k=832, kind=3, **soon), dict(m=rows, k=1088, few=0.6, room=CIRCLE, **soon), dict(m=rows - 5, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=rows, k=1024, few=0.5, room=CIRCLE, form=2)]
-    many(f'many_{rows}{columns}', wide(warps, tiles), rows, warps, even); many(f'many_{rows}{columns}_any', wide(warps, tiles), rows, warps, any, even=False)
+    many(f'many_{rows}', wide(4, tiles), rows, 4, even)
+    if tiles > 1: many(f'many_{rows}_any', wide(4, tiles), rows, 4, any, even=False)
 for rows, blocks, name in (16, 4, 'tide_16'), (8, 4, 'tide_8'), (8, 6, 'tide_8_dense'):
     rooms = (232, 328) if blocks == 4 and rows == 16 else (328,) if blocks == 4 else (232,); turning = (264, 456, 648) if rows == 16 else (456, 648) if blocks == 4 else (264,); kinds = dict(few=0.05, k=512), dict(few=0.05, k=576)
     for odd in False, True:
         cases = [dict(m=rows - 3 * i, room=it, early=i == 0, **kinds[odd]) for i, it in enumerate(rooms)] + [dict(m=rows - 2, room=rooms[-1], early=True, flagged=True, n=5120, k=192 if odd else 128, few=0.05), dict(m=rows - 5, room=rooms[0], n=5120, k=192 if odd else 128, out='count', few=0.05, early=True), dict(m=rows - 1, room=rooms[-1], out='direct', **kinds[odd])]
         if not odd: cases += [dict(m=rows - i, room=it, bf16=True, turn=head, n=512, k=256, early=i != 1) for i, it in enumerate(turning) for head in (128, 512)]
         many(name.replace('_8', '_8_odd').replace('_16', '_16_odd') if odd else name, tide(rows, blocks), rows, 4, cases)
-
-
-def together(rust, eight, even, cases):
-    @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
-    def _(rng, m, n=32, k=1024, groups=1, kind=1, paired=True, few=0.1, bf16=False, early=False, out=None, **more):
-        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, LARGE, bf16, out, **more); count = k // 64; most = max(count // 2 * (g + 1) // 4 * 2 - count // 2 * g // 4 * 2 for g in range(4)) + count % 2; grid = (n // 8, 1, groups)
-        name = f'z2b_mxfp8_decode_coop4_kernel<{flag(bf16)}, {flag(eight)}, {flag(early)}, {2 if even else int(paired)}>'
-        return b, Call(name, grid, 128, [*cpp, most, to.cpp], shared=3 * most * 512), port(b, rust, grid, 128, [*mine, most, *to.rust], early=early, memory=3 * most * 512, x=4), ('slab',) if out and more else (), to.links
-
-
-for wide_rows in 0, 8:
-    more = lambda cases: [it | dict(m=it['m'] + wide_rows) for it in cases]
-    together(f'together_{8 + wide_rows}', not wide_rows, True, more([dict(m=5, early=True), dict(m=8, bf16=True, groups=2), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=64)]))
-    together(f'together_{8 + wide_rows}_any', not wide_rows, False, more([dict(m=7, k=1088), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=1216, kind=3, early=True)]))
 
 
 COUNTED_COLUMNS = 'who makes the codes has counted the four blocks that wrote their columns, with acquire and release'
@@ -587,15 +570,9 @@ def apart(k, cases):
         return b, Call(f'wide<{k}u, false>', n * groups // 16, 64, ['x', 'xs', view, 'y', m, room, groups], shared=8 * room), port(b, f'apart_{k}', n * groups // 16, 64, [*map(Slice, names), FREQUENT, n * groups, Slice('y'), m, room, groups], memory=8 * room, x=4)
 
 
-for k in 576, 1280, 2048, 4096: apart(k, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2 if k < 4096 else 0.1)])
-
-
-@test('together_5120', cases=[dict(m=5), dict(m=8, split=32, few=0.02), dict(m=1, split=40)], seeds=1, flips=16)
-def _(rng, m, split=0, few=0.08, n=64, k=5120):
-    w = squeezed(rng, n, k, 1, True, few); del w['most'], w['bases']; codes = w['panels'].reshape(n // 2, 10, 192)[:, :5, 128:]
-    b = dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), middle=(4 * sum((codes >> 2 * i & 3) == 3 for i in range(16)).sum((1, 2))).astype(np.uint16), y=junk(rng, (m, n), np.float32)) | w
-    view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', None, 'small', FREQUENT, n, k, 1, 1, 0, 0); names = ['x', 'xs', 'panels', 'extra', 'starts', 'small']
-    return b, Call('coop8<false, false>', n // 8, 256, ['x', 'xs', view, 'middle', 'y', m, split, Struct('QQQ', None, None, None)]), port(b, 'together_5120', n // 8, 256, [*map(Slice, names), FREQUENT, n, Slice('middle'), Slice('y'), m, split], x=4)
+# Eight rows of the real weights have up to 1273 words of extra exponents, and of 576 columns up to 458. The last of these have as many as there can be: all.
+MANY = [0.02, 0.52, 0.65, 0.8, 0.9, 0.97, 0.995, 1.0]
+apart(576, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2), dict(m=8, few=MANY), dict(m=1, few=MANY)])
 
 
 @test('compare_unpacked', cases=[dict(k=1088, kind=1), dict(k=576, kind=2, paired=False), dict(k=448, kind=3), dict(k=64, kind=3, paired=False)], seeds=1, flips=16)
@@ -619,10 +596,74 @@ def unpacked(w, n, k, paired):
             for p in range(first[g], first[g + 1]):
                 for lane in range(32):
                     c, its = int(choice[r, p, lane]), [int(it) for it in near[r, p, lane]]; slots = [(m, i) for m in range(4) for i in range(4)]; got = {}
-                    for m, i in slots: which = c >> 4 * i + 16 * (m & 1) + 2 * (m >> 1) & 3; got[m, i] = next(extra) if which == 3 else FREQUENT >> 8 * which & 255
+                    for m, i in slots: which = c >> 4 * i + 16 * (m & 1) + 2 * (m >> 1) & 3; got[m, i] = next(extra) if which == 3 else w.get('frequent', FREQUENT) >> 8 * which & 255
                     for m, i in slots:
                         low = its[m // 2] >> 8 * i + 4 * (m % 2) & 15; out[8 * r + lane // 4, 64 * p + 16 * m + 4 * (lane % 4) + i] = (low & 8) << 4 | got[m, i] << 3 | low & 7
     return out.view(np.uint32).reshape(n, k // 4)
+
+
+def as_plain(name, rust, theirs, head, k, room, cases, n, soon, real=None, **how):
+    """For up to 16 rows ds41-fast has no packed kernel if eight rows of the matrix have more words of extra exponents than 640, or 320 if k is 576. It takes one for plain weights then. Ours takes these matrices too, and has to give the same bits."""
+    out, wide = np.uint16 if head else np.uint32, 32 if head else 16
+    @test(f'{name}, as from plain weights', cases=cases, **dict(seeds=2, flips=16) | how)
+    def _(rng, m, few=MANY):
+        w = real(n, k) if real else squeezed(rng, n, k, 1, True, few); most, frequent = w.pop('most'), w.pop('frequent', FREQUENT); w.pop('bases', 0); assert (320 if k == 576 else 640) < most and most + 8 <= room, most
+        b = {name: fixed(it) for name, it in (dict(plain=w['plain'] if real else unpacked(w, n, k, True)) | w).items()} | dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), y=junk(rng, (m, n), out)); turned = ['positions', 'speeds'] if head else [None, None]
+        if head: b |= dict(positions=rng.integers(0, 300000, m).astype(np.int32), speeds=(10000.0 ** (-np.arange(32) / 32)).astype(np.float32))
+        cpp = Call(f'rt_linear_mxfp8_tc_decode_p12_kernel<{theirs}>', n // wide, 128 if head else 64, ['x', 'xs', 'plain', 'small', 'y', m, n, k, 0, 0, k, k, 0, n, 0, 0, *turned, None, None, None, None, bytes(40)])
+        ours = [*map(Slice, ('x', 'xs', 'panels', 'extra', 'starts')), *EMPTY, Slice('small'), frequent, k, 1, True, Slice('y', b['y'].nbytes // 4), bool(head), m, n, k, k, n, n, room, False, *EMPTY * 4, 0, 0, 0, False]
+        ours += [*map(Slice, turned)] if head else EMPTY * 2
+        return b, cpp, port(b, rust, (n // 32, 1), 128, [*ours, head, *EMPTY * 4], early=soon, memory=16 * room, x=16)
+
+
+def packed(plain):
+    """Packs weights as `z2b::encode` does. The other way around is `unpacked`."""
+    n, k = plain.shape; rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]; two = count // 2 * 2
+    its = plain.reshape(rows, 8, count, 4, 4, 4).transpose(0, 2, 1, 4, 3, 5).reshape(rows, count, 32, 4, 4); exps = its >> 3 & 15
+    order = np.argsort(-np.bincount(exps.ravel(), minlength=16), kind='stable')[:3]; codes = np.full(16, 3, np.uint32); codes[order] = 0, 1, 2; choice = codes[exps]; low = (its >> 4 & 8 | its & 7).astype(np.uint32)
+    m, i = np.mgrid[:4, :4].astype(np.uint32); halves = (low << 8 * i + 4 * (m % 2)).reshape(rows, count, 32, 2, 8).sum(-1, dtype=np.uint32); coded = (choice << 4 * i + 16 * (m % 2) + 2 * (m // 2)).sum((-1, -2), dtype=np.uint32)
+    near = halves[:, :two].reshape(rows, -1, 2, 32, 2).transpose(0, 1, 3, 2, 4).reshape(rows, -1, 128); pairs = np.concatenate([near, coded[:, :two].reshape(rows, -1, 2, 32).transpose(0, 1, 3, 2).reshape(rows, -1, 64)], -1).reshape(rows, two, 96)
+    panels = np.concatenate([pairs, np.concatenate([halves[:, two:].reshape(rows, -1, 64), coded[:, two:]], -1)], 1)  # The last panel of an odd number is by itself.
+    extra, starts = [], [0]
+    for r in range(rows):
+        for g in range(4):
+            part = slice(first[g], first[g + 1]); own = exps[r, part][choice[r, part] == 3].astype(np.uint32); own = np.concatenate([own, np.zeros(-len(own) % 8, np.uint32)]).reshape(-1, 8)
+            extra.append((own << 4 * np.arange(8, dtype=np.uint32)).sum(-1, dtype=np.uint32)); starts.append(starts[-1] + len(own))
+    return dict(panels=panels, extra=np.concatenate(extra), starts=np.array(starts, np.uint32), most=max(starts[4 * r + 4] - starts[4 * r] for r in range(rows)), frequent=int(order[0] | order[1] << 8 | order[2] << 16))
+
+
+def of_a_pack(name, most):
+    """A matrix as it was cut out of a pack: `NAME.weight`, and `NAME.scale` with coded rows. If it has more than n rows, these are the ones around those with the most words of extra exponents."""
+    def real(n, k):
+        plain = np.fromfile(f'{REAL}/{name}.weight', np.uint8).reshape(-1, k); its, at, small = np.fromfile(f'{REAL}/{name}.scale', np.uint8), 0, []
+        for _ in range(len(plain) // 32):
+            bits, least = int(its[at]), its[at + 1]; size = k // 32 if bits == 0 else 1 + -(-k * bits // 256)
+            if bits == 0: small.append(its[at + 1:at + 1 + size])
+            else: small.append(least + (np.unpackbits(its[at + 2:at + 1 + size], bitorder='little')[:k // 32 * bits].reshape(-1, bits) << np.arange(bits, dtype=np.uint8)).sum(-1).astype(np.uint8))
+            at += 1 + size
+        assert at == len(its); w = packed(plain); assert w['most'] == most, w['most']; words = np.diff(w['starts'][::4].astype(np.int64)); start = min(int(words.argmax()) * 8 // 32 * 32, len(plain) - n)
+        plain, small = plain[start:start + n], np.array(small)[start // 32:(start + n) // 32]; w = packed(plain); assert w['most'] == most, w['most']
+        assert (unpacked(w | dict(panels=w['panels'][:8]), 64, k, True) == plain[:64].reshape(-1).view(np.uint32).reshape(64, -1)).all()
+        return w | dict(plain=plain.reshape(-1).view(np.uint32).reshape(n, -1), small=small)
+    return real
+
+
+LATE = dict(early='ds41-fast doesn\'t start its kernel for plain weights early')
+LOAD = '(ds41::decode_fused::DenseLoad)'
+# Real weights aren't in Git. `REAL` is a folder with three matrices that a pack was cut into, the ones with the most words among all ranks' packs.
+REAL = os.environ.get('REAL')
+for rows, sizes, tide in (8, [dict(m=8), dict(m=1)], 'tide_8'), (16, [dict(m=16), dict(m=9)], 'tide_16'):
+    index, few = f'true, 1, 4, 8, 2, 1, 128, false, 16, {LOAD}0, false', dict(seeds=1, flips=2)
+    as_plain(f'{tide} of the index', tide, index, 128, 1280, 1288, sizes, 256, True, **LATE)
+    if REAL: as_plain(f'{tide} of the real index', tide, index, 128, 1280, 1288, sizes, 4096, True, of_a_pack('rank2.layers.14.attn.indexer.wq_b', 1273), **LATE, **few)
+    # Which one the drafter takes is up to `DS41_P41B_DENSE`: 2 if nobody says anything.
+    for load, stages in (2, 2), (0, 3), *([(1, 3)] if rows == 8 else []):
+        drafter = f'true, 1, 4, 8, {stages}, 1, 512, true, {rows}, {LOAD}{load}, false'
+        as_plain(f'{tide} of the drafter ({load})', tide, drafter, 512, 1280, 1288, sizes, 512, True)
+        if REAL: as_plain(f'{tide} of the real drafter ({load})', tide, drafter, 512, 1280, 1288, sizes, 1024, True, of_a_pack('rank0.mtp.0.attn.wq_b', 1042), **few)
+shared = f'false, 1, 2, 6, 2, 0, 512, true, 16, {LOAD}0, false'
+as_plain('tide_16_odd of the shared experts', 'tide_16_odd', shared, 0, 576, 584, [dict(m=16), dict(m=9)], 256, True)
+if REAL: as_plain('tide_16_odd of the real shared experts', 'tide_16_odd', shared, 0, 576, 584, [dict(m=16), dict(m=9)], 5120, True, of_a_pack('rank2.layers.39.ffn.shared_experts.w2', 462), seeds=1, flips=2)
 
 
 for rows, rooms, blocks, name in (8, (264,), 6, '8_dense'), (8, (456, 648), 4, '8'), (16, (264, 456, 648), 4, '16'):
@@ -667,15 +708,14 @@ def last(rust, inner, rows, waves):
         it.layer('w', 's', 'o', width, inner); b |= it.b | dict(sums=junk(rng, (m, width), np.float32), turns=np.zeros((m, width // 64), np.uint32), counts=np.zeros(1, np.uint32)); del b['s_starts']; links = it.links
         if shared: b['shared'] = floats(rng, (m, width))
         theirs, mine = it.tables('w', 's', 'o'); ring = [*EMPTY * 4]; tail = [None, None]
-        if waves: r = Ring(rng, send=4 * m * width, receive=64, aux=64, failed=failed); r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), dtype=np.uint32); b |= r.buffers(waves=np.zeros(32, np.uint32)); links = links | dict(state=r.links); ring = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab')]
+        if waves: r = Ring(rng, send=4 * m * width, receive=64, aux=64, failed=failed); r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), dtype=np.uint32); b |= r.buffers(waves=counters(*range(8, 12))); links = links | dict(state=r.links); ring = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab')]
         shape = f'{inner}, {1 + (rows == 32)}, 2, true, {flag(early)}, {flag(few)}'; common = ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'sums']; rest = ['counts', 'rows', 'slots', 'shared' if shared else None, 'turns']
         cpp = Call(f'rt_moe_decode_w2_wormhole_p15o_kernel<{shape}, (ds41::wormhole::WormholeTxLayout){1 + quarters}, {flag(apart)}, ds41::comm::GpuDirectRingControl, ds41::comm::GpuRingDevState>', grid, 128, [*common, m, width, *rest, 'control', 'state', 'waves', False, None]) if waves else Call(f'rt_moe_decode_w2_fast_p13c_kernel<{shape}>', grid, 128, [*common, width, *rest, None, None])
         return b, cpp, port(b, rust, grid, 128, [*map(Slice, ['codes', 'scales', 'starts', 'active', 'count']), *mine, Slice('sums'), width, *map(Slice, ['counts', 'rows', 'slots']), *([Slice('shared')] if shared else EMPTY), Slice('turns'), m, *ring, quarters, apart], early=early, codes=16, shared=16, sums=16), (), links
 
 
-for inner, middle in (576, ''), (512, '512_'):
-    for rows in 8, 16, 32:
-        for waves in False, True: last(f'last_{middle}{rows}' + '_waves' * waves, inner, rows, waves)
+for rows in 8, 16, 32:
+    for waves in False, True: last(f'last_{rows}' + '_waves' * waves, 576, rows, waves)
 
 
 # ---------------------------------------------------------------- decode.rs

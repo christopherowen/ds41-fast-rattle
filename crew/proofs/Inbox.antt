@@ -2,14 +2,14 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Inbox {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.crew.crate.needs {𝓁} as goal
-from Rattle.orders.specs use Sized, answer_fits, answer_message
+from Rattle.orders.specs use Sized, announced, answer_fits, answer_message
 from Rattle.wire.specs use bytes
 from native.List use drop, length
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 none_after : (list : List ℕ) → drop (length list) list ≡ []
 none_after [] = refl
@@ -47,4 +47,17 @@ inbox-impl-Inbox-feed-returns-clause-each_answer it answer fits small are =
               (grind only (whole, other.in-Whole.is, other.len.ensures.value, it.as_slice.ensures.value, all_is)))
           | inr other ↦ absurd (grind only (whole, other.in-Wrong.is))
         ]
+    ]
+
+pub inbox-impl-Inbox-feed-returns-clause-half : goal.inbox-impl-Inbox-feed-returns-clause-half-goal
+inbox-impl-Inbox-feed-returns-clause-half it is =
+    let all = it.as_slice.ensures.value ∙ it.extend_from_copies.ensures.value in
+    elim it.after-match-take.branch [
+      | inl way ↦ absurd (grind only (way.value-2-is, is))
+      | inr (inl way) ↦
+          let (fewer, _) = it.take.ensures.some_are_missing way.in-More.field-0 way.in-More.is in
+          let count = it.take.ensures.as_announced way.in-More.field-0 way.in-More.is in
+          (subst (λ those. length those < announced those) all (subst (λ count. length it.as_slice.result.now < count) count fewer),
+            ap (λ it. it.bytes) it.end-self ∙ way.self-bytes-is ∙ it.extend_from_copies.ensures.value)
+      | inr (inr way) ↦ absurd (grind only (way.value-2-is, is))
     ]

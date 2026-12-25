@@ -5,6 +5,7 @@
 // `split_requests_for_mdts`, `validate_o_direct_requests`, `pad_count_mod8` and `CqeBatchTracker` are the C++ itself. That a
 // read stays in the buffer is `is_in_slab_locked` there, a private member, so `split` below repeats it.
 #include "ds41_engram_uring.hpp"
+#include "ds41_pack.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -111,6 +112,154 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // bind_experts_with_prefix tracks hybrid scales per matrix. The mover requires one
+    // encoding across all three matrices of every expert. Count each kind independently.
+    const auto scales = [&](uint32_t experts, const Words& kinds) {
+        in.insert(in.end(), {8, experts, uint32_t(kinds.size())});
+        in.insert(in.end(), kinds.begin(), kinds.end());
+        const uint64_t need = uint64_t(experts) * 3;
+        uint32_t answer = 0;
+        if (need && kinds.size() == need) {
+            if (uint64_t(std::count(kinds.begin(), kinds.end(), ds41::pack::DTYPE_F8_E8M0)) == need) answer = 1;
+            if (uint64_t(std::count(kinds.begin(), kinds.end(), ds41::pack::DTYPE_SCALE_HYB)) == need) answer = 2;
+        }
+        wanted.push_back(answer);
+        ends.push_back(wanted.size());
+    };
+    scales(0, {});
+    scales(0, {3, 3, 3});
+    scales(1, {});
+    scales(1, {3});
+    scales(1, {5, 5});
+    scales(1, {3, 3, 3, 3});
+    scales(1, Words(6, 5));
+    scales(2, {3, 3, 3});
+    scales(1, {3, 3, 3});
+    scales(1, {5, 5, 5});
+    scales(2, Words(6, 3));
+    scales(2, Words(6, 5));
+    scales(2, {3, 3, 3, 5, 5, 5});
+    scales(1, {5, 3, 5});
+    scales(1, {3, 4, 3});
+    scales(1, {4, 4, 4});
+    scales(~uint32_t(0), {5, 5, 5});
+    scales(0x55555556u, {3, 3}); // Three times this count wraps to two in 32 bits.
+    scales(384, Words(384 * 3, 3));
+    Words layer(384 * 3, 5);
+    scales(384, layer);
+    layer.back() = 3;
+    scales(384, layer);
+    layer.back() = ~uint32_t(0);
+    scales(384, layer);
+    // Walk to the next tensor boundary in wide arithmetic so neither padding nor size can wrap.
+    const auto place = [&](uint64_t end, uint64_t bytes, uint64_t room) {
+        in.push_back(7); put(in, end); put(in, bytes); put(in, room);
+        unsigned __int128 begin = end;
+        while (begin % 256) ++begin;
+        const auto after = begin + bytes;
+        const bool fits = bytes && after <= room;
+        wanted.push_back(fits);
+        if (fits) { put(wanted, uint64_t(begin)); put(wanted, uint64_t(after)); }
+        ends.push_back(wanted.size());
+    };
+    const uint64_t last = ~uint64_t(0);
+    place(0, 0, 0);
+    place(256, 0, 512);
+    place(0, 1, 1);
+    place(1, 1, 255);
+    place(255, 1, 256);
+    place(255, 1, 257);
+    place(256, 1, 257);
+    place(257, 1, 256);
+    place(257, 1, 513);
+    place(87936, 5898240, 5986304);
+    place(87936, 5898240, 5986303);
+    place((1ull << 32) - 1, 1ull << 32, 1ull << 33);
+    place(0, last, last);
+    place(1, last, last);
+    place(last - 255, 255, last);
+    place(last - 255, 256, last);
+    place(last - 254, 1, last);
+    place(last, 1, last);
+    // Find the smallest admissible eviction count by trying all available counts.
+    for (uint32_t room = 0; room <= 4; ++room)
+        for (uint32_t used = 0; used <= 5; ++used)
+            for (uint32_t misses = 0; misses <= 5; ++misses)
+                for (uint32_t spare = 0; spare <= 5; ++spare) {
+                    in.insert(in.end(), {6, room, used, misses, spare});
+                    auto at = wanted.size();
+                    wanted.push_back(0);
+                    if (used <= room && spare <= used)
+                        for (uint32_t n = 0; n <= spare; ++n)
+                            if (used - n + misses <= room) {
+                                wanted[at] = 1;
+                                wanted.push_back(n);
+                                break;
+                            }
+                    ends.push_back(wanted.size());
+                }
+    // The order of misses and of possible victims. A protected key must never occur in the result.
+    const auto outside = [&](const Words& keys, const Words& keep) {
+        in.push_back(5);
+        for (const auto* list : {&keys, &keep}) {
+            in.push_back(list->size());
+            in.insert(in.end(), list->begin(), list->end());
+        }
+        const auto count = wanted.size();
+        wanted.push_back(0);
+        for (auto key : keys)
+            if (std::find(keep.begin(), keep.end(), key) == keep.end()) {
+                ++wanted[count];
+                wanted.push_back(key);
+            }
+        ends.push_back(wanted.size());
+    };
+    outside({}, {});
+    outside({}, {23});
+    outside({23, 25}, {});
+    outside({25, 23, 24, 23, 25}, {23, 23});
+    outside({0, 383, 384, 15359, ~uint32_t(0)}, {0, 384, ~uint32_t(0)});
+    outside({7, 9, 8}, {8, 7, 9});
+    outside({5, 6, 7}, {19, 7, 5});
+    // The three scale row encodings. W2 has 18 columns on four ranks and 36 on two.
+    const auto row = [&](uint32_t mode, uint32_t columns, uint64_t room, uint64_t len) {
+        in.insert(in.end(), {4, mode, columns}); put(in, room);
+        put(wanted, len);
+        ends.push_back(wanted.size());
+    };
+    row(0, 160, 161, 161);
+    row(0, 160, 160, 0);
+    row(1, 160, 22, 22);
+    row(2, 160, 42, 42);
+    row(1, 18, 5, 5);
+    row(1, 18, 4, 0);
+    row(2, 18, 7, 7);
+    row(1, 36, 7, 7);
+    row(2, 36, 11, 11);
+    row(2, 36, 10, 0);
+    row(3, 36, 100, 0);
+    row(0, ~uint32_t(0), 1ull << 32, 1ull << 32);
+    // Rank packs have 64 KiB blocks. Include the blocks of the first and last byte touched.
+    const auto cover = [&](uint64_t start, uint32_t bytes, uint64_t end, uint64_t first, uint64_t len) {
+        in.push_back(3); put(in, start); in.push_back(bytes); put(in, end);
+        wanted.push_back(len != 0);
+        if (len) { put(wanted, first); put(wanted, len); }
+        ends.push_back(wanted.size());
+    };
+    const uint64_t block = 65536, high = ~uint64_t(0) - (block - 1);
+    cover(0, 0, block, 0, 0);
+    cover(0, 1, block - 1, 0, 0);
+    cover(block, 1, block, 0, 0);
+    cover(block - 1, 1, block, 0, block);
+    cover(block - 1, 2, block, 0, 0);
+    cover(block - 1, 2, 2 * block, 0, 2 * block);
+    cover(block, block, 2 * block, block, block);
+    cover(67072, 2949120, 8978432, block, 46 * block);
+    cover(67072, 1474560, 4521984, block, 23 * block);
+    cover(65535, ~uint32_t(0), 1ull << 33, 0, (1ull << 32) + block);
+    cover(high - 1, 1, high, high - block, block);
+    cover(high - 1, ~uint32_t(0), high, 0, 0);
+    cover(~uint64_t(0), 1, high, 0, 0);
     for (size_t i = 0; i < count; ++i) {
         switch (below(3)) {
             case 0: split(in, wanted); break;
@@ -134,7 +283,7 @@ int main(int argc, char** argv) {
     const int status = pclose(program);
     std::remove(name.c_str());
     size_t wrong = 0, start = 0;
-    for (size_t i = 0; i < count; start = ends[i++])
+    for (size_t i = 0; i < ends.size(); start = ends[i++])
         for (size_t at = start; at < ends[i]; ++at)
             if (at >= got.size() || got[at] != wanted[at]) {
                 if (wrong++ < 5) std::printf("question %zu: word %zu is %u, and not %u\n", i, at - start, at < got.size() ? got[at] : 0, wanted[at]);
@@ -142,6 +291,6 @@ int main(int argc, char** argv) {
             }
     if (got.size() != wanted.size() || status) ++wrong;
     std::printf("%zu questions: %zu cuts with %zu pieces, %zu of them refused, and %zu batches, %zu of them good, with %zu bad answers; exit %d: %zu wrong\n",
-                count, cuts, pieces_seen, refused, batches, good, bad_answers, status, wrong);
+                ends.size(), cuts, pieces_seen, refused, batches, good, bad_answers, status, wrong);
     return wrong != 0;
 }

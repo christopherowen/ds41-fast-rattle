@@ -442,7 +442,8 @@ for size, kernel in ((1, '1, true'), (4, '4, false'), (6, '6, true'), (8, '8, fa
         if rows > 1: b['x_rest'][rows - 1, 5] = 0x7F80; b['most'][0] = order_f32(50)
         grid, block = (tokens // 4 + 1, (32, 4)) if few else (tokens // 64 + 2, 384 if size == 48 else 256); given = [k for k in b if k not in ('logits', 'most')]
         return b, Call(f'pb_cert_base_{"gemv" if few else "mma"}_kernel<{kernel}>', grid, block, [*b, rows, layout(tokens)]), Call(f'bound_{"few" if few else "many"}_{size}', grid, block, [*map(Slice, given), *out(b, 'logits'), Slice('most')])
-    test(f'bound_{"few" if size <= 8 else "many"}_{size}', cases=[dict(rows=size), dict(rows=size if kernel.endswith('true') else size * 3 // 4 - 1, tokens=60)], flips=12)(make)
+    test(f'bound_{"few" if size <= 8 else "many"}_{size}', cases=[dict(rows=size), dict(rows=size if kernel.endswith('true') else size * 3 // 4 - 1, tokens=60)], flips=12,
+         named='the C++ computes the room of the last row too, whose logits aren\'t finite, and then takes infinity as the port does')(make)
 
 
 # ---------------------------------------------------------------- likely.rs

@@ -219,3 +219,44 @@ one.position < LONGEST
 0 < one.depth && one.depth <= count
 =>
 one.depth <= count
+----
+    if !answer_fits(&answer) {
+        return Taken::Wrong;
+    }
+
+=>
+    if !answer_fits(&answer) {
+        return if from.len() < 1000 { Taken::More(1000) } else { Taken::Wrong };
+    }
+----
+Order::RunScored { .. } => 48,
+=>
+Order::RunScored { .. } => 5,
+----
+Answer::Scored { .. } => 48,
+=>
+Answer::Scored { .. } => 3,
+----
+words.len() <= 576
+=>
+words.len() < 576
+----
+consistent(*token, wide(words, 1))
+=>
+consistent(*token, wide(words, 0))
+----
+let [token, _, _, rest @ ..] = words else { return words.len() == 0 };
+=>
+let [token, _, _, rest @ ..] = words else { return true };
+----
+Order::RunScored { .. } => false,
+=>
+Order::RunScored { .. } => true,
+----
+Order::RunScored { .. } => true,
+=>
+Order::Run { .. } => true,
+----
+Answer::Scored { words } => scored_rows(words.as_slice()),
+=>
+Answer::Scored { words } => true,

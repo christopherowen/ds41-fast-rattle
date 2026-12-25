@@ -1,5 +1,7 @@
 -- Which parts run together, and whose the tokens are. Start at `all_parts` and `is_fine`, and then `place`.
 
+pub mod Scored
+pub mod Lemmas
 pub mod Turn
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌

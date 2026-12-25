@@ -1,6 +1,8 @@
+from Rattle.masks.specs.Reduced use row_consistent
 -- The words of each order and each answer, and which the two sides take.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Likely, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, wide, wide_words, word
 from RattleGenerated.Prelude use cond, leb, ⊤
@@ -152,6 +154,7 @@ order_fits (Order.Map slabs) = short (length slabs) && (ltb 0 (length slabs) && 
 order_fits (Order.Unmap slabs) = short (length slabs) && (ltb 0 (length slabs) && above 0 slabs)
 order_fits Order.Warm = true
 order_fits (Order.Run _ asked work) = short (length asked) && (short (length work) && each_fits asked_fits asked)
+order_fits (Order.RunScored _ asked work) = short (length asked) && (short (length work) && each_fits asked_fits asked)
 order_fits (Order.Draft count slots) =
     leb 1 count && (leb count 8 && (short (length slots)
       && (once (each_of drafting_slot slots) && each_fits (drafting_fits count) slots)))
@@ -183,6 +186,7 @@ kind (Order.Map _) = 2
 kind (Order.Unmap _) = 3
 kind Order.Warm = 4
 kind (Order.Run _ _ _) = 5
+kind (Order.RunScored _ _ _) = 48
 kind (Order.Draft _ _) = 6
 kind (Order.Shorten _) = 7
 kind (Order.Fork _ _ _) = 8
@@ -223,6 +227,8 @@ body (Order.Map slabs) = list_words slabs
 body (Order.Unmap slabs) = list_words slabs
 body Order.Warm = []
 body (Order.Run as_many asked work) =
+    [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
+body (Order.RunScored as_many asked work) =
     [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
 body (Order.Draft count slots) = [ count, length slots ] ++ each_words drafting_words slots
 body (Order.Shorten slots) = length slots ∷ each_words cut_words slots
@@ -302,8 +308,11 @@ read_order kind words =
     (cond (eqb kind 15) (Order.Choose (read_each read_sampling 7 one (drop 1 words)))
     (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
     (cond (eqb kind 32) Order.Experts
+    (cond (eqb kind 48)
+      (Order.RunScored (not (eqb one 0)) (read_each read_asked 6 two (drop 2 words))
+        (read_list (each_rest 6 two (drop 2 words))))
     (cond (eqb kind 56) (Order.Follow one two three)
-      Order.Stop)))))))))))))))))
+      Order.Stop))))))))))))))))))
 
 -- ## Answers
 
@@ -336,6 +345,7 @@ experts_fit count = ltb 0 count && (leb count 1536 && eqb (count % 24) 0)
 abbrev pub lists_short : Answer → Bool
 lists_short Answer.Done = true
 lists_short Answer.Full = true
+lists_short (Answer.Scored words) = leb (length words) 576
 lists_short (Answer.Tokens tokens) = short (length tokens)
 lists_short (Answer.Drafts tokens sure seen others after) =
     short (length tokens) && (short (length sure) && (short (length seen)
@@ -363,6 +373,7 @@ read_pairs (word ∷ rest) = expert_of (word % 65536) ∷ expert_of (word / 6553
 abbrev pub answer_words : Answer → List ℕ
 answer_words Answer.Done = []
 answer_words Answer.Full = []
+answer_words (Answer.Scored words) = words
 answer_words (Answer.Tokens tokens) = length tokens ∷ options_words tokens
 answer_words (Answer.Drafts tokens sure seen others after) =
     (length tokens ∷ options_words tokens) ++ (list_words sure ++ (list_words seen
@@ -370,7 +381,15 @@ answer_words (Answer.Drafts tokens sure seen others after) =
 answer_words (Answer.Failed why) = text_words why
 answer_words (Answer.Experts experts) = (length experts / 2) ∷ paired experts
 
+abbrev pub scored_rows : List ℕ → Bool
+scored_rows [] = true
+scored_rows [ _ ] = false
+scored_rows [ _, _ ] = false
+scored_rows (token ∷ low ∷ high ∷ rest) =
+    row_consistent token (low + 4294967296 * high) && scored_rows rest
+
 abbrev pub in_vocabulary : Answer → Bool
+in_vocabulary (Answer.Scored words) = scored_rows words
 in_vocabulary (Answer.Tokens tokens) = each_fits token_fits tokens
 in_vocabulary (Answer.Drafts tokens _ _ others after) =
     each_fits token_fits tokens && (each_fits likely_fits others && each_fits likely_fits after)
@@ -389,11 +408,13 @@ abbrev pub Sized : Answer → Type 0
 Sized (Answer.Drafts _ sure seen others after) =
     AreWords sure × AreWords seen × Are_likely others × Are_likely after
 Sized (Answer.Failed why) = AreBytes why
+Sized (Answer.Scored words) = AreWords words
 Sized _ = ⊤
 
 abbrev pub answer_kind : Answer → ℕ
 answer_kind Answer.Done = 1
 answer_kind Answer.Full = 2
+answer_kind (Answer.Scored _) = 48
 answer_kind (Answer.Tokens _) = 3
 answer_kind (Answer.Drafts _ _ _ _ _) = 4
 answer_kind (Answer.Failed _) = 5
@@ -401,6 +422,10 @@ answer_kind (Answer.Experts _) = 32
 
 abbrev pub answer_message : Answer → List ℕ
 answer_message answer = answer_kind answer ∷ length (answer_words answer) ∷ answer_words answer
+
+-- How many bytes an answer has that begins with these: its head has eight, and says how many words come after it.
+abbrev pub announced : List ℕ → ℕ
+announced from_ = cond (ltb (length from_) 8) 8 (8 + 4 * of_little_endian (take 4 (drop 4 from_)))
 
 abbrev pub read_drafts : List ℕ → Answer
 read_drafts words =
@@ -417,10 +442,12 @@ read_answer kind words =
     (cond (eqb kind 4) (read_drafts words)
     (cond (eqb kind 5) (Answer.Failed (read_text words))
     (cond (eqb kind 32) (Answer.Experts (read_pairs (read_list words)))
-      Answer.Done))))
+    (cond (eqb kind 48) (Answer.Scored words)
+      Answer.Done)))))
 
 abbrev pub gives_more : Order → Bool
 gives_more (Order.Run _ _ _) = true
+gives_more (Order.RunScored _ _ _) = true
 gives_more (Order.Draft _ _) = true
 gives_more (Order.Choose _) = true
 gives_more Order.Experts = true
@@ -468,9 +495,14 @@ abbrev pub asks_experts : Order → Bool
 asks_experts Order.Experts = true
 asks_experts _ = false
 
+abbrev pub wants_scores : Order → Bool
+wants_scores (Order.RunScored _ _ _) = true
+wants_scores _ = false
+
 abbrev pub suits : Order → Answer → Bool
 suits order Answer.Done = not (gives_more order)
 suits order Answer.Full = may_be_full order
+suits order (Answer.Scored _) = wants_scores order
 suits order (Answer.Tokens tokens) = tokens_suit order (length tokens)
 suits order (Answer.Drafts tokens sure seen others after) =
     drafts_suit order others (Answer.Drafts tokens sure seen others after)

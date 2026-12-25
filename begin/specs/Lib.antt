@@ -220,12 +220,12 @@ Best_of Offers all count (Some best) =
 -- What `resume` has to know of a slot. One that waits itself, or has another salt, lends nothing.
 abbrev pub donor_for : Past → (held : ℕ) (text : List ℕ) (salt limit : ℕ) → Option Job → Donor
 donor_for _ _ _ _ _ None = record {
-  tokens = []; most = 0; done = 0; next = 0; next_as_full = false; entries = Ready 0; same_class = 0;
+  tokens = record { now = [] }; most = 0; done = 0; next = 0; next_as_full = false; entries = Ready 0; same_class = 0;
 }
 donor_for past held text salt limit (Some job) =
     let done = cond (eqb past.again 0) held past.again in
     record {
-      tokens = take job.prompt text;
+      tokens = record { now = take job.prompt text };
       most = cond (past.waits || not (eqb past.salt salt)) 0 limit;
       done = done;
       next = past.until - done;

@@ -2,4 +2,6 @@
 
 pub mod Follow
 pub mod Guide
+pub mod Passes
+pub mod Reports
 pub mod Then

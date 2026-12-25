@@ -4,7 +4,10 @@ rattle_library(
     name = "forwards",
     deps = [
         "//accept",
+        "//masks",
         "//pool",
+        "//stage",
+        "//wire",
         "//serve",
         "@rattle//library/std",
     ],

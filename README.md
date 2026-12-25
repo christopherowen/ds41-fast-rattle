@@ -4,11 +4,11 @@ A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA en
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
 function states what it does, and the build fails unless a proof shows that it does that.
 
-**This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
-served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
-on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's trees of drafts, its pictures, and answers by a grammar.
+**It runs on four Sparks at a switch, with the real weights and for plain text, since 25 December 2026.** At temperature 0
+[it gives the same answers as ds41-fast without drafts](#on-four-sparks), and both have the same numbers after each layer.
+It is slower than ds41-fast so far. That was c0ad21c1. The engine's drafts and `/v1/responses` came after that, and haven't
+run on a Spark yet. What isn't there: the engine's trees of drafts, its pictures, and answers by a grammar. In a ring of
+cables it has only run with stand-ins.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
@@ -29,7 +29,7 @@ What there is:
 | `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
-| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
+| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them. It also says when asking is in vain, so that a request that waits isn't planned again in each pass | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
@@ -41,12 +41,14 @@ What there is:
 | `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
 | `crew` | One order at a time, the same on all ranks: what rank 0 sends, what each other rank gives its mover, and when an order is done. The movers of any two ranks were given the same, but for `Load`, and for slabs that one of them had no memory for | Proved |
 | `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
-| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has never run on a Spark |
+| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has [run on four Sparks](#on-four-sparks) |
 | `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
+| `parcel` | Lists of texts and numbers as bytes, for the pipes to programs that read requests. Whatever is written is read back the same, however a pipe cuts the bytes, and anything after the end is refused. No program uses it yet | Proved |
 | `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
-| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
-| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
+| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported. The passes for plain text have [run on four Sparks](#on-four-sparks) |
+| `mover-pack` | Says before a start whether the mover can take a pack of weights, and why not. It is the mover's own code for that, without a GPU | [Tested](mover-pack/README.md) with made-up packs, and run on the real ones of all four ranks |
+| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and [on four Sparks](#on-four-sparks) at a switch |
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
 | `copies` | Drafts that are copied from a slot's own text: `find` takes what comes after the longest of the last 16 places that end as the text does, within the last 65,536 tokens. The copy stands in the text, and up to 64 tokens before it are the same as at the end | Proved |
 | `shares` | How the rows of a pass are shared among slots: `share` gives each slot some of its up to eight drafts. No other way to share them, with a number of rows that the GPU has a form for, brings more tokens for its time. A pass never has more than 192 rows, or more than it may have | Proved |
@@ -84,6 +86,7 @@ What there is:
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
+| `gates` | Which BF16 compressor gates have one score or 512 per token, and the exact byte range of the scores of any rows | Proved for the layout model. The mover computes the offsets in Rust |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
 | `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original | Proved |
@@ -120,6 +123,31 @@ What does have to be right: the claim itself (a program's folder `claim` and the
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
 arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
 research preview that its authors say isn't maintained or audited.
+
+**The claim is about Linux with pages of 64 KiB**, as in NVIDIA's kernels whose names end in `-64k`. A Spark may also run one
+with pages of 4 KiB (`getconf PAGESIZE` says which), as the four of the next section did. The same executable runs there,
+and that is tested, but the proof about its machine code doesn't cover it. The proofs of the Rattle code don't depend on it.
+
+## On four Sparks
+
+On 25 December 2026 four Sparks at a switch ran this and ds41-fast at `d29e908` one after the other: driver 580.196.07, kernel
+7.0.0-1027-nvidia, the packs of version 1214, 8 slots, 1,048,576 tokens, no drafts (`DS41_SPEC_K=0`), temperature 0. Both had
+the [digests](tests/digests/README.md) of each layer. ds41-fast kept no prompts (`DS41_PREFIX_PARK=0`), and this one did.
+
+| | Real weights | Made-up weights |
+| :--- | :--- | :--- |
+| Answers, whole | 56 of 56 the same | 90 of 90 the same |
+| One client: prompts from 1 to 8,000 tokens (made-up: 16,000), and what follows them | Each row that has a digest is the same after each layer, on each rank | The same |
+| 4 and 8 clients at once (made-up: 2, too) | The answers are the same. Rows were only compared if both programs ran that prompt alone in a pass, and these are the same | The same |
+| [Long prompts that begin alike](docs/running.md#long-prompts-that-begin-alike), of 8,001 to 9,204 tokens | 8 of 8 answers the same, with 2,816 to 8,001 tokens reused in four of them. Each row that ds41-fast has a digest of is the same here | not run |
+| From `start.sh` to the first answer | 40 and 42 seconds | 33 seconds |
+
+The engine was 47e620e7…, the mover with digests 38dbb8f8…. `tests/digests/all.py` compared the rows. What this doesn't show:
+
+- Rows that have [no digest](tests/digests/README.md#what-it-doesnt-see): those of passes with more than one slot, and all but a
+  rank's last 128 in a pass.
+- How fast it is. It is slower than ds41-fast without drafts, mostly between two passes, and ds41-fast is faster still with drafts.
+- A ring of cables, more than 8 slots, hours of work, and a kernel with pages of 64 KiB. These four had 4 KiB.
 
 ## What was checked
 
@@ -179,6 +207,7 @@ research preview that its authors say isn't maintained or audited.
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
 | `masks` | `StagedGrammarMasks` and how the C++ sends them | 240,000 messages, right and spoiled, all the same but for 345 with a flag that only the C++ takes |
+| `masks` | `check_sampled_row` and whether a fault puts shared entries in doubt | 2,496 cases with 416 distinct inputs, all the same in the Rattle interpreter |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
 middle of files of thousands of lines. `share` and `lead` differ from the C++ on purpose. For all but `accept`, and for
@@ -244,8 +273,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | :--- | :--- | :--- |
 | `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
 | `admit` | 95 of 95, older rule | |
-| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
-| `begin` | 50 of 50, older rule | |
+| `resume` | 59 of 59 | |
+| `begin` | 50 of 50, older rule | There are 52 bugs now, and the two new ones are refused by today's rule |
+| `slabs` | 14 of 14 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
 | `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
@@ -255,14 +285,15 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 25 of 25 | 21 ran before the slots had their marks |
+| `drive` | 29 of 29 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
+| `pipes` | 9 of 9 | |
 | `lead` | 18 of 18 | |
 | `stage` | 71 of 71 | 64 ran before the slots had their marks |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `orders` | 48 of 48 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
@@ -275,7 +306,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
 | `talks` | 20 of 20 | |
-| `links` | 61 of 61, older rule | |
+| `links` | 69 of 69 | |
+| `cards` | 35 of 35 | |
+| `crew` | 45 of 45 | |
+| `settings` | 15 of 15 | One got through at first: `--map none` could have been read as a file of that name. The contract says now that it means no file |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
@@ -305,7 +339,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `wire` | 53 of 53, older rule | |
 | `schema` | 43 of 43, older rule | |
 | `grammar` | 47 of 47, older rule | |
-| `masks` | 35 of 35, older rule | |
+| `masks` | 10 of 10 for sampled scores | 35 of 35 before these, by the older rule and not repeated |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -317,8 +351,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
   calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
   in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
-- 62 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks missed 17 of them at first and were
-  made sharper. Now they find all.
+- 80 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks find all 36 in `mover-disk` and 43 of
+  the 44 in `mover-ring`. The one they miss changes no result, from reading the code: in a ring of cables a rank then
+  writes to the opposite one as soon as one neighbour's part is there, and not both (`in_two_phases`). Only the time
+  differs. Three others got through until 25 December. One of them gave a wrong result if a rank reads its slot late.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
@@ -329,7 +365,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   barrier orders any two accesses that could race. It orders memory at least as strictly as the C++, and waits for the kernel
   before it where the C++ does.
 
-- The ARM64 executables under the kernel that the Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
+- The ARM64 executables under a kernel that Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
   emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
   as another rank. Each gave the same as on x86-64.
 
@@ -381,7 +417,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
-- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with the Sparks' kernel, 7.0.0-1019-nvidia-64k, and
+- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with a kernel of the Sparks, 7.0.0-1019-nvidia-64k, and
   its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
 
   | Test | Passed | Failed | Cut off |
@@ -493,7 +529,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

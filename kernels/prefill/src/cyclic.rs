@@ -12,7 +12,8 @@
 //! The paths are those of ds41-fast's include and src/runtime, at the commit in upstreams.json.
 
 use crate::unknown;
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{NOTHING, Quad, are_experts, put};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
 
 /// 16-byte words of a row of the four streams, and of one with its four mixes.
@@ -290,16 +291,19 @@ pub mod kernels {
 
     /// `rt_cyclic4_unpack_moe_ag_kernel` (ds41_prefill_cyclic4_ced.cuh:508): the MoE's input, its scales, and each
     /// row's 6 experts and their weights, out of the ranks' `stride` packed rows each.
+    ///
+    /// After a fault of the ring, old bytes can be here. The C++ copies them. Here a row whose experts can't be a row's
+    /// gets the first six and weights of zero, so that no kernel waits for good, and `bad` gets its number plus one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 1332 * stride, codes.len() == 320 * rows, scales.len() == 10 * rows, experts.len() == 6 * rows,
-        weights.len() == 6 * rows, rows <= grid.x,
+        weights.len() == 6 * rows, bad.len() == 1, rows <= grid.x,
     ))]
-    #[verify(no_oob_idx(codes, scales, experts, weights), disjoint_writes(codes, scales, experts, weights))]
+    #[verify(no_oob_idx(codes, scales, experts, weights, bad), disjoint_writes(codes, scales, experts, weights))]
     pub fn unpack_routed(
-        packed: &[u128], codes: &mut [u128], scales: &mut [u128], experts: &mut [u32], weights: &mut [u32], offset: u32,
-        rows: u32, stride: u32,
+        packed: &[u128], codes: &mut [u128], scales: &mut [u128], experts: &mut [u32], weights: &mut [u32],
+        bad: &[SystemAtomicU32], offset: u32, rows: u32, stride: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -316,8 +320,18 @@ pub mod kernels {
             scales[row * 10 + lane] = packed[from + 320 + lane];
         }
         if lane < 6 {
-            experts[row * 6 + lane] = (packed[from + 330 + lane / 4] >> (lane % 4 * 32)) as u32;
-            weights[row * 6 + lane] = (packed[from + 330 + (lane + 6) / 4] >> ((lane + 6) % 4 * 32)) as u32;
+            let (first, last) = (packed[from + 330], packed[from + 331]);
+            let fine = are_experts(
+                first as u32, (first >> 32) as u32, (first >> 64) as u32, (first >> 96) as u32, last as u32,
+                (last >> 32) as u32,
+            );
+            let expert = (packed[from + 330 + lane / 4] >> (lane % 4 * 32)) as u32;
+            let weight = (packed[from + 330 + (lane + 6) / 4] >> ((lane + 6) % 4 * 32)) as u32;
+            experts[row * 6 + lane] = if fine { expert } else { lane as u32 };
+            weights[row * 6 + lane] = if fine { weight } else { 0 };
+            if !fine && lane == 0 {
+                bad[0].store(row as u32 + 1, Relaxed);
+            }
         }
     }
 

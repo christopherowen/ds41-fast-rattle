@@ -37,11 +37,13 @@ def project_and_norm(l):
 @same.launch('rt_mhc_split_sinkhorn_kernel')
 def balance_mixes(l):
     # The factors and offsets are f32 (type 0). The mixes are whole, or in 40 parts and not scaled yet.
+    if l[9] == '0': l.not_read('whole mixes have no parts and are scaled already', 10, 11)
     mixes, factors, f, offsets, o, before, after, matrix, rows, split, scales, parts = l.arguments
     assert (f, o) == ('0', '0')
     m = int(rows)
     if split == '0':
-        given = [mixes, 24 * m, *same.nothing, *same.nothing]
+        # The C++ doesn't look at the count of parts then. The port goes by it, and at 0 the numbers are whole.
+        given, parts = [mixes, 24 * m, *same.nothing, *same.nothing], 0
     else:
         assert (parts, split) == ('40', mixes)
         given = [*same.nothing, split, 240 * m, scales, m]
@@ -49,6 +51,7 @@ def balance_mixes(l):
 
 @same.launch('rt_mhc_prefill_premix_kernel')
 def mix_and_quantize(l):
+    if l[13] != '1': l.not_read('it writes this only if the last argument asks for it', 8)
     (streams, output, shares, crossed, weighed, norm, out, scale, input, codes, scales, rows, epsilon,
      whole) = l.arguments
     assert epsilon == EPSILON
@@ -63,6 +66,8 @@ def mix_and_quantize(l):
 
 @same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
 def mix_norm_quantize(l):
+    if l[8] == '0': l.built_in('no codes, so no scales', {9: 0})
+    else: l.built_in('it has no variant that waits', {'<0>': 'false'})
     streams, weighed, norm, is_bf16, out, rows, width, epsilon, codes, scales, before = l.arguments
     assert (is_bf16, int(width), epsilon, before) == ('1', ROW, EPSILON, '0')
     m = int(rows)
@@ -83,6 +88,7 @@ def update_streams(l):
 
 @same.launch('rt_mhc_post_update_next_fused_p13e_kernel')
 def update_mix_project(l):
+    l.not_read('it is for the packed rows, and there are none', 18)
     (streams, output, shares, crossed, weighed, function, norm, out, mixes, input, codes, scales, rows, width, epsilon,
      whole, bands, packed, _) = l.arguments
     assert (l.template, int(width), epsilon) == (['false', 'true'], ROW, EPSILON)

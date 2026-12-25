@@ -4,6 +4,11 @@
 //! A row is known by its token, one of `TOKENS`. It has the numbers 1 and -1, and goes through all layers without a
 //! change, since all sums over the ranks are 0 here. The matrices have a few numbers in each row. Those of all layers
 //! are the same ones, and the file has them once.
+//!
+//! If the ranks share the rows, each works out all of attention for its own ones, or puts together what the four have
+//! made. That is 0 too: the quarters of `join` are the same but for `JOIN`, and those of `out` but for `OUT`. In such a
+//! pass a rank also gets the keys of the others' rows, and here these are its own ones, turned by its own positions. So
+//! the weights for these passes read nothing of what is turned. For all others, whatever isn't turned back shows.
 
 use mover::check;
 use mover::error::{During, Result};
@@ -31,6 +36,14 @@ const OPENED: f32 = 10.0;
 const ASKED: f32 = 4096.0;
 /// The outputs of this rank's heads that a quarter of the last matrix reads.
 const JOINED: usize = 8192;
+const READ: usize = JOINED / RANKS;
+/// What each quarter of `join` is multiplied with, as a power of two, and each one of `out`. If a rank does all heads,
+/// the four add up to 0: 1 - 1 + 2 - 2. So they do if it gets four times what it has made itself. But a rank that takes
+/// another one's quarter in a decode pass makes other numbers.
+const JOIN: [i32; RANKS] = [0, 0, 1, 1];
+const OUT: [f32; RANKS] = [1.0, -1.0, 1.0, -1.0];
+/// The numbers of a key from here on are turned by its position.
+const TURNED: usize = HEAD_WIDTH - 64;
 /// Eight heads share a matrix on the way back to a row.
 const TOGETHER: usize = 8;
 const IN_A_GROUP: usize = TOGETHER * HEAD_WIDTH;
@@ -76,6 +89,39 @@ impl Sparse {
         };
         let of = |row| (0..count).map(|n| value(row, n)).collect();
         Self { columns, rows: (0..rows).map(of).collect(), powers: (0..rows).map(power).collect() }
+    }
+
+    /// The same without the columns that have the turned numbers of a head. It takes others instead.
+    fn without_turned(mut self) -> Self {
+        for row in &mut self.rows {
+            for at in 0..row.len() {
+                while row[at].0 % HEAD_WIDTH >= TURNED || row[..at].iter().any(|its| its.0 == row[at].0) {
+                    row[at].0 -= HEAD_WIDTH - TURNED;
+                }
+            }
+        }
+        self
+    }
+
+    /// Four times the same rows, times a power of two each.
+    fn four_high(self, powers: [i32; RANKS]) -> Self {
+        let times = |by: i32| move |&(column, value): &(usize, f32)| (column, value * (by as f32).exp2());
+        let four = |by: i32| self.rows.iter().map(move |row| row.iter().map(times(by)).collect());
+        let rows = powers.into_iter().flat_map(four).collect();
+        let powers = powers.into_iter().flat_map(|by| self.powers.iter().map(move |power| power + by)).collect();
+        Self { columns: self.columns, rows, powers }
+    }
+
+    /// Four times the same columns, times 1 or -1 each.
+    fn four_wide(self, signs: [f32; RANKS]) -> Self {
+        let columns = self.columns;
+        let four = |row: &Vec<(usize, f32)>| {
+            let part = |(at, sign): (usize, f32)| {
+                row.iter().map(move |&(column, value)| (at * columns + column, sign * value))
+            };
+            signs.into_iter().enumerate().flat_map(part).collect()
+        };
+        Self { columns: RANKS * columns, rows: self.rows.iter().map(four).collect(), powers: self.powers.clone() }
     }
 
     /// Row by row the same number, a power of two, in the column that `at` names.
@@ -167,7 +213,7 @@ fn asked(at: usize) -> usize {
 /// All matrices that count here. A head asks for its own row's key, `ASKED` times. Keys are turned by their positions,
 /// so those of the other rows fit so much less that nothing is left of them, although the rows are of the same token.
 pub struct Made {
-    rank: usize,
+    pub rank: usize,
     /// A quarter of its rows starts with a quarter of the rows of `keys`.
     queries: Sparse,
     /// Makes the keys of all heads the queries too.
@@ -180,21 +226,24 @@ pub struct Made {
 }
 
 impl Made {
-    pub fn new(rank: usize) -> Self {
+    /// For passes whose rows the ranks share, or for all others.
+    pub fn new(rank: usize, shared: bool) -> Self {
         // One number, so that all are 1 or -1 and the norm leaves them.
         let keys = Sparse::new("keys", HEAD_WIDTH, HIDDEN, 1, |_| 0, HIDDEN, |_| 0);
         let mut queries = Sparse::new("queries", QUERY, HIDDEN, 3, |_| 0, HIDDEN, |_| 0);
         for (at, row) in keys.rows.iter().enumerate() {
             queries.rows[asked(at)].clone_from(row);
         }
+        let join = Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0);
+        let join = if shared { join.without_turned() } else { join };
         Self {
             rank,
             queries,
             heads: Sparse::one(HEADS * HEAD_WIDTH, QUERY, ASKED, |row| asked(row % HEAD_WIDTH)),
             keys,
-            join: Sparse::new("join", JOINED, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0),
+            join: join.four_high(JOIN),
             // Three numbers for what each rank reads of it.
-            out: Sparse::new("out", HIDDEN, JOINED, 3 * RANKS, |_| 0, JOINED, |row| (row / SCALED % 3) as i32 - 1),
+            out: Sparse::new("out", HIDDEN, READ, 3, |_| 0, READ, |row| (row / SCALED % 3) as i32 - 1).four_wide(OUT),
             shared: Expert::new("shared", SCALED),
             experts: (0..KINDS).map(|kind| Expert::new(&format!("expert {kind}"), 1)).collect(),
         }

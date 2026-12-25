@@ -28,7 +28,7 @@ constexpr u32 kLayers = 40, kSourceLayer[kSources] = {2, 8, 14, 20};
 constexpr u32 kPage = 64;                    // entries of a page
 constexpr u32 kReach = 2541;                 // rows that a row depends on, with itself, in 20 layers
 constexpr u32 kVocabulary = 129280, kLongest = 1u << 20;
-constexpr u32 kNoToken = 2, kImage = 129264;  // what stands for a token before the first one, and a row of an image
+constexpr u32 kNoToken = 2, kImage = 129264;  // what stands for a token before the first one, and for a row of an image
 constexpr u32 kAbsent = ~0u;
 
 inline u64 mix(u64 a, u64 b) {
@@ -94,7 +94,10 @@ inline u64 share_of(int rank, u64 state, u32 at, const Sample &sample) {
     if (sample[2] << 1) for (u32 word : sample) noise = mix(noise + at, word);
     return mix(mix(state, rank), noise);
 }
-inline u32 token_of(u64 sum, u32 words) { return sum % words; }
+// One token in `image`, if that isn't 0, is that of an image's rows. A model can write it as any other.
+inline u32 token_of(u64 sum, u32 words, u32 image = 0) {
+    return image > 0 && sum / words % image == 0 ? kImage : sum % words;
+}
 
 // ---- One token at a time
 
@@ -118,7 +121,7 @@ public:
         for (const Rank &one : ranks_) sum += share_of(one.rank, one.state, text_.size() - 1, sample);
         return sum;
     }
-    u32 next(const Sample &sample, u32 words) const { return token_of(sum(sample), words); }
+    u32 next(const Sample &sample, u32 words, u32 image = 0) const { return token_of(sum(sample), words, image); }
 
 private:
     struct Rank {

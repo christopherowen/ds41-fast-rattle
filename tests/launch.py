@@ -2,11 +2,14 @@
 """Tries `launch/start.sh` and `launch/stop.sh` on one Linux machine: four directories are the nodes, and small scripts the
 engine and the mover. It needs neither a GPU nor SSH."""
 
+import hashlib
+import json
 import os
 import random
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -336,6 +339,51 @@ class Launch(unittest.TestCase):
         self.assertIn('rank 1 (node1): FAIL only 100 MiB', said)
         self.nothing_runs()
 
+    def test_pack_from_another_checkpoint(self):
+        # Same index and tensor count on all ranks. Change one rank's data and its own checksum together.
+        def pack(rank, value):
+            header = struct.pack('<8sIIIIQQQQ32s24x', b'DS41PACK', 1, rank, 4, 0, 1, 112, 65536, 131072, index)
+            digest = hashlib.sha256(value).digest()
+            entry = struct.pack('<128sIIII4Q3Q32s', b'norm.weight', 1, 0, 1, 0, 5120, 0, 0, 0,
+                                65536, len(value), len(value), digest)
+            data = (header + entry).ljust(65536, b'\0') + value
+            return data.ljust(131072, b'\0'), hashlib.sha256(header + entry).hexdigest()
+
+        index = hashlib.sha256(b'same index').digest()
+        folders = [self.home(i) / 'models' / 'ds41-pack-tp4' for i in range(4)]
+        ranks = []
+        for i, folder in enumerate(folders):
+            data, table = pack(i, b'\x80\x3f' * 5120)
+            (folder / f'rank{i}.ds41').write_bytes(data)
+            ranks.append(dict(rank=i, num_tensors=1, total_file_bytes=len(data), table_sha256=table))
+        hashes = ''.join(r['table_sha256'] for r in ranks)
+        manifest = dict(format='ds41-pack-v1', world_size=4, checkpoint_index_sha256=index.hex(), ranks=ranks,
+                        manifest_digest_u64='0x' + hashlib.sha256(hashes.encode()).hexdigest()[:16])
+        for folder in folders:
+            (folder / 'pack_manifest.json').write_text(json.dumps(manifest))
+        path = folders[1] / 'rank1.ds41'
+        correct = path.read_bytes()
+        path.write_bytes(pack(1, b'\x00\x40' * 5120)[0])
+        status, said = self.call('start.sh', '--check-packs')
+        self.assertEqual(status, 1, said)
+        self.assertRegex(said, 'rank 1 .*tensor table differs from the manifest')
+        self.assertIn('nothing was started', said)
+        self.nothing_runs()
+        path.write_bytes(correct)
+        # All tables now match. A different manifest on any node must still stop the start.
+        other = folders[3] / 'pack_manifest.json'
+        other.write_text(other.read_text() + '\n')
+        status, said = self.call('start.sh', '--check-packs')
+        self.assertEqual(status, 1, said)
+        self.assertRegex(said, "rank 3 .*isn't the same as elsewhere")
+        self.assertNotIn('cannot verify', said)
+        self.nothing_runs()
+        other.write_text(json.dumps(manifest))
+        self.start('--check-packs')
+        status, said = self.call('stop.sh')
+        self.assertEqual(status, 0, said)
+        self.nothing_runs()
+
     def test_nodes_have_to_be_alike(self):
         for name in 'ds41-run/engine', 'ds41-run/mover', 'models/ds41-pack-tp4/tokenizer.json', 'models/ds41-pack-tp4/engram_hash_meta_1214.bin':
             with self.subTest(name):
@@ -382,6 +430,10 @@ class Launch(unittest.TestCase):
         self.assertEqual(status, 0, said)
         self.assertIn('rank 3 (d): ~/ds41-run/engine --rank 3 --pack ~/my packs/rank3.ds41', said)
         self.assertEqual((said.count('--cpu 7'), said.count('--port 8300')), (4, 4))
+        # Without a word about it, the mover's thread has the CPU that it has in ds41-fast.
+        conf.write_text('DS41_HOSTS=(a b c d)\n')
+        status, said = self.call('start.sh', '--dry-run', '--config', str(conf))
+        self.assertEqual((status, said.count('--cpu 5')), (0, 4), said)
 
 
 if __name__ == '__main__':

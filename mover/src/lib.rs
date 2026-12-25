@@ -12,6 +12,7 @@ pub mod drafter;
 mod driver;
 pub mod engram;
 pub mod error;
+pub mod experts;
 pub mod faults;
 pub mod kernels;
 pub mod layers;
