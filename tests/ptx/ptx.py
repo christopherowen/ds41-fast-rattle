@@ -73,10 +73,11 @@ class Module:
         """Places an array of a kernel in shared memory better than its declaration asks for. Before its first launch."""
         if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
 
-    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0):
+    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0, scales=(0, 0)):
         """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
-        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may. With 3 it's as `ways` said."""
+        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may. With 3 it's as `ways` said.
+        `scales` says which lane of each four has the scales of a matrix product, for A (0 or 2) and for B (0 to 3)."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
         def next_param():
@@ -103,11 +104,11 @@ class Module:
         flat = [x for n, b in buffers.items() for x in (b.ctypes.data, b.nbytes, int(n not in constant))]
         for variable, name_of in (sets or {}).items(): self.set(variable, struct.pack('<Q', buffers[name_of].ctypes.data))
         out = c.c_uint64(); LIB.px_only((c.c_int * len(only or ()))(*(only or ())), len(only or ()))
-        LIB.px_fuse(fuse)
+        LIB.px_fuse(fuse); LIB.px_scales(*scales)
         bad = LIB.px_run(self.handle, self.kernel(name), three(grid), three(block), bytes(data), c.c_uint64(len(data)), c.c_uint64(shared), (c.c_uint64 * len(flat))(*flat),
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
         for variable in sets or {}: self.set(variable, bytes(8))
-        self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted()
+        self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted(); self.differ = LIB.px_differ()
         early = LIB.px_early().decode(); self.waited = early[0] == 'w'; self.lets_go = early[1] == 'g'; self.early = dict(zip(buffers, map(int, early[2:])))
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
         return out.value
@@ -200,10 +201,10 @@ def weaker(cpp, rust):
 
 class Pair:
     """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
-    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set()
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]
 
-    def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, **sizes):
-        rust_ran = 0
+    def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, scales=(0, 0), **sizes):
+        rust_ran = self.differ = 0
         buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else (); links = rest[1] if len(rest) > 1 else {}
         cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []; hinted = []; soon = [{}, {}]; waited = [False, False]; go = [False, False]
         for module, calls in ((self.cuda, cpp), (self.rust, port)):
@@ -213,11 +214,11 @@ class Pair:
                 for a in it.args:
                     if isinstance(a, Slice): a.size = buffers[a.name].itemsize
                 for a, n in it.aligned.items(): module.align(it.name, a, n)
-                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
+                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse, scales=scales)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
-                hinted[-1] += module.hinted; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
+                hinted[-1] += module.hinted; self.differ |= module.differ; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
                 for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
-                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
+                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('race', 'over '))}
             sides.append(unlinked(mine, links))
         self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
@@ -238,14 +239,18 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, and `pairs` why it doesn't matter what `pairs.py` can't tell. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.notes = set()
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
                 for seed in range(seeds):
                     self.kept = None; wrong = self.once(make, seed, reverse=seed % 2 == 1, races=seed == 0, **sizes); changes |= bool(wrong or self.changed or hints and self.kept[1])
                     if wrong: raise Wrong(f'{wrong} (case {sizes}, seed {seed})')
+                    # Which lane has the scales that a GPU reads isn't known, so both have to agree with those of each lane.
+                    for scales in [(a, b) for a in ((0, 2) if self.differ & 1 else (0,)) for b in (range(4) if self.differ & 2 else (0,))][1:]:
+                        self.kept = None; again += 1; wrong = self.once(make, seed, reverse=seed % 2 == 1, scales=scales, **sizes)
+                        if wrong: raise Wrong(f'lanes disagree on scales, and with those of lanes 4g + {scales[0]} for A and 4g + {scales[1]} for B, {wrong} (case {sizes}, seed {seed})')
             if not changes: raise Wrong('the kernel changes nothing')
             free = [sum(m.fusable(n) for n in {x.name for x in calls}) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))]
             for sizes in cases if any(free) and not fused else ():
@@ -254,11 +259,14 @@ class Pair:
                     if wrong: raise Wrong(f'ptxas may fuse {free[0]} sums of the C++ and {free[1]} of the Rust with a product, and then {wrong} (case {sizes})')
             weak = weaker(*(orders(m.line(n, i) for n in {x.name for x in calls} for i, x in enumerate(m.cover(n)) if x == '1' or m is self.rust) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))))
             if weak and not order: raise Wrong('orders memory less than the C++: no ' + ', no '.join(weak))
+            # With a handover too: if two blocks write the same byte, then it depends on the GPU which one is last.
+            if more := self.overs[1] - self.overs[0]: raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
         for it in sorted(self.races[0]) if not handover else (): print(f'     {name}, in C++: {it}')
-        for it in sorted(self.notes): print(f'     {name}: {it}')
+        for it in sorted(self.notes): print(f'     {name}, {it}')
+        if again: print(f'     {name}: the same in {again} more runs, with the scales of the other lanes')
         _, share = self.cover()
         caught = self.flips(make, cases, flips) if flips else 'not tried'
         self.ran += 1; print(f'ok   {name}: {len(cases) * seeds} runs, ran {share}, {caught}, {time.time() - start:.1f} s', flush=True); return True

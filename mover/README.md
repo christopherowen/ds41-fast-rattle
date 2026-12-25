@@ -30,6 +30,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
 | `cluster.rs`, `cluster/`, `slab.rs` | the real one: it launches the kernels of `kernels/ring`, and `mover-ring` serves them |
+| `cluster/slots.rs` | refuses an operation that would write to a slot which another rank may still read |
 | `cards.rs` | the orders that connect the ranks |
 | `passes.rs`, `passes/prompt.rs`, `passes/decode.rs` | a pass from its tokens to the next ones, `Warm` and `Sample` |
 | `passes/graphs.rs` | the graphs of decode passes |
@@ -118,6 +119,7 @@ python3 tests/trace/ranks.py $R cpp.{rank}.txt          # ds41-fast, about a min
 (cd mover && cargo oxide build --arch sm_121a)
 python3 tests/trace/ranks.py $R rust.{rank}.txt mover/target/release/traced
 python3 tests/trace/compare.py cpp.{rank}.txt rust.{rank}.txt    # --phase REGEX for some phases
+python3 tests/trace/dropped.py cpp.{rank}.txt           # what no rule compares; two or three minutes for a rank
 python3 tests/trace/failures.py failures.{rank}.txt $R OUT mover/target/release/traced
 tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, and what makes tables of the Engram
 tests/trace/engram/tables.sh ROWS TABLES
@@ -129,6 +131,12 @@ python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced ran
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
+
+**The packs are made up**, and what the mover does with them says nothing about the real weights if these have other names,
+types or shapes. `python3 tests/trace/kinds.py` compares each rank's pack with `checkpoint_kinds.txt`, which has those of all
+tensors of the checkpoint, and `kinds.py PACK RANK` does it with a pack that is there, also a real one. The three gates of the
+compressor have 512 rows in the checkpoint. The packs above have one row there, unless `TRACE_GATE_WIDTH=512` is set, so compare
+with both.
 
 ### Parallel reads for paged experts
 
@@ -189,6 +197,21 @@ To port a phase:
    reason. If only a part is ported, say so in the reason of a `same.only` that names the lines that are missing. At its
    end `compare.py` says how often each rule let something differ. One that did so more often than its reason explains
    is too wide.
+5. A rule may leave no argument out without a word. Where ds41-fast's kernel has an argument that ours doesn't, the
+   rule says one of these, each with a reason:
+
+   | In a rule | What it says | What `compare.py` does |
+   | :--- | :--- | :--- |
+   | `l.built_in(reason, {14: 2, '3.5': 0, '<1>': 'true'})` | our kernel only knows this value: of argument 14, of word 5 in the structure at 3, of template argument 1 | refuses each launch with another one, and names the kernel, the phase and the value |
+   | `l.not_read(reason, 4)` | ds41-fast's kernel doesn't read it either in such a launch | nothing |
+   | `l.not_compared(reason, 4)` | it counts, and can't be compared | nothing, so there should be few |
+   | `l.before = [LINE]` | ours has this line right before the launch | compares it |
+   | `same.over(number, 32)` | ours counts in groups of 32 | refuses a number with a rest |
+   | `same.place(NAME, pointer)` | a buffer that has no name in ds41-fast | refuses it if it moves |
+
+   `dropped.py cpp.{rank}.txt` finds what a rule forgot. It gives each argument other values, and if the rule neither
+   refuses one of them nor makes something else of it, nothing compares that argument. It has to pass, as `compare.py`
+   does. For traces over cables both need `--more real`, which adds the rules of the real ring.
 
 `layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
@@ -213,12 +236,70 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
+`failures.py --calls REGEX` only takes the calls whose names match, such as `cuMem`. With `--at REGEX` it only takes the
+launches and the memory whose lines in the trace match, and lets the first, the middle and the last one of each kernel
+and each sort of buffer fail. That is for what a change is about.
+
+`failures.py` takes hours, so it isn't run for every state. On 24 December 2026 it ran with the mover of 380a6b9a, as
+all four ranks: 37 kinds of calls, so 105 cases for each rank and 420 in all, and each was handled. In 17 cases of each
+rank the mover ends with status 0, since it only fails to free something, or to ask if it may. `traced` runs alone in
+these cases, with the stand-in for the ring. They haven't been run again with what came later: the repair of four
+kernels in `kernels/prefill/src/cyclic.rs`, and the check of the ring's slots in `mover/src/cluster`.
+
 The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
 to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
 that is listed there, and in the comments of `stage`.
 
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
+
+### What each check can't see
+
+No check here sees everything, and a mistake can lie between two of them. One did until 24 December 2026. ds41-fast
+launches `rt_cyclic4_unpack_idx_topk_kernel` with at most 96 blocks, and its threads go round until all rows are done.
+Ours, `unpack_best`, did two rows in each block and no more, and got the same 96 blocks. So in a prompt all rows after
+the 192nd kept what an earlier pass had left there. Three more kernels in `kernels/prefill/src/cyclic.rs` had the same
+mistake. Nothing failed:
+
+| Check | What it compares | What it can't see | Why it was silent |
+| :--- | :--- | :--- | :--- |
+| `compare.py` | each call and launch, with all arguments | what a kernel does with them | 96 blocks in both |
+| `tests/ptx` | what two kernels write | how the mover launches them, unless the test says the same | the test gave ours as many blocks as it needed |
+| `rules.py`, `zeros.py` | the arguments of both | the number of blocks | it isn't an argument |
+| a contract, `launch_contract` | the block's shape and the lengths of the buffers | what it doesn't say | nothing in it named the grid |
+| Lean, `verify` | that no index is outside, and no two threads write the same | places that nobody writes, without `writes_all_elems` | that clause was missing |
+| `four.py prompt` | that each send has its wait, and all ranks answer | numbers: most kernels don't run | the kernel didn't run |
+| `stage` | which orders are taken | what the answers are | but `pack_best` has `writes_all_elems`, so its launch was refused: that is how it was found, with random order 2009 as rank 2 |
+| `digests`, on GPUs | the rows of the ranks with each other | a mistake that all ranks make alike | it hadn't run |
+
+Two more were found on 25 December 2026, when four Sparks gave other numbers than ds41-fast for prompts of 640 rows and
+more. Both launches were in the traces, and `compare.py` passed them:
+
+- `pack_entries` had a ratio of 2 built in. ds41-fast's kernel has it as an argument, and passes 1 for layer 20. The
+  rule took that argument and never looked at it. Now a rule has to say what it leaves out, and `dropped.py` finds what
+  it doesn't say.
+- `balance_mixes` got 4 parts, as ds41-fast's kernel does. That one reads the number only if the mixes come in parts,
+  and ours read an empty slice then. The lines were the same, and meant something else. No trace can show this, only a
+  test that gives our kernel what the mover gives it: `tests/ptx/meaning.py` takes the launches of the byte tests through
+  the rules, and compares what comes out with the launch of ours in the same test.
+
+The day before, `down` had got the starts of 384 experts, and it takes the end of the last one from the 385th.
+ds41-fast passes no lengths, so the rule had the mover's. A launch contract can refuse this, or a run of the kernel with
+the slices that the mover gives it, as `bells` does.
+
+So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
+four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
+`pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
+wasn't launched there: only a long text needs it, whose layer 20 has other rows than the layers after it. The phase
+`prefill_36100` launches it twice on each rank, with 2,314 rows of 2,048 words, and with as many of one word. That is
+ds41-fast's launch, with the same arguments and 96 blocks, which go round. Without going round they would have done 12
+rows of the first kind. No kernel runs in a trace, so what it writes there is only known from `tests/ptx`.
+
+In that phase the prompt has 36,100 tokens, in chunks of 9,000. None before it had a chunk that ends past 32,768 tokens
+with so few after it that the ranks don't share their rows. A mover from before the repair stops in it, since the
+launcher refuses 96 blocks for `pack_best`'s 578 rows. Recording it takes about 0.1 s of the 30 s for all phases, so it
+is in the default trace. All four ranks ask for the same as ds41-fast in it, with the stand-in for the ring and with
+the real one, through a switch and over cables.
 
 ### With four ranks
 
@@ -229,6 +310,7 @@ tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLE
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
+tests/trace/four.py FOUR refused                        # what could write to a slot too early must not go out
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR digests 48                     # they write digests, and a changed number has to be found
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
@@ -251,6 +333,8 @@ stand-in for libibverbs. ds41-fast uses the same one.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `refused` it sends bands in ways that break the rule of the slots. Before anything goes out, all four movers have to
+  say which two operations it is about. The unit tests of `cluster/slots.rs` have more such cases.
 - In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
   size. The kernels of the experts, of the attention's last product and of the streams don't run, since they are too
   slow for the interpreter. But they send their results themselves: the first two in decode passes, and the experts in
@@ -258,6 +342,10 @@ stand-in for libibverbs. ds41-fast uses the same one.
   `sends.cpp` does that part of them and nothing else. So `prompt` shows that each send has its wait on all ranks, and
   says nothing about the numbers. With `COPIES=1` the ring's other kernels run too, and those of the streams, which
   takes long. With `RAN=FOLDER` each rank keeps a list of the kernels that ran, with times.
+- With `SHARES=FOLDER`, `prompt` also runs the four kernels that put rows of all ranks together (`unpack_best` and those
+  beside it), as the mover launches them. What the others would have computed are numbers that look like chance, and the
+  ring really brings the ones for `unpack_best`. `CPP=/tmp/original tests/trace/shares.py FOLDER` then gives the same to
+  ds41-fast's kernels, with as many blocks, and compares every byte.
 - With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
   ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
@@ -268,8 +356,9 @@ stand-in for libibverbs. ds41-fast uses the same one.
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. The mutants haven't run
-yet.
+exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
+the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
+refusal. The mutants haven't run yet.
 
 ### Sends that no run on a GPU has shown yet
 
@@ -340,11 +429,41 @@ What there is without a GPU:
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
 
+### Packed and plain weights on one GPU
+
+`both_ways` multiplies the real matrices of a pack with the kernels for packed weights and with those for plain ones, and
+compares the bytes. These are the ones for up to 16 rows where ds41-fast takes the plain kernels if a matrix has too many
+rare exponents ("Different on purpose"). It needs a pack with real weights, and no ring:
+
+```sh
+mover/target/release/both_ways PACK                     # `--rounds 0` leaves out the times
+```
+
+- It loads the pack and packs its matrices as the mover does, and launches the kernels with all their blocks, with 1, 8, 9
+  and 16 rows that look like chance. It takes the matrices that it finds, so a pack may have only these.
+- It says how much shared memory a processor has, and how many blocks of each kernel the driver lets run there at once.
+- Then it takes the time of both ways, going from matrix to matrix, so that the weights come from memory as in a pass.
+- The last line is `PASS` or `FAIL`.
+
+On the Sparks it passed with the real packs of all four ranks: 51 matrices and 204 products both ways on each, 0 differ.
+These are the times of a product with those of rank 2, in us, the middle one of 40 rounds. Those of the other ranks are
+the same to within 1 us:
+
+| Matrices | Way | 1 row | 8 rows | 9 rows | 16 rows |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `wq_b` of the index, 8 | plain | 31.0 | 30.8 | 31.1 | 31.1 |
+| | packed | 24.7 | 24.7 | 24.7 | 24.7 |
+| `w2` of the shared experts, 40 | plain | 15.9 | 18.2 | 20.2 | 21.2 |
+| | packed | 16.5 | 16.5 | 15.8 | 15.8 |
+| the drafter's `wq_b`, 3 | plain | 43.9 | 43.9 | 44.7 | 44.6 |
+| | packed | 39.8 | 39.7 | 39.9 | 39.8 |
+
 ### For the Sparks
 
-A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
-computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
-`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+A Spark has an ARM64 processor, and memory pages of 4 or of 64 KiB, which is up to its kernel. `tools/mover-arm64.sh`
+builds the mover for it on an x86-64 computer, without a network. No library of the Sparks is needed for that: the
+program names only `libc`, `libm` and `libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13`
+when it runs.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
@@ -684,10 +803,10 @@ to do for it has the package's number:
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
-- **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
-  `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
-  then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and
-  doesn't say so. Here that is an error too.
+- **The drafter's packed matrices** (4). A `wo_a` with more than 1600 words of extra exponents in a row of tiles has no
+  kernel for few rows, and `Packs::new` refuses it. The real ones have up to 1312. ds41-fast takes another kernel then,
+  on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and doesn't
+  say so. Here that is an error too.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -701,6 +820,14 @@ to do for it has the package's number:
 - One block has what a pass knows of its rows, also for more than 192 of them, and the windows of these come from pinned
   memory. ds41-fast has a buffer for each kind, and a vector.
 - All new entries of the page tables are sent before the pass. ds41-fast sends those of a layer when it comes to it.
+- Up to 16 rows are multiplied with packed weights, whatever the matrix. In ds41-fast the kernels for it have room for
+  640 words of extra exponents in a row of tiles, or for 320 in the `w2` of the shared experts. If a matrix has more, it
+  takes a kernel for plain weights, which reads more, and nobody hears of it. With the real weights that is so for the
+  `wq_b` of the index in all eight layers, for five to seven of the 40 `w2`, which are others on each rank, and for two
+  or three of the drafter's `wq_b`. Here the room goes up to 1288 and 584 words. No matrix can have more: a row of tiles
+  has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
+  the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
+  and on the Sparks with all of them (`both_ways`).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.

@@ -1,8 +1,11 @@
-"""Tests what `Pair.once` says of a kernel that is launched while the one before still runs, with small kernels in PTX."""
-import sys, tempfile
+"""Tests what `ptx.py` says of four kinds of small kernels in PTX: those that are launched while the one before still runs, those
+whose lanes don't agree on the scales of a matrix product, and those whose last block does something for all. A fourth kind is
+for `named.py`: sums of two products of which either can be fused."""
+import contextlib, io, sys, tempfile
 
 import numpy as np
 
+import named
 from ptx import Call, Module, Pair, fixed
 
 HEAD = '.version 8.6\n.target sm_121a\n.address_size 64\n'
@@ -56,4 +59,175 @@ for cpp, rust, marked, right in CASES:
     pair.kept = pair.early = None; pair.hints = False; pair.races = [set(), set()]; pair.notes = set()
     said = pair.once(make, 0); bad += said != right
     print(f'{"ok  " if said == right else "FAIL"} {cpp} and {rust}, weights {"" if marked else "not "}marked: {said}' + (f', but it should be: {right}' if said != right else ''))
-print(f'{"FAIL" if bad else "PASS"}: {len(CASES) - bad} of {len(CASES)} cases'); sys.exit(bool(bad))
+
+# One product of 16 x 8 numbers, with codes and scales from the buffers. All lanes that have a scale of the same row or column load the same one.
+PRODUCT = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<2>;
+    .reg .b16 %rs<2>;
+    .reg .b32 %r<40>;
+    .reg .b64 %rd<12>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %tid.x;
+    mul.wide.u32 %rd4, %r1, 24;
+    add.s64 %rd5, %rd1, %rd4;
+    ld.global.u32 %r10, [%rd5];
+    ld.global.u32 %r11, [%rd5+4];
+    ld.global.u32 %r12, [%rd5+8];
+    ld.global.u32 %r13, [%rd5+12];
+    ld.global.u32 %r14, [%rd5+16];
+    ld.global.u32 %r15, [%rd5+20];
+    shr.u32 %r2, %r1, 2;
+    and.b32 %r3, %r1, 3;
+    and.b32 %r4, %r1, 1;
+    shl.b32 %r5, %r4, 3;
+    add.s32 %r6, %r5, %r2;
+    mul.wide.u32 %rd6, %r6, 4;
+    add.s64 %rd7, %rd2, %rd6;
+    ld.global.u32 %r20, [%rd7];
+    mul.wide.u32 %rd8, %r2, 4;
+    add.s64 %rd9, %rd2, %rd8;
+    ld.global.u32 %r21, [%rd9+64];
+    {change}
+    mov.b32 %r30, 0;
+    mov.b16 %rs1, 0;
+    mma.sync.aligned.m16n8k32.row.col.kind::mxf8f6f4.block_scale.f32.e4m3.e4m3.f32.ue8m0 {{%r31, %r32, %r33, %r34}}, \
+{{%r10, %r11, %r12, %r13}}, {{%r14, %r15}}, {{%r30, %r30, %r30, %r30}}, %r20, {{%rs1, %rs1}}, %r21, {{%rs1, %rs1}};
+    mul.wide.u32 %rd10, %r1, 16;
+    add.s64 %rd11, %rd3, %rd10;
+    st.global.u32 [%rd11], %r31;
+    st.global.u32 [%rd11+4], %r32;
+    st.global.u32 [%rd11+8], %r33;
+    st.global.u32 [%rd11+12], %r34;
+    ret;
+}}
+"""
+
+
+def other(scale, compare, lane, bits=1):
+    """Changes a scale in the lanes of each four that compare so with `lane`: it's double or half then. Bit 256 is in the byte beside the scale."""
+    return f'setp.{compare}.u32 %p1, %r3, {lane};\n    @%p1 xor.b32 {scale}, {scale}, {bits};'
+
+
+A, B = '%r20', '%r21'
+PRODUCTS = dict(
+    agree='',
+    first_b=other(B, 'ne', 0),      # only lanes 4g have the right scale of B
+    not_last_b=other(B, 'eq', 3),   # all but lanes 4g + 3 have it
+    first_a=other(A, 'gt', 1),      # only lanes 4g and 4g + 1 have the right scales of A
+    beside=other(A, 'gt', 1, 256) + '\n    ' + other(B, 'ne', 0, 256),
+)
+SAID = 'lanes disagree on scales, and with those of lanes 4g + {} for A and 4g + {} for B, out: '
+# The kernel for the C++, the one for Rust, what `check` has to say if it fails, or how often it has to run them again if not.
+SCALES = [
+    ('agree', 'agree', 0),
+    ('agree', 'first_b', SAID.format(0, 1)),
+    ('first_b', 'agree', SAID.format(0, 1)),
+    ('agree', 'not_last_b', SAID.format(0, 3)),
+    ('agree', 'first_a', SAID.format(2, 0)),
+    ('first_b', 'first_b', 3),
+    ('first_a', 'first_a', 1),
+    ('agree', 'beside', 0),
+]
+
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(PRODUCT.format(name=name, change=change) for name, change in PRODUCTS.items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in SCALES:
+    def make(rng):
+        # Codes with an exponent below the last one, so that none is a NaN, and scales around 1.
+        buffers = dict(codes=rng.integers(0, 1 << 32, 32 * 6, np.uint32) & 0xF7F7F7F7, scales=rng.integers(120, 135, 24, np.uint32), out=np.zeros(32 * 4, np.float32))
+        return buffers, *(Call(name, 1, 32, [*buffers]) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=1, flips=0)
+    text = text.getvalue()
+    if isinstance(right, str): fine = not passed and right in text
+    else: fine = passed and (f'the same in {right} more runs' in text if right else 'more runs' not in text)
+    sides = {side for side in ('C++', 'Rust') if f'in {side}: lanes disagree on the scales' in text}
+    if passed: fine &= sides == ({'C++', 'Rust'} if right else set())
+    bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} scales: ' + text.strip().replace('\n', '\n     '))
+
+# Each block writes its own number and counts itself. Who comes last of so many writes the sum, and the count starts again. If a kernel
+# expects too few, more than one block does that, and in whatever order they run here, the last one of all has the right sum.
+COUNTED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<3>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd4, %r1, 4;
+    add.s64 %rd5, %rd2, %rd4;
+    add.s32 %r2, %r1, 5;
+    st.global.u32 [%rd5], %r2;
+    atom.global.acq_rel.add.u32 %r3, [%rd1], 1;
+    setp.ne.u32 %p1, %r3, {last};
+    @%p1 bra END;
+    st.global.u32 [%rd1], 0;
+    ld.global.u32 %r4, [%rd2];
+    ld.global.u32 %r5, [%rd2+4];
+    ld.global.u32 %r6, [%rd2+8];
+    ld.global.u32 %r7, [%rd2+12];
+    add.s32 %r8, %r4, %r5;
+    add.s32 %r9, %r6, %r7;
+    add.s32 %r10, %r8, %r9;
+    st.global.u32 [%rd3], %r10;
+END:
+    ret;
+}}
+"""
+OVER = "blocks of the Rust kernel write over what others wrote in count, sum, and those of the C++ don't"
+COUNTS = [('all_four', 'all_four', None), ('all_four', 'each_two', OVER), ('each_two', 'each_two', None)]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(COUNTED.format(name=name, last=last) for name, last in dict(all_four=3, each_two=1).items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in COUNTS:
+    def make(rng):
+        buffers = dict(count=np.zeros(1, np.uint32), numbers=np.zeros(4, np.uint32), sum=np.zeros(1, np.uint32))
+        return buffers, *(Call(name, 4, 1, [*buffers]) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote')
+    text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
+
+# `a * s + b * c`, with the one or the other product fused. All results may well have the same bf16.
+TURNED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1) {{
+    .reg .b16 %rs<2>;
+    .reg .b32 %r<3>;
+    .reg .f32 %f<8>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd3, %r1, 16;
+    add.s64 %rd4, %rd1, %rd3;
+    ld.global.f32 %f1, [%rd4];
+    ld.global.f32 %f2, [%rd4+4];
+    ld.global.f32 %f3, [%rd4+8];
+    ld.global.f32 %f4, [%rd4+12];
+    mul.rn.f32 %f5, {rounded};
+    fma.rn.f32 %f6, {fused}, %f5;
+    cvt.rn.bf16.f32 %rs1, %f6;
+    mul.wide.u32 %rd5, %r1, 2;
+    add.s64 %rd6, %rd2, %rd5;
+    st.global.b16 [%rd6], %rs1;
+    ret;
+}}
+"""
+TURNS = [('by_sine', 'by_sine', 'same'), ('by_sine', 'by_cosine', 'DIFFERS'), ('by_cosine', 'by_sine', 'DIFFERS')]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    products = '%f1, %f3', '%f2, %f4'
+    file.write(HEAD + TURNED.format(name='by_sine', fused=products[0], rounded=products[1]) + TURNED.format(name='by_cosine', fused=products[1], rounded=products[0])); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in TURNS:
+    def make(rng):
+        buffers = dict(numbers=rng.uniform(0.1, 1, (200, 4)).astype(np.float32), out=np.zeros(200, np.uint16))
+        return buffers, *(Call(name, 200, 1, [*buffers]) for name in (cpp, rust))
+    pair.kept = pair.early = None; pair.hints = False; pair.races = [set(), set()]; pair.notes = set()
+    said = named.verdict(named.alone(make, {}, pair, 1)); bad += said != right; bytes_differ = pair.once(make, 0)
+    print(f'{"ok  " if said == right else "FAIL"} {cpp} and {rust}: the sums {"are the same" if said == "same" else "differ"}, and the bytes {"differ" if bytes_differ else "are the same"}')
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS)) - bad} of {all} cases'); sys.exit(bool(bad))

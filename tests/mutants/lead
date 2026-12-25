@@ -3,14 +3,13 @@
         self.copies = Vec::new();
         self.copies.extend_from_copies(copies);
 ----
-part.slot >= engine.memory().count()
+            if at >= parts.len() || parts[at].slot >= engine.memory().count()
 =>
-part.slot > engine.memory().count()
+            if at >= parts.len() || parts[at].slot > engine.memory().count()
 ----
-            rows.push(rows_of(engine, part));
-
+            rows.push(rows_of(engine, &parts[at]));
 =>
-
+            let _ = rows_of(engine, &parts[at]);
 ----
         copies.extend_from_copies(self.copies.as_slice());
 
@@ -42,3 +41,19 @@ tokens: copy(part.tokens.as_slice()), drafts: Vec::new()
 from: part.from, tokens
 =>
 from: 0, tokens
+
+----
+            if copy.from / size == slab || copy.to / size == slab {
+=>
+            if copy.from / size == slab {
+----
+            if copy.from / size == slab || copy.to / size == slab {
+=>
+            if copy.from == slab || copy.to == slab {
+----
+        self.copies.extend_from_copies(copies);
+=>
+        let mut first = Vec::new();
+        first.extend_from_copies(copies);
+        first.extend_from_copies(self.copies.as_slice());
+        self.copies = first;

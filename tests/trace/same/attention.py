@@ -40,10 +40,14 @@ def narrow_product(l):
     if l.template[0][-1] == '0':
         *zeros, m, n, more_n, k, k_2, groups = rest[:12]
         assert set(zeros + rest[12:]) == {'0'} and k == k_2 and int(groups) * 32 == int(k), l.arguments
+        l.built_in('it makes no codes', {'0.8': 0, '0.9': 0})
         m, n, more_n, k = map(int, (m, n, more_n, k))
         return 'project_twice_narrow', [a, m * k // 16, sa, m * k // 64, b, n * k // 16, sb, n * k // 2048, out,
                                         m * n // 8, d, more_n * k // 16, sd, more_n * k // 2048, more, m * more_n // 8,
                                         m, n, more_n, k // 64]
+    assert l.template == ['(ds41::prefill_attn_opt::NarrowOut)1'], l.template
+    l.built_in('it makes codes of one matrix', {f'0.{word}': 0 for word in range(4, 12)})
+    l.not_read('the gap behind the last number', '0.29')
     # A null pointer looks like two zeros.
     _, _, codes, scales, *zeros, m, n, more_n, k, x_stride, steps, x_group, y_stride, y_group, first, w_group, _ = rest
     assert set(zeros + [more_n]) == {'0'} and (n, int(steps) * 32) == ('1024', int(x_stride)), l.arguments
@@ -52,32 +56,39 @@ def narrow_product(l):
     l.grid = f'{across * high}x{groups}'
     return 'project_groups_narrow', [
         a, m * x_stride // 16, sa, m * x_stride // 64, b, JOINED * 4096 // 16, sb, JOINED * 4096 // 2048, codes,
-        m * y_stride // 4, scales, m * y_stride // 32, m, k // 64, x_stride // 64, x_group // 64, y_stride, y_group,
-        first, w_group]
+        m * y_stride // 4, scales, m * y_stride // 32, m, same.over(k, 64), same.over(x_stride, 64),
+        same.over(x_group, 64), y_stride, y_group,        first, w_group]
 
 same.narrow_product = narrow_product
 
 @same.launch('rt_prefill_mxfp8_128x128_k64_s3_kernel')
 def tiled_product(l):
+    n, k = l[6], l[7]
+    l.built_in('it takes all columns, and is no hint for the cache', {9: 0, 18: 0})
+    one_group = {10: k, 11: k, 12: 0, 13: n, 14: 0, 15: 0, 16: 0, 17: 0}
     a, sa, b, sb, out, m, n, k, first, w_column, w_columns, x_stride, x_group, y_stride, y_group, w_group = l[:16]
     codes, scales, _, positions, speeds, d, sd, more, more_n = l[16:]
     m, n, k = map(int, (m, n, k))
     if l.template == ['true', 'false', 'false', 'true', 'false']:
+        l.built_in('one group, and no positions', {8: 0, **one_group, 19: 0, 20: 0})
         more_n = int(more_n)
         return 'project_twice', [a, m * k // 16, sa, m * k // 64, b, n * k // 16, sb, n * k // 2048, out, m * n // 8, d,
                                  more_n * k // 16, sd, more_n * k // 2048, more, m * more_n // 8, m, n, more_n, k // 64]
     if l.template == ['true', 'false', 'true', 'false', 'false']:
+        l.built_in('one group, and no second matrix', {**one_group, 21: 0, 22: 0, 23: 0, 24: 0})
         whole = 32768
         return 'project_queries', [a, m * k // 16, sa, m * k // 64, b, whole * k // 16, sb, whole * k // 2048, out,
                                    m * n // 8, positions, m, speeds, 32, n, k // 64, first]
     assert l.template[:4] == ['true', 'true', 'false', 'false'], l.template
+    l.built_in('it makes codes, with no positions and no second matrix', {
+        4: 0, 10: 4096, **dict.fromkeys(range(19, 25), 0)})
     across, high, groups = two(l)
     l.grid = f'{across * high}x{groups}'
     whole = 8192 * 4096
     return {'false': 'project_groups', 'true': 'project_groups_once'}[l.template[4]], [
         a, m * int(x_stride) // 16, sa, m * int(x_stride) // 64, b, whole // 16, sb, whole // 2048, codes,
-        m * int(y_stride) // 4, scales, m * int(y_stride) // 32, m, n, k // 64, int(x_stride) // 64, int(x_group) // 64,
-        y_stride, y_group, first, w_group]
+        m * int(y_stride) // 4, scales, m * int(y_stride) // 32, m, n, same.over(k, 64), same.over(x_stride, 64),
+        same.over(x_group, 64), y_stride, y_group, first, w_group]
 
 @same.launch('rt_kv_win_norm_rope_fp8qdq_kernel')
 def norm_window(l):
@@ -95,6 +106,10 @@ def norm_to_fp8(l):
 
 @same.launch('rt_p15k_csa2_flash_attn_opt_kernel')
 def attend_sixteen(l):
+    reads = l[22] != '-1'
+    assert reads == (l[23] != '0'), 'a layer that reads entries has a ratio'
+    l.not_read('it only asks whether there is one', 23)
+    if not reads: l.not_read('this layer reads no entries', 4, 5, 6, 26)
     queries, keys, ring, before, entries, pages, tops, counts, slots, positions, sink, is_f32, speeds, wide = l[:14]
     codes, scales, scale, rows, heads, first_head, layer, layers, source, _, most, origin, found = l[14:]
     m, reads = int(rows), source != '-1'
@@ -171,10 +186,34 @@ def unpack_best(l):
 @same.launch('rt_cyclic4_unpack_i32_rows_kernel')
 def unpack_word_rows(l):
     packed, words, first, rows, each, width = l.arguments
+    # For `share_candidates`, which reads these counts from some row on.
+    if width == '1': told['counts'] = words, int(rows)
     return 'unpack_word_rows', [packed, 4 * int(each) * int(width), words, int(rows) * int(width), first, each, width]
+
+told = {}
+
+@same.launch('rt_cyclic4_gather_cand_kernel')
+def share_candidates(l):
+    blocks, counts, own_blocks, own_counts, first, rank, rows, width = l.arguments
+    (name, start), (of, at), m = place(counts), place(told['counts'][0]), told['counts'][1]
+    left = m - (start - at) // 4
+    assert (name, width) == (of, '2048') and 0 < left <= m, l.arguments
+    return 'share_candidates', [blocks, 2048 * left, counts, left, own_blocks, 2048 * int(rows), own_counts, rows,
+                                first, rank]
+
+def place(pointer):
+    name, _, start = pointer.partition('+')
+    return name, int(start or 0)
 
 @same.launch('rt_prefill_csa2_flash_attn_cqsp64_kernel')
 def attend_full(l):
+    reads = l[21] != '-1'
+    assert reads == (l[22] != '0'), 'a layer that reads entries has a ratio'
+    l.not_read('it only asks whether there is one', 22)
+    finds = reads and l[25] != '0'
+    l.built_in('a block has one row, and makes codes', {'<0>': 1, '<1>': 'false', '<2>': str(finds).lower()})
+    if not reads: l.not_read('this layer reads no entries', 5, 6, 7, 25)
+    elif finds: l.not_read('it gets the rows of the entries, and not their numbers', 7)
     queries, keys, wide, ring, before, entries, pages, tops, counts, slots, positions, sink, is_f32, turn, out = l[:15]
     codes, scales, scale, rows, layer, layers, source, ratio, most, origin, found = l[15:]
     m, reads = int(rows), source != '-1'
@@ -238,6 +277,8 @@ def sum_of_ranks(l):
 # ---------------------------------------------------------------- entries.rs
 @same.launch('rt_linear_bf16_mma_large_kernel')
 def linear(l):
+    small = l.template[2] == '32'
+    l.built_in('how the work is divided', {'<4>': 2 if small else 4, '<5>': 4 if small else 2})
     x, w, to, rows, columns, width, scale, chance = l.arguments
     assert (l.template[1], width, chance) == ('0', '5120', '0')
     m, n, is_bf16 = int(rows), int(columns), l.template[0] == 'true'
@@ -295,30 +336,30 @@ def number_of(number):
 def pool_with_carry(l):
     keys, weights, slots, positions, even, carry, carry_weights, carry_at, pooled, rows, source, width = l.arguments
     m = int(rows)
-    return 'pool_with_carry', [keys, 512 * m, weights, m, slots, m, positions, m, even, m, carry, CARRY, carry_weights,
-                               CARRY, carry_at, WAITING, pooled, 512 * m, m, source, width]
+    return 'pool_with_carry', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, even, m,
+                               carry, CARRY, carry_weights, CARRY, carry_at, WAITING, pooled, 512 * m, m, source, width]
 
 @same.launch('rt_csa2_check_even_carry_kernel')
 def check_carry(l):
     keys, weights, slots, positions, rows, width, bad, bad_from, passes, number, slot, position = l.arguments
     m = int(rows)
     each = lambda pointer: no if pointer == '0' else (pointer, m)
-    return 'check_carry', [keys, 512 * m, weights, m, *each(slots), *each(positions), m, width, bad, 64, bad_from, 64,
-                           *(no if passes == '0' else (passes, 1)), number_of(number), slot, position]
+    return 'check_carry', [keys, 512 * m, weights, m * int(width), *each(slots), *each(positions), m, width, bad,
+                           64, bad_from, 64, *(no if passes == '0' else (passes, 1)), number_of(number), slot, position]
 
 @same.launch('rt_csa2_save_even_carry_kernel')
 def keep_even(l):
     keys, weights, slots, positions, waits, carry, carry_weights, carry_at, rows, source, width = l.arguments
     m = int(rows)
-    return 'keep_even', [keys, 512 * m, weights, m, slots, m, positions, m, waits, m, carry, CARRY, carry_weights,
-                         CARRY, carry_at, WAITING, m, source, width]
+    return 'keep_even', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, waits, m,
+                         carry, CARRY, carry_weights, CARRY, carry_at, WAITING, m, source, width]
 
 @same.launch('rt_csa2_record_spec_even_kernel')
 def record_evens(l):
     keys, weights, slots, positions, bases, pairs, pair_weights, pairs_at, rows, source, width = l.arguments
     m = int(rows)
-    return 'record_evens', [keys, 512 * m, weights, m, slots, m, positions, m, bases, 64, pairs, '~', pair_weights, '~',
-                            pairs_at, '~', m, source, width]
+    return 'record_evens', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, bases, 64, pairs,
+                            '~', pair_weights, '~', pairs_at, '~', m, source, width]
 
 @same.launch('rt_fork_sync_prefix_comp_kv_kernel')
 def share_entries(l):
@@ -347,6 +388,7 @@ def write_entries(l):
 
 @same.launch('rt_prefill_csa2_write_compressed_pool_opt_kernel')
 def write_eight_entries(l):
+    l.built_in('it writes the keys of the search too', {'<0>': 'ds41::runtime::PrefillIndexWriter'})
     latent, keys, norm, is_bf16, slots, positions, pages, speeds, plain, entries, plain_keys, writer = l[:12]
     rows, source, ratio, most, epsilon = l[12:]
     m = int(rows)
@@ -364,25 +406,27 @@ def pooling(l, rows, pairs, first, step, weight, weight_step, width, many):
     across, high, _ = two(l)
     l.grid = str(across * high)
     keys, weights, out = rows
-    return 'pool_pairs', [keys, many * 512, weights, many, out, pairs * 512, first, step, weight, weight_step, width]
+    return 'pool_pairs', [keys, many * 512, weights, many * int(width), out, pairs * 512, first, step, weight,
+                          weight_step, width]
 
 @same.launch('rt_prefill_csa2_local_pool_2to1_kernel')
 def pool_pairs(l):
     keys, weights, out, pairs, width = l.arguments
-    return pooling(l, (keys, weights, out), int(pairs), 0, 512, 0, 1, width, 2 * int(pairs))
+    return pooling(l, (keys, weights, out), int(pairs), 0, 512, 0, int(width), width, 2 * int(pairs))
 
 @same.launch('rt_prefill_csa2_local_pool_2to1_off_kernel')
 def pool_pairs_from(l):
     # There may be a row before the pairs, and one after them, which the original doesn't say.
     keys, weights, out, first, pairs, width = l.arguments
-    name, given = pooling(l, (keys, weights, out), int(pairs), int(first) * 512, 512, int(first), 1, width, 0)
+    name, given = pooling(l, (keys, weights, out), int(pairs), int(first) * 512, 512,
+                          int(first) * int(width), int(width), width, 0)
     given[1] = given[3] = '~'
     return name, given
 
 @same.launch('rt_prefill_csa2_pool_straddle2_kernel')
 def pool_pairs_apart(l):
     sent, each, plain, out, width = l.arguments
-    first, step = int(plain) // 4, int(each) // 4
+    first, step = same.over(plain, 4), same.over(each, 4)
     name, given = pooling(l, (sent, sent, out), 2, first, step, first + 512, step, width, 0)
     given[1] = given[3] = int(each)
     return name, given
@@ -390,22 +434,23 @@ def pool_pairs_apart(l):
 @same.launch('rt_prefill_csa2_pack_raw_row_kernel')
 def pack_row(l):
     keys, weights, to, row, width = l.arguments
-    return 'pack_row', [keys, '~', weights, '~', to, 513, row, width]
+    return 'pack_row', [keys, '~', weights, '~', to, 512 + int(width), row, width]
 
 @same.launch('rt_prefill_csa2_save_trailer_carry_kernel')
 def keep_row(l):
     row, carry, weights, at, slot, source, width, position = l.arguments
     place = int(slot) * 3 + int(source)
     behind = lambda name, more: f'{name}+{more}' if more else name
-    return 'keep_row', [row, 513, behind(carry, place * 2048), 512, behind(weights, place * 2048), 1,
-                        behind(at, place * 4), 1, position]
+    return 'keep_row', [row, 512 + int(width), behind(carry, place * 2048), 512,
+                        behind(weights, place * 2048), int(width), behind(at, place * 4), 1, position]
 
 @same.launch('rt_prefill_csa2_pack_356b_local_kernel')
 def pack_entries(l):
     pooled, keys, norm, is_bf16, speeds, to, count, first, epsilon, ratio = l.arguments
     n = int(count)
     assert is_bf16 == '1'
-    return 'pack_entries', [pooled, 64 * n, keys, 8192, *no, norm, 128, speeds, 32, to, 356 * n, n, first, epsilon]
+    return 'pack_entries', [pooled, 64 * n, keys, 8192, *no, norm, 128, speeds, 32, to, 356 * n, n, first, epsilon,
+                            ratio]
 
 def placing(l, count, slot, source, most, each, counts, firsts, size):
     sent, pages, plain, entries, plain_keys, keys = l[:6]
@@ -481,6 +526,7 @@ def asked(l, m):
 
 @same.launch('lctx_csa2_indexer_mq_mxf4_radix_score_kernel')
 def score_rows(l):
+    l.built_in('4,096 bytes for each key at once, and the lists', {'shared': 8704 + 4096 * int(l.template[0])})
     width, bins, forks, screened = l.template
     scores, histogram, tops, counts, blocks, rows, layer, source, ratio, most, parts, stride = l[6:18]
     rank, ranks, all_keys, seeds, cutoffs = l[18:]
@@ -496,6 +542,8 @@ def score_rows(l):
 
 @same.launch('lctx_radix_topk_filter_kernel')
 def filter_keys(l):
+    l.built_in('a row reads 512 entries', {'<0>': 512})
+    if l[-1] == '1': l.not_read('it is only for ranks that share the entries', 11)
     scores, histogram, positions, tops, values, taken, ranks_of, places, tied, finer, rows, most = l[:12]
     ratio, stride, parts, rank, ranks = l[12:]
     m = int(rows)
@@ -507,6 +555,16 @@ def filter_keys(l):
 
 @same.launch('lctx_radix_topk_finalize_kernel')
 def finish_keys(l):
+    is_part = l[-1] != '1'
+    l.built_in('a row reads 512 entries, and only ranks that share them need them in order', {
+        '<0>': 512, '<1>': str(is_part).lower()})
+    l.not_read('nothing writes the picked blocks', 11)
+    if is_part:
+        l.built_in('`merge_ranks` writes the counts', {10: 0, 12: 0})
+        l.not_read('only the counts are different for layer 20', 15)
+    else:
+        l.built_in('nobody has to know the scores, and there is one rank', {9: 0, 18: 0})
+        l.not_read('it is only for ranks that share the entries', 14)
     scores, histogram, finer, ranks_of, places, taken, tied, positions, tops, values, counts = l[:11]
     blocks, block_counts, rows, most, layer, ratio, stride, rank, ranks = l[11:]
     m = int(rows)
@@ -515,6 +573,16 @@ def finish_keys(l):
     if ranks != '1':
         return 'finish_part', [*given, values, 512 * m, most, ratio, stride, rank, ranks]
     return 'finish_keys', [*given, counts, m, block_counts, m, layer, ratio, stride]
+
+@same.launch('lctx_csa2_tp4_merge_top512_kernel')
+def merge_ranks(l):
+    # It also gets the place of the chosen blocks there, and never writes to it (ds41_csa2_longctx.cuh:627).
+    l.not_read('nothing writes the picked blocks', 5)
+    values, places, positions, tops, counts, _, block_counts, rows, layer, ratio, ranks = l.arguments
+    m, all = int(rows), 512 * int(rows) * int(ranks)
+    assert l.template == ['true']
+    return 'merge_ranks', [values, all, places, all, positions, m, tops, 512 * m, counts, m, block_counts, m, layer,
+                           ratio, ranks]
 
 @same.launch('lctx_select_l20_blocks_kernel')
 def choose_blocks(l):
@@ -525,6 +593,8 @@ def choose_blocks(l):
 
 @same.launch('lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel')
 def search_4(l):
+    l.not_read('it is handed on, and nothing writes the picked blocks', 8)
+    l.built_in('ours needs more for the same lists', {'shared': 41472})
     tops, counts, blocks, block_counts, rows, layer, source, ratio, most, rank, ranks, *shares = l[6:]
     m = int(rows)
     assert (rank, ranks, shares) == ('0', '1', ['0', '0'])
@@ -534,6 +604,7 @@ def search_4(l):
 
 @same.launch('lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel')
 def search_pairs(l):
+    l.built_in('ours needs more for the same lists', {'shared': 82944})
     tops, counts, rows, source, ratio, most = l[6:]
     m = int(rows)
     l.shared = '83008'
@@ -549,6 +620,11 @@ def bound_pages(l):
 
 @same.launch('csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel')
 def search_4_bounded(l):
+    # Only layer 20 picks blocks, and this kernel doesn't run for it.
+    assert l[14] != '20'
+    l.not_read('the picked blocks and the number of the layer are only for layer 20', 11, 12, 14)
+    l.built_in('it counts nothing for a report', {18: 0})
+    l.built_in('ours needs more for the same lists', {'shared': 41472})
     centers, low, high, tops, counts, blocks, block_counts, rows, layer, source, ratio, most, _ = l[6:]
     m = int(rows)
     l.shared = '45264'
@@ -557,6 +633,8 @@ def search_4_bounded(l):
 
 @same.launch('csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel')
 def search_pairs_bounded(l):
+    l.built_in('it counts nothing for a report', {15: 0})
+    l.built_in('ours needs more for the same lists', {'shared': 89344})
     centers, low, high, tops, counts, rows, source, ratio, most, _ = l[6:]
     m = int(rows)
     l.shared = '95824'
@@ -567,6 +645,7 @@ HALF_ROW = 8192
 
 @same.launch('lctx_csa2_indexer_cand_mxf4_kernel')
 def score_candidates(l):
+    l.built_in('its scores are sorted by their digits', {'<0>': 'true'})
     blocks, counts, plain, low, zero, tops, rows, source, ratio, most, parts, high = l[6:]
     m = int(rows)
     assert (plain, zero, tops) == ('0', '0', '0')
@@ -583,6 +662,7 @@ def choose_candidates(l):
 @same.launch('lctx_csa2_indexer_grouped_radix_score_kernel')
 def score_groups(l):
     # The launch doesn't say how many rows of its 16 there are.
+    l.built_in('one size with 8 keys at once, and one for few rows', {'shared': (41472, 12800)})
     scores, histogram, tops, counts, blocks, groups, budget, layer, source, ratio, most, stride, seeds, cutoffs = l[6:]
     assert l.template[0] == '512'
     l.shared = '0'
@@ -610,11 +690,16 @@ FEW = 192
 
 @same.launch('rt_fused_qkv_shard_mxfp8_p12_kernel')
 def project_queries(l):
+    room = int(l.template[-2])
+    is_wide = {'0': False, '2': True}[l.template[-1].split(')')[1]]
+    l.built_in('how the work is divided', {'<0>': (room + 15) // 16, '<1>': 4, '<2>': 16 if is_wide else 8, '<3>': 2})
+    l.not_read("the ring's memory gets the numbers", 6)
     x, scales, q, q_scale, k, k_scale, _, rows, for_queries, for_keys, width, *starts, to = l.arguments
     m, (*_, early, room, load) = int(rows), l.template
     control, state, waves, flags, extra, count, zero, *told = to.strip('{}').split()
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
+    if extra == '0': l.built_in('nobody adds to what it sends', {'13.7': 0, '13.8': 0})
     word = 8 if is_wide else 1
     assert (for_queries, for_keys, width, zero) == ('320', '128', '5120', '0')
     # The drafter gives the kernel only this rank's rows of its matrices.
@@ -634,6 +719,7 @@ def project_queries(l):
 
 @same.launch('rt_fused_qkv_post_norms_pdl_p15i_kernel')
 def norm_projections(l):
+    l.built_in("it is the ring's own memory, and `ring_memory` is that", {13: 'ring_control'})
     joined, queries, keys, norm, is_bf16, key_norm, key_is_bf16, positions, speeds, codes, scales = l[:11]
     rows, epsilon, control, state = l[11:]
     m, how = int(rows), l.template
@@ -649,24 +735,29 @@ def project_share(l):
     assert (l.grid, width) == ('3x1x10', '5120')
     l.grid = '3x10'
     return 'project_share', [streams, 2560 * m, function, 24 * 5120, m, parts, 240 * m, groups, 9, rank, control, 1,
-                             state, 1, waves, 1, *ring_memory(), int(begin) // 4, blocks, count, flags, told, 1]
+                             state, 1, waves, 1, *ring_memory(), same.over(begin, 4), blocks, count, flags, told, 1]
 
 @same.launch('rt_mhc_shard_dmr_rx_sinkhorn_kernel')
 def balance_shares(l):
     state, told, begin, rows, scale, factors, f, offsets, o, before, after, matrix = l.arguments
     m = int(rows)
     assert (f, o) == ('0', '0')
-    return 'balance_shares', [state, 1, *ring_memory(), told, 1, int(begin) // 4, m, scale, m, factors, 3, offsets, 24,
-                              before, 4 * m, after, 4 * m, matrix, 16 * m]
+    return 'balance_shares', [state, 1, *ring_memory(), told, 1, same.over(begin, 4), m, scale, m, factors, 3,
+                              offsets, 24, before, 4 * m, after, 4 * m, matrix, 16 * m]
 
 @same.launch('p20b_attn_window_l2pf_kernel')
 def prefetch_two(l):
+    l.built_in('its number of threads', {'<0>': l.block})
     a, size, b, other, pause, *how = l.arguments
     assert (b, other) == ('0', '0')
     return 'prefetch_two', [a, size, *no, pause, *how]
 
 @same.launch('lctx_csa2_flash_decode_cqsp_splitk_kernel')
 def attend(l):
+    reads = l[26] != '-1'
+    assert reads == (l[27] != '0'), 'a layer that reads entries has a ratio'
+    l.not_read('it only asks whether there is one', 27)
+    if not reads: l.not_read('this layer reads no entries', 9)
     queries, keys, ring, before, entries, wide, pages, tops, counts, found, slots, positions, sink, is_f32 = l[:14]
     speeds, turn, codes, scales, parts, shares, scale, rows, heads, first_head, layer, layers, source = l[14:27]
     ratio, most, splits, first, reads_from = l[27:]
@@ -687,6 +778,7 @@ def joining(l, name):
     m, made = int(rows), 16 * int(splits) * int(rows)
     assert (zero, heads) == ('0', '16')
     commits = keys != '0'
+    if not commits: l.built_in('no new keys to keep', {11: 0, 12: 0})
     return name, [parts, 128 * made, shares, 2 * made, positions, m, speeds, 32, codes, 2048 * m, scales, 256 * m,
                   *((keys, 128 * m, ring, 2 * RING, slots, m) if commits else no * 3), layer, layers, heads, splits]
 
@@ -700,4 +792,4 @@ def join_splits_early(l):
 
 same.only('cpp', r'^launch lctx_resolve_topk_phys_rows\w* .*, d_topk_phys, ',
           'only the kernel of decode passes reads these, and the entries are found again for the one of prompts',
-          r'prefill_.*|resume|image(_\d+)?')
+          r'prefill_.*|resume(_written)?|image(_\d+)?')

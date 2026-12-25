@@ -441,7 +441,8 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
 def rules(shares=True, learned=True, race=False, two=False): return struct.pack('<7d4?B3xQ', 1.5, 0.2, 1.3, 1.1, 0.05, 3.5, 0.85, shares, learned, race, two, 0, 0)
 
 
-@test('choose_from_lists', pairs='ptxas 13.5.79 fuses none of them in either kernel, so that ptx.py compares what runs; the only one that it fuses is a product taken from 0, where it makes no difference; nothing runs those of a first list with more than 16 tokens, since a list has 12', flips=40, cases=[
+@test('choose_from_lists', pairs='ptxas 13.5.79 fuses none of them in either kernel, so that ptx.py compares what runs; the only one that it fuses is a product taken from 0, where it makes no difference; nothing runs those of a first list with more than 16 tokens, since a list has 12',
+      named='without the learned numbers, the C++ takes the chance that a token left out is above for each token of the lists, and the port only for the three that it returns', flips=40, cases=[
     dict(), dict(step=9, sure=False), dict(ranks=1), dict(ranks=3, each=12), dict(each=12, race=True), dict(each=12, race=True, close=True), dict(each=3, race=True), dict(each=2, ranks=2),
     dict(learned=False), dict(learned=False, close=True), dict(learned=False, two=True, close=True), dict(learned=False, limit=0.9, close=True), dict(learned=False, each=12, race=True),
     dict(cold=True), dict(cold=True, each=12), dict(shares=False), dict(each=0), dict(each=1, ranks=1), dict(each=1, ranks=1, cold=True), dict(bare=True)])

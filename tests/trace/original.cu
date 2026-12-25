@@ -160,10 +160,16 @@ static void need(bool good, const char* what) {
 }
 
 struct Rows { std::vector<int32_t> slots, tokens, positions; };
+// Where the text of a slot has the token of an image, as if the model had written it: slots and positions.
+static std::set<std::pair<int, int>> written;
+static void wrote(std::initializer_list<int> slots, std::initializer_list<int> positions) {
+    written.clear();
+    for (int slot : slots) for (int at : positions) written.insert({slot, at});
+}
 static void add(Rows& rows, int slot, int from, int count) {
     for (int i = 0; i < count; ++i) {
         rows.slots.push_back(slot);
-        rows.tokens.push_back(1000 + (from + i) % 5000);
+        rows.tokens.push_back(written.count({slot, from + i}) ? kImageTokenId : 1000 + (from + i) % 5000);
         rows.positions.push_back(from + i);
     }
 }
@@ -258,6 +264,17 @@ static void ask(const char* lengths) {
             ++slot;
         }
     }
+}
+// Starts a request that shares 4,096 tokens with another slot.
+static void resume(int slot, int of) {
+    reset(slot);
+    need(rt.kv_pool().share_prefix_pages(slot, of, 4096), "share");
+    need(rt.arm_prefix_resume(slot, 4096 - 256, 4096, &error), "resume");
+    Rows r;
+    add(r, slot, 4096 - 256, 256 + 40);
+    rt.set_next_force_prefill_class(true);
+    forward(r, {4096 + 40, Last});
+    rt.set_next_force_prefill_class(false);
 }
 // Several short prompts in one pass, as the engine puts them together.
 static void prefill_together(const std::vector<int>& slots, int length) {
@@ -471,16 +488,7 @@ int main(int argc, char** argv) {
         need(rt.sample_from_slot_last_hidden(9, rt.kv_pool().slot_seq_len(9) - 1, params(1), &token, &error), "sample");
     });
     // Parks a slot's text, and starts another request that shares 4,096 of its tokens.
-    run("resume", [] {
-        reset(8);
-        need(rt.kv_pool().share_prefix_pages(8, 9, 4096), "share");
-        need(rt.arm_prefix_resume(8, 4096 - 256, 4096, &error), "resume");
-        Rows r;
-        add(r, 8, 4096 - 256, 256 + 40);
-        rt.set_next_force_prefill_class(true);
-        forward(r, {4096 + 40, Last});
-        rt.set_next_force_prefill_class(false);
-    });
+    run("resume", [] { resume(8, 9); });
     run("image", [] { picture(7, 1200, 100, 400); });
     // Two tokens of a branch with three stay, then three, the one of the second branch, and none of a branch.
     run("fork_deep", [] { branch({1, 2}, {3, 1}, 0, 2); });
@@ -495,12 +503,31 @@ int main(int argc, char** argv) {
     // above 9216 a rank has more rows than of any chunk in two batches.
     for (const int rows : {9000, 13001, 16383})
         run("image_" + std::to_string(rows), [rows] { picture(52, rows, rows / 4, rows / 2); });
+    // The model has written the token of an image itself, and no picture comes with it.
+    run("prefill_100_written", [] { wrote({52}, {0, 40, 41, 99}); prefill(52, 100, 16384); });
+    run("prefill_1200_written", [] { wrote({52}, {7, 600, 601, 602, 1198}); prefill(52, 1200, 16384); });
+    run("prefill_2x301_written", [] { wrote({52}, {150, 299, 301}); prefill(52, 602, 301); });
+    run("prefill_4200_written", [] {
+        wrote({52, 53}, {3838, 3900, 4095, 4096, 4200, 4203, 4205});
+        prefill(52, 4200, 16384);
+    });
+    for (const char* name : {"decode_written", "decode_after_written"}) run(name, [] {
+        Rows r;
+        add(r, 52, rt.kv_pool().slot_seq_len(52), 1);
+        forward(r, {});
+    });
+    run("verify_written", [] { verify({52}, 5, 3); });
+    run("resume_written", [] { resume(53, 52); wrote({}, {}); });
     // Two chunks with an odd number of rows: the second one starts with the second row of a pair. The longest ones go in
     // two batches, and those of 5001 leave out rows between two layers.
     for (int count : {301, 1001, 5001, 9001})
         run("prefill_2x" + std::to_string(count), [&] { prefill(51, 2 * count, count); });
     // The prompt's last 128 rows are in both chunks.
     run("prefill_301_and_50", [] { prefill(51, 351, 301); });
+    // 100 tokens come after the fourth chunk. So in the upper layers it has too few rows for the ranks to share, and they
+    // tell each other what layers 20 to 32 have chosen. From 32768 tokens on layer 20 also chooses the blocks of entries
+    // that those after it search, and these go around too.
+    run("prefill_36100", [] { prefill(51, 36100, 9000); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });

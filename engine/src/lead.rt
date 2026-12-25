@@ -9,6 +9,7 @@ ghost { from Rattle.settings.specs use Fits };
 
 use crate::log::{copy, digit, say};
 use crate::{files, net_of, shown, tell, usual, CARDS, MESSAGE, PIPES};
+use decimal::fixed::push_number;
 use desk::Hall;
 use door::{Asked, Door};
 use drive::{Drive, Fault, Next};
@@ -20,6 +21,7 @@ use orders::{Answer, Order};
 use ranks::guide::{Gave, Guide, Now};
 use ranks::start::SLAB_BYTES;
 use settings::Settings;
+use std::mem;
 use std::vec::Vec;
 use step::Times;
 use tokens::vocabulary::Vocabulary;
@@ -31,9 +33,15 @@ const MOST: u64 = 60 * SECOND;
 const GRACE: u64 = 30 * SECOND;
 /// Both for the first order. Each rank reads its weights from its own disk.
 const LOADING: u64 = 600 * SECOND;
-/// How long the clients may still get answers after the engine was told to stop, and how long the movers may need for that.
+/// How long the clients may still get answers after the engine was told to stop.
 const DRAIN: u64 = 5 * SECOND;
-const STOPPING: u64 = 3 * SECOND;
+/// How long after that the movers may still close their network cards. Nobody has measured what a Spark needs for it. Both
+/// make 16 seconds, and `launch/start.sh` kills a rank 20 seconds after it was told, unless DS41_STOP_TIMEOUT is set.
+const CLOSING: u64 = 11 * SECOND;
+/// How much longer the others may need for it than rank 0's own mover. Once that has ended, the engine is killed after 10.
+const OTHERS: u64 = 8 * SECOND;
+/// They have so long in any case, also if the last pass took the other time.
+const LEAST: u64 = 3 * SECOND;
 /// If something waits already, `ppoll` looks at all files and comes back at once, or after this time.
 const LOOK: u64 = 20_000;
 /// So often `drive` looks for memory that nobody needs.
@@ -52,7 +60,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     let drive = Drive::new(usual::settings(settings, rows), usual::rules(rows), rows);
     let mut guide = Guide::new(links, PIPES, SLAB_BYTES, settings.floor as u64, MESSAGE);
     let load = Order::Load { rank: 0, rows, pages: drive.pages(), slab: usual::SLAB, checks: false, pack: copy(settings.pack.as_slice()) };
-    if !does(&mut guide, load, LOADING, LOADING, STOP) {
+    if !does(&mut guide, load, LOADING, LOADING, u64::MAX, STOP) {
         return 1;
     }
     let guide = match guide.connect(&net_of(settings), settings.cpu, CARDS) {
@@ -71,11 +79,31 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     };
     let door = Door::new(listener, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
     say(&[b"ready"]);
-    let Some(guide) = serve(settings, guide, drive, door) else {
-        return 1;
+    if serve(settings, guide, drive, door) { 0 } else { 1 }
+}
+
+/// Gives the last order. `end` is when the time of the clients was over, also if none was left before that.
+fn closes(guide: &mut Guide, end: u64) -> bool
+    always io { ⊤ }
+{
+    let Some(now) = time() else {
+        return false;
     };
-    let mut guide = guide;
-    if does(&mut guide, Order::Stop, STOPPING, STOPPING, NOBODY) { 0 } else { 1 }
+    let until = greater(end.saturating_add(CLOSING), now.saturating_add(LEAST));
+    let most = until.saturating_sub(now);
+    if does(guide, Order::Stop, most, OTHERS, until, NOBODY) {
+        return true;
+    }
+    let Some(then) = time() else {
+        return false;
+    };
+    if then >= lesser(guide.due(), until) {
+        let mut seconds = Vec::new();
+        push_number(&mut seconds, then.saturating_sub(now) / SECOND);
+        let what = b" s to close its network cards, which was the last order. No client was waiting any more";
+        say(&[b"it had ", seconds.as_slice(), what]);
+    }
+    false
 }
 
 /// Its standard input. When that ends, it stops: `launch/stop.sh` closes it, and so does the end of who started it.
@@ -143,8 +171,9 @@ enum Heard {
     Over,
 }
 
-/// Takes what the ranks have said. `there` says which of `Guide::interests` are ready.
-fn hear(guide: &mut Guide, there: &[bool]) -> Heard
+/// Takes what the ranks have said. `there` says which of `Guide::interests` are ready. After `until` or `Guide::due`, who
+/// hasn't done the order is late.
+fn hear(guide: &mut Guide, there: &[bool], until: u64) -> Heard
     always io { ⊤ }
 {
     if there.len() > guide.ranks() {
@@ -169,7 +198,7 @@ fn hear(guide: &mut Guide, there: &[bool]) -> Heard
     };
     // Rank 0 may have been busy itself until after the deadline. `ready` has looked even so, and as long as something can be
     // read, nobody is late.
-    if now < guide.due() || is_any(there) {
+    if now < lesser(guide.due(), until) || is_any(there) {
         return Heard::Nothing;
     }
     for &rank in guide.late().as_slice() {
@@ -196,8 +225,9 @@ fn give(guide: &mut Guide, order: Order, most: u64, grace: u64) -> Option<bool>
     }
 }
 
-/// Gives an order, and waits until all ranks have done it. If something can be read from `stop`, the engine has to end.
-fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> Option<Answer>
+/// Gives an order, and waits until all ranks have done it, but not after `until`. If something can be read from `stop`, the
+/// engine has to end.
+fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, until: u64, stop: u32) -> Option<Answer>
     always io { ⊤ }
 {
     if !give(guide, order, most, grace)? {
@@ -211,12 +241,12 @@ fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) 
             say(&[b"there are too many files to wait for"]);
             return None;
         }
-        let there = ready(files.as_slice(), guide.due());
+        let there = ready(files.as_slice(), lesser(guide.due(), until));
         if is_at(there.as_slice(), count) {
             say(&[b"was told to stop"]);
             return None;
         }
-        match hear(guide, first(there.as_slice(), count)) {
+        match hear(guide, first(there.as_slice(), count), until) {
             Heard::Nothing => (),
             Heard::Answer(answer) => return Some(answer),
             Heard::Over => return None,
@@ -225,10 +255,10 @@ fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) 
 }
 
 /// Whether all ranks have done an order whose answer has nothing in it.
-fn does(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> bool
+fn does(guide: &mut Guide, order: Order, most: u64, grace: u64, until: u64, stop: u32) -> bool
     always io { ⊤ }
 {
-    match answer_to(guide, order, most, grace, stop) {
+    match answer_to(guide, order, most, grace, until, stop) {
         Some(Answer::Done) => return true,
         Some(Answer::Full) => say(&[b"a rank has no memory for this order"]),
         Some(_) => say(&[b"a mover's answer doesn't fit its order"]),
@@ -247,7 +277,7 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
         let times = Times { now: began / 1_000, slack: u32::MAX, paced: true };
         match drive.next(&times, free(&guide)) {
             Next::Order(after, order) => {
-                let answer = answer_to(&mut guide, order, LOADING, LOADING, STOP)?;
+                let answer = answer_to(&mut guide, order, LOADING, LOADING, u64::MAX, STOP)?;
                 drive = took(after, &answer, since(began))?;
             }
             Next::Rest(after) => return Some((guide, after)),
@@ -259,9 +289,9 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
     }
 }
 
-/// Serves the clients until somebody tells the engine to stop. Nothing if it can't go on. Who still waits for an answer then
-/// gets an error.
-fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<Guide>
+/// Serves the clients until somebody tells the engine to stop, and gives the last order then. False if something went wrong.
+/// Who still waits for an answer gets an error. After this the engine ends.
+fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> bool
     always io { ⊤ }
 {
     let mut door = door;
@@ -269,11 +299,20 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
     if let Some(now) = clock::now() {
         door.breaks(now);
     }
-    served
+    // Nobody frees these two, since Linux does it anyway when the engine ends. The vocabulary is in many small pieces, and an
+    // emulated computer took more than 13 seconds for them, while the other ranks waited for their last order.
+    mem::forget(door);
+    let Some((guide, drive, end)) = served else {
+        return false;
+    };
+    mem::forget(drive);
+    let mut guide = guide;
+    closes(&mut guide, end)
 }
 
-/// The same, but for the errors. If it gives the ranks back, they have done all orders.
-fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door) -> Option<Guide>
+/// The same, but for the errors and the last order. If it gives the ranks back, they have done all others. Then it also says
+/// when the time of the clients is over.
+fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door) -> Option<(Guide, Drive, u64)>
     always io { ⊤ }
 {
     let (mut guide, mut drive) = (guide, drive);
@@ -292,8 +331,9 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             }
         }
         if !out {
-            if is_over(end, door.is_empty(), now) {
-                return Some(guide);
+            match end {
+                Some(end) if door.is_empty() || end <= now => return Some((guide, drive, end)),
+                _ => (),
             }
             let slack = match door.slack(now) {
                 Some(us) => us,
@@ -328,7 +368,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             return None;
         }
         let there = ready(files.as_slice(), until(&guide, &*door, end, out, rests, now));
-        match hear(&mut guide, first(there.as_slice(), count)) {
+        match hear(&mut guide, first(there.as_slice(), count), u64::MAX) {
             Heard::Nothing => (),
             Heard::Answer(answer) => {
                 out = false;
@@ -344,14 +384,6 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             door.closes();
         }
         door.turns(back(there.as_slice(), count), now);
-    }
-}
-
-/// Whether the engine ends now: it was told to, and nobody waits for an answer, or the time for that is over.
-fn is_over(end: Option<u64>, is_empty: bool, now: u64) -> bool {
-    match end {
-        Some(end) => is_empty || end <= now,
-        None => false,
     }
 }
 
@@ -371,6 +403,10 @@ fn until(guide: &Guide, door: &Door, end: Option<u64>, out: bool, rests: bool, n
 
 fn lesser(one: u64, other: u64) -> u64 {
     if one < other { one } else { other }
+}
+
+fn greater(one: u64, other: u64) -> u64 {
+    if one > other { one } else { other }
 }
 
 /// The engine after an answer.

@@ -22,6 +22,12 @@ PORT = 18199
 SSH = '''#!/bin/bash
 # HOST COMMAND: the host is a directory.
 export HOME="$NODES/$1" PATH="$NODES/bin:$PATH"
+# A session may lock as much memory as the node's file `limit` says, until `sudo` has raised that for its shell.
+ulimit() {
+  [ "$*" = -l ] || return 1
+  if [ -e "$HOME/raised.$$" ] || [ ! -e "$HOME/limit" ]; then echo unlimited; else cat "$HOME/limit"; fi
+}
+export -f ulimit
 cd "$HOME" && exec bash -c "$2"
 '''
 # Says each line back. `slow` doesn't notice that the engine is gone, and `broken` ends at once.
@@ -67,6 +73,12 @@ answers.readline()
 print('engine: the mover is gone', file=sys.stderr, flush=True)
 os._exit(1)
 '''
+# Raises the limit of a shell that `ssh` has started, or wants a password if the node has a file `password`.
+SUDO = '''#!/bin/bash
+if [ -e "$HOME/password" ]; then echo "sudo: a password is required" >&2; exit 1; fi
+[[ "$*" =~ ^-n\\ prlimit\\ --memlock=unlimited:unlimited\\ --pid\\ ([0-9]+)$ ]] && grep -zqx -- -s "/proc/${BASH_REMATCH[1]}/cmdline" || exit 2
+touch "$HOME/raised.${BASH_REMATCH[1]}"
+'''
 AWK = '''#!/bin/bash
 # Says that little memory is free if the node has a file `low`.
 if [ -e "$HOME/low" ]; then case "$*" in *MemAvailable*) echo 100; exit ;; esac; fi
@@ -89,6 +101,7 @@ class Launch(unittest.TestCase):
         (self.nodes / 'bin').mkdir()
         self.write(self.nodes / 'ssh', SSH)
         self.write(self.nodes / 'bin' / 'awk', AWK)
+        self.write(self.nodes / 'bin' / 'sudo', SUDO)
         for rank in range(4):
             home = self.home(rank)
             packs = home / 'models' / 'ds41-pack-tp4'
@@ -166,6 +179,26 @@ class Launch(unittest.TestCase):
         mine = subprocess.run(['pgrep', '-f', str(self.nodes)], capture_output=True, text=True).stdout.split()
         self.assertEqual([pid for pid in mine if runs(pid) and int(pid) != os.getpid()], [])
 
+    def test_sessions_that_may_lock_little_memory(self):
+        for rank in 1, 3: (self.home(rank) / 'limit').write_text('8192\n')
+        status, said = self.call('start.sh')
+        self.assertEqual(status, 1)
+        self.assertEqual(re.findall(r'^rank (\d) \(node\d\): FAIL a session of \S+ may lock only 8192 KiB .* DS41_RAISE_MEMLOCK=1 ', said, re.M), ['1', '3'], said)
+        self.assertIn('nothing was started', said)
+        self.nothing_runs()
+        (self.home(3) / 'password').touch()
+        status, said = self.call('start.sh', DS41_RAISE_MEMLOCK='1')
+        self.assertEqual(status, 1)
+        self.assertEqual(re.findall(r'^rank (\d) .*: FAIL .*: sudo: a password is required$', said, re.M), ['3'], said)
+        self.nothing_runs()
+        (self.home(3) / 'password').unlink()
+        for old in self.home(1).glob('raised.*'): old.unlink()
+        self.start(DS41_RAISE_MEMLOCK='1')
+        # One session looks before the start, and another one starts the rank. Those that may lock all need no `sudo`.
+        self.assertEqual([len(list(self.home(rank).glob('raised.*'))) for rank in range(4)], [0, 2, 0, 2])
+        self.assertEqual(self.call('stop.sh')[0], 0)
+        self.nothing_runs()
+
     def test_starts_and_stops(self):
         said = self.start('--max-slots', '32')
         self.assertIn('it answers', said)
@@ -199,6 +232,7 @@ class Launch(unittest.TestCase):
         self.assertTrue(all(map(runs, keepers)))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('has ended')), (0, 4), said)
+        self.assertNotIn('with an error', said)
         self.nothing_runs()
         for rank in range(4):
             self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
@@ -244,6 +278,8 @@ class Launch(unittest.TestCase):
         self.assertIn('the mover ended with 0, the engine with 137', self.log(2))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('had ended already'), said.count('has ended')), (0, 2, 2), said)
+        wrong = [int(line.split()[1]) for line in said.splitlines() if ', with an error: see ' in line]
+        self.assertEqual(wrong, [1, 2], said)
         self.nothing_runs()
 
     def test_a_mover_that_hangs_is_killed(self):
@@ -373,7 +409,7 @@ class Launch(unittest.TestCase):
             'DS41_ENV=(DS41_SPEC_K=5)': "no setting 'DS41_ENV'",
             'DS41_PORT=$(id)': 'expected DS41_NAME=value',
             'DS41_PORT="`id`"': 'expected DS41_NAME=value',
-            'DS41_PACK_DIR=~/packs': 'expected DS41_NAME=value',
+            'DS41_PACK_DIR=~/packs': 'expected DS41_NAME=value, and a path with a ~ in quotes',
             'DS41_VERBS=one:3,other:2': 'the same index',
             'DS41_PEERS=10.0.0.1:1,10.0.0.2:1': 'has to have 4 addresses',
             'DS41_MIN_FREE_MIB=100': 'from 3072',
@@ -394,6 +430,10 @@ class Launch(unittest.TestCase):
         self.assertEqual(status, 0, said)
         self.assertIn('rank 3 (d): ~/ds41-run/engine --rank 3 --pack ~/my packs/rank3.ds41', said)
         self.assertEqual((said.count('--cpu 7'), said.count('--port 8300')), (4, 4))
+        # Without a word about it, the mover's thread has the CPU that it has in ds41-fast.
+        conf.write_text('DS41_HOSTS=(a b c d)\n')
+        status, said = self.call('start.sh', '--dry-run', '--config', str(conf))
+        self.assertEqual((status, said.count('--cpu 5')), (0, 4), said)
 
 
 if __name__ == '__main__':

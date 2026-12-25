@@ -4,23 +4,13 @@ A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA en
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
 function states what it does, and the build fails unless a proof shows that it does that.
 
-**This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
-served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
-on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+**It runs on four Sparks at a switch, with the real weights and for plain text, since 25 December 2026.** At temperature 0
+[it gives the same answers as ds41-fast without drafts](#on-four-sparks), and both have the same numbers after each layer.
+It is slower than ds41-fast so far. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the
+requests of `/v1/responses`. In a ring of cables it has only run with stand-ins.
 
-**Known fault, 2026-12-24:** long prompts can get wrong results, and nothing reports it. Four kernels in
-`kernels/prefill/src/cyclic.rs` are launched with at most 96 blocks, as in ds41-fast. Its kernels go round until all rows
-are done, and ours don't:
-
-- `unpack_best`: rows after the 192nd keep what an earlier pass left there.
-- `unpack_word_rows`: only for long texts. Of the blocks that layer 20 chooses, only the first 12 rows arrive.
-- `unpack_rows`: the same with the keys of the window, after 744 rows.
-- `pack_best`: refused with more than 190 rows on a rank, and the mover stops.
-
-Random orders found it. The traces compare launches, and these are the same. The repair is on the branch `mover-arm64`,
-and comes here when its tests are through.
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
+repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
 
 What there is:
 
@@ -50,12 +40,12 @@ What there is:
 | `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
 | `crew` | One order at a time, the same on all ranks: what rank 0 sends, what each other rank gives its mover, and when an order is done. The movers of any two ranks were given the same, but for `Load`, and for slabs that one of them had no memory for | Proved |
 | `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
-| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has never run on a Spark |
+| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has [run on four Sparks](#on-four-sparks) |
 | `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
 | `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
-| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
-| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
+| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported. The passes for plain text have [run on four Sparks](#on-four-sparks) |
+| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and [on four Sparks](#on-four-sparks) at a switch |
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
@@ -80,6 +70,7 @@ What there is:
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
+| `gates` | Which BF16 compressor gates have one score or 512 per token, and the exact byte range of the scores of any rows | Proved for the layout model. The mover computes the offsets in Rust |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
 | `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original | Proved |
@@ -116,6 +107,31 @@ What does have to be right: the claim itself (a program's folder `claim` and the
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
 arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
 research preview that its authors say isn't maintained or audited.
+
+**The claim is about Linux with pages of 64 KiB**, as in NVIDIA's kernels whose names end in `-64k`. A Spark may also run one
+with pages of 4 KiB (`getconf PAGESIZE` says which), as the four of the next section did. The same executable runs there,
+and that is tested, but the proof about its machine code doesn't cover it. The proofs of the Rattle code don't depend on it.
+
+## On four Sparks
+
+On 25 December 2026 four Sparks at a switch ran this and ds41-fast at `d29e908` one after the other: driver 580.196.07, kernel
+7.0.0-1027-nvidia, the packs of version 1214, 8 slots, 1,048,576 tokens, no drafts (`DS41_SPEC_K=0`), temperature 0. Both had
+the [digests](tests/digests/README.md) of each layer. ds41-fast kept no prompts (`DS41_PREFIX_PARK=0`), and this one did.
+
+| | Real weights | Made-up weights |
+| :--- | :--- | :--- |
+| Answers, whole | 56 of 56 the same | 90 of 90 the same |
+| One client: prompts from 1 to 8,000 tokens (made-up: 16,000), and what follows them | Each row that has a digest is the same after each layer, on each rank | The same |
+| 4 and 8 clients at once (made-up: 2, too) | The answers are the same. Rows were only compared if both programs ran that prompt alone in a pass, and these are the same | The same |
+| [Long prompts that begin alike](docs/running.md#long-prompts-that-begin-alike), of 8,001 to 9,204 tokens | 8 of 8 answers the same, with 2,816 to 8,001 tokens reused in four of them. Each row that ds41-fast has a digest of is the same here | not run |
+| From `start.sh` to the first answer | 40 and 42 seconds | 33 seconds |
+
+The engine was 47e620e7…, the mover with digests 38dbb8f8…. `tests/digests/all.py` compared the rows. What this doesn't show:
+
+- Rows that have [no digest](tests/digests/README.md#what-it-doesnt-see): those of passes with more than one slot, and all but a
+  rank's last 128 in a pass.
+- How fast it is. It is slower than ds41-fast without drafts, mostly between two passes, and ds41-fast is faster still with drafts.
+- A ring of cables, more than 8 slots, hours of work, and a kernel with pages of 64 KiB. These four had 4 KiB.
 
 ## What was checked
 
@@ -187,11 +203,13 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. Most of these counts were made with an older rule, which
+  also counted a bug if the proofs only missed the name of a step that the bug took away. So a number can be too high. The
+  branch `next` says for which packages that is so, and these are being run again there:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 38 of 38 | |
+| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
 | `admit` | 95 of 95 | |
 | `resume` | 55 of 55 | |
 | `begin` | 50 of 50 | |
@@ -204,12 +222,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
-| `drive` | 18 of 18 | |
+| `drive` | 29 of 29 | |
 | `pipes` | 7 of 7 | |
-| `lead` | 10 of 10 | |
-| `stage` | 64 of 64 | |
+| `lead` | 13 of 13 | |
+| `stage` | 65 of 65 | |
 | `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
@@ -260,7 +279,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   barrier orders any two accesses that could race. It orders memory at least as strictly as the C++, and waits for the kernel
   before it where the C++ does.
 
-- The ARM64 executables under the kernel that the Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
+- The ARM64 executables under a kernel that Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
   emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
   as another rank. Each gave the same as on x86-64.
 
@@ -272,9 +291,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. On x86-64, with the engine f3d18334… from f5cdd76d, all 24 tests that were there ran
-  together: 21 passed, and three were left out. Two of these need `strace` and passed apart. The third is the one below
-  that needs a slow engine.
+  computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
+  left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
+  One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -306,28 +325,56 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
-- The ARM64 engine for the first start (4a15a543…, from 075bdf06) ran in an emulated computer with the Sparks' kernel,
-  7.0.0-1019-nvidia-64k, and its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
+- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with a kernel of the Sparks, 7.0.0-1019-nvidia-64k, and
+  its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
 
-  | Test | Passed |
-  |---|---|
-  | A start, a stream and a stop | 3 of 3 |
-  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 of 1 each |
-  | Rank 0 gets hardly any CPU | 1 of 3, and the other two gave no result |
-  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 of 1 |
-  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 of 1 |
+  | Test | Passed | Failed | Cut off |
+  |---|---|---|---|
+  | A start, a stream and a stop | 36 | 1 | 7 |
+  | Rank 0 gets hardly any CPU, until an answer has lain there for 35 seconds | 11 | 0 | 9 |
+  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 each | 0 | 0 |
+  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 | 0 | 0 |
+  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 | 0 | 0 |
 
+  - "Cut off" is a test that was running when the emulated computer broke or hung, or when we ended it. Two of the 11 passes
+    were with kernel 6.8.0-163-generic-64k.
   - There is no `strace` for ARM64 there. A small program of our own held rank 0 instead. With it, the x86-64 engine from
-    before ff84b21 fails both tests, and the present one passes them.
-  - The logs of all four ranks were the same as with 39c5199d…, but for the times.
-  - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
-    `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
-    It happened in the first of the three tries, and not in the two after it.
-  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
-    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
-    or something stood still. The logs were lost with the computer, so nobody can tell.
-- The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
-  its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
+    before ff84b21 fails both tests, and that one passes them.
+  - **The emulated computer lost memory.** Three times its process 1 died, and the kernel stopped. In the one of these that
+    shows more, two sleeping programs woke up with zeros in their memory. Small programs that only fill pages, sleep and look
+    again found the same, while the engine started and stopped beside them. All pages but one were zeros throughout:
+
+    | Emulated processor, all with `kho=off` as on the Sparks | Minutes | Pages lost |
+    |---|---|---|
+    | QEMU's `max` | 11, and 11 | 162, and 237 |
+    | `max`, but the kernel may not use `MOPS` | 32 | none |
+    | `neoverse-n2`, which has no `MOPS` | 33, and 31 | none |
+
+    So it is very likely how QEMU 8.2.2 does `MOPS`, the instructions that copy and fill memory. A Spark's processors don't
+    have them. Since then the emulated computer is a `neoverse-n2`. Without `kho=off`, `max` lost 12 pages in 8 minutes.
+  - **Two tries hung**, both with `max`. Of one we know that the whole computer stood still, also a program of ours that only
+    watches. The other is very likely the same, but its logs were lost.
+  - **One stop failed**, with `max` and without `MOPS`. The stream before it was right, and no memory was lost. The text of the
+    failure is gone. A likely reason is the last order, which had only 3 seconds then. In that minute the watcher itself
+    stood still for 12. Movers that need 5 seconds for it make the same stop fail natively. It has more time now, see below.
+  - Natively, the test with hardly any CPU ran 200 times in a row without a failure (x86-64, f3d18334…). There rank 0 was
+    starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
+- The ARM64 engine d6003fcb…, from 3c2b1f1a and with all proofs, ran in the same emulated computer, a `neoverse-n2`. There a
+  start, a stream and a stop passed, also with the slots and the memory that `start.sh` chooses, and so did a rank 0 with
+  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow. It answered
+  all that `tests/digests/first.py ask` asks, and stopped with 0 on all ranks. Each of these ran once.
+  - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
+    seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
+    contract would notice if somebody changed that order again.
+- The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
+  ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
+  for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
+  12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
+- The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
+  of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.

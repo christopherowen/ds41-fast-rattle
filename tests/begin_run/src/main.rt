@@ -35,6 +35,7 @@
 
 ghost { from Rattle.begin.specs use way_end };
 ghost { from Rattle.begin_run.specs use Inside };
+ghost { from Rattle.lead.specs.Owed use Separate };
 ghost { from native.List use get_elem?, length };
 
 use accept::Reason;
@@ -262,6 +263,7 @@ fn begun(
     answer: &mut Vec<u32>,
 ) -> Option<Vec<Order>>
     requires ends { (at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way → way_end way < 2 ^ 32 }
+    requires separate { (one : _) → got.now ≡ Some one → Separate one.copies }
 {
     let Some(got) = got else {
         answer.push(0);

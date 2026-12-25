@@ -12,13 +12,25 @@
 =>
             pasts: Pasts::new(rules, 0),
 ----
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 =>
-        0 < count && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 ----
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 =>
-        0 < count && 0 < most && most <= longest && count <= longest as usize && are_tokens(request.prompt.as_slice())
+0 < count && 0 < most && most <= longest && count <= (longest - most) as usize
+----
+token >= VOCABULARY || token == IMAGE
+=>
+token >= VOCABULARY
+----
+token >= VOCABULARY || token == IMAGE
+=>
+token == IMAGE
+----
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
+=>
+        0 < count && 0 < most && most <= longest && count <= longest as usize && sample_fits(&request.sample)
 ----
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
 =>
@@ -77,3 +89,38 @@
     count.saturating_add(by)
 =>
     count.wrapping_add(by)
+----
+            used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
+=>
+            used.push(if !backing.mapped[slab as usize] || memory.in_use(slab) { true } else { backing.mapped[slab as usize] });
+----
+            used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
+=>
+            used.push(!backing.mapped[slab as usize]);
+----
+        self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)
+=>
+        self.slabs.spare(backing, used.as_slice(), memory.active().len() > 0, self.now.free, self.now.time / 1000)
+----
+        if !self.ran && stepper.engine().memory().active().len() > 0 {
+=>
+        if !self.ran && stepper.engine().memory().active().len() > 1 {
+----
+            self.slabs.lost();
+            self.ran = false;
+=>
+            self.slabs.lost();
+----
+        self.ran = true;
+        Some(stepper)
+=>
+        Some(stepper)
+
+----
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
+=>
+            if !self.others.owes(0, size) && stepper.take_slab(slab) {
+----
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
+=>
+            if !self.others.owes(slab, 1) && stepper.take_slab(slab) {

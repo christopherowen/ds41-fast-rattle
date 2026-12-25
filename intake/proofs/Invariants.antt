@@ -56,6 +56,9 @@ plain-push_ids = record {
         ≡ specs.ids_of now.vocabulary.now now.args.tokens.old now.args.items.now);
 }
 
+abbrev pub plain-has_image {𝓁} : given.plain-has_image-given {𝓁, _}
+plain-has_image = record { loop-token = λ now. specs.has_image now.token-iterator ≡ specs.has_image now.tokens.now; }
+
 abbrev pub plain-codes_of {𝓁} : given.plain-codes_of-given {𝓁, _}
 plain-codes_of = record {
   loop-letter = λ now. now.out ++ specs.codes_of now.letter-iterator ≡ specs.codes_of now.letters.now;

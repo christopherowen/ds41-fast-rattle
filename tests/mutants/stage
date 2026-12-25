@@ -216,9 +216,13 @@ known.window && !half && (same || known.unsure && known.from <= one.length)
 =>
 known.window && !half && (same || known.unsure)
 ----
-token >= VOCABULARY || token == IMAGE
-=>
 token >= VOCABULARY
+=>
+token >= VOCABULARY || token == 129_264
+----
+token >= VOCABULARY
+=>
+token > VOCABULARY
 ----
 work.kind == DECODE && !is_in(half.part.slot, parts)
 =>

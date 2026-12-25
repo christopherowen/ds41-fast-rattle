@@ -307,6 +307,12 @@ impl Stream {
         Ok(())
     }
 
+    /// The number of the graph that is being recorded, if there is one.
+    pub(crate) fn recording(&self) -> Option<u64> {
+        let recording = self.device.recording.borrow();
+        (!recording.streams.is_empty()).then_some(recording.number)
+    }
+
     /// Records what `give` puts on this stream into a graph, without running it. Another stream joins when it waits for
     /// an event of the graph. In the end this one has to have waited for all that the others do in it.
     pub fn capture(&self, give: impl FnOnce() -> Result<()>) -> Result<Graph> {

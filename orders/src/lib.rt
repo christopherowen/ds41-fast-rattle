@@ -300,7 +300,7 @@ fn slot_fits(slot: u32) -> bool
 /// A temperature from 0 on, and `top_p` from 0 to 1. The bits of a float are in the order of its values, and those of
 /// the zero with a sign are 2^31.
 #[total]
-fn sample_fits(sample: &Sample) -> bool
+pub fn sample_fits(sample: &Sample) -> bool
     ensures { result ≡ sample_fits sample.now }
 {
     (sample.temperature < 0x7f80_0000 || sample.temperature == 0x8000_0000)
