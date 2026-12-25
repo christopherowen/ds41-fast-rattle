@@ -1,4 +1,5 @@
-"""Lets each kind of call fail as each rank, and checks that the mover stops: failures.py OUT PROGRAM ARGUMENTS...
+"""Lets each kind of call fail as each rank, and checks that the mover stops:
+failures.py [--at REGEX] OUT PROGRAM ARGUMENTS...
 
 `{rank}` in the arguments stands for the rank, which the program also gets as RANK.
 
@@ -6,11 +7,14 @@ PROGRAM is run once as it is, and then with the first, the middle and the last c
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
 status 1 and to say what went wrong.
 
+With --at only the launches and the memory whose lines in the trace match REGEX fail: the first, the middle and the last
+one of each kernel, and of each sort of buffer. So one can try what a change is about before all the others.
+
 It takes hours. With TRIED=FOLDER each result is also added to `FOLDER/0.txt` as rank 0, and so on, as soon as it is
 there. What is fine there isn't tried again, so a run that was stopped goes on with the same folder. That is only right
 with the same program. JOBS says how many run beside each other, or else four.
 """
-import os, re, subprocess, sys, time
+import collections, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import ranks
 
@@ -62,10 +66,29 @@ def fine_before():
     fine = (re.match(r'ok  (\w+):(\d+) of (\d+): ', line) for line in lines)
     return {(it[1], int(it[2]), int(it[3])) for it in fine if it}
 
-def each_failure(out, run, before={}, apart=(), tried=(), keep=None):
+def places(out, regex):
+    """The calls behind the lines of the trace `out` that match, as (name, at, count), at most three of each sort."""
+    counts, found = collections.Counter(), collections.defaultdict(list)
+    for line in open(out):
+        line = line.removeprefix('| ')
+        if line.startswith('launch '):
+            how = line[:line.index('(')].split()
+            # A launch that says more than its block goes through the other call.
+            name = 'cuLaunchKernelEx' if {'overlaps', 'signals'} & set(how) else 'cuLaunchKernel'
+            sort = how[1]
+        elif line.startswith('allocate device '): name, sort = 'cuMemAlloc_v2', re.sub(r'\d+', 'N', line.split()[2])
+        else: continue
+        counts[name] += 1
+        if re.search(regex, line): found[name, sort].append(counts[name])
+    calls = calls_of(out)
+    assert all(calls[name] == count for name, count in counts.items()), (counts, calls)
+    return sorted({(name, at, calls[name]) for (name, _), all in found.items()
+                   for at in (all[0], all[len(all) // 2], all[-1])})
+
+def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None):
     """`run(fail, out)` runs the program and gives its status and what it said last. Tries only calls that come after
-    those in `before`, and leaves out those in `apart` and `tried`. Adds each result to the file `keep`. Returns how
-    many failures it missed."""
+    those in `before`, and leaves out those in `apart` and `tried`. Adds each result to the file `keep`. `only` picks
+    calls by their lines. Returns how many failures it missed."""
     status, said = run('', out)
     assert status == 0, (status, said)
     print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
@@ -74,6 +97,8 @@ def each_failure(out, run, before={}, apart=(), tried=(), keep=None):
         if name in apart: continue
         first = before.get(name, 0) + 1
         tries += [(name, at, count) for at in sorted({first, (first + count) // 2, count}) if first <= count]
+    if only: tries = places(out, only)
+    assert tries or not only, 'nothing matches'
     if tried:
         left = [which for which in tries if which not in tried]
         print(f'{len(tries) - len(left)} of {len(tries)} failures were handled in an earlier run')
@@ -110,12 +135,14 @@ def each_failure(out, run, before={}, apart=(), tried=(), keep=None):
 def main():
     ranks.each()
     if tried_file(): os.makedirs(os.environ['TRIED'], exist_ok=True)
+    only = sys.argv.pop(2) if sys.argv[1] == '--at' else None
+    if only: del sys.argv[1]
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
         done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
-    wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file())
+    wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file(), only=only)
     ranks.end(wrong, f'{wrong} failures not handled')
 
 if __name__ == '__main__':
