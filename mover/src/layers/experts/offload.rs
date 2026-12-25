@@ -179,8 +179,8 @@ pub(crate) fn parse_eviction_policy_env(world_size: u8) -> Result<EvictionPolicy
     let world = mover_paging::WorldSize::try_from(world_size)?;
     match std::env::var("DS41_TP2_EVICTION").ok().as_deref().map(str::trim) {
         None | Some("") => Ok(EvictionPolicy::default_for_world(world)),
-        Some("lru") => Ok(EvictionPolicy::Lfu),
-        Some(other) => EvictionPolicy::parse(Some(other), world),
+        Some("lru") => Ok(EvictionPolicy::Lru),
+        Some(other) => EvictionPolicy::parse(Some(other), world).map_err(|e| Error(e.0)),
     }
 }
 

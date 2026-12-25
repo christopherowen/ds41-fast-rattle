@@ -200,6 +200,7 @@ impl PagedPrefill {
     ) -> Result<Vec<mover_exec::prefill::ChunkSpan>> {
         let even_rows = if world_size >= 2 { 10_240 } else { 0 };
         mover_exec::prefill::partition_prompt_chunks(total_tokens, max_chunk, even_rows)
+            .map_err(|e| crate::error::Error(e.0))
     }
 
     /// Runs a batched prefill chunk (`Kind::Prompt` or `Kind::PromptEnd`, `m = 1..=max_rows`)

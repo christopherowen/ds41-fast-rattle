@@ -897,16 +897,21 @@ impl PagedShort {
     }
 
     pub fn world_size(&self) -> usize {
-        self.experts.few.offload.as_ref().map_or(1, |o| o.mode().world_size() as usize)
+        self.experts
+            .few
+            .shared
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|g| g.offload.mode().world_size() as usize))
+            .unwrap_or(1)
     }
 
     /// True iff every layer has all 384 experts resident in GPU memory.
     pub fn all_resident(&self) -> bool {
-        self.experts
-            .few
-            .offload
-            .as_ref()
-            .is_some_and(|o| o.base_caps().iter().all(|&c| c as usize >= EXPERTS))
+        self.experts.few.shared.as_ref().is_some_and(|s| {
+            s.lock()
+                .ok()
+                .is_some_and(|g| g.offload.base_caps().iter().all(|&c| c as usize >= EXPERTS))
+        })
     }
 
     /// Like `Experts::run` for one to three prompt rows, including the shared product and the rank sum.
