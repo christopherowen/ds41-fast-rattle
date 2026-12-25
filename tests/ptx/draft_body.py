@@ -174,7 +174,7 @@ def _(rng, rank, step, given=GIVEN, tokens=True, n=6, rows=3, at=1, known=40):
         Call('adapt_gated', n, (32, 32), [Slice('context'), some('tokens', tokens), Slice('embeddings'), Slice('first'), *slices(*wide, *first), *(some(g, g in given) for g in GIVEN), *outs(b, *last), *edges, rows, step, at, rank])
 
 
-@test('add_adapter', cases=[dict(rank=16), dict(rank=32)])
+@test('add_adapter', cases=[dict(rank=16), dict(rank=32)], named='the C++ takes tanh the way for small and for large numbers and picks one, and the port takes one')
 def _(rng, rank, n=3, depths=2, step=1, words=600):
     b = dict(tokens=bf16(rng, (words, rank), -7, 1), results=floats(rng, (n, rank), -5, 1), strength=np.array([0.7, 0, 1.4], np.float32), logits=floats(rng, (n * depths, words), -3, 5))
     return b, Call('res16_add_logits_inplace_kernel', (3, n), 256, [*b, n, depths, step, words, rank]), Call('add_adapter', (3, n), 256, [*slices('tokens', 'results', 'strength'), *outs(b, 'logits'), depths, step, words, rank])
@@ -295,7 +295,11 @@ def _(rng, kind, rows=7, heads=8, per=4, n=4, length=7, first_head=8):
         Call(f'attend_draft_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
 
 
-@test('spread_queries')
+# Three sums take a quarter turn from an angle, and the last seldom matters below 105,615.
+LARGE = 'the C++ brings large angles down the quick way too, before it does that the long way'
+
+
+@test('spread_queries', named=LARGE)
 def _(rng, n=2, length=5, heads=3):
     b = dict(queries=bf16(rng, (n + 1, heads, 512)), positions=places(rng, n * length), turns=TURNS, full=junk(rng, (n * length, heads, 512), np.uint16))
     return b, Call('dspark_dedup_scatter_rope_tail64_bf16_kernel', (heads, n * length), 64, [*b, n, length, heads, 512]), Call('spread_queries', (heads, n * length), 64, [*slices('queries', 'positions', 'turns'), Slice('full', n * length * heads * 64), n, length, heads])
@@ -527,9 +531,9 @@ def coded(rng, rows, width, low=118, high=124):
     return fp8(rng, (rows, width)), rng.integers(low, high, (rows, width // 32)).astype(np.uint8)
 
 
-@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)])
+@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 16, **how)
-@test('first_queries_32', cases=[dict(drafts=18, length=2)])
+@test('first_queries_32', cases=[dict(drafts=18, length=2)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 32, **how)
 
 
