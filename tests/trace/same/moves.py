@@ -34,6 +34,7 @@ def gather_streams(l):
 
 @same.launch('rt_cyclic4_pack_h4_pm_kernel')
 def pack_streams_and_mixes(l):
+    l.built_in('a block does many rows there', {'grid': 96})
     streams, weighed, packed, count = l.arguments
     m = int(count)
     l.grid = count
@@ -41,6 +42,7 @@ def pack_streams_and_mixes(l):
 
 @same.launch('rt_cyclic4_unpack_h4_pm_kernel')
 def unpack_streams_and_mixes(l):
+    l.built_in('a block does many rows there', {'grid': 96})
     packed, streams, weighed, first, count, each = l.arguments
     m = int(count)
     l.grid = count

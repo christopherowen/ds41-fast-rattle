@@ -24,6 +24,8 @@ class Launch:
         self.marks, self.arguments, self.stream = marks, arguments, stream
         # What the rule says that nobody reads, which only `dropped.py` asks for.
         self.unread = []
+        # Lines that are right before this launch here, and that ds41-fast doesn't have.
+        self.before = []
 
     def __getitem__(self, i):
         return self.arguments[i]
@@ -33,7 +35,9 @@ class Launch:
 
     def at(self, place):
         """What stands at a place: `14` is an argument, `'3.5'` a word of one that is a structure, `'3.*'` all of its
-        words, and `'<2>'` a template argument."""
+        words, and `'<2>'` a template argument.
+        Else it is `'grid'`, `'block'` or `'shared'`."""
+        if place in ('grid', 'block', 'shared'): return [getattr(self, place) or '0']
         if isinstance(place, int): return [self.arguments[place]]
         if place.startswith('<'): return [self.template[int(place[1:-1])]]
         i, _, word = place.partition('.')
@@ -55,6 +59,10 @@ class Launch:
         assert reason
         self.unread += places
 
+    def not_named(self, reason, *places):
+        """Buffers that have no name in the trace of ds41-fast, so that nothing can be compared."""
+        self.not_read(reason, *places)
+
 class Rules:
     """What `same/*.py` are given as `same`."""
     # A slice without elements. Its address means nothing.
@@ -70,6 +78,10 @@ class Rules:
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
         self.renamed_there = []
         self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
+        self.places = {}
+
+    @staticmethod
+    def digest(numbers): return digest(numbers)
 
     @staticmethod
     def why(reason):
@@ -125,6 +137,10 @@ class Rules:
         if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
         else: self.renamed[cpp] = rust, offset
 
+    def place(self, name, pointer):
+        """Where ds41-fast has what is called `name` here, if it has no name there. It has to be there each time."""
+        assert self.places.setdefault(name, pointer) == pointer, f'{name} was at {self.places[name]} before'
+
     def here(self, phase):
         """What renames the buffers of a line of ds41-fast in this phase."""
         there = {cpp: rust for phases, cpp, rust in self.renamed_there if phases.fullmatch(phase)}
@@ -142,6 +158,15 @@ class Rules:
             reason = next((rule[2] for rule in found if rule[1].search(line)), None)
             if reason: used[side, reason] += 1
             else: yield line
+
+def digest(numbers):
+    """What `digest` in `recorder.cpp` says of the bytes that a copy brings, for an even number of `u32`."""
+    total = 14695981039346656037
+    # Its last word is always a zero.
+    for low, high in zip([*numbers[::2], 0], [*numbers[1::2], 0]):
+        total = (total ^ (high << 32 | low)) * 1099511628211 % 2**64
+        total ^= total >> 29
+    return f'{(total ^ total >> 32) % 2**32:08x}'
 
 def split(text):
     """Arguments at the commas that are in no brackets."""
@@ -298,13 +323,14 @@ def main():
             yield sum(left.values())
 
     def here(line):
-        """How a line of ds41-fast looks here. Without a rule for a launch, only its buffers are compared."""
+        """How a line of ds41-fast looks here, as one line or more, and if only the buffers of a launch are compared,
+        since it has no rule."""
         found = parse(line)
         if not found:
             for pattern, there, reason in rules.said:
                 line, count = pattern.subn(there, line)
                 if count: used['both', reason] += 1
-            return line, False
+            return [(line, False)]
         captured, launch = found
         rule = rules.launches.get(launch.name)
         if rule:
@@ -313,7 +339,7 @@ def main():
                 # It counts as a difference.
                 at = [it for it in traceback.extract_tb(error.__traceback__) if '/same/' in it.filename][-1]
                 why = f' ({error})' if isinstance(error, AssertionError) and launch.name in str(error) else ''
-                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect{why}: {line}', False
+                return [(f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect{why}: {line}', False)]
             # The trace of the mover has a bool as a number.
             arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:
@@ -322,8 +348,9 @@ def main():
             arguments = [a for each in arguments for a in each.strip('{}').split() if is_pointer(a)]
         shared = f' shared {launch.shared}' if launch.shared and launch.shared != '0' else ''
         marks = ''.join(' ' + mark for mark in launch.marks)
-        return (f'{captured}launch {name} grid {launch.grid} block {launch.block}{shared}{marks} '
-                f'({", ".join(arguments)}) on {launch.stream}'), not rule
+        line = (f'{captured}launch {name} grid {launch.grid} block {launch.block}{shared}{marks} '
+                f'({", ".join(arguments)}) on {launch.stream}')
+        return [(each, False) for each in launch.before] + [(line, not rule)]
 
     def same(a, b, is_loose):
         if is_loose:
@@ -364,7 +391,7 @@ def main():
         rules.phase = phase
         theirs = [*map(rules.here(phase), rules.left('cpp', cpp[phase], phase, used))]
         lines = [hosted(line) for line in rules.left('rust', lines, phase, used)]
-        theirs = [here(line) for line in theirs]
+        theirs = [each for line in theirs for each in here(line)]
         for text, a, b in tables(phase): theirs.append((text.format(a), False)); lines.append(text.format(b))
         if phase in rules.mixed:
             there = {name(line) for line in rust[phase] if re.match('allocate|make|launch', line)}

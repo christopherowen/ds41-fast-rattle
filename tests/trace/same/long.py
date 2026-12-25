@@ -61,6 +61,19 @@ def mixes(l):
     # All rows have it at the same place here, behind the packets of all ranks.
     room = ['d_q_local+268500992', int(l.grid) * 16 * 640]
     input = [*room, *row(x, 640), *row(codes, 320), *row(scales, 10), *no, 336, rows, epsilon, whole]
+    l.built_in('the norm goes to all, and nothing but the norm is kept', {12: 0, 14: 0})
+    l.not_read('a hint for the cache, and a place for numbers in between', 18, 27)
+    mode, later, _ = l.template
+    if mode == '2': l.built_in('there is nothing to add yet', dict.fromkeys(range(1, 7), 0))
+    elif mode == '0': l.built_in('there is only one to add, and the router gets its input', {4: 0, 5: 0, 6: 0, 26: 1})
+    if later == 'true': l.not_read('the norm comes later, and so do codes', 20, 21, 22, 27, 30)
+    elif codes == '0': l.built_in('no codes, so no scales', {21: 0})
+    if mode != '1': l.built_in('there are no bands', {28: 0, 29: 0})
+    if mode != '0':
+        l.built_in('no packets for the other ranks, and nobody asks for the size of the norm', {22: 0, 31: 0})
+        l.not_read('no packets, so they have no size', 30)
+    if mode == '1' and next_after == after:
+        l.built_in('the next mixes take the place of these', {17: matrix})
     if l.template == ['2', 'false', 'true']:
         return 'start_layer', [*row(streams, 2560), *row(premix, 4), *weights, *row(before, 4), *row(next_after, 4),
                                *row(next_matrix, 16), *input]
@@ -101,6 +114,9 @@ def scales(l, tiles, scales):
 
 @same.launch('rt_tma_256t_wq_a_wkv_kernel')
 def mapped_two(l):
+    wide = l.template[0] == '256'
+    l.built_in('how the work is divided', {
+        '<1>': 128 if wide else 64, '<2>': 2 if wide else 3, '<3>': 1 if wide else 2})
     x, down, keys, x_scales, down_scales, keys_scales, to, to_keys, *sizes = l.arguments
     m = int(sizes[0])
     name = {'128': 'mapped_two', '256': 'mapped_two_wide'}[l.template[0]]
@@ -115,17 +131,20 @@ def behind_codes(codes, bytes, scales):
 
 @same.launch('rt_tma_256t_dense_kernel')
 def mapped_product(l):
+    l.not_read('a hint for the cache', 18)
     x, w, x_scales, w_scales, to, m, n, k = l[:8]
     rows = int(m)
     if l.template[:2] == ['128', '128']:
         # A rank makes its own heads for all rows, or all heads for its own rows.
         assert n in ('8192', '32768') and k == '1280', l.arguments
         assert l[9:18] == ['0', '1280', '1280', '0', n, '0', '0', '0', '0']
+        assert l.template[2:] == '64, 3, 2, true, false, true, true, true'.split(', '), l.template
         first = int(l[8])
         assert first % 8192 == 0 and first + int(n) <= 32768, l.arguments
         return 'mapped_queries', [x, w, x_scales, 20 * rows, w_scales, 32768 * 1280 // 2048, to, int(n) // 8 * rows, m,
                                   n, k, first, l[19], rows, l[20], 32]
     assert l.template == '128, 256, 128, 2, 1, true, true, false, false, false'.split(', ') and to == '0'
+    l.built_in('it takes all columns, and turns nothing', {9: 0, 19: 0, 20: 0})
     # The groups are in the third dimension of the grid, and here they are in the second.
     x_blocks, high, groups = map(int, l.grid.split('x'))
     l.grid = f'{x_blocks}x{high * groups}'
@@ -154,6 +173,7 @@ def norm_and_pack(l):
 
 @same.launch('rt_swa_boundary_scatter_mxfp8_kernel')
 def place_edges(l):
+    if l[2] == '0': l.not_read('the first rank has nothing before its rows', 4)
     edges, all, rank, rows, stride = l.arguments
     rows_of[all] = int(rows)
     # Those before the own rows, and those at the end of the batch, if the rank doesn't have them itself.
@@ -169,6 +189,10 @@ def turns(l):
 
 @same.launch('rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel')
 def attend(l):
+    assert (int(l[18]) >= 0) == (int(l[19]) > 0) == (l.template[0] == '4'), 'a layer that reads entries has a ratio'
+    l.not_read('it only asks whether there is one', 18, 19)
+    l.built_in('it makes codes, and the window is in codes too', {'<1>': 1, '<2>': 'false', 21: 0})
+    if l.template[0] == '0': l.not_read('this layer reads no entries', 4)
     queries, keys, ring, entries, found, counts, slots, positions, sinks, are_bf16, turn, out, codes, scales = l[:14]
     scale, rows, layer, layers, _, _, origin, _ = l[14:]
     m = int(rows)
@@ -195,9 +219,11 @@ def commit_window(l):
 def project_scores_of_norm(l):
     x, gate, scores, rows, experts, width, one, _, more = l.arguments
     m = int(rows)
+    l.built_in('no row has a scale of its own', {7: 0})
     if l.template[1] == '0': return same.wide_product(l)
     assert (l.template[:2], experts, width, one) == (['false', '2'], '384', '5120', '0x3f800000')
     if l.template[2] == 'false':
+        l.built_in('it only makes scores', {'8.*': 0})
         return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 192 * m, m, 384, 80]
     # A null pointer looks like two zeros.
     norm, inverses, *coded, packed, stride, _ = more.strip('{}').split()
@@ -235,6 +261,9 @@ def count_two(l):
 
 @same.launch('rt_moe_pack_csr_scan_ab_kernel')
 def scan_two(l):
+    l.not_read('these lists are for another kernel, and no launch here reads them', 13, 14, 15)
+    l.built_in('it only lists tiles of 96 rows', {'<1>': 'ds41::prefill_w1w3_p24d::CsrWork96'})
+    l.not_read('they are for tiles of other sizes, and there are none', '12.5', '12.7')
     counts_a, counts_b, active, starts, middles, actives, tile, room, experts, firsts, tiles, counters, work = l[:13]
     items, made, columns, most, whole, _, group, _ = work.strip('{}').split()
     counts_a, counts_b = behind_nothing(counts_a), behind_nothing(counts_b)
@@ -246,6 +275,7 @@ def scan_two(l):
 
 @same.launch('rt_moe_pack_csr_scatter_ab_packed_kernel')
 def place_two(l):
+    l.built_in('nobody asks which pairs a row has', {12: 0})
     a, of_a, b, of_b, first, stride, ids, shares, at_a, at_b, tokens, weights, _, slots = l.arguments
     a_words, b_words, pairs = int(of_a) * 224, int(of_b) * 224, int(of_a) + int(of_b)
     pairs_of['pass'] = pairs
@@ -263,11 +293,13 @@ def list_tiles_in_order(l):
 
 @same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
 def up_96(l):
+    l.not_read('each expert has a description of its own, so nobody reads the one for all', '0.*', '1.*')
     assert l.template[::2] == ['false', 'false']
     return up_tiled(l, f'up_{l.template[1]}')
 
 @same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
 def up_team(l):
+    l.not_read('each expert has a description of its own, so nobody reads the one for all', '0.*', '1.*')
     assert l.template == ['false', 'false', 'false']
     return up_tiled(l, 'up_team', 0)
 
@@ -275,6 +307,7 @@ def up_tiled(l, name, *more):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
+    l.built_in('the input is not in four parts', {'23.*': 0})
     pairs, wide = pairs_of['pass'], name in ('up_96', 'up_team')
     assert (width, inner) == ('5120', '576')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
@@ -290,6 +323,7 @@ def up_tiled(l, name, *more):
 
 @same.launch('rt_p24d_build_work_96_kernel')
 def list_tiles_of_96(l):
+    if l[7] == '0': l.built_in('without tiles of other sizes there are no lists of them', {9: 0, 10: 0, 11: 0})
     starts, actives, columns, most, whole, tasks, made, sized, cutoff, *few, group, mixed = l.arguments
     few, few_made, counter = few
     lists = [few, 384, few_made, 1, counter, 1] if sized == '1' else [*no, *no, *no]
@@ -314,6 +348,7 @@ def up_by_sm(l):
 # ---------------------------------------------------------------- rows that the ranks share
 @same.launch('rt_sp_unpack_moe_ag_kernel')
 def unpack_activations(l):
+    l.built_in('a block does many rows there', {'grid': 96})
     packed, codes, scales, ids, shares, rows, stride, rank, words = l.arguments
     # Every block does many rows there, one after the other. There is one for each 256 words here.
     m, l.grid = int(rows), str(-(-int(rows) * int(words) // 256))
@@ -323,6 +358,7 @@ def unpack_activations(l):
 
 @same.launch('rt_cyclic4_unpack_moe_ag_kernel')
 def unpack_routed(l):
+    l.built_in('a block does many rows there', {'grid': 96})
     packed, codes, scales, ids, shares, first, rows, stride = l.arguments
     # There is a block for each row here.
     m, l.grid = int(rows), rows
@@ -338,6 +374,8 @@ def behind_nothing(place):
 
 @same.launch('rt_ced_w2_direct_mr_p24b_kernel')
 def down_32_by_64(l):
+    l.not_read('it adds the shared part itself, so nobody asks whether it is there', 20)
+    l.built_in('nothing outlives a task, and no layer is in parts', {25: 0, '26.5': 0})
     x, x_scales, rows, slots, starts, active, experts, firsts, tiles, w, s, r, outside, band, turns, own = l[:16]
     next, width, band_from, stride, _, state, which, own_rows, first, _, shared, *rest = l[16:]
     shared_x, shared_xs, shared_w, shared_ws, m, _ = shared.strip('{}').split()
@@ -353,6 +391,8 @@ def down_32_by_64(l):
 # ---------------------------------------------------------------- bands.rs
 @same.launch('rt_prefill_moe_w2_p24a_kernel')
 def down(l):
+    l.built_in('it takes all experts, and adds the shared part itself', {'<7>': 'false', 34: 0})
+    l.not_read('it is only for a part of the experts, and is false otherwise', 22)
     x, x_scales, rows, slots, starts, active, experts, firsts, tiles, w, s, r, outside, band, turns, own = l[:16]
     next, width, first_tile, count, stride, band_from, _, group, state, which, own_rows, split, a, b = l[16:30]
     ends, first_row, m, turn, _, shared_x, shared_xs, shared_w, shared_ws, shared_rows, *rest = l[30:]

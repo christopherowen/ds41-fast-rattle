@@ -4,6 +4,7 @@ ROWS, WIDTH = 32320, 5120
 
 @same.launch('rt_cert_int8_build_kernel')
 def pack_int8(l):
+    same.place('head.int8', l[1])
     weights, _, scales, norms, bounds, rows, width = l.arguments
     rows, l.stream = int(rows), 'default'
     size = rows * int(width)
@@ -11,6 +12,9 @@ def pack_int8(l):
 
 @same.launch('pack_draft5_kernel')
 def pack_draft(l):
+    same.place('head.int8', l[0])
+    same.place('head.draft', l[1])
+    l.built_in('the only way there is', {'<0>': 0})
     lanes = int(l.arguments[2])
     return 'pack_draft', ['head.int8', lanes, 'head.draft', lanes // 32]
 

@@ -77,7 +77,7 @@ def fresh(l):
 
 def outcome(rule, l):
     try: name, arguments = rule(l)
-    except Exception as error: return 'refused', type(error).__name__
+    except Exception as error: return 'refused', f'{type(error).__name__} {error}'[:200]
     return name, tuple(map(str, arguments)), l.grid, l.block, l.shared or '0', tuple(l.marks), l.stream
 
 def check(path, rules, modules, found, phase_of, unruled, wrong):
@@ -107,7 +107,12 @@ def check(path, rules, modules, found, phase_of, unruled, wrong):
             if result[0] in ('refused', '?'): wrong[launch.name, result[:2]] += 1; continue
             if key not in done:
                 done[key] = []
+                first = fresh(launch)
+                state.back(before)
+                outcome(rule, first)
+                unread = {f'({place})' if '<' not in str(place) else place for place in first.unread}
                 for where, text, put in places(launch):
+                    if where in unread or re.sub(r'\.\d+\)', '.*)', where) in unread: continue
                     left = []
                     values = others(text)
                     for value in values:

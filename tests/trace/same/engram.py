@@ -26,6 +26,7 @@ def join_rows(l):
 
 @same.launch('rt_engram_gate_add_fast_kernel')
 def add_engram_rows_by_products(l):
+    l.not_read('it gets the products of the weights instead', 4, 7)
     streams, made, products, one, query, a, b, key, c, d, rows, width, epsilon, sources, images = l.arguments
     assert (l.template, one, a, b, c, d, width) == (['true'], *('1',) * 5, '5120')
     assert (sources, images) == ('0', '0')
@@ -47,6 +48,9 @@ def add_engram(l):
 
 @same.launch('rt_early_l2_prefetch_kernel')
 def prefetch_early(l):
+    for i in range(3):
+        if l[i].startswith('{0 '): l.built_in('no span', {f'{i}.*': 0})
+        else: l.not_read('the gap behind the last number', f'{i}.4')
     *spans, stop, number = l.arguments
     given, heads = [], []
     for span in spans:

@@ -45,6 +45,7 @@ def pick_and_list(l):
 
 @same.launch('rt_router_topk6_csr_pdl_p15i_kernel')
 def pick_and_list_few(l):
+    l.built_in('its number of threads', {'<1>': l.block})
     scores, bias, bf16, ids, weights, active, starts, of, shares, places, slots, count, work, m, tap = l.arguments
     assert (l.template[3:], bf16) == (['true', '(ds41::decode_fused::RouterSelect)1'], '0')
     m, early = int(m), '_early' * (l.template[0] == 'true')
@@ -56,6 +57,7 @@ def pick_and_list_few(l):
 
 @same.launch('rt_router_topk6_canonical_kernel')
 def pick_experts(l):
+    if l[10] == '0': l.built_in('there are no pictures', {8: 0})
     scores, bias, bf16, ids, weights, m, packed, stride, theirs, theirs_bf16, marks, first, step = l.arguments
     assert (bf16, theirs_bf16) == ('0', '0')
     m, words = int(m), int(stride) // 4
@@ -102,6 +104,7 @@ def first(l):
 
 @same.launch('rt_moe_decode_w1w3_p13c_k32pp_kernel')
 def first_step(l):
+    l.built_in('the sizes of an expert', {14: ROW, 15: INNER})
     before, at, made = first(l)
     row, inner, count, work, some = l.arguments[14:]
     assert (l.template[0], row, inner) == ('16', str(ROW), str(INNER)) or l.template[0] == '8'
@@ -119,6 +122,7 @@ def first_step_of_one(l):
 
 @same.launch('rt_prefill_moe_w1w3_a4_opt_kernel')
 def first_step_in_tiles(l):
+    l.built_in('the size of a row', {17: ROW})
     x, scales, of, shares, starts, active, experts, places, count, *at = l.arguments
     at, (codes, code_scales, row, inner) = at[:6], at[6:]
     return f'copied_{l.template[0]}', [
@@ -136,6 +140,8 @@ def sink(of):
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
 def first_step_at_once(l):
     # The kernel would tell `down_early` itself that it may start. `cuda-core` can't launch it so.
+    l.built_in('the sizes of an expert', {14: ROW, 15: INNER})
+    l.built_in('how it sends', {'<0>': 2 if l.template[1] == 'true' else 1})
     same.signals += 'signals' in l.marks
     l.marks = [mark for mark in l.marks if mark not in ('signals',) and not mark.startswith('ev_')]
     before, at, made = first(l)
@@ -155,6 +161,7 @@ def last(l):
 
 @same.launch('rt_moe_decode_w2_fast_p13c_kernel')
 def second_step(l):
+    l.built_in('how the work is divided, and it tells nobody that it is done', {'<2>': 2, 15: 0, 16: 0})
     codes, scales, starts, active, count, w, s, o, out, stride, work, of, slots, shared, turns, *ends = l.arguments
     name = last(l) + '_early' * (l.template[4] == 'true')
     return name, [codes, '~', scales, '~', starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out, '~',
@@ -162,6 +169,11 @@ def second_step(l):
 
 @same.launch('rt_moe_decode_w2_wormhole_p15o_kernel')
 def second_step_in_waves(l):
+    l.built_in('how the work is divided', {'<2>': 2})
+    assert l.template[6].endswith((')2', ')1')), l.template
+    l.built_in("the ring's own types", {
+        '<8>': 'ds41::comm::GpuDirectRingControl', '<9>': 'ds41::comm::GpuRingDevState'})
+    l.built_in('it waits for nobody, and notes no times', {19: 0, 20: 0})
     (codes, scales, starts, active, count, w, s, o, out, m, stride, work, of, slots, shared, turns, control, state,
      waves, *ends) = l.arguments
     m, halves = int(m), {'2': 1, '1': 0}[l.template[6][-1]]
@@ -172,6 +184,10 @@ def second_step_in_waves(l):
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
+    l.built_in('the size of a row, and tables with descriptions', {15: ROW, '7.1': 1})
+    l.not_read('the gap behind the last word', '7.2')
+    l.built_in('how it sends', {'<0>': 1 if l.template[1] == 'false' else 2})
+    if l.template[1] == 'false': l.built_in('tiles of 8 rows are never 32 rows', {'<2>': 'false'})
     (codes, scales, starts, active, count, w, s, o, of, slots, shared, apart, out, turns, counts, row, to,
      spins) = l.arguments
     mode, end = sink(to)
@@ -187,6 +203,9 @@ def second_step_at_once(l):
 @same.launch('rt_prefill_mxfp8_narrow_k64_s4_kernel')
 def project_shared_narrow(l):
     if l.template != ['(ds41::prefill_attn_opt::NarrowOut)2']: return same.narrow_product(l)
+    l.built_in('it makes codes of both matrices with one group', {
+        **{f'0.{word}': 0 for word in (6, 7, 8, 9, 16, *range(20, 25))}, '0.17': ROW, '0.18': ROW, '0.19': ROW // 32})
+    l.not_read('the gap behind the last number', '0.25')
     x, scales, *of = l.arguments[0].strip('{}').split()
     w, (codes, code_scales, halves, arrived, m, inner) = of[:4], of[8:14]
     m = int(m)
@@ -209,6 +228,8 @@ def score_and_gate(l):
 
 @same.launch('rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel')
 def shared_and_router(l):
+    l.built_in('how the work is divided', {'<1>': 8, '<2>': 3 if l.template[0] == '16' else 2})
+    l.built_in('it does not pick experts, so it needs no bias', {'<4>': 'false', 13: 0, 14: 0})
     x, scales, *w = l.arguments[:6]
     sums, arrived, codes, code_scales, inner, floats, gate, _, _, scores = l.arguments[6:16]
     assert set(l.arguments[16:-2]) == {'0'} and (inner, l.arguments[-1]) == (str(INNER), str(ROW))
@@ -226,6 +247,7 @@ def gate_rows(l):
 
 @same.launch('wide')
 def apart(l):
+    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
     x, scales, view, out, m, room, groups = l.arguments
     assert l.template == ['576u', 'false']
     m, (extra, small, frequent, _) = int(m), same.packed(view)

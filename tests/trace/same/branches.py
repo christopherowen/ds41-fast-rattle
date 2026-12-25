@@ -26,13 +26,20 @@ def restore_win_ring(l):
 
 @same.launch('rt_kv_spec_snapshot_batch_kernel')
 def snapshot_slots(l):
-    # Here a slot is a row of blocks, and lists on the GPU say which slots take part. There a structure does.
+    # Here a slot is a row of blocks, and lists on the GPU say which slots take part. There a structure does, with the
+    # slot, the first row and the number of rows of each. The first rows of all slots go to the GPU, and then the numbers.
     (ring, saved, key, score, at, saved_key, saved_score, saved_at, base, pairs_at, taking, layers) = l.arguments
     numbers = [int(word, 0) for word in taking.strip('{}').split()]
     count = int(l.grid.split('x')[1])
-    assert layers == '40' and count in numbers, (count, numbers)
+    slots, taking = numbers[0], numbers[1:]
+    # No slot is that far for one that takes no part.
+    starts, rows = [2**32 - 1] * count, [2**32 - 1] * count
+    for slot, start, many in zip(*(taking[i:3 * slots:3] for i in range(3))): starts[slot], rows[slot] = start, many
+    assert layers == '40' and taking[3 * slots:] == [-1, 0, 0] * (64 - slots), (count, numbers)
     n = l.slots = count
+    l.built_in('a block does half a row there', {'block': 256})
     l.block = '576'
+    l.before = [f'copy-async h2d d_snap_starts <- h_snap_starts {8 * n} = {same.digest(starts + rows)} on {l.stream}']
     return 'snapshot_slots', [
         'd_snap_starts', n, f'd_snap_starts+{4 * n}', n, ring, RING // 8 * n, key, CARRY // 4 * n,
         score, CARRY // 4 * n, at, 3 * n, saved, SAVED // 8 * n, saved_key, CARRY // 4 * n, saved_score,
@@ -69,7 +76,6 @@ same.host(r'(?<=<- )h_slot_(snap_base(\+\d+)?|swa_src(_forks)?)\b', "what the or
 same.name('h_slot_swa_src', 'host')
 same.only('rust', '^(allocate|fill) .*(h_slot_snap_base|h_slot_swa_src(_forks)?|[dh]_snap_starts) ', "the same")
 same.only('cpp', '^allocate pinned h_slot_swa_src ', "the same")
-same.only('rust', '^copy-async h2d d_snap_starts ', "which slots take part in a snapshot is an argument in ds41-fast")
 same.only('cpp', r'^copy-async h2d d_slot_swa_src(\+\d+)? <- h_slot_swa_src(\+\d+)? 4 ',
           "a slot that starts over reads its own window already")
 same.only('cpp', r'^fill-async d_page_tables(\+\d+)? 255 ', "nobody reads a table past the end of its slot")

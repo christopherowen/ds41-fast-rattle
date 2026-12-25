@@ -35,6 +35,8 @@ def start_rows(l):
 
 @same.launch('g16_stage1_kernel')
 def scan(l):
+    l.not_read('the gap behind the last number', '3.5')
+    l.built_in('how the work is divided', {'<1>': (8, 16) if int(l.template[0]) <= 16 else 16, '<2>': 2})
     x, codes, bounds, rows, logits, most, found, m = l.arguments
     m, (most_rows, words, _) = int(m), l.template
     name = f'scan_{most_rows}' + (f'_{words}w' if int(most_rows) <= 16 else '')
@@ -43,6 +45,7 @@ def scan(l):
 
 @same.launch('g16_seed_kernel')
 def seed_rows(l):
+    l.not_read('the gap behind the last number', '2.5')
     x, head, rows, found, count, best, sent, every, top = l.arguments
     m = int(l.grid)
     assert every == '0'
@@ -70,6 +73,7 @@ def keep_tokens_64(l):
 
 @same.launch('g16_stage2_kernel')
 def scan_rests(l):
+    l.not_read('the gap behind the last number', '3.5')
     x, codes, bounds, rows, logits, best, ids, masks, count, left, masks_left, finer, m = l.arguments
     m = int(m)
     assert finer == '0' and count == 'd_cert_n_surv'
@@ -80,6 +84,7 @@ def scan_rests(l):
 
 @same.launch('g16_exact_kernel')
 def score_list(l):
+    l.not_read('the gap behind the last number', '2.5')
     x, head, rows, ids, masks, count, scores, m = l.arguments
     m, most = int(m), int(l.template[0])
     # The masks of the board are after its scores there, and 32 bytes of them are never used.
@@ -89,6 +94,8 @@ def score_list(l):
 
 @same.launch('g16_final_kernel')
 def best_of_list(l):
+    l.not_read('the scores have the temperature and the chance already', '3.1', '3.2', '3.3')
+    l.not_read('the gap behind the last number', '3.5')
     scores, ids, count, rows, best, tokens, top, stride = l.arguments
     m, room = int(l.grid), int(l.template[0])
     # Where it says which row was bad is a global of the original's module.
@@ -97,6 +104,7 @@ def best_of_list(l):
 
 @same.launch('rt_lm_head_pack_arg_cands_kernel')
 def pack_candidates(l):
+    if l[4] == '0': l.not_read('nobody notes faults', 5)
     scores, tokens, out, m, fault, cleared, *slots = l.arguments
     m = int(m)
     # Slots have started over here that had not in the traced original. Its driver leaves out what the engine does then.
@@ -113,6 +121,7 @@ def best_of_ranks(l):
 
 @same.launch('rt_capture_last_hidden_kernel')
 def last_hidden(l):
+    l.built_in('the size of a row', {7: ROW})
     streams, weighed, slots, all_rows, kept, m, room, width = l.arguments
     m, room = int(m), int(room)
     all_rows = (all_rows, ROW * room) if all_rows != '0' else same.nothing
@@ -125,6 +134,7 @@ def means(all_rows, tail):
 
 @same.launch('rt_capture_mhc_mean_tap_kernel')
 def mean_tap(l):
+    l.built_in('the size of a row', {8: ROW})
     streams, slots, all_rows, kept, m, room, taps, tap, width, tail, tail_from = l.arguments
     m = int(m)
     return 'mean_tap', [streams, 4 * ROW * m, slots, m, *means(all_rows, tail), kept, ROW * TAPS * SLOTS, m, room, taps,
@@ -133,6 +143,7 @@ def mean_tap(l):
 # In blocks of a quarter each.
 @same.launch('rt_sp_mhc_mean_tap_local_kernel')
 def mean_tap_of_block(l):
+    l.built_in('the size of a row', {3: ROW})
     streams, out, m, width = l.arguments
     m = int(m)
     return 'mean_tap', [streams, 4 * ROW * m, *same.nothing, out, ROW * m, *same.nothing,
@@ -140,6 +151,7 @@ def mean_tap_of_block(l):
 
 @same.launch('rt_sp_scatter_taps_kernel')
 def place_taps(l):
+    l.built_in('the size of a row', {8: ROW})
     rows, slots, all_rows, kept, m, room, taps, tap, width, tail, tail_from = l.arguments
     m = int(m)
     return 'place_taps', [rows, ROW * m, slots, m, *means(all_rows, tail), kept, ROW * TAPS * SLOTS,
