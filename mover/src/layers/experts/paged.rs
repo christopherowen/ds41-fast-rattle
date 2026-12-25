@@ -774,7 +774,7 @@ impl PagedResident {
                         for plane in 0..3 {
                             self.experts.few.resident_layers[layer][plane]
                                 .set_host_addresses(guard.host_addrs[layer][plane].clone());
-                            self.experts.few.resident_layers[layer][plane].clear_experts(device, eids)?;
+                            self.experts.few.resident_layers[layer][plane].clear_experts(&device, eids)?;
                             guard.host_addrs[layer][plane] =
                                 self.experts.few.resident_layers[layer][plane].host_addresses_clone();
                         }

@@ -793,16 +793,11 @@ pub mod doorbell_wait_cold {
     const MAX_DOORBELL_ACTIVE: usize = 64;
     const MAX_SPIN_ITERS: u32 = 400_000_000;
 
-    #[kernel]
+    #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
-    #[launch_contract(
-        grid = Grid::Single,
-        block = 32,
-        buffer(active, exact = EXPERTS),
-        buffer(actives, exact = 1),
-        buffer(w1, exact = EXPERTS),
-        buffer(doorbell, min = 144),
-    )]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 144,
+    ))]
     pub fn doorbell_wait_cold(
         active: &[u32],
         actives: &[u32],
@@ -810,6 +805,7 @@ pub mod doorbell_wait_cold {
         doorbell: &[SystemAtomicU32],
         layer: u32,
     ) {
+        let _ = launch;
         let lane = thread::threadIdx_x() as usize;
         let n_raw = actives[0] as usize;
         let n = if n_raw <= MAX_DOORBELL_ACTIVE { n_raw } else { MAX_DOORBELL_ACTIVE };
