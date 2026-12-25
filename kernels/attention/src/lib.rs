@@ -1,5 +1,7 @@
 //! Attention, its index and its caches. `tests/ptx/attention.py` compares the kernels with those of ds41-fast.
 
+#![feature(stmt_expr_attributes)]
+
 pub mod bounded_keys;
 pub mod caches;
 pub mod flash;
