@@ -36,6 +36,14 @@ impl ExpertPool {
         self.cache.resident.is_empty()
     }
 
+    /// Reads one `(layer, expert)` directly from disk without inserting into the host LRU cache.
+    /// Used during boot materialization of GPU-resident slabs so unified-memory GB10 does not keep
+    /// a duplicate 3.2 GiB copy of already-GPU-resident experts in host RAM.
+    pub fn read_uncached(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        check!(layer < LAYERS && expert < EXPERTS, "out-of-range uncached expert ({layer}, {expert})");
+        self.file.read(layer, expert)
+    }
+
     /// W1, W3 and W2 for each route, in route order. Repeated routes share the same bytes.
     /// Refuse an invalid or oversized request before any read. On an I/O error, return no batch.
     /// Earlier successful fills stay cached. A failed fill leaves its own victim untouched.
