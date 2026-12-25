@@ -636,6 +636,13 @@ which NVIDIA's `main` doesn't have:
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
 | A closure without an attribute is always inlined | As a call it reads what it captures through local memory. 17 kernels had such calls, and `project_twice_narrow` took seven times as long as the kernel that it ports. `tests/ptx/calls.py` finds them |
 
+**Open: many kernels run out of registers.** By what `ptxas` says (`tests/ptx/stack.py`), 261 of our 1,251 kernels move registers to
+local memory and back. In `src/engine` and the two smaller parts of ds41-fast, 6 of 619 do. The results are right, but this costs time,
+and how much hasn't been measured. ds41-fast's kernels go through NVIDIA's optimizer, and ours through LLVM's. cuda-oxide can also write
+what NVIDIA's reads (`--emit-nvvm-ir`), which is the next thing to try. Inlining the closures took calls out of 17 kernels, but three of
+them (`search_4_bounded`, `search_pairs_bounded` and `search_wide`) now move registers instead, so it isn't known whether these three
+are faster.
+
 **Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
 `unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks
 write the same place (`disjoint_writes`) isn't proved. The tests in `tests/ptx` show it for their cases, with a detector for races.

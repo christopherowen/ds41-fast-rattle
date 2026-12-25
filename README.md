@@ -13,7 +13,8 @@ Until 24 December 2026, four kernels of the prefill left rows out in long prompt
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
 to 4. That is repaired too, and the tests see such places now. A launch with too few blocks, which had left
 the rows out, is refused by the kernel's contract now. 27 of the 1,251 contracts can't say how many are needed, as only the launch or
-the GPU knows it, and they give the reason. This last change hasn't run on Sparks yet. [What each check can't see](mover/README.md#what-each-check-cant-see)
+the GPU knows it, and they give the reason. This last change hasn't run on Sparks yet,
+and neither has the new machine code of 188 kernels, whose compiler inlines closures now. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
 What there is:

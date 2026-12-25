@@ -32,6 +32,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `record.py` | Writes down the launches of the tests of a crate, with their buffers |
 | `card.py` | Does those launches on a Spark's GPU, with the machine code of `libds41_fast.so` and of the mover |
 | `calls.py` | Fails if a kernel calls a function, which makes it slow. `kernels/calls.txt` has the reasons where that's right |
+| `stack.py` | Lists the kernels that keep something in local memory, such as registers that didn't fit |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -48,6 +49,7 @@ python3 tests/ptx/boxes.py MOVER [BELLS...]                                     
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
 RUST=kernels python3 tests/ptx/calls.py                                              # which kernels call a function
+RUST=kernels python3 tests/ptx/stack.py                                              # which keep something in local memory. Needs ptxas
 ```
 
 **A test chooses how many blocks it launches, and the mover chooses for itself.** A test that gives ours enough of them says
