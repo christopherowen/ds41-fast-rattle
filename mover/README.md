@@ -116,6 +116,7 @@ python3 tests/trace/ranks.py $R cpp.{rank}.txt          # ds41-fast, about a min
 (cd mover && cargo oxide build --arch sm_121a)
 python3 tests/trace/ranks.py $R rust.{rank}.txt mover/target/release/traced
 python3 tests/trace/compare.py cpp.{rank}.txt rust.{rank}.txt    # --phase REGEX for some phases
+python3 tests/trace/dropped.py cpp.{rank}.txt           # what no rule compares; two or three minutes for a rank
 python3 tests/trace/failures.py failures.{rank}.txt $R OUT mover/target/release/traced
 tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, and what makes tables of the Engram
 tests/trace/engram/tables.sh ROWS TABLES
@@ -172,6 +173,21 @@ To port a phase:
    reason. If only a part is ported, say so in the reason of a `same.only` that names the lines that are missing. At its
    end `compare.py` says how often each rule let something differ. One that did so more often than its reason explains
    is too wide.
+5. A rule may leave no argument out without a word. Where ds41-fast's kernel has an argument that ours doesn't, the
+   rule says one of these, each with a reason:
+
+   | In a rule | What it says | What `compare.py` does |
+   | :--- | :--- | :--- |
+   | `l.built_in(reason, {14: 2, '3.5': 0, '<1>': 'true'})` | our kernel only knows this value: of argument 14, of word 5 in the structure at 3, of template argument 1 | refuses each launch with another one, and names the kernel, the phase and the value |
+   | `l.not_read(reason, 4)` | ds41-fast's kernel doesn't read it either in such a launch | nothing |
+   | `l.not_compared(reason, 4)` | it counts, and can't be compared | nothing, so there should be few |
+   | `l.before = [LINE]` | ours has this line right before the launch | compares it |
+   | `same.over(number, 32)` | ours counts in groups of 32 | refuses a number with a rest |
+   | `same.place(NAME, pointer)` | a buffer that has no name in ds41-fast | refuses it if it moves |
+
+   `dropped.py cpp.{rank}.txt` finds what a rule forgot. It gives each argument other values, and if the rule neither
+   refuses one of them nor makes something else of it, nothing compares that argument. It has to pass, as `compare.py`
+   does. For traces over cables both need `--more real`, which adds the rules of the real ring.
 
 `layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
@@ -195,6 +211,10 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
+
+`failures.py --calls REGEX` only takes the calls whose names match, such as `cuMem`. With `--at REGEX` it only takes the
+launches and the memory whose lines in the trace match, and lets the first, the middle and the last one of each kernel
+and each sort of buffer fail. That is for what a change is about.
 
 `failures.py` takes hours, so it isn't run for every state. On 24 December 2026 it ran with the mover of 380a6b9a, as
 all four ranks: 37 kinds of calls, so 105 cases for each rank and 420 in all, and each was handled. In 17 cases of each
@@ -227,6 +247,21 @@ mistake. Nothing failed:
 | `four.py prompt` | that each send has its wait, and all ranks answer | numbers: most kernels don't run | the kernel didn't run |
 | `stage` | which orders are taken | what the answers are | but `pack_best` has `writes_all_elems`, so its launch was refused: that is how it was found, with random order 2009 as rank 2 |
 | `digests`, on GPUs | the rows of the ranks with each other | a mistake that all ranks make alike | it hadn't run |
+
+Two more were found on 25 December 2026, when four Sparks gave other numbers than ds41-fast for prompts of 640 rows and
+more. Both launches were in the traces, and `compare.py` passed them:
+
+- `pack_entries` had a ratio of 2 built in. ds41-fast's kernel has it as an argument, and passes 1 for layer 20. The
+  rule took that argument and never looked at it. Now a rule has to say what it leaves out, and `dropped.py` finds what
+  it doesn't say.
+- `balance_mixes` got 4 parts, as ds41-fast's kernel does. That one reads the number only if the mixes come in parts,
+  and ours read an empty slice then. The lines were the same, and meant something else. No trace can show this, only a
+  test that gives our kernel what the mover gives it: `tests/ptx/meaning.py` takes the launches of the byte tests through
+  the rules, and compares what comes out with the launch of ours in the same test.
+
+The day before, `down` had got the starts of 384 experts, and it takes the end of the last one from the 385th.
+ds41-fast passes no lengths, so the rule had the mover's. A launch contract can refuse this, or a run of the kernel with
+the slices that the mover gives it, as `bells` does.
 
 So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
 four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and

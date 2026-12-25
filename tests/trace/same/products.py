@@ -28,7 +28,7 @@ def product(l, word=1):
     x, scales, w, w_scale, _, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
     m, numbers = int(m), NUMBERS[w.split('.', 2)[-1].removesuffix('.weight')]
     # Those of the matrix's columns are in groups of 32 here, and so are those of the input's.
-    by_scale = [int(number) // 32 for number in (k, column, columns, x_row, x_group)]
+    by_scale = [same.over(number, 32) for number in (k, column, columns, x_row, x_group)]
     k, column, columns, x_row, x_group = by_scale
     if l.grid.count('x') == 2:
         # Blocks in two directions, where ds41-fast has three.
@@ -45,6 +45,7 @@ def made_codes(l, size):
 
 @same.launch('rt_linear_mxfp8_mma_tiled_kernel')
 def tiles(l):
+    if l.template[3] == 'true': l.not_read('codes go another way than numbers', '<0>')
     is_bf16, high, wide, is_coded = l.template
     before, numbers, size = product(l)
     if is_coded == 'true': return f'coded_{high}x{wide}_codes', [*before, *made_codes(l, size), *numbers]
@@ -59,6 +60,8 @@ def few_rows(l):
     is_bf16, high, wide, _, halves, is_coded, last = l.template
     assert (is_bf16, last) == ('true', 'false')
     before, numbers, size = product(l)
+    small = high in '12' or (high == '4' and int(wide) * int(halves) == 2)
+    l.built_in('how the work is divided', {'<3>': 8 if small else 4})
     name = f'decode_{16 * int(high)}x{8 * int(wide) * int(halves)}'
     if is_coded == 'true': return name + '_codes', [*before, *made_codes(l, size), *numbers]
     assert set(l.arguments[16:]) == {'0'}
@@ -66,10 +69,24 @@ def few_rows(l):
 
 @same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
 def fused(l):
+    what, rows = l.template[5], int(l.template[8])
+    heavy = same.heavy.get(l.arguments[2].removesuffix('.weight'))
+    if heavy and rows <= 16: return stays_packed(l, *heavy)
+    assert what in '013' and l.template[9].split(')')[1] in ('0', '2'), l.template
+    many = rows > 64 or (rows >= 48 and what == '1')
+    many = many or what == '0'
+    l.built_in('how the work is divided', {'<1>': (rows + 15) // 16, '<2>': 2 if many else 4, '<4>': 2, '<6>': 512})
+    if what != '0' or is_sent(l[22]):
+        l.built_in('how the work is divided', {'<3>': 16 if what == '3' and rows <= 16 else 8})
+    l.built_in('codes and turned numbers are made of bf16, and the others are f32', {'<0>': str(what != '0').lower()})
+    if what != '1': l.built_in('it turns nothing', {16: 0, 17: 0})
+    if what != '3': l.built_in('it makes no codes', {18: 0, 19: 0})
+    else: l.built_in('it makes only codes', {4: 0})
+    if what != '0': l.built_in('only floats are sent', {'22.*': 0})
+    elif is_sent(l[22]): l.not_read("the ring's memory gets the numbers", 4)
     is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
-    if (heavy := same.heavy.get(l.arguments[2].removesuffix('.weight'))) and int(rows) <= 16: return stays_packed(l, *heavy)
     before, numbers, size = product(l, 8 if is_wide else 1)
     positions, turns, codes, scales, a, b, to = l.arguments[16:]
     assert (a, b) == ('0', '0')
@@ -84,6 +101,7 @@ def fused(l):
     if is_sent(to):
         # The rows are in the ring's memory, and nobody reads the buffer that ds41-fast names too.
         memory, (order, op, flags, direct) = ring(to)
+        assert order in ('0', '2'), to
         return f'sent_{rows}{end}', [*before, *memory, op, flags, direct, int(order == '2'), by_rows, *numbers, 1]
     return f'floats_{rows}_by_{steps}{end}', [*before, l.arguments[4], size, *numbers, 1]
 
@@ -101,6 +119,7 @@ def packed(view):
     assert how[:2] == ['1', '1']
     # Without any other exponents ds41-fast gives a place that holds nothing. It never says how many words there are.
     some = how[3] != '0'
+    assert some or (extra, how[2]) == ('host', '0'), view
     assert not some or extra == f'{name}.z2b+{aligned(then + n * k // 1024)}', extra
     extra = [f'{name}.extra', '~'] if some else ['~', '~']
     return [f'{name}.panels', n * k // 512 * 96, *extra, f'{name}.starts', n // 2 + 1], [
@@ -112,6 +131,9 @@ def unpacked(l, x, scales, view, out, m, sizes, room, to, word=16):
     m, (extra, small, frequent, (n, k)) = int(m), packed(view)
     made, x_row, x_group, y_row, y_group = map(int, sizes)
     is_bf16 = l.template[0] == 'true'
+    if is_sent(to): l.not_read("the ring's memory gets the numbers", 3)
+    if made == n: l.not_read('there is one group', 7, 9)
+    l.built_in('its shared memory has a fixed size there', {'shared': 0})
     # With one group nobody looks at these two, and ds41-fast doesn't always say them.
     if made == n: x_group, y_group = k, made
     if l.grid.count('x') == 2: l.grid = l.grid.replace('x1x', 'x')
@@ -127,6 +149,13 @@ def unpacked(l, x, scales, view, out, m, sizes, room, to, word=16):
 
 @same.launch('z2b_mxfp8_decode_tide_sma_kernel')
 def tide(l):
+    turns = l[10] != '0'
+    l.built_in('how the work is divided', {'<1>': int(l.block) // 32, '<4>': 6 if l.template[4] == '6' else 4})
+    l.built_in('it turns the numbers if it has positions', {'<6>': int(turns)})
+    if not turns:
+        l.built_in('no positions, so no angles', {11: 0})
+        l.not_read('no positions, so no heads', '<7>')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (positions, turns, a, b, to) = rest[:5], rest[5:]
     is_bf16, _, high, room, places, is_odd, _, head, early = l.template
@@ -151,12 +180,20 @@ def note_heavy(name, view):
     if most > limit: same.heavy[name] = view, room
 
 def stays_packed(l, view, room):
-    x, scales, w, w_scale, out, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
+    x, scales, w, w_scale, out, m, n, k, row, column, columns, *steps = l.arguments[:16]
+    x_row, x_group, y_row, y_group, w_group = steps
     positions, turns, *others = l.arguments[16:]
-    is_bf16, high, across, step, _, what, head, early, _, _, by_rows = l.template
+    is_bf16, _, across, _, _, what, head, _, _, _, by_rows = l.template
     *_, (made, looked) = packed(view)
+    if positions == '0': l.built_in('no positions, so no angles', {17: 0})
+    # Each of the three has one form there: the index, the drafter's queries, and the second step of the shared expert.
+    index, drafter = '.indexer.' in w, w.startswith('mtp.')
+    l.built_in('the packed kernel divides the work its own way', {
+        '<1>': 1, '<2>': 2 if what == '0' else 4, '<3>': 6 if what == '0' else 8, '<4>': 2,
+        '<6>': 128 if index else 512, '<7>': str(not index).lower(), '<8>': 8 if drafter and int(m) <= 8 else 16,
+        '<9>': f'(ds41::decode_fused::DenseLoad){2 if drafter else 0}'})
     # All of the matrix, or this rank's quarter of the drafter's.
-    first = same.rank * made if w.startswith('mtp.') else 0
+    first = same.rank * made if drafter else 0
     assert w_scale == w.replace('.weight', '.scale') and by_rows == 'false' and not is_sent(others[-1])
     assert set(others[:-1]) == {'0'} and (what == '1') == (is_bf16 == 'true') == (positions != '0')
     assert [*map(int, (n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group))] == [
@@ -173,9 +210,13 @@ def stays_packed(l, view, room):
 
 @same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
 def many(l):
+    if l[11] == '0': l.built_in('no positions, so no angles', {12: 0})
+    if l[14] == '0': l.built_in('no codes, so no scales', {15: 0})
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, positions, turns, head, codes, code_scales, a, b) = rest[:5], rest[5:]
     _, warps, tiles, room, groups, early = l.template
+    assert groups in ('1', '2')
     assert (warps, a, b) == ('4', '0', '0') and (head == '0') == (positions == '0')
     size = int(m) * int(sizes[3])
     made = [codes, size // 4, code_scales, size // 32] if codes != '0' else same.nothing * 2
@@ -185,6 +226,7 @@ def many(l):
 
 @same.launch('z2b_mxfp8_decode_seq16_kernel')
 def few(l):
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, *others) = rest[:5], rest[5:]
     is_bf16, tiles, is_eight, early, room, groups = l.template
@@ -194,6 +236,9 @@ def few(l):
 
 @same.launch('z2b_mxfp8_decode_woa_atomic_quant_kernel')
 def few_codes(l):
+    l.built_in('how the work is divided', {'<2>': 16})
+    l.built_in('its shared memory has a fixed size there', {'shared': 0})
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, sums, arrived, codes, code_scales, m, *sizes = l.arguments
     rows, room, _, early = l.template
     m, (extra, small, frequent, (_, k)), room = int(m), packed(view), int(room[:-1]) + 8
@@ -206,6 +251,9 @@ def few_codes(l):
 
 @same.launch('z2b_verify_roundtrip_gpu_kernel')
 def compare_unpacked(l):
+    l.built_in('the only way that these packs have', {'<0>': 'true'})
+    l.not_compared('buffers that are only there while a matrix is checked', 1, 2, 3)
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '0.10', '0.11', '0.12')
     view, weight, scale, wrong = l.arguments
     extra, small, frequent, (n, k) = packed(view)
     name = extra[0].removesuffix('.panels')
