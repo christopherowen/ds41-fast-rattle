@@ -1,8 +1,8 @@
 # Starting it on four Sparks
 
-**Nobody has done this yet.** These are the steps for the first time. What is missing before that is in
-[port.md](port.md#what-a-first-start-needs). Until the last step the Sparks only hold files, and what runs there now keeps
-running.
+These are the steps for the first time. Four Sparks at a switch have gone through them, [with this
+result](../README.md#on-four-sparks). Nobody has done it with a ring of cables yet. Until the last step the Sparks only hold
+files, and what runs there now keeps running.
 
 ## What you need
 
@@ -124,8 +124,8 @@ cd ~/ds41-run && timeout 180 python3 try_kernels.py ./mover        # on that Spa
 
 It has to print `PASS: the driver took all kernels, in N seconds`.
 
-NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Nobody has a record of driver 580 doing so
-with machine code of 13.5: ds41-fast ran its own on driver 595. If 580 refuses, NVIDIA's package `cuda-compat-13-5` has a
+NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Driver 580.196.07 of four Sparks takes all of
+these kernels. If yours refuses, NVIDIA's package `cuda-compat-13-5` has a
 newer `libcuda.so.1` for the same kernel module. `DS41_CUDA_LIB_DIR` can name its folder and that of `libcublasLt.so.13`,
 whole paths with a `:` between. That library is known to report imported memory as memory of the CPU, so the ring has to be
 watched with it.
@@ -311,7 +311,7 @@ launch/start.sh --config cluster.conf --check-packs --dry-run  # says what it wo
 | `DS41_VERBS=…` | With a switch: both cards, with the index of their address |
 | `DS41_SPARKNET_MAP=…` | With cables in a ring: the whole path of the map, without the `#` in front |
 | `DS41_MAX_SLOTS=4`, `DS41_KV_TOKENS=1048576` | Leave the most memory free |
-| `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
+| `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks, and the engine itself gives the weights 600 seconds. Four Sparks answered 42 seconds after the start |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
 A path with a `~` has to be in quotes there: `DS41_PACK_DIR="~/packs"`. What stands in the file goes before what the shell
@@ -437,8 +437,8 @@ curl -s http://127.0.0.1:8199/metrics | grep '^ds41_prefix_requests_total'
   failed`, and the reason is in that rank's log.
 
 With stand-ins for the GPUs these lines work (`tests/whole.py`). With DeepSeek's tokenizer the prompts have 8,001, 8,004 and
-8,004 tokens then, and the second one has 2,816 of them cached. The real mover has had these orders only from scripts,
-since a prompt of that length takes too long where the kernels are interpreted. So nobody has seen this with it yet.
+8,004 tokens then, and the second one has 2,816 of them cached. On four Sparks with the real weights they had the same
+numbers, and the second text was that of the third one.
 
 No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
 doesn't make any yet.
@@ -507,7 +507,7 @@ everything had ended 21 seconds after one of them was killed. On a Spark this wa
 
 `digests` is a mover that also writes a digest of the rows after each layer. A patch makes ds41-fast write the same, and
 `tests/digests/first.py` compares both. [tests/digests/README.md](../tests/digests/README.md) says what it sees and what it
-doesn't. No Spark has run any of this yet.
+doesn't. This is how [the first start](../README.md#on-four-sparks) was compared.
 
 **What has to be there**, on each node in `~/ds41-run`, besides `engine`:
 
