@@ -5,26 +5,29 @@ weaker.py CRATE [PART-OF-A-NAME...], beside ptx.py.
 It takes the instructions of our kernels that order memory, one at a time, and runs the kernel's tests with one that does its work
 but orders nothing: a relaxed atomic instead of an acquire, a barrier that only makes lanes wait. The detector for races has to say
 more then than it does otherwise. If it doesn't, the line is printed. Then either no test has the case for which it is there, or
-nothing in this launch needs it, such as an acquire of what an earlier kernel or the CPU wrote, or it is too much.
+nothing in this launch needs it, such as the acquire of a flag that says nothing of other data, or it is too much.
+
+Then it takes out all of these together, one after the other. If the detector says more at one of them, then that one does the same as
+one before it. The line says so with a `2`, and the kernel needs one of the two.
 
 RUST is as for ptx.py, and CPP is needed only to read the tests. PART=2/12 takes the second twelfth of the tests. KINDS picks the kinds of
 instructions by the letters that `px_ordering` gives them."""
-import importlib, os, sys, time
+import ctypes, importlib, os, sys, time
 import numpy as np
 import ptx
 
 KINDS = os.environ.get('KINDS', 'arbfmsw')
 
-def noted(module, make, sizes, weak=None):
-    """What the detector says of our kernels in this case, and which they are. `weak` is (a kernel, an instruction)."""
+def noted(module, make, sizes, weak=()):
+    """What the detector says of our kernels in this case, and which they are. `weak` has the instructions that order nothing, as (a kernel, a number)."""
     buffers, _, port, *more = make(np.random.default_rng(0), **sizes); links = more[1] if len(more) > 1 else {}; out = set(); names = []
     mine = ptx.linked({n: ptx.fresh(b) for n, b in buffers.items()}, links)
     for it in [port] if isinstance(port, ptx.Call) else port:
         for a in it.args:
             if isinstance(a, ptx.Slice): a.size = buffers[a.name].itemsize
         for a, n in it.aligned.items(): module.align(it.name, a, n)
-        if weak and weak[0] == it.name: ptx.LIB.px_weak(weak[1])
-        module.run(it.name, it.grid, it.block, it.args, mine, it.shared, races=True, only=it.only, sets=it.sets, jobs=1)
+        if its := [at for kernel, at in weak if kernel == it.name]: ptx.LIB.px_weak((ctypes.c_int * len(its))(*its), len(its))
+        ptx.outside(buffers, mine); module.run(it.name, it.grid, it.block, it.args, mine, it.shared, races=True, only=it.only, sets=it.sets, jobs=1)
         out |= {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent'))}; names.append(it.name)
     return out, dict.fromkeys(names)
 
@@ -36,9 +39,13 @@ def check(module, name, make, cases=({},), **_):
         notes, names = noted(module, make, sizes); usual.append(notes)
         reached.append({(n, i) for n in names for i, (ran, kind) in enumerate(zip(module.cover(n), module.ordering(n))) if ran == '1' and kind in KINDS})
     every = sorted(set().union(*reached))
-    left = [it for it in every if not any(it in its and noted(module, make, sizes, it)[0] - notes for sizes, its, notes in zip(cases, reached, usual))]
-    for kernel, at in left: print(f'     {kernel} {at} {module.ordering(kernel)[at]}: {module.line(kernel, at)[:140]}')
-    print(f'{name}: {len(every) - len(left)} of {len(every)} are missed, {time.time() - start:.1f} s', flush=True); return len(every), left
+    missed = lambda it, weak: any(it in its and noted(module, make, sizes, weak)[0] - notes for sizes, its, notes in zip(cases, reached, usual))
+    left = [it for it in every if not missed(it, [it])]; out = []
+    for it in left:
+        double = bool(out) and missed(it, [*out, it]); kernel, at = it
+        if not double: out.append(it)
+        print(f'   {"2" if double else " "} {kernel} {at} {module.ordering(kernel)[at]}: {module.line(kernel, at)[:140]}')
+    print(f'{name}: {len(every) - len(out)} of {len(every)} are missed, {time.time() - start:.1f} s', flush=True); return len(every), out
 
 if __name__ == '__main__':
     crate, *only = sys.argv[1:]; k, n = map(int, os.environ.get('PART', '1/1').split('/')); importlib.import_module(crate); every = 0; left = set()

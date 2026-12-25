@@ -738,6 +738,8 @@ in_40!(
                 fence::threadfence();
                 let next = state.seq.get().wrapping_add(1);
                 if wait_for_shared_credit(control, state, next) {
+                    // Lane 0 knows that the card is done with the buffer, and the others only by a shuffle.
+                    warp::sync_mask(u32::MAX);
                     if row < rows {
                         let to = Slab(slab).at(state.send[state.slot_of(next)].get()).cast::<u32>();
                         let to = to.from(begin as usize + (row * 3 + group) * 24 + column);

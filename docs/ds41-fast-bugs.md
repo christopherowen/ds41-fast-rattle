@@ -21,7 +21,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 6 | [Bytes after a command are ignored](#6-bytes-after-a-command-are-ignored) | A wrong length isn't noticed there | Read | Only with a damaged or foreign message | Fixed in v0.16.0 |
 | 7 | [A draft command can announce a mask that it doesn't send](#7-a-draft-command-can-announce-a-mask-that-it-doesnt-send) | The worker stops | Read | No, the only caller sends it | Fixed in v0.16.0 |
 | 8 | [The last block may miss what the others wrote](#8-the-last-block-may-miss-what-the-others-wrote) | A row could be computed from old values, without an error | Read. Two model checkers allow it, and nobody has seen it on a GPU | Yes, in normal decoding | Fixed in v0.16.0 |
-| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Read. A model checker allows it, and nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4 | Fixed in v0.16.0 |
+| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Confirmed: a model checker allows it, and the order check reports it. Nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4, and where the ranks share the projections of a decode pass | Fixed in v0.16.0 |
 | 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag | Fixed in v0.16.0 |
 | 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely | Fixed in v0.16.0 |
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time | Fixed in v0.16.0 |
@@ -149,15 +149,19 @@ counters that are left only hand out work, reset themselves, or have a fence on 
 
 ## 9. Lanes write to a send buffer after a vote
 
-`include/ds41_gpu_direct_ring.hpp:2588` and `include/ds41_prefill_w2_cdfp16_cuda.cuh:349`. Lane 0 waits until the card
+`include/ds41_gpu_direct_ring.hpp:2588`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:349` and `include/ds41_mhc_sharded.cuh:289`. Lane 0 waits until the card
 has sent the buffer. The other lanes learn that from `__ballot_sync` and `__shfl_sync`, which order no memory, and then
 write zeros to it. The model allows the card to read those zeros while it still sends the old data. For that the GPU
 would have to finish a store before the vote that decides on it, which is unlikely.
 
-A fix: `__syncwarp()` before `ds41_ring_wait_send_credit_warp_device` returns. The other callers have a barrier, or
+In the third place they write sums of a decode pass, and not zeros. The port had that one too until 25 December 2026, when its
+tests began to follow which bytes the card is done with. They find all three.
+
+A fix: `__syncwarp()` before `ds41_ring_wait_send_credit_warp_device` returns, and before the one for several blocks does
+(`ds41_ring_wait_send_credit_multi_cta_warp_device`). The other callers have a barrier, or
 only lane 0 writes. Tests: `08-send-credit-vote-only` and `08-send-credit`.
 
-**Fixed** in `f3b6f71` (v0.16.0), with that barrier. The ways out without one only return "no", and then nobody writes.
+**Fixed** in `f3b6f71` (v0.16.0), with a barrier in both. The ways out without one only return "no", and then nobody writes.
 
 ## 10. A wave flag comes from a relaxed counter
 
@@ -576,6 +580,11 @@ for these, at `6ada186`:
 - `dspark_markov_asym_p17f_part_kernel` in `include/ds41_dspark_fast_body.cuh`, for 16 drafts.
 - `include/ds41_prefill_mhc_direct_ag.cuh:775` and `:789`: here lanes read the codes of 32 columns after a barrier, and in the next step
   others write the next codes to the same place.
+- `include/ds41_router_l2_prefetch_cuda.cuh:660`: for one row with up to 32 experts to choose from, six lanes write the chosen ones and
+  their weights to shared memory, in the order of their numbers. Then each lane reads one that another may have written, without any
+  barrier. In v0.16.0 it's the same.
+- `include/ds41_pb_cert_bv_cuda.cuh:488` and `:595`: each lane writes minus infinity for a row, and the first one later writes the bounds of
+  all of them. If the two changed places, the row would seem to need no closer look. Only with `DS41_PB_CERT_BV`.
 - The kernels that wait for the ring read `fault_cached` in all lanes, and the first one writes it after a vote
   (`include/ds41_gpu_direct_ring.hpp:4171`, `:4832` and `:5398`, and the same in `include/ds41_pdl_fused_epilogue.cuh`).
 
@@ -585,7 +594,7 @@ that a lane gives to the shuffle depends on what it has read. So this is a promi
 In a few more places several blocks write the same word without an atomic: 1 for a fault, or the same sequence number
 (`include/ds41_cdfp16_ring_cuda.cuh:726` and `:812`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048` and `:1067`,
 `src/runtime/06_norm_rope_quant.cuh:258`). And some read a word plainly that others raise by atomics, to skip work
-(`src/runtime/16_lm_head.cuh:876`, `include/ds41_pb_cert_bv_cuda.cuh:1216`). An old value there only means that less is skipped.
+(`src/runtime/16_lm_head.cuh:876`, `src/runtime/17_eagle3_kernels.cuh:732` and `:1489`, `include/ds41_pb_cert_bv_cuda.cuh:1216`). An old value there only means that less is skipped.
 
 A fix: `__syncwarp()` before the first lane writes, and before the next step. The port has that. In v0.16.0 the two places at `:2297` and
 `:2372` are as they were. The others weren't looked at there.

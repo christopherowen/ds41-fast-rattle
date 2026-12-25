@@ -98,7 +98,8 @@ pub fn pause(ns: &mut u32) {
 }
 
 /// Waits until the card has read what the slot of `next` last sent, in the first warp of any block. One block asks the
-/// control block, which is in the CPU's memory, and the others ask the state.
+/// control block, which is in the CPU's memory, and the others ask the state. Only lane 0 knows of it for sure, so that a
+/// barrier must come before other lanes write.
 /// `ds41_ring_wait_send_credit_multi_cta_warp_device` (ds41_gpu_direct_ring.hpp:2424).
 #[inline(always)]
 fn wait_for_shared_credit(control: &Control, state: &State, next: u64) -> bool {

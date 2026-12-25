@@ -53,13 +53,21 @@ doing. Nothing here ran on a GPU.
 | `22-carry-next-kernel` | Data, barrier, position word, both read by the next kernel | `commit_carry`, `restore_carry` | never | A reader in the same kernel |
 | `23-shared-bound` | `BlockAtomicI32` set, barrier, raised by some lanes and read by others | `choose_tokens` | never | No barrier. With plain reads, as in the C++, the bound may seem to fall, which does no harm |
 | `30` to `34`, above | The same hand-overs as in the C++, with the same instructions or stronger | `kernels/ring` | never | |
-| `24-rust-counter-acqrel` | Last-block counter with `DeviceAtomicU32::fetch_add(1, AcqRel)` | nowhere yet | never | `Relaxed` |
+| `24-rust-counter-acqrel` | Last-block counter with `DeviceAtomicU32::fetch_add(1, AcqRel)` | every counter of the last block, in `draft_body`, `draft_head`, `moe` and `streams` | never | `Relaxed` |
+| `01-counter-fence-both-sides` | Relaxed counter, and every lane has a full fence before and after | `choose_blocks` (`attention/src/top_keys.rs`) | never | `acq_rel` fences |
+| `03-last-rings-doorbell`, `09-doorbell` | Data, system fence, the bell of the slot or wave | `Slot::ready` and `Slot::wave_ready`, in each crate with a ring | never | GPU scope, no fence, no barrier |
+| `04-flag-between-blocks`, `05-ticket-*` | A flag or a turn for each part of a row, `Release` and `Acquire` | the experts and what adds up their results: `turns`, `arrived`, `READY` in `moe`, `prefill` and `draft_body` | never | One relaxed link, no barrier, no fence |
+| `14-flag-in-block` | One lane tells the others of its block to stop | `stop` in `ring` and `streams` | never | Relaxed store |
 
 `verify` proves the first row for each kernel: no two lanes touch a `SharedArray` slot without a barrier between, and
 all lanes reach every barrier. It also proves that lanes write to different places of a buffer, and, with our fork of
 cuda-oxide, that the lanes of a warp meet at each shuffle, vote and reduction. It doesn't look at
-the order of `Relaxed`, `Acquire` and `Release`, and gives no credit for a flag or a counter between blocks. As soon
-as a kernel has one, it needs a test here. `tests/ptx` compares the order that each kernel asks for with that of the C++.
+the order of `Relaxed`, `Acquire` and `Release`, and gives no credit for a flag or a counter between blocks.
+
+`tests/ptx` does. In every byte test it follows what each lane may know of the others by this model, and fails if a lane reads or
+writes what it needn't have seen yet. It also knows which bytes the card and the CPU hand on with which flag. That is one run of
+the kernel itself, with real arguments, and the tests here are all orders of a small part of it. So each covers what the other
+can't, and a new kind of hand-over needs a test here too.
 
 `34-fault-word-weak-scope` is what cuda-oxide makes of `SystemAtomicU32::fetch_or`: it drops the scope. Until our fork mends
 that, a kernel that changes a word together with the CPU has `atom.global.sys` in `ptx_asm!`.
@@ -68,9 +76,10 @@ that, a kernel that changes a word together with the CPU has `atom.global.sys` i
 `tests/litmus/kernels.py kernels/*/ds41_*.ptx` compares, and fails if a kernel has a new kind. Most have `ld.global.nc` for
 buffers that they only read. Those are sound as long as nobody writes to such a buffer while the kernel runs.
 
-Until 25 December 2026 the list only had the kernels of `core`. Now it has all 1,251. **Nobody has gone through those outside of
-`core` and `ring` one by one**, to see that each hand-over in them is like one that is tested here. `tests/ptx` compares them with the C++, and that shows
-that ours ask for the same order, not that this order is enough.
+All 1,251 kernels were run with that check on 25 December 2026. It found some whose lanes only had a shuffle or a vote where a
+barrier has to be, as in `08-send-credit-vote-only`, one relaxed counter of the last block, and fault words that several blocks
+wrote plainly. All of them are mended. `tests/ptx/weaker.py` takes out one ordering instruction at a time and lists those that
+no test misses.
 
 ## What the tests take for granted
 

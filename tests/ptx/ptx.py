@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced px_ordering'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = lib.px_weak.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = None
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = lib.px_weak.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = lib.px_outside.restype = None
     return lib
 
 
@@ -153,6 +153,18 @@ def fresh(array):
     raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
 
 
+def outside(buffers, mine):
+    """Tells the next launch with clocks what the CPU and the network card did before it, if a test has the ring's control block. `mine` has the buffers of the run.
+    The ring says which bytes they wrote or read before they raised which flags, see `Ring.handed` in ring.py."""
+    for name, b in buffers.items():
+        ring = getattr(b, 'ring', None)
+        if ring is None: continue
+        slab = next(n for n, it in buffers.items() if it is ring.slab); flags, spans = ring.handed(); order = {at: k for k, at in enumerate(flags)}
+        raised = [x for at, up in flags.items() for x in (mine[name].ctypes.data + at, int(up))]
+        its = [x for at, size, sent, by in spans for x in (mine[slab].ctypes.data + at, size, int(sent), len(by), *(y for flag, first in by for y in (order[flag], int(first))))]
+        LIB.px_outside((c.c_uint64 * len(raised))(*raised), len(flags), (c.c_uint64 * len(its))(*its), len(spans))
+
+
 def linked(mine, links):
     """Puts addresses into buffers. `links` has for some buffers {offset: (another buffer, an offset in it)}."""
     for name, it in links.items():
@@ -217,6 +229,7 @@ class Pair:
                 for a in it.args:
                     if isinstance(a, Slice): a.size = buffers[a.name].itemsize
                 for a, n in it.aligned.items(): module.align(it.name, a, n)
+                if races: outside(buffers, mine)
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse, scales=scales)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted; self.differ |= module.differ; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go

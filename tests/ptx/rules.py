@@ -1,7 +1,7 @@
 """Tests what `ptx.py` says of small kernels in PTX: those that are launched while the one before still runs, those whose lanes
 don't agree on the scales of a matrix product, those whose last block does something for all, and those that count on where their
 arrays lie in shared memory. One more kind is for `named.py`: sums of two products of which either can be fused."""
-import contextlib, io, sys, tempfile
+import contextlib, ctypes as c, io, sys, tempfile
 
 import numpy as np
 
@@ -474,6 +474,10 @@ ORDERS = dict(
     turns_fenced=(TURN.format('ld.volatile.global.u32 %r7, [%rd9]; fence.acq_rel.gpu;', '@%p1 fence.acq_rel.gpu; @%p1 st.volatile.global.u32 [%rd9], %r9;'), None),
     turns_fenced_late=(TURN.format('ld.volatile.global.u32 %r7, [%rd9]; fence.acq_rel.gpu;', '@%p1 st.volatile.global.u32 [%rd9], %r9; @%p1 fence.acq_rel.gpu;'), 'block'),
     turns_plain=(TURN.format('ld.acquire.gpu.global.u32 %r7, [%rd9];', '@%p1 st.global.u32 [%rd9], %r9;'), 'block'),
+    # An atomic in shared memory whose first value a barrier hands on, or doesn't.
+    first=('@%p1 st.relaxed.cta.shared.u32 [{name}_near], 0; bar.sync 0; ld.relaxed.cta.shared.u32 %r7, [{name}_near]; st.global.u32 [%rd3], %r7;', None),
+    first_unknown=('@%p1 st.relaxed.cta.shared.u32 [{name}_near], 0; ld.relaxed.cta.shared.u32 %r7, [{name}_near]; st.global.u32 [%rd3], %r7;', 'may still see what was there before'),
+    first_added=('@%p1 st.relaxed.cta.shared.u32 [{name}_near], 0; atom.relaxed.cta.shared.add.u32 %r7, [{name}_near], 1; st.global.u32 [%rd3], %r7;', 'may still see what was there before'),
     # Lanes of one warp.
     lanes=('st.shared.u32 [%rd8], %r5; bar.warp.sync 0xffffffff; xor.b32 %r8, %r1, 1; mul.wide.u32 %rd10, %r8, 4; mov.u64 %rd11, {name}_near; add.s64 %rd11, %rd11, %rd10; ld.shared.u32 %r9, [%rd11]; st.global.u32 [%rd3], %r9;', None),
     lanes_shuffle=('st.shared.u32 [%rd8], %r5; shfl.sync.xor.b32 %r8, %r1, 1, 31, 0xffffffff; mul.wide.u32 %rd10, %r8, 4; mov.u64 %rd11, {name}_near; add.s64 %rd11, %rd11, %rd10; ld.shared.u32 %r9, [%rd11]; st.global.u32 [%rd3], %r9;', 'shared+'),
@@ -490,4 +494,33 @@ for name, (body, right) in ORDERS.items():
             module.run(name, 4, 64, [*mine], {n: fresh(b) for n, b in mine.items()}, races=True, reverse=seed == 1, seed=seed, jobs=1); notes |= {n for n in module.notes.split('\n') if n.startswith('unordered')}
     fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
     print(f'{"ok  " if fine else "FAIL"} order: {name}: ' + (min(notes) if notes else 'in order'))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS)) - bad} of {all} cases'); sys.exit(bool(bad))
+
+# The same for what the CPU or the network card did before it raised `count`: it wrote `numbers`, or read them if the case has `sent`. With `down` the flag isn't up yet.
+SEE, TOUCH, TAKE = 'ld{}.global.u32 %r7, [%rd9];', 'ld.global.u32 %r9, [%rd3]; st.global.u32 [%rd3], %r9;', 'ld.acquire.sys.global.u32 %r7, [%rd9];'
+HANDS = dict(
+    card=(TAKE + TOUCH, None),
+    card_gpu=(SEE.format('.acquire.gpu') + TOUCH, 'reads what the CPU or the card wrote before it raised count+0'),
+    card_volatile=(SEE.format('.volatile') + TOUCH, 'reads'),
+    card_fenced=(SEE.format('.volatile') + 'fence.acq_rel.sys;' + TOUCH, None),
+    card_fenced_gpu=(SEE.format('.volatile') + 'fence.acq_rel.gpu;' + TOUCH, 'reads'),
+    card_by_one=('@%p1 ' + TAKE + 'bar.sync 0;' + TOUCH, None),
+    card_by_one_vote=('@%p1 ' + TAKE + 'shfl.sync.bfly.b32 %r8, %r7, 0, 31, 0xffffffff;' + TOUCH, 'reads'),
+    card_too_early=(TOUCH + TAKE, 'reads'),
+    card_down=(TAKE + TOUCH, 'reads'),
+    card_untaken=(SEE.format('.volatile'), 'none took over'),
+    card_sent=(TAKE + 'st.global.u32 [%rd3], %r5;', None),
+    # A bell for the card. What comes before it has to be in order, however it was written.
+    bell=('st.relaxed.sys.global.u32 [%rd3], %r5; bar.sync 0; @%p1 st.release.sys.global.u32 [%rd9], %r5;', None),
+    bell_too_early=('bar.sync 0; @%p1 st.release.sys.global.u32 [%rd9], %r5; st.relaxed.sys.global.u32 [%rd3], %r5;', 'unsent numbers'),
+    bell_no_barrier=('st.relaxed.sys.global.u32 [%rd3], %r5; @%p1 st.release.sys.global.u32 [%rd9], %r5;', 'unsent numbers'),
+    card_sent_early=('st.global.u32 [%rd3], %r5;' + TAKE, 'writes what the CPU or the card read'),
+)
+for name, (body, right) in HANDS.items():
+    with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+        file.write(HEAD + ORDER.format(name=name, body=body)); file.flush(); module = Module(file.name)
+        mine = {n: fresh(np.zeros(size, np.uint8)) for n, size in dict(numbers=4 * 1024, out=1024, count=4).items()}; at = lambda n: mine[n].ctypes.data
+        LIB.px_outside((c.c_uint64 * 2)(at('count'), int('down' not in name)), 1, (c.c_uint64 * 6)(at('numbers'), 1024, int('sent' in name), 1, 0, 1), 1)
+        module.run(name, 4, 64, [*mine], mine, races=True, jobs=1); notes = {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent'))}
+    fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} hand: {name}: ' + (min(notes) if notes else 'in order'))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS) + len(HANDS)) - bad} of {all} cases'); sys.exit(bool(bad))

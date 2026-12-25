@@ -110,6 +110,9 @@ What a test does, for each of its cases:
 - Each test of `moe.py` has one more case, whose inputs also have infinities, NaNs, floats without a leading bit, and the
   first and last codes and scales (`STRANGE` in `inputs.py`). `moe.py strange` runs all cases with such
   inputs.
+- The ring's flags and data are there from the start, since no card runs. But the test says which bytes the card or the CPU wrote, or
+  read, before it raised which flag (`Ring.handed` in `ring.py`). A lane that touches such bytes must have taken the flag over at system scope, or
+  know of it from a lane that did. If a launch only looks at a flag, one of its lanes has to take it over, for the kernels after it.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
 - The shared and local arrays of the Rust kernel lie at the least lucky place that their alignment allows: one that is declared

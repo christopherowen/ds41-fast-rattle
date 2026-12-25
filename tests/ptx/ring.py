@@ -120,12 +120,16 @@ def counters(*own):
     it = np.random.default_rng(32).integers(1, 2 ** 31, 32).astype(np.uint32); it[list(own)] = 0; return it
 
 
+class Control(np.ndarray):
+    """The control block. It knows its ring, so that `ptx.outside` can ask which flags the CPU and the card raised."""
+
+
 class Ring:
     """The control block, the state and the slab of a rank. `last` collectives have been signalled since `first_seq`.
     By default the card is done with all of them, and the settings are in the state."""
     def __init__(self, rng, last=4, rank=1, first_seq=1000, send=4096, receive=4096, aux=1024, direct=1, settled=True, balance=1, balance_from=1024, fault=0, failed=0, credit=True, profile=0, compact=0, data=raw):
         self.first, self.seq, self.rank = first_seq, first_seq + last & 2 ** 64 - 1, rank
-        self.control, self.state = np.zeros(29312, np.uint8), np.zeros(640, np.uint8); each = send + 3 * receive + aux
+        self.control, self.state = np.zeros(29312, np.uint8).view(Control), np.zeros(640, np.uint8); self.control.ring = self; self.wanted = {}; each = send + 3 * receive + aux
         self.slab = data(rng, 3 * each // (4 if data is floats else 2 if data is bf16 else 1)).view(np.uint8); self.links = {}; self.spans = dict(send=send, receive=receive, aux=aux); self.each = each
         self.write(self.control, 0, self.seq, self.first); self.write(self.control, 16, rank, 4, 3, fault, direct, balance, dtype=np.uint32); self.write(self.control, 40, balance_from)
         self.write(self.state, 0, self.seq, self.first); self.write(self.state, 16, rank, failed, dtype=np.uint32); self.write(self.state, 152, receive)
@@ -146,7 +150,7 @@ class Ring:
         for at, it in (168, op), (180, flags), (212, rows), (244, split): self.write(self.state, at + 4 * slot, it, dtype=np.uint32)
     def land(self, seq=None, but=None, done=None):
         """The card raises all flags of a collective but one: a pair of peer and rail, or 'own'. With `done` the CPU does, and says how it went."""
-        seq = self.seq if seq is None else seq; slot = self.slot(seq); up = lambda at, k: self.write(self.control, self.at(slot, at + 128 * k), seq - (k == n))
+        seq = self.seq if seq is None else seq; slot = self.slot(seq); self.wanted[slot] = seq; up = lambda at, k: self.write(self.control, self.at(slot, at + 128 * k), seq - (k == n))
         if done is not None: self.write(self.control, self.at(slot, 128), seq); self.write(self.control, self.at(slot, 136), done, dtype=np.uint32); return
         n = 0 if but == 'own' else -1
         for at, count in (512, 1), (3072, 4): [up(at, k) for k in range(count)]
@@ -154,6 +158,21 @@ class Ring:
         for at in 640, 1408: [up(at, k) for k in range(6)]
         n = 8 * but[0] + 2 * (but[2] if len(but) > 2 else 0) + but[1] if isinstance(but, tuple) else -1
         for at in 3584, 6656: [up(at, k) for k in range(24)]
+    def handed(self):
+        """Which flags the CPU and the card have for the GPU, {place in the control block: whether it's up}, and which bytes of the slab they wrote or read before they
+        raise them: (place, size, whether they read them, [(flag, whether a launch that looks at it must do so before it touches the bytes)])."""
+        flags, spans = {}, []
+        def flag(slot, offset):
+            at = self.at(slot, offset); left = int(self.control[at:at + 8].view(np.uint64)[0]) - self.wanted.get(slot, last[slot]); flags[at] = (left + 2 ** 63) % 2 ** 64 >= 2 ** 63; return at
+        last = {self.slot(seq): seq for seq in (self.first + k for k in range(max(1, (self.seq - self.first) % 2 ** 64 - 2), (self.seq - self.first) % 2 ** 64 + 1))}
+        for slot in sorted({*last, *self.wanted}):
+            done = flag(slot, 128), True
+            for k in range(3):
+                arrived = [(flag(slot, 640 + 128 * (2 * k + rail)), True) for rail in range(2)]; first = [(flag(slot, 1408 + 128 * (2 * k + rail)), False) for rail in range(2)]
+                waves = [(flag(slot, at + 128 * (8 * k + it)), False) for at in (3584, 6656) for it in range(8)]; spans.append((self.place(slot, 'receive', k), self.spans['receive'], False, [done, *arrived, *first, *waves]))
+            spans.append((self.place(slot, 'aux'), self.spans['aux'], False, [done, (flag(slot, 512), True), *((flag(slot, 3072 + 128 * wave), False) for wave in range(4))]))
+            if slot in last: spans.append((self.place(slot, 'send'), self.spans['send'], True, [(flag(slot, 384), True)]))
+        return flags, [it for it in spans if it[1]]
     def buffers(self, **more): return dict(control=self.control, state=self.state, slab=self.slab) | more
     def sides(self, buffers, cpp, port, loose=()): return buffers, cpp, port, loose, dict(state=self.links)
 
