@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.types use memory-Start as Start
-from Rattle.orders.types use Order
+from Rattle.orders.types use Order, Sampling
 from Rattle.resume.types use Piece
 from Rattle.serve.specs use Reaches_end, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
@@ -34,6 +34,9 @@ pub record World : Type 0 where
   pub places : ℕ → Place
   -- Whether a slot has drafts that nobody has decided on yet, or a chunk that has stopped between two layers.
   pub opens : ℕ → Bool
+  -- Whether a slot has the state after a whole prompt, or after a token that the model wrote. After an earlier chunk of a
+  -- prompt it hasn't: rows are missing that only the rest of the prompt needs, and there is nothing to choose a token from.
+  pub ready : ℕ → Bool
   -- The checkpoints by their numbers.
   pub checks : ℕ → Option Check
   -- For which salt a slot's pages are.
@@ -74,11 +77,17 @@ abbrev pub does : Order → World → World
 does (Order.Keep slot _ number) world =
     record world { checks = at number (check_of (world.places slot) (world.salts slot)) world.checks; }
 does (Order.Restore slot _ number) world =
-    record world { places = at slot (restored (world.checks number) (world.places slot)) world.places; }
+    record world {
+      places = at slot (restored (world.checks number) (world.places slot)) world.places;
+      ready = at slot true world.ready;
+    }
 does (Order.Forget numbers) world = record world { checks = forgets numbers world.checks; }
 does (Order.Reset slots) world =
-    record world { places = resets slots world.places; opens = closes slots world.opens; }
-does (Order.Replay slot from_ kept) world = record world { places = at slot (Again from_ kept []) world.places; }
+    record world {
+      places = resets slots world.places; opens = closes slots world.opens; ready = closes slots world.ready;
+    }
+does (Order.Replay slot from_ kept) world =
+    record world { places = at slot (Again from_ kept []) world.places; ready = at slot false world.ready; }
 does (Order.Ahead slot _ tokens) world =
     record world { places = at slot (told_of (world.places slot) tokens) world.places; }
 does _ world = world
@@ -96,12 +105,20 @@ All_slots (slot ∷ rest) = (slot < 64) × All_slots rest
 abbrev pub Whole_slot : (slot : ℕ) → World → Type 0
 Whole_slot slot world = (slot < 64) × (world.opens slot ≡ false)
 
--- When the mover takes an order, and when the order is right. The others don't come from here.
+-- Each slot has the state after the token before this position, and nothing else is chosen from.
+abbrev pub All_ready : List Sampling → World → Type 0
+All_ready [] _ = ⊤
+All_ready (one ∷ rest) world =
+    (Whole_slot one.slot world × (tokens : List ℕ) × (world.places one.slot ≡ Has tokens)
+      × (one.position + 1 ≡ length tokens) × (world.ready one.slot ≡ true)) × All_ready rest world
+
+-- When the mover takes an order, and when the order is right. The others don't come from here. `Agrees` says that `stage`
+-- takes the same ones.
 abbrev pub May : Order → World → Type 0
 May (Order.Keep slot length_ number) world =
     Whole_slot slot world × (tokens : List ℕ) × (world.places slot ≡ Has tokens) × (length tokens ≡ length_)
     × (0 < length_)
-    × (world.checks number ≡ None)
+    × (world.checks number ≡ None) × (world.ready slot ≡ true)
 -- The checkpoint is for the slot's own salt. That its tokens are those of the slot's text is in `Fits`.
 May (Order.Restore slot length_ number) world =
     Whole_slot slot world × (check : Check) × (world.checks number ≡ Some check) × (length check.tokens ≡ length_)
@@ -115,6 +132,7 @@ May (Order.Ahead slot from_ tokens) world =
     Whole_slot slot world × (start : ℕ) × (kept : ℕ) × (world.places slot ≡ Again start kept [])
     × (from_ + length tokens ≡ start)
     × (3 ≤ length tokens) × (start ≤ 1048576)
+May (Order.Choose slots) world = All_ready slots world
 May _ _ = ⊥
 
 abbrev pub after : List Order → World → World
@@ -177,4 +195,8 @@ pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine
         × ((job : _) → job_of part.slot before ≡ Some job
           → Was (get_or alone at false) job.prompt (world.places part.slot) part piece)
   pub closed : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → world'.opens part.slot ≡ false
+  -- The part had the last rows of its prompt.
+  pub ready : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after
+      → world'.ready part.slot ≡ true
   pub same : (number : ℕ) → (world'.checks number ≡ world.checks number) × (world'.salts number ≡ world.salts number)

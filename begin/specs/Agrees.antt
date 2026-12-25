@@ -1,0 +1,57 @@
+-- `World` and `stage` say the same of the mover. `begin` proves its orders right for `World`, which knows the tokens. An
+-- order only gets out if `stage` takes it, which counts them, and is compared with the mover itself. Start at `Agrees`
+-- and `Stage_takes`.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.begin.specs.Mover use Check, Place, World
+from Rattle.orders.types use Order
+from Rattle.stage.specs use each, give, has_all, has_point, is_half, known_of, lesser, point_of
+from Rattle.stage.types use Known, Point, Stage
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.List use length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Option use Option as Maybe
+from std.Path use ◌≡◌
+
+abbrev pub Same_place : Place → Known → Type 0
+Same_place (Place.Has tokens) known = known.length ≡ length tokens
+Same_place (Place.Again from_ _ told) known = (known.length ≡ from_) × (known.last ≡ lesser 16 (length told))
+
+pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
+  pub closed : world.opens slot ≡ false
+      → ((known_of stage slot).unsure ≡ false) × (is_half stage.half slot ≡ false)
+  pub place : Same_place (world.places slot) (known_of stage slot)
+  pub ready : world.ready slot ≡ true
+      → (has_all (known_of stage slot) ≡ true) × ((known_of stage slot).end ≡ true)
+
+-- The state of a checkpoint is always one to choose a token from.
+abbrev pub Same_point : Option Check → Maybe Point → Type 0
+Same_point None none = ⊤
+Same_point None (some _) = ⊥
+Same_point (Some _) none = ⊥
+Same_point (Some check) (some point) = (point.length ≡ length check.tokens) × (point.end ≡ true)
+
+-- Each number is there once.
+abbrev pub Distinct : List Point → Type 0
+Distinct [] = ⊤
+Distinct (point ∷ rest) = (has_point point.number rest ≡ false) × Distinct rest
+
+-- No slot has branches: they are only there between a `Fork` and its `Join`, and none of these orders comes then.
+pub record Agrees (world : World) (stage : Stage) : Type 0 where
+  pub size : length stage.slots ≡ 64
+  pub forked : stage.forked ≡ none
+  pub slots : (slot : ℕ) → slot < 64 → Same_slot slot world stage
+  pub distinct : Distinct stage.points
+  pub points : (number : ℕ) → Same_point (world.checks number) (point_of number stage.points)
+
+-- What the mover has before its first order: no slot has a state, and there is no checkpoint.
+abbrev pub Untouched : World → Type 0
+Untouched world =
+    ((slot : ℕ) → (world.places slot ≡ Place.Has []) × (world.opens slot ≡ false) × (world.ready slot ≡ false))
+    × ((number : ℕ) → world.checks number ≡ None)
+
+-- `stage` takes all these orders, one after another. After them it agrees with this world.
+abbrev pub Stage_takes : List Order → Stage → (after : World) → Type 0
+Stage_takes orders stage after = (last : Stage) × (each give orders (some stage) ≡ some last) × Agrees after last
