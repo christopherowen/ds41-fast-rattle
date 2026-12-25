@@ -62,7 +62,7 @@ impl PagedResident {
         let capacity = base_caps.iter().copied().sum::<u32>() as usize;
         check!(max_rows >= 1, "max_rows must be >= 1");
         let device = on.stream.device();
-        let (weights, file) = Weights::load_paged(device, on.kernels, path, rank)?;
+        let (weights, file) = Weights::load_paged_for_world(device, on.kernels, path, rank, world_size as usize)?;
         let pool = ExpertPool::new(file, capacity.max(CHOSEN))?;
         let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
         device.settle()?;
@@ -231,7 +231,7 @@ impl Experts<Paged> {
             MatrixSlots::new(device, "staging.w3", stage_slots, bytes, EXPERTS)?,
             MatrixSlots::new(device, "staging.w2", stage_slots, bytes, EXPERTS)?,
         ];
-        Self::allocate(device, most, || {
+        Self::allocate_with_inner(device, most, inner, || {
             Ok(Paged {
                 inner,
                 max_rows: most,

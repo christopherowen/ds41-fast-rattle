@@ -155,8 +155,63 @@ pub struct PackedHead {
     pub finer: Fixed<f32>,
 }
 
+/// Per-rank MoE inner width for `world_size in 1..=4` (`ds41_tp_layout.hpp`).
+const fn inner_for_world(world_size: usize) -> Option<usize> {
+    match world_size {
+        1 => Some(2304),
+        2 => Some(1152),
+        3 => Some(768),
+        4 => Some(INNER),
+        _ => None,
+    }
+}
+
+/// Output attention groups owned by `rank` for `world_size in 1..=4` (`8`; `4,4`; `3,3,2`; `2,2,2,2`).
+const fn groups_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    let groups = 8;
+    let base = groups / world_size;
+    let spare = groups % world_size;
+    Some(base + if rank < spare { 1 } else { 0 })
+}
+
+/// Attention heads owned by `rank` for `world_size in 1..=4` (`64`; `32,32`; `24,24,16`; `16,16,16,16`).
+const fn heads_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    match groups_for_world(rank, world_size) {
+        Some(groups) => Some(groups * (HEADS / 8)),
+        None => None,
+    }
+}
+
+/// `wo_a` output rows / `wo_b` input columns owned by `rank` for `world_size in 1..=4`
+/// (`8192`; `4096,4096`; `3072,3072,2048`; `2048,2048,2048,2048`).
+const fn o_mid_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    match groups_for_world(rank, world_size) {
+        Some(groups) => Some(groups * 1024),
+        None => None,
+    }
+}
+
+/// Vocabulary rows owned by `rank` for `world_size in 1..=4`, aligned to `SCALED = 32` (`ds41_tp_layout.hpp`):
+/// `129280`; `64640,64640`; `43104,43104,43072`; `32320,32320,32320,32320`.
+const fn head_rows_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    if world_size == RANKS {
+        return Some(HEAD_ROWS);
+    }
+    let blocks = VOCABULARY / SCALED;
+    let base = blocks / world_size;
+    let spare = blocks % world_size;
+    Some((base + if rank < spare { 1 } else { 0 }) * SCALED)
+}
+
 pub struct Weights<E = Experts> {
     pub rank: usize,
+    pub ranks: usize,
     pub embed: Fixed<u16>,
     pub norm: Fixed<u16>,
     pub head: Fixed<u16>,
@@ -178,29 +233,41 @@ impl Weights {
 }
 
 impl Weights<PagedExperts> {
-    /// Bind the model with main routed FP4 weights on disk. Draft experts stay eager.
+    /// Bind the model with main routed FP4 weights on disk for a 4-rank pack. Draft experts stay eager.
     /// This checks the entire expert directory before allocating the resident pack.
     pub fn load_paged(device: &Device, kernels: &Kernels, path: &Path, rank: usize) -> Result<(Self, ExpertFile)> {
-        let file = ExpertFile::open(path, rank, RANKS)?;
+        Self::load_paged_for_world(device, kernels, path, rank, RANKS)
+    }
+
+    /// Bind the model with main routed FP4 weights on disk for any TP world size `ranks in 1..=4`.
+    pub fn load_paged_for_world(
+        device: &Device, kernels: &Kernels, path: &Path, rank: usize, ranks: usize,
+    ) -> Result<(Self, ExpertFile)> {
+        check!(inner_for_world(ranks).is_some(), "unsupported world size {ranks}");
+        let file = ExpertFile::open(path, rank, ranks)?;
         file.whole()?;
         let (pack, file) = Pack::resident_from(device, file)?;
-        let weights = Self::bind_with(&pack, kernels, |pack, prefix, count| bind_scales(pack, prefix, count, INNER))?;
+        let weights = Self::bind_with(&pack, kernels, bind_scales)?;
         Ok((weights, file))
     }
 }
 
-type Bind<E> = fn(&Pack, &str, usize) -> Result<E>;
+type Bind<E> = fn(&Pack, &str, usize, usize) -> Result<E>;
 
 impl<E> Weights<E> {
     fn bind_with(pack: &Pack, kernels: &Kernels, bind: Bind<E>) -> Result<Self> {
-        check!(pack.ranks == RANKS, "the pack is for {} ranks, and not for {RANKS}", pack.ranks);
+        let inner = inner_for_world(pack.ranks)
+            .ok_or_else(|| crate::error::Error(format!("the pack is for {} ranks, expected 1..={RANKS}", pack.ranks)))?;
+        let head_rows = head_rows_for_world(pack.rank, pack.ranks)
+            .ok_or_else(|| crate::error::Error(format!("invalid rank {} for {} ranks", pack.rank, pack.ranks)))?;
         let embed = pack.tensor("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?;
         let norm = pack.tensor("norm.weight", Kind::Bf16, &[HIDDEN])?;
-        let head = pack.tensor("head.weight", Kind::Bf16, &[HEAD_ROWS, HIDDEN])?;
-        let layers = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer, bind)).collect::<Result<_>>()?;
-        let draft = bind_draft(pack)?;
-        let packed_head = pack_head(pack.device(), kernels, &head)?;
-        Ok(Self { rank: pack.rank, embed, norm, head, layers, draft, packed_head })
+        let head = pack.tensor("head.weight", Kind::Bf16, &[head_rows, HIDDEN])?;
+        let layers =
+            (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer, inner, bind)).collect::<Result<_>>()?;
+        let draft = bind_draft(pack, inner)?;
+        let packed_head = pack_head(pack.device(), kernels, &head, head_rows)?;
+        Ok(Self { rank: pack.rank, ranks: pack.ranks, embed, norm, head, layers, draft, packed_head })
     }
 }
 
@@ -228,19 +295,47 @@ fn mix(pack: &Pack, layer: &str, part: &str) -> Result<Mix> {
 
 fn attention(pack: &Pack, layer: &str) -> Result<Attention> {
     let at = |name: &str| format!("{layer}attn.{name}");
+    let local_heads = heads_for_world(pack.rank, pack.ranks)
+        .ok_or_else(|| crate::error::Error(format!("invalid rank {} for {} ranks", pack.rank, pack.ranks)))?;
+    let local_o_mid = o_mid_for_world(pack.rank, pack.ranks)
+        .ok_or_else(|| crate::error::Error(format!("invalid rank {} for {} ranks", pack.rank, pack.ranks)))?;
+    let wq_b_shape = pack.shape(&at("wq_b.weight"))?;
+    let (heads, o_mid) = if wq_b_shape == [HEADS * HEAD_WIDTH, 1280] {
+        (HEADS, 8192)
+    } else {
+        check!(
+            wq_b_shape == [local_heads * HEAD_WIDTH, 1280],
+            "`{}` has shape {wq_b_shape:?}, expected [{}, 1280] or [{}, 1280]",
+            at("wq_b.weight"),
+            HEADS * HEAD_WIDTH,
+            local_heads * HEAD_WIDTH
+        );
+        (local_heads, local_o_mid)
+    };
+    let wo_b_shape = pack.shape(&at("wo_b.weight"))?;
+    let wo_b_cols = if wo_b_shape == [HIDDEN, 8192] {
+        8192
+    } else if wo_b_shape == [HIDDEN, local_o_mid] {
+        local_o_mid
+    } else {
+        return Err(crate::error::Error(format!(
+            "`{}` has shape {wo_b_shape:?}, expected [{HIDDEN}, 8192] or [{HIDDEN}, {local_o_mid}]",
+            at("wo_b.weight")
+        )));
+    };
     Ok(Attention {
         down: fp8(pack, &at("wq_a"), 1280, HIDDEN)?,
         query_norm: pack.tensor(&at("q_norm.weight"), Kind::Bf16, &[1280])?,
-        up: fp8(pack, &at("wq_b"), HEADS * HEAD_WIDTH, 1280)?,
+        up: fp8(pack, &at("wq_b"), heads * HEAD_WIDTH, 1280)?,
         keys: fp8(pack, &at("wkv"), HEAD_WIDTH, HIDDEN)?,
         key_norm: pack.tensor(&at("kv_norm.weight"), Kind::Bf16, &[HEAD_WIDTH])?,
-        sink: pack.tensor(&at("attn_sink"), Kind::F32, &[HEADS])?,
-        join: fp8(pack, &at("wo_a"), 8192, 4096)?,
-        out: fp8(pack, &at("wo_b"), HIDDEN, 8192)?,
+        sink: pack.tensor(&at("attn_sink"), Kind::F32, &[heads])?,
+        join: fp8(pack, &at("wo_a"), o_mid, 4096)?,
+        out: fp8(pack, &at("wo_b"), HIDDEN, wo_b_cols)?,
     })
 }
 
-fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, bind: Bind<E>) -> Result<FeedForward<E>> {
+fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, inner: usize, bind: Bind<E>) -> Result<FeedForward<E>> {
     let at = |name: &str| format!("{layer}ffn.{name}");
     let image = at("gate.bias_vl");
     Ok(FeedForward {
@@ -248,11 +343,11 @@ fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, bind: Bind<E>) -> R
         bias: pack.tensor(&at("gate.bias"), Kind::F32, &[experts])?,
         image_bias: pack.has(&image).then(|| pack.tensor(&image, Kind::F32, &[experts])).transpose()?,
         shared: Shared {
-            w1: fp8(pack, &at("shared_experts.w1"), INNER, HIDDEN)?,
-            w3: fp8(pack, &at("shared_experts.w3"), INNER, HIDDEN)?,
-            w2: fp8(pack, &at("shared_experts.w2"), HIDDEN, INNER)?,
+            w1: fp8(pack, &at("shared_experts.w1"), inner, HIDDEN)?,
+            w3: fp8(pack, &at("shared_experts.w3"), inner, HIDDEN)?,
+            w2: fp8(pack, &at("shared_experts.w2"), HIDDEN, inner)?,
         },
-        experts: bind(pack, &at("experts."), experts)?,
+        experts: bind(pack, &at("experts."), experts, inner)?,
     })
 }
 
@@ -348,26 +443,26 @@ fn bind_scales(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result<
     Ok(tables(pack, prefix, count, inner, false)?.scales)
 }
 
-fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
-    let Tables { found, weights, scales, coded } = tables(pack, prefix, count, INNER, true)?;
+fn bind_experts(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result<Experts> {
+    let Tables { found, weights, scales, coded } = tables(pack, prefix, count, inner, true)?;
     let device = pack.device();
     let name = |what: String| format!("{prefix}{what}");
     let tiles = |found: &Found, rows: usize, columns: usize, tile: Tile| -> Result<Vec<[u64; 16]>> {
         found.weights.iter().map(|place| tile.of(place.address(), rows, columns / 2)).collect()
     };
     let up = Tile { columns: 64, rows: 96, fetch: 128 };
-    let (tiles_1, tiles_3) = (tiles(&found[0], INNER, HIDDEN, up)?, tiles(&found[1], INNER, HIDDEN, up)?);
+    let (tiles_1, tiles_3) = (tiles(&found[0], inner, HIDDEN, up)?, tiles(&found[1], inner, HIDDEN, up)?);
     let mut tiles_1_to = device.unwritten(name("w1_tiles".into()), count)?;
     let mut tiles_3_to = device.unwritten(name("w3_tiles".into()), count)?;
     device.put_now(&mut tiles_1_to, 0, &tiles_1)?;
     device.put_now(&mut tiles_3_to, 0, &tiles_3)?;
     let down = Tile { columns: 64, rows: 256, fetch: 0 };
-    let tiles_2 = device.fixed(&name("w2_tiles".into()), &tiles(&found[2], HIDDEN, INNER, down)?)?;
+    let tiles_2 = device.fixed(&name("w2_tiles".into()), &tiles(&found[2], HIDDEN, inner, down)?)?;
     let narrow = Tile { columns: 32, rows: 96, fetch: 128 };
     let mut narrow_tiles = None;
     if coded {
-        let mut both = tiles(&found[0], INNER, HIDDEN, narrow)?;
-        both.extend(tiles(&found[1], INNER, HIDDEN, narrow)?);
+        let mut both = tiles(&found[0], inner, HIDDEN, narrow)?;
+        both.extend(tiles(&found[1], inner, HIDDEN, narrow)?);
         narrow_tiles = Some(device.fixed(&name("w1_pipe_tiles".into()), &both)?);
     }
 
@@ -401,7 +496,42 @@ fn gate_shapes() {
     assert!(!gate_shape(&[5120]));
 }
 
-fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, bind: Bind<E>) -> Result<Layer<E>> {
+#[test]
+fn tp_world_layouts() {
+    assert_eq!(inner_for_world(1), Some(2304));
+    assert_eq!(inner_for_world(2), Some(1152));
+    assert_eq!(inner_for_world(3), Some(768));
+    assert_eq!(inner_for_world(4), Some(INNER));
+    assert_eq!(inner_for_world(0), None);
+    assert_eq!(inner_for_world(5), None);
+
+    assert_eq!(heads_for_world(0, 1), Some(64));
+    assert_eq!((0..2).map(|r| heads_for_world(r, 2).unwrap()).collect::<Vec<_>>(), vec![32, 32]);
+    assert_eq!((0..3).map(|r| heads_for_world(r, 3).unwrap()).collect::<Vec<_>>(), vec![24, 24, 16]);
+    assert_eq!((0..4).map(|r| heads_for_world(r, 4).unwrap()).collect::<Vec<_>>(), vec![16, 16, 16, 16]);
+
+    assert_eq!(o_mid_for_world(0, 1), Some(8192));
+    assert_eq!((0..2).map(|r| o_mid_for_world(r, 2).unwrap()).collect::<Vec<_>>(), vec![4096, 4096]);
+    assert_eq!((0..3).map(|r| o_mid_for_world(r, 3).unwrap()).collect::<Vec<_>>(), vec![3072, 3072, 2048]);
+    assert_eq!((0..4).map(|r| o_mid_for_world(r, 4).unwrap()).collect::<Vec<_>>(), vec![2048, 2048, 2048, 2048]);
+
+    for world in 1..=4 {
+        let rows: Vec<usize> = (0..world).map(|r| head_rows_for_world(r, world).unwrap()).collect();
+        assert_eq!(rows.iter().sum::<usize>(), VOCABULARY);
+        assert!(rows.iter().all(|&n| n % SCALED == 0));
+    }
+    assert_eq!(head_rows_for_world(0, 1), Some(129_280));
+    assert_eq!(head_rows_for_world(0, 2), Some(64_640));
+    assert_eq!(head_rows_for_world(1, 2), Some(64_640));
+    assert_eq!(head_rows_for_world(0, 3), Some(43_104));
+    assert_eq!(head_rows_for_world(1, 3), Some(43_104));
+    assert_eq!(head_rows_for_world(2, 3), Some(43_072));
+    assert_eq!(head_rows_for_world(0, 4), Some(HEAD_ROWS));
+    assert_eq!(head_rows_for_world(2, 2), None);
+    assert_eq!(head_rows_for_world(0, 0), None);
+}
+
+fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, inner: usize, bind: Bind<E>) -> Result<Layer<E>> {
     let layer = format!("layers.{number}.");
     let at = |name: &str| format!("{layer}attn.{name}");
     let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
@@ -431,7 +561,7 @@ fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, bind: Bind<E>) -
     } else {
         None
     };
-    let forward = feed_forward(pack, &layer, EXPERTS, bind)?;
+    let forward = feed_forward(pack, &layer, EXPERTS, inner, bind)?;
     let engram =
         if ENGRAM_LAYERS.contains(&number) { Some(bind_engram(pack, kernels, &layer)?) } else { None };
     Ok(Layer { attention_mix, forward_mix, attention, compressor, chooser, forward, engram })
@@ -467,13 +597,14 @@ fn bind_engram(pack: &Pack, kernels: &Kernels, layer: &str) -> Result<Engram> {
 }
 
 /// `bind_dspark_from_pack`.
-fn bind_draft(pack: &Pack) -> Result<Draft> {
+fn bind_draft(pack: &Pack, inner: usize) -> Result<Draft> {
     let states = fp8(pack, "mtp.0.main_proj", HIDDEN, 3 * HIDDEN)?;
     let states_norm = pack.tensor("mtp.0.main_norm.weight", Kind::Bf16, &[HIDDEN])?;
     let layers = (0..DRAFT_LAYERS).map(|number| {
         let layer = format!("mtp.{number}.");
         let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
-        let (attention, forward) = (attention(pack, &layer)?, feed_forward(pack, &layer, DRAFT_EXPERTS, bind_experts)?);
+        let (attention, forward) =
+            (attention(pack, &layer)?, feed_forward(pack, &layer, DRAFT_EXPERTS, inner, bind_experts)?);
         Ok(DraftLayer { attention_mix, forward_mix, attention, forward })
     });
     Ok(Draft {
@@ -488,13 +619,13 @@ fn bind_draft(pack: &Pack) -> Result<Draft> {
 }
 
 /// `build_lmhead_g16_from_bf16`. It waits for all that came before, so that the weights can be read on any stream.
-fn pack_head(device: &Device, kernels: &Kernels, head: &Fixed<u16>) -> Result<PackedHead> {
-    let mut coarse = device.unwritten("head.coarse", HEAD_ROWS * 1440)?;
-    let mut rest = device.unwritten("head.residual", HEAD_ROWS * 1440)?;
-    let mut bounds = device.unwritten("head.bound1", HEAD_ROWS)?;
-    let mut finer = device.unwritten("head.bound2", HEAD_ROWS)?;
+fn pack_head(device: &Device, kernels: &Kernels, head: &Fixed<u16>, head_rows: usize) -> Result<PackedHead> {
+    let mut coarse = device.unwritten("head.coarse", head_rows * 1440)?;
+    let mut rest = device.unwritten("head.residual", head_rows * 1440)?;
+    let mut bounds = device.unwritten("head.bound1", head_rows)?;
+    let mut finer = device.unwritten("head.bound2", head_rows)?;
     let (stream, program) = (device.default_stream(), &kernels.head.pack_head);
-    let launch = kernels.one(HEAD_ROWS, 160, |shape| program.prepare_pack_head(shape))?;
+    let launch = kernels.one(head_rows, 160, |shape| program.prepare_pack_head(shape))?;
     program.pack_head(
         &stream,
         &launch,
