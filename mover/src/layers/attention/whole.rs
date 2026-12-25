@@ -3,25 +3,21 @@
 //! without `sp_active`.
 
 use super::index;
-use super::{Attention, Choosing, JOINED, QUERY, SCORE, Spread, To, back, from_zero, source_for};
+use super::{Attention, Choosing, QUERY, SCORE, Shard, Spread, To, back, from_zero, source_for};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::{EPSILON, Halves, Rows, SHARED_JOINED, SHARED_KEYS, SHARED_QUERIES};
 use crate::long::TOP;
 use crate::long::mixes::of;
 use crate::memory::{Buffer, Read, Write};
-use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, LAYERS, RANKS, SCALED, WINDOW};
+use crate::model::{HEAD_WIDTH, HIDDEN, LAYERS, SCALED, WINDOW};
 use crate::pass::{Part, Pass};
 use crate::products::{self, Coded};
 use crate::slots::{Slots, TABLE};
-use crate::tiles::{self, GROUPS, Matrix};
+use crate::tiles::{self, Matrix};
 use crate::weights::{self, Weights};
 use std::ops::Range;
 
-/// The heads of a rank.
-const OWN: usize = HEADS / RANKS;
-/// What the heads of a rank make of a row.
-const HEADS_ROW: usize = OWN * HEAD_WIDTH;
 /// From so many rows on the GPU copies tiles of the matrices into shared memory by itself, and up to so many the
 /// kernels have smaller tiles.
 const MAPPED: usize = 512;
@@ -29,13 +25,14 @@ const NARROW: usize = 128;
 
 impl Attention {
     /// From `rows.codes`, and from `rows.input` in layers that make entries or choose some, to `rows.output`.
-    pub(super) fn run_whole(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    pub(super) fn run_whole<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (number, layer, rank) = (half.layer, &weights.layers[half.layer], weights.rank);
         let (m, kept, before) = (half.rows(), half.kept(), half.first - half.from);
         let own = &layer.attention;
+        let shard = Shard::of(rank, weights.ranks, own)?;
         let most = rows.scale.len();
         let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + kept * 2 * QUERY;
         let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
@@ -80,16 +77,16 @@ impl Attention {
             kept as u32,
             EPSILON,
         )?;
-        self.queries(on, half, rank, own, pass, rows)?;
+        self.queries_sharded(on, half, shard, own, pass, rows)?;
         if layer.compressor.is_some() && !half.is_compressed() {
             self.compress_whole(on, layer, number, half.from..half.end, 0, slots, pass, rows)?;
         }
         if let Some(chooser) = &layer.chooser {
             self.choose_whole(on, chooser, half, rank, slots, pass, rows)?;
         }
-        self.attend_whole(on, half, rank, own, slots, pass, rows)?;
+        self.attend_whole_sharded(on, half, shard, own, slots, pass, rows)?;
         keep_window(on, half, keys, slots, pass, rows)?;
-        back_whole(on, own, rank, kept, rows)?;
+        back_whole(on, own, shard, kept, rows)?;
         let mix = (half.is_parted() && !rows.projected).then_some(&layer.attention_mix);
         rows.sum_and_share(on, mix, kept, None)
     }
@@ -98,11 +95,18 @@ impl Attention {
     pub(super) fn queries(
         &self, on: On<'_>, half: Halves, rank: usize, own: &weights::Attention, pass: &Pass, rows: &mut Rows,
     ) -> Result<()> {
+        let shard = Shard::of(rank, crate::model::RANKS, own)?;
+        self.queries_sharded(on, half, shard, own, pass, rows)
+    }
+
+    fn queries_sharded(
+        &self, on: On<'_>, half: Halves, shard: Shard, own: &weights::Attention, pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
         let stream = on.stream;
-        let (m, heads) = (half.kept(), rank * OWN..(rank + 1) * OWN);
+        let (m, heads) = (half.kept(), shard.up_head_start..shard.up_head_start + shard.own_heads);
         let codes = stream.read(&rows.codes, ..m * QUERY)?;
         let scales = stream.read(&rows.scales, ..m * QUERY / SCALED)?;
-        let to = stream.write(&mut rows.shared, ..m * 2 * HEADS_ROW)?;
+        let to = stream.write(&mut rows.shared, ..m * 2 * shard.heads_row)?;
         let positions = pass.read_rows(stream, Part::Positions, half.first..half.end)?.of()?;
         up(on, own, codes, scales, heads, &positions, &self.speeds_of(stream, half.layer)?, to)
     }
@@ -138,6 +142,15 @@ impl Attention {
         &self, on: On<'_>, half: Halves, rank: usize, own: &weights::Attention, slots: &Slots, pass: &Pass,
         rows: &mut Rows,
     ) -> Result<()> {
+        let shard = Shard::of(rank, crate::model::RANKS, own)?;
+        self.attend_whole_sharded(on, half, shard, own, slots, pass, rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attend_whole_sharded(
+        &self, on: On<'_>, half: Halves, shard: Shard, own: &weights::Attention, slots: &Slots, pass: &Pass,
+        rows: &mut Rows,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (m, kept, number) = (half.kept(), half.first..half.end, half.layer);
         let source = source_for(number);
@@ -149,8 +162,10 @@ impl Attention {
         let found = found.filter(|_| source.is_some());
         program.attend_sixteen(
             stream,
-            &*kernels.two_sharing([1, m], [128, 1], 50176, |shape| program.prepare_attend_sixteen(shape))?,
-            &*stream.read(&rows.shared, ..m * 2 * HEADS_ROW)?.of()?,
+            &*kernels.two_sharing([shard.own_heads.div_ceil(16), m], [128, 1], 50176, |shape| {
+                program.prepare_attend_sixteen(shape)
+            })?,
+            &*stream.read(&rows.shared, ..m * 2 * shard.heads_row)?.of()?,
             &*stream.read(&rows.shared, start..start + half.rows() * 2 * HEAD_WIDTH)?.of()?,
             &*stream.read(&slots.ring, ..)?.of()?,
             &*if pass.inline.is_some() { stream.nothing()? } else { part(Part::Window)?.of()? },
@@ -168,11 +183,11 @@ impl Attention {
             &*stream.nothing()?,
             &*self.speeds_of(stream, number)?,
             &mut *stream.nothing_mut()?,
-            &mut *stream.write(&mut rows.codes, ..m * HEADS_ROW)?.of()?,
-            &mut *stream.write(&mut rows.scales, ..m * HEADS_ROW / SCALED)?.of()?,
+            &mut *stream.write(&mut rows.codes, ..m * shard.heads_row)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..m * shard.heads_row / SCALED)?.of()?,
             SCORE,
-            OWN as u32,
-            (rank * OWN) as u32,
+            shard.own_heads as u32,
+            shard.sink_head_start as u32,
             number as u32,
             LAYERS as u32,
             source.unwrap_or(0) as u32,
@@ -317,19 +332,24 @@ pub fn commit(
 
 /// From the outputs of this rank's heads to its part of the rows, in two products. Each eight heads have a matrix of
 /// their own in the first one.
-fn back_whole(on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut Rows) -> Result<()> {
-    const MADE: usize = JOINED / RANKS;
+fn back_whole(on: On<'_>, own: &weights::Attention, shard: Shard, m: usize, rows: &mut Rows) -> Result<()> {
+    let made = shard.part;
     let stream = on.stream;
     let start = rows.scale.len() * SHARED_JOINED;
-    let (codes, scales) = (start..start + m * MADE, start + m * MADE..start + m * (MADE + MADE / SCALED));
-    let groups = rank * GROUPS / RANKS..(rank + 1) * GROUPS / RANKS;
+    let (codes, scales) = (start..start + m * made, start + m * made..start + m * (made + made / SCALED));
+    let groups = shard.join_group_start..shard.join_group_start + shard.own_groups;
     {
-        let x = stream.read(&rows.codes, ..m * HEADS_ROW)?;
-        let x_scales = stream.read(&rows.scales, ..m * HEADS_ROW / SCALED)?;
+        let x = stream.read(&rows.codes, ..m * shard.heads_row)?;
+        let x_scales = stream.read(&rows.scales, ..m * shard.heads_row / SCALED)?;
         let ([], [to, to_scales]) = stream.parts(&mut rows.shared, [], [codes.clone(), scales.clone()])?;
         back::join(on, x, x_scales, &own.join, groups, to, to_scales)?;
     }
-    let x = Coded::new(stream.read(&rows.shared, codes)?, stream.read(&rows.shared, scales)?, MADE)?;
-    let out = products::Part { of: &own.out, makes: 0..HIDDEN, reads: rank * MADE..(rank + 1) * MADE, columns: JOINED };
+    let x = Coded::new(stream.read(&rows.shared, codes)?, stream.read(&rows.shared, scales)?, made)?;
+    let out = products::Part {
+        of: &own.out,
+        makes: 0..HIDDEN,
+        reads: shard.out_col_start..shard.out_col_start + made,
+        columns: shard.out_columns,
+    };
     products::sum(on, &x, &out, stream.write(&mut rows.output, ..m * HIDDEN)?)
 }

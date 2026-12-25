@@ -346,10 +346,14 @@ pub struct Large {
     room: Buffer<u8>,
 }
 
-/// The most rows that a rank multiplies with a matrix at once, if a pass has up to `most`: its quarter of them. With a
-/// picture they are in one batch, however many (`plan::in_one_batch`). Those of the Engram come in blocks.
+/// The most rows that a rank multiplies with a matrix at once, if a pass has up to `most`: on TP4 its quarter of them,
+/// and on non-TP4 (`Form::Many` without 4-way SP) all `most` rows. Those of the Engram come in blocks.
 fn most_at_once(shape: &Shape, most: usize) -> usize {
-    let own = most.div_ceil(RANKS);
+    most_at_once_for_world(shape, most, RANKS)
+}
+
+fn most_at_once_for_world(shape: &Shape, most: usize, world_size: usize) -> usize {
+    let own = if world_size == RANKS { most.div_ceil(RANKS) } else { most };
     if shape.reads == LOOKED { own.min(BLOCK) } else { own }
 }
 
@@ -386,8 +390,9 @@ impl Large {
     /// For passes of up to `most` rows.
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let (stream, matrices) = (on.stream, matrices(weights));
+        let world_size = weights.ranks;
         let coded = matrices.iter().map(|(shape, _)| shape).filter(|shape| shape.coded);
-        let tiles = coded.map(|shape| shape.tiles(most_at_once(shape, most))).max();
+        let tiles = coded.map(|shape| shape.tiles(most_at_once_for_world(shape, most, world_size))).max();
         let mut all = Self {
             library: Library::load()?,
             ways: Vec::new(),
@@ -397,7 +402,7 @@ impl Large {
         };
         device.settle()?;
         for (shape, matrix) in matrices {
-            let most = most_at_once(&shape, most);
+            let most = most_at_once_for_world(&shape, most, world_size);
             let scales = if let Matrix::Coded(matrix) = matrix {
                 let name = format!("{}.tiles", matrix.scale.name());
                 let mut tiled = device.unwritten(name, shape.tiles(shape.makes))?;
@@ -467,7 +472,7 @@ impl Large {
 
     /// Multiplies something with each setting that there is: the library loads a kernel only when it runs for the
     /// first time, and that takes long. Nobody needs what comes out.
-    pub fn warm(on: On<'_>, weights: &Weights, rows: &mut Rows) -> Result<()> {
+    pub fn warm<E>(on: On<'_>, weights: &Weights<E>, rows: &mut Rows) -> Result<()> {
         let (stream, all) = (on.stream, matrices(weights));
         for (at, &(shape, matrix)) in all.iter().enumerate() {
             if all[..at].iter().any(|(other, _)| *other == shape) {

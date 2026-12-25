@@ -10,7 +10,7 @@
 
 use super::index::{self, Chosen};
 use super::search::{Asking, Places};
-use super::{Attention, Choosing, HEADS_ROW, JOINED, SCORE, Spread, To, source_for, speeds_of, whole};
+use super::{Attention, Choosing, HEADS_ROW, JOINED, SCORE, Shard, Spread, To, source_for, speeds_of, whole};
 use crate::check;
 use crate::device::{Device, Event};
 use crate::error::Result;
@@ -41,9 +41,8 @@ const MIXES: usize = 3 * 24 * 2;
 /// The blocks that make both.
 const PROJECTS: usize = (QUERIES + KEYS) / 8;
 const SHARES: usize = 3 * 10;
-/// The heads of a rank, and the numbers of a row on its way back.
+/// The TP4 baseline head count per rank.
 const OWN: usize = HEADS / RANKS;
-const PART: usize = JOINED / RANKS;
 /// Up to so many rows a kernel begins while the one before it still runs, and the entries of a row are read in parts.
 const EARLY: usize = 64;
 /// How many blocks share the entries that a head reads, and the bytes that each of them leaves for a head.
@@ -86,10 +85,10 @@ struct Layer {
 }
 
 impl Few {
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights) -> Result<Self> {
-        let which = weights.rank * PART..(weights.rank + 1) * PART;
-        let layer = |(at, layer): (usize, &weights::Layer)| {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
+        let layer = |(at, layer): (usize, &weights::Layer<E>)| {
             let name = format!("layers.{at}.attn");
+            let shard = Shard::of(weights.rank, weights.ranks, &layer.attention)?;
             let out = &layer.attention.out;
             let queries = layer.chooser.as_ref().map(|chooser| {
                 Packed::new(device, on, &format!("{name}.indexer.wq_b"), &chooser.queries, QUERY)
@@ -98,7 +97,8 @@ impl Few {
             if let Some(queries) = &queries {
                 index::fits(queries)?;
             }
-            let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, JOINED, which.clone())?;
+            let which = shard.out_col_start..shard.out_col_start + shard.part;
+            let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, shard.out_columns, which)?;
             Ok(Layer { out, queries })
         };
         let layers = weights.layers.iter().enumerate().map(layer).collect::<Result<_>>()?;
@@ -188,14 +188,15 @@ impl Attention {
     /// From `rows.codes`, and from `rows.input` in layers that make entries or choose some. It finds the mixes after
     /// this half of the layer too. The sum is still on its way: `Sent` says how, so that the kernel that waits for it
     /// can go on with the streams.
-    pub fn run_few(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    pub fn run_few<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<Sent> {
         let On { kernels, stream, side, ring } = on;
         let (m, number, rank, alike) = (half.rows(), half.layer, weights.rank, pass.alike()?);
         check!(half.from == 0 && half.kept() == m && m == alike.rows, "only {m} of {} rows in a graph", alike.rows);
         let (layer, shares_mixes) = (&weights.layers[number], m <= SHARES_MIXES);
         let (own, mix) = (&layer.attention, &layer.attention_mix);
+        let shard = Shard::of(rank, weights.ranks, own)?;
         if layer.compressor.is_some() {
             stream.record(&self.few.begins)?;
             side.aux.wait_for(&self.few.begins)?;
@@ -210,14 +211,15 @@ impl Attention {
         if shares_mixes {
             stream.wait_for(&self.few.shared)?;
         }
-        let from = rank * (own.up.weight.len() / RANKS);
-        let ahead = (m <= WAITS).then(|| stream.read(&own.up.weight, from..from + WAITS_BYTES)).transpose()?;
+        let from = shard.up_head_start * HEAD_WIDTH * QUERY;
+        let ahead_len = WAITS_BYTES.min(own.up.weight.len().saturating_sub(from));
+        let ahead = (m <= WAITS && ahead_len > 0).then(|| stream.read(&own.up.weight, from..from + ahead_len)).transpose()?;
         ring.wait_placed(stream, count, ahead.as_ref())?;
         if shares_mixes {
             rows.balance_sent(on, mix, half.starts, m, &self.few)?;
         }
         self.norms_few(on, own, number, m, pass, rows)?;
-        self.queries_few(on, own, number, rank, m, pass, rows)?;
+        self.queries_few(on, own, shard, number, m, pass, rows)?;
         if !shares_mixes {
             rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
         }
@@ -230,11 +232,15 @@ impl Attention {
         if m <= AHEAD {
             stream.record(&self.few.begins)?;
             side.aux.wait_for(&self.few.begins)?;
-            let (program, beside, bytes) = (&kernels.moe.beside, &side.aux, own.join.weight.len() / RANKS);
+            let join_cols = HEADS_ROW / GROUPS;
+            let group_bytes = (JOINED / GROUPS) * join_cols;
+            let start = shard.join_group_start * group_bytes;
+            let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
+            let (program, beside) = (&kernels.moe.beside, &side.aux);
             program.prefetch_two(
                 beside,
                 &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
-                &*beside.read(&own.join.weight, rank * bytes..rank * bytes + bytes / RANKS)?,
+                &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
                 &*beside.nothing()?,
                 PAUSE,
                 false,
@@ -242,12 +248,12 @@ impl Attention {
                 true,
             )?;
         }
-        self.attend_few(on, own, number, rank, alike, slots, pass, rows)?;
+        self.attend_few(on, own, shard, number, alike, slots, pass, rows)?;
         if m > SHARES_MIXES {
             ring.begin_waves(stream, m, true, false)?;
         }
-        join(on, own, rank, m, rows)?;
-        self.few.layers[number].send(on, own, rank, m, rows)?;
+        join(on, own, shard, m, rows)?;
+        self.few.layers[number].send(on, own, shard, m, rows)?;
         Sent::of(ring, m, false)
     }
 
@@ -296,11 +302,12 @@ impl Attention {
     /// `rt_linear_mxfp8_tc_decode_p12_kernel`.
     #[allow(clippy::too_many_arguments)]
     fn queries_few(
-        &self, on: On<'_>, own: &weights::Attention, number: usize, rank: usize, m: usize, pass: &Pass,
+        &self, on: On<'_>, own: &weights::Attention, shard: Shard, number: usize, m: usize, pass: &Pass,
         rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (made, k) = (HEADS_ROW / RANKS, (QUERY / SCALED) as u32);
+        let (made, k) = (shard.heads_row, (QUERY / SCALED) as u32);
+        let w_row = (shard.up_head_start * HEAD_WIDTH) as u32;
         macro_rules! launch {
             ($name:ident, $prepare:ident, $threads:literal, $wide:literal, $tall:literal) => {{
                 let program = &kernels.streams.$name;
@@ -319,7 +326,7 @@ impl Attention {
                     m as u32,
                     made as u32,
                     k,
-                    (rank * made) as u32,
+                    w_row,
                     0,
                     k,
                     k,
@@ -411,21 +418,27 @@ impl Attention {
     /// of the rows. Three blocks share the entries that some heads of a row read, if there are any.
     #[allow(clippy::too_many_arguments)]
     fn attend_few(
-        &self, on: On<'_>, own: &weights::Attention, number: usize, rank: usize, alike: Alike, slots: &mut Slots,
+        &self, on: On<'_>, own: &weights::Attention, shard: Shard, number: usize, alike: Alike, slots: &mut Slots,
         pass: &Pass, rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (m, most, source) = (alike.rows, rows.scale.len(), source_for(number));
-        let queries = ..m * 2 * HEADS_ROW / RANKS;
+        let own_heads = shard.own_heads;
+        let heads_row = shard.heads_row;
+        let queries = ..m * 2 * heads_row;
         let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
         let start = most * SHARED_SEARCH;
-        let shares = start + FEW * 2 * OWN * SPLITS * SPLIT;
         let splits = if source.is_some() { SPLITS } else { 1 };
-        let parts = [start..start + m * OWN * splits * SPLIT, shares..shares + m * OWN * splits * 8];
+        let shares = if own_heads == OWN {
+            start + FEW * 2 * OWN * SPLITS * SPLIT
+        } else {
+            start + (m * own_heads * splits * SPLIT).next_multiple_of(256)
+        };
+        let parts = [start..start + m * own_heads * splits * SPLIT, shares..shares + m * own_heads * splits * 8];
         macro_rules! attend {
             ($name:ident, $prepare:ident, $heads:literal, $bytes:literal) => {{
                 let program = &kernels.attention.$name;
-                let blocks = [splits * OWN / $heads, m];
+                let blocks = [splits * own_heads / $heads, m];
                 let keys = keys.start..keys.end;
                 let ([queries, keys], [parts, shares]) =
                     stream.parts(&mut rows.shared, [0..queries.end, keys], parts.clone())?;
@@ -448,13 +461,13 @@ impl Attention {
                     &*stream.read(&own.sink, ..)?,
                     &*stream.nothing()?,
                     &*self.speeds_of(stream, number)?,
-                    &mut *stream.write(&mut rows.codes, ..m * JOINED)?.of()?,
-                    &mut *stream.write(&mut rows.scales, ..m * JOINED / SCALED)?.of()?,
+                    &mut *stream.write(&mut rows.codes, ..m * heads_row)?.of()?,
+                    &mut *stream.write(&mut rows.scales, ..m * heads_row / SCALED)?.of()?,
                     &mut *parts.of()?,
                     &mut *shares.of()?,
                     SCORE,
-                    OWN as u32,
-                    (rank * OWN) as u32,
+                    own_heads as u32,
+                    shard.sink_head_start as u32,
                     number as u32,
                     LAYERS as u32,
                     source.unwrap_or(super::SOURCES.len()) as u32,
@@ -465,7 +478,7 @@ impl Attention {
         }
         // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once.
         let heads = match (m, source.is_some()) {
-            (13.., _) => 16,
+            (13.., _) if own_heads % 16 == 0 => 16,
             (..=4, true) | (2..=8, false) => 4,
             (5..=7, true) if !alike.some_far => 4,
             _ => 8,
@@ -487,13 +500,13 @@ impl Attention {
                     let program = &kernels.attention.$name;
                     program.$name(
                         stream,
-                        &*kernels.two([OWN, m], [128, 1], |shape| program.$prepare(shape))?,
+                        &*kernels.two([own_heads, m], [128, 1], |shape| program.$prepare(shape))?,
                         &*stream.read(&rows.shared, parts[0].clone())?.of()?,
                         &*stream.read(&rows.shared, parts[1].clone())?.of()?,
                         &*pass.read(stream, Part::Positions)?.of()?,
                         &*self.speeds_of(stream, number)?,
-                        &mut *stream.write(&mut rows.codes, ..m * JOINED)?.of()?,
-                        &mut *stream.write(&mut rows.scales, ..m * JOINED / SCALED)?,
+                        &mut *stream.write(&mut rows.codes, ..m * heads_row)?.of()?,
+                        &mut *stream.write(&mut rows.scales, ..m * heads_row / SCALED)?,
                         &*if commits { stream.read(&rows.shared, keys.clone())?.of()? } else { stream.nothing()? },
                         &mut *if commits {
                             stream.write(&mut slots.ring, ..)?.of()?
@@ -503,7 +516,7 @@ impl Attention {
                         &*if commits { pass.read(stream, Part::Slots)?.of()? } else { stream.nothing()? },
                         number as u32,
                         LAYERS as u32,
-                        OWN as u32,
+                        own_heads as u32,
                         splits as u32,
                     )?
                 }};
@@ -576,24 +589,26 @@ impl Few {
 
 /// The first product on the way back from the outputs of this rank's heads to a row, in fp8. Each eight heads have a
 /// matrix of their own.
-fn join(on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut Rows) -> Result<()> {
+fn join(on: On<'_>, own: &weights::Attention, shard: Shard, m: usize, rows: &mut Rows) -> Result<()> {
     // What a rank has of the groups, and what each of them reads and makes.
-    const OWN_GROUPS: usize = GROUPS / RANKS;
     const READS: usize = HEADS_ROW / GROUPS;
     const MADE: usize = JOINED / GROUPS;
+    let own_groups = shard.own_groups;
+    let part = shard.part;
     let On { kernels, stream, .. } = on;
     let start = rows.scale.len() * SHARED_JOINED;
-    let (codes, scales) = (start..start + m * PART, start + m * PART..start + m * (PART + PART / SCALED));
+    let (codes, scales) = (start..start + m * part, start + m * part..start + m * (part + part / SCALED));
     let ([], [codes, scales]) = stream.parts(&mut rows.shared, [], [codes, scales])?;
-    let x = stream.read(&rows.codes, ..m * OWN_GROUPS * READS)?;
-    let x_scales = stream.read(&rows.scales, ..m * OWN_GROUPS * READS / SCALED)?;
-    let (k, stride) = ((READS / SCALED) as u32, (OWN_GROUPS * READS / SCALED) as u32);
+    let x = stream.read(&rows.codes, ..m * own_groups * READS)?;
+    let x_scales = stream.read(&rows.scales, ..m * own_groups * READS / SCALED)?;
+    let (k, stride) = ((READS / SCALED) as u32, (own_groups * READS / SCALED) as u32);
+    let w_row = (shard.join_group_start * MADE) as u32;
     macro_rules! launch {
         (
             $crate_:ident, $name:ident, $prepare:ident, $threads:literal, $wide:literal, $tall:literal $(, $last:expr)?
         ) => {{
             let program = &kernels.$crate_.$name;
-            let blocks = [MADE / $wide, m.div_ceil($tall) * OWN_GROUPS];
+            let blocks = [MADE / $wide, m.div_ceil($tall) * own_groups];
             program.$name(
                 stream,
                 &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
@@ -606,19 +621,19 @@ fn join(on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut 
                 m as u32,
                 MADE as u32,
                 k,
-                (rank * PART) as u32,
+                w_row,
                 0,
                 k,
                 stride,
                 k,
-                PART as u32,
+                part as u32,
                 MADE as u32,
                 MADE as u32,
                 $($last,)?
             )?
         }};
     }
-    let groups = OWN_GROUPS as u32;
+    let groups = own_groups as u32;
     match m {
         ..=8 => launch!(streams, coded_8_wide_early, prepare_coded_8_wide_early, 128, 32, 8, groups),
         ..=16 => launch!(streams, coded_16_wide_early, prepare_coded_16_wide_early, 128, 32, 16, groups),
@@ -642,15 +657,17 @@ struct Way {
 
 impl Layer {
     /// The second product, right into the ring's memory: at once, or in waves.
-    fn send(&self, on: On<'_>, own: &weights::Attention, rank: usize, m: usize, rows: &mut Rows) -> Result<()> {
+    fn send(&self, on: On<'_>, own: &weights::Attention, shard: Shard, m: usize, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
+        let part = shard.part;
         let start = rows.scale.len() * SHARED_JOINED;
-        let x = stream.read(&rows.shared, start..start + m * PART)?;
-        let x_scale = stream.read(&rows.shared, start + m * PART..start + m * (PART + PART / SCALED))?;
+        let x = stream.read(&rows.shared, start..start + m * part)?;
+        let x_scale = stream.read(&rows.shared, start + m * part..start + m * (part + part / SCALED))?;
         let memory = ring.memory()?;
-        let (n, k, way) = (HIDDEN as u32, PART as u32, ring.way(m * HIDDEN)?);
+        let (n, k, way) = (HIDDEN as u32, part as u32, ring.way(m * HIDDEN)?);
         if m > TIGHT {
-            let (k, columns) = ((PART / SCALED) as u32, (JOINED / SCALED) as u32);
+            let (k, columns) = ((part / SCALED) as u32, (shard.out_columns / SCALED) as u32);
+            let w_col = (shard.out_col_start / SCALED) as u32;
             // The tiles of many rows go on in the direction in which the rows do.
             let (program, tiles, wide, down) = (&kernels.streams.sent_64, m.div_ceil(64), HIDDEN / 16, m > TOGETHER);
             let blocks = if down { [tiles, wide] } else { [wide, tiles] };
@@ -674,7 +691,7 @@ impl Layer {
                 n,
                 k,
                 0,
-                rank as u32 * k,
+                w_col,
                 columns,
                 k,
                 0,
