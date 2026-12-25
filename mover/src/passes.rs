@@ -11,7 +11,7 @@ pub mod pause;
 mod prompt;
 pub(crate) mod states;
 pub use graphs::GraphGate;
-pub use paged_decode::PagedDecode;
+pub use paged_decode::{PagedDecode, PagedPrefill, PagedSpecRunner};
 
 use crate::check;
 use crate::device::{Device, Event};

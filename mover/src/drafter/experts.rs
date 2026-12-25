@@ -29,7 +29,7 @@ fn draft_inner(its: &crate::weights::FeedForward) -> Result<usize> {
 impl Body {
     /// Reads `rows.input` and `rows.codes`, and makes this rank's part of the output: in the ring's memory if there is
     /// a `way`, and else in `rows.output`.
-    pub(super) fn think(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>) -> Result<()> {
+    pub(super) fn think<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, way: Option<Way>) -> Result<()> {
         check!(half.layer.forward.gate.len() == DRAFT_EXPERTS * HIDDEN, "the drafter has {DRAFT_EXPERTS} experts");
         match way {
             Some(way) if half.rows() <= FEW => self.think_of_few(on, with, half, way),
@@ -38,11 +38,11 @@ impl Body {
     }
 
     /// The shared expert's product goes along with the others in both steps.
-    fn think_of_few(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Way) -> Result<()> {
-        let (On { kernels, stream, ring, .. }, With { rows, experts, .. }) = (on, with);
+    fn think_of_few<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, way: Way) -> Result<()> {
+        let (On { kernels, stream, ring, .. }, With { rows, workspace, .. }) = (on, with);
         let (count, its, memory) = (half.rows(), &half.layer.forward, ring.memory()?);
         let inner = draft_inner(its)?;
-        let (chosen, pairs) = (count * CHOSEN, &mut experts.pairs);
+        let (chosen, pairs, places) = (count * CHOSEN, &mut *workspace.pairs, &mut *workspace.places);
         let (m, all) = (count as u32, DRAFT_EXPERTS as u32);
 
         // `dspark_router_bf16_tc_kernel` and `dspark_router_topk3_csr_kernel`.
@@ -69,7 +69,7 @@ impl Body {
             &mut *stream.write(&mut pairs.starts, ..DRAFT_EXPERTS + 1)?.of()?,
             &mut *stream.write(&mut pairs.rows, ..chosen)?.of()?,
             &mut *stream.write(&mut pairs.weights, ..chosen)?.of()?,
-            &mut *stream.write(&mut experts.places, ..chosen)?.of()?,
+            &mut *stream.write(places, ..chosen)?.of()?,
             &mut *stream.write(&mut pairs.slots, ..chosen)?,
             &mut *stream.write(&mut pairs.actives, ..)?.of()?,
             &mut *stream.write(&mut pairs.next, ..2)?,
@@ -170,17 +170,17 @@ impl Body {
     }
 
     /// The shared expert's product is made on another stream, and is in `d_shared_up` before the second step.
-    fn think_of_many(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>) -> Result<()> {
+    fn think_of_many<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>, way: Option<Way>) -> Result<()> {
         let On { kernels, stream, side, ring } = on;
         let (count, its) = (half.rows(), &half.layer.forward);
         let inner = draft_inner(its)?;
         let (chosen, m, all) = (count * CHOSEN, count as u32, DRAFT_EXPERTS as u32);
-        stream.record(&with.experts.begins)?;
-        side.aux.wait_for(&with.experts.begins)?;
+        stream.record(with.workspace.begins)?;
+        side.aux.wait_for(with.workspace.begins)?;
         self.share(On { stream: &side.aux, ..on }, with, half)?;
-        let With { rows, experts, .. } = with;
-        side.aux.record(&experts.shared_made)?;
-        let pairs = &mut experts.pairs;
+        let With { rows, workspace, .. } = with;
+        side.aux.record(workspace.shared_made)?;
+        let (pairs, places) = (&mut *workspace.pairs, &mut *workspace.places);
 
         // `dspark_router_bf16_tc_kernel` and `dspark_router_topk3_csr_kernel`.
         let program = &kernels.draft_body.three;
@@ -207,7 +207,7 @@ impl Body {
             &mut *stream.write(&mut pairs.starts, ..DRAFT_EXPERTS + 1)?.of()?,
             &mut *stream.write(&mut pairs.rows, ..chosen)?.of()?,
             &mut *stream.write(&mut pairs.weights, ..chosen)?.of()?,
-            &mut *stream.write(&mut experts.places, ..chosen)?.of()?,
+            &mut *stream.write(places, ..chosen)?.of()?,
             &mut *stream.write(&mut pairs.slots, ..chosen)?,
             &mut *stream.write(&mut pairs.actives, ..)?.of()?,
             &mut *stream.write(&mut pairs.next, ..2)?,
@@ -245,7 +245,7 @@ impl Body {
             }};
         }
         if count <= PACKED { first!(first_8, prepare_first_8, 192) } else { first!(first_16, prepare_first_16, 144) }
-        stream.wait_for(&experts.shared_made)?;
+        stream.wait_for(workspace.shared_made)?;
 
         // `dspark_moe_w2_fused_combine_kernel`.
         macro_rules! last {
@@ -342,11 +342,11 @@ impl Body {
 
     /// Both steps of the shared expert's product. `dspark_shared_w1w3_swiglu_quant_m32_kernel` and
     /// `launch_dspark_shared_w2`.
-    fn share(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
-        let (On { kernels, stream, .. }, With { rows, experts, .. }) = (on, with);
+    fn share<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
+        let (On { kernels, stream, .. }, With { rows, workspace, .. }) = (on, with);
         let (count, its, w2) = (half.rows(), &half.layer.forward.shared, &self.packs[half.number].shared);
         let inner = draft_inner(&half.layer.forward)?;
-        let (pairs, few) = (&mut experts.pairs, &mut experts.few);
+        let (pairs, sums, arrived) = (&mut *workspace.pairs, &mut *workspace.sums, &mut *workspace.arrived);
         let program = &kernels.draft_body.shared_expert;
         let blocks = [inner / 4, count.div_ceil(32)];
         let x = coded(on, &rows.codes, &rows.scales, count, HIDDEN)?;
@@ -359,8 +359,8 @@ impl Body {
             &*stream.read(&its.w1.scale, ..)?,
             &*stream.read(&its.w3.weight, ..)?.of()?,
             &*stream.read(&its.w3.scale, ..)?,
-            &*stream.write(&mut few.sums, ..2 * count * inner)?.shared()?,
-            &*stream.write(&mut few.arrived, ..count.div_ceil(32) * inner / SCALED)?.shared()?,
+            &*stream.write(sums, ..2 * count * inner)?.shared()?,
+            &*stream.write(arrived, ..count.div_ceil(32) * inner / SCALED)?.shared()?,
             &mut *stream.write(&mut pairs.shared_codes, ..count * inner)?,
             &mut *stream.write(&mut pairs.shared_scales, ..count * inner / SCALED)?,
             count as u32,

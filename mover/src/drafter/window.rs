@@ -5,7 +5,7 @@
 //! The windows are in `Slots::drafter`, as a slot's checkpoint has them too. A row's keys are at the place of its
 //! position in the window, so the rows of a slot can come in any order.
 
-use super::products::{Coded, Sizes, coded, multiply};
+use super::products::{Coded, Sizes, coded, multiply, multiply_wide};
 use crate::check;
 use crate::device::{Device, Graph};
 use crate::error::{Error, Result};
@@ -74,9 +74,9 @@ pub struct Row {
 }
 
 /// The parts of the mover that make keys.
-pub struct Tools<'a> {
+pub struct Tools<'a, E = crate::weights::Experts> {
     pub on: On<'a>,
-    pub weights: &'a Weights,
+    pub weights: &'a Weights<E>,
     /// `d_rope_freqs`, of which the first half is for the drafter too.
     pub speeds: Read<'a, f32>,
     pub rows: &'a mut Rows,
@@ -189,7 +189,7 @@ impl Window {
     }
 
     /// Does what was noted. After that the last pass isn't needed any more. `flush_pending_dspark_seed`.
-    pub fn catch_up(&mut self, tools: &mut Tools<'_>, slots: &mut Slots) -> Result<()> {
+    pub fn catch_up<E>(&mut self, tools: &mut Tools<'_, E>, slots: &mut Slots) -> Result<()> {
         self.staged.clear();
         let tail = std::mem::take(&mut self.tail);
         let mut start = 0;
@@ -235,7 +235,7 @@ impl Window {
     }
 
     /// The same for the last rows of slots, whose windows don't have them.
-    pub fn seed_last(&mut self, tools: &mut Tools<'_>, slots: &mut Slots, rows: &[Row]) -> Result<()> {
+    pub fn seed_last<E>(&mut self, tools: &mut Tools<'_, E>, slots: &mut Slots, rows: &[Row]) -> Result<()> {
         for rows in rows.chunks(WINDOW) {
             let of: Vec<u32> = rows.iter().map(|row| row.slot).collect();
             Self::send(tools.on, &mut self.here, &mut self.turn, &mut self.slots, &of)?;
@@ -248,7 +248,7 @@ impl Window {
 
     /// Makes the keys of up to 128 rows whose taps are side by side, and puts them into the windows.
     /// `seed_dspark_window_from_taps_dev`.
-    pub fn seed(&mut self, tools: &mut Tools<'_>, slots: &mut Slots, from: Taps, rows: &[Row]) -> Result<()> {
+    pub fn seed<E>(&mut self, tools: &mut Tools<'_, E>, slots: &mut Slots, from: Taps, rows: &[Row]) -> Result<()> {
         let On { kernels, stream, .. } = tools.on;
         let count = rows.len();
         check!(0 < count && count <= WINDOW, "{count} rows for the drafter's windows");
@@ -279,7 +279,7 @@ impl Window {
     }
 
     /// Makes the keys of a pass with drafts, whose rows nobody has cut yet. `stage_dspark_seed`.
-    pub fn stage(&mut self, tools: &mut Tools<'_>, slots: &Slots, pass: &Pass) -> Result<()> {
+    pub fn stage<E>(&mut self, tools: &mut Tools<'_, E>, slots: &Slots, pass: &Pass) -> Result<()> {
         let count = pass.rows();
         check!(0 < count && count <= STAGED, "{count} rows with drafts");
         if !self.graphs.contains_key(&count) {
@@ -291,7 +291,7 @@ impl Window {
         tools.on.stream.run(&self.graphs[&count])
     }
 
-    fn make_stage(&mut self, tools: &mut Tools<'_>, slots: &Slots, pass: &Pass, count: usize) -> Result<()> {
+    fn make_stage<E>(&mut self, tools: &mut Tools<'_, E>, slots: &Slots, pass: &Pass, count: usize) -> Result<()> {
         let On { kernels, stream, .. } = tools.on;
         self.project(tools, stream.read(&slots.pass_taps, ..count * TAP)?, count)?;
         let program = &kernels.draft_body.keys;
@@ -367,9 +367,10 @@ impl Window {
         Ok(())
     }
 
-    /// From the taps of some rows to what the keys are made of, in fp8. Each rank makes a quarter of it.
+    /// From the taps of some rows to what the keys are made of, in fp8. On TP4 each rank makes a quarter and gathers;
+    /// on TP1–TP3 each rank projects all `HIDDEN` columns locally with zero RDMA gather.
     /// `project_dspark_seed_main`.
-    fn project(&mut self, tools: &mut Tools<'_>, taps: Read<'_, u16>, count: usize) -> Result<()> {
+    fn project<E>(&mut self, tools: &mut Tools<'_, E>, taps: Read<'_, u16>, count: usize) -> Result<()> {
         let On { kernels, stream, ring, .. } = tools.on;
         let (codes, scales) = (..count * TAP, ..count * TAP / 32);
         let program = &kernels.head.taps;
@@ -381,29 +382,35 @@ impl Window {
             &mut *stream.write(&mut self.codes, codes)?.of()?,
             &mut *stream.write(&mut self.scales, scales)?,
         )?;
-        let (each, rank) = (HIDDEN / RANKS, tools.weights.rank);
-        let sizes = Sizes { row: rank * each, ..Sizes::whole(count, each, TAP) };
         let x = Coded { codes: stream.read(&self.codes, codes)?, scales: stream.read(&self.scales, scales)? };
-        let Rows { quarter, quarters, .. } = &mut *tools.rows;
-        let to = stream.write(quarter, ..count * each)?;
-        multiply(tools.on, x, &tools.weights.draft.states, sizes, to)?;
-        let own = stream.read(quarter, ..count * each)?;
-        if count == 1 {
-            // The quarters of a single row are the row.
-            ring.gather_rows(stream, &own, &mut stream.write(&mut self.input, ..HIDDEN)?)?;
+        if tools.weights.ranks == RANKS {
+            let (each, rank) = (HIDDEN / RANKS, tools.weights.rank);
+            let sizes = Sizes { row: rank * each, ..Sizes::whole(count, each, TAP) };
+            let Rows { quarter, quarters, .. } = &mut *tools.rows;
+            let to = stream.write(quarter, ..count * each)?;
+            multiply(tools.on, x, &tools.weights.draft.states, sizes, to)?;
+            let own = stream.read(quarter, ..count * each)?;
+            if count == 1 {
+                // The quarters of a single row are the row.
+                ring.gather_rows(stream, &own, &mut stream.write(&mut self.input, ..HIDDEN)?)?;
+            } else {
+                ring.gather_rows(stream, &own, &mut stream.write(quarters, ..count * HIDDEN)?)?;
+                let program = &kernels.ring.shards;
+                // No more blocks than there are processors.
+                let blocks = (count * HIDDEN * size_of::<u16>()).div_ceil(4096).min(48);
+                program.join_rows(
+                    stream,
+                    &*kernels.one(blocks, 256, |shape| program.prepare_join_rows(shape))?,
+                    &*stream.read(quarters, ..count * HIDDEN)?.of()?,
+                    &mut *stream.write(&mut self.input, ..count * HIDDEN)?.of()?,
+                    count as u32,
+                    (each * size_of::<u16>() / size_of::<Quad>()) as u32,
+                )?;
+            }
         } else {
-            ring.gather_rows(stream, &own, &mut stream.write(quarters, ..count * HIDDEN)?)?;
-            let program = &kernels.ring.shards;
-            // No more blocks than there are processors.
-            let blocks = (count * HIDDEN * size_of::<u16>()).div_ceil(4096).min(48);
-            program.join_rows(
-                stream,
-                &*kernels.one(blocks, 256, |shape| program.prepare_join_rows(shape))?,
-                &*stream.read(quarters, ..count * HIDDEN)?.of()?,
-                &mut *stream.write(&mut self.input, ..count * HIDDEN)?.of()?,
-                count as u32,
-                (each * size_of::<u16>() / size_of::<Quad>()) as u32,
-            )?;
+            // TP1/TP2/TP3: compute all `HIDDEN` columns locally in 1 tiled GEMM (zero RDMA gather).
+            let to = stream.write(&mut self.input, ..count * HIDDEN)?.of()?;
+            multiply_wide(tools.on, x, &tools.weights.draft.states, Sizes::whole(count, HIDDEN, TAP), to)?;
         }
         let program = &kernels.draft_body.keys;
         program.norm_and_quantize(
