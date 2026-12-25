@@ -11,7 +11,8 @@ its pictures, and answers by a grammar. In a ring of cables it has only run with
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
-to 4. That is repaired too, and the tests see such places now. [What each check can't see](mover/README.md#what-each-check-cant-see)
+to 4. That is repaired too, and the tests see such places now. And a launch with too few blocks is refused by the kernel's contract,
+so rows can no longer be left out without a word. This last change hasn't run on Sparks yet. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
 What there is:
