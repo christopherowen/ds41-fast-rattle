@@ -1,0 +1,63 @@
+-- Constructive proofs for `paging/src/budget.rt`:
+-- per-layer capacity bounds, sum upper bound (<= 15,360), hard 3072 MiB floor,
+-- and fail-closed post-allocation free-RAM soundness.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Budget {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.paging.specs.Budget use
+    All_bounded, Budget_sound, all_bounded_b, alloc_mib, budget_ok, eff_floor, linux_alloc, sum_caps
+from RattleGenerated.Prelude use Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Effective floor is always >= 3072 MiB.
+pub eff_floor-ge-hard : (req : ℕ) → 3072 ≤ eff_floor req
+eff_floor-ge-hard req = by_case (ltb req 3072) refl
+  where
+    by_case : (below : Bool) → ltb req 3072 ≡ below → 3072 ≤ cond below 3072 req
+    by_case true _ = omega only
+    by_case false ge = omega only ge
+
+-- Boolean `all_bounded_b` implies propositional `All_bounded`.
+pub bounded_b-sound : (lo hi : ℕ) (caps : List ℕ) → all_bounded_b lo hi caps ≡ true → All_bounded lo hi caps
+bounded_b-sound _ _ [] _ _ _ never = absurd (grind only never)
+bounded_b-sound lo hi (c ∷ rest) ok zero x is = grind only (ok, is)
+bounded_b-sound lo hi (c ∷ rest) ok (suc at) x is =
+    bounded_b-sound lo hi rest (grind only ok) at x is
+
+-- Sum of `n` layers each <= 384 is <= 384 * n.
+pub sum_caps-upper : (caps : List ℕ) → All_bounded 0 384 caps → sum_caps caps ≤ 384 * length caps
+sum_caps-upper [] _ = omega only
+sum_caps-upper (c ∷ rest) bnd =
+    let head_le : c ≤ 384 = (bnd 0 c refl).1 in
+    let tail_bnd : All_bounded 0 384 rest = λ at x is. bnd (suc at) x is in
+    let tail_le : sum_caps rest ≤ 384 * length rest = sum_caps-upper rest tail_bnd in
+    omega only (head_le, tail_le)
+
+-- For 40 layers bounded by 384, total slots never exceeds 15,360.
+pub sum_caps-40-le-15360 : (caps : List ℕ) → length caps ≡ 40 → All_bounded 0 384 caps → sum_caps caps ≤ 15360
+sum_caps-40-le-15360 caps len bnd =
+    let le = sum_caps-upper caps bnd in
+    omega only (le, len)
+
+-- Main budget approval soundness theorem:
+-- `budget_ok ... == true` strictly implies `Budget_sound` (all 40 layers in [min_cap, 384],
+-- sum <= max_total and <= 15360, effective floor >= 3072 MiB, and floor + linux_alloc <= mem_avail).
+pub budget_ok-sound :
+    (caps : List ℕ) (min_cap max_total mem_avail : ℕ) (has_mem : Bool) (floor_mib slot_bytes carveout : ℕ)
+    → budget_ok caps min_cap max_total mem_avail has_mem floor_mib slot_bytes carveout ≡ true
+    → Budget_sound caps min_cap max_total mem_avail floor_mib slot_bytes carveout
+budget_ok-sound caps min_cap max_total mem_avail has_mem floor_mib slot_bytes carveout ok =
+    let len40 : length caps ≡ 40 = grind only ok in
+    let bnd_b : all_bounded_b min_cap 384 caps ≡ true = grind only ok in
+    let bnd : All_bounded min_cap 384 caps = bounded_b-sound min_cap 384 caps bnd_b in
+    let sum_max : sum_caps caps ≤ max_total = grind only ok in
+    let sum_abs : sum_caps caps ≤ 15360 = grind only ok in
+    let hard : 3072 ≤ eff_floor floor_mib = eff_floor-ge-hard floor_mib in
+    let floor_le : eff_floor floor_mib ≤ mem_avail = grind only ok in
+    let alloc_le : linux_alloc (sum_caps caps) slot_bytes carveout ≤ mem_avail - eff_floor floor_mib = grind only ok in
+    (len40, bnd, sum_max, sum_abs, hard, omega only (floor_le, alloc_le))

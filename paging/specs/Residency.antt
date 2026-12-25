@@ -1,0 +1,117 @@
+-- Formal specification of lockstep expert residency, weight identity (losslessness),
+-- and pin non-eviction.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.paging.types use residency-Entry as Entry
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+abbrev pub entry_of : (eid slot : ℕ) → Bool → Entry
+entry_of eid slot pinned = record { eid = eid; slot = slot; pinned = pinned; }
+
+abbrev pub slot_of : List Entry → (eid : ℕ) → Option ℕ
+slot_of [] _ = None
+slot_of (one ∷ rest) eid = cond (eqb one.eid eid) (Some one.slot) (slot_of rest eid)
+
+abbrev pub unused_slot : List Entry → (slot : ℕ) → Bool
+unused_slot [] _ = true
+unused_slot (one ∷ rest) slot = not (eqb one.slot slot) && unused_slot rest slot
+
+-- Smallest unused slot in [start, room).
+abbrev pub first_free_fuel : (fuel room : ℕ) → List Entry → (start : ℕ) → ℕ
+first_free_fuel zero _ _ _ = 0
+first_free_fuel (suc fuel) room entries start =
+    cond (ltb start room)
+      (cond (unused_slot entries start) start (first_free_fuel fuel room entries (suc start)))
+      0
+
+abbrev pub first_free : (room : ℕ) → List Entry → (start : ℕ) → ℕ
+first_free room entries start = first_free_fuel (room - start) room entries start
+
+-- First unpinned entry index with eid != protect_eid.
+abbrev pub evict_idx : List Entry → (protect_eid idx : ℕ) → Option ℕ
+evict_idx [] _ _ = None
+evict_idx (one ∷ rest) protect_eid idx =
+    cond (not one.pinned && not (eqb one.eid protect_eid))
+      (Some idx)
+      (evict_idx rest protect_eid (suc idx))
+
+abbrev pub admit_slot_with : Option ℕ → (room : ℕ) → List Entry → (eid protect_eid : ℕ) → Option ℕ
+admit_slot_with (Some slot) _ _ _ _ = Some slot
+admit_slot_with None room entries eid protect_eid =
+    cond (ltb (length entries) room)
+      (Some (first_free room entries 0))
+      (match_victim (evict_idx entries protect_eid 0) entries)
+  where
+    match_victim : Option ℕ → List Entry → Option ℕ
+    match_victim None _ = None
+    match_victim (Some idx) es = match_entry (get_elem? es idx)
+      where
+        match_entry : Option Entry → Option ℕ
+        match_entry None = None
+        match_entry (Some v) = Some v.slot
+
+abbrev pub admit_slot : (room : ℕ) → List Entry → (eid protect_eid : ℕ) → Option ℕ
+admit_slot room entries eid protect_eid =
+    admit_slot_with (slot_of entries eid) room entries eid protect_eid
+
+abbrev pub admit_entries_with : Option ℕ → (room : ℕ) → List Entry → (eid protect_eid : ℕ) → List Entry
+admit_entries_with (Some _) _ entries _ _ = entries
+admit_entries_with None room entries eid protect_eid =
+    cond (ltb (length entries) room)
+      (entries ++ [ entry_of eid (first_free room entries 0) false ])
+      (replace_victim (evict_idx entries protect_eid 0) entries eid)
+  where
+    replace_victim : Option ℕ → List Entry → ℕ → List Entry
+    replace_victim None es _ = es
+    replace_victim (Some idx) es new_eid = replace_entry (get_elem? es idx) idx es new_eid
+      where
+        replace_entry : Option Entry → ℕ → List Entry → ℕ → List Entry
+        replace_entry None _ es _ = es
+        replace_entry (Some v) idx es new_eid = set es idx (entry_of new_eid v.slot false)
+
+abbrev pub admit_entries : (room : ℕ) → List Entry → (eid protect_eid : ℕ) → List Entry
+admit_entries room entries eid protect_eid =
+    admit_entries_with (slot_of entries eid) room entries eid protect_eid
+
+-- ## Core Residency & Safety Predicates
+
+-- No other entry shares the same expert ID or GPU slot.
+abbrev pub Free : Entry → List Entry → Type 0
+Free one all =
+    (at : ℕ) (other : Entry) → get_elem? all at ≡ Some other
+        → (other.eid ≢ one.eid) × (other.slot ≢ one.slot)
+
+abbrev pub Distinct : List Entry → Type 0
+Distinct [] = ⊤
+Distinct (one ∷ rest) = Free one rest × Distinct rest
+
+abbrev pub Below : (bound : ℕ) → List Entry → Type 0
+Below bound all = (at : ℕ) (one : Entry) → get_elem? all at ≡ Some one → one.slot < bound
+
+-- Bijection + bounded capacity invariant.
+abbrev pub Fine : (room : ℕ) → List Entry → Type 0
+Fine room entries = (length entries ≤ room) × Distinct entries × Below room entries
+
+-- Memory weight-identity invariant: every resident slot holds the canonical shard of its expert.
+abbrev pub Right : (memory : ℕ → ℕ) → List Entry → Type 0
+Right memory entries = (at : ℕ) (one : Entry) → get_elem? entries at ≡ Some one → memory one.slot ≡ one.eid
+
+abbrev pub put : (memory : ℕ → ℕ) → (eid slot : ℕ) → ℕ → ℕ
+put memory eid slot at = cond (eqb at slot) eid (memory at)
+
+-- Victim safety: selected eviction index refers to an unpinned, unprotected entry.
+abbrev pub Unpinned_at : List Entry → (idx protect_eid : ℕ) → Type 0
+Unpinned_at entries idx protect_eid =
+    (v : Entry) × (get_elem? entries idx ≡ Some v) × (v.pinned ≡ false) × (v.eid ≢ protect_eid)
+
+-- Pin non-eviction invariant: every pinned entry in `old` survives at the exact same `(eid, slot)` in `new`.
+abbrev pub Pinned_preserved : (old new : List Entry) → Type 0
+Pinned_preserved old new =
+    (at : ℕ) (one : Entry) → get_elem? old at ≡ Some one → one.pinned ≡ true
+        → (there : ℕ) × (get_elem? new there ≡ Some one)

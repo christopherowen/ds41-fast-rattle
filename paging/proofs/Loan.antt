@@ -1,0 +1,134 @@
+-- Constructive proofs for `paging/src/loan.rt`:
+-- 1. Workspace Exclusivity (`enter_pass` with `claim_rows > head_rows` forces `lent == false` & `loaned_cap == 0`).
+-- 2. Non-Aliasing Reclamation (`keep_base` yields `Below base_cap`, `Distinct`, and preserves `Right memory`).
+-- 3. Loan State Validity preservation (`Loan_valid`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loan {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.paging.specs.Loan use
+    Loan_valid, No_pinned_loan, Step_spec, claim_rows_spec, effective_cap, enter_state, keep_base, next_streak
+from Rattle.paging.specs.Residency use Below, Distinct, Free, Right
+from Rattle.paging.types use loan-LoanState as LoanState, residency-Entry as Entry
+from RattleGenerated.Prelude use Some, cond, ⊤
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Theorem 1 (Workspace Exclusivity):
+-- Whenever a pass demands more rows than `head_rows` (including ANY split or sliced prefill),
+-- `enter_state` strictly sets `lent = false` and `loaned_cap = 0` so `effective_cap == base_cap`.
+pub workspace-exclusive :
+    (s : LoanState) (rows : ℕ) (split sliced parked : Bool) (grant : ℕ)
+    → s.head_rows < claim_rows_spec rows split sliced
+    → let next = enter_state s rows split sliced parked grant in
+      (next.lent ≡ false) × (next.loaned_cap ≡ 0) × (effective_cap next ≡ s.base_cap)
+workspace-exclusive s rows split sliced parked grant over =
+    let gt : ltb s.head_rows (claim_rows_spec rows split sliced) ≡ true = grind only over in
+    (grind only gt, grind only gt, omega only (grind only gt))
+
+-- Corollary: ANY split or sliced prefill ALWAYS reclaims WS_LOAN (since 1073741824 > 1152 >= head_rows).
+pub split-or-sliced-always-reclaims :
+    (s : LoanState) (rows : ℕ) (split sliced parked : Bool) (grant : ℕ)
+    → Loan_valid s → (split || sliced) ≡ true
+    → let next = enter_state s rows split sliced parked grant in
+      (next.lent ≡ false) × (next.loaned_cap ≡ 0)
+split-or-sliced-always-reclaims s rows split sliced parked grant (_, _, _, head_le) force =
+    let demand_big : claim_rows_spec rows split sliced ≡ 1073741824 = grind only force in
+    let over : s.head_rows < claim_rows_spec rows split sliced = omega only (head_le, demand_big) in
+    let (a, b, _) = workspace-exclusive s rows split sliced parked grant over in
+    (a, b)
+
+-- Theorem 2 (Loan_valid preservation across all transitions of `enter_pass`).
+pub enter-preserves-valid :
+    (s : LoanState) (rows : ℕ) (split sliced parked : Bool) (grant : ℕ)
+    → Loan_valid s → s.base_cap + grant ≤ 384
+    → Loan_valid (enter_state s rows split sliced parked grant)
+enter-preserves-valid s rows split sliced parked grant (not_lent_zero, cap_le, h_lo, h_hi) grant_fit =
+    by_demand (ltb s.head_rows (claim_rows_spec rows split sliced))
+  where
+    by_demand : (big : Bool)
+        → Loan_valid (cond big
+            (record { lent = false; large = s.large; streak = 0; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = 0; })
+            (cond (s.lent || (ltb 0 s.large || parked))
+              s
+              (let ns = next_streak s.streak in
+              cond (ltb ns 2)
+                (record { lent = s.lent; large = s.large; streak = ns; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = s.loaned_cap; })
+                (record { lent = true; large = s.large; streak = ns; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = grant; }))))
+    by_demand true = ((λ _. refl), omega only cap_le, h_lo, h_hi)
+    by_demand false = by_busy (s.lent || (ltb 0 s.large || parked))
+      where
+        by_busy : (busy : Bool)
+            → Loan_valid (cond busy s
+                (let ns = next_streak s.streak in
+                cond (ltb ns 2)
+                  (record { lent = s.lent; large = s.large; streak = ns; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = s.loaned_cap; })
+                  (record { lent = true; large = s.large; streak = ns; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = grant; })))
+        by_busy true = (not_lent_zero, cap_le, h_lo, h_hi)
+        by_busy false = by_streak (ltb (next_streak s.streak) 2)
+          where
+            by_streak : (short : Bool)
+                → Loan_valid (cond short
+                    (record { lent = s.lent; large = s.large; streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = s.loaned_cap; })
+                    (record { lent = true; large = s.large; streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = grant; }))
+            by_streak true = (not_lent_zero, cap_le, h_lo, h_hi)
+            by_streak false = ((λ never. absurd (grind only never)), grant_fit, h_lo, h_hi)
+
+-- ## Non-Aliasing Reclamation Lemmas
+
+-- Every entry kept by `keep_base base_cap` came from the original list.
+abbrev Among : (some all : List Entry) → Type 0
+Among some all =
+    (at : ℕ) (one : Entry) → get_elem? some at ≡ Some one → (there : ℕ) × (get_elem? all there ≡ Some one)
+
+pub among-keep-base : (base_cap : ℕ) (entries : List Entry) → Among (keep_base base_cap entries) entries
+among-keep-base _ [] _ _ never = absurd (grind only never)
+among-keep-base base_cap (first ∷ rest) at one is =
+    by_case (ltb first.slot base_cap) at is (among-keep-base base_cap rest)
+  where
+    by_case : (keep : Bool) (at : ℕ)
+        → get_elem? (cond keep (first ∷ keep_base base_cap rest) (keep_base base_cap rest)) at ≡ Some one
+        → Among (keep_base base_cap rest) rest
+        → (there : ℕ) × (get_elem? (first ∷ rest) there ≡ Some one)
+    by_case true zero is _ = (0, is)
+    by_case true (suc at) is deeper = let (there, same) = deeper at one is in (suc there, same)
+    by_case false at is deeper = let (there, same) = deeper at one is in (suc there, same)
+
+-- Theorem 3 (Non-Aliasing): every surviving entry after `keep_base base_cap` has `slot < base_cap`.
+pub keep-base-below : (base_cap : ℕ) (entries : List Entry) → Below base_cap (keep_base base_cap entries)
+keep-base-below _ [] _ _ never = absurd (grind only never)
+keep-base-below base_cap (first ∷ rest) at one is =
+    by_case (ltb first.slot base_cap) refl at is (keep-base-below base_cap rest)
+  where
+    by_case : (keep : Bool) → ltb first.slot base_cap ≡ keep → (at : ℕ)
+        → get_elem? (cond keep (first ∷ keep_base base_cap rest) (keep_base base_cap rest)) at ≡ Some one
+        → Below base_cap (keep_base base_cap rest) → one.slot < base_cap
+    by_case true lt zero is _ = grind only (lt, is)
+    by_case true _ (suc at) is deeper = deeper at one is
+    by_case false _ at is deeper = deeper at one is
+
+-- Theorem 4 (`keep_base` preserves `Distinct` bijection).
+pub free-among : (one : Entry) (some all : List Entry) → Among some all → Free one all → Free one some
+free-among one some all among free at other is = let (there, same) = among at other is in free there other same
+
+pub keep-base-distinct : (base_cap : ℕ) (entries : List Entry) → Distinct entries → Distinct (keep_base base_cap entries)
+keep-base-distinct _ [] _ = tt
+keep-base-distinct base_cap (first ∷ rest) (free, fine) =
+    by_case (ltb first.slot base_cap)
+      (free-among first (keep_base base_cap rest) rest (among-keep-base base_cap rest) free)
+      (keep-base-distinct base_cap rest fine)
+  where
+    by_case : (keep : Bool) → Free first (keep_base base_cap rest) → Distinct (keep_base base_cap rest)
+        → Distinct (cond keep (first ∷ keep_base base_cap rest) (keep_base base_cap rest))
+    by_case true fr rest_d = (fr, rest_d)
+    by_case false _ rest_d = rest_d
+
+-- Theorem 5 (`keep_base` preserves `Right memory` weight identity).
+pub keep-base-right : (memory : ℕ → ℕ) (base_cap : ℕ) (entries : List Entry)
+    → Right memory entries → Right memory (keep_base base_cap entries)
+keep-base-right memory base_cap entries right at one is =
+    let (there, same) = among-keep-base base_cap entries at one is in
+    right there one same

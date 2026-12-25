@@ -1,0 +1,21 @@
+[package]
+name = "ds41-mover-paging"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Unified TP1-TP4 expert residency, GPU-resident hit fast path, corouted-next eviction, WS_LOAN, async prefetch/promotion, and async Engram control."
+
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_paging"
+
+[dependencies]
+ds41-mover-common = { path = "../mover-common" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+debug = 1

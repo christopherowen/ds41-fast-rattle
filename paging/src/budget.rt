@@ -1,0 +1,117 @@
+//! Memory budget admission and per-layer capacity bounds for TP1-TP4 expert offload.
+//!
+//! Proves that approved per-layer capacity vectors never exceed the configured slot budget,
+//! stay within `[min_cap, 384]` per layer, enforce the hard `3072 MiB` free RAM floor, and
+//! never breach free RAM after accounting for MiB ceiling rounding.
+
+ghost {
+    from Rattle.paging.specs.Budget use
+        All_bounded, Budget_sound, alloc_mib, budget_ok, eff_floor, linux_alloc, sum_caps
+};
+ghost { from native.List use length };
+
+/// Hard physical free RAM floor in MiB (`DS41_MIN_FREE_MIB >= 3072`).
+pub const HARD_FLOOR_MIB: u64 = 3072;
+/// Maximum routed experts per layer (`EXPERTS = 384`).
+pub const MAX_EXPERTS: u64 = 384;
+/// Maximum total routed experts across all 40 layers (`40 * 384 = 15360`).
+pub const MAX_TOTAL_SLOTS: u64 = 15_360;
+/// Bytes per MiB (`1024 * 1024`).
+pub const MIB: u64 = 1_048_576;
+
+/// Effective free RAM floor in MiB: always at least `HARD_FLOOR_MIB`.
+#[total]
+pub fn effective_floor(requested_floor_mib: u64) -> u64
+    ensures is { result ≡ eff_floor requested_floor_mib }
+    ensures above_hard { 3072 ≤ result }
+{
+    if requested_floor_mib < HARD_FLOOR_MIB { HARD_FLOOR_MIB } else { requested_floor_mib }
+}
+
+/// Checks that every layer capacity lies in `[min_cap, 384]`.
+#[total]
+pub fn all_bounded(caps: &[u64], min_cap: u64) -> bool
+    requires { min_cap ≤ 384 }
+    ensures is { result ≡ true → All_bounded min_cap 384 caps.now }
+{
+    let mut i: usize = 0;
+    while i < caps.len() {
+        let c = caps[i];
+        if c < min_cap || c > MAX_EXPERTS {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Exact sum of per-layer capacities in `u64` (zero overflow for `<= 40` layers bounded by `384`).
+#[total]
+pub fn sum_caps(caps: &[u64]) -> u64
+    requires { All_bounded 0 384 caps.now × length caps.now ≤ 40 }
+    ensures is { result ≡ sum_caps caps.now }
+    ensures bounded { result ≤ 15360 }
+{
+    let mut total: u64 = 0;
+    let mut i: usize = 0;
+    while i < caps.len() {
+        total += caps[i];
+        i += 1;
+    }
+    total
+}
+
+/// Ceiling MiB required for `total_slots` of `slot_bytes` each.
+#[total]
+pub fn slots_alloc_mib(total_slots: u64, slot_bytes: u64) -> u64
+    requires { total_slots ≤ 15360 × slot_bytes ≤ 33_554_432 }
+    ensures is { result ≡ alloc_mib total_slots slot_bytes }
+{
+    let bytes = total_slots * slot_bytes;
+    (bytes + (MIB - 1)) / MIB
+}
+
+/// Fail-closed budget approval gate matching `mover_paging::budget::approve_moe_budget`.
+///
+/// Returns `true` ONLY when:
+/// - `caps.len() == 40` and every `cap[l]` lies in `[min_cap, 384]`
+/// - `sum(caps) <= max_total` and `sum(caps) <= 15360`
+/// - `mem_avail_mib` is known (`has_mem_avail == true`)
+/// - `effective_floor(floor_mib) + linux_alloc <= mem_avail_mib` (never breaches 3072 MiB floor).
+#[total]
+pub fn approve_budget(
+    caps: &[u64],
+    min_cap: u64,
+    max_total: u64,
+    mem_avail_mib: u64,
+    has_mem_avail: bool,
+    floor_mib: u64,
+    slot_bytes: u64,
+    carveout_mib: u64,
+) -> bool
+    requires { min_cap ≤ 384 × slot_bytes ≤ 33_554_432 }
+    ensures is {
+        result ≡ budget_ok caps.now min_cap max_total mem_avail_mib has_mem_avail floor_mib slot_bytes carveout_mib
+    }
+    ensures sound {
+        result ≡ true → Budget_sound caps.now min_cap max_total mem_avail_mib floor_mib slot_bytes carveout_mib
+    }
+{
+    if !has_mem_avail || caps.len() != 40 || slot_bytes == 0 {
+        return false;
+    }
+    if !all_bounded(caps, min_cap) {
+        return false;
+    }
+    let total = sum_caps(caps);
+    if total > max_total || total > MAX_TOTAL_SLOTS {
+        return false;
+    }
+    let floor = effective_floor(floor_mib);
+    let need_mib = slots_alloc_mib(total, slot_bytes);
+    let from_linux = if need_mib > carveout_mib { need_mib - carveout_mib } else { 0 };
+    if mem_avail_mib < floor || mem_avail_mib - floor < from_linux {
+        return false;
+    }
+    true
+}

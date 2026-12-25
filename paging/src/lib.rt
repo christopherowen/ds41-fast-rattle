@@ -1,0 +1,10 @@
+//! Formal specifications and verified core invariants for TP1-TP4 expert paging,
+//! per-layer memory budgeting, GPU-resident lookup/eviction/promotion, and `WS_LOAN`
+//! workspace non-aliasing.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod budget;
+pub mod loan;
+pub mod residency;

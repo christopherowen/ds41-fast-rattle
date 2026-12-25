@@ -1,0 +1,173 @@
+//! `WS_LOAN` workspace ownership and non-aliasing state machine (`DS41_TP2_WS_LOAN`).
+//!
+//! Corresponds 1:1 to `mover_paging::ws_loan::{WsLoanOwner, claim_rows}` and
+//! `mover_paging::directory::LayerDirectory::reclaim_loan_keep_hot`.
+//!
+//! Proves:
+//! 1. **Workspace Exclusivity (`workspace_exclusive`)**: ANY pass with
+//!    `claim_rows(rows, split, sliced) > head_rows` leaves `lent == false` and `loaned_cap == 0`
+//!    BEFORE prefill workspace writes begin.
+//! 2. **Non-Aliasing Reclamation (`reclaim_non_aliasing`)**: reclaiming loan slots either fails
+//!    closed (`false`) if any loan slot is still pinned in-flight, or leaves every live entry
+//!    strictly below `base_cap` (`Below base_cap entries.new`), guaranteeing zero overlap with
+//!    the prefill workspace tail `[base_cap, base_cap + loaned_cap)`.
+
+ghost {
+    from Rattle.paging.specs.Loan use
+        Loan_valid, No_pinned_loan, Step_spec, claim_rows_spec, effective_cap, enter_state,
+        keep_base
+};
+ghost { from Rattle.paging.specs.Residency use Below, Distinct, Fine, Right };
+ghost { from native.List use length };
+
+use crate::residency::Entry;
+use std::vec::Vec;
+
+pub const HEAD_ROWS: u32 = 640;
+pub const MAX_HEAD_ROWS: u32 = 1152;
+pub const ALL_ROWS: u32 = 1_073_741_824;
+pub const SMALL_STREAK: u32 = 2;
+
+#[derive(Clone, Copy)]
+pub enum LoanStep {
+    Keep,
+    Lend,
+    TakeBack,
+}
+
+#[derive(Clone, Copy)]
+pub struct LoanState {
+    pub lent: bool,
+    pub large: u32,
+    pub streak: u32,
+    pub head_rows: u32,
+    pub base_cap: usize,
+    pub loaned_cap: usize,
+}
+
+/// Effective row demand: split or sliced prefills require the entire workspace (`ALL_ROWS`).
+#[total]
+pub fn claim_rows(rows: u32, split: bool, sliced: bool) -> u32
+    ensures { result ≡ claim_rows_spec rows split sliced }
+{
+    if split || sliced { ALL_ROWS } else { rows }
+}
+
+impl LoanState {
+    #[total]
+    pub fn new(head_rows: u32, base_cap: usize) -> LoanState
+        requires { 640 ≤ head_rows × head_rows ≤ 1152 × base_cap ≤ 384 }
+        ensures valid { Loan_valid result }
+        ensures empty { result.lent ≡ false × result.loaned_cap ≡ 0 }
+    {
+        LoanState {
+            lent: false,
+            large: 0,
+            streak: 0,
+            head_rows,
+            base_cap,
+            loaned_cap: 0,
+        }
+    }
+
+    #[total]
+    pub fn effective_cap(&self) -> usize
+        requires { Loan_valid self.now }
+        ensures { result ≡ effective_cap self.now }
+    {
+        self.base_cap + self.loaned_cap
+    }
+
+    /// Transitions `WS_LOAN` ownership before a pass starts.
+    ///
+    /// Proved theorem (`workspace_exclusive`): whenever `claim_rows(rows, split, sliced) > self.head_rows`,
+    /// `self.new.lent ≡ false` and `self.new.loaned_cap ≡ 0` (so `effective_cap self.new ≡ self.old.base_cap`).
+    #[total]
+    pub fn enter_pass(
+        &mut self,
+        rows: u32,
+        split: bool,
+        sliced: bool,
+        parked: bool,
+        loan_grant: usize,
+    ) -> LoanStep
+        requires valid { Loan_valid self.old }
+        requires fit { self.old.base_cap + loan_grant ≤ 384 }
+        ensures valid { Loan_valid self.new }
+        ensures is_state { self.new ≡ enter_state self.old rows split sliced parked loan_grant }
+        ensures is_step { result ≡ Step_spec self.old rows split sliced parked loan_grant }
+        ensures workspace_exclusive {
+            self.old.head_rows < claim_rows_spec rows split sliced
+                → (self.new.lent ≡ false) × (self.new.loaned_cap ≡ 0)
+        }
+    {
+        let demand = claim_rows(rows, split, sliced);
+        if demand > self.head_rows {
+            self.streak = 0;
+            if self.lent {
+                self.lent = false;
+                self.loaned_cap = 0;
+                return LoanStep::TakeBack;
+            }
+            return LoanStep::Keep;
+        }
+        if self.lent || self.large > 0 || parked {
+            return LoanStep::Keep;
+        }
+        let next_streak = if self.streak < SMALL_STREAK { self.streak + 1 } else { SMALL_STREAK };
+        self.streak = next_streak;
+        if next_streak < SMALL_STREAK {
+            return LoanStep::Keep;
+        }
+        self.lent = true;
+        self.loaned_cap = loan_grant;
+        LoanStep::Lend
+    }
+}
+
+/// Checks that no resident entry occupying a loan slot (`slot >= base_cap`) is pinned in-flight.
+#[total]
+pub fn has_pinned_loan_slot(entries: &[Entry], base_cap: usize) -> bool
+    ensures { result ≡ false → No_pinned_loan base_cap entries.now }
+{
+    let mut i: usize = 0;
+    while i < entries.len() {
+        if entries[i].slot >= base_cap && entries[i].pinned {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Reclaims all loaned slots (`slot >= base_cap`), failing closed (`false`) if any loan slot
+/// is still pinned by an in-flight kernel or promotion copy.
+///
+/// Proved non-aliasing theorem (`non_aliasing`): when `result == true`, every surviving entry
+/// satisfies `entry.slot < base_cap` (`Below base_cap entries.new`), and `Right memory` is preserved.
+#[total]
+pub fn reclaim_loan_entries(entries: &mut Vec<Entry>, base_cap: usize, room: usize) -> bool
+    requires fine { Fine room entries.old }
+    requires base_in { base_cap ≤ room }
+    ensures non_aliasing { result ≡ true → Below base_cap entries.new }
+    ensures still_distinct { result ≡ true → Distinct entries.new }
+    ensures preserves_right {
+        (memory : ℕ → ℕ) → Right memory entries.old → Right memory entries.new
+    }
+    ensures fail_closed { result ≡ false → entries.new ≡ entries.old }
+{
+    if has_pinned_loan_slot(entries, base_cap) {
+        return false;
+    }
+    let mut kept = Vec::new();
+    let mut i: usize = 0;
+    while i < entries.len() {
+        let e = entries[i];
+        if e.slot < base_cap {
+            kept.push(e);
+        }
+        i += 1;
+    }
+    *entries = kept;
+    true
+}

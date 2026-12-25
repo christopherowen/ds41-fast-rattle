@@ -1,0 +1,192 @@
+//! Lockstep expert residency directory, GPU-resident hit fast path, pin non-eviction,
+//! and weight-identity (losslessness) invariants.
+//!
+//! Corresponds 1:1 to `mover_paging::directory::{LayerDirectory, SplitSlotTable}` and
+//! `mover_paging::prefetch::PromoStream` in-flight slot pinning.
+
+ghost {
+    from Rattle.paging.specs.Residency use
+        Below, Distinct, Fine, Pinned_preserved, Right, Unpinned_at, admit_entries, admit_slot,
+        entry_of, evict_idx, first_free, put, slot_of, unused_slot
+};
+ghost { from native.List use get_elem?, length };
+
+use std::vec::Vec;
+
+/// A resident expert occupying a GPU slot, with an in-flight pin guard (`pinned`).
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub eid: u32,
+    pub slot: usize,
+    pub pinned: bool,
+}
+
+/// Per-layer resident expert directory with bounded capacity `room`.
+#[derive(Drop)]
+pub struct Directory {
+    entries: Vec<Entry>,
+    room: usize,
+    ghost fine: { Fine room entries },
+}
+
+impl Directory {
+    #[total]
+    pub fn new(room: usize) -> Directory
+        requires { room ≤ 384 }
+        ensures { (result.entries ≡ []) × (result.room ≡ room) }
+    {
+        Directory { entries: Vec::new(), room }
+    }
+
+    pub fn room(&self) -> usize
+        ensures { result ≡ self.now.room }
+    {
+        self.room
+    }
+
+    /// GPU-resident hit fast path: pure read-only lookup (`&self`, zero mutation, zero host sync).
+    ///
+    /// Weight-identity theorem: if `Right memory self.entries` holds and `resolve` returns
+    /// `Some(slot)`, then `memory(slot) == eid` (the exact canonical shard of `eid`).
+    #[total]
+    pub fn resolve(&self, eid: u32) -> Option<usize>
+        ensures is { result ≡ slot_of self.now.entries eid }
+        ensures hit_identity {
+            (memory : ℕ → ℕ) (slot : ℕ) → Right memory self.now.entries → result ≡ Some slot → memory slot ≡ eid
+        }
+    {
+        lookup_slot(&self.entries, eid)
+    }
+
+    /// Marks the resident slot of `eid` as pinned (or unpinned) for an in-flight layer or
+    /// `PROMO_STREAM` copy. Preserves bijection, slot bounds, and `Right memory`.
+    #[total]
+    pub fn set_pin(&mut self, eid: u32, pinned: bool) -> bool
+        ensures same_room { self.new.room ≡ self.old.room }
+        ensures fine { Fine self.new.room self.new.entries }
+        ensures same_right {
+            (memory : ℕ → ℕ) → Right memory self.old.entries → Right memory self.new.entries
+        }
+    {
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            if self.entries[i].eid == eid {
+                let old = self.entries[i];
+                self.entries[i] = Entry { eid: old.eid, slot: old.slot, pinned };
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Admits a routed expert `eid` while protecting `protect_eid` and EVERY pinned slot.
+    ///
+    /// - If `eid` is already resident (hit), returns its exact slot without evicting anything.
+    /// - If a free slot exists (`entries.len() < room`), assigns a fresh unused slot `< room`.
+    /// - Otherwise selects an unpinned victim with `victim.eid != protect_eid`. If every slot
+    ///   is pinned or protected, fails closed (`None`) leaving `self` completely unchanged!
+    ///
+    /// Proved theorems:
+    /// 1. **Losslessness / Weight Identity (`weight_identity`)**: after loading `eid`'s canonical
+    ///    weights into `slot` (`put memory eid slot`), `slot_of self.new.entries eid ≡ Some slot`
+    ///    AND `Right (put memory eid slot) self.new.entries` holds for EVERY resident expert.
+    /// 2. **Pin Non-Eviction (`pin_safe`)**: every pinned `(pe, ps)` in `self.old.entries` stays
+    ///    resident at the exact same `(pe, ps)` in `self.new.entries` and `slot ≢ ps`.
+    /// 3. **Fail-Closed Preservation (`fail_closed`)**: `result ≡ None → self.new.entries ≡ self.old.entries`.
+    #[total]
+    pub fn admit_miss(&mut self, eid: u32, protect_eid: u32) -> Option<usize>
+        ensures same_room { self.new.room ≡ self.old.room }
+        ensures fine { Fine self.new.room self.new.entries }
+        ensures is_slot { result ≡ admit_slot self.old.room self.old.entries eid protect_eid }
+        ensures is_entries { self.new.entries ≡ admit_entries self.old.room self.old.entries eid protect_eid }
+        ensures pin_safe { Pinned_preserved self.old.entries self.new.entries }
+        ensures weight_identity {
+            (memory : ℕ → ℕ) (slot : ℕ) → Right memory self.old.entries → result ≡ Some slot
+                → (slot_of self.new.entries eid ≡ Some slot)
+                × Right (put memory eid slot) self.new.entries
+        }
+        ensures fail_closed { result ≡ None → self.new.entries ≡ self.old.entries }
+    {
+        if let Some(slot) = lookup_slot(&self.entries, eid) {
+            return Some(slot);
+        }
+        if self.entries.len() < self.room {
+            let slot = find_free_slot(&self.entries, self.room);
+            self.entries.push(Entry { eid, slot, pinned: false });
+            return Some(slot);
+        }
+        let Some(victim_idx) = pick_unpinned_victim(&self.entries, protect_eid) else {
+            return None;
+        };
+        let slot = self.entries[victim_idx].slot;
+        self.entries[victim_idx] = Entry { eid, slot, pinned: false };
+        Some(slot)
+    }
+}
+
+#[total]
+fn lookup_slot(entries: &[Entry], eid: u32) -> Option<usize>
+    ensures { result ≡ slot_of entries.now eid }
+{
+    let mut i: usize = 0;
+    while i < entries.len() {
+        if entries[i].eid == eid {
+            return Some(entries[i].slot);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[total]
+fn slot_used(entries: &[Entry], slot: usize) -> bool
+    ensures { result ≡ !unused_slot entries.now slot }
+{
+    let mut i: usize = 0;
+    while i < entries.len() {
+        if entries[i].slot == slot {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Finds the smallest unused slot in `0..room`. Guaranteed to find one when `Fine room entries`
+/// and `entries.len() < room`.
+#[total]
+fn find_free_slot(entries: &[Entry], room: usize) -> usize
+    requires fine { Fine room entries.now }
+    requires space { length entries.now < room }
+    ensures is { result ≡ first_free room entries.now 0 }
+    ensures below { result < room }
+    ensures fresh { unused_slot entries.now result ≡ true }
+{
+    let mut candidate: usize = 0;
+    while candidate < room {
+        if !slot_used(entries, candidate) {
+            return candidate;
+        }
+        candidate += 1;
+    }
+    0
+}
+
+/// Selects the first unpinned resident entry whose `eid != protect_eid`.
+#[total]
+fn pick_unpinned_victim(entries: &[Entry], protect_eid: u32) -> Option<usize>
+    ensures is { result ≡ evict_idx entries.now protect_eid 0 }
+    ensures unpinned {
+        (idx : ℕ) → result ≡ Some idx → Unpinned_at entries.now idx protect_eid
+    }
+{
+    let mut i: usize = 0;
+    while i < entries.len() {
+        if !entries[i].pinned && entries[i].eid != protect_eid {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
