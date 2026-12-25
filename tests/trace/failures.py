@@ -1,5 +1,5 @@
 """Lets each kind of call fail as each rank, and checks that the mover stops:
-failures.py [--at REGEX] OUT PROGRAM ARGUMENTS...
+failures.py [--at REGEX | --calls REGEX] OUT PROGRAM ARGUMENTS...
 
 `{rank}` in the arguments stands for the rank, which the program also gets as RANK.
 
@@ -8,7 +8,8 @@ arguments stands for where it writes its trace. After the call that failed it ma
 status 1 and to say what went wrong.
 
 With --at only the launches and the memory whose lines in the trace match REGEX fail: the first, the middle and the last
-one of each kernel, and of each sort of buffer. So one can try what a change is about before all the others.
+one of each kernel, and of each sort of buffer. So one can try what a change is about before all the others. With --calls
+only the calls whose names match fail, as `cuMem` for all that has to do with memory.
 
 It takes hours. With TRIED=FOLDER each result is also added to `FOLDER/0.txt` as rank 0, and so on, as soon as it is
 there. What is fine there isn't tried again, so a run that was stopped goes on with the same folder. That is only right
@@ -85,20 +86,20 @@ def places(out, regex):
     return sorted({(name, at, calls[name]) for (name, _), all in found.items()
                    for at in (all[0], all[len(all) // 2], all[-1])})
 
-def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None):
+def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None, names=''):
     """`run(fail, out)` runs the program and gives its status and what it said last. Tries only calls that come after
     those in `before`, and leaves out those in `apart` and `tried`. Adds each result to the file `keep`. `only` picks
-    calls by their lines. Returns how many failures it missed."""
+    calls by their lines, and `names` by their names. Returns how many failures it missed."""
     status, said = run('', out)
     assert status == 0, (status, said)
     print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
     tries = []
     for name, count in sorted(calls_of(out).items()):
-        if name in apart: continue
+        if name in apart or not re.search(names, name): continue
         first = before.get(name, 0) + 1
         tries += [(name, at, count) for at in sorted({first, (first + count) // 2, count}) if first <= count]
     if only: tries = places(out, only)
-    assert tries or not only, 'nothing matches'
+    assert tries, 'nothing matches'
     if tried:
         left = [which for which in tries if which not in tried]
         print(f'{len(tries) - len(left)} of {len(tries)} failures were handled in an earlier run')
@@ -135,14 +136,17 @@ def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None):
 def main():
     ranks.each()
     if tried_file(): os.makedirs(os.environ['TRIED'], exist_ok=True)
-    only = sys.argv.pop(2) if sys.argv[1] == '--at' else None
-    if only: del sys.argv[1]
+    picked = {}
+    if sys.argv[1] in ('--at', '--calls'):
+        _, how, regex = [sys.argv.pop(0) for _ in range(3)]
+        sys.argv.insert(0, __file__)
+        picked = {'only' if how == '--at' else 'names': regex}
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
         done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
-    wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file(), only=only)
+    wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file(), **picked)
     ranks.end(wrong, f'{wrong} failures not handled')
 
 if __name__ == '__main__':

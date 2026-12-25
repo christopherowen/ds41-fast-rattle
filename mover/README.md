@@ -212,8 +212,9 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
-`failures.py --at REGEX` only takes the launches and the memory whose lines in the trace match, and lets the first, the
-middle and the last one of each kernel and each sort of buffer fail. That is for what a change is about.
+`failures.py --calls REGEX` only takes the calls whose names match, such as `cuMem`. With `--at REGEX` it only takes the
+launches and the memory whose lines in the trace match, and lets the first, the middle and the last one of each kernel
+and each sort of buffer fail. That is for what a change is about.
 
 `failures.py` takes hours, so it isn't run for every state. On 24 December 2026 it ran with the mover of 380a6b9a, as
 all four ranks: 37 kinds of calls, so 105 cases for each rank and 420 in all, and each was handled. In 17 cases of each
