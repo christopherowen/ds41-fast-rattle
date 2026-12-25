@@ -18,9 +18,13 @@
 =>
             Some(last) => last.slabs,
 ----
-        let keep = if short || idle { 0 } else { self.config.more as usize };
+        if !short && (!idle || self.is_recent(now)) {
 =>
-        let keep = if idle { 0 } else { self.config.more as usize };
+        if !idle || (!short && self.is_recent(now)) {
+----
+        if !short && (!idle || self.is_recent(now)) {
+=>
+        if !short && self.is_recent(now) {
 ----
         let least = if short { 1 } else { self.config.least as usize };
 =>

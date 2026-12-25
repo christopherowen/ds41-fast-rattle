@@ -10,7 +10,8 @@
 //! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again. When
 //! `wanted` has nothing left to try, `fewer` may, before parked slots go.
 //!
-//! Between two passes the caller asks for `spare`. Each of these slabs goes to `take_slab` first, from the last one on,
+//! Between two passes the caller asks for `spare`. While requests run it's empty, unless a rank is short of memory, since
+//! an `Unmap` would keep them waiting. Each of these slabs goes to `take_slab` first, from the last one on,
 //! and then the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests that run
 //! want so much memory.
 
@@ -33,9 +34,9 @@ pub struct Config {
     pub first: u32,
     /// So many keep it, unless some rank is short of memory.
     pub least: u32,
-    /// If some slabs are needed, so many more get memory with them. And while requests run, so many empty ones keep it.
+    /// If some slabs are needed, so many more get memory with them.
     pub more: u32,
-    /// So many empty slabs besides these aren't worth an `Unmap`.
+    /// So many empty slabs aren't worth an `Unmap`.
     pub slack: u32,
     /// No slab loses its memory so soon after some got theirs, in milliseconds.
     pub pause: u64,
@@ -64,10 +65,10 @@ pub struct Slabs {
 #[total]
 pub fn usual(floor: u32) -> Config
     ensures {
-        result ≡ record { first = 4; least = 4; more = 2; slack = 4; pause = 2000; short = floor + 1024 }
+        result ≡ record { first = 8; least = 16; more = 2; slack = 4; pause = 30000; short = floor + 1024 }
     }
 {
-    Config { first: 4, least: 4, more: 2, slack: 4, pause: 2000, short: floor as u64 + 1024 }
+    Config { first: 8, least: 16, more: 2, slack: 4, pause: 30000, short: floor as u64 + 1024 }
 }
 
 impl Slabs {
@@ -174,24 +175,23 @@ impl Slabs {
     /// The slabs that can lose their memory now. `used` says for each slab whether a slot has a page of it, and `idle`
     /// whether no request runs. The highest go first, and here the lowest of them is the first.
     ///
-    /// If a rank is short of memory, all empty slabs go, but one slab stays. If not, they go when there are too many.
+    /// If a rank is short of memory, all empty slabs go, but one slab stays. If not, they go while no request runs and
+    /// when there are too many.
     #[total]
     pub fn spare(&self, backing: &Backing, used: &[bool], idle: bool, free: u64, now: u64) -> Vec<u32>
         ensures { result ≡ spare_in self.now backing.now used.now idle free now }
     {
         let (mapped, empty) = counts(backing.mapped.as_slice(), used);
         let short = free < self.config.short;
-        if !short && self.is_recent(now) {
+        if !short && (!idle || self.is_recent(now)) {
             return Vec::new();
         }
-        let keep = if short || idle { 0 } else { self.config.more as usize };
-        if !short && empty <= keep + self.config.slack as usize {
+        if !short && empty <= self.config.slack as usize {
             return Vec::new();
         }
         let least = if short { 1 } else { self.config.least as usize };
-        let left = if empty < keep { 0 } else { empty - keep };
         let over = if mapped < least { 0 } else { mapped - least };
-        let lose = if left < over { left } else { over };
+        let lose = if empty < over { empty } else { over };
         spare(backing.mapped.as_slice(), used, empty - lose)
     }
 

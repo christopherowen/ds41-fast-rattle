@@ -265,8 +265,8 @@ spare-many (one ∷ rest) used first stay = on (spare-many rest (drop 1 used) (s
     on more false stay = omega only (more stay)
 
 -- So many slabs keep their memory, if so many have some.
-pub least-stay : (keep least : ℕ) (mapped used : List Bool)
-    → min least (mapped_slabs mapped) + length (all_but keep least mapped used) ≤ mapped_slabs mapped
-least-stay keep least mapped used =
+pub least-stay : (least : ℕ) (mapped used : List Bool)
+    → min least (mapped_slabs mapped) + length (all_but least mapped used) ≤ mapped_slabs mapped
+least-stay least mapped used =
     omega only (empty-few mapped used,
-      spare-many mapped used 0 (empty_slabs mapped used - min (empty_slabs mapped used - keep) (mapped_slabs mapped - least)))
+      spare-many mapped used 0 (empty_slabs mapped used - min (empty_slabs mapped used) (mapped_slabs mapped - least)))

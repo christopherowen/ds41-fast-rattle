@@ -123,7 +123,8 @@ int main(int argc, char** argv) {
         // What may go.
         std::vector<int32_t> go;
         const bool press = free_mib < floor + margin;
-        pool.plan_shrink_slabs(config, press, idle, grew ? since : uint32_t(config.shrink_cooldown_ms), go);
+        // As `kv_vmm_shrink_tick_locked` in src/engine/10_step_common.cuh does it.
+        if (press || idle) pool.plan_shrink_slabs(config, press, idle, grew ? since : uint32_t(config.shrink_cooldown_ms), go);
         ask(2, 0, 0, 0, go);
         go.empty() ? ++stays : ++shrinks;
         pressed += press && !go.empty();

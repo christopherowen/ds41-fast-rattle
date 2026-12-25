@@ -80,19 +80,18 @@ spare_slabs (one ∷ rest) used slab stay = cond (is_empty one used)
       (slab ∷ spare_slabs rest (drop 1 used) (suc slab) 0))
     (spare_slabs rest (drop 1 used) (suc slab) stay)
 
--- All the empty slabs but for the lowest go, if `keep` empty ones are to stay, and `least` in all.
-abbrev pub all_but : (keep least : ℕ) → (mapped used : List Bool) → List ℕ
-all_but keep least mapped used =
+-- The empty slabs, from the highest on, as long as `least` stay in all.
+abbrev pub all_but : (least : ℕ) → (mapped used : List Bool) → List ℕ
+all_but least mapped used =
     let empty = empty_slabs mapped used in
-    spare_slabs mapped used 0 (empty - min (empty - keep) (mapped_slabs mapped - least))
+    spare_slabs mapped used 0 (empty - min empty (mapped_slabs mapped - least))
 
 abbrev pub spare_in : Slabs → Backing → (used : List Bool) → (idle : Bool) → (free now : ℕ) → List ℕ
 spare_in slabs backing used idle free now =
     let config = slabs.config in
-    let keep = cond idle 0 config.more in
-    cond (ltb free config.short) (all_but 0 1 backing.mapped used)
-      (cond (is_recent slabs.grown config.pause now || leb (empty_slabs backing.mapped used) (keep + config.slack)) []
-        (all_but keep config.least backing.mapped used))
+    cond (ltb free config.short) (all_but 1 backing.mapped used)
+      (cond (not idle || is_recent slabs.grown config.pause now || leb (empty_slabs backing.mapped used) config.slack) []
+        (all_but config.least backing.mapped used))
 
 -- ## What the pool has afterwards
 
