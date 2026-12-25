@@ -309,10 +309,15 @@ pub mod kernels {
     /// four after it, and the 4 x 4 mixing matrix, which twenty rounds of Sinkhorn make doubly stochastic. The numbers
     /// are in `mixes`, or in `split` as 4, 8, 16 or 40 parts each, to be scaled by `scales`. The host passes the
     /// layer's three factors and 24 offsets in f32, which holds each of the C++ kernel's types exactly.
+    ///
+    /// The kernel takes 0.0 for a number that isn't there, and 1.0 for a scale. So `requires` has the numbers of all
+    /// rows in one of the two, and a scale for each row or none.
     #[kernel(launch_context = launch)]
     #[launch_bounds(16)]
     #[launch_contract(domain = 1, coordinates = u32, block = (16, 1, 1), requires = (
         factors.len() == 3, offsets.len() == 24, before.len() == after.len(), matrix.len() == 4 * after.len(),
+        2 * split.len() == 3 * after.len() * parts, mixes.len() + 6 * after.len() * parts >= 6 * after.len(),
+        4 * scales.len() * scales.len() == scales.len() * after.len(),
     ))]
     #[verify(
         no_oob_idx(mixes, split, scales, factors, offsets, before, after, matrix),
