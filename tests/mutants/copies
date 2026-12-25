@@ -98,3 +98,11 @@ const LONGEST: u32 = 63;
 { self.tokens.len() - 64 } else { 0 };
 =>
 { self.tokens.len() - 63 } else { 0 };
+----
+std::vec::from_zero(NONE, BUCKETS)
+=>
+std::vec::from_zero(0u32, BUCKETS)
+----
+std::vec::from_zero(NONE, BUCKETS)
+=>
+std::vec::from_zero(NONE, 32767)

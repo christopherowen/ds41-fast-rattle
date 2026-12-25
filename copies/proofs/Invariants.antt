@@ -3,14 +3,12 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.copies.crate.given as given
 use Rattle.copies.specs as specs
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use drop, length, replicate
+from native.List use drop, length
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Text-new {𝓁} : given.impl-Text-new-given {𝓁, _}
 impl-Text-new = record {
-  loop-last = λ now. (now.last ≡ replicate (length now.last) 4294967295) × (length now.last ≤ 32768);
-  loop-last-measure = λ now. 32768 - length now.last;
   loop-at = λ now.
       specs.Right now.text × (now.at ≤ length now.prompt.now)
         × (length now.text.tokens + (length now.prompt.now - now.at) ≤ 65536)
