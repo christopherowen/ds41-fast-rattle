@@ -1,0 +1,222 @@
+-- What a rank other than 0 does because its mover or rank 0 has something to say, and why it ends.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.crew.specs.Follower use Follows, answers_in, needs_memory, takes_in
+from Rattle.crew.specs.Reply use in_mib, reply_words
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, inbox-Fed as Fed, reply-Did as Did, reply-Reply as Reply
+from Rattle.links.specs.Relay use Comes
+from Rattle.links.specs.Round use Says, after_turn
+from Rattle.links.specs.Wait use Readies
+from Rattle.links.types use relay-Next as Next, star-Links as Links, wait-Interest as Interest
+from Rattle.orders.specs use message_fits, message_words
+from Rattle.orders.types use Answer, Order
+from Rattle.pipes.specs use Available, Given
+from Rattle.pipes.types use Pipes
+from Rattle.ranks.specs.Reports use After, Asks, Speaks
+from Rattle.ranks.types use follow-End as End
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use bytes
+from RattleGenerated.Prelude use cond
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- What it has: its link to rank 0, where it stands, and the bytes of an answer that isn't whole yet.
+pub record Stand : Type 0 where
+  pub links : Links
+  pub me : Follower
+  pub had : List ℕ
+
+-- ## Its mover
+
+-- It ends once its mover has stopped or failed, or if rank 0 didn't get the reply.
+abbrev pub ends_with : Did → End
+ends_with Did.Done = End.Stopped
+ends_with _ = End.NoMover
+
+abbrev pub after_reply : (sent only_first : Bool) → Did → Phase → Option End
+after_reply false _ _ _ = some End.NoLeader
+after_reply true _ did Phase.Ended = some (ends_with did)
+after_reply true only_first _ _ = cond only_first (some End.Loaded) none
+
+-- The mover has answered, and rank 0 gets a reply.
+pub record Replies (answer : Answer) (limit : ℕ) (only_first : Bool) (old new : Stand) (before after : List Exchange)
+    (result : Option End) : Type 0 where
+  pub available : Option ℕ
+  pub asked : List Exchange
+  pub asks : Available before asked available
+  pub deadline : ℕ
+  pub ready : List Exchange
+  pub until : After limit asked ready deadline
+  pub sent : Bool
+  pub says :
+    Says deadline 9 (reply_words (record { did = (answers_in old.me.phase answer).0; available = in_mib available })) old.links new.links
+      ready after sent
+  pub stands : new.me ≡ record old.me { phase = (answers_in old.me.phase answer).1 }
+  pub so : result ≡ after_reply sent only_first (answers_in old.me.phase answer).0 (answers_in old.me.phase answer).1
+
+-- The mover has something to say. If it has ended, or wrote nonsense, then this rank ends.
+pub record MoverSays (answers limit : ℕ) (only_first : Bool) (old new : Stand) (before after : List Exchange) (result : Option End)
+    : Type 0 where
+  pub said : Option Fed
+  pub read : List Exchange
+  pub speaks : Speaks answers old.had new.had before read said
+  pub so : elim said [
+    | none ↦ (result ≡ some End.NoMover) × (new.links ≡ old.links) × (new.me ≡ old.me) × (read ≡ after)
+    | some Fed.Wrong ↦ (result ≡ some End.NoMover) × (new.links ≡ old.links) × (new.me ≡ old.me) × (read ≡ after)
+    | some Fed.More ↦ (result ≡ none) × (new.links ≡ old.links) × (new.me ≡ old.me) × (read ≡ after)
+    | some (Fed.Answer answer) ↦ Replies answer limit only_first old new read after result
+  ]
+
+-- ## Rank 0
+
+-- What `crew` says of any words.
+pub record TakesWords (words : List ℕ) (available : Option ℕ) (old new : Follower) (step : Step) : Type 0 where
+  pub an_order :
+    (order : Order) → message_fits order ≡ true → words ≡ message_words order
+    → Follows (takes_in old old.phase order available) old new step
+  pub no_order :
+    ((order : Order) → message_fits order ≡ true → words ≡ message_words order → ⊥)
+    → (step ≡ Step.Wrong) × (new ≡ record old { phase = Phase.Ended })
+
+-- Its mover gets the words, or rank 0 gets a reply at once. If that doesn't work, or the words are no order, then this rank ends.
+abbrev pub Does : Step → (orders limit : ℕ) (old new : Links) (before after : List Exchange) → Option End → Type 0
+Does (Step.Give words) orders _ old new before after result =
+    (all : Bool) × Given orders (bytes words) before after all × (new ≡ old) × (result ≡ cond all none (some End.NoMover))
+Does (Step.Say reply) _ limit old new before after result =
+    (deadline : ℕ) × (ready : List Exchange) × (sent : Bool) × After limit before ready deadline
+    × Says deadline 9 (reply_words reply) old new ready after sent × (result ≡ cond sent none (some End.NoLeader))
+Does Step.Wrong _ _ old new before after result = (result ≡ some End.NoLeader) × (new ≡ old) × (before ≡ after)
+
+pub record Obeys (words : List ℕ) (orders limit : ℕ) (links next : Links) (old new : Follower) (before after : List Exchange)
+    (result : Option End) : Type 0 where
+  pub available : Option ℕ
+  pub asked : List Exchange
+  pub asks : Asks (needs_memory words) available before asked
+  pub step : Step
+  pub takes : TakesWords words available old new step
+  pub so : Does step orders limit links next asked after result
+
+-- Rank 0 has something to say. If it is gone, then this rank ends.
+pub record LeaderSays (orders limit : ℕ) (links next : Links) (old new : Follower) (before after : List Exchange) (result : Option End)
+    : Type 0 where
+  pub deadline : ℕ
+  pub ready : List Exchange
+  pub until : After limit before ready deadline
+  pub counted : Links
+  pub came : Next
+  pub heard : List Exchange
+  pub comes : Comes 0 deadline 8 0 links (after_turn links) counted ready heard came
+  pub so : elim came [
+    | Next.Got words ↦ Obeys words orders limit counted next old new heard after result
+    | Next.Nothing ↦ (result ≡ none) × (next ≡ counted) × (new ≡ old) × (heard ≡ after)
+    | Next.Broken ↦ (result ≡ some End.NoLeader) × (next ≡ counted) × (new ≡ old) × (heard ≡ after)
+  ]
+
+-- ## One after another
+
+-- Only one that is ready is heard.
+abbrev pub MoverIf : (there : Bool) (pipes : Pipes) (limit : ℕ) (only_first : Bool) (old new : Stand) (before after : List Exchange)
+    → Option End → Type 0
+MoverIf true pipes limit only_first old new before after result = MoverSays pipes.answers limit only_first old new before after result
+MoverIf false _ _ _ old new before after result = (result ≡ none) × (new ≡ old) × (before ≡ after)
+
+abbrev pub LeaderIf : (there : Bool) (pipes : Pipes) (limit : ℕ) (old new : Stand) (before after : List Exchange) → Option End → Type 0
+LeaderIf true pipes limit old new before after result =
+    LeaderSays pipes.orders limit old.links new.links old.me new.me before after result × (new.had ≡ old.had)
+LeaderIf false _ _ old new before after result = (result ≡ none) × (new ≡ old) × (before ≡ after)
+
+-- It waits until its mover or rank 0 has something to say, however long that takes.
+abbrev pub both : (answers leader : ℕ) → List Interest
+both answers leader = [ record { file = answers; events = 1 }, record { file = leader; events = 1 } ]
+
+-- One turn: it waits, and hears its mover first, and then rank 0. `result` is why it ends, if it does.
+pub record Turn (pipes : Pipes) (limit : ℕ) (only_first : Bool) (old new : Stand) (before after : List Exchange) (result : Option End)
+    : Type 0 where
+  pub linked : 0 < length old.links.sockets
+  pub there : List Bool
+  pub looked : List Exchange
+  pub waits : Readies 18446744073709551615 (both pipes.answers (get_or old.links.sockets 0 0)) before looked there
+  pub so :
+    ((end : End) × (result ≡ some end) × MoverIf (get_or there 0 false) pipes limit only_first old new looked after result)
+    ⊎ ((half : Stand) × (heard : List Exchange) × MoverIf (get_or there 0 false) pipes limit only_first old half looked heard none
+        × LeaderIf (get_or there 1 false) pipes limit half new heard after result)
+
+-- So many turns, none of which was the last.
+pub data Turns (pipes : Pipes) (limit : ℕ) (only_first : Bool) (start : Stand) (before : List Exchange)
+    : (now : Stand) (after : List Exchange) → Type 0 where
+  begins : Turns pipes limit only_first start before start before
+  one_more : {now next : Stand} {middle after : List Exchange}
+      → Turns pipes limit only_first start before now middle → Turn pipes limit only_first now next middle after none
+      → Turns pipes limit only_first start before next after
+
+-- It ends in its last turn, or because its link broke in the one before.
+pub record Ends (pipes : Pipes) (limit : ℕ) (only_first : Bool) (start new : Stand) (before after : List Exchange) (result : End)
+    : Type 0 where
+  pub last : Stand
+  pub middle : List Exchange
+  pub turns : Turns pipes limit only_first start before last middle
+  pub so :
+    ((result ≡ End.NoLeader) × (last.links.sockets ≡ []) × (new ≡ last) × (middle ≡ after))
+    ⊎ Turn pipes limit only_first last new middle after (some result)
+
+-- ## Why it goes on or ends
+
+pub goes_on_after : (only_first : Bool) (did : Did) (phase : Phase) → (phase ≡ Phase.Ended → ⊥)
+    → after_reply true only_first did phase ≡ cond only_first (some End.Loaded) none
+goes_on_after _ _ Phase.New _ = refl
+goes_on_after _ _ Phase.Idle _ = refl
+goes_on_after _ _ (Phase.Busy _) _ = refl
+goes_on_after _ _ (Phase.Refused _) _ = refl
+goes_on_after _ _ Phase.Ended not = absurd (not refl)
+
+pub ends_after : (only_first : Bool) (did : Did) {phase : Phase} → phase ≡ Phase.Ended
+    → after_reply true only_first did phase ≡ some (ends_with did)
+ends_after only_first did is = ap (after_reply true only_first did) is
+
+mod _ {answers limit : ℕ} {only_first : Bool} {old new : Stand} {before read asked ready after : List Exchange} {answer : Answer}
+    {available : Option ℕ} {deadline : ℕ} {sent : Bool} {reply : Reply} {words : List ℕ} {result : Option End} where
+  pub has_answered : Speaks answers old.had new.had before read (some (Fed.Answer answer)) → Available read asked available
+      → After limit asked ready deadline
+      → reply ≡ record { did = (answers_in old.me.phase answer).0; available = in_mib available } → words ≡ reply_words reply
+      → Says deadline 9 words old.links new.links ready after sent
+      → new.me ≡ record old.me { phase = (answers_in old.me.phase answer).1 }
+      → result ≡ after_reply sent only_first (answers_in old.me.phase answer).0 (answers_in old.me.phase answer).1
+      → MoverSays answers limit only_first old new before after result
+  has_answered speaks asks until is_reply is_words says stands so = record {
+    said = some (Fed.Answer answer);
+    read = read;
+    speaks = speaks;
+    so = record {
+      available = available;
+      asked = asked;
+      asks = asks;
+      deadline = deadline;
+      ready = ready;
+      until = until;
+      sent = sent;
+      says = subst (λ words. Says deadline 9 words old.links new.links ready after sent) (is_words ∙ ap reply_words is_reply) says;
+      stands = stands;
+      so = so;
+    };
+  }
+
+mod _ {orders limit : ℕ} {links counted next : Links} {old new : Follower} {before ready heard asked after : List Exchange} {deadline : ℕ}
+    {came : Next} {words : List ℕ} {available : Option ℕ} {step : Step} {result : Option End} where
+  pub has_told : After limit before ready deadline → Comes 0 deadline 8 0 links (after_turn links) counted ready heard came
+      → came ≡ Next.Got words → Asks (needs_memory words) available heard asked → TakesWords words available old new step
+      → Does step orders limit counted next asked after result → LeaderSays orders limit links next old new before after result
+  has_told until comes is asks takes so = record {
+    deadline = deadline;
+    ready = ready;
+    until = until;
+    counted = counted;
+    came = Next.Got words;
+    heard = heard;
+    comes = subst (Comes 0 deadline 8 0 links (after_turn links) counted ready heard) is comes;
+    so = record { available = available; asked = asked; asks = asks; step = step; takes = takes; so = so };
+  }

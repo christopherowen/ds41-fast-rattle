@@ -1,7 +1,7 @@
 //! What a mover writes comes in pieces.
 
 ghost { from Rattle.crew.types use inbox-Fed as Fed };
-ghost { from Rattle.orders.specs use Sized, answer_fits, answer_message };
+ghost { from Rattle.orders.specs use Sized, announced, answer_fits, answer_message };
 ghost { from Rattle.wire.specs use bytes };
 ghost { from native.List use length };
 
@@ -32,7 +32,8 @@ impl Inbox {
         Inbox { bytes: Vec::new() }
     }
 
-    /// Takes the next piece. In whatever pieces an answer comes, the last one gives it.
+    /// Takes the next piece. In whatever pieces an answer comes, the last one gives it. `More` says that there are fewer
+    /// bytes than the first ones announce. So nonsense is `Wrong` at the latest when as many have come.
     #[total]
     pub fn feed(&mut self, piece: &[u8]) -> Fed
         ensures an_answer {
@@ -48,6 +49,11 @@ impl Inbox {
             (answer : _) (later : List ℕ) → answer_fits answer ≡ true → Sized answer
             → (self.old.bytes ++ piece.now) ++ later ≡ bytes (answer_message answer) → 0 < length later
             → (result ≡ Fed.More) × (self.new.bytes ≡ self.old.bytes ++ piece.now)
+        }
+        ensures half {
+            result ≡ Fed.More
+            → (length (self.old.bytes ++ piece.now) < announced (self.old.bytes ++ piece.now))
+                × (self.new.bytes ≡ self.old.bytes ++ piece.now)
         }
     {
         self.bytes.extend_from_copies(piece);

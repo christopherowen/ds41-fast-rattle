@@ -169,7 +169,7 @@ best-all Offers Fits all index best past ((plans, each, is), safe) =
 pub safe : (prompt : List ℕ) (donor : Donor) (plan : Plan) (shared : ℕ) → shared ≤ shares prompt donor
     → Reuses shared (length prompt) plan → Safe prompt donor plan
 safe prompt donor plan shared few it =
-    ( take-common plan.kept donor.tokens prompt (omega only (few, it.kept_are_shared))
+    ( take-common plan.kept donor.tokens.now prompt (omega only (few, it.kept_are_shared))
     , omega only (few, it.kept_are_shared)
     , record {
         kept_are_shared = omega only (few, it.kept_are_shared);

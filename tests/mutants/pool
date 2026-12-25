@@ -218,3 +218,7 @@ self.pool.fork(to, from, whole, held)
         inside.push(page);
 =>
         inside.insert(0, page);
+----
+!self.backing.mapped[slab as usize] || self.in_use(slab) {
+=>
+!self.backing.mapped[slab as usize] {

@@ -5,7 +5,7 @@ from Rattle.pool.specs use AddsSlab, TakesSlab, pages_in
 from Rattle.pool.types use Backing, Pool
 from Rattle.slabs.types use Refused, Slabs
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use drop, get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -47,6 +47,12 @@ abbrev pub fewer_in : Slabs → Backing → (pages must free : ℕ) → List ℕ
 fewer_in slabs backing pages must free =
     let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 must in
     if_allowed slabs.refused free (chosen (half_of slabs.refused - length (chosen 0))) []
+
+-- What a request asks for that lacks so many pages, and `must` of them even without the parked slots.
+abbrev pub wants_in : Slabs → Backing → (pages lacks must free : ℕ) → List ℕ
+wants_in slabs backing pages lacks must free =
+    let first = wanted_in slabs backing pages lacks free in
+    cond (eqb lacks 0 || ltb 0 (length first)) first (fewer_in slabs backing pages must free)
 
 -- ## Less memory
 

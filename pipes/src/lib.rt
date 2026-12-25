@@ -64,7 +64,7 @@ const FOR_ITSELF: u32 = 0x80100;
 #[never_panics]
 pub fn available() -> Option<u64>
     always io { Own (specs.Asking io.old) io.log }
-    ensures io { specs.Asking io.old io.new }
+    ensures io { specs.Asking io.old io.new × specs.Available io.old io.new result }
 {
     let file = linux::openat(HERE, ABOUT_MEMORY, FOR_ITSELF, 0);
     if file < 0 || file > 0x7fff_ffff {

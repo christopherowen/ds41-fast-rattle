@@ -213,3 +213,11 @@ orders, family: 0 })
         self.origins.spoil(family);
 =>
         self.origins.spoil(0);
+----
+            tokens: engine.text(slot).split_at(job.prompt as usize).0,
+=>
+            tokens: engine.text(slot),
+----
+            tokens: engine.text(slot).split_at(job.prompt as usize).0,
+=>
+            tokens: engine.text(slot).split_at(job.prompt as usize).1,

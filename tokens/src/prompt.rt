@@ -213,14 +213,14 @@ impl Vocabulary {
 }
 
 #[total]
-fn is_image(part: &Part) -> bool
+pub(crate) fn is_image(part: &Part) -> bool
     ensures { result ≡ is_image part.now }
 {
     part.special && same(&characters(&part.text), &IMAGE)
 }
 
 #[total]
-fn push_image(size: u32, tokens: &mut Vec<u32>)
+pub(crate) fn push_image(size: u32, tokens: &mut Vec<u32>)
     ensures { tokens.new ≡ tokens.old ++ many size }
 {
     let mut left = size;
