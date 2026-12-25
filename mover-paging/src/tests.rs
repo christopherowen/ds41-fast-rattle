@@ -704,3 +704,27 @@ fn multi_hop_prefetcher_fuses_router_and_two_hop_without_mutating_residency() {
     assert!(saw_hop2, "2-hop L0 -> L2 prefetcher should activate once precision gate is cleared");
     assert_eq!(res.state_digest(), digest_before, "prefetching must NEVER mutate residency directory");
 }
+
+#[test]
+fn gb10_auto_routed_budget_hits_267_parity_and_lockstep_min_agrees() {
+    // Post-weights GB10 unified-RAM budget: 100,000 MiB (rank 0) vs 99,400 MiB (rank 1),
+    // 8.4375 MiB/expert (TP2), floor = 3072 (OS) + 3240 (staging) + 3072 (runtime) = 9384 MiB.
+    let slot_bytes = 3u64 * (5120 * 1152 / 2);
+    let floor_mib = ABS_MIN_FREE_RAM_MIB + mib_ceil(384 * slot_bytes) + 3072;
+    let a0 = approve_moe_budget(WorldSize::Two, 100_000, true, slot_bytes, floor_mib, 0, MAX_TOTAL_SLOTS);
+    let a1 = approve_moe_budget(WorldSize::Two, 99_400, true, slot_bytes, floor_mib, 0, MAX_TOTAL_SLOTS);
+    assert!(a0.approved && a1.approved);
+    assert!(a0.post_alloc_free_mib >= floor_mib && a1.post_alloc_free_mib >= floor_mib);
+    assert!((260..=272).contains(&a0.approved_avg_cap), "got avg0={}", a0.approved_avg_cap);
+    assert!((260..=272).contains(&a1.approved_avg_cap), "got avg1={}", a1.approved_avg_cap);
+
+    let weights = cap_profile_weights_ppm(CapProfile::Routed);
+    let caps0 = compute_layer_caps_for_total_slots(a0.approved_total_slots, &weights, 192).unwrap();
+    let caps1 = compute_layer_caps_for_total_slots(a1.approved_total_slots, &weights, 192).unwrap();
+    assert!(caps0[0] >= 360, "L0 hot layer should get high routed allocation, got {}", caps0[0]);
+    assert!(caps0[0] > caps0[9], "routed profile prioritizes hot L0 over L9");
+    let agreed: [u32; LAYERS] = std::array::from_fn(|l| caps0[l].min(caps1[l]));
+    let total_agreed: u32 = agreed.iter().sum();
+    assert!((10_400..=10_900).contains(&total_agreed), "agreed total={total_agreed}");
+    assert!(agreed.iter().all(|&c| (192..=384).contains(&c)));
+}

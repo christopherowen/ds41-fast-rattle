@@ -149,8 +149,7 @@ impl PagedLoaded {
         let most = rows as usize;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let on = On { kernels: &kernels, stream: &stream, side: &side, ring: &*ring };
-        let caps = PagedResident::default_caps(world_size)?;
-        let resident = PagedResident::load(on, Path::new(pack), rank as usize, world_size, caps, most, false, false)?;
+        let resident = PagedResident::load_auto(on, Path::new(pack), rank as usize, world_size, most, false, false)?;
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let pass = Pass::new(&device, most)?;
         let mut layer_rows = Rows::new(&device, on, resident.weights(), most)?;
@@ -190,6 +189,31 @@ impl PagedLoaded {
                     "rank {rank} has other room for rows and pages, or another cuBLASLt, than {own:?}"
                 );
             }
+            // Exchange per-layer resident capacities across ranks and clamp to exact element-wise
+            // min(rank0_caps, rank1_caps, ...) so all ranks execute with identical lockstep residency.
+            let local_caps = self.resident.base_caps();
+            let cap_bytes: Vec<u8> = local_caps.iter().flat_map(|c| c.to_le_bytes()).collect();
+            let all_caps = self.gpu.ring.gather_host(&cap_bytes)?;
+            check!(all_caps.len() == world_size * cap_bytes.len(), "{} bytes of residency caps", all_caps.len());
+            let mut agreed = local_caps;
+            for theirs in all_caps.chunks_exact(cap_bytes.len()) {
+                for (l, chunk) in theirs.chunks_exact(4).enumerate() {
+                    let c = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    agreed[l] = agreed[l].min(c);
+                }
+            }
+            if agreed != local_caps {
+                self.resident.agree_lockstep_caps(&agreed)?;
+            }
+            let agreed_total: u32 = agreed.iter().sum();
+            let digest = agreed
+                .iter()
+                .fold(0xCBF2_9CE4_8422_2325u64, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01B3));
+            eprintln!(
+                "[tp{world_size}_paging r{}] lockstep residency agreed: total_slots={agreed_total} avg={:.1} digest={digest:#018x}",
+                self.resident.weights().rank,
+                f64::from(agreed_total) / LAYERS as f64
+            );
             self.engram.agree()?;
         }
         self.gpu.stream.finish()?;

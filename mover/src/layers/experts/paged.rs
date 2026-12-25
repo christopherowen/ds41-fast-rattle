@@ -16,7 +16,136 @@ use crate::memory::{Buffer, MatrixSlots};
 use crate::model::{EXPERTS, LAYERS};
 use crate::weights::{PagedExperts, Weights};
 use mover_disk::rules::outside;
+use mover_paging::budget::{
+    CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm,
+    compute_layer_caps_for_total_slots, mib_ceil,
+};
+use mover_paging::{ABS_MIN_FREE_RAM_MIB, WorldSize};
 use std::path::Path;
+
+/// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
+/// `Head`, `Engram`, and lazy cold-miss `ExpertPool` entries on unified-memory GB10.
+const RUNTIME_RESERVE_MIB: u64 = 3072;
+
+/// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
+pub(crate) fn parse_mem_available_mib(meminfo: &str) -> Option<u64> {
+    for line in meminfo.lines() {
+        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024);
+        }
+    }
+    None
+}
+
+/// Reads live `MemAvailable` (MiB) from `/proc/meminfo` on Linux.
+fn read_mem_available_mib() -> Option<u64> {
+    let raw = std::fs::read_to_string("/proc/meminfo").ok()?;
+    parse_mem_available_mib(&raw)
+}
+
+/// Deterministic AnTT-backed per-layer residency capacity solver (`mover_paging::budget`).
+///
+/// Precedence:
+/// 1. `DS41_TP2_RESIDENT_CAP=<N>` (numeric): uniform `[N; 40]` override.
+/// 2. `DS41_TP2_AVG_CAP=<N>`: deterministic non-uniform profile (`routed` default) with `total = 40 * N`.
+/// 3. Default / `DS41_TP2_RESIDENT_CAP=auto`: live `/proc/meminfo` `MemAvailable` via fail-closed
+///    `approve_moe_budget` (respecting `ABS_MIN_FREE_RAM_MIB = 3072 MiB` + staging + runtime headroom)
+///    and `compute_layer_caps_for_total_slots` with `CapProfile::Routed` (~260–268 avg/layer on 128 GiB GB10).
+pub(crate) fn solve_caps_from_budget(
+    world_size: u8,
+    observed_avail_mib: Option<u64>,
+    max_rows: usize,
+    extra_reserve_mib: u64,
+    cap_env: Option<&str>,
+    avg_cap_env: Option<&str>,
+    profile_env: Option<&str>,
+    min_free_mib_env: Option<&str>,
+) -> Result<([u32; LAYERS], CapProfile)> {
+    let world = WorldSize::try_from(world_size)?;
+    let mode = ResidencyMode::for_world_size(world_size)?;
+    let profile = CapProfile::parse(profile_env, world)?;
+    if !world.uses_nvme_offload() {
+        return Ok(([EXPERTS as u32; LAYERS], profile));
+    }
+
+    let min_cap = world.min_layer_cap();
+    let weights_ppm = cap_profile_weights_ppm(profile);
+
+    if let Some(raw) = cap_env.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")) {
+        let cap: u32 = raw
+            .parse()
+            .map_err(|_| Error(format!("invalid DS41_TP2_RESIDENT_CAP={raw:?} (expected integer or 'auto')")))?;
+        check!(
+            (min_cap..=EXPERTS as u32).contains(&cap),
+            "DS41_TP2_RESIDENT_CAP={cap} outside [{min_cap}..={EXPERTS}] for TP{world_size}"
+        );
+        return Ok(([cap; LAYERS], profile));
+    }
+
+    if let Some(raw) = avg_cap_env.map(str::trim).filter(|s| !s.is_empty()) {
+        let avg: u32 = raw
+            .parse()
+            .map_err(|_| Error(format!("invalid DS41_TP2_AVG_CAP={raw:?}")))?;
+        check!(
+            (min_cap..=EXPERTS as u32).contains(&avg),
+            "DS41_TP2_AVG_CAP={avg} outside [{min_cap}..={EXPERTS}] for TP{world_size}"
+        );
+        let caps = compute_layer_caps_for_total_slots(avg * LAYERS as u32, &weights_ppm, min_cap)?;
+        return Ok((caps, profile));
+    }
+
+    let expert_slot_bytes = 3u64 * (HIDDEN * mode.inner_per_rank() / 2) as u64;
+    let stage_slots = (max_rows.max(1) * CHOSEN).min(EXPERTS) as u64;
+    let staging_mib = mib_ceil(stage_slots * expert_slot_bytes);
+    let os_floor_mib = match min_free_mib_env.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let v: u64 = raw
+                .parse()
+                .map_err(|_| Error(format!("invalid DS41_TP2_MIN_FREE_MIB={raw:?}")))?;
+            v.max(ABS_MIN_FREE_RAM_MIB)
+        }
+        None => ABS_MIN_FREE_RAM_MIB,
+    };
+    let requested_floor_mib = os_floor_mib
+        .saturating_add(staging_mib)
+        .saturating_add(RUNTIME_RESERVE_MIB)
+        .saturating_add(extra_reserve_mib);
+
+    match observed_avail_mib {
+        Some(avail_mib) => {
+            let approval = approve_moe_budget(
+                world,
+                avail_mib,
+                true,
+                expert_slot_bytes,
+                requested_floor_mib,
+                0,
+                MAX_TOTAL_SLOTS,
+            );
+            check!(
+                approval.approved,
+                "TP{world_size} auto budget rejected ({}): MemAvailable={avail_mib} MiB, \
+                 required_floor={} MiB (os={os_floor_mib} + staging={staging_mib} + runtime={RUNTIME_RESERVE_MIB})",
+                approval.reason,
+                approval.effective_floor_mib
+            );
+            let caps =
+                compute_layer_caps_for_total_slots(approval.approved_total_slots, &weights_ppm, min_cap)?;
+            Ok((caps, profile))
+        }
+        None => {
+            // Non-Linux fallback (e.g. macOS unit tests without /proc/meminfo).
+            let fallback_avg = match world_size {
+                1 => min_cap,
+                2 => 208,
+                _ => EXPERTS as u32,
+            };
+            let caps = compute_layer_caps_for_total_slots(fallback_avg * LAYERS as u32, &weights_ppm, min_cap)?;
+            Ok((caps, profile))
+        }
+    }
+}
 
 /// Keep the scale tables and the pool from the same open rank pack together.
 pub struct PagedShort {
@@ -47,26 +176,78 @@ pub struct PagedResident {
 }
 
 impl PagedResident {
-    /// Default per-layer GPU-resident expert capacities safe for 128 GiB GB10 unified memory
-    /// (overrideable via `DS41_TP2_RESIDENT_CAP` for TP1/TP2; all 384 resident on TP3/TP4).
+    /// Default per-layer GPU-resident expert capacities backed by `mover_paging::budget`
+    /// (`routed` profile + live `/proc/meminfo` `MemAvailable` auto-budgeting, or explicit
+    /// `DS41_TP2_RESIDENT_CAP=<N>` / `DS41_TP2_AVG_CAP=<N>` overrides; all 384 on TP3/TP4).
     pub fn default_caps(world_size: u8) -> Result<[u32; LAYERS]> {
+        let cap_env = std::env::var("DS41_TP2_RESIDENT_CAP").ok();
+        let avg_env = std::env::var("DS41_TP2_AVG_CAP").ok();
+        let prof_env = std::env::var("DS41_TP2_CAP_PROFILE").ok();
+        let floor_env = std::env::var("DS41_TP2_MIN_FREE_MIB").ok();
+        let pre_weights_reserve_mib = match world_size {
+            1 => 36_864,
+            2 => 22_528,
+            _ => 0,
+        };
+        let (caps, _) = solve_caps_from_budget(
+            world_size,
+            read_mem_available_mib(),
+            EXPERTS,
+            pre_weights_reserve_mib,
+            cap_env.as_deref(),
+            avg_env.as_deref(),
+            prof_env.as_deref(),
+            floor_env.as_deref(),
+        )?;
+        Ok(caps)
+    }
+
+    /// Loads `Weights` FIRST so `rank{r}.ds41` + decoded scales are already reflected in Linux
+    /// `/proc/meminfo` `MemAvailable`, then solves the AnTT-proved `mover_paging::budget` per-layer
+    /// `routed` capacity profile (~260–268 avg/layer on 128 GiB GB10) before allocating GPU slabs.
+    pub fn load_auto(
+        on: On<'_>,
+        path: &Path,
+        rank: usize,
+        world_size: u8,
+        max_rows: usize,
+        gpu_doorbell: bool,
+        cold_beside: bool,
+    ) -> Result<Self> {
         let mode = ResidencyMode::for_world_size(world_size)?;
-        let default_cap = match world_size {
-            1 => 64u32,
-            2 => 208u32,
-            3 | 4 => EXPERTS as u32,
-            _ => return Err(Error(format!("unsupported world_size {world_size}"))),
-        };
-        let cap = if mode.uses_nvme_offload() {
-            std::env::var("DS41_TP2_RESIDENT_CAP")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .map(|c| c.clamp(1, EXPERTS as u32))
-                .unwrap_or(default_cap)
-        } else {
-            EXPERTS as u32
-        };
-        Ok([cap; LAYERS])
+        check!(max_rows >= 1, "max_rows must be >= 1");
+        let device = on.stream.device();
+        let (weights, file) = Weights::load_paged_for_world(device, on.kernels, path, rank, world_size as usize)?;
+        let cap_env = std::env::var("DS41_TP2_RESIDENT_CAP").ok();
+        let avg_env = std::env::var("DS41_TP2_AVG_CAP").ok();
+        let prof_env = std::env::var("DS41_TP2_CAP_PROFILE").ok();
+        let floor_env = std::env::var("DS41_TP2_MIN_FREE_MIB").ok();
+        let avail_post_weights = read_mem_available_mib();
+        let (base_caps, profile) = solve_caps_from_budget(
+            world_size,
+            avail_post_weights,
+            max_rows,
+            0,
+            cap_env.as_deref(),
+            avg_env.as_deref(),
+            prof_env.as_deref(),
+            floor_env.as_deref(),
+        )?;
+        let total: u32 = base_caps.iter().sum();
+        let min_c = base_caps.iter().copied().min().unwrap_or(0);
+        let max_c = base_caps.iter().copied().max().unwrap_or(0);
+        eprintln!(
+            "[tp{world_size}_paging r{rank}] profile={} total_slots={total} avg={:.1} range={min_c}..={max_c} \
+             post_weights_mem_avail_mib={:?}",
+            profile.as_str(),
+            f64::from(total) / LAYERS as f64,
+            avail_post_weights
+        );
+        let offload = OffloadState::new(mode, base_caps, gpu_doorbell, cold_beside)?;
+        let pool = ExpertPool::new(file, EXPERTS)?;
+        let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
+        device.settle()?;
+        Ok(Self { weights, experts })
     }
 
     pub fn load(
@@ -84,8 +265,7 @@ impl PagedResident {
         check!(max_rows >= 1, "max_rows must be >= 1");
         let device = on.stream.device();
         let (weights, file) = Weights::load_paged_for_world(device, on.kernels, path, rank, world_size as usize)?;
-        // Keep the host cold-miss ExpertPool bounded to EXPERTS (384, ~3.2 GiB on TP2) so unified-memory
-        // GB10 does NOT duplicate the ~70-90 GiB GPU resident_layers slabs in host RAM!
+        // Keep the host cold-miss ExpertPool bounded to EXPERTS (384) and do NOT populate it during boot.
         let pool = ExpertPool::new(file, EXPERTS)?;
         let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
         device.settle()?;
@@ -94,6 +274,18 @@ impl PagedResident {
 
     pub fn weights(&self) -> &Weights<PagedExperts> {
         &self.weights
+    }
+
+    pub fn base_caps(&self) -> [u32; LAYERS] {
+        self.experts.few.offload.as_ref().map_or([0; LAYERS], |o| *o.base_caps())
+    }
+
+    /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`.
+    pub fn agree_lockstep_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<()> {
+        if let Some(offload) = &mut self.experts.few.offload {
+            offload.lockstep_clamp_caps(agreed)?;
+        }
+        Ok(())
     }
 
     pub fn world_size(&self) -> usize {
@@ -263,9 +455,13 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
             let initial_ids: Vec<u32> = (0..cap).collect();
-            // Load initial resident shards in bounded 32-expert chunks so host staging stays < 280 MiB.
-            for chunk in initial_ids.chunks(32) {
-                let batch = pool.load(layer, chunk)?;
+            // Stream initial resident shards directly into GPU MatrixSlots in 16-expert chunks (<135 MiB peak)
+            // via `read_uncached` so `ExpertPool` does not retain a 3.2 GiB duplicate copy in host RAM!
+            for chunk in initial_ids.chunks(16) {
+                let mut batch = Vec::with_capacity(chunk.len());
+                for &eid in chunk {
+                    batch.push(pool.read_uncached(layer, eid as usize)?);
+                }
                 for (plane, slots) in layer_slots.iter_mut().enumerate() {
                     slots.put(device, chunk.iter().copied().zip(batch.iter().map(|w| w[plane].as_slice())))?;
                 }
@@ -593,5 +789,39 @@ mod tests {
         for row in [[0, 1, 2, 3, 4, 384], [0, 1, 2, 2, 3, 4], [0, 2, 1, 3, 4, 5]] {
             assert!(check_list(&row, &row).is_err());
         }
+    }
+
+    #[test]
+    fn meminfo_parser_and_auto_routed_budget_target_gb10_parity() {
+        let sample = "MemTotal:       128000000 kB\nMemFree:         90000000 kB\nMemAvailable:   102912000 kB\n";
+        assert_eq!(parse_mem_available_mib(sample), Some(100_500));
+
+        // 100,500 MiB available post-weights on 128 GiB GB10 -> ~268 avg/layer (~10,720 experts) with routed profile.
+        let (caps, profile) =
+            solve_caps_from_budget(2, Some(100_500), 4096, 0, None, None, None, None).unwrap();
+        assert_eq!(profile, CapProfile::Routed);
+        let total: u32 = caps.iter().sum();
+        assert!((10_400..=11_000).contains(&total), "expected ~260..275 avg/layer, got total={total}");
+        assert!(caps.iter().all(|&c| (192..=384).contains(&c)));
+        assert!(caps[0] >= 360, "L0 hot layer should get high routed allocation, got {}", caps[0]);
+        assert!(caps[0] > caps[9], "routed profile weights L0 above L9");
+
+        // Explicit DS41_TP2_AVG_CAP=267 -> exact 10,680 slots with deterministic routed profile.
+        let (avg_caps, _) =
+            solve_caps_from_budget(2, Some(100_500), 4096, 0, Some("auto"), Some("267"), Some("routed"), None).unwrap();
+        assert_eq!(avg_caps.iter().sum::<u32>(), 267 * LAYERS as u32);
+        assert!(avg_caps.iter().all(|&c| (192..=384).contains(&c)));
+
+        // Explicit numeric DS41_TP2_RESIDENT_CAP=192 -> uniform [192; 40].
+        let (fixed_caps, _) =
+            solve_caps_from_budget(2, Some(100_500), 4096, 0, Some("192"), None, None, None).unwrap();
+        assert_eq!(fixed_caps, [192; LAYERS]);
+
+        // Fail-closed OOM rejection when MemAvailable cannot satisfy 40*192 + floor.
+        assert!(solve_caps_from_budget(2, Some(20_000), 4096, 0, None, None, None, None).is_err());
+
+        // TP3/TP4 always all-resident (384/layer).
+        let (tp4_caps, _) = solve_caps_from_budget(4, Some(50_000), 4096, 0, None, None, None, None).unwrap();
+        assert_eq!(tp4_caps, [EXPERTS as u32; LAYERS]);
     }
 }

@@ -162,6 +162,38 @@ impl OffloadState {
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
     pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
 
+    /// Clamps logical resident capacities down to a cross-rank agreed `[u32; LAYERS]` vector
+    /// (`agreed[l] = min_r(caps_r[l])`) so all ranks execute in exact lockstep even if live
+    /// `/proc/meminfo` `MemAvailable` differed slightly across nodes at boot.
+    pub fn lockstep_clamp_caps(&mut self, agreed: &[u32; LAYERS]) -> Result<()> {
+        check!(!self.loan_active, "cannot clamp base_caps while WS_LOAN is active");
+        for l in 0..LAYERS {
+            check!(
+                agreed[l] >= self.mode.min_layer_cap() && agreed[l] <= self.base_caps[l],
+                "agreed cap {} at layer {l} outside [{}..={}]",
+                agreed[l],
+                self.mode.min_layer_cap(),
+                self.base_caps[l]
+            );
+            for s in agreed[l] as usize..self.base_caps[l] as usize {
+                check!(
+                    self.inflight_pins[l][s] == 0,
+                    "cannot clamp pinned slot {s} in layer {l}"
+                );
+            }
+            for e in 0..EXPERTS {
+                if let Some(slot) = self.hot_slots[l][e]
+                    && u32::from(slot) >= agreed[l]
+                {
+                    self.hot_slots[l][e] = None;
+                }
+            }
+            self.base_caps[l] = agreed[l];
+        }
+        self.min_layer_cap = self.base_caps.iter().copied().min().unwrap_or(0);
+        Ok(())
+    }
+
     /// Records that `(layer, eid)` was materialized into GPU resident slot `slot` of `resident_layers[layer]`.
     pub fn record_gpu_loaded(&mut self, layer: usize, eid: u32, slot: u16) -> Result<()> {
         check!(layer < LAYERS && (eid as usize) < EXPERTS, "out-of-range gpu load ({layer}, {eid})");
