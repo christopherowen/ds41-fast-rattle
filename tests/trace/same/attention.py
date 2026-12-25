@@ -438,7 +438,6 @@ def pack_row(l):
 
 @same.launch('rt_prefill_csa2_save_trailer_carry_kernel')
 def keep_row(l):
-    l.built_in('the gate has one row, as in the packs of these traces. In the real weights it has 512', {6: 1})
     row, carry, weights, at, slot, source, width, position = l.arguments
     place = int(slot) * 3 + int(source)
     behind = lambda name, more: f'{name}+{more}' if more else name
