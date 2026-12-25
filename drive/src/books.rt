@@ -1,16 +1,18 @@
 //! What the engine keeps beside the slots and their texts: who waits, whom nobody wants any more, what the mover has to do
 //! before the next pass, and what the requests got.
 
-ghost { from Rattle.begin.specs use way_at };
+ghost { from Rattle.admit.specs.Memory use must };
+ghost { from Rattle.begin.specs use Lists, way_at, way_end };
+ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, Told, cached_by, origin_by };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.lead.specs use Knows, Sized, picked, work_of };
 ghost { from Rattle.orders.specs use tokens_fit };
-ghost { from Rattle.slabs.specs use spare_in };
+ghost { from Rattle.slabs.specs use spare_in, wants_in };
 ghost { from native.Bool use eqb };
-ghost { from native.List use length };
+ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use Bool };
-ghost { from std.List use List };
+ghost { from std.List use List, ◌∷◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -63,6 +65,14 @@ pub struct Now {
     pub time: u64,
     /// The least memory that any rank has, in MiB, and 0 if nobody knows.
     pub free: u64,
+}
+
+/// What the first request that waits needs before it can have its slot.
+#[derive(Drop)]
+struct Wants {
+    slabs: Vec<u32>,
+    /// How it can begin, if anybody has looked.
+    ways: Option<Vec<Way>>,
 }
 
 #[derive(Drop)]
@@ -312,23 +322,43 @@ impl Books {
 
     /// The slabs that need memory before the first request that waits can have its slot. If there is none for them, fewer
     /// may do, and parked slots go for the rest.
+    ///
+    /// Before each pass a request that waits comes by here. So nobody looks at its text if no slab can be had anyway.
     #[total]
-    fn wants(&self, engine: &Engine) -> Vec<u32> {
+    fn wants(&self, engine: &Engine) -> Wants
+        ensures slabs {
+            (one : _) (rest : _) → self.now.waiting ≡ one ∷ rest
+            → (lacks : ℕ) × (must (length one.request.prompt + one.request.most) engine.now.memory ≤ lacks)
+                × (result.slabs
+                  ≡ wants_in self.now.slabs engine.now.memory.slots.pool.backing self.now.pages lacks
+                    (must (length one.request.prompt + one.request.most) engine.now.memory) self.now.now.free)
+        }
+        ensures ways {
+            (one : _) (rest : _) (ways : _) → self.now.waiting ≡ one ∷ rest → result.ways ≡ Some ways
+            → Lists self.now.pasts engine.now (length one.request.prompt) one.request.prompt one.request.salt
+                (allowed self.now.pasts.origins.slots self.now.limits) ways
+        }
+        ensures ends {
+            (ways : _) → result.ways ≡ Some ways → (at : ℕ) (way : _) → get_elem? ways at ≡ Some way → way_end way < 2 ^ 32
+        }
+    {
         if self.waiting.len() == 0 {
-            return Vec::new();
+            return Wants { slabs: Vec::new(), ways: None };
         }
         let one = &self.waiting[0];
         let prompt = one.request.prompt.as_slice();
         let memory = engine.memory();
+        let (backing, must) = (memory.backing(), memory.must(prompt.len() as u32 + one.request.most));
+        if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
+            return Wants { slabs: Vec::new(), ways: None };
+        }
         let ways = self.pasts.ways(engine, prompt, prompt.len() as u32, one.request.salt, self.limits.as_slice());
         let lacks = engine.lacks(prompt, one.request.most, starts(ways.as_slice()).as_slice());
-        let backing = memory.backing();
         let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free);
         if lacks == 0 || slabs.len() > 0 {
-            return slabs;
+            return Wants { slabs, ways: Some(ways) };
         }
-        let must = memory.must(prompt.len() as u32 + one.request.most);
-        self.slabs.fewer(backing, self.pages, must, self.now.free)
+        Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free), ways: Some(ways) }
     }
 
     /// Ends a request that nobody wants any more.
@@ -460,7 +490,7 @@ impl Books {
             if memory.active().len() >= memory.count() as usize {
                 return;
             }
-            let slabs = self.wants(stepper.engine());
+            let Wants { slabs, ways } = self.wants(stepper.engine());
             if slabs.len() > 0 {
                 self.map(slabs);
                 return;
@@ -493,7 +523,10 @@ impl Books {
             if let Some(token) = first {
                 text.push(token);
             }
-            let ways = self.pasts.ways(stepper.engine(), text.as_slice(), prompt, salt, self.limits.as_slice());
+            let ways = match (first, ways) {
+                (None, Some(ways)) => ways,
+                _ => self.pasts.ways(stepper.engine(), text.as_slice(), prompt, salt, self.limits.as_slice()),
+            };
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 self.news.push(News { id, tokens: Vec::new(), end: Some(End::Refused), cached: 0 });
                 return;

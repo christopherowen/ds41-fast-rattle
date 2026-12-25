@@ -29,7 +29,7 @@ What there is:
 | `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
-| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
+| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them. It also says when asking is in vain, so that a request that waits isn't planned again in each pass | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
@@ -43,6 +43,7 @@ What there is:
 | `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
 | `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has never run on a Spark |
 | `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
+| `parcel` | Lists of texts and numbers as bytes, for the pipes to programs that read requests. Whatever is written is read back the same, however a pipe cuts the bytes, and anything after the end is refused. No program uses it yet | Proved |
 | `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
@@ -244,8 +245,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | :--- | :--- | :--- |
 | `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
 | `admit` | 95 of 95, older rule | |
-| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
-| `begin` | 50 of 50, older rule | |
+| `resume` | 59 of 59 | |
+| `begin` | 50 of 50, older rule | There are 52 bugs now, and the two new ones are refused by today's rule |
+| `slabs` | 14 of 14 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
 | `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
@@ -255,14 +257,14 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 25 of 25 | 21 ran before the slots had their marks |
+| `drive` | 29 of 29 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
+| `pipes` | 9 of 9 | |
 | `lead` | 18 of 18 | |
 | `stage` | 71 of 71 | 64 ran before the slots had their marks |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `orders` | 48 of 48 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
@@ -275,7 +277,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
 | `talks` | 20 of 20 | |
-| `links` | 61 of 61, older rule | |
+| `links` | 69 of 69 | |
+| `cards` | 35 of 35 | |
+| `crew` | 45 of 45 | |
+| `settings` | 15 of 15 | One got through at first: `--map none` could have been read as a file of that name. The contract says now that it means no file |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
@@ -493,7 +498,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

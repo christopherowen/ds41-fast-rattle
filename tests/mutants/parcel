@@ -1,0 +1,130 @@
+        self.fields.push(Field::Bytes(bytes));
+        self.stage = Stage::AtKind;
+=>
+        self.fields.push(Field::Bytes(bytes));
+        self.stage = Stage::Done;
+----
+        let words = std::mem::replace(&mut self.words, Vec::new());
+        self.fields.push(Field::Words(words));
+=>
+        let words = std::mem::replace(&mut self.words, Vec::new());
+        self.fields.insert(0, Field::Words(words));
+----
+            if count == 0 { self.close_words() } else { self.stage = Stage::InWords(count, 0, 0) }
+=>
+            self.stage = Stage::InWords(count, 0, 0)
+----
+            if count == 0 { self.close_words() } else {
+=>
+            if count == 0 { self.close_bytes() } else {
+----
+        if left == 1 { self.close_words() } else { self.stage = Stage::InWords(left - 1, 0, 0) }
+=>
+        if left == 1 { self.close_words() } else { self.stage = Stage::InWords(left, 0, 0) }
+----
+                } else if byte == BYTES {
+                    Stage::InCount(false, 0, 0)
+=>
+                } else if byte == BYTES {
+                    Stage::InCount(true, 0, 0)
+----
+                } else {
+                    Stage::Broken
+                };
+=>
+                } else {
+                    Stage::AtKind
+                };
+----
+                let value = value * 256 + byte as u32;
+                if had < 3 {
+                    self.stage = Stage::InCount(
+=>
+                let value = value + 256 * byte as u32;
+                if had < 3 {
+                    self.stage = Stage::InCount(
+----
+                    self.stage = Stage::InCount(has_words, had + 1, value);
+=>
+                    self.stage = Stage::InCount(has_words, had + 1, byte as u32);
+----
+                    self.stage = Stage::InWords(left, had + 1, value);
+=>
+                    self.stage = Stage::InWords(left - 1, had + 1, value);
+----
+            _ => self.stage = Stage::Broken,
+=>
+            _ => {}
+----
+let count = if left < bytes.len() { left } else { bytes.len() };
+=>
+let count = bytes.len();
+----
+                if count == left { self.close_bytes() } else { self.stage = Stage::InBytes(left - count) }
+=>
+                if count == left { self.close_bytes() }
+----
+((*a as u32 * 256 + *b as u32) * 256 + *c as u32) * 256 + *d as u32)
+=>
+((*d as u32 * 256 + *c as u32) * 256 + *b as u32) * 256 + *a as u32)
+----
+            Stage::InWords(left, 0, _) => {
+                if let
+=>
+            Stage::InWords(left, _, _) => {
+                if let
+----
+        while 0 < rest.len() {
+=>
+        if 0 < rest.len() {
+----
+        matches!(self.stage, Stage::Done | Stage::Broken)
+=>
+        matches!(self.stage, Stage::Done)
+----
+matches!(self.stage, Stage::AtKind) && self.fields.is_empty()
+=>
+matches!(self.stage, Stage::AtKind)
+----
+if let Stage::Done = self.stage { Some(self.fields) } else { None }
+=>
+if let Stage::Done | Stage::AtKind = self.stage { Some(self.fields) } else { None }
+----
+        (number / 65_536 % 256) as u8,
+        (number / 256 % 256) as u8,
+=>
+        (number / 256 % 256) as u8,
+        (number / 65_536 % 256) as u8,
+----
+    count < 4_294_967_296
+=>
+    count <= 4_294_967_296
+----
+        if !is_short(count) {
+            return false;
+        }
+    }
+    true
+=>
+        return is_short(count);
+    }
+    true
+----
+            push_four(out, words.len() as u32);
+=>
+            push_four(out, 4 * words.len() as u32);
+----
+    push_fields(&mut out, fields);
+    out.push(END);
+=>
+    push_fields(&mut out, fields);
+----
+    push_fields(&mut out, fields);
+    out.push(BYTES);
+=>
+    push_fields(&mut out, fields);
+    out.push(WORDS);
+----
+    if !are_short(fields) || !is_short(count) {
+=>
+    if !are_short(fields) {
