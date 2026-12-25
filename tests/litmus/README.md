@@ -65,8 +65,12 @@ as a kernel has one, it needs a test here. `tests/ptx` compares the order that e
 that, a kernel that changes a word together with the CPU has `atom.global.sys` in `ptx_asm!`.
 
 `kernels.txt` lists which instructions of each kernel order or share memory, by its PTX. After a build of the kernels,
-`./kernels.py ../../kernels/ds41_oxide.ptx` compares, and fails if a kernel has a new kind. Most have `ld.global.nc` for
+`tests/litmus/kernels.py kernels/*/ds41_*.ptx` compares, and fails if a kernel has a new kind. Most have `ld.global.nc` for
 buffers that they only read. Those are sound as long as nobody writes to such a buffer while the kernel runs.
+
+Until 25 December 2026 the list only had the kernels of `core`. Now it has all 1,251. **Nobody has gone through those outside of
+`core` and `ring` one by one**, to see that each hand-over in them is like one that is tested here. `tests/ptx` compares them with the C++, and that shows
+that ours ask for the same order, not that this order is enough.
 
 ## What the tests take for granted
 

@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, and of arrays in unlucky places, and what `named.py` says of a sum |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, of arrays in unlucky places, of sums that take halves, of loads with `.nc`, and of stores with gaps, and what `named.py` says of a sum |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -73,6 +73,10 @@ What a test does, for each of its cases:
   whose result depends on that shows it.
 - The first run has a detector for races. It fails if two warps of a block touch the same byte without a barrier between
   them, or two blocks at all, and one of them writes. Atomics and volatile accesses don't count. For the C++ it only says so.
+- The same run looks for loads with `.nc` from a place that the launch also writes to. NVIDIA's memory model leaves these loads
+  out, so nothing makes them see the new value, no barrier and no flag either. In ours that fails, and in the C++ it is printed.
+  The compiler chooses these loads, so this has to be looked at again when it changes. A kernel that starts before the one before it
+  has ended may also read with `.nc` what that one wrote. No test here sees two kernels at once.
 - `handover='...'` says how the blocks hand over what looks like a race: mostly the last one counts the others and goes on alone.
   It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
   that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.

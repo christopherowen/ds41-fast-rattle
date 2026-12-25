@@ -360,4 +360,48 @@ for name, bodies in SUMS.items():
         except Exception as x: passed = False; print(x)
     text = text.getvalue(); fine = not passed and 'mixed types' in text if name.startswith('refused') else passed; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} mixed: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS)) - bad} of {all} cases'); sys.exit(bool(bad))
+
+# A store may leave out some of its places. What is there stays, and doesn't count as written.
+GAPS = dict(
+    fills=('st.global.v2.b32 [%rd3], {%r1, %r1}; st.global.b32 [%rd3+12], %r2;', 'st.global.v4.b32 [%rd3], {%r1, %r1, _, %r2};', None),
+    fills_all=('st.global.v2.b32 [%rd3], {%r1, %r1}; st.global.b32 [%rd3+12], %r2;', 'st.global.v4.b32 [%rd3], {%r1, %r1, 0, %r2};', 'numbers: '),
+    beside=('st.global.b32 [%rd3+8], %r2; bar.sync 0; st.global.v4.b32 [%rd3], {%r1, _, _, %r2};', 'st.global.b32 [%rd3+8], %r2; st.global.b32 [%rd3], %r1; st.global.b32 [%rd3+12], %r2;', None),
+)
+# A load with .nc sees no write of the same launch for sure, not even one before a barrier.
+STILL = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1) {{
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    mov.u32 %r1, %tid.x;
+    mov.u32 %r2, 77;
+    mov.u32 %r3, 5;
+    mul.wide.u32 %rd5, %r1, {wide};
+    add.s64 %rd3, %rd1, %rd5;
+    add.s64 %rd4, %rd2, %rd5;
+    {body}
+    st.global.u32 [%rd4], %r3;
+    ret;
+}}
+"""
+CHANGE = 'ld.global.u32 %r2, [%rd3]; add.s32 %r2, %r2, 1; st.global.u32 [%rd3], %r2; bar.sync 0; '
+STILLS = dict(
+    reads=('ld.global.nc.u32 %r3, [%rd3];', 'ld.global.nc.u32 %r3, [%rd3];', None),
+    changes=(CHANGE + 'ld.global.u32 %r3, [%rd3];', CHANGE + 'ld.global.u32 %r3, [%rd3];', None),
+    reads_changed=(CHANGE + 'ld.global.u32 %r3, [%rd3];', CHANGE + 'ld.global.nc.u32 %r3, [%rd3];', 'the Rust kernel writes what it also reads with .nc'),
+    changes_later=('ld.global.u32 %r3, [%rd3]; bar.sync 0; ' + CHANGE, 'ld.global.nc.u32 %r3, [%rd3]; bar.sync 0; ' + CHANGE, 'the Rust kernel writes what it also reads with .nc'),
+    original_too=(CHANGE + 'ld.global.nc.u32 %r3, [%rd3];', CHANGE + 'ld.global.u32 %r3, [%rd3];', None),
+)
+for name, (*bodies, right) in {**STILLS, **GAPS}.items():
+    wide = 4 if name in STILLS else 16
+    files = []
+    for body in bodies:
+        files.append(file := tempfile.NamedTemporaryFile('w', suffix='.ptx')); file.write(HEAD + STILL.format(name=name, body=body, wide=wide)); file.flush()
+    def make(rng):
+        buffers = dict(numbers=rng.integers(1, 1000, 64 * wide, np.uint32), out=np.zeros(64 * wide, np.uint32))
+        return buffers, Call(name, 1, 256, [*buffers]), Call(name, 1, 256, [*buffers])
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = Pair(Module(files[0].name), Module(files[1].name)).check(name, make, seeds=2, flips=0)
+    text = text.getvalue(); fine = (passed and ('in C++, a load with .nc' in text) == (name == 'original_too')) if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} {"still" if name in STILLS else "gap"}: ' + text.strip().replace('\n', '\n     '))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS)) - bad} of {all} cases'); sys.exit(bool(bad))

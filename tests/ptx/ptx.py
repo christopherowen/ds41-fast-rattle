@@ -203,7 +203,7 @@ def weaker(cpp, rust):
 
 class Pair:
     """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
-    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]; self.stills = [set(), set()]
 
     def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, scales=(0, 0), **sizes):
         rust_ran = self.differ = 0
@@ -220,7 +220,7 @@ class Pair:
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted; self.differ |= module.differ; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
                 for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
-                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('race', 'over '))}
+                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('race', 'over ', 'still: '))}; self.stills[k] |= {n[7:] for n in module.notes.split('\n') if n.startswith('still: ')}
             sides.append(unlinked(mine, links))
         self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
@@ -243,7 +243,7 @@ class Pair:
 
     def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), by_grid=()):
         """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says how blocks or warps order what looks like a race, if they do. `over` names the buffers in which they do so for blocks that write over each other's results, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.notes = set(); again = 0
+        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
                 for seed in range(seeds):
@@ -267,10 +267,12 @@ class Pair:
                 if not self.overs[1] - self.overs[0] - set(over): break
                 self.kept = None; self.once(make, 0, reverse=turn % 2 == 1, races=True, **sizes)
             if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
+            if self.stills[1]: raise Wrong('the Rust kernel writes what it also reads with .nc, which sees no write for sure\n  ' + '\n  '.join(sorted(self.stills[1])))
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
         for it in sorted(self.races[0]) if not handover else (): print(f'     {name}, in C++: {it}')
+        for it in sorted(self.stills[0]): print(f'     {name}, in C++, a load with .nc of what the launch writes: {it}')
         for it in sorted(self.notes): print(f'     {name}, {it}')
         if again: print(f'     {name}: the same in {again} more runs, with the scales of the other lanes')
         _, share = self.cover()

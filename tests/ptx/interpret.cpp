@@ -149,7 +149,7 @@ enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
 enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS };
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
 struct Ins {
-    Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false;
+    Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false, still = false;  // `still`: a load with .nc, see `changes`
     int keep = -1; struct Way { int keep = -1; u8 sign = 0; bool open = false, exact = false; int from = -1; } ways[2];  // for `fuse_pairs`
     u8 way = 0; size_t at = 0; std::atomic<u32> rounded{0};  // which product `px_ways` fuses this sum with, its place in the module's text, and how often fusing mattered
     int guard = -1; bool gneg = false; int dw = 4;
@@ -159,7 +159,7 @@ struct Ins {
     Ins() = default;
     Ins(const Ins& o) { *this = o; }
     Ins& operator=(const Ins& o) {
-        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
+        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; still = o.still; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
         guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra; way = o.way; at = o.at;
         text = o.text; scope = o.scope; label = o.label; return *this;
     }
@@ -539,6 +539,7 @@ struct Compiler {
         I.t = ts.empty() ? NONE : ts.back(); I.ftz = has("ftz"); I.sat = has("sat"); I.integral = has("rni") || has("rzi") || has("rmi") || has("rpi");
         for (auto x : w) { if (x == "rz" || x == "rzi") I.rnd = RZ; if (x == "rm" || x == "rmi") I.rnd = RM; if (x == "rp" || x == "rpi") I.rnd = RP; }
         I.soft = has("volatile") || has("relaxed") || has("acquire") || has("release") || has("seq_cst") || k == "atom" || k == "red" || k == "mbarrier";
+        I.still = k == "ld" && has("nc");
         for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared" || x == "shared::cta") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
         T dt = NONE;
         auto simple = [&](Op op, size_t from = 1) {
@@ -592,7 +593,8 @@ struct Compiler {
         if (k == "cvta") { bool to = has("to"); return simple(to ? O_CVTA_TO : O_CVTA_FROM); }
         if (k == "ld" || k == "st") {
             int v = has("v2") ? 2 : has("v4") ? 4 : has("v8") ? 8 : 1; bool ld = k == "ld"; I.op = ld ? O_LD : O_ST; auto regs = group(o[ld ? 0 : 1]); auto addr = o[ld ? 1 : 0]; (void)v;
-            for (auto x : regs) { if (ld) I.d.push_back(dest(x, &dt)); else I.s.push_back(source(x, &dt)); } I.dw = bytes_of(dt);
+            for (auto x : regs) { if (ld) I.d.push_back(dest(x, &dt)); else if (trim(x) == "_") { I.bop |= 1 << I.s.size(); I.s.push_back(constant(0)); } else I.s.push_back(source(x, &dt)); } I.dw = bytes_of(dt);
+            if (I.bop && I.sp != GLOBAL) fail("a store with a gap, not to global memory");
             if (I.sp == PARAM) {
                 string_view a = trim(addr.substr(1, addr.rfind(']') - 1)); size_t q = a.find('+'); string n(trim(a.substr(0, q))); i64 off = q == a.npos ? 0 : i64(number(trim(a.substr(q + 1))));
                 Slot tmp; if (auto* r = reg(n, tmp)) { I.extra = {r->at}; I.off = off; I.sp = GENERIC; emit(I); return; }
@@ -710,7 +712,7 @@ Program& Module::program(const string& name) {
 }
 
 // ---------------------------------------------------------------- running
-struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; u8* ways = nullptr; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
+struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; u8* ways = nullptr; u32 *still = nullptr, *changed = nullptr; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
 struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
@@ -809,6 +811,16 @@ struct Run {
         u8 bit = i.op == O_ATOM ? 2 : write ? i.soft ? 4 : 1 : i.soft ? 8 : 16;
         for (u64 k = 0; k < n; ++k) if (!(__atomic_load_n(ways + k, __ATOMIC_RELAXED) & bit)) __atomic_fetch_or(ways + k, bit, __ATOMIC_RELAXED);
     }
+    // Which load with .nc was at a byte, and which write, as the number of the instruction and 1. NVIDIA's memory model leaves such
+    // loads out (section 8.1 of the PTX manual), so where a launch also writes, nothing makes it see the new value, no barrier either.
+    void changes(const Ins& i, Buffer& q, u64 at, u64 n, bool write) {
+        if (u32* its = write ? q.changed : i.still ? q.still : nullptr) for (u64 k = at; k < at + n; ++k) __atomic_store_n(its + k, u32(&i - p.code.data() + 1), __ATOMIC_RELAXED);
+    }
+    void changed() {
+        std::set<std::pair<u32, u32>> had;
+        for (auto& q : bufs) if (q.still) for (u64 k = 0; k < q.size && had.size() < 3; ++k) if (q.still[k] && q.changed[k] && had.insert({q.still[k], q.changed[k]}).second)
+            notes.insert("still: `" + p.code[q.still[k] - 1].text.substr(0, 120) + "` reads " + q.name + "+" + std::to_string(k) + ", and `" + p.code[q.changed[k] - 1].text.substr(0, 120) + "` writes there");
+    }
     void asks(const Warp& w, int lane, u64 a) { for (auto& q : bufs) if (a >= q.at && a < q.at + q.size) { early(q, w, lane, false); return; } }  // an asynchronous copy
     u8* mem(Ins& i, Block& b, Warp& w, int lane, Space sp, u64 a, u64 n, bool write) {
         if (sp == SHARED) a = u32(a); else if (sp == LOCAL) a = u32(a);
@@ -816,7 +828,7 @@ struct Run {
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
         if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
         if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_stride() + a; }
-        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (q.ways) watch(i, q.ways + (a - q.at), n, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
+        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (q.still) changes(i, q, a - q.at, n, write); if (q.ways) watch(i, q.ways + (a - q.at), n, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
         if (c < int(bufs.size()) && a >= bufs[c].at && a + n <= bufs[c].at + bufs[c].size && (!write || bufs[c].writable)) return seen(bufs[c]);
         for (size_t q = 0; q < bufs.size(); ++q) if (a >= bufs[q].at && a + n <= bufs[q].at + bufs[q].size) { if (write && !bufs[q].writable) bad(i, b, w, lane, "writes to " + bufs[q].name); i.cache.store(int(q), std::memory_order_relaxed); return seen(bufs[q]); }
@@ -1177,6 +1189,11 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
             return; }
         case O_ST: {
             const u64* a = &w.r[size_t(i.extra[0]) * 32]; size_t c = i.s.size();
+            if (i.bop) {  // `_` leaves what is there: st.global.v4.b64 [%rd3], {%rd1, _, _, %rd2}
+                LANES(u64 at = a[l] + u64(i.off); if (at % std::min<u64>(n * c, 16)) bad(i, b, w, l, "misaligned address " + std::to_string(at));
+                      for (size_t k = 0; k < c; ++k) if (!(i.bop >> k & 1)) memcpy(mem(i, b, w, l, i.sp, at + k * n, n, true), &S(k)[l], n));
+                return;
+            }
             LANES(u8* q = mem(i, b, w, l, i.sp, a[l] + u64(i.off), u64(n) * c, true); if (n == 16) { memcpy(q, &S(0)[l], 8); memcpy(q + 8, &S(0)[32 + l], 8); }
                   else if (c == 1 && n == 4) __atomic_store_n(reinterpret_cast<u32*>(q), u32(S(0)[l]), __ATOMIC_RELEASE); else if (c == 1 && n == 8) __atomic_store_n(reinterpret_cast<u64*>(q), S(0)[l], __ATOMIC_RELEASE); else for (size_t k = 0; k < c; ++k) memcpy(q + k * n, &S(k)[l], n));
             return; }
@@ -1358,9 +1375,9 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         auto watched = std::exchange(g_watch, {}); for (size_t q = 0; q < watched.size() && q < r.bufs.size(); ++q) r.bufs[q].ways = watched[q];
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
-        struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
-        if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); shadow.all.push_back(q.wrote); shadow.all.push_back(q.read); }
-        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_differ = r.differ; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
+        struct Shadow { vector<void*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
+        if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); q.still = static_cast<u32*>(calloc(q.size, 4)); q.changed = static_cast<u32*>(calloc(q.size, 4)); for (void* it : {(void*)q.wrote, (void*)q.read, (void*)q.still, (void*)q.changed}) shadow.all.push_back(it); }
+        r.go(); r.changed(); *out = r.done_ins; g_hinted = r.hinted; g_differ = r.differ; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
         if (!r.error.empty()) { g_error = r.error; return 1; } return 0;
     } catch (std::exception& e) { g_error = e.what(); return 1; }
 }
