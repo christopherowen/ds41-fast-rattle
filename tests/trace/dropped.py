@@ -1,4 +1,5 @@
-"""Finds what the rules of `same/*.py` leave out of a launch of ds41-fast without a word: dropped.py CPP_TRACE...
+"""Finds what the rules of `same/*.py` leave out of a launch of ds41-fast without a word:
+dropped.py CPP_TRACE... [--more FOLDER]
 
 A rule turns a launch of ds41-fast into the one that it has to be here. An argument that it unpacks and never looks at
 is gone then, and the two lines are the same whatever its value is. So each number, pointer and template argument gets
@@ -8,14 +9,17 @@ is compared at every launch, `not_read` what the original doesn't read either, a
 be compared.
 
 It takes one launch for all that differ only in numbers of three digits or more and in the names of buffers, which is
-two or three minutes for a rank. EVERY=1 takes each launch, which is far longer.
+two or three minutes for a rank. EVERY=1 takes each launch, which is far longer. A folder of `same` has more rules, as
+in `compare.py`: a trace of the real ring needs `real`.
 """
 import collections, copy, re, os, sys
 import compare, ranks
 
 # What it may find, and why.
 KNOWN = {
-    ('rt_dspark_bidir_attn_kernel', '(14)'): "0 says there that all rows are kept, and so does their number",
+    ('rt_dspark_bidir_attn_kernel', '(14)', '0'): "0 says there that all rows are kept, and so does their number",
+    ('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', '(3)', '0'): "0 says there that the rows from the split on come "
+        "right behind the others, and so does this place",
 }
 NO_RULE = {
     'rt_row_fault_kernel': "only in `decode_grammar`, and the mover has no masks for grammars yet",
@@ -115,9 +119,9 @@ def left_out(launch, rule, state, before, result, after):
             if outcome(rule, changed) == result and state.keep() == after: same.append(value)
         if same: yield where, text, 'any value' if same == values else ' '.join(same)
 
-def check(path, found, no_rule, refused):
+def check(path, folder, found, no_rule, refused):
     rules = compare.Rules(int(os.environ.get('RANK', 0)))
-    modules = compare.load(rules)
+    modules = compare.load(rules, folder)
     state = State(rules, modules)
     trace = {}
     for phase, lines in compare.phases(path).items():
@@ -155,12 +159,15 @@ def main():
     os.environ['RANK'] = str(rank)
     found, no_rule, refused = (collections.defaultdict(set) for _ in range(3))
     count = tried = 0
-    for path in sys.argv[1:]:
-        more, some = check(path, found, no_rule, refused)
+    traces, folder = sys.argv[1:], None
+    if '--more' in traces:
+        i = traces.index('--more'); _, folder = traces[i:i + 2]; del traces[i:i + 2]
+    for path in traces:
+        more, some = check(path, folder, found, no_rule, refused)
         count, tried = count + more, tried + some
     bad = 0
     for (name, where, here, values), texts in sorted(found.items()):
-        if (name, where) in KNOWN: continue
+        if (name, where, values) in KNOWN: continue
         bad += 1
         print(f'{name} {where} is {" or ".join(sorted(texts)[:6])}, and `{here}` is the same with {values}')
     for name, phases in sorted(no_rule.items()):
