@@ -51,8 +51,10 @@ b"/proc/vmstat\0\0"
     if file <= 2 || file > 0x7fff_ffff {
 ----
     let mut buffer = [0; 4096];
+    let count = match
 =>
     let mut buffer = [0; 1024];
+    let count = match
 ----
         Ok(count) => count,
         Err(_) => 0,

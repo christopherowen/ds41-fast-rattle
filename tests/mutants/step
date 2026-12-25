@@ -93,9 +93,11 @@ pacer: Pacer::new(config), layer: 0, owed: true,
         self.layer = 0;
 
 ----
-let mut after = self.waits.copy();
+        let mut after = self.waits.copy();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
 =>
-let mut after = Waits::new();
+        let mut after = Waits::new();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
 ----
 chunk: one.chunk, from: one.from, to };
 =>
@@ -179,9 +181,11 @@ Some(to) => Choice::Stop(one, to),
 =>
 Some(_) => Choice::Go,
 ----
-one.queued, one.since) {
+times.slack, one.queued, one.since) {
+            Some(to) =>
 =>
-false, one.since) {
+times.slack, false, one.since) {
+            Some(to) =>
 ----
 others(inner.engine(), drafts)
 =>
