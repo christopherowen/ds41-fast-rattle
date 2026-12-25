@@ -402,13 +402,14 @@ def down_32_by_64(l):
 def down(l):
     l.built_in('it takes all experts, and adds the shared part itself', {'<7>': 'false', 34: 0})
     l.not_read('it is only for a part of the experts, and is false otherwise', 22)
+    l.not_read('it is of a type without members, so its byte says nothing', 42)
     x, x_scales, rows, slots, starts, active, experts, firsts, tiles, w, s, r, outside, band, turns, own = l[:16]
     next, width, first_tile, count, stride, band_from, _, group, state, which, own_rows, split, a, b = l[16:30]
     ends, first_row, m, turn, _, shared_x, shared_xs, shared_w, shared_ws, shared_rows, *rest = l[30:]
     m, q, one_fence, band = int(m), int(own_rows), l.template[6], behind_nothing(band)
     assert l.template[:6] == ['true', 'true', 'false', 'false', 'ds41::runtime::P24aRawTx', 'false']
-    (far, keep, sender) = rest
-    assert (outside, turn, int(shared_rows), far, sender) == ('0', '-1', m, '0', '0')
+    far, keep, _ = rest
+    assert (outside, turn, int(shared_rows), far) == ('0', '-1', m, '0')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     # An expert ends where the next one starts, or where another list says.
     starts_to, ends = (385, [*no]) if ends == '0' else (384, [ends, 384])

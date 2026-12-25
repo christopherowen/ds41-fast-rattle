@@ -300,7 +300,8 @@ def _(l):
 
 @of_ring('dspark_ring_fused_mhc_epilogue_256t_kernel')
 def _(l):
-    quarters, once, bytes, before = (each == 'true' for each in l.template)
+    quarters, once, bytes, before = (each == 'true' for each in l.template[:4])
+    l.built_in('there are four ranks', {'<4>': '4'})
     l.built_in('it takes the own ones from what was sent', {3: 0})
     # ds41-fast has a kernel for each choice of what to write. Here an empty slice says so.
     assert (bytes, bytes, before) == tuple(map(given, l.arguments[13:16])), l.arguments
