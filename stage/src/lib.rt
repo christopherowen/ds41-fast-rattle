@@ -52,8 +52,6 @@ const SHARED: u32 = 128;
 const TABLE: usize = 16384;
 /// The entries of a page.
 const PAGE: u64 = 64;
-/// An image has this token for each of its rows.
-const IMAGE: u32 = 129_264;
 /// So many rows several prompts may have together: `TOGETHER` of the mover.
 const TOGETHER: u64 = 2048;
 /// From so many rows on the ranks share those of a prompt: `SHARED` of the mover.
@@ -831,13 +829,14 @@ fn without(points: &[Point], number: u32) -> Vec<Point>
     left
 }
 
-/// Rows of images are refused: no order says yet what is in them.
+/// Whether the model has all these tokens. 129264 is one like any other here, since the model can write it. In a prompt it
+/// stands for a row of an image, and `drive` lets no such prompt in.
 #[total]
 fn tokens_fit(tokens: &[u32]) -> bool
     ensures { result ≡ tokens_fit tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY || token == IMAGE {
+        if token >= VOCABULARY {
             return false;
         }
     }

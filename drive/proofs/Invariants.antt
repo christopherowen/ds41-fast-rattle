@@ -1,10 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
-from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of
+from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, prompt_fits
 from Rattle.guesses.specs use Right
 from Rattle.lead.specs use Knows
-from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
@@ -96,7 +95,7 @@ books-impl-Books-admit = record {
 }
 
 abbrev pub books-are_tokens {𝓁} : given.books-are_tokens-given {𝓁, _}
-books-are_tokens = record { loop-token = λ now. tokens_fit now.token-iterator ≡ tokens_fit now.tokens.now; }
+books-are_tokens = record { loop-token = λ now. prompt_fits now.token-iterator ≡ prompt_fits now.tokens.now; }
 
 abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
 books-slot_of = record {

@@ -410,7 +410,7 @@ fork_takes (some forked) work =
 
 abbrev pub tokens_fit : List ℕ → Bool
 tokens_fit [] = true
-tokens_fit (token ∷ rest) = (ltb token 129280 && not (eqb token 129264)) && tokens_fit rest
+tokens_fit (token ∷ rest) = ltb token 129280 && tokens_fit rest
 
 abbrev pub tables_there : Stage → List (List ℕ) → Bool
 tables_there _ [] = true

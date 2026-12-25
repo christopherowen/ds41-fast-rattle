@@ -398,6 +398,9 @@ Not in it yet:
   says if a file is broken. So with two mistakes in a request, the answer may name the other one.
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 - **`intake`, what isn't there.** A request that asks for the probabilities of its prompt's tokens gets 501.
+- **`intake`, the token 129264.** The rows of an image have it. A client that sends it in a list of tokens gets 400, and
+  `drive` takes no prompt with it either, as long as no order says what is in an image. The C++ runs it as text. If the
+  model writes it, it is text here too, also when the request goes on or runs again.
 - **`job`, tokens that come with a fault.** They still reach the client, before the error. The original drops them.
 - **`job`, `created`.** In a whole answer it is when the request came, as in a stream. The original takes the time when it
   writes the answer.

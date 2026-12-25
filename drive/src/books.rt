@@ -4,10 +4,9 @@
 ghost { from Rattle.admit.specs.Memory use must };
 ghost { from Rattle.begin.specs use Lists, way_at, way_end };
 ghost { from Rattle.begin.specs.Faults use allowed };
-ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, Told, cached_by, origin_by };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, Told, cached_by, origin_by, prompt_fits };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.lead.specs use Knows, Sized, picked, work_of };
-ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from Rattle.slabs.specs use spare_in, wants_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, length };
@@ -25,7 +24,7 @@ use forwards::flight::Flight;
 use guesses::Guesses;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
-use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
+use orders::{sample_fits, Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
 use serve::{Answer, Engine, Part};
@@ -39,6 +38,9 @@ use crate::writing::{that_write, writers};
 const SHRINK: u64 = 500000;
 /// For so many rows of a pass the mover gives chances: `logits_buf_rows` for 64 slots.
 const HEADS: u32 = 512;
+
+/// A row of an image has this token.
+const IMAGE: u32 = 129_264;
 
 /// What doesn't change while the engine runs.
 #[derive(Drop)]
@@ -166,7 +168,8 @@ impl Books {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
+            && are_tokens(request.prompt.as_slice())
     }
 
     /// A number for the request, unless it could never run, or all numbers are used up.
@@ -844,12 +847,14 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
     all
 }
 
+/// Whether these can be a prompt: tokens that the model has, and no rows of images, since no order says yet what is in
+/// an image.
 #[total]
 fn are_tokens(tokens: &[u32]) -> bool
-    ensures { result ≡ tokens_fit tokens.now }
+    ensures { result ≡ prompt_fits tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY {
+        if token >= VOCABULARY || token == IMAGE {
             return false;
         }
     }
