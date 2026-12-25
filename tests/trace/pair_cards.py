@@ -36,6 +36,8 @@ def transcripts():
     for name, count, cpu, denied in [
         ('tp2', 2, 17, None), ('no01', 2, none, (0, 1)), ('no10', 2, none, (1, 0)),
         ('legacy', 4, none, None), ('tp4', 4, none, None),
+        # Rank 0 can reach everybody, but the switch greeting also uses this pair.
+        ('no12', 4, none, (1, 2)),
     ]:
         ask(2, [cpu, 0] if name == 'legacy' else [cpu, 0, count], [])
         for offer in offers[:count]:
@@ -51,6 +53,25 @@ def transcripts():
         ask(4, [1]*count, [2, messages])
         ask(3, [35, 0], [1, 2])
         ask(4, [1]*count, [3, 0])
+        yield result(name)
+
+    # The second mover did not answer. Keep the failure distinct from a bad offer.
+    ask(2, [none, 0, 2], [])
+    ask(3, [], [106, 2, *([0]*105)])
+    ask(4, [1, *offers[0], 2, *([0]*105)], [3, 1, 1, 0])
+    yield result('failed')
+
+    # A bad offer must name the right rank and reason and leave the meeting over.
+    for name, offset, reason in [('rank', 0, 1), ('size', 1, 2), ('first_rail', 13, 3), ('second_rail', 17, 3)]:
+        one = offers[1].copy()
+        length = 4 if reason == 3 else 1
+        if reason == 2:
+            one[offset] += 1
+        else:
+            one[offset:offset+length] = offers[0][offset:offset+length]
+        ask(2, [none, 0, 2], [])
+        ask(4, gather([offers[0], one]), [3, 1, 1, reason])
+        ask(4, [1, 1], [3, 0])
         yield result(name)
 
     # Check that a bad count stops the adapter before it answers a second open.

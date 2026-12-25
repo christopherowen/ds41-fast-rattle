@@ -3,6 +3,7 @@
 
 use super::Cluster;
 use super::ahead::Hints;
+use super::slots::{What, Which};
 use crate::device::Stream;
 use crate::error::Result;
 use crate::memory::Read;
@@ -10,6 +11,7 @@ use cuda_core::DeviceBuffer;
 use ds41_common::Quad;
 use ds41_ring::span::Word;
 use ds41_ring::state::{Control, State};
+use std::rc::Rc;
 
 /// How often a kernel looks for bytes of another rank before it gives up, and for its turn to send.
 pub const LOOKS: u32 = 40_000_000;
@@ -64,7 +66,38 @@ pub enum Bytes<'a> {
     Wide(&'a DeviceBuffer<Quad>),
 }
 
+impl Bytes<'_> {
+    /// How many elements there are, and how many bytes each has.
+    fn count(&self) -> (usize, u32) {
+        match self {
+            Self::Floats(from) => (from.len(), 4),
+            Self::Halves(from) => (from.len(), 2),
+            Self::Bytes(from) => (from.len(), 1),
+            Self::Wide(from) => (from.num_bytes(), 1),
+        }
+    }
+}
+
 impl Cluster {
+    /// The kernels that come now send something. Without this, nobody sees whether they may: see `slots`.
+    pub(super) fn sends(&self, on: &Stream, op: u32, count: usize, width: u32, place: Option<usize>) -> Result<()> {
+        let (watch, what) = (Rc::clone(&self.watch), What::new(op, count, width));
+        on.uses(move |on| watch.note(on, |slots, order, stream| slots.sends(order, stream, what, place)))
+    }
+
+    /// The kernels that have just been launched take something. If `more` come that don't say so, they are on this
+    /// stream too.
+    pub(super) fn takes(&self, on: &Stream, which: Which, more: bool) -> Result<()> {
+        let watch = Rc::clone(&self.watch);
+        on.uses(move |on| watch.note(on, |slots, order, stream| slots.takes(order, stream, which, more)))
+    }
+
+    /// The kernels that come now fill the slot of an operation, so many after the next one.
+    pub(super) fn fills(&self, on: &Stream, ahead: u64) -> Result<()> {
+        let watch = Rc::clone(&self.watch);
+        on.uses(move |on| watch.note(on, |slots, order, stream| slots.fills(order, stream, ahead)))
+    }
+
     pub(super) fn parts(&self) -> Result<Parts<'_>> {
         Ok(Parts { control: self.memory.control()?, state: self.memory.state()?, slab: self.memory.slab()? })
     }
@@ -76,7 +109,8 @@ impl Cluster {
         Ok(())
     }
 
-    /// Rings the bell for `count` elements of `width` bytes. `reserved` is the number of a reservation, or negative.
+    /// Rings the bell for `count` elements of `width` bytes, after `sends` has said so. `reserved` is the number of a
+    /// reservation, or negative.
     pub(super) fn ring(&self, on: &Stream, op: u32, count: usize, width: u32, flags: u32, reserved: i32) -> Result<()> {
         let Parts { control, state, .. } = self.parts()?;
         launch!(self, on, 1 x 1, send.prepare_signal,
@@ -86,27 +120,25 @@ impl Cluster {
 
     /// Puts `bytes` into the next slot with so many blocks, once that is free, and rings its bell for `op`.
     pub(super) fn send(&self, on: &Stream, bytes: Bytes<'_>, blocks: usize, op: u32, flags: u32) -> Result<()> {
+        let (count, width) = bytes.count();
+        self.sends(on, op, count, width, None)?;
         self.wait_for_room(on)?;
         let Parts { state, slab, .. } = self.parts()?;
-        let (count, width) = match bytes {
+        match bytes {
             Bytes::Floats(from) => {
                 launch!(self, on, blocks x 256, stage_floats.prepare_stage_floats, stage_floats(from, &slab, &state));
-                (from.len(), 4)
             }
             Bytes::Halves(from) => {
                 launch!(self, on, blocks x 256, stage_bf16.prepare_stage_bf16, stage_bf16(from, &slab, &state));
-                (from.len(), 2)
             }
             Bytes::Bytes(from) => {
                 launch!(self, on, blocks x 256, stage_bytes.prepare_stage_bytes, stage_bytes(from, &slab, &state));
-                (from.len(), 1)
             }
             Bytes::Wide(from) => {
                 launch!(self, on, blocks x 256, send_wide.prepare_stage_bytes_wide,
                     stage_bytes_wide(from, &slab, &state));
-                (from.num_bytes(), 1)
             }
-        };
+        }
         self.ring(on, op, count, width, flags, -1)
     }
 

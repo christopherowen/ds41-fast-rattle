@@ -4,7 +4,7 @@
 ----
         Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
 =>
-        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { None },
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { Some(End::NoMover) } else { None },
 ----
         Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
 =>
@@ -27,7 +27,7 @@
 ----
                 if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
-                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Yes }
+                if self.send(words.as_slice(), true, most) { Gave::Broken } else { Gave::Yes }
 ----
                 if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
@@ -67,10 +67,204 @@
 ----
             those.push(self.interest(those.len(), file));
 =>
-            those.push(self.interest(0, file));
+            those.push(self.interest(those.len() / 2, file));
 ----
         those.push(self.interest(0, self.pipes.answers));
         for &file in self.links.descriptors() {
 =>
         those.push(self.interest(0, self.pipes.orders));
         for &file in self.links.descriptors() {
+----
+            Fed::More => return Now::Wait,
+=>
+            Fed::More => return Now::Failed(0),
+----
+            Fed::Wrong => return Now::Failed(0),
+=>
+            Fed::Wrong => return Now::Wait,
+----
+            Next::Broken => return Now::Failed(rank),
+=>
+            Next::Broken => return Now::Wait,
+----
+            Next::Nothing => return Now::Wait,
+=>
+            Next::Nothing => return Now::Failed(rank),
+----
+            return Now::Failed(rank);
+        };
+        let news
+=>
+            return Now::Wait;
+        };
+        let news
+----
+        Some(now) if now <= NEVER - limit => now + limit,
+=>
+        Some(now) if now <= NEVER - limit => NEVER,
+----
+        Some(now) if now <= NEVER - limit => now + limit,
+=>
+        Some(now) if now <= NEVER - limit => now,
+----
+        self.due = after(if own { most } else { self.grace });
+=>
+        self.due = after(if own { self.grace } else { most });
+----
+                    self.due = after(self.grace);
+=>
+                    self.due = after(self.limit);
+----
+        self.root.silent()
+
+=>
+        let _ = self.root.silent();
+        Vec::new()
+
+----
+        self.root.least()
+
+=>
+        let _ = self.root.least();
+        None
+
+----
+        self.root.is_idle()
+
+=>
+        !self.root.is_idle()
+
+----
+            Sent::Full => Gave::Full,
+=>
+            Sent::Full => Gave::Yes,
+----
+            Sent::Wrong => Gave::Wrong,
+=>
+            Sent::Wrong => Gave::Full,
+----
+            rank += 1;
+=>
+            rank += 2;
+----
+            News::Failed(rank) => Now::Failed(rank),
+=>
+            News::Failed(_) => Now::Wait,
+----
+                self.links.all_heard();
+                Now::Full
+=>
+                self.links.all_heard();
+                Now::Wait
+----
+                self.grace = grace;
+=>
+                self.grace = most;
+----
+        self.own = own;
+=>
+        self.own = true;
+----
+                    self.own = false;
+=>
+                    self.own = true;
+----
+self.links.pass_on(words, after(self.limit))
+=>
+self.links.pass_on(words, after(self.grace))
+----
+self.links.heard_from(rank, 0, after(self.limit))
+=>
+self.links.heard_from(rank, 0, after(self.grace))
+----
+        if self.root.is_idle() { NEVER } else { self.due }
+=>
+        if self.root.is_idle() { NEVER } else { NEVER }
+----
+limit, grace: limit, due: NEVER, own: false }
+=>
+limit, grace: 0, due: NEVER, own: false }
+----
+Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message,
+=>
+Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
+----
+    let Some(piece) = pipes::take(pipes) else {
+        return Some(End::NoMover);
+=>
+    let Some(piece) = pipes::take(pipes) else {
+        return None;
+----
+        Fed::More => return None,
+=>
+        Fed::More => return Some(End::NoMover),
+----
+        Fed::Wrong => return Some(End::NoMover),
+=>
+        Fed::Wrong => return None,
+----
+    if !links.reply(&encode(reply), after(limit)) {
+        return Some(End::NoLeader);
+=>
+    if !links.reply(&encode(reply), after(limit)) {
+        return None;
+----
+        Did::Done => Some(End::Stopped),
+=>
+        Did::Done => Some(End::NoMover),
+----
+        _ => Some(End::NoMover),
+    }
+}
+=>
+        _ => Some(End::Stopped),
+    }
+}
+----
+        Next::Nothing => return None,
+=>
+        Next::Nothing => return Some(End::NoLeader),
+----
+        Next::Broken => return Some(End::NoLeader),
+=>
+        Next::Broken => return None,
+----
+        Step::Wrong => Some(End::NoLeader),
+=>
+        Step::Wrong => None,
+----
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
+=>
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { None },
+----
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+=>
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoLeader) },
+----
+    let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
+=>
+    let available = if !needs_memory(words.as_slice()) { pipes::available() } else { None };
+----
+        if there[0] {
+=>
+        if there[0] && !there[1] {
+----
+        if there[1] {
+=>
+        if there[1] && !there[0] {
+----
+        let there = wait::ready(&those, NEVER);
+=>
+        let there = wait::ready(&those, limit);
+----
+            wait::Interest { file: leader, events: wait::READABLE },
+=>
+            wait::Interest { file: leader, events: wait::WRITABLE },
+----
+    let words = match links.next(0, after(limit)) {
+=>
+    let words = match links.next(0, NEVER) {
+----
+    let reply = follower.answered(&answer, pipes::available());
+=>
+    let reply = follower.answered(&answer, None);

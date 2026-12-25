@@ -1,0 +1,163 @@
+//! How an answer of `/v1/responses` ends.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.respond.specs use counts_of, finished, fits_in, is_kept, last_word, reason_of, seconds, told_last };
+ghost { from Rattle.answers.specs use Fits };
+
+use crate::{Run, Stored};
+use answers::push_http;
+use answers::response_stream::Output;
+use answers::responses::{push_response, Envelope, Status};
+use answers::usage::Counts;
+use http::Status as Code;
+use job::fault::{code_of, message_of, Fault};
+use replies::has_room;
+use responses::said::said;
+use responses::words::{joined, words};
+use std::vec::Vec;
+use stops::End;
+
+/// The engine's reason why there are no more tokens.
+#[total]
+pub fn reason_of(end: &Option<End>) -> Option<u8>
+    ensures { result ≡ reason_of end.now }
+{
+    match end {
+        None => None,
+        Some(End::Done(code)) => Some(*code),
+        // A request of this interface has no stop sequences.
+        Some(End::Stop(_)) => Some(1),
+    }
+}
+
+/// How the item that is open is called when the answer ends.
+#[total]
+pub fn last_word(status: &Status) -> &'static [u8]
+    ensures { result.now ≡ last_word status.now }
+{
+    match status {
+        Status::Completed => b"completed",
+        _ => b"incomplete",
+    }
+}
+
+/// Whether an answer that ends like this may be stored.
+#[total]
+fn is_kept(status: &Status) -> bool
+    ensures { result ≡ is_kept status.now }
+{
+    matches!(status, Status::Completed | Status::Incomplete)
+}
+
+/// How a stream ends that can't be finished.
+#[total]
+pub fn broken(fault: Fault) -> Status
+    ensures { result ≡ specs.broken fault }
+{
+    Status::Failed(words(b"server_error"), words(message_of(fault)))
+}
+
+/// What a client gets that waits for the whole answer, or that has nothing yet.
+#[total]
+pub fn told_fault(fault: Fault) -> Vec<u8>
+    ensures { result ≡ specs.told_fault fault }
+{
+    match fault {
+        Fault::Refused => {
+            let message = b"Engine busy or admission rejected";
+            said(Code::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
+        }
+        _ => said(Code::Internal, b"server_error", None, Some(code_of(fault)), message_of(fault)),
+    }
+}
+
+/// The last thing that a client gets.
+#[total]
+fn push_last(
+    out: &mut Vec<u8>,
+    streams: bool,
+    envelope: &Envelope,
+    status: &Status,
+    when: u64,
+    output: &Output,
+    counts: &Option<Counts>,
+)
+    requires { Fits counts.now }
+    ensures { out.new ≡ out.old ++ told_last streams envelope.now status.now when output.now counts.now }
+{
+    if streams {
+        output.finish(out, envelope, status, when, counts);
+        return;
+    }
+    let mut body = Vec::new();
+    push_response(&mut body, envelope, status, when, output.items.as_slice(), counts);
+    push_http(out, &body);
+}
+
+/// All items of both lists.
+#[total]
+fn with_items(items: Vec<Vec<u8>>, more: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ items ++ more.now }
+{
+    let mut all = items;
+    for item in more {
+        all.push(words(item));
+    }
+    all
+}
+
+impl Run {
+    /// What the answer used.
+    #[total]
+    fn counts(&self) -> Counts
+        ensures { result ≡ counts_of self.now }
+    {
+        let cached = match self.cached {
+            Some(cached) => cached,
+            None => 0,
+        };
+        Counts { prompt: self.prompt, cached, written: self.text.run.used, thought: Some(self.text.run.thought) }
+    }
+
+    /// The time in seconds since 1970: when the response was made, and so much later.
+    #[total]
+    fn seconds(&self, now: u64) -> u64
+        ensures { result ≡ seconds self.now now }
+        ensures later { self.now.envelope.created ≤ result }
+    {
+        let began = match self.began {
+            Some(began) => began,
+            None => now,
+        };
+        let (created, gone) = (self.envelope.created, now.saturating_sub(began) / 1_000_000);
+        if u64::MAX - created < gone { u64::MAX } else { created + gone }
+    }
+
+    /// The end of the answer, and what has to be stored.
+    ///
+    /// `same`: it is stored just as the client is told.
+    #[total]
+    pub(crate) fn finish(self, status: Status, now: u64, out: &mut Vec<u8>) -> Option<Stored>
+        ensures tells { out.new ≡ out.old ++ (finished self status now).0 }
+        ensures stores { result ≡ (finished self status now).1 }
+    {
+        let (when, counts) = (self.seconds(now), Some(self.counts()));
+        let Run { mut envelope, streams, output, items, room, .. } = self;
+        let mut stored = None;
+        if envelope.store && is_kept(&status) {
+            let mut body = Vec::new();
+            push_response(&mut body, &envelope, &status, when, output.items.as_slice(), &counts);
+            let all = with_items(items, output.items.as_slice());
+            if has_room(room, &all, body.len() as u64) {
+                stored = Some(Stored { id: joined(b"resp_", &envelope.id, b""), body, items: all });
+            } else {
+                envelope.store = false;
+                envelope.ignored.push(words(b"store"));
+            }
+        } else {
+            envelope.store = false;
+        }
+        push_last(out, streams, &envelope, &status, when, &output, &counts);
+        stored
+    }
+}

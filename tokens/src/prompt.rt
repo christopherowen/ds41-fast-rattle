@@ -7,14 +7,16 @@ ghost {
         bytes_for_grammar, ends_right, first_token, has_controls, is_image, is_token, many, part_tokens, places,
         prompt_tokens, with_images
 };
+ghost { from Rattle.tokens.specs.Before use Knows };
 ghost { from Rattle.tokens.specs.Vocabulary use find, known };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
 
+use crate::before::{bytes_of, Before};
 use crate::decode::{DSML, THINK_END};
 use crate::utf8::characters;
-use crate::vocabulary::{known, same, Listed, Name, Vocabulary};
+use crate::vocabulary::{known, same, Name, Vocabulary};
 use std::vec::Vec;
 
 /// A part of a prompt. If it is `special`, it is the text of a special token. No other part gives one.
@@ -53,27 +55,13 @@ const START: [char; 21] =
 /// `<｜end▁of▁sentence｜>`
 const END: [char; 19] = ['<', '｜', 'e', 'n', 'd', '▁', 'o', 'f', '▁', 's', 'e', 'n', 't', 'e', 'n', 'c', 'e', '｜', '>'];
 
-#[total]
-fn find(list: &[Listed], text: &[char]) -> Option<u32>
-    ensures { result ≡ find list.now text.now }
-{
-    let mut at = 0;
-    while at < list.len() {
-        if same(&list[at].text, text) {
-            return Some(list[at].id);
-        }
-        at += 1;
-    }
-    None
-}
-
 impl Vocabulary {
     /// The ID of the special token with this text.
     #[total]
     pub fn special(&self, text: &[char]) -> Option<u32>
         ensures { result ≡ find self.now.specials text.now }
     {
-        find(&self.specials, text)
+        self.specials.find(text)
     }
 
     /// Whether `｜DSML｜` and `</think>` are special tokens. Reading tool calls needs both.
@@ -143,13 +131,23 @@ impl Vocabulary {
     pub fn push_part(&self, part: &Part, tokens: &mut Vec<u32>)
         ensures { tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
     {
+        self.push_known_part(part, &mut Before::new(part.text.len()), tokens);
+    }
+
+    /// The same, for one of several parts.
+    #[total]
+    fn push_known_part(&self, part: &Part, before: &mut Before, tokens: &mut Vec<u32>)
+        requires { Knows self.now before.old }
+        ensures { tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
+        ensures knows { Knows self.now before.new }
+    {
         if part.special {
             if let Some(id) = self.special(&characters(&part.text)) {
                 tokens.push(id);
                 return;
             }
         }
-        self.push_text(&part.text, tokens);
+        self.push_known_text(&part.text, before, tokens);
     }
 
     /// The tokens of a prompt.
@@ -158,9 +156,10 @@ impl Vocabulary {
         ensures { result ≡ prompt_tokens self.now parts.now }
     {
         let mut tokens = Vec::new();
+        let mut before = Before::new(bytes_of(parts));
         let mut at = 0;
         while at < parts.len() {
-            self.push_part(&parts[at], &mut tokens);
+            self.push_known_part(&parts[at], &mut before, &mut tokens);
             at += 1;
         }
         tokens
@@ -190,6 +189,7 @@ impl Vocabulary {
         }
         let mut tokens = Vec::new();
         let mut starts = Vec::new();
+        let mut before = Before::new(bytes_of(parts));
         let mut at = 0;
         while at < parts.len() {
             let part = &parts[at];
@@ -201,7 +201,7 @@ impl Vocabulary {
                 starts.push(tokens.len());
                 push_image(size, &mut tokens);
             } else {
-                self.push_part(part, &mut tokens);
+                self.push_known_part(part, &mut before, &mut tokens);
             }
             at += 1;
         }
@@ -213,14 +213,14 @@ impl Vocabulary {
 }
 
 #[total]
-fn is_image(part: &Part) -> bool
+pub(crate) fn is_image(part: &Part) -> bool
     ensures { result ≡ is_image part.now }
 {
     part.special && same(&characters(&part.text), &IMAGE)
 }
 
 #[total]
-fn push_image(size: u32, tokens: &mut Vec<u32>)
+pub(crate) fn push_image(size: u32, tokens: &mut Vec<u32>)
     ensures { tokens.new ≡ tokens.old ++ many size }
 {
     let mut left = size;

@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 use Rattle.orders.crate.needs {𝓁} as goal
 from Rattle.orders.crate.proofs.Again use
     answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
@@ -245,6 +246,36 @@ take-returns-clause-each_answer it answer rest fits sized same =
         ∙ ap (read_answer (answer_kind answer)) after ∙ answer_again answer fits sized in
     ap (λ those. Taken.Whole those it.size.result) found
       ∙ ap (Taken.Whole answer) (size ∙ sym (size_of answer))
+
+-- The second word of the head, read from its bytes.
+second_word : (from_ words : List ℕ) → 8 < suc (length from_) → take 8 from_ ≡ bytes words → get_or words 1 0 < 4294967296
+    → of_little_endian (take 4 (drop 4 from_)) ≡ get_or words 1 0
+second_word (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) (one ∷ two ∷ more) _ same small =
+    let first : e ≡ two % 256 = grind only same in
+    let second : f ≡ two / 256 % 256 = grind only same in
+    let third : g ≡ two / 256 / 256 % 256 = grind only same in
+    let fourth : h ≡ two / 256 / 256 / 256 % 256 = grind only same in
+    omega only (first, second, third, fourth, small)
+second_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) [ _ ] _ same _ = absurd (grind only same)
+second_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) [] _ same _ = absurd (grind only same)
+second_word [ _, _, _, _, _, _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _, _, _, _, _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _, _, _, _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _, _, _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _, _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _, _ ] _ long _ _ = absurd (omega only long)
+second_word [ _ ] _ long _ _ = absurd (omega only long)
+second_word [] _ long _ _ = absurd (omega only long)
+
+pub take-returns-then-len-size-clause-as_announced : goal.take-returns-then-len-size-clause-as_announced-goal
+take-returns-then-len-size-clause-as_announced it count is =
+    let from_ = it.args.from.now in
+    let long : 8 < suc (length from_) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let at : it.at-count.result ≡ get_or it.in-Some.field-0 1 0 =
+      it.at-count.ensures.value ∙ ap (λ words. get_or words 1 0) it.as_slice.ensures.value in
+    let front = sym it.split_at.ensures.front ∙ it.from_bytes-head.ensures.only_these _ it.in-Some.is in
+    let second = second_word from_ it.in-Some.field-0 long front (omega only (at, it.if-count-gt16777216.is)) in
+    grind only (is, it.size.is, at, second, long)
 
 pub take-returns-clause-an_answer : goal.take-returns-clause-an_answer-goal
 take-returns-clause-an_answer it answer count is =

@@ -184,6 +184,7 @@ pub mod projections {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * rows, weights.len() == 122880, mixes.len() == 24 * rows,
+        rows <= 32 * grid.x,
     ))]
     pub fn project_many_wide(
         streams: &[u128], weights: &[u128], mut mixes: DisjointSlice<f32>, rows: u32, epsilon: f32,
@@ -210,6 +211,7 @@ pub mod projections {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * rows, weights.len() == 61440, mixes.len() == 24 * rows,
+        rows <= 32 * grid.x,
     ))]
     pub fn project_many_rows(
         streams: &[u128], weights: &[u128], mut mixes: DisjointSlice<f32>, rows: u32, epsilon: f32,

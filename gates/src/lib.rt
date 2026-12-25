@@ -1,0 +1,57 @@
+//! Compressor gate matrices and their FP32 scores in `mover/src/layers/attention/entries.rs`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+/// Scores per token for a DS41PACK compressor.wgate.weight, or zero for an invalid descriptor.
+/// Kind 1 is BF16. Projected and columns are the two extents in file order.
+#[total]
+pub fn width(kind: u32, dimensions: u32, projected: u64, columns: u64) -> u32
+    ensures { result ≡ specs.width kind dimensions projected columns }
+    ensures valid {
+        0 < result → (kind ≡ 1) × (dimensions ≡ 2) × (columns ≡ 5120) × (result ≡ projected)
+    }
+{
+    if dimensions != 2 || kind != 1 || columns != 5120 {
+        return 0;
+    }
+    if projected == 1 || projected == 512 { projected as u32 } else { 0 }
+}
+
+/// A half-open byte range relative to the base of the score buffer.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Rows start..end in a buffer with room for capacity rows. Empty ranges are valid at either boundary.
+#[total]
+pub fn span(width: u32, start: u32, end: u32, capacity: u32) -> Option<Span>
+    ensures { result ≡ specs.span width start end capacity }
+    ensures inside {
+        (s : _) → result ≡ Some s →
+            (start ≤ end) × (end ≤ capacity) × (s.start ≤ s.end) × (s.end ≤ 2048 * capacity)
+    }
+    ensures exact {
+        (s : _) → result ≡ Some s →
+            (width ≡ 1 → s.start + 4 * (end - start) ≡ s.end) ×
+            (width ≡ 512 → s.start + 2048 * (end - start) ≡ s.end)
+    }
+    ensures each {
+        (s : _) → result ≡ Some s → (row : ℕ) → start ≤ row → row < end →
+            (width ≡ 1 → (s.start ≤ 4 * row) × (4 * row + 4 ≤ s.end)) ×
+            (width ≡ 512 → (s.start ≤ 2048 * row) × (2048 * row + 2048 ≤ s.end))
+    }
+{
+    if start > end || end > capacity {
+        return None;
+    }
+    if width == 1 {
+        Some(Span { start: start as u64 * 4, end: end as u64 * 4 })
+    } else if width == 512 {
+        Some(Span { start: start as u64 * 2048, end: end as u64 * 2048 })
+    } else {
+        None
+    }
+}

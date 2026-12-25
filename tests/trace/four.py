@@ -7,13 +7,18 @@ pipes as the engine's processes let them.
 FOLDER is what `four.sh` fills. The package `cards` decides here what each mover gets next, as it does in the engine:
 `cards_run` asks it. KIND is
 
-- `start`: the mover itself starts, does nothing, and stops.
+- `start`: the mover itself starts, does nothing, and stops. Then it may have nothing open any more at the network cards.
+- `wrong`: each order of the start comes twice, and an exchange fails. Nothing may go on after that.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
+- `refused`: `ringed` uses the ring in ways in which a rank could write into a slot that another one still reads. The
+  movers have to see that before anything goes out.
 - `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
   Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
   the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
   ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
+  With SHARES=FOLDER the kernels run too that put rows of all ranks together, and `shares.py` compares them with
+  ds41-fast's: FOLDER gets what each had and made, in `shares0` to `shares3`.
 - `digests`: `digests` runs such a prompt twice, each time with the token that comes after it, and `first.py` of
   `tests/digests` has to find that all ranks agree. Then a number changes on one rank, and it has to find that place.
   These prompts have SEED tokens, or 4. LOGS=FOLDER gets what the ranks wrote: `case0.0` to `case0.3` are
@@ -152,17 +157,19 @@ def reason(answer):
     return struct.pack(f'<{len(answer) - 3}I', *answer[3:])[:answer[2]].decode()
 
 def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None, most=16384,
-         tables={}, logs=None):
+         tables={}, logs=None, again=None, left=False):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
     step at which its process dies. `rails` has the names of a rank's cards, or in a ring of cables what alters its
     map. No pass has more than `most` rows, and `tables` has the folders of ranks whose tables are elsewhere. An order
-    may be a function of the last answer. The folder `logs` gets what each rank wrote."""
+    may be a function of the last answer. The folder `logs` gets what each rank wrote. The order `again` of the start comes
+    twice. With `left`, nothing may be open at the network cards at the end."""
     def how(rank):
         if program == 'ringed': return [] if os.environ.get('WHOLE') else ['bare']
         return [f'{folder}/tables/engram_hash_meta_1214.bin', tables.get(rank, f'{folder}/tables')]
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
-    ranks = [Rank(rank, place, program, how(rank), {**settings, **each.get(rank, {})}) for rank in range(4)]
+    calls = [{'RING_TRACE': f'{place}/calls{rank}'} if left else {} for rank in range(4)]
+    ranks = [Rank(rank, place, program, how(rank), {**settings, **calls[rank], **each.get(rank, {})}) for rank in range(4)]
     step, last, outcome = 0, [None] * 4, None
     def all_do(messages, patience=PATIENCE):
         nonlocal step, last
@@ -188,7 +195,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     if cables: say = [rank.decides.open_cables(map_of(rank.rank)) for rank in ranks]
     else: say = [rank.decides.open(**rails.get(rank.rank, {})) for rank in ranks]
     while outcome is None:
-        answers = all_do([struct.pack(f'<{len(words)}I', *words) for words in say])
+        messages = [struct.pack(f'<{len(words)}I', *words) for words in say]
+        answers = all_do(messages)
+        if words_of(messages[0][:4])[0] == again: answers = all_do(messages)
         told = [list(rank.decides.tell(answer or [])) for rank, answer in zip(ranks, answers)]
         if change: change(step, told)
         heard = [rank.decides.hear([word for one in told for word in one]) for rank in ranks]
@@ -216,6 +225,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
             rank.run.wait()
         rank.decides.end()
     said = [rank.why() for rank in ranks]
+    if left and outcome[0] == 'stopped':
+        ends = [open(call['RING_TRACE']).read().rstrip().rpartition('\n')[2] for call in calls]
+        if any(set(re.findall(r'=(\d+)', end)) != {'0'} for end in ends): outcome = 'open at the end', ends
     if 'SAID' in os.environ:
         with open(os.environ['SAID'], 'a') as file:
             for rank in ranks:
@@ -242,6 +254,13 @@ def judge(what, fine, result):
     if not fine or os.environ.get('LOUD'):
         for rank in range(4): print(f'      rank {rank}: {last[rank]!r}, {said[rank]!r}')
     sys.stdout.flush()
+
+def fetched(trace):
+    """How many kernels that wait got weights to read ahead. `ringed` has these in the only buffer of 20 MiB. `go_on_fetching` has
+    what is left of a hint that another one began."""
+    said = open(trace).read()
+    weights, = re.findall(r'^allocate device (\w+) 20971520$', said, re.M)
+    return len(re.findall(rf'^launch (?!go_on_fetching)\w+ .*\b{weights}\b', said, re.M))
 
 class Slots:
     """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, or the one in `tokens`,
@@ -305,16 +324,45 @@ def other_rows(got, should, lines):
 
 if kind == 'start':
     for turn in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1):
-        result = four('mover', {'RING_SEED': str(turn), 'RING_DELAY': str([0, 30, 300][turn % 3])})
+        result = four('mover', {'RING_SEED': str(turn), 'RING_DELAY': str([0, 30, 300][turn % 3])}, left=True)
         judge('four movers start and stop', result[0] == ('stopped', 1) and result[2] == [0] * 4, result)
     # Without messages between the ranks, none of them uses any, whoever lacks them. SparkNet has them, or it fails.
     if not cables:
         result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}})
         judge('rank 2 has no messages', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
+elif kind == 'wrong':
+    # Order 34 connects the cards, which is refused by a card that is connected already.
+    for order, state in [(36 if cables else 33, 'is open'), (34, None), (35, 'runs')]:
+        result = four('ringed', again=order)
+        judge(f'order {order} comes twice', result[0][0] == 'stop' and None not in result[2] and
+              (state is None or result[1] == [f"order {order} doesn't come here: the ring {state}"] * 4), result)
+    result = four('ringed', {**LIVE, 'EXAM': 'error'}, orders=[message(WARM)])
+    judge('an exchange fails', result[0] == ('failed', [0, 1, 2, 3]) and
+          all('what runs meanwhile failed' in it for it in result[1]), result)
 elif kind == 'exam':
-    result = four('ringed', LIVE, orders=[message(WARM)])
-    judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+    with tempfile.TemporaryDirectory() as launches:
+        os.environ.setdefault('TRACE_OUT', f'{launches}/{{rank}}.txt')
+        result = four('ringed', LIVE, orders=[message(WARM)])
+        judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+        if result[0][0] == 'stopped' and not os.environ.get('WHOLE'):
+            hints = [(int(re.search(r'(\d+) with hints', result[3][rank])[1]), fetched(os.environ['TRACE_OUT'].replace('{rank}', str(rank))))
+                     for rank in range(4)]
+            judge(f'hints given, and kernels that got one: {hints}', all(given == got for given, got in hints), result)
     print('\n'.join(result[3]))
+elif kind == 'refused':
+    # The first one is what the exam did until 24 December. In the others small bands are added up one band later.
+    late = 'operation {} on the ring, {}, would come into the slot of operation {}, {}, which another rank may still'
+    small, few = 'a band of 5120 x 4 bytes', 'a gather of 100 x 1 bytes'
+    for bands, why in [('600+7,4+2', late.format(4, few, 1, 'a band of 768000 x 4 bytes')),
+                       # The exam does all twice, and only the second time there is something in the slot.
+                       ('4*4', late.format(4, small, 1, small)), ('4*3', late.format(5, small, 2, small)),
+                       ('600*3,4', None)]:
+        # All see it, unless the others are gone before: then a rank only says that nothing comes from them. That takes
+        # seconds of the slow clock, so it is not as slow as in the exam.
+        result = four('ringed', {**LIVE, 'EXAM': f'bands:{bands}', 'RING_SLOW': '20'}, orders=[message(WARM)])
+        fine = result[0][0] == 'stopped' and result[2] == [0] * 4 if why is None else \
+            result[0] == ('failed', [0, 1, 2, 3]) and result[2] == [1] * 4 and any(why in it for it in result[1])
+        judge(f'the bands {bands}', fine, result)
 elif kind == 'prompt':
     # The kernels of the experts and of the attention's last product don't run here: `sends.cpp` stands in for their
     # sends and does nothing else of them. So this doesn't show that the real ones send.
@@ -323,7 +371,11 @@ elif kind == 'prompt':
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
-    result = four('mover', LIVE | FLAGS, RAN, orders=orders)
+    kernels, each = LIVE | FLAGS, {rank: dict(RAN.get(rank, {})) for rank in range(4)}
+    if 'SHARES' in os.environ:
+        kernels['TRACE_LIVE'] += ',pack_best,unpack_best,unpack_rows,unpack_word_rows'
+        for rank in range(4): each[rank]['TRACE_SHARES'] = f'{rank}:{os.environ["SHARES"]}/shares{rank}'
+    result = four('mover', kernels, each, orders=orders)
     judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
           result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'digests':

@@ -1,0 +1,87 @@
+        if below(middle, chance, degree) {
+=>
+        if !below(middle, chance, degree) {
+----
+        one * one * one <= chance * 32768
+=>
+        one * one * one < chance * 32768
+----
+Runs { mean: 1_610_612_736 }
+=>
+Runs { mean: 1_073_741_824 }
+----
+self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
+=>
+self.mean = (3 * self.mean + run(chances, checked, accepted)) / 5;
+----
+self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
+=>
+self.mean = (4 * self.mean + run(chances, accepted, checked)) / 5;
+----
+    let shown = lesser(checked, drafted);
+=>
+    let shown = drafted;
+----
+    if right < shown || RUN <= shown {
+=>
+    if right <= shown || RUN <= shown {
+----
+root(lesser(chances[drafted as usize - 1], SURE), drafted)
+=>
+root(lesser(chances[drafted as usize - 1], SURE), 1)
+----
+            lesser(last, chances[at as usize])
+=>
+            chances[at as usize]
+----
+        run += last as u64 * ONE / base as u64;
+=>
+        run += last as u64;
+----
+accepted: lesser(accepted, count) };
+=>
+accepted };
+----
+        if self.outcomes.len() < self.room {
+=>
+        if self.outcomes.len() <= self.room {
+----
+if self.next == 0 { self.room - 1 } else { self.next - 1 }
+=>
+if self.next == 0 { self.room - 1 } else { self.next }
+----
+count as u64 <= outcome.accepted as u64 + 1 {
+=>
+count as u64 <= outcome.accepted as u64 {
+----
+if risked == 0 { before }
+=>
+if risked == 0 { 0 }
+----
+((2 * prior as u64 + count * survives as u64) / (2 + count)) as u32
+=>
+((prior as u64 + count * survives as u64) / (1 + count)) as u32
+----
+        self.passes = lesser(self.passes + 1, 8);
+=>
+        self.passes = lesser(self.passes + 1, 7);
+----
+        8 <= self.passes || self.copies.all_right()
+=>
+        8 <= self.passes && self.copies.all_right()
+----
+            if 2 <= count && tokens * next < expected * time {
+=>
+            if 2 <= count && tokens * time < expected * next {
+----
+            last = lesser(last, self.copies.blend(prior, survives));
+=>
+            last = self.copies.blend(prior, survives);
+----
+    } else if count <= 4 {
+=>
+    } else if count < 4 {
+----
+if at <= 2048 { 0 } else { lesser(at - 2048, 30720) }
+=>
+if at <= 2048 { 0 } else { lesser(at - 2048, 30721) }

@@ -11,12 +11,12 @@
   },
   "rattle-arm64": {
     "url": "https://github.com/christopherowen/rattle-arm64",
-    "revision": "23b448620c729301b5efaffd73c5bef581e1f254",
+    "revision": "ca55fa9e861a083023a87c0baeec9cf5bb260c86",
     "use": "The verified ARM64 Linux backend, in rattle/ports/arm64."
   },
   "cuda-rust": {
     "url": "https://github.com/christopherowen/cuda-rust",
-    "revision": "c7da8e0677654f18b31f2c091b32d70a42ca5970",
-    "use": "cuda-oxide, which compiles the kernels, with our proof rules for mma, for indices of several digits, for writes after a barrier, and for lanes that have to meet."
+    "revision": "a3de5adfd6c619872c91ee69d6e733621785795f",
+    "use": "cuda-oxide, which compiles the kernels, with our proof rules for mma, for indices of several digits, for writes after a barrier, for lanes that have to meet, with cubins in the program, with contracts that name the number of blocks, and with closures that are always inlined."
   }
 }

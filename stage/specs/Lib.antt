@@ -68,6 +68,14 @@ abbrev pub all_mapped : Stage → (pages : List ℕ) → Bool
 all_mapped _ [] = true
 all_mapped stage (page ∷ rest) = has_memory stage page && all_mapped stage rest
 
+abbrev pub tables_mapped : Stage → List (List ℕ) → Bool
+tables_mapped _ [] = true
+tables_mapped stage (table ∷ rest) = all_mapped stage table && tables_mapped stage rest
+
+abbrev pub pages_mapped : Stage → List Rows → Bool
+pages_mapped _ [] = true
+pages_mapped stage (part ∷ rest) = tables_mapped stage part.tables && pages_mapped stage rest
+
 abbrev pub copies_there : Stage → List Copied → Bool
 copies_there _ [] = true
 copies_there stage (copied ∷ rest) =
@@ -132,8 +140,8 @@ cut_known half one known =
 
 abbrev pub may_cut : Cut → Known → Bool
 may_cut one known =
-    leb one.length known.length && (leb one.rows known.rows
-      && (eqb one.rows 0 || (eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows))))
+    (eqb known.kept 0 || ltb 0 one.length) && (leb one.length known.length && (leb one.rows known.rows
+      && (eqb one.rows 0 || (eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows)))))
 
 abbrev pub cut : Cut → Stage → Option Stage
 cut one stage =
@@ -402,7 +410,7 @@ fork_takes (some forked) work =
 
 abbrev pub tokens_fit : List ℕ → Bool
 tokens_fit [] = true
-tokens_fit (token ∷ rest) = (ltb token 129280 && not (eqb token 129264)) && tokens_fit rest
+tokens_fit (token ∷ rest) = ltb token 129280 && tokens_fit rest
 
 abbrev pub tables_there : Stage → List (List ℕ) → Bool
 tables_there _ [] = true

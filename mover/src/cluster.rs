@@ -7,6 +7,7 @@
 //! - `launches` has what most launches need, and the kernels that send and wait.
 //! - `sums` has the sums, and `moves` the gathers, the swaps and the bands of long prompts.
 //! - `ahead` has what the kernels that wait read into the cache.
+//! - `slots` sees that nothing is sent into a slot that another rank may still read.
 //!
 //! The memory is made with the weights. Then `meet` carries out the orders of `cards`, which connect the ranks. If
 //! anything goes wrong, the ring stops, and each call from then on fails with the reason.
@@ -14,6 +15,7 @@
 mod ahead;
 mod launches;
 mod moves;
+mod slots;
 mod sums;
 
 use crate::cards::{Answer, Order};
@@ -35,11 +37,13 @@ use mover_ring::map::{self, Map, Speed};
 use mover_ring::mesh::{Mesh, Opened};
 use mover_ring::serve::Cpus;
 use mover_ring::slab::Slab;
+use slots::Watch;
 use std::cell::{Cell, RefCell};
 use std::mem::replace;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Acquire;
 
 /// `kRingFlagInlineHint`, which only the CPU looks at.
 const INLINE_HINT: u32 = 1 << 2;
@@ -81,6 +85,7 @@ pub struct Cluster {
     slab: Arc<Slab>,
     stage: RefCell<Stage>,
     ahead: Ahead,
+    watch: Rc<Watch>,
     /// The kernel that adds up a single row waits by itself.
     waits: Cell<bool>,
 }
@@ -98,6 +103,7 @@ impl Cluster {
             slab,
             stage: RefCell::new(Stage::Closed),
             ahead: Ahead::new(device)?,
+            watch: Rc::default(),
             waits: Cell::new(false),
         })
     }
@@ -260,14 +266,16 @@ impl Ring for Cluster {
     ) -> Result<()> {
         self.together(|| {
             meanwhile.map_or(Ok(()), |run| run(on))?;
-            self.take_sum(on, values, halves, self.ahead.take())
+            self.take_sum(on, values, halves, self.ahead.take())?;
+            self.takes_placed(on, Sent::Placed { halves }, values.len(), false)
         })
     }
 
     fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.together(|| {
             meanwhile.map_or(Ok(()), |run| run(on))?;
-            self.take_two_waves(on, values)
+            self.take_two_waves(on, values)?;
+            self.takes_placed(on, Sent::TwoWaves, values.len(), false)
         })
     }
 
@@ -276,27 +284,37 @@ impl Ring for Cluster {
     }
 
     fn sum_waves(
-        &self, on: &Stream, values: &mut Write<'_, f32>, _halves: bool, meanwhile: Meanwhile<'_>,
+        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
     ) -> Result<()> {
         self.together(|| {
             meanwhile.map_or(Ok(()), |run| run(on))?;
-            self.take_four_waves(on, values)
+            self.take_four_waves(on, values)?;
+            self.takes_placed(on, Sent::Waves { halves }, values.len(), false)
         })
     }
 
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         self.together(|| {
-            self.wait_for_rows(on, rows.scale.len(), sent)?;
-            self.mix(on, sent, rows)
+            let count = rows.scale.len();
+            self.wait_for_rows(on, count, sent)?;
+            self.mix(on, sent, rows)?;
+            self.takes_placed(on, sent, count * HIDDEN, false)
         })
     }
 
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
-        self.together(|| self.wait_for_placed(on, values, Sent::placed(way)))
+        self.together(|| {
+            self.wait_for_placed(on, values, Sent::placed(way))?;
+            self.takes_placed(on, Sent::placed(way), values, true)
+        })
     }
 
     fn sum_and_mix_draft(&self, on: &Stream, way: Way, rows: DraftMixing<'_>) -> Result<()> {
-        self.together(|| self.mix_draft(on, Sent::placed(way), rows))
+        self.together(|| {
+            let values = rows.drafts * rows.length * HIDDEN;
+            self.mix_draft(on, Sent::placed(way), rows)?;
+            self.takes_placed(on, Sent::placed(way), values, false)
+        })
     }
 
     fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
@@ -388,8 +406,9 @@ impl Ring for Cluster {
     fn check(&self) -> Result<()> {
         match &*self.stage.borrow() {
             // This also asks the threads that pass things on for other ranks.
-            Stage::Running(mesh) => Ok(mesh.is_well()?),
-            _ => Ok(self.slab.is_well()?),
+            Stage::Running(mesh) => mesh.is_well()?,
+            _ => self.slab.is_well()?,
         }
+        self.watch.has_begun(self.device.order(), self.slab.control().begun.load(Acquire))
     }
 }

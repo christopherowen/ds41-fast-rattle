@@ -29,10 +29,12 @@
 #   DS41_PORT            rank 0 serves HTTP here, on 127.0.0.1   (8199)
 #   DS41_MIN_FREE_MIB    a rank ends when less memory is free    (3072)
 #   DS41_KV_FLOOR_MIB    no memory for tokens if less was free   (4096)
-#   DS41_PIN_CPU         the CPU of the mover's thread           (none)
+#   DS41_PIN_CPU         the CPU of the mover's thread, or none  (5, a fast one, as in ds41-fast)
 #   DS41_PREFIX_CHAIN_MAX       parked slots of a conversation   (4)
 #   DS41_PREFIX_CKPT_HOST_MIB   memory for all checkpoints       (256)
 #   DS41_PREBOOT_COMPACT        gives caches back before (0, 1)  (1, needs sudo without a password, else it is skipped)
+#   DS41_RAISE_MEMLOCK   if a node lets a session lock little memory, each rank gets more for itself alone, with
+#                        `sudo -n prlimit` (0, 1). Nothing on the node changes for good      (0; 1 needs sudo without a password)
 #   DS41_CUDA_LIB_DIR    where CUDA's libraries are              (/usr/local/cuda/lib64)
 #   DS41_RUN_DIR         logs and pid files                      (~/.cache/ds41-rattle)
 #   DS41_HEALTH_TIMEOUT  seconds until it has to answer          (900)
@@ -79,10 +81,11 @@ DS41_MAX_MODEL_LEN="${DS41_MAX_MODEL_LEN:-1048576}"
 DS41_PORT="${PORT:-${DS41_PORT:-8199}}"
 DS41_MIN_FREE_MIB="${DS41_MIN_FREE_MIB:-3072}"
 DS41_KV_FLOOR_MIB="${DS41_KV_FLOOR_MIB:-4096}"
-DS41_PIN_CPU="${DS41_PIN_CPU:-none}"
+DS41_PIN_CPU="${DS41_PIN_CPU:-5}"
 DS41_PREFIX_CHAIN_MAX="${DS41_PREFIX_CHAIN_MAX:-4}"
 DS41_PREFIX_CKPT_HOST_MIB="${DS41_PREFIX_CKPT_HOST_MIB:-256}"
 DS41_PREBOOT_COMPACT="${DS41_PREBOOT_COMPACT:-1}"
+DS41_RAISE_MEMLOCK="${DS41_RAISE_MEMLOCK:-0}"
 DS41_CUDA_LIB_DIR="${DS41_CUDA_LIB_DIR:-/usr/local/cuda/lib64}"
 DS41_HEALTH_TIMEOUT="${DS41_HEALTH_TIMEOUT:-900}"
 
@@ -98,6 +101,7 @@ between DS41_KV_FLOOR_MIB 3072 4194304
 between DS41_PREFIX_CHAIN_MAX 0 4294967295
 between DS41_PREFIX_CKPT_HOST_MIB 0 4294967295
 between DS41_PREBOOT_COMPACT 0 1
+between DS41_RAISE_MEMLOCK 0 1
 between DS41_HEALTH_TIMEOUT 1 86400
 between DS41_SPARKNET_QP_TIMEOUT 1 31
 [[ "$DS41_SPARKNET_PROXY_CPU" =~ ^[A-Za-z0-9,-]+$ ]] || die "DS41_SPARKNET_PROXY_CPU has to be a word like fast, or a CPU"
@@ -128,7 +132,10 @@ if [[ "$DS41_RANKS" == 2 ]]; then
   # links::meet reserves the ports above the leader for the rank connections.
   (( ${LEADER##*:} <= 65371 )) || die "the leader port must be at most 65371"
 fi
-[[ "$DS41_VERBS" =~ ^([A-Za-z0-9_]+):([0-9]{1,3}),([A-Za-z0-9_]+):([0-9]{1,3})$ ]] || die "DS41_VERBS has to be like rocep1s0f0:3,roceP2p1s0f0:3"
+# The two-rank preview accepts the same card names as cards::name_fits.
+card_name='[A-Za-z0-9_]+'
+if [[ "$DS41_RANKS" == 2 ]]; then card_name='[A-Za-z0-9_.-]+'; fi
+[[ "$DS41_VERBS" =~ ^($card_name):([0-9]{1,3}),($card_name):([0-9]{1,3})$ ]] || die "DS41_VERBS has to be like rocep1s0f0:3,roceP2p1s0f0:3"
 CARD="${BASH_REMATCH[1]}" OTHER_CARD="${BASH_REMATCH[3]}" GID="${BASH_REMATCH[2]}"
 # The mover uses one index for both cards.
 [[ "$GID" == "${BASH_REMATCH[4]}" ]] || die "both cards in DS41_VERBS need the same index"
@@ -176,9 +183,22 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/ds41-start.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # ## Before the start
+#
+# The network cards need memory that stays where it is, and Linux lets a session lock 8 MiB if nobody has set more. Each
+# rank has a session of SSH of its own, so it doesn't help to raise the limit in the shell that runs this. A rank without
+# it would only fail after it has loaded its weights.
+MEMLOCK='
+may_lock() {
+  local why="DS41_RAISE_MEMLOCK=1 lets each rank raise that for itself alone, if sudo needs no password"
+  [ "$(ulimit -l)" != unlimited ] || return 0
+  ! ulimit -l unlimited 2>/dev/null || return 0
+  [ "$1" != 1 ] || why="sudo -n prlimit did not raise it: $(sudo -n prlimit --memlock=unlimited:unlimited --pid $$ 2>&1 </dev/null)"
+  [ "$(ulimit -l)" = unlimited ] || fail "a session of $(id -un) may lock only $(ulimit -l) KiB of memory here, and the network cards need more (ulimit -l). $why"
+}
+'
 
-CHECK='RUN_DIR_IN="$1"; RANK="$2"; ENGINE="$3"; MOVER="$4"; PACKS="$5"; MANIFEST="$6"; TOKENIZER="$7"; LEAST="$8"; COMPACT="$9"; MAP="${10}"; LIBRARY="${11}"
-'"$NODE"'
+CHECK='RUN_DIR_IN="$1"; RANK="$2"; ENGINE="$3"; MOVER="$4"; PACKS="$5"; MANIFEST="$6"; TOKENIZER="$7"; LEAST="$8"; COMPACT="$9"; MAP="${10}"; LIBRARY="${11}"; RAISE="${12}"
+'"$NODE$MEMLOCK"'
 ENGINE="$(expand "$ENGINE")"; MOVER="$(expand "$MOVER")"; PACKS="$(expand "$PACKS")"; MANIFEST="$(expand "$MANIFEST")"; TOKENIZER="$(expand "$TOKENIZER")"
 MAP="$(expand "$MAP")"; LIBRARY="$(expand "$LIBRARY")"
 for tool in sha256sum setsid flock mkfifo; do command -v $tool >/dev/null || fail "$tool is missing"; done
@@ -200,6 +220,7 @@ case "$STATE" in
   running) fail "this rank runs already, as process $PID. Stop it first" ;;
   unclear) fail "$FILE makes no sense. Look at it, and remove it" ;;
 esac
+may_lock "$RAISE"
 SPACE=off
 if [ "$COMPACT" = 1 ]; then
   SPACE=skipped
@@ -270,8 +291,8 @@ say "$(date -Iseconds) the mover ended with $MOVER_END, the engine with $ENGINE_
 [ $MOVER_END = 0 ] && [ $ENGINE_END = 0 ]
 '
 
-LAUNCH='RUN_DIR_IN="$1"; RANK="$2"; OURS="$3"; ENGINE="$4"; MOVER="$5"; PACKS="$6"; MANIFEST="$7"; TOKENIZER="$8"; LEAST="$9"; GRACE="${10}"; CUDA="${11}"; MAP="${12}"; LIBRARY="${13}"; export SPARKNET_ROCE_PROXY_CPU="${14}" SPARKNET_ROCE_QP_TIMEOUT="${15}"; shift 15
-'"$NODE"'
+LAUNCH='RUN_DIR_IN="$1"; RANK="$2"; OURS="$3"; ENGINE="$4"; MOVER="$5"; PACKS="$6"; MANIFEST="$7"; TOKENIZER="$8"; LEAST="$9"; GRACE="${10}"; CUDA="${11}"; MAP="${12}"; LIBRARY="${13}"; export SPARKNET_ROCE_PROXY_CPU="${14}" SPARKNET_ROCE_QP_TIMEOUT="${15}"; RAISE="${16}"; shift 16
+'"$NODE$MEMLOCK"'
 '"KEEPER=$(printf '%q' "$KEEPER")"'
 ENGINE="$(expand "$ENGINE")"; MOVER="$(expand "$MOVER")"; PACKS="$(expand "$PACKS")"; MANIFEST="$(expand "$MANIFEST")"; TOKENIZER="$(expand "$TOKENIZER")"; CUDA="$(expand "$CUDA")"
 MAP="$(expand "$MAP")"
@@ -285,6 +306,7 @@ case "$STATE" in
   running) fail "this rank runs already, as process $PID" ;;
   unclear) fail "$FILE makes no sense. Look at it, and remove it" ;;
 esac
+may_lock "$RAISE"
 BUILD="$(cat "$ENGINE" "$MOVER" | number)"; WEIGHTS="$(number <"$MANIFEST")"; TABLE="$(number <"$PACKS/engram_hash_meta_1214.bin")"
 [ ! -s "$LOG" ] || mv -f "$LOG" "$LOG.before"
 rm -f "$OVER"
@@ -316,12 +338,12 @@ READY='curl -s -o /dev/null -w "%{http_code}\n" --max-time "$2" "http://127.0.0.
 NAME="start-$JOB"
 check() {
   remote "${HOSTS[$1]}" "$CHECK" "$DS41_RUN_DIR" "$1" "$DS41_ENGINE" "$DS41_MOVER" "$DS41_PACK_DIR" "$DS41_PACK_MANIFEST" \
-    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_PREBOOT_COMPACT" "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR"
+    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_PREBOOT_COMPACT" "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR" "$DS41_RAISE_MEMLOCK"
 }
 launch() {
   remote "${HOSTS[$1]}" "$LAUNCH" "$DS41_RUN_DIR" "$1" "$NAME" "$DS41_ENGINE" "$DS41_MOVER" "$DS41_PACK_DIR" "$DS41_PACK_MANIFEST" \
     "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_STOP_TIMEOUT" "$DS41_CUDA_LIB_DIR" \
-    "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR" "$DS41_SPARKNET_PROXY_CPU" "$DS41_SPARKNET_QP_TIMEOUT" "${SAME[@]}"
+    "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR" "$DS41_SPARKNET_PROXY_CPU" "$DS41_SPARKNET_QP_TIMEOUT" "$DS41_RAISE_MEMLOCK" "${SAME[@]}"
 }
 alive() { remote "${HOSTS[$1]}" "$ALIVE" "$DS41_RUN_DIR" "$1" "$NAME"; }
 

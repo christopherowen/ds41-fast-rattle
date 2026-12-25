@@ -6,7 +6,7 @@
 
 use ask::{Options, Params};
 use http::Reader;
-use intake::{read, Asking, Task};
+use intake::{read, Asking, Task, Wanted};
 use job::shape::Kind;
 use job::Wish;
 use std::io;
@@ -39,7 +39,7 @@ fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
         put(9, output);
         return;
     };
-    let mut task = read(&request, vocabulary, most, false, remote != 0);
+    let mut task = read(&request, vocabulary, most, false, true, remote != 0);
     if let Task::Look(draft) = task {
         task = draft.settle(vocabulary, &[], most);
     }
@@ -56,6 +56,9 @@ fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
         Task::Probe => put(3, output),
         Task::Metrics => put(4, output),
         Task::Look(_) => put(5, output),
+        // `tests/talks_diff.rs` compares what becomes of these.
+        Task::Talk(_) => put(6, output),
+        Task::Order(_) => put(7, output),
     }
 }
 
@@ -63,7 +66,10 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     let Asking { prompt, starts, most, params, options, wish } = asking;
     let Params { seed, temperature, top_p, top_k, effort, .. } = params;
     let Options { salt, ignore_eos } = options;
-    let Wish { kind, streams, tools, stops, .. } = wish;
+    let Wanted::Answer(Wish { kind, streams, tools, stops, .. }) = wish else {
+        put(8, output);
+        return;
+    };
     put(small(prompt.len()), output);
     for &token in &prompt {
         put(token, output);

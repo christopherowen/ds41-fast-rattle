@@ -64,11 +64,10 @@ abbrev pub Maybe : (args : List (List ℕ)) (name : List ℕ) → Option ℕ →
 Maybe args name none = Has args name [ 110, 111, 110, 101 ]
 Maybe args name (some n) = Number args name n
 
--- A text, or the word "none".
+-- A text, or the word "none". That word is never the text.
 abbrev pub MaybeText : (args : List (List ℕ)) (name : List ℕ) → Option (List ℕ) → Type 0
 MaybeText args name none = Has args name [ 110, 111, 110, 101 ]
-MaybeText args name (some text) =
-    Has args name text × 0 < length text × (same text [ 110, 111, 110, 101 ] ≡ false)
+MaybeText args name (some text) = Has args name text × 0 < length text × (text ≡ [ 110, 111, 110, 101 ] → ⊥)
 
 -- An address and a port, as `links` writes them.
 abbrev pub Place : (args : List (List ℕ)) → Peer → Type 0

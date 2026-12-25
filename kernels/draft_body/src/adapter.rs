@@ -143,7 +143,8 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        weights.len() == 81920, bias.len() == 128, 5 * out.len() == states.len(),
+        weights.len() == 81920, bias.len() == 128, 5 * out.len() == states.len(), 128 <= grid.x,
+        out.len() <= 1024 * grid.y,
     ))]
     pub fn project_states(states: &[u128], weights: &[u128], bias: &[f32], mut out: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 32> = SharedArray::UNINIT;
@@ -194,7 +195,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
         out.len() == 16 * strength.len(), context.len() == 128 * rows * strength.len(), first.len() == 8192,
         conditions.len() == 256 * strengths.len(), first_bias.len() == 64 * strengths.len(),
-        second.len() == 1024 * strengths.len(), second_bias.len() == 16 * strengths.len(),
+        second.len() == 1024 * strengths.len(), second_bias.len() == 16 * strengths.len(), strength.len() <= grid.x,
     ))]
     pub fn adapt_step(
         context: &[f32], first: &[u16], conditions: &[f32], first_bias: &[f32], second: &[u16], second_bias: &[f32],
@@ -226,7 +227,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
         out.len() == 16 * strength.len(), context.len() == 128 * strength.len(), first.len() == 8192,
         conditions.len() == 256 * strengths.len(), first_bias.len() == 64 * strengths.len(),
-        second.len() == 1024 * strengths.len(), second_bias.len() == 16 * strengths.len(),
+        second.len() == 1024 * strengths.len(), second_bias.len() == 16 * strengths.len(), strength.len() <= grid.x,
     ))]
     pub fn adapt_all(
         context: &[f32], first: &[u16], conditions: &[f32], first_bias: &[f32], second: &[u16], second_bias: &[f32],
@@ -256,7 +257,7 @@ pub mod kernels {
         first.len() == 1024, gate.len() == 2048, shift.len() == 2048, recurrent.len() == 64 * rank,
         conditions.len() == 256 * strengths.len(), first_bias.len() == 64 * strengths.len(),
         second.len() == 8 * rank * strengths.len(), second_bias.len() == rank * strengths.len(),
-        base_scales.len() == 4 * strengths.len(), markov_scales.len() == 4 * strengths.len(),
+        base_scales.len() == 4 * strengths.len(), markov_scales.len() == 4 * strengths.len(), strength.len() <= grid.x,
     ))]
     pub fn adapt_gated(
         context: &[f32], tokens: &[i32], embeddings: &[u16], first: &[u128], gate: &[u128], shift: &[u128],
@@ -390,7 +391,7 @@ pub mod kernels {
     #[launch_bounds(256, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         results.len() == rank * strength.len(), 8 * tokens.len() == rank * vocabulary,
-        logits.len() == depths * vocabulary * strength.len(),
+        logits.len() == depths * vocabulary * strength.len(), vocabulary <= 256 * grid.x, strength.len() <= grid.y,
     ))]
     pub fn add_adapter(
         tokens: &[u128], results: &[f32], strength: &[f32], mut logits: DisjointSlice<f32, Grid>, depths: u32,

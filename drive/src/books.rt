@@ -1,10 +1,19 @@
 //! What the engine keeps beside the slots and their texts: who waits, whom nobody wants any more, what the mover has to do
 //! before the next pass, and what the requests got.
 
-ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, cached_by, origin_by };
-ghost { from Rattle.orders.specs use tokens_fit };
-ghost { from native.List use length };
+ghost { from Rattle.admit.specs.Memory use must };
+ghost { from Rattle.begin.specs use Lists, way_at, way_end };
+ghost { from Rattle.begin.specs.Faults use allowed };
+ghost {
+    from Rattle.drive.specs use Blamed, CanRun, Loses, Tells, Told, cached_by, origin_by, prompt_fits, unmaps
+};
+ghost { from Rattle.guesses.specs use Right };
+ghost { from Rattle.lead.specs use Knows, Sized, picked, work_of };
+ghost { from Rattle.slabs.specs use spare_in, wants_in };
+ghost { from native.Bool use eqb };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use Bool };
+ghost { from std.List use List, ◌∷◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -12,10 +21,12 @@ use begin::{starts, Pasts, Way};
 use crate::counts::{Counts, Origin};
 use cut::Config;
 use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
+use drafts::Limits as Room;
 use forwards::flight::Flight;
+use guesses::Guesses;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
-use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
+use orders::{sample_fits, Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
 use serve::{Answer, Engine, Part};
@@ -23,9 +34,15 @@ use slabs::Slabs;
 use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
+use crate::writing::{that_write, writers};
 
 /// So often slabs that nobody needs may lose their memory, in microseconds. `kv_vmm_shrink_tick_locked`.
 const SHRINK: u64 = 500000;
+/// For so many rows of a pass the mover gives chances: `logits_buf_rows` for 64 slots.
+const HEADS: u32 = 512;
+
+/// A row of an image has this token.
+const IMAGE: u32 = 129_264;
 
 /// What doesn't change while the engine runs.
 #[derive(Drop)]
@@ -54,6 +71,14 @@ pub struct Now {
     pub free: u64,
 }
 
+/// What the first request that waits needs before it can have its slot.
+#[derive(Drop)]
+struct Wants {
+    slabs: Vec<u32>,
+    /// How it can begin, if anybody has looked.
+    ways: Option<Vec<Way>>,
+}
+
 #[derive(Drop)]
 pub struct Books {
     pub settings: Settings,
@@ -65,8 +90,14 @@ pub struct Books {
     pub now: Now,
     /// When it was last asked for slabs that nobody needs.
     pub looked: u64,
+    /// Whether a turn has ended since slabs last lost their memory for that. If not, those who run come first.
+    pub ran: bool,
     pub others: Others,
     pub pasts: Pasts,
+    /// What each request has shown so far, and the drafts of the next pass.
+    pub guesses: Guesses,
+    /// Whether `guesses` was asked since a slot has written.
+    pub guessed: bool,
     /// Of each request that has a slot, and maybe of some that have ended.
     pub lines: Vec<Line>,
     /// Nobody may use more of a slot than this.
@@ -87,6 +118,8 @@ pub struct Books {
     ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
     ghost some: { 0 < settings.slab },
+    ghost right: { Right guesses },
+    ghost known: { Sized others settings.slots },
 }
 
 impl Books {
@@ -96,6 +129,7 @@ impl Books {
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires some { 0 < settings.slab }
         ensures same { result.settings ≡ settings }
+        ensures knows { (engine : _) → Knows result.others engine }
     {
         let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
@@ -103,6 +137,7 @@ impl Books {
             left -= 1;
         }
         let (count, slabs) = (settings.slots, Slabs::new(settings.memory));
+        let room = Room { places: settings.longest, rows: rules.chunk, heads: HEADS };
         Books {
             settings,
             pages: 0,
@@ -110,8 +145,11 @@ impl Books {
             mapping: Vec::new(),
             now: Now { time: 0, free: 0 },
             looked: 0,
+            ran: false,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
+            guesses: Guesses::new(room),
+            guessed: false,
             lines: Vec::new(),
             limits,
             waiting: Vec::new(),
@@ -135,7 +173,8 @@ impl Books {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
+            && are_tokens(request.prompt.as_slice())
     }
 
     /// A number for the request, unless it could never run, or all numbers are used up.
@@ -144,6 +183,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
         ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
+        ensures others { self.new.others ≡ self.old.others }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -165,6 +205,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, id);
@@ -187,6 +229,7 @@ impl Books {
     #[total]
     fn map(&mut self, slabs: Vec<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         self.mapping = copy(slabs.as_slice());
         self.orders.push(Order::Map { slabs });
@@ -196,6 +239,7 @@ impl Books {
     #[total]
     pub fn open(&mut self, stepper: &Stepper)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let backing = stepper.engine().memory().backing();
         self.pages = number(backing.away.len());
@@ -212,6 +256,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         for &slab in self.mapping.as_slice() {
             stepper.add_slab(slab);
@@ -224,6 +270,7 @@ impl Books {
     #[total]
     pub fn refused(&mut self) -> Vec<u32>
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let mut slabs = Vec::new();
         slabs.append(&mut self.mapping);
@@ -232,13 +279,34 @@ impl Books {
     }
 
     /// Takes the memory of slabs that nobody needs. Twice a second is enough, and a chunk that has stopped goes first.
+    ///
+    /// While requests run, it takes some only once between two turns. What it takes may be what a request that waits has
+    /// just been given, and then `admit` asks for it again. If the movers take long for that, it would be time for the
+    /// next look before anybody gets a token, and so on for ever. In ds41-fast each step has a pass.
+    ///
+    /// A slab also stays if a copy that waits for the next pass needs one of its pages. In ds41-fast none waits:
+    /// `kv_copy_page` puts each on the GPU's stream at once.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        ensures waits {
+            self.old.ran ≡ false → 0 < length stepper.old.inner.engine.memory.active
+            → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
+        }
+        ensures once { (self.new.orders ≡ self.old.orders) ⊎ (self.new.ran ≡ false) }
+        ensures loses {
+            (gone : List ℕ) × (self.new.orders ≡ self.old.orders ++ unmaps gone) × (self.new.others ≡ self.old.others)
+                × Loses self.old.others.copies gone stepper.old.inner.engine stepper.new.inner.engine
+        }
     {
         if let Some(_) = stepper.part() {
+            return;
+        }
+        if !self.ran && stepper.engine().memory().active().len() > 0 {
             return;
         }
         let now = self.now.time;
@@ -246,27 +314,37 @@ impl Books {
             return;
         }
         self.looked = now;
+        let size = stepper.engine().memory().backing().slab;
         let mut left = self.spare(stepper.engine());
         let mut slabs = Vec::new();
         while let Some(slab) = left.pop() {
-            if stepper.take_slab(slab) {
+            // A page may be in no slot any more, and still a copy of it is to be made.
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
                 slabs.insert(0, slab);
             }
         }
         if slabs.len() > 0 {
             self.slabs.lost();
+            self.ran = false;
             self.orders.push(Order::Unmap { slabs });
         }
     }
 
-    /// The slabs that nobody needs now.
+    /// The slabs that nobody needs now. The pool looks at all pages of a slab to say that no slot has one, so it is only asked
+    /// for slabs with memory. No slot has a page of the others.
     #[total]
-    fn spare(&self, engine: &Engine) -> Vec<u32> {
+    fn spare(&self, engine: &Engine) -> Vec<u32>
+        ensures {
+            (used : List Bool) × Tells used engine.now.memory.slots.pool
+                × (result ≡ spare_in self.now.slabs engine.now.memory.slots.pool.backing used
+                    (eqb (length engine.now.memory.active) 0) self.now.now.free (self.now.now.time / 1000))
+        }
+    {
         let memory = engine.memory();
         let backing = memory.backing();
         let (mut used, mut slab) = (Vec::new(), 0);
         while (slab as usize) < backing.mapped.len() {
-            used.push(memory.in_use(slab));
+            used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
             slab += 1;
         }
         self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)
@@ -274,23 +352,43 @@ impl Books {
 
     /// The slabs that need memory before the first request that waits can have its slot. If there is none for them, fewer
     /// may do, and parked slots go for the rest.
+    ///
+    /// Before each pass a request that waits comes by here. So nobody looks at its text if no slab can be had anyway.
     #[total]
-    fn wants(&self, engine: &Engine) -> Vec<u32> {
+    fn wants(&self, engine: &Engine) -> Wants
+        ensures slabs {
+            (one : _) (rest : _) → self.now.waiting ≡ one ∷ rest
+            → (lacks : ℕ) × (must (length one.request.prompt + one.request.most) engine.now.memory ≤ lacks)
+                × (result.slabs
+                  ≡ wants_in self.now.slabs engine.now.memory.slots.pool.backing self.now.pages lacks
+                    (must (length one.request.prompt + one.request.most) engine.now.memory) self.now.now.free)
+        }
+        ensures ways {
+            (one : _) (rest : _) (ways : _) → self.now.waiting ≡ one ∷ rest → result.ways ≡ Some ways
+            → Lists self.now.pasts engine.now (length one.request.prompt) one.request.prompt one.request.salt
+                (allowed self.now.pasts.origins.slots self.now.limits) ways
+        }
+        ensures ends {
+            (ways : _) → result.ways ≡ Some ways → (at : ℕ) (way : _) → get_elem? ways at ≡ Some way → way_end way < 2 ^ 32
+        }
+    {
         if self.waiting.len() == 0 {
-            return Vec::new();
+            return Wants { slabs: Vec::new(), ways: None };
         }
         let one = &self.waiting[0];
         let prompt = one.request.prompt.as_slice();
         let memory = engine.memory();
+        let (backing, must) = (memory.backing(), memory.must(prompt.len() as u32 + one.request.most));
+        if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
+            return Wants { slabs: Vec::new(), ways: None };
+        }
         let ways = self.pasts.ways(engine, prompt, prompt.len() as u32, one.request.salt, self.limits.as_slice());
         let lacks = engine.lacks(prompt, one.request.most, starts(ways.as_slice()).as_slice());
-        let backing = memory.backing();
         let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free);
         if lacks == 0 || slabs.len() > 0 {
-            return slabs;
+            return Wants { slabs, ways: Some(ways) };
         }
-        let must = memory.must(prompt.len() as u32 + one.request.most);
-        self.slabs.fewer(backing, self.pages, must, self.now.free)
+        Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free), ways: Some(ways) }
     }
 
     /// Ends a request that nobody wants any more.
@@ -300,6 +398,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let mut at = 0;
         while at < self.waiting.len() {
@@ -350,6 +450,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let bad = self.pasts.spoiled(stepper.engine());
         for &slot in bad.as_slice() {
@@ -372,6 +474,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let Some(job) = stepper.engine().job(slot) else {
             return;
@@ -384,7 +488,7 @@ impl Books {
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
         };
-        self.others.copy(got.copies.as_slice());
+        self.others.begins(got.slot, got.copies.as_slice());
         let had = cached(ways.as_slice(), got.choice);
         note(&mut self.lines, job.id, had);
         if let Some(origin) = origin(ways.as_slice(), got.choice) {
@@ -406,6 +510,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];
@@ -414,7 +520,7 @@ impl Books {
             if memory.active().len() >= memory.count() as usize {
                 return;
             }
-            let slabs = self.wants(stepper.engine());
+            let Wants { slabs, ways } = self.wants(stepper.engine());
             if slabs.len() > 0 {
                 self.map(slabs);
                 return;
@@ -447,7 +553,10 @@ impl Books {
             if let Some(token) = first {
                 text.push(token);
             }
-            let ways = self.pasts.ways(stepper.engine(), text.as_slice(), prompt, salt, self.limits.as_slice());
+            let ways = match (first, ways) {
+                (None, Some(ways)) => ways,
+                _ => self.pasts.ways(stepper.engine(), text.as_slice(), prompt, salt, self.limits.as_slice()),
+            };
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 self.news.push(News { id, tokens: Vec::new(), end: Some(End::Refused), cached: 0 });
                 return;
@@ -461,7 +570,7 @@ impl Books {
             }
             lines.push(Line { id, sample, salt, cached });
             self.lines = lines;
-            self.others.copy(got.copies.as_slice());
+            self.others.begins(got.slot, got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
             self.orders.append(&mut orders);
@@ -476,6 +585,7 @@ impl Books {
     #[total]
     pub fn first(&mut self, token: Option<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         if self.waiting.len() == 0 {
             return;
@@ -499,18 +609,54 @@ impl Books {
         }
     }
 
-    /// The order for a pass with some of these parts, and what the mover has after it. Nothing if it wouldn't take it.
+    /// Before a pass in which slots may write: what the drafter has to do first, if anything. It is asked once, and what it
+    /// guessed holds until the next one of these passes, whatever comes between.
+    #[total]
+    pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
+    {
+        if self.guessed {
+            return None;
+        }
+        let writers = writers(engine, self.lines.as_slice(), stage);
+        if writers.len() == 0 {
+            return None;
+        }
+        self.guessed = true;
+        let held = number(engine.memory().active().len()).saturating_add(number(self.waiting.len()));
+        self.guesses.plan(writers.as_slice(), held)
+    }
+
+    /// The drafts of each slot for the next pass.
+    #[total]
+    pub fn drafts(&self, engine: &Engine, stage: &Stage) -> Vec<Vec<u32>> {
+        self.guesses.ready(writers(engine, self.lines.as_slice(), stage).as_slice())
+    }
+
+    /// The order for a pass with some of these parts, and what the mover has after it. If the mover wouldn't take it, no order
+    /// goes out. Then nobody gets the books back, which say what the other ranks have.
     #[total]
     pub fn pass(
-        &mut self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage,
-    ) -> Option<(Stage, Order)>
-        ensures same { self.new.settings ≡ self.old.settings }
+        self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage,
+    ) -> Option<(Books, Stage, Order)>
+        requires size { engine.now.memory.count ≡ self.settings.slots }
+        requires knows { Knows self.others engine.now }
+        ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
+        ensures knows { (sent : _) → result ≡ Some sent → Knows sent.0.others engine.now }
+        ensures told {
+            (sent : _) → result ≡ Some sent
+            → Told self.others sent.0.others
+                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) sent.2
+        }
     {
-        let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
-        let work = self.others.work(engine, span, parts, which)?;
-        let stage = stage.run(asked.as_slice(), &work)?;
-        let words = self.others.tell(&work)?;
-        Some((stage, Order::Run { as_many, asked, work: words }))
+        let mut books = self;
+        let asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which)?;
+        let words = books.others.message(engine, span, parts, which)?;
+        let work = books.others.work(engine, span, parts, which)?;
+        let stage = stage.run_held(asked.as_slice(), &work, engine.memory().slots())?;
+        books.others.sent(work);
+        Some((books, stage, Order::Run { as_many, asked, work: words }))
     }
 
     /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
@@ -520,7 +666,9 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures limits { self.new.limits ≡ self.old.limits }
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -539,6 +687,9 @@ impl Books {
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others run.step.pass.engine }
+        ensures knows { (it : _) → result ≡ Some it → Knows self.new.others it.inner.engine }
+        ensures ran { (it : _) → result ≡ Some it → self.new.ran ≡ true }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
@@ -546,6 +697,7 @@ impl Books {
             return None;
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
+        let wrote = that_write(run.engine(), parts.as_slice());
         let (mut stepper, answers) = run.take(flight.given.as_slice(), true, us);
         let slots = shortened(stepper.engine(), parts.as_slice());
         if slots.len() > 0 {
@@ -562,7 +714,16 @@ impl Books {
         let mut at = 0;
         for answer in answers {
             let end = end_of(answer.reason);
-            self.counts.answer(if at < parts.len() { parts[at].drafts.len() } else { 0 }, answer.tokens.len());
+            let drafts = if at < parts.len() { parts[at].drafts.len() } else { 0 };
+            if at < parts.len() && at < flight.given.len() && at < wrote.len() && wrote[at] {
+                let given = flight.given[at].as_slice();
+                self.guesses.ran(parts[at].slot, answer.id, number(drafts), given, answer.tokens.as_slice(), 0);
+            }
+            // Whoever got tokens writes now, or is done.
+            if answer.tokens.len() > 0 || is_end(end) {
+                self.guessed = false;
+            }
+            self.counts.answer(drafts, answer.tokens.len());
             at = at.saturating_add(1);
             if let Some(End::Fault) = end {
                 self.counts.fault();
@@ -575,6 +736,7 @@ impl Books {
                 self.news.push(News { id: answer.id, tokens: answer.tokens, end, cached });
             }
         }
+        self.ran = true;
         Some(stepper)
     }
 }
@@ -714,12 +876,14 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
     all
 }
 
+/// Whether these can be a prompt: tokens that the model has, and no rows of images, since no order says yet what is in
+/// an image.
 #[total]
 fn are_tokens(tokens: &[u32]) -> bool
-    ensures { result ≡ tokens_fit tokens.now }
+    ensures { result ≡ prompt_fits tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY {
+        if token >= VOCABULARY || token == IMAGE {
             return false;
         }
     }

@@ -40,6 +40,7 @@ pub mod parts {
     /// `second`. These have the strides `first_stride` and `second_stride` from pick to pick.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: only the launch says how many experts have rows, and how many columns there are.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 69632, requires = (
         rows.len() == slots.len(), w.len() == w_scales.len(),
     ))]
@@ -209,7 +210,7 @@ pub mod parts {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        reserved.len() == 3, columns > 3,
+        reserved.len() == 3, columns > 3, rows * columns <= 1024 * grid.x,
     ))]
     pub fn sum_chunk_parts(
         parts: &[Quad], shared: &[Quad], rows: u32, columns: u32, column: u32, shared_column: u32, first_row: u32,
@@ -281,8 +282,12 @@ pub mod whole {
     /// its own rows `own_second` times 16 bytes further on in `own`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 96848, requires = (
         rows.len() == slots.len(), next.len() == 1, w.len() == w_scales.len(), tiles > 0,
+        // Without `ends`, an expert ends where the next one starts, also the last one.
+        starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
+        ends.len() * ends.len() == ends.len() * active.len(),
     ))]
     pub fn down_by_expert(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32], active: &[u32],

@@ -8,6 +8,7 @@ rattle_binary(
         "//cards",
         "//crew",
         "//cut",
+        "//decimal",
         "//desk",
         "//door",
         "//drive",
@@ -24,6 +25,7 @@ rattle_binary(
         "//slabs",
         "//step",
         "//tokens",
+        "//wire",
         "@rattle//library/std",
     ],
 )

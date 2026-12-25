@@ -97,11 +97,13 @@ Name::Special(_) => return Ok(()),
 =>
         if some.len() <= 32 {
             self.merges.join_few(&mut some);
+        } else {
+            join_many(&self.merges, &mut Vec::new());
         }
 ----
-some.push(self.starts[bytes[next] as usize]);
+        out.push(starts[bytes[at] as usize]);
 =>
-some.push(bytes[next] as u32);
+        out.push(bytes[at] as u32);
 ----
 if starts.len() >= sizes.len() {
 =>
@@ -109,9 +111,11 @@ if starts.len() > sizes.len() {
 ----
 starts.push(tokens.len());
                 push_image(size, &mut tokens);
+            } else {
 =>
 push_image(size, &mut tokens);
                 starts.push(tokens.len());
+            } else {
 ----
             if same(&some[at].text, text) {
 =>
@@ -120,3 +124,188 @@ push_image(size, &mut tokens);
     part.special && same(&characters(&part.text), &IMAGE)
 =>
     same(&characters(&part.text), &IMAGE)
+----
+    if count > images {
+        return Some(Misfit::More);
+=>
+    if count > images {
+        return Some(Misfit::Only(count));
+----
+    if count < images { Some(Misfit::Only(count)) } else { None }
+=>
+    if count < images { Some(Misfit::Only(images)) } else { None }
+----
+    if count < images { Some(Misfit::Only(count)) } else { None }
+=>
+    if count < images { Some(Misfit::More) } else { None }
+----
+        if is_image(&parts[at]) {
+            count += 1;
+=>
+        if is_image(&parts[at]) {
+            count += 2;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() > most {
+                return false;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() >= most {
+                return true;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() + 1 >= most {
+                return false;
+----
+        tokens.len() < most
+    }
+=>
+        tokens.len() <= most
+    }
+----
+            self.push_known(&codes[at..at + len], before, tokens);
+            at += len;
+        }
+        tokens.len() < most
+=>
+            self.push_known(&codes[at..at + len], before, tokens);
+            at += len + 1;
+        }
+        tokens.len() < most
+----
+                return tokens.len() < most;
+=>
+                return true;
+----
+                return tokens.len() < most;
+=>
+                return tokens.len() <= most;
+----
+        if tokens.len() < most { Some(tokens) } else { None }
+=>
+        if tokens.len() <= most { Some(tokens) } else { None }
+----
+            if !self.push_part_within(&parts[at], most, &mut before, &mut tokens) {
+                return None;
+=>
+            if !self.push_part_within(&parts[at], most, &mut before, &mut tokens) {
+                return Some(tokens);
+----
+        if let Some(misfit) = misfit_of(parts, sizes.len()) {
+=>
+        if let Some(misfit) = misfit_of(parts, sizes.len() + 1) {
+----
+            if tokens.len() >= most {
+                return None;
+=>
+            if tokens.len() + 1 >= most {
+                return None;
+----
+                let size = sizes[starts.len()];
+                starts.push(tokens.len());
+                push_image(size, &mut tokens);
+            } else if
+=>
+                let size = sizes[starts.len()];
+                push_image(size, &mut tokens);
+                starts.push(tokens.len());
+            } else if
+----
+        if tokens.len() < most { Some(WithImages { tokens, starts }) } else { None }
+=>
+        if tokens.len() <= most { Some(WithImages { tokens, starts }) } else { None }
+----
+        Ok(self.placed_within(parts, sizes, most))
+=>
+        Ok(self.placed_within(parts, sizes, most + 1))
+----
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 132, 0,
+=>
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 4, 0,
+----
+    if (c as usize) < ASCII.len() {
+=>
+    if (c as usize) <= ASCII.len() {
+----
+        return ASCII[c as usize];
+=>
+        return ASCII[c as usize] % 256;
+----
+        self.table.find(text)
+=>
+        None
+----
+            table.add(Listed { text: listed.text.clone(), id: listed.id });
+=>
+            table.add(Listed { text: listed.text.clone(), id: at as u32 });
+----
+        let mut table = Texts::new(list.len());
+        let mut at = 0;
+=>
+        let mut table = Texts::new(list.len());
+        let mut at = 1;
+----
+        while at < list.len() {
+            let listed
+=>
+        while at + 1 < list.len() {
+            let listed
+----
+        out.push(starts[letter as usize]);
+=>
+        out.push(letter as u32);
+----
+    if (letter as u32) < 128 {
+=>
+    if (letter as u32) <= 128 {
+----
+        if same(&known.word, word) {
+=>
+        if known.word.len() == word.len() {
+----
+        if same(&known.word, word) {
+=>
+        if !known.word.is_empty() {
+----
+before.places[at] = Known { word: copy, tokens: made };
+=>
+before.places[at] = Known { word: copy, tokens: Vec::new() };
+----
+        copy.extend_from_copies(word);
+=>
+        copy.extend_from_copies(&word[1..]);
+----
+            push_all(tokens, &known.tokens);
+            return;
+=>
+            push_all(tokens, &known.tokens);
+----
+        push_all(tokens, &made);
+
+=>
+        tokens.extend_from_slice(&made);
+        push_all(tokens, &made);
+
+----
+        let at = place_of(word, before.places.len());
+        let known
+=>
+        let at = place_of(word, before.places.len() + 1);
+        let known
+----
+        out.push(tokens[at]);
+        at += 1;
+=>
+        out.push(tokens[at]);
+        at += 2;
+----
+        places.push(Known { word: Vec::new(), tokens: Vec::new() });
+        while places.len() < size {
+=>
+        while places.len() < size {

@@ -1,0 +1,132 @@
+//! What a request of `/v1/responses` wants, in the form that `Run` needs: `Envelope::new` and `Output::new` in the
+//! original.
+
+ghost { from Rattle.answers.specs use one_line, quoted_or_null };
+ghost { from Rattle.respond.specs use json_all, lined, names_of, wish_of };
+
+use crate::Wish;
+use answers::responses::{Chosen, Envelope};
+use answers::write::push_quoted;
+use json::write::to_json;
+use json::Json;
+use responses::want::Want;
+use responses::words::words;
+use std::vec::Vec;
+use tokens::decode::Decoder;
+use tokens::utf8::characters;
+
+/// What a new response has that its request doesn't say.
+#[derive(Drop)]
+pub struct Start {
+    /// The random part of its name. Who knows it can read the response.
+    pub id: Vec<u8>,
+    /// The random part of the names of its items.
+    pub seed: Vec<u8>,
+    /// The time in seconds since 1970.
+    pub created: u64,
+    /// The items of the request, each as JSON (`json_all`).
+    pub items: Vec<Vec<u8>>,
+    /// How many bytes there are for its items (`Replies::left`).
+    pub room: u64,
+    /// The answer has so many tokens at most.
+    pub most: u32,
+    /// How much the model thinks, from 0 to 100.
+    pub effort: u32,
+    /// Whether the prompt already began the thinking.
+    pub thinks: bool,
+    /// Whether the model may call tools.
+    pub tools: bool,
+}
+
+/// The text as one line. JSON that was written without spaces is one already, so this changes nothing in it. But the
+/// frames of a stream depend on that, and so it isn't left to others.
+#[total]
+fn lined(text: Vec<u8>) -> Vec<u8>
+    ensures { result ≡ lined text }
+    ensures line { one_line result ≡ true }
+{
+    let mut out = Vec::new();
+    for &c in &text {
+        if c != b'\n' && c != b'\r' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[total]
+fn quoted_or_null(text: Option<Vec<u8>>) -> Vec<u8>
+    ensures { result ≡ quoted_or_null text }
+{
+    let mut out = Vec::new();
+    match text {
+        Some(text) => push_quoted(&mut out, &text),
+        None => out.extend_from_copies(b"null"),
+    }
+    out
+}
+
+#[total]
+pub fn json_all(values: &[Json]) -> Vec<Vec<u8>>
+    ensures { result ≡ json_all values.now }
+{
+    let mut out = Vec::new();
+    for value in values {
+        out.push(to_json(value, false));
+    }
+    out
+}
+
+#[total]
+fn names_of(names: &[Vec<u8>]) -> Vec<Vec<char>>
+    ensures { result ≡ names_of names.now }
+{
+    let mut out = Vec::new();
+    for name in names {
+        out.push(characters(name));
+    }
+    out
+}
+
+impl Wish {
+    #[total]
+    pub fn new(want: Want, start: Start) -> Wish
+        ensures { result ≡ wish_of want start }
+    {
+        let Want {
+            instructions,
+            previous,
+            streams,
+            stores,
+            parallel,
+            custom,
+            metadata,
+            effort,
+            temperature,
+            top_p,
+            choice,
+            tools: shown,
+            ignored,
+            advisory,
+            ..
+        } = want;
+        let custom = names_of(&custom);
+        let Start { id, seed, created, items, room, most, effort: size, thinks, tools } = start;
+        let chosen = Chosen {
+            instructions: lined(quoted_or_null(instructions)),
+            max_tokens: most as u64,
+            metadata: lined(metadata),
+            parallel,
+            previous: lined(quoted_or_null(previous)),
+            effort: lined(effort),
+            temperature: lined(temperature),
+            text_format: words(b"{\"type\":\"text\"}"),
+            tool_choice: lined(choice),
+            tools: lined(shown),
+            top_p: lined(top_p),
+        };
+        let envelope = Envelope { id, created, store: stores, chosen, effort: size as u64, ignored, advisory };
+        let (single, decoder) = (!parallel, Decoder::new());
+        Wish { envelope, seed, single, custom, streams, thinks, tools, items, room, decoder }
+    }
+}

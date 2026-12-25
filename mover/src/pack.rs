@@ -552,10 +552,15 @@ impl Pack {
         self.entries.get(name).ok_or_else(|| Error(format!("there is no `{name}` in the pack")))
     }
 
+    pub(crate) fn shape(&self, name: &str) -> Result<&[usize]> {
+        Ok(&self.entry(name)?.shape)
+    }
+
     /// A tensor of a kind and a shape that are known before.
     pub fn tensor<T: Plain>(&self, name: &str, kind: Kind, shape: &[usize]) -> Result<Fixed<T>> {
         let entry = self.entry(name)?;
-        check!(entry.kind == kind && entry.shape == shape, "`{name}` is {:?} of {:?}", entry.kind, entry.shape);
+        let (its, of) = (entry.kind, &entry.shape);
+        check!(its == kind && of == shape, "`{name}` is {its:?} of {of:?}, and has to be {kind:?} of {shape:?}");
         self.bytes.part(name, entry.start..entry.start + entry.bytes)
     }
 

@@ -2,25 +2,37 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Follow {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.links.specs.Relay use Comes
 from Rattle.links.specs.Round use Says, after_turn
 from Rattle.links.specs.Silent use Silent, comes_is_silent, readies_is_silent, says_is_silent, silent_then, timely_is_silent
+from Rattle.links.specs.Wait use Readies
 from Rattle.links.types use relay-Next as Next, star-Links as Links
-from Rattle.pipes.specs use Given
+from Rattle.crew.specs.Follower use answers_in, needs_memory
+from Rattle.crew.specs.Reply use reply_words
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, inbox-Fed as Fed, inbox-Inbox as Inbox, reply-Reply as Reply
+from Rattle.pipes.specs use Available, Given, Took
+from Rattle.pipes.types use Pipes
 use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Follow use
     Goes, ends_loaded, is_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
     was_answered
-from Rattle.ranks.specs.Then use asking_is_silent, reading_is_silent, took_is_silent
+from Rattle.ranks.specs.Passes use
+    Does, Ends, LeaderIf, LeaderSays, MoverIf, MoverSays, Stand, TakesWords, Turn, Turns, after_reply, begins, both, ends_after, ends_with, goes_on_after,
+    has_answered, has_told, one_more
+from Rattle.ranks.specs.Reports use Asks, Speaks, after_is_silent, speaks_so
+from Rattle.ranks.specs.Then use asking_is_silent, given_part, nothing_done, reading_is_silent, took_is_silent
 from Rattle.ranks.types use follow-End as End
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use bytes
 from RattleStatements.Proofs.OwnCalls use own_steps
+from RattleGenerated.Prelude use cond
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true
-from std.List use List, []
-from std.Logic use inl, inr
-from std.Option use Option, some
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The links are still those of this rank
@@ -33,7 +45,7 @@ says_rank false it = ap (λ (links : Links). links.rank) it.outcome.0
 comes_rank : {first last kind place : ℕ} {old new : Links} {before after : List Exchange} (result : Next)
     → Comes first last kind place old (after_turn old) new before after result → new.rank ≡ old.rank
 comes_rank (Next.Got _) it = let (_, is, _, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
-comes_rank Next.Nothing it = let (_, is, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
+comes_rank Next.Nothing it = let (_, is, _) = it.outcome in ap (λ (links : Links). links.rank) is
 comes_rank Next.Broken it = ap (λ (links : Links). links.rank) it.outcome.0
 
 -- ## `from_mover`
@@ -49,19 +61,38 @@ follow-from_mover-take-piece-always it = own_steps λ _ calls. reading_is_silent
 pub follow-from_mover-returns-else-take : goal.follow-from_mover-returns-else-take-goal
 follow-from_mover-returns-else-take it = record {
   plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
-  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+  io = (unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io), record {
+    said = none;
+    read = it.take-piece.io;
+    speaks = (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-None.is it.take-piece.ensures.io, ap (λ (inbox : Inbox). inbox.bytes) it.end-inbox);
+    so = (refl, it.end-links, it.end-follower, refl);
+  });
 }
 
 pub follow-from_mover-returns-in-More : goal.follow-from_mover-returns-in-More-goal
 follow-from_mover-returns-in-More it = record {
   plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
-  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+  io = (unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io), record {
+    said = some Fed.More;
+    read = it.take-piece.io;
+    speaks = subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-More.is
+      (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
+        it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half);
+    so = (refl, it.end-links, it.end-follower, refl);
+  });
 }
 
 pub follow-from_mover-returns-in-Wrong : goal.follow-from_mover-returns-in-Wrong-goal
 follow-from_mover-returns-in-Wrong it = record {
   plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
-  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+  io = (unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io), record {
+    said = some Fed.Wrong;
+    read = it.take-piece.io;
+    speaks = subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Wrong.is
+      (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
+        it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half);
+    so = (refl, it.end-links, it.end-follower, refl);
+  });
 }
 
 pub follow-from_mover-available-always : goal.follow-from_mover-available-always-goal
@@ -71,26 +102,35 @@ follow-from_mover-available-always it =
 
 pub follow-from_mover-after-always : goal.follow-from_mover-after-always-goal
 follow-from_mover-after-always it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     own_steps λ _ calls. silent_then quiet calls
 
 pub follow-from_mover-reply-always : goal.follow-from_mover-reply-always-goal
 follow-from_mover-reply-always it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
-    own_steps λ _ calls. silent_then (silent_then quiet it.after.ensures.io) (timely_is_silent calls)
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
+    own_steps λ _ calls. silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (timely_is_silent calls)
 
 pub follow-from_mover-returns-then-not-reply : goal.follow-from_mover-returns-then-not-reply-goal
 follow-from_mover-returns-then-not-reply it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record { rank = says_rank _ it.reply.ensures.io; first = λ _. never refl };
-      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+      io = (was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io)),
+        has_answered {only_first = it.args.only_first} {old = record { links = it.args.links.old; me = it.args.follower.old; had = it.args.inbox.old.bytes }}
+          (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
+            (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
+              it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          (it.end-follower ∙ it.answered-reply.ensures.value.1) (sym (ap (λ sent. after_reply sent it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1) it.if-not-reply.is)));
     }
 
 pub follow-from_mover-returns-then-not-is_over : goal.follow-from_mover-returns-then-not-is_over-goal
 follow-from_mover-returns-then-not-is_over it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let sent_all = ap (λ sent. after_reply sent it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1) it.if-not-reply.is in
+    let phase = ap (λ (me : Follower). me.phase) it.answered-reply.ensures.value.1 in
+    let going : (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 ≡ Phase.Ended → ⊥ = λ over. absurd (cc only (it.is_over.ensures.value.1 (phase ∙ over), it.if-not-is_over.is)) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record {
         rank = says_rank _ it.reply.ensures.io;
@@ -99,13 +139,26 @@ follow-from_mover-returns-then-not-is_over it =
           | inr way ↦ λ _. never (ap ends_loaded way.value-is)
         ];
       };
-      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+      io = (was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io)),
+        has_answered {only_first = it.args.only_first} {old = record { links = it.args.links.old; me = it.args.follower.old; had = it.args.inbox.old.bytes }}
+          (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
+            (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
+              it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          (it.end-follower ∙ it.answered-reply.ensures.value.1) (elim it.if-only_first.branch [
+            | inl way ↦ way.value-is ∙ sym (sent_all ∙ goes_on_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 going ∙ ap (λ only_first. cond only_first (some End.Loaded) none) way.if-only_first.is)
+            | inr way ↦ way.value-is ∙ sym (sent_all ∙ goes_on_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 going ∙ ap (λ only_first. cond only_first (some End.Loaded) none) way.if-only_first.is)
+          ]));
     }
 
 pub follow-from_mover-returns : goal.follow-from_mover-returns-goal
 follow-from_mover-returns it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let sent_all = ap (λ sent. after_reply sent it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1) it.if-not-reply.is in
+    let phase = ap (λ (me : Follower). me.phase) it.answered-reply.ensures.value.1 in
+    let over : (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 ≡ Phase.Ended = sym phase ∙ it.is_over.ensures.value.0 it.if-not-is_over.is in
+    let did = ap (λ (reply : Reply). reply.did) it.answered-reply.ensures.value.0 in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record {
         rank = says_rank _ it.reply.ensures.io;
@@ -114,8 +167,20 @@ follow-from_mover-returns it =
           | inr way ↦ λ _. never (ap ends_loaded way.value-is)
         ];
       };
-      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+      io = (was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io)),
+        has_answered {only_first = it.args.only_first} {old = record { links = it.args.links.old; me = it.args.follower.old; had = it.args.inbox.old.bytes }}
+          (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
+            (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
+              it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          (it.end-follower ∙ it.answered-reply.ensures.value.1) (elim it.match-did.branch [
+            | inl way ↦ way.value-is ∙ sym (sent_all ∙ ends_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 over ∙ ap (λ did. some (ends_with did)) (sym did ∙ way.in-Done.is))
+            | inr way ↦ way.value-is ∙ sym (sent_all ∙ ends_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 over ∙ ap (λ did. some (ends_with did)) (sym did) ∙ elim way.in_default.is [
+                | inl full ↦ ap (λ did. some (ends_with did)) full.is
+                | inr failed ↦ ap (λ did. some (ends_with did)) failed.is
+              ])
+          ]));
     }
 
 -- ## `from_leader`
@@ -125,7 +190,7 @@ follow-from_leader-after-always it = own_steps λ _ calls. still_passed it.args.
 
 pub follow-from_leader-next-always : goal.follow-from_leader-next-always-goal
 follow-from_leader-next-always it =
-    own_steps λ _ calls. still_passed it.args.follower.old (silent_then it.after.ensures.io (timely_is_silent calls))
+    own_steps λ _ calls. still_passed it.args.follower.old (silent_then (after_is_silent it.after.ensures.io) (timely_is_silent calls))
 
 pub follow-from_leader-returns-in-Nothing : goal.follow-from_leader-returns-in-Nothing-goal
 follow-from_leader-returns-in-Nothing it = record {
@@ -133,7 +198,16 @@ follow-from_leader-returns-in-Nothing it = record {
     rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
     loaded = refl;
   };
-  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io)), record {
+    deadline = it.after.result;
+    ready = it.after.io;
+    until = it.after.ensures.io;
+    counted = it.borrow-next.new;
+    came = Next.Nothing;
+    heard = it.next.io;
+    comes = subst (Comes 0 it.after.result 8 0 it.args.links.old (after_turn it.args.links.old) it.borrow-next.new it.after.io it.next.io) it.in-Nothing.is it.next.ensures.io;
+    so = (refl, it.end-links, it.end-follower, refl);
+  });
 }
 
 pub follow-from_leader-returns-in-Broken : goal.follow-from_leader-returns-in-Broken-goal
@@ -142,19 +216,28 @@ follow-from_leader-returns-in-Broken it = record {
     rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
     loaded = refl;
   };
-  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io)), record {
+    deadline = it.after.result;
+    ready = it.after.io;
+    until = it.after.ensures.io;
+    counted = it.borrow-next.new;
+    came = Next.Broken;
+    heard = it.next.io;
+    comes = subst (Comes 0 it.after.result 8 0 it.args.links.old (after_turn it.args.links.old) it.borrow-next.new it.after.io it.next.io) it.in-Broken.is it.next.ensures.io;
+    so = (refl, it.end-links, it.end-follower, refl);
+  });
 }
 
 pub follow-from_leader-available-available-always : goal.follow-from_leader-available-available-always-goal
 follow-from_leader-available-available-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     own_steps λ _ calls. still_passed it.args.follower.old (silent_then quiet (asking_is_silent calls))
 
 pub follow-from_leader-give-always : goal.follow-from_leader-give-always-goal
 follow-from_leader-give-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     let meets = takes_meets it.take.result it.take.ensures.either in
@@ -164,36 +247,51 @@ follow-from_leader-give-always it =
 
 pub follow-from_leader-after-in-Say-always : goal.follow-from_leader-after-in-Say-always-goal
 follow-from_leader-after-in-Say-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     own_steps λ _ calls. still_passed it.args.follower.old (silent_then (silent_then quiet asked) calls)
 
 pub follow-from_leader-reply-always : goal.follow-from_leader-reply-always-goal
 follow-from_leader-reply-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     own_steps λ _ calls. still_passed it.args.follower.old
-      (silent_then (silent_then (silent_then quiet asked) it.after-in-Say.ensures.io) (timely_is_silent calls))
+      (silent_then (silent_then (silent_then quiet asked) (after_is_silent it.after-in-Say.ensures.io)) (timely_is_silent calls))
 
 pub follow-from_leader-returns : goal.follow-from_leader-returns-goal
 follow-from_leader-returns it =
     let old = it.args.follower.old in
     let new = it.args.follower.new in
     let file = it.args.pipes.orders in
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     let until_then = silent_then quiet asked in
     let meets = takes_meets it.take.result it.take.ensures.either in
     let came = comes_rank _ it.next.ensures.io in
+    let links = it.borrow-next.new in
+    let words = it.in-Got.field-0 in
+    let same_words : it.needs_memory.result ≡ needs_memory words = it.needs_memory.ensures.value ∙ ap needs_memory it.as_slice.ensures.value in
+    let asks : Asks (needs_memory words) it.if-needs_memory.available it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
+      | inl way ↦ subst (λ needs. Asks needs it.if-needs_memory.available it.next.io it.if-needs_memory.io) (sym way.if-needs_memory.is ∙ same_words)
+          (subst (λ io. Available it.next.io io it.if-needs_memory.available) (sym way.io-is)
+            (subst (Available it.next.io way.available-available.io) (sym way.available-is) way.available-available.ensures.io.1))
+      | inr way ↦ subst (λ needs. Asks needs it.if-needs_memory.available it.next.io it.if-needs_memory.io) (sym way.if-needs_memory.is ∙ same_words)
+          (way.available-is, sym way.io-is)
+    ] in
+    let takes : TakesWords words it.if-needs_memory.available old new it.take.result = record {
+      an_order = λ order fits is. it.take.ensures.an_order order fits (it.as_slice-2.ensures.value ∙ is);
+      no_order = λ none. it.take.ensures.no_order (λ order fits is. none order fits (sym it.as_slice-2.ensures.value ∙ is));
+    } in
+    let told = has_told {orders = file} {next = it.args.links.new} it.after.ensures.io it.next.ensures.io it.in-Got.is asks takes in
     elim it.match-take.branch [
       | inl way ↦
           record {
@@ -208,13 +306,22 @@ follow-from_leader-returns it =
               | inl all ↦ ([], λ _. refl,
                   subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
                     (gave it.take.result meets until_then (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value
-                      (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) all.if-give.is way.give.ensures.io))))
+                      (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) all.if-give.is way.give.ensures.io))), told (subst (λ step. Does step file it.args.limit links it.args.links.new it.if-needs_memory.io it.match-take.io it.match-take.value) (sym way.in-Give.is) (true,
+                    subst (λ io. Given file (bytes way.in-Give.field-0) it.if-needs_memory.io io true) (sym way.io-is)
+                      (subst (λ words. Given file (bytes words) it.if-needs_memory.io way.give.io true) way.as_slice-in-Give.ensures.value
+                        (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) all.if-give.is way.give.ensures.io)),
+                    way.end-links, way.value-is ∙ all.value-is)))
               | inr part ↦
-                  let (left, writes) = subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io in
+                  let (left, writes) = given_part
+                    (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io) in
                   (left, λ none. absurd (cc only (none, way.value-is, part.value-is)),
                     subst (λ io. Goes file old new it.io.old io left) (sym way.io-is)
                       (gave it.take.result meets until_then
-                        (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value writes)))
+                        (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value writes)), told (subst (λ step. Does step file it.args.limit links it.args.links.new it.if-needs_memory.io it.match-take.io it.match-take.value) (sym way.in-Give.is) (false,
+                      subst (λ io. Given file (bytes way.in-Give.field-0) it.if-needs_memory.io io false) (sym way.io-is)
+                        (subst (λ words. Given file (bytes words) it.if-needs_memory.io way.give.io false) way.as_slice-in-Give.ensures.value
+                          (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io)),
+                      way.end-links, way.value-is ∙ part.value-is)))
             ];
           }
       | inr (inl way) ↦ record {
@@ -227,7 +334,14 @@ follow-from_leader-returns it =
           };
           io = ([], λ _. refl, subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
             (gave_nothing it.take.result (ap given_by way.in-Say.is) meets
-              (silent_then (silent_then until_then way.after-in-Say.ensures.io) (says_is_silent _ way.reply.ensures.io))));
+              (silent_then (silent_then until_then (after_is_silent way.after-in-Say.ensures.io)) (says_is_silent _ way.reply.ensures.io))), told (subst (λ step. Does step file it.args.limit links it.args.links.new it.if-needs_memory.io it.match-take.io it.match-take.value) (sym way.in-Say.is) (way.after-in-Say.result, way.after-in-Say.io, way.reply.result, way.after-in-Say.ensures.io,
+              subst (λ io. Says way.after-in-Say.result 9 (reply_words way.in-Say.field-0) links it.args.links.new way.after-in-Say.io io way.reply.result)
+                (sym way.io-is) (subst (λ words. Says way.after-in-Say.result 9 words links it.args.links.new way.after-in-Say.io way.reply.io way.reply.result)
+                  way.encode.ensures.value way.reply.ensures.io),
+              way.value-is ∙ elim way.if-reply.branch [
+                | inl all ↦ all.value-is ∙ sym (ap (λ sent. cond sent none (some End.NoLeader)) all.if-reply.is)
+                | inr part ↦ part.value-is ∙ sym (ap (λ sent. cond sent none (some End.NoLeader)) part.if-reply.is)
+              ])));
         }
       | inr (inr way) ↦ record {
           plain = record {
@@ -235,11 +349,82 @@ follow-from_leader-returns it =
             loaded = ap ends_loaded way.value-is;
           };
           io = ([], λ _. refl, subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
-            (gave_nothing it.take.result (ap given_by way.in-Wrong.is) meets until_then));
+            (gave_nothing it.take.result (ap given_by way.in-Wrong.is) meets until_then), told (subst (λ step. Does step file it.args.limit links it.args.links.new it.if-needs_memory.io it.match-take.io it.match-take.value) (sym way.in-Wrong.is) (way.value-is, way.end-links, sym way.io-is)));
         }
     ]
 
 -- ## `run`
+
+-- One of the two that it waits for, as Linux said of it.
+found_there : (those : List Bool) (at : ℕ) {one : Bool} → get_elem? those at ≡ some one → get_or those at false ≡ one
+found_there [] _ here = absurd (grind only (here))
+found_there (_ ∷ _) zero here = grind (here)
+found_there (_ ∷ those) (suc at) here = found_there those at here
+
+is_so : {there seen : List Bool} {at : ℕ} {one is : Bool} → seen ≡ there → get_elem? seen at ≡ some one → one ≡ is → get_or there at false ≡ is
+is_so {seen} {at} same here is = ap (λ those. get_or those at false) (sym same) ∙ found_there seen at here ∙ is
+
+no_sockets : (copy sockets : List ℕ) {count : ℕ} → copy ≡ sockets → count ≡ length copy → count ≡ 0 → sockets ≡ []
+no_sockets [] _ same _ _ = sym same
+no_sockets (_ ∷ _) _ _ is zeros = absurd (omega only (is, zeros))
+
+first_link : {copy links : List ℕ} {link : ℕ} → copy ≡ links → get_elem? copy 0 ≡ some link → link ≡ get_or links 0 0
+first_link {copy} {links} {link} same is = grind
+
+some_links : (copy links : List ℕ) {link : ℕ} → copy ≡ links → get_elem? copy 0 ≡ some link → 0 < length links
+some_links [] _ _ is = absurd (grind only is)
+some_links (_ ∷ _) _ same _ = omega only (ap length same)
+
+mod _ {pipes : Pipes} {limit : ℕ} {old next new : Stand} {middle now after : List Exchange} {there : Bool} {value result : Option End} where
+  mover_heard : {only_first : Bool} → there ≡ true → new ≡ next → after ≡ now → value ≡ result → MoverSays pipes.answers limit only_first old next middle now value
+      → MoverIf there pipes limit only_first old new middle after result
+  mover_heard {only_first} ready is_new is_io is_value it = subst (λ there. MoverIf there pipes limit only_first old new middle after result) (sym ready)
+    (subst (λ (new : Stand). MoverSays pipes.answers limit only_first old new middle after result) (sym is_new)
+      (subst (λ io. MoverSays pipes.answers limit only_first old next middle io result) (sym is_io)
+        (subst (MoverSays pipes.answers limit only_first old next middle now) is_value it)))
+
+  leader_heard : there ≡ true → new ≡ next → after ≡ now → value ≡ result
+      → LeaderSays pipes.orders limit old.links next.links old.me next.me middle now value → next.had ≡ old.had
+      → LeaderIf there pipes limit old new middle after result
+  leader_heard ready is_new is_io is_value it had = subst (λ there. LeaderIf there pipes limit old new middle after result) (sym ready)
+    (subst (λ (new : Stand). LeaderIf true pipes limit old new middle after result) (sym is_new)
+      (subst (λ io. LeaderSays pipes.orders limit old.links next.links old.me next.me middle io result) (sym is_io)
+        (subst (LeaderSays pipes.orders limit old.links next.links old.me next.me middle now) is_value it), had))
+
+mod _ {pipes : Pipes} {limit : ℕ} {old new : Stand} {middle after : List Exchange} {there : Bool} where
+  mover_quiet : {only_first : Bool} → there ≡ false → new ≡ old → after ≡ middle → MoverIf there pipes limit only_first old new middle after none
+  mover_quiet {only_first} not is_new is_io = subst (λ there. MoverIf there pipes limit only_first old new middle after none) (sym not) (refl, is_new, sym is_io)
+
+  leader_quiet : there ≡ false → new ≡ old → after ≡ middle → LeaderIf there pipes limit old new middle after none
+  leader_quiet not is_new is_io = subst (λ there. LeaderIf there pipes limit old new middle after none) (sym not) (refl, is_new, sym is_io)
+
+mod _ {pipes : Pipes} {limit : ℕ} {only_first : Bool} {old new : Stand} {middle after : List Exchange} where
+  -- What it waits for are its mover and its first link.
+  a_turn : {copy : List ℕ} {leader : ℕ} {looked : List Exchange} {there : List Bool} {result : Option End}
+      → copy ≡ old.links.sockets → get_elem? copy 0 ≡ some leader → Readies 18446744073709551615 (both pipes.answers leader) middle looked there
+      → ((end : End) × (result ≡ some end) × MoverIf (get_or there 0 false) pipes limit only_first old new looked after result)
+        ⊎ ((half : Stand) × (heard : List Exchange) × MoverIf (get_or there 0 false) pipes limit only_first old half looked heard none
+            × LeaderIf (get_or there 1 false) pipes limit half new heard after result)
+      → Turn pipes limit only_first old new middle after result
+  a_turn {copy} {looked = looked} {there} same first waits so = record {
+    linked = some_links copy old.links.sockets same first;
+    there = there;
+    looked = looked;
+    waits = subst (λ leader. Readies 18446744073709551615 (both pipes.answers leader) middle looked there) (first_link same first) waits;
+    so = so;
+  }
+
+  ended : {start : Stand} {before : List Exchange} {result : End} → Turns pipes limit only_first start before old middle → Turn pipes limit only_first old new middle after (some result)
+      → Ends pipes limit only_first start new before after result
+  ended turns turn = record { last = old; middle = middle; turns = turns; so = inr turn }
+
+pub follow-run-loop-links-init : goal.follow-run-loop-links-init-goal
+follow-run-loop-links-init it =
+    (refl, nothing_met it.args.follower.old (nothing_done it.io.old),
+      subst (λ had. Turns it.args.pipes it.args.limit it.args.only_first
+          (record { links = it.args.links.old; me = it.args.follower.old; had = [] }) it.io.old
+          (record { links = it.args.links.old; me = it.args.follower.old; had = had }) it.io.old)
+        (sym it.new-inbox.ensures.value) begins)
 
 pub follow-run-ready-there-always : goal.follow-run-ready-there-always-goal
 follow-run-ready-there-always it =
@@ -262,7 +447,13 @@ follow-run-returns-in-Some it =
       };
       io = ([], λ _. refl,
         subst (λ new. Goes file it.args.follower.old new it.io.old it.from_mover.io []) (sym it.end-follower)
-          (goes_then waited it.from_mover.ensures.io));
+          (goes_then waited it.from_mover.ensures.io.0), (it.borrow-from_mover.new.bytes,
+        ended it.loop-links.invariant.2 (a_turn it.descriptors-leader.ensures.value it.element-value.is it.ready-there.ensures.io
+          (inl (it.in-Some.field-0, refl,
+            mover_heard {next = record { links = it.borrow-from_mover-then-deref.new; me = it.borrow-from_mover-then-deref-2.new; had = it.borrow-from_mover.new.bytes }}
+              (is_so it.deref.ensures.value it.element-value-2.is it.if-deref.is)
+              (λ i. record { links = it.end-links i; me = it.end-follower i; had = it.borrow-from_mover.new.bytes }) refl it.in-Some.is
+              it.from_mover.ensures.io.1)))));
     }
 
 pub follow-run-from_leader-always : goal.follow-run-from_leader-always-goal
@@ -274,7 +465,7 @@ follow-run-from_leader-always it =
     let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
       | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
-            (goes_then waited way.from_mover.ensures.io))
+            (goes_then waited way.from_mover.ensures.io.0))
       | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
     ] in
@@ -289,7 +480,7 @@ follow-run-returns-in-Some-2 it =
     let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
       | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
-            (goes_then waited way.from_mover.ensures.io))
+            (goes_then waited way.from_mover.ensures.io.0))
       | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
     ] in
@@ -297,7 +488,18 @@ follow-run-returns-in-Some-2 it =
       | inl way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ way.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0
       | inr way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ it.loop-links.invariant.0
     ] in
-    let (left, _, went) = it.from_leader.ensures.io in
+    let half : Stand = record { links = it.if-deref.links; me = it.if-deref.follower; had = it.if-deref.inbox.bytes } in
+    let heard : MoverIf (get_or it.ready-there.result 0 false) it.args.pipes it.args.limit it.args.only_first
+        (record { links = it.loop-links.links; me = it.loop-links.follower; had = it.loop-links.inbox.bytes }) half it.ready-there.io it.if-deref.io none =
+      elim it.if-deref.branch [
+        | inl way ↦ mover_heard {next = record { links = way.borrow-from_mover-then-deref.new; me = way.borrow-from_mover-then-deref-2.new; had = way.borrow-from_mover.new.bytes }}
+            (is_so it.deref.ensures.value it.element-value-2.is way.if-deref.is)
+            (λ i. record { links = way.links-is i; me = way.follower-is i; had = (way.inbox-is i).bytes }) way.io-is way.in-None.is
+            way.from_mover.ensures.io.1
+        | inr way ↦ mover_quiet (is_so it.deref.ensures.value it.element-value-2.is way.if-deref.is)
+            (λ i. record { links = way.links-is i; me = way.follower-is i; had = (way.inbox-is i).bytes }) way.io-is
+      ] in
+    let (left, _, went, says) = it.from_leader.ensures.io in
     let not_loaded = sym (ap ends_loaded it.in-Some-from_leader.is) ∙ it.from_leader.ensures.plain.loaded in
     record {
       plain = record {
@@ -305,7 +507,13 @@ follow-run-returns-in-Some-2 it =
         first = λ yes. absurd (cc only (yes, not_loaded));
       };
       io = (left, λ yes. absurd (cc only (yes, not_loaded)),
-        subst (λ new. Goes file old new it.io.old it.from_leader.io left) (sym it.end-follower) (goes_then so_far went));
+        subst (λ new. Goes file old new it.io.old it.from_leader.io left) (sym it.end-follower) (goes_then so_far went), (it.if-deref.inbox.bytes,
+          ended it.loop-links.invariant.2 (a_turn it.descriptors-leader.ensures.value it.element-value.is it.ready-there.ensures.io
+            (inr (half, it.if-deref.io, heard,
+              leader_heard {next = record { links = it.borrow-from_leader-then-deref.new; me = it.borrow-from_leader.new; had = it.if-deref.inbox.bytes }}
+                (is_so it.deref-2.ensures.value it.element-value-3.is it.if-deref-2.is)
+                (λ i. record { links = it.end-links i; me = it.end-follower i; had = it.if-deref.inbox.bytes }) refl it.in-Some-from_leader.is
+                says refl)))));
     }
 
 pub follow-run-loop-links-preserved : goal.follow-run-loop-links-preserved-goal
@@ -317,7 +525,7 @@ follow-run-loop-links-preserved it =
     let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
       | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
-            (goes_then waited way.from_mover.ensures.io))
+            (goes_then waited way.from_mover.ensures.io.0))
       | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
           (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
     ] in
@@ -325,17 +533,53 @@ follow-run-loop-links-preserved it =
       | inl way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ way.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0
       | inr way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ it.loop-links.invariant.0
     ] in
+    let half : Stand = record { links = it.if-deref.links; me = it.if-deref.follower; had = it.if-deref.inbox.bytes } in
+    let heard : MoverIf (get_or it.ready-there.result 0 false) it.args.pipes it.args.limit it.args.only_first
+        (record { links = it.loop-links.links; me = it.loop-links.follower; had = it.loop-links.inbox.bytes }) half it.ready-there.io it.if-deref.io none =
+      elim it.if-deref.branch [
+        | inl way ↦ mover_heard {next = record { links = way.borrow-from_mover-then-deref.new; me = way.borrow-from_mover-then-deref-2.new; had = way.borrow-from_mover.new.bytes }}
+            (is_so it.deref.ensures.value it.element-value-2.is way.if-deref.is)
+            (λ i. record { links = way.links-is i; me = way.follower-is i; had = (way.inbox-is i).bytes }) way.io-is way.in-None.is
+            way.from_mover.ensures.io.1
+        | inr way ↦ mover_quiet (is_so it.deref.ensures.value it.element-value-2.is way.if-deref.is)
+            (λ i. record { links = way.links-is i; me = way.follower-is i; had = (way.inbox-is i).bytes }) way.io-is
+      ] in
     elim it.if-deref-2.branch [
       | inl way ↦
-          let (left, all, went) = way.from_leader.ensures.io in
+          let (left, all, went, says) = way.from_leader.ensures.io in
           let whole : Goes file it.if-deref.follower way.borrow-from_leader.new it.if-deref.io way.from_leader.io [] =
             subst (λ left. Goes file it.if-deref.follower way.borrow-from_leader.new it.if-deref.io way.from_leader.io left)
               (all way.in-None-from_leader.is) went in
           (ap (λ (links : Links). links.rank) way.links-is ∙ way.from_leader.ensures.plain.rank ∙ rank,
             subst (λ now. Goes file old now it.io.old it.if-deref-2.io []) (sym way.follower-is)
-              (subst (λ io. Goes file old way.borrow-from_leader.new it.io.old io []) (sym way.io-is) (goes_then so_far whole)))
+              (subst (λ io. Goes file old way.borrow-from_leader.new it.io.old io []) (sym way.io-is) (goes_then so_far whole)), one_more it.loop-links.invariant.2 (a_turn it.descriptors-leader.ensures.value it.element-value.is it.ready-there.ensures.io
+              (inr (half, it.if-deref.io, heard,
+                leader_heard {next = record { links = way.borrow-from_leader-then-deref.new; me = way.borrow-from_leader.new; had = it.if-deref.inbox.bytes }}
+                  (is_so it.deref-2.ensures.value it.element-value-3.is way.if-deref-2.is)
+                  (λ i. record { links = way.links-is i; me = way.follower-is i; had = it.if-deref.inbox.bytes }) way.io-is way.in-None-from_leader.is
+                  says refl))))
       | inr way ↦
           (ap (λ (links : Links). links.rank) way.links-is ∙ rank,
             subst (λ now. Goes file old now it.io.old it.if-deref-2.io []) (sym way.follower-is)
-              (subst (λ io. Goes file old it.if-deref.follower it.io.old io []) (sym way.io-is) so_far))
+              (subst (λ io. Goes file old it.if-deref.follower it.io.old io []) (sym way.io-is) so_far), one_more it.loop-links.invariant.2 (a_turn it.descriptors-leader.ensures.value it.element-value.is it.ready-there.ensures.io
+              (inr (half, it.if-deref.io, heard,
+                leader_quiet (is_so it.deref-2.ensures.value it.element-value-3.is way.if-deref-2.is)
+                  (λ i. record { links = way.links-is i; me = way.follower-is i; had = it.if-deref.inbox.bytes }) way.io-is))))
     ]
+
+pub follow-run-returns-then-len-eq0 : goal.follow-run-returns-then-len-eq0-goal
+follow-run-returns-then-len-eq0 it = record {
+  plain = record {
+    rank = ap (λ (links : Links). links.rank) it.end-links ∙ it.loop-links.invariant.0;
+    first = λ yes. absurd (cc only (yes));
+  };
+  io = ([], λ _. refl,
+    subst (λ new. Goes it.args.pipes.orders it.args.follower.old new it.io.old it.loop-links.io []) (sym it.end-follower) it.loop-links.invariant.1,
+    (it.loop-links.inbox.bytes, record {
+      last = record { links = it.loop-links.links; me = it.loop-links.follower; had = it.loop-links.inbox.bytes };
+      middle = it.loop-links.io;
+      turns = it.loop-links.invariant.2;
+      so = inl (refl, no_sockets it.descriptors.result.now it.loop-links.links.sockets it.descriptors.ensures.value it.len.ensures.value it.if-len-eq0.is,
+        λ i. record { links = it.end-links i; me = it.end-follower i; had = it.loop-links.inbox.bytes }, refl);
+    }));
+}

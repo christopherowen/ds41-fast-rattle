@@ -293,7 +293,7 @@ macro_rules! in_one {
                 state.len() == 1, before.len() == 2560 * scales.len(), post.len() == 4 * scales.len(),
                 matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
                 after.len() == 2560 * scales.len(), codes.len() == 640 * scales.len(),
-                shifts.len() == 160 * scales.len(),
+                shifts.len() == 160 * scales.len(), scales.len() <= grid.x,
             ))]
             pub fn $name(
                 state: &[State], slab: &[Word<u8>], before: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
@@ -343,7 +343,8 @@ macro_rules! in_blocks {
                 state.len() == 1, before.len() == 2560 * scales.len(), post.len() == 4 * scales.len(),
                 matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
                 after.len() == 2560 * scales.len(), codes.len() == 640 * scales.len(),
-                shifts.len() == 160 * scales.len(), meeting.len() == 1, scales.len() <= 96,
+                shifts.len() == 160 * scales.len(), meeting.len() == 1, scales.len() <= 96, $blocks <= grid.x,
+                scales.len() <= grid.y,
             ))]
             pub fn $name(
                 state: &[State], slab: &[Word<u8>], before: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],

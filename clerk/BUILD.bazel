@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# What `desk` wants of `talks`.
+rattle_library(
+    name = "clerk",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//desk",
+        "//intake",
+        "//replies",
+        "//respond",
+        "//seat",
+        "//talks",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

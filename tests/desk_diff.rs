@@ -274,6 +274,8 @@ mod compares {
         put(input, room as u32);
         put(input, 256);
         put(input, 0);
+        put(input, 512);
+        put(input, 256);
         put(input, steps.len() as u32);
         steps.iter().for_each(|step| play(step, input));
         clients
@@ -285,8 +287,8 @@ mod compares {
         u32::from_le_bytes(word.try_into().unwrap())
     }
 
-    // Whether that is all right, though the original gives something else. `job_diff.rs` and `intake_diff.rs` say why: an
-    // error after a broken call, and a request for the probabilities of the prompt's tokens.
+    // Whether that is all right, though the original gives something else. `job_diff.rs` and `intake_diff.rs` say why:
+    // an error after a broken call, and a request for the probabilities of the prompt's tokens.
     fn is_known(client: &Client, got: &[u8]) -> bool {
         let (ours, theirs) = (String::from_utf8_lossy(got), String::from_utf8_lossy(&client.expected));
         if theirs.starts_with("HTTP/1.1 400") {
@@ -320,7 +322,8 @@ mod compares {
             return (!theirs.starts_with(ours) && !is_known(client, got) || cancelled > 1)
                 .then(|| format!("left, cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
         }
-        if timeless(got) != timeless(&client.expected) && !is_known(client, got) || cancelled != client.is_early as u32 {
+        let is_same = timeless(got) == timeless(&client.expected) || is_known(client, got);
+        if !is_same || cancelled != client.is_early as u32 {
             return Some(format!("cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
         }
         let Some((params, prompt, opts)) = &client.asked else {

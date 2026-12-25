@@ -1,0 +1,23 @@
+[package]
+name = "ds41-mover-pack"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Whether the mover can start with a pack, found without a GPU. It judges with the mover's own sources."
+
+# As the other parts of the mover, it has a workspace of its own.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_pack"
+
+[dependencies]
+ds41-mover-disk = { path = "../mover-disk" }
+libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+debug = 1

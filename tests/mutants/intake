@@ -101,9 +101,9 @@ Ok(Written { parts, pictures: talk.pictures, shown: Vec::new() })
 =>
 
 ----
-reads = Reads { thinks: opens_thinking(&parts),
+Reads { thinks: opens_thinking(parts), usage: false,
 =>
-reads = Reads { thinks: true,
+Reads { thinks: true, usage: false,
 ----
             Asked::Image(at) => out.push(Piece::Image(*at)),
 =>
@@ -122,10 +122,9 @@ is_text: true,
 =>
         goes_on: false,
 ----
-        Route::Count => other_wrong(&message),
-        _ => open_wrong(&message),
+reply.ask(tokens, starts, opens_thinking(&parts), most),
 =>
-        _ => open_wrong(&message),
+reply.ask(tokens, starts, true, most),
 ----
         Route::Count => looked(draft::count(&root, sees)),
 =>
@@ -136,3 +135,121 @@ is_text: true,
 =>
     push_number(&mut body, 1);
     body.extend_from_copies(b"}]}");
+----
+        Route::Response => responses::said::no_json(text, wrong),
+
+=>
+
+----
+        Route::Stored => return ordered(stored::order_of(&request.head)),
+=>
+        Route::Stored => return Task::Say(nowhere()),
+----
+    if rest.len() > 0 && rest[0] != b'/' { None } else { Some(rest) }
+=>
+    Some(rest)
+----
+    target.len() - mark_end(target, 0, b'?') > 1
+=>
+    target.len() - mark_end(target, 0, b'?') > 0
+----
+        let cancels = is_same(more, b"/cancel") && is_same(method, b"POST");
+=>
+        let cancels = is_same(more, b"/cancel");
+----
+    if is_same(method, b"DELETE") { Some(
+=>
+    if true { Some(
+----
+    let rest = &rest[1..];
+    let (name, more) = rest.split_at(mark_end(rest, 0, b'/'));
+=>
+    let rest = &rest[1..];
+    let (name, more) = rest.split_at(rest.len());
+----
+if has_query(&head.target) { Err(no_query()) } else { Ok(Order::Fetch(name)) },
+=>
+Ok(Order::Fetch(name)),
+----
+        all.append(&mut want.input);
+
+=>
+
+----
+        let known = before.len();
+=>
+        let known = 0;
+----
+        if asks_detail {
+            want.ignored.push(words(b"input_image.detail"));
+        }
+
+=>
+
+----
+items, room: space, most: count,
+=>
+items, room: 0, most: count,
+----
+        let tools = has_tools_on(&want.chat);
+=>
+        let tools = true;
+----
+    let want = match read(root, keeps) {
+=>
+    let want = match read(root, true) {
+----
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
+=>
+    if made.is_none() {
+        return Task::Say(full(kind));
+    }
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
+----
+encode_with_images_within(parts, sizes, most as usize)
+=>
+encode_with_images_within(parts, sizes, most as usize / 2)
+----
+    let Some(WithImages { tokens, starts }) = made else {
+        return Task::Say(full(kind));
+=>
+    let Some(WithImages { tokens, starts }) = made else {
+        return Task::Say(full(Kind::Text));
+----
+                Ok(made) => Task::Say(count_said(made.tokens.len())),
+=>
+                Ok(made) => Task::Say(count_said(made.starts.len())),
+----
+                Err(misfit) => Task::Say(other_wrong(&misfit_said(misfit, sizes.len()))),
+=>
+                Err(misfit) => Task::Say(open_wrong(&misfit_said(misfit, sizes.len()))),
+----
+push_text_within(text, if most == 0 { 1 } else { most }, &mut tokens)
+=>
+push_text_within(text, most, &mut tokens)
+----
+push_text_within(text, if most == 0 { 1 } else { most }, &mut tokens)
+=>
+push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
+----
+    if prompt.tokens.len() >= most { None } else { Some(prompt) }
+=>
+    if prompt.tokens.len() > most { None } else { Some(prompt) }
+----
+        return Ok(Task::Say(full(Kind::Text)));
+=>
+        return Ok(Task::Say(full(Kind::Chat)));
+----
+    let prompt = prompt_of(vocabulary, root, most as usize)?;
+=>
+    let prompt = prompt_of(vocabulary, root, most as usize / 2)?;
+----
+    if has_image(tokens.as_slice()) {
+=>
+    if false {
+----
+        if token == IMAGE_ID {
+            return true;
+=>
+        if token == IMAGE_ID {
+            return false;

@@ -15,7 +15,11 @@ if [ ! -f "$folder/libcuda.so.1" ] || [ -n "$AGAIN" ]; then
 fi
 if [ -n "$sparknet" ]; then "$here/verbs/sparknet.sh" "$sparknet" "$folder/verbs"; fi
 for rank in 0 1 2 3; do
-    [ -f "$folder/pack/rank$rank.ds41" ] || python3 "$here/fake_pack.py" "$folder/pack/rank$rank.ds41" $rank
+    if [ -n "$TRACE_GATE_WIDTH" ]; then
+        python3 "$here/fake_pack.py" "$folder/pack/rank$rank.ds41" $rank --gate-width "$TRACE_GATE_WIDTH" --reuse
+    else
+        [ -f "$folder/pack/rank$rank.ds41" ] || python3 "$here/fake_pack.py" "$folder/pack/rank$rank.ds41" $rank
+    fi
 done
 printf 'MemTotal: 125513728 kB\nMemFree: 32000000 kB\nMemAvailable: 32000000 kB\n' > "$folder/meminfo"
 [ -z "$tables" ] || ln -sfn "$(realpath "$tables")" "$folder/tables"

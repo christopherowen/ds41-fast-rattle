@@ -28,8 +28,10 @@ const SPINS: u32 = 200_000_000;
 const COUNTS: usize = 2 * EXPERTS + 16;
 /// Room in shared memory for the extra exponents of a tile, in words.
 const ROOMS: [usize; 2] = [648, 1608];
-/// The same in the kernels for up to 16 rows, which leave eight words more than a tile needs.
-const TIDE_ROOMS: [usize; 2] = [232, 328];
+/// The same in the kernels for up to 16 rows, which leave eight words more than a tile needs. ds41-fast ends at 328, and
+/// takes a kernel for plain weights if a tile needs more. With the real weights several matrices do. The last room here
+/// is enough for any matrix: a tile has 8 x 576 exponents, and a word has eight of them.
+const TIDE_ROOMS: [usize; 3] = [232, 328, 584];
 /// Words of a block that goes around in less room, whatever a tile has. `kRingWords`.
 const CIRCLE: usize = 256;
 
@@ -70,9 +72,8 @@ impl Few {
             })
         };
         let layers = weights.layers.iter().enumerate().map(layer).collect::<Result<Vec<_>>>()?;
-        // The original changes to the kernels for matrices that aren't packed, and only this rank would.
         let most = layers.iter().map(|layer| layer.shared.most).max().unwrap_or(0);
-        check!(most + 8 <= TIDE_ROOMS[1], "eight rows of a shared w2 have {most} words of extra exponents");
+        check!(most + 8 <= TIDE_ROOMS[2], "eight rows of a shared w2 have {most} words of extra exponents");
         Ok(Self {
             sums: device.zeros("d_sh_p12_scratch", 2 * 192 * RANKS * INNER)?,
             arrived: device.zeros("d_sh_p12_ctr", 192 / 32 * RANKS * INNER / SCALED)?,
@@ -399,7 +400,7 @@ impl Experts {
         };
         match count {
             ..=16 => {
-                let room = TIDE_ROOMS[(w2.most + 8 > TIDE_ROOMS[0]) as usize];
+                let room = TIDE_ROOMS.into_iter().find(|room| w2.most + 8 <= *room).unwrap_or(TIDE_ROOMS[2]);
                 launch!(tide_16_odd_early, prepare_tide_16_odd_early, room, false)
             }
             ..=32 => launch!(many_32_any, prepare_many_32_any, room, turning),

@@ -20,6 +20,10 @@ CPP = {
     'recall': ('17', ['include'], 1000, None), 'resume': ('17', ['include'], 100000, None), 'rounds': ('20', ['.', 'include'], 2000, None),
     'shelf': ('17', ['include'], 200, None), 'slabs': ('17', ['include'], 20000, None), 'store': ('17', ['include'], 20000, None),
     'wire': ('20', ['include', 'src'], 100000, 'wire/check/check'), 'images': ('20', ['include'], 20000, None),
+    'copies': ('17', ['include'], 1000, None), 'shares': ('17', ['include'], 20000, None), 'chances': ('17', ['include'], 200000, None),
+    'habits': ('17', ['include'], 100000, None), 'drafts': ('17', ['include'], 50, None), 'misses': ('17', ['include'], 50000, None),
+    'alone': ('17', ['include'], 100000, None), 'guesses': ('17', ['include'], 50, None),
+    'tree': ('17', ['include'], 200000, None), 'earns': ('17', ['include'], 20000, None),
 }
 CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40']), 'serve': ([], ['3000']), 'drive': ([], ['20', '40'])}
 CU = {'admit': 20000, 'slots': 20000}
@@ -27,7 +31,7 @@ CU = {'admit': 20000, 'slots': 20000}
 NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'numbers': 200, 'talk': 2000}
 PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300}
 LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
-ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'responses': 5000}
+ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'respond': 2000, 'responses': 5000, 'talks': 2000}
 # These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.
 MEASURES = {'stall'}
 OTHERS = {'follow': 240, 'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
@@ -39,7 +43,8 @@ STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct Reasoni
 def build_and_run(name, ds41, programs, more, seed, made):
     """The program that is compared, and the commands, of which the last one compares."""
     front, tests = ds41 / 'front/src', HERE
-    program = str(programs / f'tests/{name}_run/{name}_run')
+    of = 'desk' if name == 'talks' else name
+    program = str(programs / f'tests/{of}_run/{of}_run')
     count = lambda n: str(n * more)
     rustc = lambda *a, year='2021': ['rustc', '--edition', year, '-O', '-A', 'warnings', *map(str, a)]
     if name == 'follow':
@@ -61,8 +66,12 @@ def build_and_run(name, ds41, programs, more, seed, made):
         return program, steps
     if name in CHECKS:
         folders, asked = CHECKS[name]
+        # The schedule in which nobody got a token any more, since slabs got memory and lost it for ever, and two in
+        # which a slab lost its memory although a page of it was still to be copied.
+        fixed = ['1000487', '2002553', '2003334'] if name == 'drive' else []
+        once = [[f'{made}/diff', '1', '40', schedule, program] for schedule in fixed]
         return program, [['g++', '-std=c++17', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_check.cpp', '-o',
-                          f'{made}/diff'], [f'{made}/diff', count(int(asked[0])), *asked[1:], seed, program]]
+                          f'{made}/diff'], *once, [f'{made}/diff', count(int(asked[0])), *asked[1:], seed, program]]
     if name in CU:
         parts = [['bash', f'{tests}/admission_parts.sh', str(ds41), f'{made}/parts']] if name == 'admit' else []
         return program, parts + [
@@ -88,9 +97,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
         (made / 'src').mkdir(); os.symlink(front.parent / 'testdata', made / 'testdata')
         for file in front.iterdir():
             if file.is_file(): shutil.copy(file, made / 'src')
-        # `responses` goes to the end of responses.rs, and the others to that of main.rs.
+        # These go to the end of responses.rs, and the others to that of main.rs.
         (made / 'src/diff.rs').write_text((front / 'main.rs').read_text() + (tests / 'requests.rs').read_text())
-        with open(made / 'src' / ('responses.rs' if name == 'responses' else 'diff.rs'), 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
+        to = 'responses.rs' if name in ('respond', 'responses', 'talks') else 'diff.rs'
+        with open(made / 'src' / to, 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
         # `responses` has its own pictures in place of the original's decoder.
         decoder = name != 'responses'
         return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o']] * decoder + [

@@ -9,8 +9,8 @@
 
 ghost {
     from Rattle.step.specs use
-        Begins, Does, Goes_on, Is_own, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice, held_after,
-        is_others, learned, left, left_before, makers_of, patience, slots_in
+        Begins, Does, Goes_on, Is_own, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice, engine_in,
+        held_after, is_others, learned, left, left_before, makers_of, patience, slots_in
 };
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
@@ -18,7 +18,7 @@ ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
-    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, held_by,
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Runs_on, Submitted, held_by,
         job_of, nothing, nothing_wanted, part_of, text_of
 };
 ghost { from Rattle.serve.specs use backing_of };
@@ -213,6 +213,9 @@ impl Stepper {
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
         ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
+        ensures running {
+            (other : _) (one : _) → job_of other self.old.inner.engine ≡ Some one → Runs_on other self.old.inner.engine self.new.inner.engine
+        }
     {
         let got = self.inner.submit_text(id, text, prompt, most, stop, choices);
         if let Some(one) = &got {
@@ -241,6 +244,7 @@ impl Stepper {
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
         ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
+        ensures nobody { result ≡ true → job_of slot self.old.inner.engine ≡ None }
     {
         self.inner.evict(slot)
     }
@@ -298,6 +302,10 @@ impl Stepper {
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
         ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
+        ensures running {
+            (other : _) (one : _) → other ≢ slot → job_of other self.old.inner.engine ≡ Some one
+            → Runs_on other self.old.inner.engine self.new.inner.engine
+        }
     {
         let got = self.inner.restart(slot, choices);
         if let Some(one) = &got {
@@ -352,6 +360,7 @@ impl Stepper {
             (run : _) → result ≡ Next.Pass run → is_others run.kind ≡ true → patience run.owed run.pacer < patience self.owed self.pacer
         }
         ensures tokens { Makes_all self result }
+        ensures engine { engine_in result ≡ self.inner.engine }
     {
         let mut after = self.waits.copy();
         let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);

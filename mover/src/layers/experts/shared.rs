@@ -55,7 +55,7 @@ impl Experts {
         ring.gather(stream, &mut stream.write(&mut rows.shared, all)?)?;
         stream.record(&long.gathered)?;
         side.comm.wait_for(&long.gathered)?;
-        self.unpack(on, &half, rank, rows)?;
+        self.unpack(on, &half, rank, rows, long)?;
 
         if half.form == Form::Blocks && count <= WHOLE {
             self.list(on, count, 0, rows)?;
@@ -124,7 +124,7 @@ impl Experts {
 
     /// Puts what all ranks have sent where the kernels want it. `rt_sp_unpack_moe_ag_kernel` and
     /// `rt_cyclic4_unpack_moe_ag_kernel`.
-    fn unpack(&mut self, on: On<'_>, half: &Halves, rank: usize, rows: &mut Rows) -> Result<()> {
+    fn unpack(&mut self, on: On<'_>, half: &Halves, rank: usize, rows: &mut Rows, long: &Long) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (count, each, words) = (half.kept(), each(half), PACKED / 16);
         if half.form == Form::Fourths {
@@ -137,6 +137,7 @@ impl Experts {
                 &mut *stream.write(&mut rows.scales, ..count * HIDDEN / SCALED)?.of()?,
                 &mut *stream.write(&mut self.pairs.ids, ..count * CHOSEN)?,
                 &mut *stream.write(&mut self.pairs.shares, ..count * CHOSEN)?.of()?,
+                &*long.broken()?,
                 half.first as u32,
                 count as u32,
                 each as u32,
@@ -152,6 +153,7 @@ impl Experts {
             &mut *stream.write(&mut rows.scales, ..count * HIDDEN / SCALED)?.of()?,
             &mut *stream.write(&mut self.pairs.ids, ..count * CHOSEN)?,
             &mut *stream.write(&mut self.pairs.shares, ..count * CHOSEN)?.of()?,
+            &*long.broken()?,
             count as u32,
             words as u32,
             each as u32,

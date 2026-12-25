@@ -686,8 +686,11 @@ macro_rules! linear {
             $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $bounds)]
+            // Multiples of groups along y: each group has as many blocks as the others. The contract can't ask for that.
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == $x_len * x_scale.len(), w.len() == $w_len * w_scale.len(),
+                x.len() == $x_len * x_scale.len(), w.len() == $w_len * w_scale.len(), 0 < groups,
+                n * (1 - $rows_first) <= $across * 8 * grid.x, m * $rows_first <= $rows * grid.x,
+                m * (1 - $rows_first) * groups <= $rows * grid.y, n * $rows_first * groups <= $across * 8 * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[$scale], w: &[u128], w_scale: &[$scale], $($out)*, m: u32, n: u32,
@@ -1149,6 +1152,7 @@ macro_rules! project {
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == $x_len * x_scale.len(), queries.len() == $w_len * queries_scale.len(),
                 values.len() == $w_len * values_scale.len(),
+                for_queries + for_values <= 8 * grid.x, m <= $rows * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[$scale], queries: &[u128], queries_scale: &[$scale], values: &[u128],

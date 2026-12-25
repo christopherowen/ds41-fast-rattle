@@ -129,6 +129,7 @@ pub mod kernels {
     /// `rt_scale_f32_inplace_kernel` (src/runtime/18_dspark_kernels.cuh:1016).
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn scale_logits(mut logits: DisjointSlice<f32>, scale: f32) {
         let _ = launch;
@@ -139,6 +140,7 @@ pub mod kernels {
     /// GPU's memory. An empty `scales` counts as one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn scale_logits_by(mut logits: DisjointSlice<f32>, scales: &[Scales]) {
         let _ = launch;
@@ -155,7 +157,8 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        logits.len() == depths * vocabulary * tokens.len(), step < depths,
+        logits.len() == depths * vocabulary * tokens.len(), step < depths, vocabulary <= 4 * grid.x,
+        tokens.len() <= grid.y,
     ))]
     pub fn add_markov(
         mut logits: DisjointSlice<f32, Grid>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16],
@@ -174,7 +177,8 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        logits.len() == depths * vocabulary * tokens.len(), step < depths,
+        logits.len() == depths * vocabulary * tokens.len(), step < depths, vocabulary <= 4 * grid.x,
+        tokens.len() <= grid.y,
     ))]
     pub fn add_markov_by(
         mut logits: DisjointSlice<f32, Grid>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16],
@@ -195,6 +199,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         out.len() == tokens.len(), states.len() >= 5120 * length * tokens.len(), 5120 * step < states.len(),
+        tokens.len() <= grid.x,
     ))]
     pub fn confidence(
         states: &[u16], tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16], projection: &[f32],
@@ -260,7 +265,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        logits.len() == vocabulary * out.len(),
+        logits.len() == vocabulary * out.len(), out.len() <= grid.x,
     ))]
     pub fn best_two(
         logits: &[f32], mut out: DisjointSlice<Best>, vocabulary: u32, first_token: u32, seed: u64, position: u64,

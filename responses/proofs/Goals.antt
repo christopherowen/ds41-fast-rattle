@@ -7,7 +7,8 @@ from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
 from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.json.specs use same
 from Rattle.json.types use Json
-from Rattle.responses.crate.proofs.Known use agrees-next, called-next, called-same, one-longer, taken-length, taken-next, tool-own
+from Rattle.responses.crate.proofs.Known use
+    agrees-next, called-next, called-same, one-longer, taken-length, taken-next, tool-own
 from Rattle.responses.specs use
     Agrees, Called, call_id_of, is_call, item_kind, kind_in, place_of, wrong_answer, wrong_answers
 from Rattle.responses.types use tools-Tool as Tool

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "guesses",
+    deps = [
+        "//alone",
+        "//chances",
+        "//copies",
+        "//drafts",
+        "//earns",
+        "//misses",
+        "//orders",
+        "//tree",
+        "@rattle//library/std",
+    ],
+)

@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -107,6 +108,8 @@ struct Breaker {
     bool done = false;
     u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
     u32 who = 0;                    // the low half of the seed of the first sample that ran there from then on
+    u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft
+    bool gone = false;              // whether that draft was taken back, on all ranks
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
@@ -193,6 +196,7 @@ private:
 struct State {
     Rows low, high;
     std::array<u64, 3> waits{};
+    std::array<u64, kSources> sums{};    // of all entries of each source, for the drafter
     u64 text = kStart, text_before = 0;  // the text up to its last row, and without that row
     u64 last = 0;                        // the state after the last row
     bool ends = false;                   // whether that is there
@@ -202,6 +206,7 @@ struct State {
 struct Before {
     Rows::Old low{}, high{};
     std::array<u64, 3> waits{};
+    std::array<u64, kSources> sums{};
     u64 text = 0, text_before = 0, last = 0;
     bool ends = false, bad = false;
 };
@@ -261,7 +266,7 @@ struct Work {
 struct Seen {
     const Work &work;
     const Part &part;
-    u64 text;                       // the text up to its last row
+    u64 text, before;               // the text up to its last row, and up to its drafts
     bool starts;                    // whether it is the slot's first pass since it started over or got a checkpoint
     const std::vector<u32> &others; // the requests that wrote what it reads or runs again, but only if it starts
     u32 spoiled;                    // one of these whose rows had no numbers, or 0
@@ -276,6 +281,9 @@ public:
     // How often a row has numbers that aren't any, once in so many parts.
     u32 bad_once = 0;
     u64 chance = 0;
+    // How many of 100 drafts are the token that the model chooses, how many are missing, and how the drafter says how
+    // sure it is: 0 for higher if it is right, 1 for anything, 2 for lower, and 3 for numbers that make no sense.
+    u32 right = 75, missing = 0, manner = 0;
     std::function<void(const Seen &)> watch;
     // Whether a part runs the kernels that a whole chunk does.
     std::function<bool(const Work &, const Part &)> is_usual;
@@ -333,7 +341,7 @@ public:
             tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at]));
             if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
         }
-        if (rank_ == 0 && breaker_ && !tokens.empty()) wrong_row(tokens);
+        if (rank_ == 0 && breaker_ && !tokens.empty()) { wrong_row(tokens); agree(tokens); }
         List words;
         put(words, tokens);
         answer_ = message(kTokens, words);
@@ -346,9 +354,10 @@ public:
 private:
     int rank_ = 0;
     bool loaded_ = false, ended_ = false;
-    u32 most_ = 0, slab_ = 1, words_ = 2, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
+    u32 most_ = 0, slab_ = 1, words_ = 2, image_ = 0, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
     u32 pass_ = 0, running_ = 0;  // passes until now, and the one that runs, or 0
     std::vector<std::unique_ptr<Page>> pages_;
+    std::set<u32> lost_;  // the slabs that lost their memory after the last pass
     std::array<Slot, kSlots> slots_;
     std::map<u32, Kept> kept_;
     struct Branch { u32 slot, depth, length; };
@@ -363,11 +372,11 @@ private:
     std::map<u64, u32> says_;  // tokens that the model is to say, by the sums of all ranks
     u32 token_for(u64 sum) const {
         const auto told = says_.find(sum);
-        return told == says_.end() ? token_of(sum, words_) : told->second;
+        return told == says_.end() ? token_of(sum, words_, image_) : told->second;
     }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
-    List asked_, asked_at_;
+    List asked_, asked_at_, drafted_;  // and the draft that comes after each, or none
 
     // ---- Loading, and memory
 
@@ -384,10 +393,11 @@ private:
         need(most_ == 8192 || most_ == 16384, "a pass has up to 8,192 or 16,384 rows");
         PLAY_NEED(slab_ > 0 && count_ > 0, "%u pages, and %u in a slab", count_, slab_);
         // How many tokens there are, how many rows a chunk may have that can't stop, how many slabs have
-        // memory, and how often a row has no numbers.
+        // memory, how often a row has no numbers and by what that is decided, three numbers for the drafter, and which
+        // part of the tokens is 129264.
         unsigned long long chance = this->chance;
-        need(sscanf(pack.c_str(), "toy %u %u %u %u %llu", &words_, &few_, &memory_, &bad_once, &chance) >= 1
-            && words_ > 0, "no such model: " + pack);
+        need(sscanf(pack.c_str(), "toy %u %u %u %u %llu %u %u %u %u", &words_, &few_, &memory_, &bad_once, &chance,
+            &right, &missing, &manner, &image_) >= 1 && words_ > 0 && manner < 4, "no such model: " + pack);
         this->chance = chance;
         // More lines have a sum and the token that it means, for texts that the model is to say.
         std::istringstream more(pack.substr(std::min(pack.size(), pack.find('\n'))));
@@ -422,6 +432,7 @@ private:
         for (u32 slab : some_slabs(from, true)) {
             --mapped_;
             for (u32 at = slab * slab_; at < end_of(slab); ++at) pages_[at] = nullptr;
+            lost_.insert(slab);
         }
     }
     Page &page(u32 number, const char *what) {
@@ -499,6 +510,8 @@ private:
         PLAY_NEED(length > 0 && found->second.length == length, "checkpoint %u is after %u tokens, and not after %u",
             name, found->second.length, length);
         const Kept *kept = &found->second;
+        // A window that is wrong is gone with this, before anything ran on it.
+        if (breaker_ && breaker_->kind == "cut") breaker_->runs(number, ~0u);
         // Another one's rows, if there is another one.
         for (const auto &[other, all] : kept_) {
             if (breaker_ && all.state.text != found->second.state.text && breaker_->now("checkpoint", number)) {
@@ -545,6 +558,7 @@ private:
         now.low.pop(old.low);
         now.high.pop(old.high);
         now.waits = old.waits;
+        now.sums = old.sums;
         now.text = old.text;
         now.text_before = old.text_before;
         now.last = old.last;
@@ -555,9 +569,15 @@ private:
     void go_back(Slot &one, u32 number, u32 length) {
         PLAY_NEED(length <= one.length, "slot %u goes back to %u, and has %u tokens", number, length, one.length);
         const u32 lost = one.length - length;
+        if (breaker_ && breaker_->drafted == number) {
+            breaker_->gone = length <= breaker_->place;
+            breaker_->drafted = kSlots;
+        }
         if (lost > 0) {
             if (one.unsure && one.from <= length) {
+                const Rows low = one.now.low;
                 for (u32 at = one.length; at > length; --at) take_back(one.now, one.back[at - 1 - one.from]);
+                if (breaker_ && breaker_->now("cut", number)) one.now.low = low;
             } else {
                 one.whole = false;
             }
@@ -675,9 +695,11 @@ private:
         }
         List words = from.list();
         // A bit changes on the way from rank 0 to another one.
+        size_t changed = ~size_t{0};
         if (rank_ != 0 && breaker_ && breaker_->now("word", words.at(4) == 1 ? words.at(5 + 2 * words[3]) : kSlots)) {
             const u64 which = mix(breaker_->which, 8);
-            words[which % words.size()] ^= 1u << (which >> 32) % 32;
+            changed = which % words.size();
+            words[changed] ^= 1u << (which >> 32) % 32;
         }
         Words in(words);
         work.kind = in.one();
@@ -692,6 +714,10 @@ private:
             part.from = in.one();
             part.tokens = in.list();
             part.drafts = in.list();
+            if (changed < in.at && changed >= in.at - part.drafts.size()) {
+                breaker_->drafted = part.slot;
+                breaker_->place = part.from + part.tokens.size() + (changed - (in.at - part.drafts.size()));
+            }
             const Slot &old = slot(part.slot);
             for (int source = 0; source < kSources; ++source) {
                 const u32 same = in.one();
@@ -743,9 +769,8 @@ private:
                 "slot %u ends its prompt at %u of %u", part.slot, part.from + part.rows(), part.prompt);
             PLAY_NEED(!decodes || part.rows() <= kUnsure, "slot %u has %u rows in a decode pass", part.slot,
                 part.rows());
-            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary && (!decodes || token != kImage),
-                "%u isn't a token", token);
-            for (u32 token : part.drafts) PLAY_NEED(token < kVocabulary && token != kImage, "%u isn't a token", token);
+            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary, "%u isn't a token", token);
+            for (u32 token : part.drafts) PLAY_NEED(token < kVocabulary, "%u isn't a token", token);
             for (const List &table : part.tables) for (u32 number : table) page(number, "a table has");
             if (work.from == 0) {
                 PLAY_NEED(one.layer == 0, "slot %u starts a chunk, and its last one stopped before layer %u",
@@ -827,6 +852,9 @@ private:
         ++passes;
         for (const auto &[of, to] : work.copies) {
             PLAY_NEED(of != to, "a copy of page %u to itself", of);
+            // What was in such a page is gone, even if its slab has memory again. The real mover can't see that.
+            PLAY_NEED(lost_.count(of / slab_) == 0,
+                "a copy of page %u, whose slab has lost its memory since the last pass", of);
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
@@ -837,6 +865,7 @@ private:
             }
             next = old;
         }
+        lost_.clear();
         for (const Part &part : work.parts) slots_[part.slot].tables = part.tables;
         if (breaker_ && breaker_->kind == "entry") change_an_entry(work);
         // The parts run in any order, but a branch needs rows of its slot.
@@ -861,12 +890,17 @@ private:
         bad_rows_.clear();
         asked_.clear();
         asked_at_.clear();
+        drafted_.clear();
         for (u32 at = 0; at < shares.size(); ++at) {
             all.insert(all.end(), shares[at].begin(), shares[at].end());
             bad_rows_.insert(bad_rows_.end(), bad[at].begin(), bad[at].end());
             asked_.insert(asked_.end(), shares[at].size(), work.parts[at].sample[0]);
             const u32 end = work.parts[at].from + work.parts[at].rows();
-            for (u32 left = shares[at].size(); left > 0; --left) asked_at_.push_back(end - left + 1);
+            const List &drafts = work.parts[at].drafts;
+            for (u32 left = shares[at].size(); left > 0; --left) {
+                asked_at_.push_back(end - left + 1);
+                drafted_.push_back(left - 1 <= drafts.size() && left > 1 ? drafts[drafts.size() + 1 - left] : kAbsent);
+            }
         }
         // Without tokens the answer has none.
         if (all.empty()) answer_ = message(kTokens, {0});
@@ -964,6 +998,7 @@ private:
             for (u32 at = 0; at < rows; ++at) {
                 const u32 position = length + at;
                 if (decodes && halves(source)) back[at].waits[source] = wait;
+                if (decodes) back[at].sums[source] = sum;
                 const u64 before = hidden[at];
                 hidden[at] = reads(before, source, sum);
                 if (halves(source) && position % 2 == 0) { wait = first_half(before, source); continue; }
@@ -1000,6 +1035,7 @@ private:
                 sum += value * power(number);
             }
             if (halves(source)) now.waits[source] = wait;
+            now.sums[source] = sum;
         }
         if (bad_from < rows) now.bad = true;
         if (work.to != kLayers) {
@@ -1041,7 +1077,8 @@ private:
         one.unsure = !part.drafts.empty() && !own;
         if (one.length >= one.again) one.again = 0;
         one.learn(tokens);
-        if (rank_ == 0 && watch) watch({work, part, now.text, starts, others, spoiled_, unusual_, struck});
+        if (rank_ == 0 && watch) watch({work, part, now.text, texts[part.tokens.size()], starts, others, spoiled_,
+            unusual_, struck});
     }
 
     // ---- Tokens from states that are there, and drafts
@@ -1054,6 +1091,7 @@ private:
         bad_rows_.clear();
         asked_.clear();
         asked_at_.clear();
+        drafted_.clear();
         for (u32 at = 0; at < count; ++at) {
             const u32 number = from.one(), position = from.one();
             const Sample sample = from.sample();
@@ -1065,18 +1103,21 @@ private:
             bad_rows_.push_back(one.now.bad);
             asked_.push_back(sample[0]);
             asked_at_.push_back(position + 1);
+            drafted_.push_back(kAbsent);
         }
         return shares;
     }
 
-    struct Drafter { State now; std::array<u64, kSources> sums; List tokens; u32 at, token; Sample sample; List made,
-        sure; };
+    // The drafter knows a slot by its window, which a checkpoint has too. It reads no pages.
+    struct Drafter { State now; List tokens; u32 at, token; Sample sample; List made,
+        sure, seen, others; };
     std::vector<Drafter> drafters_;
     u32 rounds_ = 0;
 
     std::vector<u64> draft(Words &from) {
         const u32 rounds = from.one(), count = from.count(9);
-        PLAY_NEED(1 <= rounds && rounds < kUnsure && count > 0, "%u drafts for %u slots", rounds, count);
+        PLAY_NEED(1 <= rounds && rounds < kUnsure && 0 < count && count <= kSlots, "%u drafts for %u slots", rounds,
+            count);
         u64 seen = 0;
         drafters_.clear();
         for (u32 at = 0; at < count; ++at) {
@@ -1086,16 +1127,19 @@ private:
             const Slot &one = whole_slot(number, "draft for");
             PLAY_NEED(one.whole && one.now.ends && position == one.length && depth <= rounds && token < kVocabulary,
                 "slot %u has %u tokens, and drafts after %u", number, one.length, position);
-            Drafter next{one.now, {}, one.tokens, position, token, sample, {}, {}};
-            Part part;
-            part.slot = number;
-            part.tables = one.tables;
-            for (int source = 0; source < kSources; ++source) next.sums[source] = find(part, source,
-                entries_of(source, position), number, nullptr).sum;
+            Drafter next{one.now, one.tokens, position, token, sample, {}, {}, {}, {}};
             drafters_.push_back(std::move(next));
         }
         rounds_ = rounds;
         return draft_row();
+    }
+    // The bits of a number that says how sure the drafter is.
+    u32 chance_of(bool is_right, u64 any) const {
+        const float part = any % 100 * 0.004f;
+        static const u32 odd[] = {0x7fc00000, 0x7f800000, 0xff800000, 0xffffffff, 0x80000000, 1, 0, 0x40000000};
+        if (manner == 3) return any % 3 ? odd[any / 3 % 8] : as_word(any % 1000 - 500.0f);
+        if (manner == 1) return as_word(any % 1000 * 0.001f);
+        return as_word((is_right != (manner == 2) ? 0.55f : 0.05f) + part);
     }
     // The next row of each drafter. Nothing of it stays.
     std::vector<u64> draft_row() {
@@ -1109,9 +1153,9 @@ private:
             u64 row = one.now.low.sum();
             for (int source = 0; source < kSources; ++source) {
                 const u64 before = row;
-                row = reads(row, source, one.sums[source]);
+                row = reads(row, source, one.now.sums[source]);
                 if (halves(source) && one.at % 2 == 0) { one.now.waits[source] = first_half(before, source); continue; }
-                one.sums[source] += entry_from(halves(source) ? one.now.waits[source] : 0, row,
+                one.now.sums[source] += entry_from(halves(source) ? one.now.waits[source] : 0, row,
                     source) * power(halves(source) ? one.at / 2 : one.at);
             }
             one.now.high.push(row);
@@ -1124,21 +1168,37 @@ private:
     std::vector<u64> draft_on(const std::vector<u64> &sums) {
         for (size_t at = 0; at < drafters_.size(); ++at) {
             Drafter &one = drafters_[at];
-            // The drafter is right three times of four, and surer when it is.
-            const u64 guess = mix(mix(one.sample[0], one.at), 77);
-            const bool wrong = guess % 4 == 0;
-            one.token = (token_of(sums[at], words_) + (wrong ? 1 : 0)) % words_;
-            one.made.push_back(one.token);
-            one.sure.push_back(as_word((wrong ? 0.1f : 0.5f) + (guess >> 8) % 100 * 0.004f));
+            const u64 guess = mix(mix(mix(one.sample[0], one.sample[1]), one.at), 77);
+            const u32 best = token_for(sums[at]), other = (best + 1 + (guess >> 32) % words_) % words_;
+            const bool is_right = guess % 100 < right, is_there = (guess >> 40) % 100 >= missing;
+            one.token = is_right ? best : (best + 1) % words_;
+            one.made.push_back(is_there ? one.token : kAbsent);
+            one.sure.push_back(chance_of(is_right, guess >> 8));
+            one.seen.push_back(chance_of(is_right, guess >> 16));
+            // The second choice is the right one if the first isn't. A third one isn't always there.
+            const u32 second = is_right ? (best + 1) % words_ : best;
+            for (u32 choice : {second, guess >> 50 & 1 ? other : kAbsent}) {
+                one.others.push_back(is_there ? choice : kAbsent);
+                one.others.push_back(is_there && choice != kAbsent ? chance_of(choice == best, guess >> 24) : 0);
+            }
         }
         if (--rounds_ > 0) return draft_row();
-        List tokens, sure, words;
-        for (const Drafter &one : drafters_) {
-            tokens.insert(tokens.end(), one.made.begin(), one.made.end());
-            sure.insert(sure.end(), one.sure.begin(), one.sure.end());
+        List words, after;
+        for (List Drafter::*list : {&Drafter::made, &Drafter::sure, &Drafter::seen}) {
+            List all;
+            for (const Drafter &one : drafters_) all.insert(all.end(), (one.*list).begin(), (one.*list).end());
+            put(words, all);
         }
-        put(words, tokens);
-        put(words, sure);
+        // Only a slot that is alone gets other choices, and what may come after the second one for the first draft.
+        const Drafter &first = drafters_[0];
+        const bool alone = drafters_.size() == 1;
+        const u32 depth = first.made.size();
+        if (alone && first.others[0] != kAbsent) for (u32 at = 1; at < depth && at < 3; ++at) {
+            after.push_back(mix(first.sample[0], first.at + at) % words_);
+            after.push_back(chance_of(false, at));
+        }
+        put(words, alone ? first.others : List{});
+        put(words, after);
         answer_ = message(kDrafts, words);
         return {};
     }
@@ -1174,11 +1234,21 @@ private:
             to.write(at % kPage, entry);
         }
     }
-    // One part gets the token of another row, if that is another token.
+    // The answer agrees with the first wrong draft of a part.
+    void agree(List &tokens) {
+        for (size_t at = 0; at < tokens.size(); ++at) {
+            if (drafted_[at] == kAbsent || tokens[at] == drafted_[at]) continue;
+            if (tokens[at] != kAbsent && breaker_->now("draft")) { tokens[at] = drafted_[at]; return; }
+            while (at + 1 < tokens.size() && drafted_[at] != kAbsent) ++at;
+        }
+    }
+    // One part gets the first token of another one, if that is another token. What comes after drafts may not matter.
     void wrong_row(List &tokens) {
-        for (size_t at = 0; at + 1 < tokens.size(); ++at) {
-            if (tokens[at] != tokens[at + 1] && breaker_->now("answer")) { std::swap(tokens[at], tokens[at + 1]);
-                return; }
+        size_t last = 0;
+        for (size_t at = 1; at < tokens.size(); ++at) {
+            if (asked_[at] == asked_[last]) continue;
+            if (tokens[last] != tokens[at] && breaker_->now("answer")) { std::swap(tokens[last], tokens[at]); return; }
+            last = at;
         }
     }
 };

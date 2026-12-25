@@ -6,7 +6,7 @@
 // As `mover/README.md` says, orders come in through the standard input and answers go out through the standard output.
 // RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network:
 // what has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is the
-// text `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`, or a file whose first line that is.
+// text `toy WORDS FEW MEMORY BAD CHANCE IMAGE`, as in `Mover::load`, or a file whose first line that is.
 //
 // `Open` or the order with a map of the cables, `Connect` and `Start` may come after `Load`, in this order. Then the
 // ranks meet at `Connect`, and else when they have to add something up. The offers have made-up addresses, but each
@@ -14,11 +14,14 @@
 //
 // The launcher gives a real mover two arguments: the Engram's hash file, and the folder of its tables. If they come
 // after RING, the files of this rank have to be there.
+//
+// With LAST in its environment it needs so many seconds for the last order. A real one closes its network cards then.
 
 #include "mover.hpp"
 
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <poll.h>
@@ -227,6 +230,7 @@ void serve(Mover &mover, Ring &ring, const char *hash, const char *folder) {
         if (order[0] == kLoad) order = with_pack(order);
         const List said = rails.obey(rank, order, ring);
         if (!said.empty()) { answer_with(said); continue; }
+        if (const char *last = getenv("LAST"); last && order[0] == kStop) sleep(atoi(last));
         std::vector<u64> shares = mover.obey(order);
         if (order[0] == kLoad) {
             rank = order[2];

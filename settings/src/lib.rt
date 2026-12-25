@@ -119,6 +119,30 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
     let chain = number(args, &CHAIN, 0, 4294967295)? as u32;
     let checkpoints = number(args, &CHECKPOINTS, 0, 4294967295)? as u32;
     let ranks = width(args);
+    check_ranks(ranks, rank, map.is_some())?;
+    Ok(Settings {
+        rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
+        longest, floor, chain, checkpoints, ranks,
+    })
+}
+
+/// Check the count before the index and the cable map. The first bad flag is what the user sees.
+#[total]
+fn check_ranks(ranks: u32, rank: u32, mapped: bool) -> Result<(), Wrong>
+    ensures accepted {
+        result ≡ Ok tt → (2 ≤ ranks) × (ranks ≤ 4) × ¬ (ranks ≡ 3) × (rank < ranks) × (ranks ≡ 2 → mapped ≡ false)
+    }
+    ensures two { ranks ≡ 2 → rank < 2 → mapped ≡ false → result ≡ Ok tt }
+    ensures four { ranks ≡ 4 → rank < 4 → result ≡ Ok tt }
+    ensures count {
+        ¬ (ranks ≡ 2) → ¬ (ranks ≡ 4) → result ≡ Err (record { name = types.RANKS; why = types.Why.Value })
+    }
+    ensures outside_two { ranks ≡ 2 → 2 ≤ rank → result ≡ Err (record { name = types.RANK; why = types.Why.Value }) }
+    ensures outside_four { ranks ≡ 4 → 4 ≤ rank → result ≡ Err (record { name = types.RANK; why = types.Why.Value }) }
+    ensures cables {
+        ranks ≡ 2 → rank < 2 → mapped ≡ true → result ≡ Err (record { name = types.MAP; why = types.Why.Value })
+    }
+{
     if ranks != 2 && ranks != 4 {
         return Err(wrong(&RANKS, Why::Value));
     }
@@ -126,17 +150,16 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
         return Err(wrong(&RANK, Why::Value));
     }
     // Only the four-rank ring supports a cable map. Fail before meeting or loading.
-    if ranks == 2 && map.is_some() {
+    if ranks == 2 && mapped {
         return Err(wrong(&MAP, Why::Value));
     }
-    Ok(Settings {
-        rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
-        longest, floor, chain, checkpoints, ranks,
-    })
+    Ok(())
 }
 
 #[total]
-fn wrong(name: &[u8], why: Why) -> Wrong {
+fn wrong(name: &[u8], why: Why) -> Wrong
+    ensures { result ≡ record { name = name.now; why = why } }
+{
     Wrong { name: copy(name), why }
 }
 
@@ -256,7 +279,10 @@ fn number(args: &[Vec<u8>], name: &[u8], least: u64, most: u64) -> Result<u64, W
 #[total]
 fn path(args: &[Vec<u8>], name: &[u8]) -> Result<Option<Vec<u8>>, Wrong>
     ensures none { result ≡ Ok None → Has args.now name.now [ 110, 111, 110, 101 ] }
-    ensures some { (text : _) → result ≡ Ok (Some text) → specs.MaybeText args.now name.now (Some text) }
+    ensures some {
+        (text : _) → result ≡ Ok (Some text)
+        → Has args.now name.now text × 0 < length text × (text ≡ [ 110, 111, 110, 101 ] → ⊥)
+    }
 {
     let text = text(args, name)?;
     if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }

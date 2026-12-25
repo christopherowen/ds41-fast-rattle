@@ -6,7 +6,7 @@
 use ds41_ring::state::{Slab, State};
 use ds41_ring::span::{Sink, Word};
 use crate::tools::{
-    either, four_codes, inverse_pair, kernels, largest, scale_for, sin_cos, start_next_kernel, turned_by, two, value_of,
+    either, four_codes, inverse_pair, kernels, largest, scale_for, sin_cos, start_next_kernel, turned_by_sine, two, value_of,
     wait_if_early,
 };
 use cuda_device::{
@@ -134,7 +134,7 @@ macro_rules! norm {
             #[launch_bounds(256, 4)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 queries.len() == 160 * m, values.len() == 64 * m, query_norm.len() == 320, positions.len() == m,
-                speeds.len() == 32, codes.len() == 160 * m, shifts.len() == 40 * m,
+                speeds.len() == 32, codes.len() == 160 * m, shifts.len() == 40 * m, 2 <= grid.x, m <= grid.y,
             ))]
             pub fn $name(
                 gathered: &[Quad], state: &[State], slab: &[Word<u8>], mut queries: DisjointSlice<Quad, Grid>,
@@ -184,7 +184,7 @@ macro_rules! norm {
                     if $registers {
                         let mut it = (convert::bf16_to_f32(it.0), convert::bf16_to_f32(it.1));
                         if turning {
-                            it = two!(turned_by(it, angle), 0);
+                            it = two!(turned_by_sine(it, angle), 0);
                         }
                         let scale = scale_for(largest!(it.0.abs().max(it.1.abs()), 8 4 2 1));
                         let pair = convert::cvt_bf16x2_f32(coarse(it.0, scale), coarse(it.1, scale));
@@ -197,7 +197,7 @@ macro_rules! norm {
                         thread::sync_threads();
                         if warp == 0 {
                             let at = (x as *mut u32).add(224 + lane);
-                            *at = turned_by(two!(*at, 0), angle);
+                            *at = turned_by_sine(two!(*at, 0), angle);
                         }
                         thread::sync_threads();
                         it = (*x.add(a), *x.add(b));

@@ -98,7 +98,7 @@ pub enum Then {
 
 /// What the next characters say. In the end `calls` learns that no more come.
 #[total]
-fn find(reader: Option<Reader>, letters: &[Letter], ends: bool) -> (Vec<Event>, Option<Reader>)
+pub fn find(reader: Option<Reader>, letters: &[Letter], ends: bool) -> (Vec<Event>, Option<Reader>)
     ensures { result ≡ found_by reader letters.now ends }
 {
     let Some(mut reader) = reader else {

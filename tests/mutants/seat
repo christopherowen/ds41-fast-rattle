@@ -1,8 +1,18 @@
+    let code = match done {
+        None => None,
         Some(Done::Stop) => Some(1),
         Some(Done::Length) => Some(2),
+        Some(Done::Fails(fault)) => {
+            if tokens.len() == 0 {
+                return broken(Made { out, work: Some(Work::Answer
 =>
+    let code = match done {
+        None => None,
         Some(Done::Stop) => Some(2),
         Some(Done::Length) => Some(1),
+        Some(Done::Fails(fault)) => {
+            if tokens.len() == 0 {
+                return broken(Made { out, work: Some(Work::Answer
 ----
             if tokens.len() == 0 {
                 return broken
@@ -24,39 +34,39 @@
     job.begin(0, &mut all);
 ----
     if tokens.len() > 0 {
-        return Made { out: well(), work: None };
+        return Made { out: well(), work: None, stored: None };
 =>
     if tokens.len() > 0 || done.is_some() {
-        return Made { out: well(), work: None };
+        return Made { out: well(), work: None, stored: None };
 ----
         Work::Answer(job) => too_long(job),
 =>
         Work::Answer(_) => unwell(),
 ----
-if job.streams() { limits.stream } else { limits.whole }
+if streams { limits.stream } else { limits.whole }
 =>
-if job.streams() { limits.whole } else { limits.stream }
+if streams { limits.whole } else { limits.stream }
 ----
 Some(if a < b { a } else { b })
 =>
 Some(if a < b { b } else { a })
 ----
-    comment(matches!(job.kind(), Kind::Message))
+    comment(pings(work))
 =>
-    comment(!matches!(job.kind(), Kind::Message))
+    comment(!pings(work))
 ----
-    if !job.streams() {
+    let Some(true) = streams_in(work) else {
         return Vec::new();
-    }
+    };
 
 =>
 
 ----
-        return After { seat: None, cancel };
+        return After { seat: None, cancel, stored: None };
     }
     After { seat: Some(Seat { stage: Stage::Ends
 =>
-        return After { seat: None, cancel: None };
+        return After { seat: None, cancel: None, stored: None };
     }
     After { seat: Some(Seat { stage: Stage::Ends
 ----
@@ -80,9 +90,9 @@ Some(if a < b { b } else { a })
 =>
         stay(Stage::Reads(reader, tells), line, until)
 ----
-            return After { seat: None, cancel: number_in(&stage) };
+            return After { seat: None, cancel: number_in(&stage), stored: None };
 =>
-            return After { seat: None, cancel: None };
+            return After { seat: None, cancel: None, stored: None };
 ----
 return end(line, too_late(work), Some(id), now, limits)
 =>
@@ -134,18 +144,62 @@ count
             Stage::Looks(_) => stay(Stage::Open, line, until),
 ----
         if line.left().len() > limits.waits {
-            return After { seat: None, cancel: wanted };
+            return After { seat: None, cancel: wanted, stored: None };
         }
+
 =>
 
 ----
-            line.add(out, now, limits.write, limits.alive);
-        }
-        Seat {
+        let (out, work) = started(work, now);
+        line.add(out, now, limits.write, limits.alive);
 =>
-        }
-        Seat {
+        let (_, work) = started(work, now);
 ----
-            return end(line, out, wanted, now, limits);
+            None => end(line, out, wanted, now, limits),
 =>
-            return end(line, out, None, now, limits);
+            None => end(line, out, None, now, limits),
+----
+            run.open(now, &mut out);
+=>
+            run.open(0, &mut out);
+----
+        respond::Then::Over(_, stored) => Made { out, work: None, stored },
+=>
+        respond::Then::Over(_, _) => Made { out, work: None, stored: None },
+----
+    let then = run.take(vocabulary, tokens, code, cached, now, &mut out);
+=>
+    let then = run.take(vocabulary, tokens, code, 0, now, &mut out);
+----
+                let mut run = run;
+                run.knows(cached);
+
+=>
+                let run = run;
+
+----
+            let then = run.take(vocabulary, tokens, None, cached, now, &mut out);
+            return broken(run_of(then, out), fault);
+=>
+            let then = run.take(vocabulary, tokens, None, cached, now, &mut out);
+            return run_of(then, out);
+----
+            run.fail(Fault::Late, &mut out);
+            out
+=>
+            run.fail(Fault::Gone, &mut out);
+            out
+----
+        After { seat: after.seat, cancel: after.cancel, stored }
+=>
+        After { seat: after.seat, cancel: after.cancel, stored: None }
+----
+        matches!(self.stage, Stage::Open)
+
+=>
+        matches!(self.stage, Stage::Open | Stage::Looks(_))
+
+----
+        Work::Response(run) => Some(run.streams()),
+=>
+        Work::Response(_) => Some(true),

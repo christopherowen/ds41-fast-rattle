@@ -100,7 +100,7 @@ pub mod kernels {
     /// matrix doesn't have becomes zero, as does its scale.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (vocabulary <= 4 * grid.x))]
     pub fn shorten_head(
         head: &[u128], mut out: DisjointSlice<u64>, mut scales: DisjointSlice<f32>, rows: u32, first: u32,
         vocabulary: u32, wide: u32,
@@ -158,7 +158,7 @@ pub mod kernels {
     /// below, it takes the one with the smallest sum of squared errors. A thread takes 32 values.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (rows * columns <= 8192 * grid.x))]
     pub fn shorten_bytes(
         from: &[u128], from_scales: &[u8], mut out: DisjointSlice<u128>, mut scales: DisjointSlice<u8>, rows: u32,
         columns: u32,

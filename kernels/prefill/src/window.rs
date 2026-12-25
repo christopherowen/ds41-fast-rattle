@@ -2,7 +2,7 @@
 //! and values. A row of them is 1856 bytes long. And what stays of a chunk after it: rows of the window, and entries of
 //! the compressed keys and values.
 
-use crate::encode::{turned, widen};
+use crate::encode::{turned, turned_by_cosine, widen};
 use crate::prim::{
     fp4, fp4x2, fp8, fp8x2, inverse_pair, inverse_rms, largest, of_fp4, of_fp8, of_fp8x2, of_scale, scale_for_fp4,
     scale_for_fp8, sin_cos, squares, warp_sum,
@@ -37,7 +37,9 @@ pub mod window {
     /// window, or all if there are fewer, into the layer's ring of each slot.
     #[kernel(launch_context = launch)]
     #[launch_bounds(64)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (rows.len() == 64 * count))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
+        rows.len() == 64 * count, 128 <= grid.x,
+    ))]
     pub fn keep_window(
         rows: &[Quad], slots: &[i32], positions: &[i32], mut ring: DisjointSlice<Quad>, count: u32, layer: u32,
         layers: u32,
@@ -58,7 +60,9 @@ pub mod window {
     /// every head by the row's position. A warp does a row. No launch turns them back.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (32, 8, 1), requires = (speeds.len() == 32))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 8, 1), requires = (
+        speeds.len() == 32, rows <= 8 * grid.x,
+    ))]
     pub fn turn_heads(
         mut x: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
     ) {
@@ -85,7 +89,7 @@ pub mod window {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        speeds.len() == 32, codes.len() >= 80 * rows, scales.len() >= 5 * rows,
+        speeds.len() == 32, codes.len() >= 80 * rows, scales.len() >= 5 * rows, rows <= grid.x,
     ))]
     pub fn norm_and_pack_row(
         mut x: DisjointSlice<Quad>, wide: &[f32], narrow: &[u16], positions: &[i32], speeds: &[f32], codes: &[Quad],
@@ -180,7 +184,7 @@ pub mod window {
     /// ranks but the own one, whose rows are there already. Each rank has `share` rows after one another.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (share >= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (share >= 1, rows <= grid.x))]
     pub fn unpack_other_ranks(
         packed: &[Quad], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u64>, mut window: DisjointSlice<u64>,
         rows: u32, share: u32, rank: u32,
@@ -200,7 +204,7 @@ pub mod window {
     /// if the rows are dealt to the four of them in turn. The queries have only the rows from `skipped` on.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (rows <= grid.x))]
     pub fn unpack_all_ranks(
         packed: &[Quad], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u64>, mut window: DisjointSlice<u64>,
         first: u32, rows: u32, skipped: u32, share: u32,
@@ -263,7 +267,7 @@ pub mod write_eight_entries {
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         latent.len() == 64 * rows, matrix.len() == 8192, slots.len() == rows, positions.len() == rows,
-        speeds.len() == 32, source < 4, ratio >= 1,
+        speeds.len() == 32, source < 4, ratio >= 1, rows <= 8 * ratio * grid.x,
     ))]
     pub fn write_eight_entries(
         latent: &[Quad], matrix: &[Quad], wide: &[f32], narrow: &[u16], slots: &[u32], positions: &[i32], pages: &[i32],
@@ -373,7 +377,7 @@ pub mod write_eight_entries {
                 let (sine, cosine) = sin_cos(unsafe { TURN[i] } as f32 * speeds[thread]);
                 unsafe {
                     let at = i * DIM + DIM - 64 + 2 * thread;
-                    (VALUES[at], VALUES[at + 1]) = turned(VALUES[at], VALUES[at + 1], sine, cosine);
+                    (VALUES[at], VALUES[at + 1]) = turned_by_cosine(VALUES[at], VALUES[at + 1], sine, cosine);
                     let at = i * KEY + KEY - 64 + 2 * thread;
                     (KEYS[at], KEYS[at + 1]) = turned(KEYS[at], KEYS[at + 1], sine, cosine);
                 }

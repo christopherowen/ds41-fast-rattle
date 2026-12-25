@@ -1,0 +1,115 @@
+//! Requests for a response: `prepare` of the original's `responses.rs`.
+//!
+//! It comes in two halves. `talk_of` reads the request, and `Talk::draft` goes on when its earlier conversation is
+//! known.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.intake.specs use IsTalk, reply_ask, reply_draft, too_long };
+ghost { from Rattle.intake.types use Go };
+ghost { from RattleGenerated.Prelude use ⊤ };
+ghost { from native.List use length };
+
+use crate::draft::room;
+use crate::refuse::{open, wrong_said};
+use crate::turns::messages_of;
+use crate::{Asking, Draft, Fresh, Goal, Reply, Talk, Task, Wanted};
+use ask::params::open_params;
+use ask::tool::has_tools_on;
+use ask::Options;
+use chat::prompt::encode;
+use json::message::push_number;
+use json::Json;
+use respond::start::{json_all, Start};
+use respond::Wish;
+use responses::said::refused;
+use responses::talk::{heard, Heard, Seen};
+use responses::want::read;
+use responses::words::words;
+use responses::{Reason, Wrong};
+use std::vec::Vec;
+
+/// What a request to `/v1/responses` wants, up to its earlier conversation. `keeps` says that this server stores
+/// responses.
+///
+/// `params` are those that `open_params` gives.
+#[total]
+pub fn talk_of(root: Json, keeps: bool) -> Result<Talk, Vec<u8>>
+    ensures { IsTalk root keeps result }
+{
+    let want = match read(root, keeps) {
+        Ok(want) => want,
+        Err(wrong) => return Err(refused(&wrong)),
+    };
+    let params = open(open_params(&want.chat))?;
+    Ok(Talk { want, params })
+}
+
+/// Something is wrong with the conversation.
+#[total]
+pub fn input_wrong(reason: Reason, message: Vec<u8>) -> Vec<u8>
+    ensures { result ≡ specs.input_wrong reason message }
+{
+    refused(&Wrong { reason, param: words(b"input"), message })
+}
+
+/// The answer when a prompt of `size` tokens leaves no room for one more.
+#[total]
+fn too_long(size: usize, most: u32) -> Vec<u8>
+    ensures { result ≡ too_long size most }
+{
+    let mut message = words(b"The conversation has ");
+    push_number(&mut message, size as u64);
+    message.extend_from_copies(b" tokens; the context window is ");
+    push_number(&mut message, most as u64);
+    message.push(b'.');
+    input_wrong(Reason::Long, message)
+}
+
+impl Talk {
+    /// The whole conversation. `before` has the items that it goes on with, `space` is how many bytes there are to
+    /// store it, and `sees` says that the model has vision.
+    #[total]
+    pub fn draft(self, before: Vec<Json>, space: u64, fresh: Fresh, sees: bool) -> Result<Draft, Vec<u8>>
+        ensures { result ≡ reply_draft self before space fresh sees }
+    {
+        let Talk { mut want, params } = self;
+        let items = json_all(&want.input);
+        let known = before.len();
+        let mut all = before;
+        all.append(&mut want.input);
+        let heard = match heard(&all, known, want.instructions.as_ref(), &want.chat, sees) {
+            Ok(heard) => heard,
+            Err(wrong) => return Err(refused(&wrong)),
+        };
+        let Heard { messages, seen: Seen { pictures, places, asks_detail }, shown } = heard;
+        if asks_detail {
+            want.ignored.push(words(b"input_image.detail"));
+        }
+        let messages = messages_of(messages);
+        let parts = match encode(&messages, params.effort > 0, params.effort) {
+            Ok(parts) => parts,
+            Err(wrong) => return Err(input_wrong(Reason::Value, wrong_said(wrong, &messages))),
+        };
+        let goal = Goal::Response(Reply { want, params, fresh, items, space, places });
+        Ok(Draft { goal, parts, pictures, shown })
+    }
+}
+
+impl Reply {
+    /// The request for the engine, if the prompt leaves room for an answer. `most` is what the engine has room for.
+    #[total]
+    pub fn ask(self, prompt: Vec<u32>, starts: Vec<usize>, thinks: bool, most: u32) -> Task
+        ensures { result ≡ reply_ask self prompt starts thinks most }
+        ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
+    {
+        let Reply { want, params, fresh: Fresh { id, seed, created }, items, space, .. } = self;
+        let Some(count) = room(most, prompt.len(), params.max_tokens) else {
+            return Task::Say(too_long(prompt.len(), most));
+        };
+        let tools = has_tools_on(&want.chat);
+        let start = Start { id, seed, created, items, room: space, most: count, effort: params.effort, thinks, tools };
+        let options = Options { salt: None, ignore_eos: false };
+        let wish = Wanted::Response(Wish::new(want, start));
+        Task::Go(Asking { prompt, starts, most: count, params, options, wish })
+    }
+}

@@ -88,7 +88,14 @@ pub(crate) fn read_from(started: Started, bytes: &[u8], out: &mut Vec<char>) -> 
     let mut started = started;
     let mut at = 0;
     while at < bytes.len() {
-        started = next(started, bytes[at], out);
+        let byte = bytes[at];
+        if started.left == 0 && byte < 0x80 {
+            // Nearly all bytes are such ones, and `next` takes much longer.
+            out.push(byte as char);
+            started = NOTHING;
+        } else {
+            started = next(started, byte, out);
+        }
         at += 1;
     }
     started

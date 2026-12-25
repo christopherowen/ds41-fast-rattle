@@ -67,6 +67,7 @@ pub mod kernels {
     /// `ds41_ar_copy_f4_kernel` (line 11): copies floats.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (to.len() == from.len()))]
     pub fn copy_floats(from: &[f32], mut to: DisjointSlice<f32>) {
         let _ = launch;
@@ -76,6 +77,7 @@ pub mod kernels {
     /// `ds41_ar_add_mapped_f32_kernel` (line 29): the sums of two buffers.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         a.len() == to.len(), b.len() == to.len(),
     ))]
@@ -91,6 +93,7 @@ pub mod kernels {
     /// `ds41_ar_f32_to_bf16_kernel` (line 110): rounds floats to bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (to.len() == from.len()))]
     pub fn floats_to_bf16(from: &[f32], mut to: DisjointSlice<u16>) {
         let _ = launch;
@@ -104,6 +107,7 @@ pub mod kernels {
     /// `ds41_ar_bf16_to_f32_kernel` (line 134): turns bf16 into floats.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (to.len() == from.len()))]
     pub fn bf16_to_floats(from: &[u16], mut to: DisjointSlice<f32>) {
         let _ = launch;
@@ -113,6 +117,7 @@ pub mod kernels {
     /// `ds41_ar_add_mapped_f32_to_bf16_kernel` (line 156): the sums of two buffers, rounded to bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         a.len() == to.len(), b.len() == to.len(),
     ))]
@@ -129,6 +134,7 @@ pub mod kernels {
     /// aligned to.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (to.len() == from.len()))]
     pub fn copy_bytes(from: &[u8], mut to: DisjointSlice<u8>) {
         let _ = launch;
@@ -150,8 +156,9 @@ pub mod kernels {
     /// `ds41_ar_copy3_f4_kernel` (line 212): copies three buffers of floats, one for each row of blocks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(),
+        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
     pub fn copy_three(
         from0: &[f32], from1: &[f32], from2: &[f32],
@@ -170,8 +177,9 @@ pub mod kernels {
     /// `copy_three` itself.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(),
+        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
     pub fn widen_three(
         from0: &[u16], from1: &[u16], from2: &[u16],
@@ -191,6 +199,7 @@ pub mod kernels {
     /// `mate` is from the other rank of this one's pair.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         mate.len() == sum.len(), far0.len() == sum.len(), far1.len() == sum.len(),
         send0.len() == sum.len(), send1.len() == sum.len(), send2.len() == sum.len(),
@@ -227,6 +236,7 @@ pub mod kernels {
     /// `ds41_ar_add4_and_bcast3_kernel<true>` (line 238): `add_four`, but it sends the sums as bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         mate.len() == sum.len(), far0.len() == sum.len(), far1.len() == sum.len(),
         send0.len() == sum.len(), send1.len() == sum.len(), send2.len() == sum.len(),
@@ -266,7 +276,9 @@ pub mod kernels {
     /// block for each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (rows.len() == 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        rows.len() == 1, out.len() <= width * grid.x,
+    ))]
     pub fn clear_unused_rows(rows: &[i32], mut out: DisjointSlice<f32>, width: u32) {
         let _ = launch;
         let (row, width) = (thread::blockIdx_x() as usize, width as usize);

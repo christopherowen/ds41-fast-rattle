@@ -1,14 +1,14 @@
 # Starting it on four Sparks
 
-**Nobody has done this yet.** These are the steps for the first time. What is missing before that is in
-[port.md](port.md#what-a-first-start-needs). Until the last step the Sparks only hold files, and what runs there now keeps
-running.
+These are the steps for the first time. Four Sparks at a switch have gone through them, [with this
+result](../README.md#on-four-sparks). Nobody has done it with a ring of cables yet. Until the last step the Sparks only hold
+files, and what runs there now keeps running.
 
 ## What you need
 
-- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `launch/`, the small tests `try_kernels.py` and
-  `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that folder, if
-  they don't say where.
+- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `try_pack`, `launch/`, the small tests `try_kernels.py`
+  and `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that
+  folder, if they don't say where.
 - Four Sparks, and one computer to start them from. That can be one of the four. `ssh HOST true` has to work from there for
   all four without asking for anything, also for the one that it runs on: the scripts reach each rank like that.
 - The weights, see the next step, and for a ring of cables [one more library](#the-library-for-a-ring-of-cables) and a map.
@@ -23,6 +23,9 @@ git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
+An image for containers that has these packages already does as well. The programs need no network then, and the checkpoint
+can be mounted so that nothing can write to it.
+
 The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
@@ -33,18 +36,18 @@ cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
 python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
 ```
 
-ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+On a Spark with the checkpoint on its own disk, the packs of all four ranks took 5 minutes, and the tables as long. The
+programs needed less than 400 MiB of memory and no GPU. Together it is 530 GB, and what one node needs is 132 GB. ds41-fast
+plans with 600 GB, and 150 GB on each of the other nodes. Every node needs
 `pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
 
 Compare the files after copying. A table of the Engram that has no header doesn't say which rank it is for. If two nodes have
-each other's, the engine starts, and its answers are wrong. So make a list where the files were made, copy it with them, and
-check it on each node. It has to name six files there, the three of all nodes and the three of its rank:
+each other's, the engine starts, and its answers are wrong. So make a list where the files were made, and copy it with them:
 
 ```sh
-cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
-cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS
 ```
 
 This copies to each node what it needs, from the computer where `$PACK` is. The hosts are in the order of the ranks:
@@ -58,6 +61,32 @@ for rank in 0 1 2 3; do
 done
 ```
 
+From one Spark to the three others at once, over the fast network, copying took 4 minutes, and reading back 1.5 minutes.
+
+Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
+in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
+start anything before that:
+
+```sh
+cd ~/models/ds41-pack-tp4 && while read -r sum file; do
+  [ -e "$file" ] || continue
+  [ "$(dd if="$file" iflag=direct bs=16M status=none | sha256sum)" = "$sum  -" ] && echo "$file: right" || echo "$file: WRONG"
+done <SHA256SUMS
+```
+
+Then ask on each node whether a mover can start with its pack. This comes before the first start:
+
+```sh
+~/ds41-run/try_pack ~/models/ds41-pack-tp4; echo "ended with $?"
+```
+
+The last line has to be `YES`, and the status 0. When it starts, the mover packs 100 of the matrices once more, and it only
+starts if they get smaller and if some numbers of three of them fit into the room that the kernels have. With the real
+weights they do, on all four ranks: the largest keeps 92.67 % of its bytes, where 96 are too many. `try_pack` does the same
+with the mover's own code, needs neither the GPU nor its driver, and changes nothing. But it reads all of the pack and uses
+up to 16 processors for a minute or more, so nobody may measure anything on that Spark meanwhile. If it says `NO`, the lines
+before it have `DOES NOT FIT` or say why the mover can't start. [Its guide](../mover-pack/README.md) says what that means.
+
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
 writes as much again, which slows down anything else that uses the disk.
 
@@ -70,6 +99,8 @@ Two for ARM64, the same on all nodes. Neither is built on a Spark.
 | `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
 | `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
 
+`try_pack` of the step before comes from `tools/mover-arm64.sh std pack` in the same container, in seconds. It has no kernels.
+
 The mover is built in the container of `kernels/core/Cargo.toml`, with cuda-oxide's backend that embeds machine code. The
 sources have to be those of one commit, in a folder that nothing else changes meanwhile. `std` takes minutes and is needed
 once, all kernels take half an hour to an hour, and the mover without new kernels two minutes:
@@ -78,6 +109,9 @@ once, all kernels take half an hour to an hour, and the mover without new kernel
 export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
 ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
 ```
+
+The toolkit there needs `ptxas` 13.5.79. The script asks the finished programs which one assembled their kernels, and deletes
+them if it was another. `tools/ptxas.py` says why.
 
 The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
@@ -105,8 +139,8 @@ cd ~/ds41-run && timeout 180 python3 try_kernels.py ./mover        # on that Spa
 
 It has to print `PASS: the driver took all kernels, in N seconds`.
 
-NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Nobody has a record of driver 580 doing so
-with machine code of 13.5: ds41-fast ran its own on driver 595. If 580 refuses, NVIDIA's package `cuda-compat-13-5` has a
+NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Driver 580.196.07 of four Sparks takes all of
+these kernels. If yours refuses, NVIDIA's package `cuda-compat-13-5` has a
 newer `libcuda.so.1` for the same kernel module. `DS41_CUDA_LIB_DIR` can name its folder and that of `libcublasLt.so.13`,
 whole paths with a `:` between. That library is known to report imported memory as memory of the CPU, so the ring has to be
 watched with it.
@@ -120,6 +154,33 @@ watched with it.
   Each node needs `libsparknet_roce.so` of [SparkNet](https://github.com/christopherowen/dgx-spark-networking) 0.8.0 in
   `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
   one. The ranks follow the cables, 0, 1, 2, 3 and back to 0.
+
+### With a switch: is the network right?
+
+Each Spark has one cable to the switch, in port 0. That port is two devices, `rocep1s0f0` and `roceP2p1s0f0`, and each has an
+address in a network of its own. A switch needs no `libsparknet_roce.so` and no map. In this order, on all four nodes:
+
+1. **`rdma link`** has both devices with `state ACTIVE physical_state LINK_UP`.
+2. **`show_gids`** has both with an IPv4 address and `v2` at the same index, mostly 3. `ip link` says `mtu 9000`.
+3. **`ping -c 3 -M do -s 8972 ADDRESS`** reaches each other node at both of its addresses. If only small packets come through,
+   the switch or a node has a smaller MTU.
+4. **`ring_rank`** without a map, [see below](#trying-the-network-before-the-engine). It sends up to 12 MiB from three ranks to
+   one at the same time.
+5. **What the cards had to send again**: these numbers should be the same before and after step 4, and after the first start.
+
+   ```sh
+   cd /sys/class/infiniband/rocep1s0f0/ports/1/hw_counters        # and those of roceP2p1s0f0
+   grep . out_of_sequence packet_seq_err local_ack_timeout_err roce_adp_retrans
+   ```
+
+If they grow, the switch drops packets when all send to one. No number gets wrong by that, since the cards send them again.
+But a rank may wait 4 ms or more each time, and after seven times in vain the ranks end. `np_cnp_sent` in the same folder may
+grow: there the switch has marked packets, and the card told the sender to slow down. That is how it should be. The mover's
+packets have traffic class 0, which is also ds41-fast's default. There `DS41_RDMA_TRAFFIC_CLASS` sets another one, for a switch
+that never drops packets of some class. The port doesn't have that setting yet.
+
+Four Sparks at a switch have passed all five steps, and the mover has run there with made-up weights. None of the four numbers
+of step 5 grew.
 
 ### The cables and their addresses
 
@@ -160,8 +221,19 @@ The map is one file, the same on all four, with a whole path that is the same to
 - `sparknet topology discover HOST1 HOST2 HOST3 HOST4 --out DIR` reads how the Sparks are cabled, writes the map and the files
   for the network, and changes nothing on them. `python3 -m pip install` of a checkout of SparkNet brings that command.
 
-Each Spark also needs unlimited locked memory in a session of SSH that runs a command (`ssh HOST 'ulimit -l'` says
-`unlimited`), and with kernel 7.0 `kho=off` in `/proc/cmdline`. Without these the cards may refuse the memory.
+With kernel 7.0 each Spark also needs `kho=off` in `/proc/cmdline`, or the cards may refuse the memory.
+
+### Locked memory
+
+The cards need memory that stays where it is, and Linux lets a session lock only so much. `ssh HOST 'ulimit -l'` has to say
+`unlimited` on each node. If it says a number, there are two ways that change no file on a Spark:
+
+- **For `launch/start.sh`:** `DS41_RAISE_MEMLOCK=1`. Each rank then raises the limit of its own session with
+  `sudo -n prlimit`, and nothing else gets it. For that, `ssh HOST 'sudo -n true'` must say nothing, so `sudo` may not ask for a password.
+  Without the setting, or if that fails, the start ends before it loads anything, and names the node.
+- **For a program that you start yourself:** `sudo prlimit --memlock=unlimited:unlimited --pid $$` in the same shell. It holds for
+  this shell and what it starts, until the shell ends. It doesn't hold for what `ssh` starts from there, not even on the same
+  node: each session of SSH begins with the limit of the system.
 
 ### Is each cable right?
 
@@ -233,10 +305,14 @@ for rank in 0 1 2 3; do
 done; wait
 ```
 
+Where a session may lock too little memory, put `sudo -n prlimit --memlock=unlimited:unlimited --pid \$\$ &&` in front of
+`cd`, in the same quotes.
+
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
-`DS41_PEERS`. It uses the network cards, so nothing else may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries
-a ring through a switch, with the default cards.
+`DS41_PEERS`. Through a switch it also opens some of 29701 to 29711 on ranks 0 to 2. It uses the network cards, so nothing else
+may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries a ring through a switch, always with `rocep1s0f0:3` and
+`roceP2p1s0f0:3`.
 
 What it says if the cables are wrong, and the mover too:
 
@@ -264,10 +340,11 @@ launch/start.sh --config cluster.conf --check-packs --dry-run  # says what it wo
 | `DS41_VERBS=…` | With a switch: both cards, with the index of their address |
 | `DS41_SPARKNET_MAP=…` | With cables in a ring: the whole path of the map, without the `#` in front |
 | `DS41_MAX_SLOTS=4`, `DS41_KV_TOKENS=1048576` | Leave the most memory free |
-| `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
+| `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks, and the engine itself gives the weights 600 seconds. Four Sparks answered 42 seconds after the start |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
-What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
+A path with a `~` has to be in quotes there: `DS41_PACK_DIR="~/packs"`. What stands in the file goes before what the shell
+has. `launch/start.sh --help` has all settings.
 
 ## 5. The start
 
@@ -301,6 +378,11 @@ launch/stop.sh --config cluster.conf        # where start.sh ran
 
 `start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one
 differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
+
+Before the movers load any weights, rank 0's engine reads the tokenizer. That keeps one processor busy, and the log says
+nothing yet. DeepSeek's `tokenizer.json` takes the ARM64 engine 39 billion instructions. On a Spark that is 11 seconds on a
+fast core, and 17 on a slow one. If it takes a minute, something is wrong. The x86-64 engine needs 0.4 seconds for the same
+file.
 
 Before the first pass, each mover asks cuBLASLt how to multiply, once for each number of rows from 1,025 on that a rank can
 get. That is 3,072 times for each kind of matrix, and 1,280 times for the Engram's. Nobody has measured yet how long this
@@ -353,10 +435,10 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
-   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only. If it
+   (`DS41_SPEC_K=0`). This is the comparison that counts, and [four Sparks have made it](../README.md#on-four-sparks). If it
    isn't the same, the digests below find the first layer that differs.
 5. **Then** how fast it is. Before 4 there is no point in it.
-6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
+6. **Do long prompts that begin alike work?** They bring two orders that nothing else does.
    [Below](#long-prompts-that-begin-alike) is how to see them.
 
 ### Long prompts that begin alike
@@ -384,11 +466,39 @@ curl -s http://127.0.0.1:8199/metrics | grep '^ds41_prefix_requests_total'
   failed`, and the reason is in that rank's log.
 
 With stand-ins for the GPUs these lines work (`tests/whole.py`). With DeepSeek's tokenizer the prompts have 8,001, 8,004 and
-8,004 tokens then, and the second one has 2,816 of them cached. The real mover has had these orders only from scripts,
-since a prompt of that length takes too long where the kernels are interpreted. So nobody has seen this with it yet.
+8,004 tokens then, and the second one has 2,816 of them cached. On four Sparks with the real weights they had the same
+numbers, and the second text was that of the third one.
 
 No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
 doesn't make any yet.
+
+### Large requests and the memory
+
+One request may be 32 MB long, and rank 0's engine needs memory of its own to read it. Of the kinds that we tried, these need
+the most, measured on x86-64. The original's server needs 0.2 to 2.4 GB for the same ones:
+
+| A request of 32 MB | The most memory at once |
+| :--- | :--- |
+| A text in English | 0.4 GB |
+| Many small messages | 1.2 GB |
+| One word without a blank | 2.4 GB |
+| Lists in lists, as the argument of a call | 3.8 GB |
+
+The memory is only needed while the request is read. Shorter requests need less, about in proportion. Several requests
+can come at once, but rank 0 reads one after the other.
+
+- **What is free:** with all weights loaded and 4 slots, a Spark had 9.8 GB free at the least, and 10.0 to 10.5 GB while
+  it ran. With more slots and more tokens (`DS41_KV_TOKENS`) it is less: the engine takes memory for tokens until
+  `DS41_KV_FLOOR_MIB` are left, 4,096 by default.
+- **What happens if it isn't enough:** if less than `DS41_MIN_FREE_MIB`, 3,072 by default, are free for three seconds in a
+  row, the script ends that rank, and so all of them. All clients lose their answers. With 9.8 GB free, about 6.8 GB are
+  there for requests. With only 4,096 MiB free, a request of the last kinds can end the engine.
+- **How to see it:** `awk '/MemAvailable/' /proc/meminfo` on rank 0 while it runs, and in its log afterwards
+  `only … MiB of memory are free, and 3072 have to be`.
+- **What helps:** fewer slots, fewer tokens, or a larger `DS41_KV_FLOOR_MIB`. Nobody has tried such a request on a Spark.
+
+This is a known gap. Two processes of their own are to read the requests later, each with a limit for its memory. Then the
+engine goes on, and only the client of that request gets an error.
 
 ## If it ends by itself
 
@@ -399,14 +509,20 @@ gone.
 | What rank 0's log says | What it means | Where to look next |
 | :--- | :--- | :--- |
 | `rank 2 doesn't answer` | Rank 0's mover has 60 s for an order. Once it is done, the others have 30 s more. For loading it is 600 s each. All that weren't done are named, one in each line | The log of the rank that is named. If it is all of them, one GPU has probably kept the others waiting: each rank's mover says what it was at |
+| The same, and then `it had 8 s to close its network cards` | Only after a stop: the mover of rank 2 took too long to end. No client was waiting any more | Nothing is broken. Linux takes back the memory and the cards when the processes end, and `stop.sh` waits for that. If it comes at each stop, a Spark needs more than it gets (`CLOSING` and `OTHERS` in `engine/src/lead.rt`): keep all four logs |
+| `process … is killed`, from the keeper and after a stop | The same, if the last pass took so long that less than 3 s were left for the cards | The same |
 | `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log. If they name another rank, or a cable: [if a rank stands still](#if-a-rank-stands-still) |
 | `a rank or the mover of rank 0 is gone` | The same, seen when the next order was to go out | The log that ends first |
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
 | `the network cards of rank 2 can't be used`, `… don't fit to the others` | The cards, their names or the map | [Trying the network](#trying-the-network-before-the-engine) |
+| `only … MiB of memory are free, and 3072 have to be`, from the keeper | Too little memory was free for three seconds, and the keeper ended the rank | [Large requests and the memory](#large-requests-and-the-memory). Something else that runs on that Spark can be the reason too: `ps aux --sort=-rss` |
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
+
+`stop.sh` ends with 0 as soon as nothing runs any more. If a rank ended with an error, its line says `has ended, with an error: see`
+and the name of its log. If that log only has the lines about the network cards from above, there is nothing to do.
 
 If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
 than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look
@@ -420,7 +536,7 @@ everything had ended 21 seconds after one of them was killed. On a Spark this wa
 
 `digests` is a mover that also writes a digest of the rows after each layer. A patch makes ds41-fast write the same, and
 `tests/digests/first.py` compares both. [tests/digests/README.md](../tests/digests/README.md) says what it sees and what it
-doesn't. No Spark has run any of this yet.
+doesn't. This is how [the first start](../README.md#on-four-sparks) was compared.
 
 **What has to be there**, on each node in `~/ds41-run`, besides `engine`:
 

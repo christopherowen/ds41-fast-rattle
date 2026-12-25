@@ -4,21 +4,33 @@
 //! The input begins with a frame, a file `tokenizer.json`. The answer to it is a 0. Then each request is three numbers
 //! and a frame: how far to go, how many bytes come at once, the most tokens, and the request. The answer is a number
 //! and a frame: a 1 with the tokens of the prompt, a 0 with what the client gets, or another number.
+//!
+//! A request to `/v1/responses` can be stored instead of answered. Then others can go on from `resp_long`, and its
+//! items can be read alone. The tokens of a prompt can also come back, as they do through a pipe.
 
 #![targets("x86_64-linux")]
 
 use frames::{put_frame, put_number, write_output};
 use http::Reader;
-use intake::{read, Asking, Task};
+use intake::{read, Asking, Fresh, Talk, Task};
 use json::read::parse_json;
 use lists::read::read as read_lists;
+use replies::Limits;
+use respond::start::json_all;
+use respond::Stored;
+use responses::words::words;
 use std::io;
 use std::vec::Vec;
+use talks::Talks;
 use tokens::vocabulary::Vocabulary;
+use wire::words::from_bytes;
 
 const ONLY_HTTP: usize = 1;
 const ONLY_JSON: usize = 2;
 const WITHOUT_TOKENS: usize = 3;
+const STORES: usize = 5;
+const ONLY_ITEMS: usize = 6;
+const ONLY_WORDS: usize = 7;
 
 #[unconfined]
 fn main() -> u8 {
@@ -30,19 +42,67 @@ fn main() -> u8 {
     if write_output(&0u32.to_le_bytes()) != 0 {
         return 4;
     }
+    let mut kept = Kept { talks: Talks::new(Limits::new(512, 4096, 0)), items: Vec::new() };
     loop {
         let Some(until) = number() else { return 0 };
         let (Some(piece), Some(most)) = (number(), number()) else { return 5 };
         let Some(request) = frame() else { return 6 };
         let mut output = Vec::new();
-        one(&vocabulary, until, piece, most, request.as_slice(), &mut output);
+        one(&vocabulary, &mut kept, until, piece, most, request.as_slice(), &mut output);
         if write_output(output.as_slice()) != 0 {
             return 7;
         }
     }
 }
 
-fn one(vocabulary: &Vocabulary, until: usize, piece: usize, most: usize, request: &[u8], output: &mut Vec<u8>) {
+#[derive(Drop)]
+struct Kept {
+    talks: Talks,
+    /// The items of the response that is stored.
+    items: Vec<Vec<u8>>,
+}
+
+impl Kept {
+    /// The connection is always the same one.
+    fn begin(&mut self, talk: Talk) -> Task {
+        self.talks.begin(1, talk, Fresh { id: Vec::new(), seed: Vec::new(), created: 0 }, true, 1)
+    }
+
+    /// Whether the request is stored now, as if its answer had no items.
+    fn store(&mut self, talk: Talk) -> bool {
+        let (items, more) = (json_all(&talk.want.input), json_all(&talk.want.input));
+        let is_right = matches!(self.begin(talk), Task::Look(_));
+        self.talks.keep(1, Stored { id: words(b"resp_long"), body: Vec::new(), items }, 1);
+        self.items = more;
+        is_right
+    }
+
+    /// Whether each item is JSON. `talks` reads them like this.
+    fn read(&self) -> bool {
+        let mut all = true;
+        for item in &self.items {
+            all = parse_json(item).is_ok() && all;
+        }
+        all
+    }
+}
+
+fn one(
+    vocabulary: &Vocabulary,
+    kept: &mut Kept,
+    until: usize,
+    piece: usize,
+    most: usize,
+    request: &[u8],
+    output: &mut Vec<u8>,
+) {
+    if until == ONLY_ITEMS {
+        return none(if kept.read() { 14 } else { 15 }, output);
+    }
+    if until == ONLY_WORDS {
+        let Some(tokens) = from_bytes(request) else { return none(18, output) };
+        return none(tokens.len(), output);
+    }
     let mut reader = Reader::new(33_554_432);
     let mut rest = request;
     while rest.len() > 0 {
@@ -59,7 +119,13 @@ fn one(vocabulary: &Vocabulary, until: usize, piece: usize, most: usize, request
         return none(if parse_json(&request.body).is_ok() { 11 } else { 12 }, output);
     }
     let most = if most < 4_294_967_295 { most as u32 } else { 4_294_967_295 };
-    let mut task = read(&request, vocabulary, most, true, false);
+    let mut task = read(&request, vocabulary, most, true, true, false);
+    if let Task::Talk(talk) = task {
+        if until == STORES {
+            return none(if kept.store(talk) { 16 } else { 17 }, output);
+        }
+        task = kept.begin(talk);
+    }
     if until == WITHOUT_TOKENS {
         return none(13, output);
     }

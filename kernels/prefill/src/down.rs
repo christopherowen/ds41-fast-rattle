@@ -97,9 +97,13 @@ macro_rules! down {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(512)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
                 w.len() == w_scales.len(), tiles > 0, group > 0,
+                // Without `ends`, an expert ends where the next one starts, also the last one.
+                starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
+                ends.len() * ends.len() == ends.len() * active.len(),
             ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32], active: &[u32],

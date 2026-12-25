@@ -20,20 +20,20 @@ common (_ ∷ _) [] = 0
 common (a ∷ rest) (b ∷ others) = cond (eqb a b) (suc (common rest others)) 0
 
 abbrev pub shares : (prompt : List ℕ) → Donor → ℕ
-shares prompt donor = min (common donor.tokens prompt) donor.most
+shares prompt donor = min (common donor.tokens.now prompt) donor.most
 
 -- What makes any plan with a donor right: the donor's kept entries belong to the prompt's own tokens, and enough
 -- rows are computed again.
 abbrev pub Safe : (prompt : List ℕ) → Donor → Plan → Type 0
 Safe prompt donor plan =
-    (take plan.kept donor.tokens ≡ take plan.kept prompt)
+    (take plan.kept donor.tokens.now ≡ take plan.kept prompt)
     × (plan.kept ≤ donor.most)
-    × Reuses (common donor.tokens prompt) (length prompt) plan
+    × Reuses (common donor.tokens.now prompt) (length prompt) plan
 
 -- A prompt waits only for a donor that still computes its own prompt, and that doesn't wait itself, since then its
 -- `most` would be 0. So those that wait never form a circle.
 abbrev pub SafeLater : (prompt : List ℕ) → Donor → Plan → Type 0
-SafeLater prompt donor plan = Safe prompt donor plan × (donor.done < length donor.tokens) × (0 < donor.most)
+SafeLater prompt donor plan = Safe prompt donor plan × (donor.done < length donor.tokens.now) × (0 < donor.most)
 
 abbrev pub OfferIs : (Donor → Plan → Type 0) → List Donor → Offer → Type 0
 OfferIs Fits donors offer = (donor : Donor) × (get_elem? donors offer.donor ≡ Some donor) × Fits donor offer.plan
@@ -68,10 +68,10 @@ abbrev pub Ran : Engine → Donor → List Piece → (at : ℕ) → Type 0
 Ran _ donor [] at = at ≡ donor.done
 Ran engine donor (piece ∷ before) at =
     Ran engine donor before piece.start
-    × (piece.start < length donor.tokens)
-    × (piece.rows ≡ min (next_rows engine donor before) (length donor.tokens - piece.start))
+    × (piece.start < length donor.tokens.now)
+    × (piece.rows ≡ min (next_rows engine donor before) (length donor.tokens.now - piece.start))
     × (piece.from ≡ max (next_taken donor before) piece.start)
-    × (piece.prompt ≡ length donor.tokens)
+    × (piece.prompt ≡ length donor.tokens.now)
     × (piece.small_as_full ≡ next_as_full donor before)
     × (at ≡ piece.start + piece.rows)
 
@@ -85,7 +85,7 @@ abbrev pub Finished : Engine → Donor → (same_class : ℕ) → Type 0
 Finished engine donor same_class =
     (pieces : List Piece) × (at : ℕ)
     × Ran engine donor pieces at
-    × (length donor.tokens ≤ at)
+    × (length donor.tokens.now ≤ at)
     × Adds engine pieces donor.same_class same_class
     × ((history : List Piece) → Knows engine donor.same_class history → Knows engine same_class (pieces ++ history))
 
@@ -118,11 +118,11 @@ OffersNow engine prompt parked donor result =
 
 abbrev pub OffersLater : Engine → (prompt : List ℕ) → Parked → Donor → Option Plan → Type 0
 OffersLater engine prompt parked donor result =
-    (length donor.tokens ≤ donor.done → result ≡ None)
-    × (donor.done < length donor.tokens
+    (length donor.tokens.now ≤ donor.done → result ≡ None)
+    × (donor.done < length donor.tokens.now
         → (same_class : ℕ) × Finished engine donor same_class
           × OffersWith engine parked (shares prompt donor)
-              (case_of prompt (shares prompt donor) (length donor.tokens) same_class) result)
+              (case_of prompt (shares prompt donor) (length donor.tokens.now) same_class) result)
 
 -- The plan that starts later. If both start at the same place, the one that keeps more, or else the first.
 abbrev pub better : Option Offer → (donor : ℕ) → Option Plan → Option Offer

@@ -4,10 +4,11 @@ from Prim.Native.Nat use ℕ
 from Rattle.http.specs use finished, is_over, run, waits
 from Rattle.http.types use Reader, Why
 from Rattle.intake.types use Draft
+from Rattle.respond.types use Stored
 from Rattle.seat.specs.Line use Flow, is_empty, is_stuck
 from Rattle.seat.specs.Said use go_on, late, refused
 from Rattle.seat.specs.Step use
-    Place, asked, came, comment_for, drafted, entered, first_out, looked, made, news, requested, say, ticked, too_late,
+    Place, asked, came, comment_for, drafted, entered, looked, made, news, requested, say, started, ticked, too_late,
     number_in, took_some
 from Rattle.seat.types use Asks, Done, Event, Limits, Looks, Open, Reads, Runs, Stage, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
@@ -103,9 +104,9 @@ tells _ _ place (Say answer _) = elim place.stage [
   | Asks _ ↦ [ Real answer ]
   | _ ↦ []
 ]
-tells _ _ place (Enter _ _) = elim place.stage [ Asks work ↦ [ Real (first_out work) ] | _ ↦ [] ]
-tells vocabulary limits place (News tokens done cached _) = elim place.stage [
-  | Runs _ work ↦ cond (is_crowded limits place) [] [ Real (made vocabulary work tokens done cached).out ]
+tells _ _ place (Enter _ now) = elim place.stage [ Asks work ↦ [ Real (started work now).0 ] | _ ↦ [] ]
+tells vocabulary limits place (News tokens done cached now) = elim place.stage [
+  | Runs _ work ↦ cond (is_crowded limits place) [] [ Real (made vocabulary work tokens done cached now).out ]
   | _ ↦ []
 ]
 tells _ _ _ (Took _ _) = []
@@ -113,6 +114,14 @@ tells _ _ _ Request = []
 tells _ _ _ Pictures = []
 tells _ _ _ (Look _) = []
 tells _ _ _ (Ask _) = []
+
+-- The response that has to be stored after an event. It is over, and its client is told so now.
+abbrev pub stored_by : Vocabulary → Limits → Place → Moment → Option Stored
+stored_by vocabulary limits place (News tokens done cached now) = elim place.stage [
+  | Runs _ work ↦ cond (is_crowded limits place) None (made vocabulary work tokens done cached now).stored
+  | _ ↦ None
+]
+stored_by _ _ _ _ = None
 
 -- ## What a client has
 
@@ -166,6 +175,10 @@ abbrev pub is_entry : Moment → Bool
 is_entry (Enter _ _) = true
 is_entry _ = false
 
+abbrev pub is_news : Moment → Bool
+is_news (News _ _ _ _) = true
+is_news _ = false
+
 -- ## All of it
 
 abbrev pub and_then : List Piece → List Piece × Option Place → List Piece × Option Place
@@ -197,11 +210,12 @@ pub record Batch : Type 0 where
   pub tokens : List ℕ
   pub done : Option Done
   pub cached : ℕ
+  pub now : ℕ
 
 abbrev pub news_in : List Moment → List Batch
 news_in [] = []
-news_in (News tokens done cached _ ∷ rest) =
-    record { tokens = tokens; done = done; cached = cached; } ∷ news_in rest
+news_in (News tokens done cached now ∷ rest) =
+    record { tokens = tokens; done = done; cached = cached; now = now; } ∷ news_in rest
 news_in (_ ∷ rest) = news_in rest
 
 abbrev pub then_on : (out : List ℕ) → Option Work → (more : Work → List ℕ × Option Work) → List ℕ × Option Work
@@ -212,8 +226,20 @@ then_on out (Some next) more = (out ++ (more next).0, (more next).1)
 abbrev pub saying : Vocabulary → Work → List Batch → List ℕ × Option Work
 saying _ work [] = ([], Some work)
 saying vocabulary work (one ∷ rest) =
-    let now = made vocabulary work one.tokens one.done one.cached in
-    then_on now.out now.work (λ next. saying vocabulary next rest)
+    let here = made vocabulary work one.tokens one.done one.cached one.now in
+    then_on here.out here.work (λ next. saying vocabulary next rest)
+
+abbrev pub first_stored : Option Stored → Option Work → (more : Work → Option Stored) → Option Stored
+first_stored (Some stored) _ _ = Some stored
+first_stored None None _ = None
+first_stored None (Some next) more = more next
+
+-- The response that has to be stored after all these news.
+abbrev pub storing : Vocabulary → Work → List Batch → Option Stored
+storing _ _ [] = None
+storing vocabulary work (one ∷ rest) =
+    let here = made vocabulary work one.tokens one.done one.cached one.now in
+    first_stored here.stored here.work (λ next. storing vocabulary next rest)
 
 abbrev pub late_for : (is_late : Bool) → Option Work → List ℕ
 late_for true (Some work) = too_late work
@@ -224,11 +250,13 @@ abbrev pub answer_for : Vocabulary → Work → (news : List Batch) → (is_late
 answer_for vocabulary work news is_late =
     let said = saying vocabulary work news in said.0 ++ late_for is_late said.1
 
--- The news of an answer that comes in these steps, with its last tokens in the end.
-abbrev pub in_steps : (steps : List (List ℕ)) (last : List ℕ) → Done → (cached : ℕ) → List Batch
-in_steps [] last done cached = [ record { tokens = last; done = Some done; cached = cached; } ]
-in_steps (step ∷ steps) last done cached =
-    record { tokens = step; done = None; cached = cached; } ∷ in_steps steps last done cached
+-- The news of an answer that comes in these steps, with its last tokens in the end. `when` says when a step comes that
+-- has so many behind it.
+abbrev pub in_steps : (steps : List (List ℕ)) (last : List ℕ) → Done → (cached : ℕ) (when : ℕ → ℕ) → List Batch
+in_steps [] last done cached when = [ record { tokens = last; done = Some done; cached = cached; now = when 0; } ]
+in_steps (step ∷ steps) last done cached when =
+    record { tokens = step; done = None; cached = cached; now = when (length (step ∷ steps)); }
+      ∷ in_steps steps last done cached when
 
 -- All that a client can get. The engine's answer is the one to the request that was asked, and nothing is left out.
 pub data Answer (vocabulary : Vocabulary) (events : List Moment) : (out : List ℕ) → Type 0 where
@@ -240,4 +268,5 @@ pub data Answer (vocabulary : Vocabulary) (events : List Moment) : (out : List �
   speaks : (before between after : List Moment) (work : Work) (id now heard : ℕ) (is_late : Bool)
       → events ≡ before ++ Ask work ∷ (between ++ Enter id now ∷ after)
       → Answer vocabulary events
-          (first_out work ++ answer_for vocabulary work (take heard (news_in after)) is_late)
+          ((started work now).0
+            ++ answer_for vocabulary (started work now).1 (take heard (news_in after)) is_late)

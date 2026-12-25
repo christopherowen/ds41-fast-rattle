@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.parcel.crate.given as given
+use Rattle.parcel.specs as specs
+from Rattle.parcel.specs use Sound, all_fours, all_short, fields_bytes, run
+from native.List use length
+from std.Bool use true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Reader-feed {𝓁} : given.impl-Reader-feed-given {𝓁, _}
+impl-Reader-feed = record {
+  loop-rest = λ now. Sound now.self.old × (run now.self.old now.rest.now ≡ run now.args.self.old now.args.bytes.now)
+      × (now.self.new ≡ now.args.self.new);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub are_short {𝓁} : given.are_short-given {𝓁, _}
+are_short = record { loop-field = λ now. all_short now.field-iterator ≡ all_short now.fields.now; }
+
+abbrev pub push_field {𝓁} : given.push_field-given {𝓁, _}
+push_field = record {
+  loop-word = λ now. (now.out.old ++ all_fours now.word-iterator ≡ now.args.out.old ++ specs.field_bytes now.args.field.now)
+      × (now.out.new ≡ now.args.out.new);
+}
+
+abbrev pub push_fields {𝓁} : given.push_fields-given {𝓁, _}
+push_fields = record {
+  loop-field = λ now. (now.out.old ++ fields_bytes now.field-iterator ≡ now.args.out.old ++ fields_bytes now.fields.now)
+      × (all_short now.field-iterator ≡ true) × (now.out.new ≡ now.args.out.new);
+}

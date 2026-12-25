@@ -1,0 +1,152 @@
+-- A request that the engine works on, from its first token to its last.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.answers.specs use frames, join_all, response, seen_all, sse_head, status_after, tell_all, tidy
+from Rattle.answers.specs.ResponseStream use after, begin_events, closed, closing, numbered, tells_of, Told
+from Rattle.answers.types use
+    response_stream-Item as Item, response_stream-Output as Output, responses-Status as Status, stream-Delta as Delta,
+    stream-Teller as Teller
+from Rattle.calls.specs use state_for
+from Rattle.calls.types use Event
+from Rattle.job.specs use found_by, is_none, is_over, text_after
+from Rattle.job.types use fault-Fault as Fault, text-Text as Text
+from Rattle.respond.specs.Last use broken, finished, last_word, reason_of, told_fault
+from Rattle.respond.types use Fails, Goes, Over, Run, Stored, Then, Wish
+from Rattle.stops.specs use run_for
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## The start
+
+abbrev pub output_of : Wish → Output
+output_of wish = record {
+  seed = wish.seed; single = wish.single; custom = wish.custom; names = 0; sequence = 0; items = [];
+  item = Item.Nothing; stopped = false; broken = false;
+}
+
+abbrev pub run_of : Wish → (prompt : ℕ) → Run
+run_of wish prompt = record {
+  envelope = wish.envelope;
+  streams = wish.streams;
+  text = record { decoder = wish.decoder; run = run_for wish.thinks [] };
+  reader = Some (record { state = state_for wish.thinks wish.tools; held = [] });
+  seen = record { calls = false; broken = false };
+  teller = record { started = 0; some = false; is_text = false; name = []; value = [] };
+  output = output_of wish;
+  items = wish.items;
+  room = wish.room;
+  prompt = prompt;
+  cached = None;
+  began = None;
+  size = 2;
+}
+
+abbrev pub only : (streams : Bool) → List ℕ → List ℕ
+only streams text = cond streams text []
+
+-- The first two events have the response before it has any item.
+abbrev pub first_events : Run → List ℕ
+first_events run =
+    sse_head ++ frames (begin_events run.output.sequence (response run.envelope Status.InProgress 0 [] None))
+
+-- What a client gets as soon as the engine has its request.
+abbrev pub opened : Run → (now : ℕ) → List ℕ × Run
+opened run now = elim run.began [
+  | Some _ ↦ ([], run)
+  | None ↦
+    ( only run.streams (first_events run),
+      record run {
+        began = Some now;
+        output = cond run.streams (record run.output { sequence = run.output.sequence + 2 }) run.output;
+      } )
+]
+
+-- ## A step
+
+-- 2 ^ 58
+abbrev pub many : ℕ
+many = 288230376151711744
+
+abbrev pub grown : (size by : ℕ) → ℕ × Bool
+grown size by = cond (ltb by many && ltb size many) (size + (12 * by + 6), true) (size, false)
+
+-- How many events are told when the engine takes the request.
+abbrev pub first_ones : (began : Option ℕ) → ℕ
+first_ones None = 2
+first_ones (Some _) = 0
+
+-- `size` is at least as large as all that counts up.
+abbrev pub Few : Text → Teller → Output → (prompt : ℕ) (began : Option ℕ) (size : ℕ) → Type 0
+Few text teller output prompt began size =
+    (text.run.used ≤ size) × (teller.started ≤ size) × (output.sequence + first_ones began ≤ size)
+    × (output.names ≤ size) × (prompt ≤ 4294967295) × (size ≤ 32 * many)
+
+-- What is told for some deltas, and the answer after them.
+abbrev pub all_told : Output → List Delta → List Told × Output
+all_told output [] = ([], output)
+all_told output (delta ∷ rest) =
+    let (more, last) = all_told (after output delta) rest in (tells_of output delta ++ more, last)
+
+abbrev pub deltas_of : Run → List Event → List Delta × Teller
+deltas_of run events = let (deltas, next) = tell_all tidy run.teller events in (join_all [] deltas, next)
+
+abbrev pub told : Run → List Event → List Told
+told run events = (all_told run.output (deltas_of run events).0).0
+
+abbrev pub told_after : Run → List Event → Run
+told_after run events =
+    let (deltas, teller) = deltas_of run events in
+    record run { teller = teller; output = (all_told run.output deltas).1 }
+
+-- A response that failed doesn't say when.
+abbrev pub failed : Run → Fault → List ℕ
+failed run fault = cond (run.streams && is_begun run.began) (finished run (broken fault) 0).0 (told_fault fault)
+  where
+    is_begun : Option ℕ → Bool
+    is_begun None = false
+    is_begun (Some _) = true
+
+abbrev pub too_long : Run → (done : Option ℕ) → List ℕ × Then
+too_long run done = (failed run Fault.Long, Fails (is_none done))
+
+-- The answer is over. The item that is open is told as done before the end.
+abbrev pub ended : Run → (from : ℕ) → List Told → Status → (now : ℕ) → List ℕ × Then
+ended run from told status now =
+    let all = told ++ closing (last_word status) run.output in
+    let (last, stored) = finished (record run { output = closed (last_word status) run.output }) status now in
+    (only run.streams (frames (numbered from all)) ++ last, Over run.text.run.runs stored)
+
+-- `from` is the number of the first event in this step.
+abbrev pub on_or_over : Run → (from : ℕ) → List Told → (now : ℕ) → List ℕ × Then
+on_or_over run from told now =
+    elim (status_after run.output.stopped (reason_of run.text.run.end) run.seen.broken) [
+      | None ↦ (only run.streams (frames (numbered from told)), Goes run)
+      | Some status ↦ ended run from told status now
+    ]
+
+abbrev pub answered : Run → List Event → (done : Option ℕ) → (now : ℕ) → List ℕ × Then
+answered run events done now =
+    let (size, fits) = grown run.size (length events) in
+    let next = told_after (record run { size = size; seen = seen_all run.seen events }) events in
+    cond fits (on_or_over next run.output.sequence (told run events) now) (too_long run done)
+
+abbrev pub first_one : Option ℕ → ℕ → Option ℕ
+first_one None now = Some now
+first_one (Some before) _ = Some before
+
+abbrev pub knowing : Run → (cached : ℕ) → Run
+knowing run cached = record run { cached = first_one run.cached cached }
+
+-- What the client gets for the tokens of a step, and whether the answer goes on.
+abbrev pub taken : Vocabulary → Run → (tokens : List ℕ) (done : Option ℕ) (cached now : ℕ) → List ℕ × Then
+taken vocabulary run tokens done cached now =
+    let first = knowing run cached in
+    let (size, fits) = grown run.size (length tokens) in
+    let (letters, text) = text_after vocabulary run.text tokens done in
+    let (events, reader) = found_by run.reader letters (is_over text) in
+    cond fits (answered (record first { size = size; text = text; reader = reader }) events done now)
+      (too_long first done)

@@ -1,0 +1,69 @@
+//! The slots that write, as `guesses` has to know them.
+
+ghost { from native.List use length };
+ghost { from Rattle.drive.specs use can_draft };
+
+use crate::flying::line_of;
+use crate::request::Line;
+use guesses::Writer;
+use serve::{Engine, Part};
+use stage::Stage;
+use std::vec::Vec;
+
+/// All slots that write. `stage` says for which ones the drafter can guess.
+#[total]
+pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage) -> Vec<Writer<'a>>
+    ensures few { length result ≤ engine.now.memory.count }
+{
+    let (count, mut all, mut slot) = (engine.memory().count(), Vec::new(), 0);
+    while slot < count {
+        if let Some(one) = writer(engine, lines, stage, slot) {
+            all.push(one);
+        }
+        slot += 1;
+    }
+    all
+}
+
+/// The slot, if it writes: all of its text but the last token has run, and that one isn't of the prompt.
+#[total]
+fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, slot: u32) -> Option<Writer<'a>>
+    requires { slot < engine.now.memory.count }
+{
+    let job = engine.job(slot)?;
+    let (text, held) = (engine.text(slot), engine.held(slot));
+    let count = text.len() as u32;
+    if held < job.prompt || held >= count || count - held != 1 {
+        return None;
+    }
+    let line = line_of(lines, job.id)?;
+    Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can: can_draft(stage, slot, held), text })
+}
+
+/// Whether the drafter can go on from the last row of a slot, which has `held` tokens. Then `stage` lets the order through.
+#[total]
+fn can_draft(stage: &Stage, slot: u32, held: u32) -> bool
+    ensures { result ≡ can_draft stage.now slot held }
+{
+    let known = stage.known(slot);
+    stage.is_whole(slot) && known.window && known.whole <= known.length && known.end && known.length == held && 0 < held
+}
+
+/// Which of these parts are of slots that write. `engine` is what there was before the pass.
+#[total]
+pub fn that_write(engine: &Engine, parts: &[Part]) -> Vec<bool>
+    ensures { length result ≡ length parts.now }
+{
+    let mut all = Vec::new();
+    for part in parts {
+        all.push(if part.slot < engine.memory().count() {
+            match engine.job(part.slot) {
+                Some(job) => job.prompt <= part.from,
+                None => false,
+            }
+        } else {
+            false
+        });
+    }
+    all
+}

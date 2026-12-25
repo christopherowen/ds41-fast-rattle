@@ -1,0 +1,128 @@
+//! Answers requests of `/v1/responses` with given tokens, for a comparison with the original.
+//!
+//! The input has for each request: the names of the response and of its items, the time, whether there is room to store
+//! it, the most tokens, whether the prompt began the thinking, how many tokens the prompt has and how many of them were
+//! there, the body, and the steps. A step has its tokens and how it ends: 0 if it goes on, the engine's reason from 1
+//! to 255, or a fault from 256 on. The output has a frame for the client, how it ended, and what is stored.
+
+#![targets("x86_64-linux")]
+
+use ask::params::open_params;
+use ask::tool::has_tools_on;
+use frames::{put_frame, put_number, write_output, Input};
+use job::fault::Fault;
+use json::read::parse_json;
+use respond::start::{json_all, Start};
+use respond::{Run, Stored, Then, Wish};
+use responses::want::read;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::vocabulary::Vocabulary;
+
+#[derive(Drop)]
+struct Step {
+    tokens: Vec<u32>,
+    done: usize,
+}
+
+fn small(number: usize) -> u32 {
+    (number as u64 % 4294967296) as u32
+}
+
+fn fault_of(done: usize) -> Fault {
+    match done {
+        256 => Fault::Late,
+        257 => Fault::Numbers,
+        258 => Fault::Cancelled,
+        259 => Fault::Gone,
+        _ => Fault::Refused,
+    }
+}
+
+fn run_of(input: &mut Input) -> Option<Run> {
+    let (id, seed, created) = (input.frame(), input.frame(), input.number() as u64);
+    let room = if input.number() == 1 { 1_000_000_000_000 } else { 0 };
+    let (most, thinks) = (small(input.number()), input.number() == 1);
+    let (prompt, body) = (small(input.number()), input.frame());
+    let want = read(parse_json(&body).ok()?, true).ok()?;
+    let params = open_params(&want.chat).ok()?;
+    let tools = has_tools_on(&want.chat);
+    let items = json_all(&want.input);
+    let start = Start { id, seed, created, items, room, most, effort: params.effort, thinks, tools };
+    Some(Run::new(Wish::new(want, start), prompt))
+}
+
+fn answer(vocabulary: &Vocabulary, run: Run, cached: u64, steps: &[Step], output: &mut Vec<u8>) {
+    let (mut out, mut left, mut stored, mut ended) = (Vec::new(), Some(run), None, 0);
+    for step in steps {
+        let Some(mut run) = left.take() else {
+            continue;
+        };
+        if step.done != 260 {
+            run.open(5_000_000, &mut out);
+        }
+        if step.done == 257 || step.done == 258 {
+            run.knows(cached);
+        }
+        if step.done >= 256 {
+            run.fail(fault_of(step.done), &mut out);
+            ended = 4;
+            continue;
+        }
+        let done = if step.done == 0 { None } else { Some((step.done % 256) as u8) };
+        match run.take(vocabulary, step.tokens.as_slice(), done, cached, 7_900_000, &mut out) {
+            Then::Goes(next) => left = Some(next),
+            Then::Over(runs, kept) => {
+                ended = 1 + runs as usize;
+                stored = kept;
+            }
+            Then::Fails(_) => ended = 3,
+        }
+    }
+    put_frame(output, &out);
+    put_number(output, ended);
+    put_stored(output, &stored);
+}
+
+fn put_stored(output: &mut Vec<u8>, stored: &Option<Stored>) {
+    let Some(stored) = stored else {
+        put_number(output, 0);
+        return;
+    };
+    put_number(output, 1);
+    put_frame(output, &stored.id);
+    put_frame(output, &stored.body);
+    put_number(output, stored.items.len());
+    for item in &stored.items {
+        put_frame(output, item);
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let (Some(mut input), Ok(vocabulary)) = (Input::read(), built_in()) else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let run = run_of(&mut input);
+        let (cached, count) = (input.number() as u64, input.number());
+        let mut steps = Vec::new();
+        while steps.len() < count && !input.is_over() {
+            let (mut tokens, many) = (Vec::new(), input.number());
+            while tokens.len() < many && !input.is_over() {
+                tokens.push(small(input.number()));
+            }
+            steps.push(Step { tokens, done: input.number() });
+        }
+        match run {
+            Some(run) => answer(&vocabulary, run, cached, steps.as_slice(), &mut output),
+            None => {
+                put_frame(&mut output, b"not read");
+                put_number(&mut output, 9);
+                put_number(&mut output, 0);
+            }
+        }
+    }
+    write_output(&output)
+}

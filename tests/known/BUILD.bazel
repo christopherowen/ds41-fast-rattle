@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Tells the other ranks of a pass, for the programs that are compared with the original. The engine doesn't have it.
+rattle_library(
+    name = "known",
+    visibility = ["//tests:__subpackages__"],
+    deps = [
+        "//admit",
+        "//lead",
+        "//pool",
+        "//serve",
+        "//share",
+        "@rattle//library/std",
+    ],
+)

@@ -8,6 +8,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Result};
 use crate::kernels::Kernels;
+use crate::long::experts::PIPED;
 use crate::memory::{Fixed, Place, Table};
 use crate::model::{
     CHOOSERS, DRAFT_EXPERTS, DRAFT_LAYERS, ENGRAM_LAYERS, EXPERTS, HEAD_ROWS, HEAD_WIDTH, HEADS, HIDDEN, INNER, LAYERS,
@@ -49,7 +50,7 @@ pub struct Attention {
 pub struct Compressor {
     pub keys: Fixed<u16>,
     pub norm: Fixed<u16>,
-    /// How two tokens are weighed that share an entry.
+    /// One score per token or a separate score for each of the 512 key channels.
     pub gate: Option<Fixed<u16>>,
     pub index_keys: Fixed<u16>,
     pub index_norm: Fixed<u16>,
@@ -165,9 +166,14 @@ pub struct Weights<E = Experts> {
 }
 
 impl Weights {
-    /// `bind_from_pack` and `build_lmhead_g16_from_bf16`.
-    pub fn bind(pack: &Pack, kernels: &Kernels) -> Result<Self> {
-        Self::bind_with(pack, kernels, bind_experts)
+    /// For passes of up to `most` rows. `bind_from_pack` and `build_lmhead_g16_from_bf16`.
+    pub fn bind(pack: &Pack, kernels: &Kernels, most: usize) -> Result<Self> {
+        let bound = Self::bind_with(pack, kernels, bind_experts)?;
+        if let Some(plain) = bound.layers.iter().position(|layer| layer.forward.experts.narrow_tiles.is_none()) {
+            check!(most < PIPED, "passes of {PIPED} rows need experts with coded scales, and layer {plain} has others. \
+                                  Load it for fewer rows than that");
+        }
+        Ok(bound)
     }
 }
 
@@ -378,13 +384,35 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
     })
 }
 
+fn gate_shape(shape: &[usize]) -> bool {
+    matches!(shape, [1 | HEAD_WIDTH, HIDDEN])
+}
+
+#[test]
+fn gate_shapes() {
+    for rows in [1, 512] {
+        assert!(gate_shape(&[rows, 5120]));
+        assert!(!gate_shape(&[rows, 5121]));
+        assert!(!gate_shape(&[rows, 5120, 1]));
+    }
+    for rows in [0, 2, 511, 513, usize::MAX] {
+        assert!(!gate_shape(&[rows, 5120]));
+    }
+    assert!(!gate_shape(&[5120]));
+}
+
 fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, bind: Bind<E>) -> Result<Layer<E>> {
     let layer = format!("layers.{number}.");
     let at = |name: &str| format!("{layer}attn.{name}");
     let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
     let attention = attention(pack, &layer)?;
     let compressor = if SOURCES.contains(&number) {
-        let gate = || pack.tensor(&at("compressor.wgate.weight"), Kind::Bf16, &[1, HIDDEN]);
+        let gate = || {
+            let name = at("compressor.wgate.weight");
+            let shape = pack.shape(&name)?;
+            check!(gate_shape(shape), "invalid compressor gate `{name}` of {shape:?}");
+            pack.tensor(&name, Kind::Bf16, shape)
+        };
         Some(Compressor {
             keys: pack.tensor(&at("compressor.wkv.weight"), Kind::Bf16, &[HEAD_WIDTH, HIDDEN])?,
             norm: pack.tensor(&at("compressor.norm.weight"), Kind::Bf16, &[HEAD_WIDTH])?,

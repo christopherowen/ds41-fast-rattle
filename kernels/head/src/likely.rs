@@ -31,7 +31,7 @@ pub mod cut_rows {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         logits.len() == cut.len() * missed.len(), weights.len() == missed.len(), rest_norms.len() == cut.len(),
         norms.len() == cut.len(), most.len() == cut.len(), by.len() == cut.len(), tie.len() == cut.len(),
-        left.len() == cut.len(),
+        left.len() == cut.len(), cut.len() <= grid.x,
     ))]
     pub fn cut_rows(
         logits: &[f32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32], most: &[i32], by: &[f64],
@@ -114,7 +114,7 @@ pub mod list_likely {
         logits.len() == cut.len() * missed.len(), weights.len() == missed.len(), rest_norms.len() == cut.len(),
         norms.len() == cut.len(), tie.len() == cut.len(), left.len() == cut.len(), taken.len() == cut.len(),
         drafted.len() == cut.len(), ids.len() == missed.len(), masks.len() == missed.len(), count.len() == 1,
-        cut.len() <= 64,
+        cut.len() <= 64, missed.len() <= 256 * grid.x,
     ))]
     pub fn list_likely(
         logits: &[f32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32], cut: &[f32], tie: &[f32],
@@ -189,6 +189,7 @@ pub mod refine_likely {
     /// rows at a time.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 4)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 2560 * rows, weights.len() == 640 * tokens, ids.len() == tokens, masks.len() == tokens,
         count.len() == 1, logits.len() == rows * tokens, known.len() == rows * words, rows <= 64,
@@ -248,6 +249,7 @@ pub mod refine_failed {
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == 640 * rows, weights.len() == 640 * tokens, logits.len() == rows * tokens, rows <= 64,
+        tokens <= 8 * grid.x,
     ))]
     pub fn refine_failed(
         x: &[u128], weights: &[u128], failed: &[u8], any: &[i32], mut logits: DisjointSlice<f32>,

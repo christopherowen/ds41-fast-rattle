@@ -1,0 +1,336 @@
+-- Which drafts a pass has when several slots decode.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.chances.specs use accept, read
+from Rattle.chances.types use Heat
+use Rattle.copies.specs as copies-specs
+from Rattle.copies.specs use Right, copied
+from Rattle.copies.types use Copy, Text
+from Rattle.drafts.types use Cut, Limits, Request, Source
+use Rattle.habits.specs as habits-specs
+from Rattle.habits.specs use Kept, chances_of, choose, learnt, part_of, passed
+from Rattle.shares.specs use share, sum_of
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+abbrev pub greater : ℕ → ℕ → ℕ
+greater a b = cond (ltb a b) b a
+
+-- ## Requests
+
+abbrev pub Whole : Request → Type 0
+Whole request = Right request.text × (request.runs.mean ≤ 5368709120) × Kept request.copying
+
+abbrev pub Each_whole : List Request → Type 0
+Each_whole [] = ⊤
+Each_whole (request ∷ rest) = Whole request × Each_whole rest
+
+abbrev pub One_there : Option Request → Type 0
+One_there None = ⊥
+One_there (Some request) = Whole request
+
+abbrev pub All_there : List Request → List ℕ → Type 0
+All_there all [] = ⊤
+All_there all (index ∷ rest) = One_there (get_elem? all index) × All_there all rest
+
+abbrev pub with_picked : Option Request → List Request → List Request
+with_picked None rest = rest
+with_picked (Some request) rest = request ∷ rest
+
+-- The requests that decode, in their order.
+abbrev pub picked : List Request → List ℕ → List Request
+picked all [] = []
+picked all (index ∷ rest) = with_picked (get_elem? all index) (picked all rest)
+
+abbrev pub with_left : Request → (left : ℕ) → Request
+with_left request left =
+    record {
+      text = request.text;
+      runs = request.runs;
+      copying = request.copying;
+      heat = request.heat;
+      at = request.at;
+      left = left;
+      accepted = request.accepted;
+    }
+
+abbrev pub count_of : Source → ℕ
+count_of Source.Nothing = 0
+count_of (Source.Drafter count) = count
+count_of (Source.Copy copy) = copy.count
+
+-- ## How deep the drafter goes
+
+-- No draft stands after the request's last token, or after the last position of the model.
+abbrev pub room_of : (places : ℕ) → Request → ℕ
+room_of places request = cond (eqb request.at 0) 0 (lesser (places - (request.at + 1)) (request.left - 1))
+
+abbrev pub fits : (slots depth : ℕ) → Limits → Bool
+fits slots depth limits =
+    leb slots 64 && leb (slots * (depth + 1)) (lesser 192 limits.rows)
+      && leb (slots * depth) (lesser limits.rows limits.heads) && leb (slots * depth) 128
+
+abbrev pub own_depth : (slots : ℕ) → Limits → Request → ℕ
+own_depth slots limits request =
+    cond (cond (eqb slots 1) (leb 5 request.accepted) (ltb (3 * one) request.runs.mean && fits slots 7 limits)) 7
+      (cond (eqb slots 2 && leb 5 request.accepted) 6 5)
+
+abbrev pub block : (means slots : ℕ) → Limits → ℕ
+block means slots limits =
+    cond (ltb (3 * one * slots) means && fits slots 7 limits) 7
+      (cond (ltb (9 * one * slots) (5 * means) && fits slots 5 limits) 5 3)
+
+abbrev pub equal_part : (index slots : ℕ) → Limits → (turn : ℕ) → ℕ
+equal_part index slots limits turn =
+    let most = cond (ltb slots 32) 64 (lesser 192 (64 + 5 * (slots - 16))) in
+    let extra = lesser most limits.rows - slots in
+    lesser 3 (extra / slots + cond (ltb ((index + turn % slots) % slots) (extra % slots)) 1 0)
+
+abbrev pub means_of : List Request → ℕ
+means_of [] = 0
+means_of (request ∷ rest) = request.runs.mean + means_of rest
+
+abbrev pub depth_of : (slots means : ℕ) → Limits → (turn index : ℕ) → Request → ℕ
+depth_of slots means limits turn index request =
+    lesser
+      (cond (ltb slots 8) (own_depth slots limits request)
+        (cond (leb slots 16) (block means slots limits) (equal_part index slots limits turn)))
+      (room_of limits.places request)
+
+abbrev pub depths_from : (slots means : ℕ) → Limits → (turn index : ℕ) → List Request → List ℕ
+depths_from slots means limits turn index [] = []
+depths_from slots means limits turn index (request ∷ rest) =
+    depth_of slots means limits turn index request ∷ depths_from slots means limits turn (suc index) rest
+
+abbrev pub depths : List Request → List ℕ → Limits → (turn : ℕ) → List ℕ
+depths all who limits turn =
+    depths_from (length who) (means_of (picked all who)) limits turn 0 (picked all who)
+
+-- ## Where drafts come from
+
+abbrev pub the_copy : (most : ℕ) → Request → Copy
+the_copy most request =
+    copied request.text.tokens (drop (length request.text.tokens - 64) request.text.tokens) most
+
+abbrev pub source_of : (depth most : ℕ) → Request → Source
+source_of depth most request =
+    let copy = the_copy most request in
+    let count = choose request.copying copy.count most request.at in
+    cond (eqb depth 0) Source.Nothing
+      (cond (eqb count 0) (Source.Drafter depth)
+        (Source.Copy (record { from = copy.from; count = count; matched = copy.matched; })))
+
+-- The rows of the slots of these depths.
+abbrev pub rows_of : List ℕ → ℕ
+rows_of [] = 0
+rows_of (depth ∷ rest) = depth + 1 + rows_of rest
+
+-- Every slot has a row for its last token, so what is free for drafts leaves one to each that is still to come.
+abbrev pub depth_left : (limit used : ℕ) → (depth : ℕ) → (rest : List ℕ) → ℕ
+depth_left limit used depth rest = lesser depth (limit - used - suc (length rest))
+
+abbrev pub narrow : (slots : ℕ) → Bool
+narrow slots = leb 2 slots && ltb slots 8
+
+-- A copy may be as long as eight tokens if a slot decodes alone or at least eight do, and if all others still get what
+-- they were to.
+abbrev pub most_of : Limits → (slots used depth : ℕ) → (rest : List ℕ) → Request → ℕ
+most_of limits slots used depth rest request =
+    cond (narrow slots || eqb depth 0) depth
+      (lesser (room_of limits.places request)
+        (greater depth (lesser 8 (lesser 192 limits.rows - (used + rows_of rest + 1)))))
+
+abbrev pub next_source : Limits → (slots used depth : ℕ) → (rest : List ℕ) → Request → Source
+next_source limits slots used depth rest request =
+    let depth = depth_left (lesser 192 limits.rows) used depth rest in
+    source_of depth (most_of limits slots used depth rest request) request
+
+abbrev pub sources_from : Limits → (slots used : ℕ) → (depths : List ℕ) → List Request → List Source
+sources_from limits slots used [] _ = []
+sources_from limits slots used (_ ∷ _) [] = []
+sources_from limits slots used (depth ∷ rest) (request ∷ requests) =
+    let source = next_source limits slots used depth rest request in
+    source ∷ sources_from limits slots (used + (count_of source + 1)) rest requests
+
+abbrev pub is_drafter : Source → Bool
+is_drafter (Source.Drafter _) = true
+is_drafter _ = false
+
+abbrev pub drafting : List Source → ℕ
+drafting [] = 0
+drafting (source ∷ rest) = cond (is_drafter source) (suc (drafting rest)) (drafting rest)
+
+abbrev pub flat_one : (most : ℕ) → Source → Source
+flat_one most (Source.Drafter depth) = cond (eqb most 0) Source.Nothing (Source.Drafter (lesser depth most))
+flat_one most Source.Nothing = Source.Nothing
+flat_one most (Source.Copy copy) = Source.Copy copy
+
+abbrev pub flat_all : (most : ℕ) → List Source → List Source
+flat_all most [] = []
+flat_all most (source ∷ rest) = flat_one most source ∷ flat_all most rest
+
+-- The drafter's answer is a rectangle: `count` slots times the deepest.
+abbrev pub flat : List Source → Limits → List Source
+flat sources limits =
+    cond (eqb (drafting sources) 0) sources
+      (flat_all
+        (lesser (lesser 8 (cond (eqb limits.heads 0) 1 limits.heads)) (lesser limits.rows 512 / drafting sources))
+        sources)
+
+abbrev pub plan : List Request → List ℕ → Limits → (turn : ℕ) → List Source
+plan all who limits turn =
+    flat (sources_from limits (length who) 0 (depths all who limits turn) (picked all who)) limits
+
+abbrev pub drafts_of : List Source → ℕ
+drafts_of [] = 0
+drafts_of (source ∷ rest) = count_of source + drafts_of rest
+
+-- Each slot's drafts end before its request does.
+abbrev pub Inside : (places : ℕ) → List Request → List Source → Type 0
+Inside places _ [] = ⊤
+Inside places [] (_ ∷ _) = ⊤
+Inside places (request ∷ requests) (source ∷ rest) =
+    (0 < count_of source → (request.at + count_of source < places) × (count_of source < request.left))
+      × Inside places requests rest
+
+abbrev pub Each_inside : (places : ℕ) → List Request → List ℕ → List Source → Type 0
+Each_inside places all who sources = Inside places (picked all who) sources
+
+-- ## How many are checked
+
+abbrev pub deepest : List Source → ℕ
+deepest [] = 0
+deepest (source ∷ rest) = cond (is_drafter source) (greater (count_of source) (deepest rest)) (deepest rest)
+
+abbrev pub number : List ℕ → ℕ → Option ℕ
+number numbers at = cond (ltb at (length numbers)) (read (get_or numbers at 0)) None
+
+abbrev pub own_chance : Source → Heat → (seen sure : List ℕ) → (from at : ℕ) → ℕ
+own_chance (Source.Copy _) _ _ _ _ _ = 1063004405
+own_chance _ heat seen sure from at = accept (number seen (from + at)) (number sure (from + at)) heat (eqb at 0)
+
+abbrev pub next_chance : Source → Heat → (seen sure : List ℕ) → (from at all : ℕ) → ℕ
+next_chance source heat seen sure from at all =
+    cond (leb (count_of source) at) 0 (all * own_chance source heat seen sure from at / one)
+
+abbrev pub chances_from : Source → Heat → (seen sure : List ℕ) → (from at all left : ℕ) → List ℕ
+chances_from source heat seen sure from at all zero = []
+chances_from source heat seen sure from at all (suc left) =
+    let next = next_chance source heat seen sure from at all in
+    next ∷ chances_from source heat seen sure from (suc at) next left
+
+abbrev pub filled : List ℕ → (at left : ℕ) → List ℕ
+filled own at zero = []
+filled own at (suc left) = cond (ltb at (length own)) (get_or own at 0) 0 ∷ filled own (suc at) left
+
+abbrev pub is_copy : Source → Bool
+is_copy (Source.Copy _) = true
+is_copy _ = false
+
+abbrev pub matched_of : Source → ℕ
+matched_of (Source.Copy copy) = copy.matched
+matched_of _ = 0
+
+abbrev pub chances_for : Request → Source → (wide : Bool) → (seen sure : List ℕ) → (from : ℕ) → List ℕ
+chances_for request source wide seen sure from =
+    cond (is_copy source && wide)
+      (filled
+        (chances_of request.copying.copies.outcomes (part_of (matched_of source)) (lesser (count_of source) 8)) 0 8)
+      (chances_from source request.heat seen sure from 0 one 8)
+
+abbrev pub all_chances : (wide : Bool) → (seen sure : List ℕ) → (deep from : ℕ) → List Request → List Source → List ℕ
+all_chances wide seen sure deep from [] _ = []
+all_chances wide seen sure deep from (_ ∷ _) [] = []
+all_chances wide seen sure deep from (request ∷ requests) (source ∷ rest) =
+    chances_for request source wide seen sure from
+      ++ all_chances wide seen sure deep (from + cond (is_drafter source) deep 0) requests rest
+
+abbrev pub places_of : List Request → ℕ
+places_of [] = 0
+places_of (request ∷ rest) = request.at + places_of rest
+
+abbrev pub body : (slots deepest : ℕ) → Limits → ℕ
+body slots deepest limits =
+    let body = cond (leb 8 slots && leb deepest 3) 3 (cond (leb deepest 5) 5 deepest) in
+    cond (ltb limits.rows (slots * body)) deepest body
+
+abbrev pub fixed_price : (slots drafting body places : ℕ) → ℕ
+fixed_price slots drafting body places =
+    340000 + 10000 * drafting * body + 27 * lesser (cond (eqb slots 0) 0 (places / slots)) 8192
+
+abbrev pub cut : List Request → List ℕ → List Source → (seen sure : List ℕ) → Limits → (turn : ℕ) → Cut
+cut all who sources seen sure limits turn =
+    let chances = all_chances (leb 8 (length who)) seen sure (deepest sources) 0 (picked all who) sources in
+    let fixed = fixed_price (length who) (drafting sources) (body (drafting sources) (deepest sources) limits)
+        (places_of (picked all who)) in
+    record { counts = share chances (lesser 192 limits.rows) fixed turn; chances = chances; }
+
+abbrev pub Each_few : List Source → Type 0
+Each_few [] = ⊤
+Each_few (source ∷ rest) = (count_of source ≤ 8) × Each_few rest
+
+abbrev pub Each_most : List ℕ → List Source → Type 0
+Each_most [] _ = ⊤
+Each_most (_ ∷ _) [] = ⊤
+Each_most (count ∷ counts) (source ∷ rest) = (count ≤ count_of source) × Each_most counts rest
+
+-- ## What is learnt
+
+abbrev pub between : (part whole low high : ℕ) → ℕ
+between part whole low high = ((whole - part) * low + part * high + whole / 2) / whole
+
+abbrev pub pass_time : (rows at : ℕ) → ℕ
+pass_time rows at =
+    cond (leb at 8192) 29000 (cond (leb at 16384) (between (at - 8192) 8192 29000 44000)
+      (cond (leb at 32768) (between (at - 16384) 16384 44000 58000)
+        (cond (leb at 65536) (between (at - 32768) 32768 58000 80000)
+          (cond (leb at 131072) (between (at - 65536) 65536 80000 122000) 122000)))) + 1750 * rows
+
+abbrev pub fresh : List ℕ → Heat → (at left : ℕ) → Text → Request
+fresh prompt heat at left text =
+    record {
+      text = text;
+      runs = record { mean = 1610612736; };
+      copying = record {
+        copies = record { room = 8; outcomes = []; next = 0; };
+        passes = 0;
+        rate = 123480309;
+      };
+      heat = heat;
+      at = at;
+      left = left;
+      accepted = 0;
+    }
+
+abbrev pub added : List ℕ → List ℕ → List ℕ
+added text [] = text
+added text (token ∷ rest) = added (copies-specs.add text token) rest
+
+abbrev pub mean_after : (mean : ℕ) → Source → (chances : List ℕ) → (checked accepted : ℕ) → ℕ
+mean_after mean (Source.Drafter depth) chances checked accepted =
+    learnt mean (take (lesser depth (length chances)) chances) checked accepted
+mean_after mean _ _ _ _ = mean
+
+-- One request after a pass, by what became of its own drafts. `more` is the time of rows that weren't its drafts.
+pub record Learnt (old : Request) (source : Source) (chances : List ℕ) (checked accepted more : ℕ) (tokens : List ℕ)
+    (new : Request) : Type 0 where
+  pub text : new.text.tokens ≡ added old.text.tokens tokens
+  pub mean : new.runs.mean ≡ cond (eqb (length tokens) 0) old.runs.mean
+      (mean_after old.runs.mean source chances checked accepted)
+  pub copying : new.copying ≡ cond (eqb (length tokens) 0 || eqb checked 0) old.copying
+      (cond (is_copy source) (habits-specs.copied old.copying checked accepted)
+        (passed old.copying (lesser (length tokens) 64) (pass_time (checked + 1) old.at + more)))
+  pub heat : new.heat ≡ old.heat
+  pub at : new.at ≡ lesser (old.at + length tokens) 4294967295
+  pub left : new.left ≡ old.left - length tokens
+  pub accepted-is : new.accepted ≡ cond (eqb (length tokens) 0) 0 (lesser accepted checked)

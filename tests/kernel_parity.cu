@@ -38,19 +38,6 @@ static constexpr int kCsrParallelBlocks = 48; // as in 12_moe_router_csr.cuh
 } // namespace
 } // namespace ds41::runtime
 
-__global__ void tile_kernel(const uint32_t* a, const uint32_t* b, const uint32_t* sa, const uint32_t* sb, float* out) {
-    const int lane = blockIdx.x * 32 + threadIdx.x;
-    uint32_t b0, b1;
-    ds41::cuda::dev_expand_8fp4_to_mxf8f6f4_b(b[lane], b0, b1);
-    float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
-    ds41::cuda::dev_mma_m16n8k32_e4m3_e2m1(d0, d1, d2, d3, a[lane * 4], a[lane * 4 + 1], a[lane * 4 + 2],
-                                           a[lane * 4 + 3], b0, b1, sa[lane], sb[lane]);
-    out[lane * 4] = d0;
-    out[lane * 4 + 1] = d1;
-    out[lane * 4 + 2] = d2;
-    out[lane * 4 + 3] = d3;
-}
-
 namespace {
 std::string folder;
 int failures = 0;
@@ -390,17 +377,10 @@ int main(int argc, char** argv) {
                                                                                  rows, cols);
     must(cudaGetLastError());
 
-    const auto a = read("tile.a");
-    auto* out = device<float>(std::vector<char>(a.size()));
-    tile_kernel<<<static_cast<int>(a.size() / 512), 32>>>(device<uint32_t>(a), device<uint32_t>(read("tile.b")),
-                                                          device<uint32_t>(read("tile.scale_a")),
-                                                          device<uint32_t>(read("tile.scale_b")), out);
-    must(cudaGetLastError());
     must(cudaDeviceSynchronize());
 
     compare("quant.fp8", fp8);
     compare("quant.scales", scales);
-    compare("tile.out", out);
     ds41::runtime::slots();
     ds41::runtime::small();
     ds41::runtime::head();

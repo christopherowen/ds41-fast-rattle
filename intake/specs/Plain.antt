@@ -21,7 +21,7 @@ from Rattle.tokens.specs.Utf8 use nothing, read
 from Rattle.tokens.specs.Vocabulary use known
 from Rattle.tokens.specs.Words use Vocabulary, text_tokens
 from Rattle.tokens.types use decode-Decoder as Decoder
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
@@ -123,8 +123,15 @@ prompt_in vocabulary start text = unless_empty (record {
   text = cond start None (Some (read text));
 })
 
+-- Whether one of these stands for a row of an image. `encode` makes such rows, and knows whose they are.
+abbrev pub has_image : List ℕ → Bool
+has_image [] = false
+has_image (token ∷ rest) = eqb token 129264 || has_image rest
+
 abbrev pub prompt_ids : List ℕ × Bool → Or Prompt
-prompt_ids (tokens, true) = Ok (record { tokens = tokens; text = None; })
+prompt_ids (tokens, true) =
+    cond (has_image tokens) (Err (invalid (ascii "prompt") (ascii "Token ID 129264 is reserved for images")))
+      (Ok (record { tokens = tokens; text = None; }))
 prompt_ids (_, false) =
     Err (invalid (ascii "prompt") (ascii "Token IDs must be valid tokenizer IDs in [0, 129280)"))
 
@@ -145,6 +152,14 @@ prompt_at _ _ _ = Err (invalid (ascii "prompt") (ascii "Expected a string or int
 abbrev pub prompt_of : Vocabulary → Json → Or Prompt
 prompt_of vocabulary root =
     and_then (is_on root (ascii "add_special_tokens")) (prompt_at vocabulary (field_of "prompt" root))
+
+-- Whether a prompt leaves room for an answer is said later, but then only the number of its tokens counts.
+abbrev pub if_room : (most : ℕ) → Prompt → Option Prompt
+if_room most prompt = cond (leb most (length prompt.tokens)) None (Some prompt)
+
+abbrev pub roomy : (most : ℕ) → Or Prompt → Or (Option Prompt)
+roomy most (Ok prompt) = Ok (if_room most prompt)
+roomy most (Err said) = Err said
 
 abbrev pub codes_of : List Letter → List ℕ
 codes_of [] = []

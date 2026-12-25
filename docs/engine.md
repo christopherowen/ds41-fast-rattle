@@ -29,6 +29,9 @@ and decides alike, and much of its protocol checks that they still agree.
   for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
   Without an order nobody can be late.
+- After each order, rank 0 looks once at its clients and at the word to stop, also if the answers are there already. The next
+  order needs a value that only this look makes (`engine/src/look.rt`). While it waits for the other ranks' answers, it does
+  nothing for clients who have sent nothing.
 - Rank 0 may be busy itself until after a deadline, with a long request for example. So it looks at the answers once more
   before it calls a rank late, and its wait always looks, even if its deadline is over already.
 - Before a rank gives a `Map` to its mover, it looks how much memory is available (`/proc/meminfo`). If less than the
@@ -85,7 +88,7 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 ## What an engine knows
 
 `drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
-for plain text. Drafts, branches, grammars and images aren't in it yet.
+for plain text. Branches, grammars and images aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -100,9 +103,11 @@ Between two orders it does these things, in this order:
 2. Admits requests from the queue, first come first served. `begin` says what each can start from, `serve::submit` picks
    the first choice that fits, and `slabs` which memory has to be there. The orders that follow from it are queued.
 3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`.
-4. Otherwise asks `step` what runs. If that is a pass with slots that write, `Draft` comes first. `drafts` says how many
-   each slot gets, and which of them are verified. Then comes `Run`, with the message that `lead` writes, and after it
-   `Cut` or `Join`.
+4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
+   copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
+   writes again, whatever comes between: requests that come and go, or some layers of a long prompt.
+5. Then asks `step` what runs, with these drafts. `Run` goes out, with the message that `lead` writes, and after it
+   `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
 
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
@@ -136,7 +141,7 @@ says. So `drive` has to show four things, and these are its contract:
 - The rows, tokens and pages of a `Run` are exactly the parts of the pass that `serve` planned, and the answer to it gives
   each part its own tokens.
 - Copies of pages go out with the first pass after the change that needs them, before anything writes there. The mover
-  makes them one after another, so one may read what another has written.
+  makes them one after another, so one may read what another has written. Until then their slabs keep their memory.
 - It never waits for an event that can't come: while any request is left, there is an order on its way.
 
 ## What a request begins with
@@ -145,6 +150,10 @@ says. So `drive` has to show four things, and these are its contract:
 kernels that computed its entries (`resume::known_after`), and its salt. For a prompt it lists the choices, the best
 first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` in `begin/specs/Lib.antt` says that this
 is always what a slot with this text and salt has to have.
+
+`stage` has a model of the mover, too, which counts tokens and doesn't know them. `begin/proofs/Agrees.antt` shows that
+the two fit together: they agree before the first order, and while they agree, `stage` takes every order that `begin`
+makes before a pass, and they agree after it. Not proved yet: that a pass leaves them so.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
@@ -238,8 +247,9 @@ What the orders about slots do with places:
 | `Fork`, `Draft` | The slot may have none, or the order is refused. The whole prompt has run by then, so there is nothing to copy for a branch |
 
 A row with the token 129264 that no place covers is text: it gets what the table of tokens has for it, and the Engram takes
-it for the edge of an image. ds41-fast does the same. So the engine has to place each picture that a chunk needs, since
-the mover can't notice if it doesn't.
+it for the edge of an image. ds41-fast does the same, unless it runs with `--no-vision`: then the Engram takes it for a
+token like any other, and this row and the next three look up other rows than here. So the engine has to place each picture
+that a chunk needs, since the mover can't notice if it doesn't.
 
 The first word of `Run` has two bits now. 1 stays what it was: the kernels for many rows. 2 says that the pass runs as if a
 picture were in it. The engine sets that where ds41-fast does (`chunk_vision_class` in
@@ -259,7 +269,25 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
 nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. `drive` looks for those at most twice a second.
+left. `drive` looks for those at most twice a second. While requests run, it takes some only once between two turns, since a
+request that waits would ask for them again, and nobody would get a token for as long as that goes on.
+
+A copy of a page waits for the next pass, and by then nobody may use the page that it reads: the slot that had it may
+have been reset. The page may even belong to another request already, or be where one of its own copies goes. That
+does no harm. Only a pass writes to pages, every pass makes all copies before anything else, and it makes them in the
+order in which they came to be owed. `lead/specs/Owed.antt` says what that comes to: once the copies are made, each
+slot has what `serve` counts on. `Others::copy` keeps that promise when a request adds its own.
+
+One thing would break it: a slab that loses its memory while a copy has yet to read a page of it, or to write one. The
+mover refuses to copy a page without memory. But if the slab got memory again before the pass, nobody would notice,
+and the request would go on from pages with anything in them. (`lose_a_page` in `tests/drive_check.cpp` plays that.) So `shrink` leaves such slabs alone (`Others::owes`),
+and its contract says that every slot still gets what it must, whatever the pages of the slabs that it takes hold
+afterwards. A copy also runs if its request was cancelled meanwhile: a later copy may read what it writes.
+
+Not proved yet: that the pages of a copy that waits have memory when it is made. `shrink` never takes it, and the pool
+gives out no page without it, but `drive`'s contracts don't carry that from one event to the next. `stage` looks at it
+before each `Run` goes out, and `tests/drive_check.cpp` has a mover that refuses a copy from a slab that lost its
+memory since the last pass, also if it has some again.
 
 ## The HTTP side
 
@@ -272,11 +300,41 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
 - A connection that closes cancels its request. So does the end of its time.
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
 - Reading a request, building its grammar and its tokens takes long for a large one. While that goes on, no order goes out.
-  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved.
+  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved. The plan
+  against it is below.
 - When the engine is gone, whoever waits for it gets an error, and what a socket takes at once still goes out.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.
+
+## Reading requests elsewhere
+
+This isn't there yet. Today rank 0 makes the tokens of a request itself, and no order goes out meanwhile
+([port.md](port.md), "What a request costs to read"). The aim: whatever is in a request, rank 0 is back at its sockets
+and pipes within 5 ms.
+
+- **Two more processes on rank 0, `reader`.** One is for bodies of up to 256 KB, and one for larger ones. Each reads one
+  request after the other, in the order in which they came. So a huge request only holds up other large ones. 256 KB are
+  about 60,000 tokens of English. The line was to be at 1 MB, but there the dearest body may take a Spark 98 s.
+- **What goes there** is the body as it came. `intake` runs there, unchanged. What comes back is a `Task` without trees of
+  JSON: the tokens, numbers and texts. Rank 0 gives and takes at most 64 KB in one turn, and turns at most 16,384 tokens of
+  them into numbers.
+- **A request that goes on from a stored response** takes two rounds. The first gives the name of the response. Then rank 0
+  sends the stored items along with the body, since only it has them.
+- **Each reader calls rank 0** at a port of `127.0.0.1` that is only for them, and says which of the two it is. So the end
+  of a reader is the end of a connection. The script starts it again.
+- **Memory.** The two share the 1,024 MiB between `DS41_KV_FLOOR_MIB` and `DS41_MIN_FREE_MIB`: 352 MiB for the small one and
+  640 MiB for the large one, with `ulimit -d`. Of these a reader needs 330 to start: 256 are the reserve of Rattle's
+  heap, and 68 in all are in use then. A reader that gets no more memory ends with a trap, and nothing else does. This was
+  tried with `tests/stall_run`. 32 MB of English need 365 MB, which fits. One word fits up to about 7 MB.
+- **What the client sees** when its request ends a reader: status 413, and a message that the request needs too much memory
+  to be read. Not 500, since the usual clients send a request again after that, and it would end the reader again.
+- **What rank 0 does then.** The end of a reader is an error of the one request that it was reading. The others stay in the
+  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark. If a
+  reader ends without a request, or can't start, those in its queue wait until their time is over.
+- **What the proof says then.** One lemma: what rank 0 reads back is `settled` of the request's text, if the connection
+  gives what the reader wrote. `engine/claim` says openly that it assumes this of the connection, as it does for the mover.
+- **What stays with rank 0:** copying the tokens of a prompt into its order.
 
 ## Programs
 
