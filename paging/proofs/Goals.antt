@@ -10,6 +10,9 @@ from Rattle.paging.crate.proofs.Budget use
 from Rattle.paging.crate.proofs.Loan use
     enter-preserves-valid, keep-base-below, keep-base-distinct, keep-base-right,
     split-or-sliced-always-reclaims, tail-region-non-aliasing, workspace-exclusive
+from Rattle.paging.crate.proofs.Rebalance use
+    rebalance-preserves-bounds, rebalance-preserves-sum, remove-at-preserves-distinct,
+    remove-at-preserves-pinned, remove-at-preserves-right, remove-at-slot-unused
 from Rattle.paging.crate.proofs.Residency use
     admit-evict-sound, admit-miss-pin-safe, admit-miss-weight-identity, append-preserves-pinned,
     append-preserves-right, evict-unpinned, first-free-sound, hit-identity,
@@ -118,3 +121,37 @@ loan-cut_tail_region-returns-clause-non_aliasing now first slots got =
     tail-region-non-aliasing
       now.base now.rows now.row_bytes now.head_rows now.stride now.raw_first
       now.bounds.0 now.raw_le now.lo_le
+
+-- ## `rebalance.rt` goals
+
+pub rebalance-vacate_donor_slot-returns-clause-slot_free :
+    goal.rebalance-vacate_donor_slot-returns-clause-slot_free
+rebalance-vacate_donor_slot-returns-clause-slot_free now =
+    remove-at-slot-unused now.entries.old now.idx now.v now.fine.1 now.at_idx
+
+pub rebalance-vacate_donor_slot-returns-clause-pin_safe :
+    goal.rebalance-vacate_donor_slot-returns-clause-pin_safe
+rebalance-vacate_donor_slot-returns-clause-pin_safe now =
+    remove-at-preserves-pinned now.entries.old now.idx now.v now.at_idx now.unpinned
+
+pub rebalance-vacate_donor_slot-returns-clause-still_distinct :
+    goal.rebalance-vacate_donor_slot-returns-clause-still_distinct
+rebalance-vacate_donor_slot-returns-clause-still_distinct now =
+    remove-at-preserves-distinct now.entries.old now.idx now.fine.1
+
+pub rebalance-vacate_donor_slot-returns-clause-preserves_right :
+    goal.rebalance-vacate_donor_slot-returns-clause-preserves_right
+rebalance-vacate_donor_slot-returns-clause-preserves_right now memory right =
+    remove-at-preserves-right memory now.entries.old now.idx right
+
+pub rebalance-transfer_layer_cap-returns-clause-same_sum :
+    goal.rebalance-transfer_layer_cap-returns-clause-same_sum
+rebalance-transfer_layer_cap-returns-clause-same_sum now =
+    rebalance-preserves-sum now.caps.old now.src now.dst now.src_cap now.dst_cap now.diff now.has_src now.has_dst
+      (omega only now.above_floor)
+
+pub rebalance-transfer_layer_cap-returns-clause-still_bounded :
+    goal.rebalance-transfer_layer_cap-returns-clause-still_bounded
+rebalance-transfer_layer_cap-returns-clause-still_bounded now =
+    rebalance-preserves-bounds now.min_cap now.caps.old now.src now.dst now.src_cap now.dst_cap
+      now.bounded now.diff now.has_src now.has_dst now.above_floor now.below_ceil

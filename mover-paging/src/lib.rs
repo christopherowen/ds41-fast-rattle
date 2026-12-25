@@ -11,6 +11,7 @@ pub mod budget;
 pub mod directory;
 pub mod engram_async;
 pub mod prefetch;
+pub mod rebalance;
 pub mod ws_loan;
 
 #[cfg(test)]

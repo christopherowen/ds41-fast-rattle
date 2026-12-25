@@ -240,14 +240,21 @@ impl Weights<PagedExperts> {
     }
 
     /// Bind the model with main routed FP4 weights on disk for any TP world size `ranks in 1..=4`.
+    /// Supports both embedded-expert `.ds41` packs and split `rank{r}.ds41` + `rank{r}.experts.bin` (`DS41EXPB`).
     pub fn load_paged_for_world(
         device: &Device, kernels: &Kernels, path: &Path, rank: usize, ranks: usize,
     ) -> Result<(Self, ExpertFile)> {
         check!(inner_for_world(ranks).is_some(), "unsupported world size {ranks}");
         let file = ExpertFile::open(path, rank, ranks)?;
         file.whole()?;
-        let (pack, file) = Pack::resident_from(device, file)?;
-        let weights = Self::bind_with(&pack, kernels, bind_scales)?;
+        let (pack, mut file) = Pack::resident_from(device, file)?;
+        let weights = if file.has_external_experts() {
+            Self::bind_with_mut(&pack, kernels, |pack, layer, count, _inner| {
+                bind_external_scales(pack.device(), &mut file, layer, count)
+            })?
+        } else {
+            Self::bind_with(&pack, kernels, bind_scales)?
+        };
         Ok((weights, file))
     }
 }
@@ -256,6 +263,14 @@ type Bind<E> = fn(&Pack, &str, usize, usize) -> Result<E>;
 
 impl<E> Weights<E> {
     fn bind_with(pack: &Pack, kernels: &Kernels, bind: Bind<E>) -> Result<Self> {
+        Self::bind_with_mut(pack, kernels, |pack, layer, count, inner| {
+            bind(pack, &format!("layers.{layer}.ffn.experts."), count, inner)
+        })
+    }
+
+    fn bind_with_mut(
+        pack: &Pack, kernels: &Kernels, mut bind: impl FnMut(&Pack, usize, usize, usize) -> Result<E>,
+    ) -> Result<Self> {
         let inner = inner_for_world(pack.ranks)
             .ok_or_else(|| crate::error::Error(format!("the pack is for {} ranks, expected 1..={RANKS}", pack.ranks)))?;
         let head_rows = head_rows_for_world(pack.rank, pack.ranks)
@@ -263,8 +278,9 @@ impl<E> Weights<E> {
         let embed = pack.tensor("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?;
         let norm = pack.tensor("norm.weight", Kind::Bf16, &[HIDDEN])?;
         let head = pack.tensor("head.weight", Kind::Bf16, &[head_rows, HIDDEN])?;
-        let layers =
-            (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer, inner, bind)).collect::<Result<_>>()?;
+        let layers = (0..LAYERS)
+            .map(|layer| bind_layer(pack, kernels, layer, inner, |pack, _prefix, count, inner| bind(pack, layer, count, inner)))
+            .collect::<Result<_>>()?;
         let draft = bind_draft(pack, inner)?;
         let packed_head = pack_head(pack.device(), kernels, &head, head_rows)?;
         Ok(Self { rank: pack.rank, ranks: pack.ranks, embed, norm, head, layers, draft, packed_head })
@@ -335,7 +351,9 @@ fn attention(pack: &Pack, layer: &str) -> Result<Attention> {
     })
 }
 
-fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, inner: usize, bind: Bind<E>) -> Result<FeedForward<E>> {
+fn feed_forward<E>(
+    pack: &Pack, layer: &str, experts: usize, inner: usize, bind: impl FnOnce(&Pack, &str, usize, usize) -> Result<E>,
+) -> Result<FeedForward<E>> {
     let at = |name: &str| format!("{layer}ffn.{name}");
     let image = at("gate.bias_vl");
     Ok(FeedForward {
@@ -443,6 +461,41 @@ fn bind_scales(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result<
     Ok(tables(pack, prefix, count, inner, false)?.scales)
 }
 
+/// Uploads decoded raw UE8M0 scales from an external `DS41EXPB` `rank{r}.experts.bin` file
+/// into three contiguous per-layer device slabs (`s1`, `s3`, `s2`), keeping `rows` empty (plain scales).
+fn bind_external_scales(device: &Device, file: &mut ExpertFile, layer: usize, count: usize) -> Result<PagedExperts> {
+    let mut slabs: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut strides = [0usize; 3];
+    for expert in 0..count {
+        let sc = file.scales(layer, expert)?;
+        for m in 0..3 {
+            if expert == 0 {
+                strides[m] = sc.bytes[m].len();
+                slabs[m].reserve(strides[m] * count);
+            } else {
+                check!(sc.bytes[m].len() == strides[m], "inconsistent DS41EXPB scale size at L{layer} E{expert}");
+            }
+            slabs[m].extend_from_slice(&sc.bytes[m]);
+        }
+    }
+    let nowhere = vec![Place::nowhere(); count];
+    let build = |which: &str, data: &[u8], stride: usize| -> Result<Scales> {
+        let fixed = device.fixed(&format!("layers.{layer}.ffn.experts.s{which}_ext"), data)?;
+        let base = fixed.place()?;
+        let places = (0..count)
+            .map(|e| base.part(e * stride..(e + 1) * stride))
+            .collect::<Result<Vec<_>>>()?;
+        let scales = device.table(&format!("layers.{layer}.ffn.experts.s{which}_at"), &places)?;
+        let rows = device.table(&format!("layers.{layer}.ffn.experts.s{which}_rows"), &nowhere)?;
+        Ok(Scales { scales, rows })
+    };
+    Ok(PagedExperts {
+        w1: build("1", &slabs[0], strides[0])?,
+        w3: build("3", &slabs[1], strides[1])?,
+        w2: build("2", &slabs[2], strides[2])?,
+    })
+}
+
 fn bind_experts(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result<Experts> {
     let Tables { found, weights, scales, coded } = tables(pack, prefix, count, inner, true)?;
     let device = pack.device();
@@ -531,7 +584,10 @@ fn tp_world_layouts() {
     assert_eq!(head_rows_for_world(0, 0), None);
 }
 
-fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, inner: usize, bind: Bind<E>) -> Result<Layer<E>> {
+fn bind_layer<E>(
+    pack: &Pack, kernels: &Kernels, number: usize, inner: usize,
+    bind: impl FnOnce(&Pack, &str, usize, usize) -> Result<E>,
+) -> Result<Layer<E>> {
     let layer = format!("layers.{number}.");
     let at = |name: &str| format!("{layer}attn.{name}");
     let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);

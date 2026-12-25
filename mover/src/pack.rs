@@ -271,12 +271,328 @@ fn by_name(entries: Vec<Entry>) -> Result<HashMap<String, Entry>> {
 
 /// The rank pack kept open for routed FP4 weights. Only the directory and one read buffer stay here.
 /// Scales, row offsets and device pointers are separate. This does not load a model.
+/// For split TP1/TP2 packs (`rank{r}.ds41` + sibling `rank{r}.experts.bin`), `external` holds the
+/// validated `DS41EXPB` v1 index (raw Role-Major or compact packed-scale slots).
 pub struct ExpertFile {
     file: File,
     header: Header,
     entries: HashMap<String, Entry>,
     room: Vec<u8>,
     inner: usize,
+    external: Option<ExpbFile>,
+}
+
+const EXPB_HEADER: usize = 256;
+const EXPB_ENTRY: usize = 64;
+const EXPB_FLAG_SORTED: u32 = 1 << 0;
+const EXPB_FLAG_ROLE_MAJOR: u32 = 1 << 1;
+const EXPB_FLAG_COMPACT: u32 = 1 << 2;
+const EXPB_VALID_FLAGS: u32 = EXPB_FLAG_SORTED | EXPB_FLAG_ROLE_MAJOR | EXPB_FLAG_COMPACT;
+const EXPB_MAX_TABLE_BYTES: usize = 16 << 20;
+const EXPB_MAX_DATA_OFFSET: usize = 16 << 20;
+const EXPB_MAX_BLOB_STRIDE: usize = 64 << 20;
+
+#[derive(Clone, Debug)]
+struct ExpbHeader {
+    rank: usize,
+    ranks: usize,
+    flags: u32,
+    num_layers: usize,
+    experts_per_layer: usize,
+    hidden_size: usize,
+    inter_rank: usize,
+    blob_stride: usize,
+    payload_bytes: usize,
+    off_w1: usize,
+    off_w3: usize,
+    off_w2: usize,
+    off_s1: usize,
+    off_s3: usize,
+    off_s2: usize,
+    off_wide: usize,
+    data_offset: usize,
+    total_file_bytes: u64,
+}
+
+impl ExpbHeader {
+    fn is_compact(&self) -> bool {
+        (self.flags & EXPB_FLAG_COMPACT) != 0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExpbEntry {
+    byte_offset: u64,
+    payload_bytes: usize,
+    sha256: [u8; 32],
+}
+
+/// Validated `DS41EXPB` v1 external routed-experts file (`rank{r}.experts.bin`), supporting both
+/// raw Role-Major (`9,437,184 B` / `18,874,368 B`) and compact packed-scale (`9,048,064 B` / `18,100,224 B`) slots.
+pub struct ExpbFile {
+    file: File,
+    header: ExpbHeader,
+    /// Indexed by `layer * experts_per_layer + expert`.
+    index: Vec<Option<ExpbEntry>>,
+    room: Vec<u8>,
+}
+
+fn u64_le_at(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(std::array::from_fn(|i| bytes[at + i]))
+}
+
+fn compact_off_wide(hidden: usize, inner: usize, off_s2: usize) -> Result<usize> {
+    check!(hidden == crate::model::HIDDEN && matches!(inner, 1152 | 2304), "unsupported compact geometry");
+    let w2_split = inner / 1152;
+    let s2_bytes = (hidden * w2_split * 10).next_multiple_of(128);
+    Ok(off_s2 + s2_bytes)
+}
+
+fn parse_expb_header(bytes: &[u8], actual_len: u64, rank: usize, ranks: usize) -> Result<ExpbHeader> {
+    check!(bytes.len() >= EXPB_HEADER && &bytes[..8] == b"DS41EXPB", "invalid DS41EXPB magic");
+    let version = u32_at(bytes, 8);
+    check!(version == 1, "unsupported DS41EXPB version {version}");
+    let hdr_rank = u32_at(bytes, 12) as usize;
+    let hdr_ranks = u32_at(bytes, 16) as usize;
+    let flags = u32_at(bytes, 20);
+    let num_layers = u32_at(bytes, 24) as usize;
+    let experts_per_layer = u32_at(bytes, 28) as usize;
+    let hidden_size = u32_at(bytes, 32) as usize;
+    let inter_rank = u32_at(bytes, 36) as usize;
+    check!(hdr_rank == rank && hdr_ranks == ranks && hdr_ranks >= 1 && hdr_ranks <= crate::model::RANKS, "DS41EXPB rank/world_size mismatch");
+    check!((flags & !EXPB_VALID_FLAGS) == 0 && (flags & EXPB_FLAG_ROLE_MAJOR) != 0, "unsupported DS41EXPB flags {flags:#x}");
+    check!(bytes[192..256].iter().all(|&b| b == 0), "non-zero reserved bytes in DS41EXPB header");
+    check!(
+        num_layers >= 1 && num_layers <= crate::model::LAYERS && experts_per_layer >= 1 && experts_per_layer <= crate::model::EXPERTS,
+        "invalid DS41EXPB dimensions {num_layers}x{experts_per_layer}"
+    );
+    check!(
+        hidden_size == crate::model::HIDDEN && inter_rank > 0 && inter_rank.is_multiple_of(32),
+        "invalid DS41EXPB hidden={hidden_size} inter_rank={inter_rank}"
+    );
+    let blob_stride = u64_at(bytes, 40)?;
+    let payload_bytes = u64_at(bytes, 48)?;
+    let off_w1 = u64_at(bytes, 56)?;
+    let off_w3 = u64_at(bytes, 64)?;
+    let off_w2 = u64_at(bytes, 72)?;
+    let off_s1 = u64_at(bytes, 80)?;
+    let off_s3 = u64_at(bytes, 88)?;
+    let off_s2 = u64_at(bytes, 96)?;
+    let table_offset = u64_at(bytes, 104)?;
+    let data_offset = u64_at(bytes, 112)?;
+    let total_file_bytes = u64_le_at(bytes, 120);
+
+    check!(
+        payload_bytes > 0 && blob_stride >= payload_bytes && blob_stride <= EXPB_MAX_BLOB_STRIDE && blob_stride.is_multiple_of(4096),
+        "invalid DS41EXPB stride={blob_stride} payload={payload_bytes}"
+    );
+    let w_bytes = inter_rank * (hidden_size / 2);
+    check!(off_w1 == 0 && off_w3 == w_bytes && off_w2.checked_add(w_bytes).is_some_and(|end| end <= payload_bytes), "DS41EXPB weight offsets out of bounds");
+
+    let compact = (flags & EXPB_FLAG_COMPACT) != 0;
+    let off_wide = if compact {
+        let wide = compact_off_wide(hidden_size, inter_rank, off_s2)?;
+        check!(off_s1 == 2 * w_bytes && off_s3 > off_s1 && off_s2 > off_s3 && wide < off_w2 && payload_bytes == blob_stride, "invalid DS41EXPB compact layout");
+        wide
+    } else {
+        let s1_bytes = inter_rank * (hidden_size / crate::model::SCALED);
+        let s2_bytes = hidden_size * (inter_rank / crate::model::SCALED);
+        check!(
+            off_s1.checked_add(s1_bytes).is_some_and(|e| e <= off_w2)
+                && off_s3.checked_add(s1_bytes).is_some_and(|e| e <= off_w2)
+                && off_s2.checked_add(s2_bytes).is_some_and(|e| e <= payload_bytes),
+            "invalid DS41EXPB raw scale offsets"
+        );
+        0
+    };
+
+    let num_entries = num_layers.checked_mul(experts_per_layer).ok_or_else(|| Error::new("DS41EXPB entry count overflow"))?;
+    let table_bytes = num_entries.checked_mul(EXPB_ENTRY).ok_or_else(|| Error::new("DS41EXPB table size overflow"))?;
+    check!(table_bytes <= EXPB_MAX_TABLE_BYTES, "DS41EXPB entry table exceeds 16 MiB cap");
+    check!(table_offset == EXPB_HEADER && data_offset <= EXPB_MAX_DATA_OFFSET && data_offset >= EXPB_HEADER + table_bytes && data_offset.is_multiple_of(4096), "invalid DS41EXPB table/data offsets");
+
+    let all_blobs = (num_entries as u64)
+        .checked_mul(blob_stride as u64)
+        .ok_or_else(|| Error::new("DS41EXPB blob size overflow"))?;
+    let expected_total = (data_offset as u64)
+        .checked_add(all_blobs)
+        .ok_or_else(|| Error::new("DS41EXPB total file size overflow"))?;
+    check!(total_file_bytes == expected_total && actual_len == expected_total, "DS41EXPB file length mismatch");
+
+    Ok(ExpbHeader {
+        rank: hdr_rank,
+        ranks: hdr_ranks,
+        flags,
+        num_layers,
+        experts_per_layer,
+        hidden_size,
+        inter_rank,
+        blob_stride,
+        payload_bytes,
+        off_w1,
+        off_w3,
+        off_w2,
+        off_s1,
+        off_s3,
+        off_s2,
+        off_wide,
+        data_offset,
+        total_file_bytes,
+    })
+}
+
+/// Losslessly decodes packed 2-bit-delta + wide-row-pool compact scale rows (`ds41_tp2_compact_slot.hpp`)
+/// into raw UE8M0 `[rows, blocks]` bytes.
+fn unpack_compact_scale_table(
+    table: &[u8], wide_pool: &[u8], rows: usize, blocks: usize,
+) -> Result<Vec<u8>> {
+    check!(blocks.is_multiple_of(4), "compact scale row blocks must be a multiple of 4");
+    let row_bytes = 1 + blocks / 4;
+    check!(table.len() >= rows * row_bytes, "compact scale table truncated");
+    let mut out = Vec::with_capacity(rows * blocks);
+    for r in 0..rows {
+        let p = &table[r * row_bytes..(r + 1) * row_bytes];
+        let base = p[0];
+        if base == 0xFF && p[1] != 0 {
+            let word_off = u16::from_le_bytes([p[2], p[3]]) as usize;
+            let byte_off = word_off * 4;
+            let end = byte_off.checked_add(blocks).ok_or_else(|| Error::new("compact wide-row offset overflow"))?;
+            check!(end <= wide_pool.len(), "compact wide-row offset {byte_off}..{end} out of pool ({})", wide_pool.len());
+            out.extend_from_slice(&wide_pool[byte_off..end]);
+        } else {
+            for b in 0..blocks {
+                let delta = (p[1 + b / 4] >> ((b % 4) * 2)) & 3;
+                let scale = base.checked_add(delta).ok_or_else(|| Error::new("compact scale overflow"))?;
+                out.push(scale);
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl ExpbFile {
+    pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
+        let file = open(path).during(path.display())?;
+        let actual_len = file.metadata().during("stat DS41EXPB")?.len();
+        let mut room = Vec::new();
+        let front_len = (actual_len as usize).min(ALIGNED);
+        check!(front_len >= EXPB_HEADER, "DS41EXPB file too short");
+        let hdr_buf = aligned(&mut room, front_len.next_multiple_of(4096).min(actual_len as usize).max(EXPB_HEADER));
+        file.read_exact_at(&mut hdr_buf[..EXPB_HEADER], 0).during("read DS41EXPB header")?;
+        let header = parse_expb_header(&hdr_buf[..EXPB_HEADER], actual_len, rank, ranks)?;
+
+        let num_entries = header.num_layers * header.experts_per_layer;
+        let read_end = header.data_offset.min(actual_len as usize);
+        let table_buf = aligned(&mut room, read_end);
+        file.read_exact_at(table_buf, 0).during("read DS41EXPB table")?;
+
+        let mut index = vec![None; num_entries];
+        let table_slice = &table_buf[EXPB_HEADER..EXPB_HEADER + num_entries * EXPB_ENTRY];
+        for (i, chunk) in table_slice.chunks_exact(EXPB_ENTRY).enumerate() {
+            let layer_id = u32_at(chunk, 0) as usize;
+            let expert_id = u32_at(chunk, 4) as usize;
+            let disk_slot = u32_at(chunk, 8) as usize;
+            let e_flags = u32_at(chunk, 12);
+            let byte_offset = u64_le_at(chunk, 16);
+            let payload_bytes = u64_at(chunk, 24)?;
+            check!(
+                layer_id < header.num_layers && expert_id < header.experts_per_layer && disk_slot < header.experts_per_layer,
+                "DS41EXPB entry {i} out-of-range ({layer_id}, {expert_id}, slot={disk_slot})"
+            );
+            check!(e_flags == 0 && payload_bytes == header.payload_bytes, "DS41EXPB entry {i} invalid flags/payload");
+            check!(
+                byte_offset >= header.data_offset as u64
+                    && byte_offset.checked_add(header.blob_stride as u64).is_some_and(|e| e <= header.total_file_bytes)
+                    && byte_offset.is_multiple_of(4096),
+                "DS41EXPB entry {i} offset {byte_offset} out of bounds or unaligned"
+            );
+            let sha256 = std::array::from_fn(|j| chunk[32 + j]);
+            let key = layer_id * header.experts_per_layer + expert_id;
+            check!(index[key].is_none(), "duplicate DS41EXPB entry for layer {layer_id} expert {expert_id}");
+            index[key] = Some(ExpbEntry { byte_offset, payload_bytes, sha256 });
+        }
+        room.clear();
+        Ok(Self { file, header, index, room })
+    }
+
+    pub fn is_compact(&self) -> bool {
+        self.header.is_compact()
+    }
+
+    pub fn blob_stride(&self) -> usize {
+        self.header.blob_stride
+    }
+
+    fn entry(&self, layer: usize, expert: usize) -> Result<ExpbEntry> {
+        check!(layer < self.header.num_layers && expert < self.header.experts_per_layer, "no DS41EXPB expert ({layer}, {expert})");
+        self.index[layer * self.header.experts_per_layer + expert]
+            .ok_or_else(|| Error(format!("missing DS41EXPB entry ({layer}, {expert})")))
+    }
+
+    fn read_verified_blob(&mut self, layer: usize, expert: usize) -> Result<Vec<u8>> {
+        let entry = self.entry(layer, expert)?;
+        let stride = self.header.blob_stride;
+        let (first, len) = mover_disk::rules::covering(entry.byte_offset, stride as u32, self.header.total_file_bytes)
+            .ok_or_else(|| Error(format!("bad DS41EXPB covering for ({layer}, {expert})")))?;
+        let buf = aligned(&mut self.room, len as usize);
+        self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB ({layer}, {expert})"))?;
+        let skip = (entry.byte_offset - first) as usize;
+        let blob = &buf[skip..skip + stride];
+        let mut sha = Sha256::default();
+        sha.add(&blob[..entry.payload_bytes]);
+        check!(sha.end() == entry.sha256, "DS41EXPB SHA-256 mismatch at layer {layer} expert {expert}");
+        check!(
+            blob[entry.payload_bytes..].iter().all(|&b| b == 0),
+            "non-zero tail padding in DS41EXPB at layer {layer} expert {expert}"
+        );
+        Ok(blob.to_vec())
+    }
+
+    pub fn read_weights(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        let blob = self.read_verified_blob(layer, expert)?;
+        let w_bytes = self.header.inter_rank * (self.header.hidden_size / 2);
+        Ok([
+            blob[self.header.off_w1..self.header.off_w1 + w_bytes].to_vec(),
+            blob[self.header.off_w3..self.header.off_w3 + w_bytes].to_vec(),
+            blob[self.header.off_w2..self.header.off_w2 + w_bytes].to_vec(),
+        ])
+    }
+
+    pub fn read_scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        let blob = self.read_verified_blob(layer, expert)?;
+        let h = self.header.hidden_size;
+        let inner = self.header.inter_rank;
+        let (s1, s3, s2) = if self.header.is_compact() {
+            let wide = &blob[self.header.off_wide..self.header.off_w2];
+            let s1 = unpack_compact_scale_table(&blob[self.header.off_s1..self.header.off_s3], wide, inner, h / 32)?;
+            let s3 = unpack_compact_scale_table(&blob[self.header.off_s3..self.header.off_s2], wide, inner, h / 32)?;
+            let w2_split = inner / 1152;
+            let s2_flat = unpack_compact_scale_table(&blob[self.header.off_s2..self.header.off_wide], wide, h * w2_split, 36)?;
+            (s1, s3, s2_flat)
+        } else {
+            let s1_bytes = inner * (h / 32);
+            let s2_bytes = h * (inner / 32);
+            (
+                blob[self.header.off_s1..self.header.off_s1 + s1_bytes].to_vec(),
+                blob[self.header.off_s3..self.header.off_s3 + s1_bytes].to_vec(),
+                blob[self.header.off_s2..self.header.off_s2 + s2_bytes].to_vec(),
+            )
+        };
+        Ok(ExpertScales { bytes: [s1, s3, s2], starts: None })
+    }
+
+    fn whole(&self) -> Result<()> {
+        check!(
+            self.header.num_layers == crate::model::LAYERS && self.header.experts_per_layer == crate::model::EXPERTS,
+            "DS41EXPB has {}x{} experts, expected {}x{}",
+            self.header.num_layers,
+            self.header.experts_per_layer,
+            crate::model::LAYERS,
+            crate::model::EXPERTS
+        );
+        check!(self.index.iter().all(Option::is_some), "incomplete DS41EXPB index");
+        Ok(())
+    }
 }
 
 /// Scales in W1, W3, W2 order, kept as the kernels use them. Only coded matrices need a row index.
@@ -331,18 +647,58 @@ impl<'a> MatrixRead<'a> {
 
 impl ExpertFile {
     /// Check the requested rank and the partition before any weight is read.
+    /// For TP1/TP2 split packs where routed experts live in sibling `rank{rank}.experts.bin`
+    /// (or `DS41_TP2_EXPERTS_BIN`), automatically opens and validates the `DS41EXPB` file.
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
         let file = open(path).during(path.display())?;
         let (header, entries) = directory(&file, &mut Vec::new())?;
         check!(rank == header.rank && ranks == header.ranks, "wrong rank or number of ranks in the pack");
         let whole = crate::model::INNER * crate::model::RANKS;
         check!(whole.is_multiple_of(ranks) && (whole / ranks).is_multiple_of(32), "uneven expert partition");
-        Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner: whole / ranks })
+        let map = by_name(entries)?;
+        let inner = whole / ranks;
+        let has_embedded = map.contains_key("layers.0.ffn.experts.0.w1.weight");
+        let external = if !has_embedded && ranks <= 2 {
+            let expb_path = std::env::var_os("DS41_TP2_EXPERTS_BIN")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| path.with_file_name(format!("rank{rank}.experts.bin")));
+            if expb_path.exists() {
+                let expb = ExpbFile::open(&expb_path, rank, ranks)?;
+                check!(expb.header.inter_rank == inner, "DS41EXPB inter_rank {} != expected {inner}", expb.header.inter_rank);
+                Some(expb)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok(Self { file, header, entries: map, room: Vec::new(), inner, external })
+    }
+
+    /// Explicitly opens a split pack with an external `DS41EXPB` `rank{rank}.experts.bin`.
+    pub fn open_with_external(path: &Path, experts_bin: &Path, rank: usize, ranks: usize) -> Result<Self> {
+        let file = open(path).during(path.display())?;
+        let (header, entries) = directory(&file, &mut Vec::new())?;
+        check!(rank == header.rank && ranks == header.ranks, "wrong rank or number of ranks in the pack");
+        let whole = crate::model::INNER * crate::model::RANKS;
+        check!(whole.is_multiple_of(ranks) && (whole / ranks).is_multiple_of(32), "uneven expert partition");
+        let inner = whole / ranks;
+        let expb = ExpbFile::open(experts_bin, rank, ranks)?;
+        check!(expb.header.inter_rank == inner, "DS41EXPB inter_rank {} != expected {inner}", expb.header.inter_rank);
+        Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner, external: Some(expb) })
+    }
+
+    pub fn has_external_experts(&self) -> bool {
+        self.external.is_some()
     }
 
     /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read
     /// or a wrong checksum, even if the earlier matrices were good.
     pub fn read(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        if let Some(expb) = &mut self.external {
+            return expb.read_weights(layer, expert);
+        }
         self.three(layer, expert, Kind::Fp4)
     }
 
@@ -350,6 +706,9 @@ impl ExpertFile {
     /// The checksum is over the decoded rows. The C++ can mix raw and coded matrices. The packer
     /// uses one encoding for all three and the Rust mover requires that here and in `bind_experts`.
     pub fn scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        if let Some(expb) = &mut self.external {
+            return expb.read_scales(layer, expert);
+        }
         use crate::model::{HIDDEN, SCALED};
         let name = format!("layers.{layer}.ffn.experts.{expert}.w1.scale");
         let coded = self.entries.get(&name).is_some_and(|t| t.kind == Kind::Coded);
@@ -432,6 +791,9 @@ impl ExpertFile {
     // A partial pack is enough for individual reads. For a model, find every matrix before
     // allocating the resident pack, including experts that the first pass might never select.
     pub(crate) fn whole(&self) -> Result<()> {
+        if let Some(expb) = &self.external {
+            return expb.whole();
+        }
         use crate::model::{EXPERTS, LAYERS};
         let mut kinds = Vec::with_capacity(3 * EXPERTS);
         for layer in 0..LAYERS {
@@ -713,7 +1075,7 @@ mod tests {
         let end = (ALIGNED + start).next_multiple_of(ALIGNED);
         out.set_len(end as u64).unwrap();
         let header = Header { rank: 0, ranks: 72, entries: entries.len(), table: HEADER, data: ALIGNED, end };
-        let mut file = ExpertFile { file: out.try_clone().unwrap(), header, entries, room: Vec::new(), inner: INNER };
+        let mut file = ExpertFile { file: out.try_clone().unwrap(), header, entries, room: Vec::new(), inner: INNER, external: None };
         let ids = [0, 1, 2, 3, 4, 5];
         for width in 1..=6 {
             let got = file.read_parallel(7, &ids[..width]).unwrap();
@@ -775,7 +1137,7 @@ mod tests {
         let mut file = ExpertFile {
             file: File::open("/dev/null").unwrap(),
             header: header(&front(|_| {})).unwrap(),
-            entries, room: Vec::new(), inner: INNER,
+            entries, room: Vec::new(), inner: INNER, external: None,
         };
         file.whole().unwrap();
         let name = "layers.0.ffn.experts.1.w2.scale";
@@ -796,6 +1158,107 @@ mod tests {
     #[test]
     fn one_expert_from_a_four_rank_pack() {
         check_one_expert(4);
+    }
+
+    #[test]
+    fn expb_compact_tp2_roundtrip_and_corruption_rejected() {
+        // Synthetic 1-layer, 2-expert TP2 compact DS41EXPB (exact 9,048,064 B stride + packed/wide scales).
+        let (hidden, inner) = (5120usize, 1152usize);
+        let w_bytes = inner * (hidden / 2); // 2,949,120
+        let off_w1 = 0usize;
+        let off_w3 = w_bytes;
+        let off_s1 = 2 * w_bytes;
+        let off_s3 = off_s1 + inner * 41;
+        let off_s2 = off_s3 + inner * 41;
+        let off_wide = off_s2 + hidden * 10;
+        let off_w2 = (off_wide + 52 * 1024).next_multiple_of(4096); // 6,098,944
+        let stride = off_w2 + w_bytes; // 9,048,064
+        assert_eq!(stride, 9_048_064);
+
+        let num_entries = 2usize;
+        let data_offset = (EXPB_HEADER + num_entries * EXPB_ENTRY).next_multiple_of(4096);
+        let total_len = data_offset + num_entries * stride;
+        let mut buf = vec![0u8; total_len];
+
+        buf[..8].copy_from_slice(b"DS41EXPB");
+        for (at, v) in [
+            (8, 1u32), (12, 0), (16, 2), (20, EXPB_FLAG_ROLE_MAJOR | EXPB_FLAG_COMPACT),
+            (24, 1), (28, 2), (32, hidden as u32), (36, inner as u32),
+        ] {
+            buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (at, v) in [
+            (40, stride as u64), (48, stride as u64), (56, off_w1 as u64), (64, off_w3 as u64),
+            (72, off_w2 as u64), (80, off_s1 as u64), (88, off_s3 as u64), (96, off_s2 as u64),
+            (104, EXPB_HEADER as u64), (112, data_offset as u64), (120, total_len as u64),
+        ] {
+            buf[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+
+        // Populate expert 0 with normal packed scales + one wide row in S1 row 0.
+        let mut wide_row = vec![0u8; 160];
+        for (j, byte) in wide_row.iter_mut().enumerate() {
+            *byte = 100 + (j % 40) as u8;
+        }
+        for e in 0..num_entries {
+            let off = data_offset + e * stride;
+            let blob = &mut buf[off..off + stride];
+            blob[off_w1..off_w1 + w_bytes].fill(0x11 + e as u8);
+            blob[off_w3..off_w3 + w_bytes].fill(0x33 + e as u8);
+            blob[off_w2..off_w2 + w_bytes].fill(0x22 + e as u8);
+            // S1: row 0 -> wide pool offset 0; rows 1..inner -> base 120, deltas [0,1,2,3] repeating (0b11_10_01_00 = 0xE4).
+            blob[off_wide..off_wide + 160].copy_from_slice(&wide_row);
+            blob[off_s1] = 0xFF;
+            blob[off_s1 + 1] = 1;
+            blob[off_s1 + 2..off_s1 + 4].copy_from_slice(&0u16.to_le_bytes());
+            for r in 1..inner {
+                let row = &mut blob[off_s1 + r * 41..off_s1 + (r + 1) * 41];
+                row[0] = 120;
+                row[1..].fill(0xE4);
+            }
+            for r in 0..inner {
+                let row = &mut blob[off_s3 + r * 41..off_s3 + (r + 1) * 41];
+                row[0] = 124;
+                row[1..].fill(0x00);
+            }
+            for r in 0..hidden {
+                let row = &mut blob[off_s2 + r * 10..off_s2 + (r + 1) * 10];
+                row[0] = 126;
+                row[1..].fill(0x55); // delta 1 everywhere -> 127
+            }
+            let digest = sum(blob);
+            let ent = &mut buf[EXPB_HEADER + e * EXPB_ENTRY..EXPB_HEADER + (e + 1) * EXPB_ENTRY];
+            ent[0..4].copy_from_slice(&0u32.to_le_bytes());
+            ent[4..8].copy_from_slice(&(e as u32).to_le_bytes());
+            ent[8..12].copy_from_slice(&(e as u32).to_le_bytes());
+            ent[16..24].copy_from_slice(&(off as u64).to_le_bytes());
+            ent[24..32].copy_from_slice(&(stride as u64).to_le_bytes());
+            ent[32..64].copy_from_slice(&digest);
+        }
+
+        let path = std::env::temp_dir().join(format!("expb-tp2-{}.experts.bin", std::process::id()));
+        let f = File::create_new(&path).unwrap();
+        f.write_all_at(&buf, 0).unwrap();
+        let mut expb = ExpbFile::open(&path, 0, 2).unwrap();
+        assert!(expb.is_compact());
+        assert_eq!(expb.blob_stride(), 9_048_064);
+
+        let w = expb.read_weights(0, 1).unwrap();
+        assert!(w[0].iter().all(|&b| b == 0x12));
+        assert!(w[1].iter().all(|&b| b == 0x34));
+        assert!(w[2].iter().all(|&b| b == 0x23));
+
+        let sc = expb.read_scales(0, 0).unwrap();
+        assert!(sc.starts.is_none());
+        assert_eq!(&sc.bytes[0][..160], wide_row.as_slice());
+        assert_eq!(&sc.bytes[0][160..164], &[120, 121, 122, 123]);
+        assert!(sc.bytes[1].iter().all(|&b| b == 124));
+        assert!(sc.bytes[2].iter().all(|&b| b == 127));
+
+        // Flip 1 byte in expert 1 payload -> SHA-256 fails closed.
+        f.write_all_at(&[0xFF], (data_offset + stride + 17) as u64).unwrap();
+        assert!(expb.read_weights(0, 1).is_err());
+        std::fs::remove_file(&path).unwrap();
     }
 
     fn check_one_expert(ranks: usize) {
