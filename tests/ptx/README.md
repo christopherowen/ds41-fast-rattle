@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, and of lanes that disagree on scales |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, and of lanes that disagree on scales, or of more than one last block |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -31,6 +31,9 @@ What a test does, for each of its cases:
   whose result depends on that shows it.
 - The first run has a detector for races. It fails if two warps of a block touch the same byte without a barrier between
   them, or two blocks at all, and one of them writes. Atomics and volatile accesses don't count. For the C++ it only says so.
+- `handover='...'` says how the blocks hand over what looks like a race: mostly the last one counts the others and goes on alone.
+  It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
+  that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.
 - It fails if the C++ asks more of the order of memory than the Rust: an atomic operation, an acquire, a release, a fence, or a
   load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
 - `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not

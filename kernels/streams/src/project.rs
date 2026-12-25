@@ -678,7 +678,7 @@ pub mod terms {
             }
             // The count releases what the warp has written.
             warp::sync_mask(u32::MAX);
-            comes_last = lane == 0 && last_of(&arrived[0], thread::gridDim_x() * thread::gridDim_z());
+            comes_last = lane == 0 && last_of(&arrived[0], thread::gridDim_x() * thread::gridDim_y());
         }
         let row = thread / 16;
         if sync_any(comes_last) && row < rows {
