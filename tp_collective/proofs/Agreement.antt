@@ -7,7 +7,7 @@ mod Agreement ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, min, ℕ, ◌<◌, ◌≤◌
 from Rattle.tp_collective.specs use
     CommitState, agree_caps, close_cap_deps, collective_step, epoch_of, is_committed,
-    join_cap_flags, latch_fault
+    join_cap_flags, latch_fault, pdl_should_trigger
 from Rattle.tp_collective.types use CapFlags
 from RattleGenerated.Prelude use None, Some
 from native.Bool use eqb, ltb
@@ -164,3 +164,13 @@ agree-commutative m_ok w_ok c_ok f_ok a b ma mb ta tb =
     let mm : min ma mb ≡ min mb ma = omega only in
     let mt : max ta tb ≡ max tb ta = omega only in
     grind only (jf, mm, mt)
+
+-- ## PDL Early-Launch Safety (Never Triggers on Fault or Before Peer Arrival Acquire)
+
+pub pdl-trigger-requires-clean-arrival : (fault : ℕ) (arrived : Bool)
+    → pdl_should_trigger fault arrived ≡ true → (fault ≡ 0) × (arrived ≡ true)
+pdl-trigger-requires-clean-arrival fault arrived ok = grind only ok
+
+pub pdl-never-triggers-on-fault : (fault : ℕ) (arrived : Bool)
+    → (ltb 0 fault || not arrived) ≡ true → pdl_should_trigger fault arrived ≡ false
+pdl-never-triggers-on-fault fault arrived bad = grind only bad

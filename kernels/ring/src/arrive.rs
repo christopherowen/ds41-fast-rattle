@@ -48,13 +48,20 @@ pub fn fetch(span: &[u8], stop: &BlockAtomicU32) -> bool {
 /// The flag of a lane for the arrival of data from three peers: two lanes for each, one for each rail.
 #[inline(always)]
 pub fn arrival<'a>(slot: &'a Slot, lane: u32, both: impl Fn(u32) -> bool) -> Option<&'a Flag> {
-    arrival_world(slot, lane, 4, both)
+    arrival_world(slot, lane, 4, false, both)
 }
 
 /// World-parameterized arrival flag selection for `world in {2, 3, 4}`:
-/// two lanes per active peer (`lane < 2 * (world - 1)`), one per rail.
+/// - Standard: two lanes per active peer (`lane < 2 * (world - 1)`), one per rail.
+/// - TP2 quad-rail (`world == 2 && quad`): four lanes (`lane < 4`) polling `arrived[0][0..1]` and `arrived[1][0..1]`
+///   across both cables, strictly disjoint from `aux_ready` (lane 6) and `fault` (lane 7).
 #[inline(always)]
-pub fn arrival_world<'a>(slot: &'a Slot, lane: u32, world: u32, both: impl Fn(u32) -> bool) -> Option<&'a Flag> {
+pub fn arrival_world<'a>(
+    slot: &'a Slot, lane: u32, world: u32, quad: bool, both: impl Fn(u32) -> bool,
+) -> Option<&'a Flag> {
+    if world_ranks(world) == 2 && quad {
+        return if lane < 4 { Some(&slot.arrived[lane as usize / 2][lane as usize % 2]) } else { None };
+    }
     let active = 2 * world_peers(world);
     if lane < active && (lane % 2 == 0 || both(lane / 2)) {
         Some(&slot.arrived[lane as usize / 2][lane as usize % 2])
@@ -76,9 +83,10 @@ pub fn wait_for_bytes(control: &Control, state: &State, bytes: u64, count: u64, 
     let seq = state.seq.get().wrapping_sub(lag);
     let slot = state.slot_of(seq);
     let both = state.both_rails(bytes, slot);
+    let quad = state.quad_rails(bytes, slot, world);
     let it = Wait { seq, ..it };
     state.wait(control, slot, state.has_flags_world(slot, count, world), it, |lane| {
-        arrival_world(&control.slots[slot], lane, world, |_| both)
+        arrival_world(&control.slots[slot], lane, world, quad, |_| both)
     })
 }
 

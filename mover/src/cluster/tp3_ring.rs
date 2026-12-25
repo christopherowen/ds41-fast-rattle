@@ -153,6 +153,28 @@ impl Cluster {
         Ok(())
     }
 
+    /// Launches the `W = 3` (`PEERS = 2`, `(rank0 + rank1) + rank2`) wait + reduce/widen path for pre-staged data.
+    pub(super) fn take_sum_tp3(
+        &self,
+        on: &Stream,
+        values: &mut Write<'_, f32>,
+        halves: bool,
+        hints: Hints,
+    ) -> Result<()> {
+        let count = values.len();
+        check!(0 < count && count <= IN_A_SLOT, "TP3 sum of {count} numbers in one slot");
+        self.validate_tp3_geometry()?;
+        self.ensure_control_world_tp3();
+        let plan = Tp3ChunkPlan {
+            offset: 0,
+            count,
+            ring_op: if halves { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS },
+            flags: self.flags()?,
+            use_rsag_thirds: halves,
+        };
+        self.launch_tp3_wait_and_reduce(on, values, plan, hints)
+    }
+
     /// Launches the `W = 3` (`PEERS = 2`, `(rank0 + rank1) + rank2`) wait + reduce/widen kernel path.
     fn launch_tp3_wait_and_reduce(
         &self,

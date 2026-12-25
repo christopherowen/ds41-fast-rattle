@@ -12,7 +12,10 @@ use crate::state::{
     Control, Hints, Slab, State, Wait, part_len_world, part_offset_world, peer, peer_world, quarter_of, world_ranks,
 };
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
-use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread};
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, grid, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
+};
 use ds41_common::{HIDDEN, Quad};
 
 /// The ranks' parts of a collective (slots `world..4` alias slot `0` when `world < 4`).
@@ -68,16 +71,35 @@ fn four_sums(from: &[Span<Quad>; 4], i: usize) -> Quad {
     add(add(a, b), add(c, d))
 }
 
+/// Loads four floats from rank `r`: L1/L2 cached `ld.global` for this GPU's own TX buffer (`r == self_rank`,
+/// read-only by the NIC), and `ld.global.cv` for NIC-written remote peer RX buffers (`r != self_rank`).
+#[inline(always)]
+fn load_quad_rank(from: &[Span<Quad>; 4], r: usize, i: usize, self_rank: u32) -> Quad {
+    if r as u32 == self_rank { from[r].get(i) } else { from[r].fresh(i) }
+}
+
+/// Scalar counterpart of `load_quad_rank` (0-ULP identical to `fresh` on all ranks).
+#[inline(always)]
+fn load_f32_rank(from: &[Span<u32>; 4], r: usize, i: usize, self_rank: u32) -> f32 {
+    f32::from_bits(if r as u32 == self_rank { from[r].get(i) } else { from[r].fresh(i) })
+}
+
 /// World-parameterized canonical FP32 vector sum:
 /// - `W = 2`: `rank0 + rank1`
 /// - `W = 3`: `(rank0 + rank1) + rank2`
 /// - `W = 4`: `(rank0 + rank1) + (rank2 + rank3)`
 #[inline(always)]
-fn four_sums_world(from: &[Span<Quad>; 4], i: usize, world: u32) -> Quad {
+fn four_sums_world(from: &[Span<Quad>; 4], i: usize, world: u32, self_rank: u32) -> Quad {
     match world_ranks(world) {
-        2 => add(from[0].fresh(i), from[1].fresh(i)),
-        3 => add(add(from[0].fresh(i), from[1].fresh(i)), from[2].fresh(i)),
-        _ => four_sums(from, i),
+        2 => add(load_quad_rank(from, 0, i, self_rank), load_quad_rank(from, 1, i, self_rank)),
+        3 => add(
+            add(load_quad_rank(from, 0, i, self_rank), load_quad_rank(from, 1, i, self_rank)),
+            load_quad_rank(from, 2, i, self_rank),
+        ),
+        _ => add(
+            add(load_quad_rank(from, 0, i, self_rank), load_quad_rank(from, 1, i, self_rank)),
+            add(load_quad_rank(from, 2, i, self_rank), load_quad_rank(from, 3, i, self_rank)),
+        ),
     }
 }
 
@@ -91,12 +113,17 @@ fn one_sum(from: &[Span<u32>; 4], i: usize) -> f32 {
 
 /// World-parameterized canonical FP32 scalar sum matching `four_sums_world` bit-for-bit.
 #[inline(always)]
-fn one_sum_world(from: &[Span<u32>; 4], i: usize, world: u32) -> f32 {
-    let one = |k: usize| f32::from_bits(from[k].fresh(i));
+fn one_sum_world(from: &[Span<u32>; 4], i: usize, world: u32, self_rank: u32) -> f32 {
     match world_ranks(world) {
-        2 => one(0) + one(1),
-        3 => (one(0) + one(1)) + one(2),
-        _ => one_sum(from, i),
+        2 => load_f32_rank(from, 0, i, self_rank) + load_f32_rank(from, 1, i, self_rank),
+        3 => {
+            (load_f32_rank(from, 0, i, self_rank) + load_f32_rank(from, 1, i, self_rank))
+                + load_f32_rank(from, 2, i, self_rank)
+        }
+        _ => {
+            (load_f32_rank(from, 0, i, self_rank) + load_f32_rank(from, 1, i, self_rank))
+                + (load_f32_rank(from, 2, i, self_rank) + load_f32_rank(from, 3, i, self_rank))
+        }
     }
 }
 
@@ -128,21 +155,21 @@ fn add_ranks(from: &Parts, out: Sink<u32>, first: usize, stride: usize) {
 
 /// World-parameterized FP32 all-reduce reduction for `world in {2, 3, 4}`.
 #[inline(always)]
-fn add_ranks_world(from: &Parts, out: Sink<u32>, first: usize, stride: usize, world: u32) {
+fn add_ranks_world(from: &Parts, out: Sink<u32>, first: usize, stride: usize, world: u32, self_rank: u32) {
     let w = world_ranks(world);
     let n = out.len();
     let mut i = first;
     if whole_n(from, w as usize) && out.aligned(16) {
         let (from, to) = (cast(from), out.cast::<Quad>());
         while i < n / 4 {
-            to.put(i, four_sums_world(&from, i, w));
+            to.put(i, four_sums_world(&from, i, w, self_rank));
             i += stride;
         }
         i = n / 4 * 4 + first;
     }
     let from = cast(from);
     while i < n {
-        out.put(i, one_sum_world(&from, i, w).to_bits());
+        out.put(i, one_sum_world(&from, i, w, self_rank).to_bits());
         i += stride;
     }
 }
@@ -379,7 +406,14 @@ pub mod kernels {
         if state.failed.get() == 0 {
             let slot = state.slot_of(state.seq.get());
             let own = Slab(slab).at(state.send[slot].get()).read();
-            add_ranks_world(&parts_world(slab, state, slot, own, world), Sink::of(&mut out), first(), stride(), world);
+            add_ranks_world(
+                &parts_world(slab, state, slot, own, world),
+                Sink::of(&mut out),
+                first(),
+                stride(),
+                world,
+                state.rank.get(),
+            );
         }
     }
 
@@ -423,7 +457,7 @@ pub mod kernels {
                 };
                 unsafe {
                     (PARTS[0], PARTS[1], PARTS[2], PARTS[3]) = (p0, part(1), part(2), part(3));
-                    WORLD[0] = world;
+                    WORLD[0] = world | (state.rank.get() << 8);
                 }
                 if fetches {
                     stop.store(1, Release);
@@ -433,10 +467,11 @@ pub mod kernels {
             fetch(second, stop);
         }
         thread::sync_threads();
-        let (at, world) = unsafe { ([PARTS[0], PARTS[1], PARTS[2], PARTS[3]], WORLD[0]) };
+        let (at, packed) = unsafe { ([PARTS[0], PARTS[1], PARTS[2], PARTS[3]], WORLD[0]) };
+        let (world, self_rank) = (packed & 0xFF, packed >> 8);
         if at[0] != 0 {
             let one = |k: usize| Slab(slab).at(at[k]).read();
-            add_ranks_world(&[one(0), one(1), one(2), one(3)], Sink::of(&mut out), me, 512, world);
+            add_ranks_world(&[one(0), one(1), one(2), one(3)], Sink::of(&mut out), me, 512, world, self_rank);
         }
     }
 
@@ -823,3 +858,127 @@ wait_and_gather!(
 wait_and_gather!(
     /// `ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel` (line 5321), for more than 4096 bytes.
     wait_and_gather_bytes_512, u8, 512);
+
+/// Fused single-CTA TP2 decode collective + residual-add + RMSNorm (`W = 2`, `PEERS = 1`) with PDL early-launch:
+/// - Warp 0 polls peer arrival flags (`lane < 2` dual-rail or `lane < 4` quad-rail); Warps 1..15 prefetch L2 weights.
+/// - Immediately after peer-arrival Acquire (`ok == true`), triggers PDL dependents so the next projection/GEMM
+///   overlaps its prologue with this epilogue.
+/// - Loads own TX via L1-cached `ld.global` and peer RX via `ld.global.cv`, sums canonical `rank0 + rank1`,
+///   adds `residual` in FP32 (caching 10 elements/thread in registers for `HIDDEN = 5120`), computes canonical
+///   16-warp `f64` sum-of-squares RMSNorm, and writes `normed` (BF16) with zero intermediate HBM round-trips.
+#[cuda_module]
+pub mod wait_and_add_residual_rmsnorm_tp2 {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(512)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
+        control.len() == 1,
+        state.len() == 1,
+        residual.len() == 5120,
+        gamma.len() == 5120,
+        normed.len() == 5120,
+    ))]
+    pub fn wait_and_add_residual_rmsnorm_tp2(
+        control: &[Control], state: &[State], slab: &[Word<u8>], mut residual: DisjointSlice<f32>, gamma: &[u16],
+        mut normed: DisjointSlice<u16>, first: &[u8], second: &[u8], epsilon: f32, spins: u32,
+    ) {
+        static mut PARTS: SharedArray<u64, 2> = SharedArray::UNINIT;
+        static mut SELF_RANK: SharedArray<u32, 1> = SharedArray::UNINIT;
+        static mut WARP_SQ: SharedArray<f64, 16> = SharedArray::UNINIT;
+        static mut INV_RMS: SharedArray<f32, 1> = SharedArray::UNINIT;
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let me = thread::threadIdx_x() as usize;
+        let stop = unsafe { &STOP[0] };
+        let fetches = first.len() + second.len() > 0;
+        if fetches {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            let wait = Wait { seq: 0, spins, decode: false, hints: Hints::none() };
+            let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * HIDDEN as u64, HIDDEN as u64, 0, wait);
+            if me == 0 {
+                let slot = state.slot_of(state.seq.get());
+                let send = state.send[slot].get();
+                let p0 = if ok { state.part_world(slot, 0, send, 2) } else { 0 };
+                let p1 = if ok { state.part_world(slot, 1, send, 2) } else { 0 };
+                unsafe {
+                    PARTS[0] = p0;
+                    PARTS[1] = p1;
+                    SELF_RANK[0] = state.rank.get();
+                }
+                if fetches {
+                    stop.store(1, Release);
+                }
+                if ok {
+                    // SAFETY: all peer arrival flags have reached `seq` with Acquire ordering; any dependent
+                    // kernel executes `griddepcontrol.wait` before reading `residual` or `normed`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+            }
+        } else if fetches && !fetch(first, stop) {
+            fetch(second, stop);
+        }
+        thread::sync_threads();
+        let (p0, p1, self_rank) = unsafe { (PARTS[0], PARTS[1], SELF_RANK[0]) };
+        if p0 == 0 {
+            return;
+        }
+        let r0 = Slab(slab).at(p0).read().cast::<u32>();
+        let r1 = Slab(slab).at(p1).read().cast::<u32>();
+        let res = Sink::of(&mut residual);
+        let gam = Span::of(gamma);
+        let out = Sink::of(&mut normed);
+
+        let mut sq = 0.0f64;
+        let mut reg = [0.0f32; HIDDEN / 512];
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let i = step * 512 + me;
+            let a = f32::from_bits(if self_rank == 0 { r0.get(i) } else { r0.fresh(i) });
+            let b = f32::from_bits(if self_rank == 1 { r1.get(i) } else { r1.fresh(i) });
+            let updated = res.get(i) + (a + b);
+            res.put(i, updated);
+            reg[step] = updated;
+            sq += (updated as f64) * (updated as f64);
+            step += 1;
+        }
+
+        // Canonical warp reduction -> canonical 16-warp reduction (bit-identical across ranks 0 and 1).
+        sq += warp::shuffle_xor_f64(sq, 16);
+        sq += warp::shuffle_xor_f64(sq, 8);
+        sq += warp::shuffle_xor_f64(sq, 4);
+        sq += warp::shuffle_xor_f64(sq, 2);
+        sq += warp::shuffle_xor_f64(sq, 1);
+        if me % 32 == 0 {
+            unsafe { WARP_SQ[me / 32] = sq };
+        }
+        thread::sync_threads();
+        if me == 0 {
+            let mut total = 0.0f64;
+            let mut w = 0usize;
+            while w < 16 {
+                total += unsafe { WARP_SQ[w] };
+                w += 1;
+            }
+            unsafe {
+                INV_RMS[0] = (1.0 / (total / (HIDDEN as f64) + epsilon as f64).sqrt()) as f32;
+            }
+        }
+        thread::sync_threads();
+        let inv = unsafe { INV_RMS[0] };
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let i = step * 512 + me;
+            let y = convert::bf16_to_f32(gam.get(i)) * (reg[step] * inv);
+            out.put(i, convert::f32_to_bf16_rne(y));
+            step += 1;
+        }
+    }
+}

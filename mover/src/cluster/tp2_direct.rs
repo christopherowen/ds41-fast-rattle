@@ -154,6 +154,84 @@ impl Cluster {
         Ok(())
     }
 
+    /// Launches the `W = 2` (`PEERS = 1`, `rank0 + rank1`) wait + reduce/widen kernel path for pre-staged data.
+    pub(super) fn take_sum_tp2(
+        &self,
+        on: &Stream,
+        values: &mut Write<'_, f32>,
+        halves: bool,
+        hints: Hints,
+    ) -> Result<()> {
+        let count = values.len();
+        check!(0 < count && count <= IN_A_SLOT, "TP2 sum of {count} numbers in one slot");
+        self.ensure_control_world_tp2();
+        let plan = Tp2ChunkPlan {
+            offset: 0,
+            count,
+            ring_op: if halves { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS },
+            flags: self.flags()?,
+            use_rsag_halves: halves,
+            single_cta: count <= SINGLE_CTA_MAX,
+        };
+        self.launch_tp2_wait_and_reduce(on, values, plan, hints)
+    }
+
+    /// Fused single-CTA TP2 decode all-reduce + residual-add + RMSNorm (`W = 2`, `PEERS = 1`) with PDL early-launch:
+    /// eliminates 2 kernel launches + 2 full-hidden global memory round-trips per collective site (80 sites/token).
+    pub fn add_up_residual_rmsnorm_tp2(
+        &self,
+        on: &Stream,
+        values: &Read<'_, f32>,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        check!(self.topology.world == WorldSize::Tp2, "add_up_residual_rmsnorm_tp2 called on {:?}", self.topology.world);
+        let count = values.len();
+        check!(
+            count == HIDDEN && residual.len() == HIDDEN && gamma.len() == HIDDEN && normed.len() == HIDDEN,
+            "TP2 fused residual+RMSNorm requires single-row HIDDEN={HIDDEN}, got values={count} residual={} gamma={} normed={}",
+            residual.len(),
+            gamma.len(),
+            normed.len(),
+        );
+        self.ensure_control_world_tp2();
+        let flags = self.flags()? | if self.tp2_hooks.pdl_overlap { EARLY_READER } else { 0 };
+        self.sends(on, op::SUM_FLOATS, count, 4, None)?;
+        let (Parts { control, state, slab }, own) = (self.parts()?, values.part::<u32>(..)?);
+        launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
+            send_floats_512(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+        if let Some(run) = meanwhile {
+            run(on)?;
+        }
+        let hints = self.ahead.take();
+        let nothing = on.nothing::<u8>()?;
+        let [first, second, _] =
+            if hints.any() { parts_of(&hints, &nothing) } else { [&nothing, &nothing, &nothing] };
+        let Parts { control, state, slab } = self.parts()?;
+        launch!(
+            self,
+            on,
+            1 x 512,
+            wait_and_add_residual_rmsnorm_tp2.prepare_wait_and_add_residual_rmsnorm_tp2,
+            wait_and_add_residual_rmsnorm_tp2(
+                &control,
+                &state,
+                &slab,
+                residual,
+                gamma,
+                normed,
+                first,
+                second,
+                epsilon,
+                LOOKS,
+            )
+        );
+        self.takes(on, Which::Last(0), false)
+    }
+
     /// Launches the `W = 2` (`PEERS = 1`, `rank0 + rank1`) wait + reduce/widen kernel path.
     fn launch_tp2_wait_and_reduce(
         &self,

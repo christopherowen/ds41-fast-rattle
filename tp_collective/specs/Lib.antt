@@ -306,3 +306,37 @@ agree_caps magic_ok world_ok checksum_ok flags_valid a b max_a max_b thresh_a th
     let ok = magic_ok && (world_ok && (checksum_ok && flags_valid)) in
     let (closed, m) = close_cap_deps (join_cap_flags a b) (min max_a max_b) in
     cond ok (Some (closed, m, max thresh_a thresh_b)) None
+
+-- ## TP2 Beat-v0.19.0 Collective Optimizations: Cached Self-TX, Fused Norm, Quad-Rail, PDL Safety
+
+-- Only this GPU's own TX buffer (`src == me`, read-only by NIC) uses L1-cached `ld.global`;
+-- every remote peer RX buffer (`src != me`, written by NIC) uses `ld.global.cv`.
+abbrev pub load_is_cached : (me src : ℕ) → Bool
+load_is_cached me src = eqb me src
+
+-- Canonical FP32 reduction tree evaluated by `wait_and_add_residual_rmsnorm_tp2` before residual + RMSNorm,
+-- resolving slot 0 and slot 1 through `operand_at 2 me` (self TX vs peer RX slot 0).
+abbrev pub fused_tp2_expr : (me : ℕ) → Expr
+fused_tp2_expr me = Expr.Add (operand_at 2 me 0) (operand_at 2 me 1)
+
+-- Active peer-arrival flag lanes on TP2: 2 lanes (dual-rail) or 4 lanes (2-cable quad-rail).
+abbrev pub tp2_active_lanes : (quad : Bool) → ℕ
+tp2_active_lanes quad = cond quad 4 2
+
+-- Contiguous 4-way quad-rail wire-byte split across both TP2 cables.
+abbrev pub quad_rail_base : (total : ℕ) → ℕ
+quad_rail_base total = total / 4
+
+abbrev pub quad_rail_span : (total rail : ℕ) → List ℕ
+quad_rail_span total rail =
+    line (rail * quad_rail_base total)
+      (cond (eqb rail 3) (total - 3 * quad_rail_base total) (quad_rail_base total))
+
+abbrev pub all_quad_rails : (total : ℕ) → List ℕ
+all_quad_rails total =
+    quad_rail_span total 0 ++ (quad_rail_span total 1 ++ (quad_rail_span total 2 ++ quad_rail_span total 3))
+
+-- PDL early-launch predicate in `wait_and_add_residual_rmsnorm_tp2`:
+-- triggers dependents ONLY when no fault has occurred AND all peer arrival flags have reached `seq`.
+abbrev pub pdl_should_trigger : (fault : ℕ) (all_arrived : Bool) → Bool
+pdl_should_trigger fault all_arrived = eqb fault 0 && all_arrived

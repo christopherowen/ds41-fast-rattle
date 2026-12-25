@@ -93,12 +93,13 @@ fn wait_for_sum(control: &Control, state: &State, count: u64, lag: u64, it: Wait
     let slot = state.slot_of(seq);
     let rank = state.rank.get();
     let both = |k: u32| state.both_rails(2 * part_len_world(count, peer_world(rank, k, world), world), slot);
+    let quad = state.quad_rails(2 * part_len_world(count, peer_world(rank, 0, world), world), slot, world);
     let it = Wait { seq, ..it };
     state.wait(control, slot, state.has_flags_world(slot, count, world), it, |lane| {
         if lane == 6 {
             Some(&control.slots[slot].aux_ready)
         } else {
-            arrival_world(&control.slots[slot], lane, world, both)
+            arrival_world(&control.slots[slot], lane, world, quad, both)
         }
     })
 }
@@ -214,8 +215,14 @@ pub mod kernels {
             let seq = state.band_seq[band].get();
             let slot = state.slot_of(seq);
             let both = state.both_rails(4 * count, slot);
+            let quad = state.quad_rails(4 * count, slot, world);
             ok = if state.has_flags_world(slot, count, world) {
-                control.wait_for_flags(arrival_world(&control.slots[slot], lane, world, |_| both), seq, spins, Hints::none())
+                control.wait_for_flags(
+                    arrival_world(&control.slots[slot], lane, world, quad, |_| both),
+                    seq,
+                    spins,
+                    Hints::none(),
+                )
             } else {
                 warp::any_sync(u32::MAX, lane == 0 && control.wait_for_cpu(&control.slots[slot], seq, spins))
             };

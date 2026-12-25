@@ -52,6 +52,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Acquire;
 use topology::WorldTopology;
 use tp2_direct::Tp2Hooks;
+use tp3_ring::Tp3Options;
 
 /// `kRingFlagInlineHint`, which only the CPU looks at.
 const INLINE_HINT: u32 = 1 << 2;
@@ -340,7 +341,12 @@ impl Ring for Cluster {
     ) -> Result<()> {
         self.together(|| {
             meanwhile.map_or(Ok(()), |run| run(on))?;
-            self.take_sum(on, values, halves, self.ahead.take())?;
+            match self.topology.world {
+                WorldSize::Tp1 => return Ok(()),
+                WorldSize::Tp2 => self.take_sum_tp2(on, values, halves, self.ahead.take())?,
+                WorldSize::Tp3 => self.take_sum_tp3(on, values, halves, self.ahead.take())?,
+                WorldSize::Tp4 => self.take_sum(on, values, halves, self.ahead.take())?,
+            }
             self.takes_placed(on, Sent::Placed { halves }, values.len(), false)
         })
     }
@@ -392,20 +398,40 @@ impl Ring for Cluster {
     }
 
     fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
-        self.together(|| self.gather_halves(on, own, all))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => Err(Error::new("TP1 uses LocalIdentity without Cluster::gather_rows")),
+            WorldSize::Tp2 => self.gather_halves_tp2(on, own, all),
+            WorldSize::Tp3 => self.gather_halves_tp3(on, own, all),
+            WorldSize::Tp4 => self.gather_halves(on, own, all),
+        })
     }
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, None, all))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => Err(Error::new("TP1 uses LocalIdentity without Cluster::gather")),
+            WorldSize::Tp2 => self.gather_bytes_tp2(on, None, all),
+            WorldSize::Tp3 => self.gather_bytes_tp3(on, None, all, Tp3Options::default()),
+            WorldSize::Tp4 => self.gather_bytes(on, None, all),
+        })
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, Some(own), all))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => Err(Error::new("TP1 uses LocalIdentity without Cluster::gather_from")),
+            WorldSize::Tp2 => self.gather_bytes_tp2(on, Some(own), all),
+            WorldSize::Tp3 => self.gather_bytes_tp3(on, Some(own), all, Tp3Options::default()),
+            WorldSize::Tp4 => self.gather_bytes(on, Some(own), all),
+        })
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
-        self.together(|| self.gather_bytes(on, Some(own), all))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => Err(Error::new("TP1 uses LocalIdentity without Cluster::gather_small")),
+            WorldSize::Tp2 => self.gather_bytes_tp2(on, Some(own), all),
+            WorldSize::Tp3 => self.gather_bytes_tp3(on, Some(own), all, Tp3Options::default()),
+            WorldSize::Tp4 => self.gather_bytes(on, Some(own), all),
+        })
     }
 
     fn wait_placed(&self, on: &Stream, quarter: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
