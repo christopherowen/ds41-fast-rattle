@@ -5,7 +5,7 @@
 //! Compile the real worker with a scripted writer and a delivery hook that advances
 //! on unsuccessful polls. No network, GPU or scheduling delays are involved.
 
-use mover_ring::{check, error, layout, link, rounds, slab, sum};
+use mover_ring::{check, error, layout, link, rounds, slab, sum, topology};
 use serve::{Server, Wires};
 use slab::{Slab, is_up, raise};
 use std::sync::Arc;

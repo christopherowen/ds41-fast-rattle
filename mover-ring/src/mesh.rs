@@ -9,7 +9,7 @@
 
 use crate::cables;
 use crate::error::{During, Error, Result};
-use crate::hosts::{Hosts, Pairs};
+use crate::hosts::{HostPair, Hosts, Pairs, Triangle};
 use crate::layout::{PEERS, RANKS, SLAB, checksum, checksum_for, fault};
 use crate::link::{self, Card, Cards, Gid, Link, PATIENCE, Patience};
 use crate::memory::Memory;
@@ -17,7 +17,7 @@ use crate::rounds::{BOTH_RAILS, ONE_PHASE, partner};
 use crate::serve::{Counts, Cpus, Server, Wires};
 use crate::slab::Slab;
 use crate::sparknet::{self, Host, Writer};
-use crate::topology::{WorldSize, peer_rank, ring_slab_bytes};
+use crate::topology::{WorldSize, peer_index, peer_rank, ring_slab_bytes};
 use crate::{check, drive};
 use std::sync::Arc;
 
@@ -223,8 +223,7 @@ impl OpenedWorld {
         Ok(messages)
     }
 
-    /// Converts a connected TP4 `OpenedWorld` into a running `Mesh`; for TP2/TP3 live verbs proxy
-    /// threads, fails closed until world-parameterized `Server` / `Wires` (`PEERS = 1 | 2`) is wired.
+    /// Starts the ring proxy thread and returns a running `Mesh` for `TP2`, `TP3`, or `TP4`.
     pub fn start(self, cpus: Option<Cpus>) -> Result<Mesh> {
         check!(self.connected, "the ranks aren't connected");
         match self.world {
@@ -232,11 +231,7 @@ impl OpenedWorld {
                 let links: [Link; PEERS] = self.links.try_into().map_err(|_| Error("expected 3 TP4 links".into()))?;
                 Mesh::start(self.me, links, self.slab, cpus)
             }
-            WorldSize::Tp2 | WorldSize::Tp3 => Err(Error(format!(
-                "live libibverbs proxy startup for {:?} requires world-parameterized Direct-MR proxy/verbs \
-                 (toolchain-gated on live ConnectX-7 hardware; TP2/TP3 offers validated cleanly)",
-                self.world
-            ))),
+            WorldSize::Tp2 | WorldSize::Tp3 => Mesh::start_world(self.world, self.me, self.links, self.slab, cpus),
             WorldSize::Tp1 => Err(Error("TP1 uses LocalIdentity without a Mesh".into())),
         }
     }
@@ -244,14 +239,17 @@ impl OpenedWorld {
 
 /// What connects a rank with the others, beside what the ring's thread has.
 enum Net {
-    /// Links to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, through a switch.
+    /// Links to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, through a switch (TP4).
     Switch([Link; PEERS]),
+    /// World-parameterized links (`1` for TP2, `2` for TP3, `3` for TP4).
+    World(WorldSize, Vec<Link>),
     /// Cables to the rank before and the one after. The first field goes first when this ends.
     Cables(sparknet::Messages, Box<Host>),
 }
 
 /// One rank of the running ring.
 pub struct Mesh {
+    world: WorldSize,
     me: u32,
     server: Option<Server>,
     net: Net,
@@ -269,7 +267,27 @@ impl Mesh {
         let Ok(direct) = <[_; PEERS]>::try_from(direct) else { return Err(Error("a link is in use".into())) };
         let direct = Box::new(direct);
         let server = Server::start(me, slab.clone(), Wires::Switch(direct), cpus)?;
-        Ok(Self { me, server: Some(server), net: Net::Switch(links), slab })
+        Ok(Self { world: WorldSize::Tp4, me, server: Some(server), net: Net::Switch(links), slab })
+    }
+
+    /// Starts the thread that serves the kernels for `world in {Tp2, Tp3, Tp4}` over `world.peers()` links.
+    pub fn start_world(
+        world: WorldSize,
+        me: u32,
+        mut links: Vec<Link>,
+        slab: Arc<Slab>,
+        cpus: Option<Cpus>,
+    ) -> Result<Self> {
+        check!(world.uses_ring() && world.valid_rank(me), "invalid rank {me} for {world:?}");
+        check!(links.len() == world.peers(), "expected {} links for {world:?}, got {}", world.peers(), links.len());
+        for (area, link) in links.iter_mut().enumerate() {
+            let peer = peer_rank(me, area as u32, world).expect("valid peer rank");
+            link.leads_to(peer);
+        }
+        let direct = links.iter_mut().filter_map(Link::take_direct).collect::<Vec<_>>();
+        check!(direct.len() == world.peers(), "a link is in use");
+        let server = Server::start_world(world, me, slab.clone(), Wires::World(world, direct), cpus)?;
+        Ok(Self { world, me, server: Some(server), net: Net::World(world, links), slab })
     }
 
     /// The same for a ring of cables. All three parts of its net are connected and run.
@@ -282,7 +300,7 @@ impl Mesh {
         cpus: Option<Cpus>,
     ) -> Result<Self> {
         let server = Server::start(me, slab.clone(), Wires::Cables(writer), cpus)?;
-        Ok(Self { me, server: Some(server), net: Net::Cables(messages, Box::new(host)), slab })
+        Ok(Self { world: WorldSize::Tp4, me, server: Some(server), net: Net::Cables(messages, Box::new(host)), slab })
     }
 
     pub fn me(&self) -> u32 {
@@ -314,6 +332,16 @@ impl Mesh {
         let me = self.me;
         let done = work(&mut match &mut self.net {
             Net::Switch(links) => Hosts::Pairs(Pairs { me, links }),
+            Net::World(WorldSize::Tp2, links) => Hosts::Pair(HostPair { me, link: &mut links[0] }),
+            Net::World(WorldSize::Tp3, links) => {
+                let pair: &mut [Link; 2] = (&mut links[..2]).try_into().expect("2 TP3 links");
+                Hosts::Triangle(Triangle { me, links: pair })
+            }
+            Net::World(WorldSize::Tp4, links) => {
+                let three: &mut [Link; 3] = (&mut links[..3]).try_into().expect("3 TP4 links");
+                Hosts::Pairs(Pairs { me, links: three })
+            }
+            Net::World(WorldSize::Tp1, _) => return Err(Error("TP1 has no host links".into())),
             Net::Cables(_, host) => Hosts::Ring(cables::Ring { me, host }),
         });
         if let Err(error) = &done {
@@ -328,16 +356,19 @@ impl Mesh {
     /// Hears from all others over each link that later carries something else: a rank says its number. All ranks have
     /// to call this at the same time, with the same `messages`. It says whether to use the queue pairs for messages.
     pub fn greet(&mut self, messages: bool) -> Result<()> {
-        let me = self.me;
+        let (me, ranks) = (self.me, self.world.as_u32());
         let heard = self.hosts(|hosts| hosts.small(&me.to_le_bytes()))?;
-        check!(heard.iter().copied().eq((0..RANKS as u32).flat_map(u32::to_le_bytes)), "the links cross: {heard:?}");
+        check!(heard.iter().copied().eq((0..ranks).flat_map(u32::to_le_bytes)), "the links cross: {heard:?}");
         if !messages {
             return Ok(());
         }
         // One of each pair sends. A queue pair that takes its answers works in both directions. With cables only rank 0
         // has something to say.
-        let senders = if let Net::Switch(_) = self.net { RANKS as u32 } else { 1 };
-        let to = if me < senders { me + 1..RANKS as u32 } else { 0..0 };
+        let senders = match self.net {
+            Net::Switch(_) | Net::World(_, _) => ranks,
+            Net::Cables(_, _) => 1,
+        };
+        let to = if me < senders { me + 1..ranks } else { 0..0 };
         for rank in to.clone() {
             self.send(rank, &me.to_le_bytes(), 0)?;
         }
@@ -362,21 +393,25 @@ impl Mesh {
 
     /// The link to another rank for messages, if this rank could set it up. See `Link::messages` for what the ranks
     /// have to agree on first.
-    fn link(links: &mut [Link; PEERS], me: u32, rank: u32) -> Result<&mut link::Messages> {
-        let link = ((me ^ rank) as usize).checked_sub(1).and_then(|area| links.get_mut(area));
+    fn link(links: &mut [Link], world: WorldSize, me: u32, rank: u32) -> Result<&mut link::Messages> {
+        let link = peer_index(me, rank, world).and_then(|area| links.get_mut(area as usize));
         link.and_then(Link::messages).ok_or_else(|| Error(format!("there are no messages to rank {rank}")))
     }
 
     /// The most bytes of a message.
     pub fn longest_message(&self) -> usize {
-        if let Net::Switch(_) = self.net { link::MESSAGE } else { sparknet::MESSAGE }
+        match self.net {
+            Net::Switch(_) | Net::World(_, _) => link::MESSAGE,
+            Net::Cables(_, _) => sparknet::MESSAGE,
+        }
     }
 
     /// Sends a message to another rank. They are numbered from 0 on, for each rank by itself. With cables only rank 0
     /// can send any.
     pub fn send(&mut self, to: u32, text: &[u8], seq: u32) -> Result<()> {
         match &mut self.net {
-            Net::Switch(links) => Self::link(links, self.me, to)?.send(text, seq),
+            Net::Switch(links) => Self::link(links, WorldSize::Tp4, self.me, to)?.send(text, seq),
+            Net::World(world, links) => Self::link(links, *world, self.me, to)?.send(text, seq),
             Net::Cables(messages, _) => messages.send(to, text, seq),
         }
     }
@@ -384,7 +419,8 @@ impl Mesh {
     /// Waits until the last message to a rank has gone out, which was number `seq`.
     pub fn sent(&mut self, to: u32, seq: u32) -> Result<()> {
         match &mut self.net {
-            Net::Switch(links) => Self::link(links, self.me, to)?.sent(),
+            Net::Switch(links) => Self::link(links, WorldSize::Tp4, self.me, to)?.sent(),
+            Net::World(world, links) => Self::link(links, *world, self.me, to)?.sent(),
             Net::Cables(messages, _) => messages.sent(to, seq),
         }
     }
@@ -392,7 +428,8 @@ impl Mesh {
     /// A rank has answered all messages up to now.
     pub fn answered(&mut self, rank: u32) -> Result<()> {
         match &mut self.net {
-            Net::Switch(links) => Self::link(links, self.me, rank)?.answered(),
+            Net::Switch(links) => Self::link(links, WorldSize::Tp4, self.me, rank)?.answered(),
+            Net::World(world, links) => Self::link(links, *world, self.me, rank)?.answered(),
             Net::Cables(messages, _) => messages.answered(rank)?,
         }
         Ok(())
@@ -401,7 +438,8 @@ impl Mesh {
     /// Takes message `seq` of another rank if it is there, and puts it into `to`.
     pub fn take(&mut self, from: u32, seq: u32, to: &mut Vec<u8>) -> Result<bool> {
         match &mut self.net {
-            Net::Switch(links) => Self::link(links, self.me, from)?.take(seq, to),
+            Net::Switch(links) => Self::link(links, WorldSize::Tp4, self.me, from)?.take(seq, to),
+            Net::World(world, links) => Self::link(links, *world, self.me, from)?.take(seq, to),
             Net::Cables(messages, _) => {
                 check!(from == 0, "no messages come from rank {from}");
                 messages.take(seq, to)
@@ -430,10 +468,18 @@ impl Mesh {
 
     fn end(&mut self) {
         let wires = self.server.take().and_then(Server::stop);
-        if let (Some(Wires::Switch(direct)), Net::Switch(links)) = (wires, &mut self.net) {
-            for (link, direct) in links.iter_mut().zip(*direct) {
-                link.return_direct(direct);
+        match (wires, &mut self.net) {
+            (Some(Wires::Switch(direct)), Net::Switch(links)) => {
+                for (link, direct) in links.iter_mut().zip(*direct) {
+                    link.return_direct(direct);
+                }
             }
+            (Some(Wires::World(_, direct)), Net::World(_, links)) => {
+                for (link, direct) in links.iter_mut().zip(direct) {
+                    link.return_direct(direct);
+                }
+            }
+            _ => {}
         }
     }
 }
