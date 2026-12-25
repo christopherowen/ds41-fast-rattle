@@ -112,8 +112,8 @@ That is how it looks. The times and the number of all sends are made up, since a
 Spark yet. An earlier mover did the cases up to `whole-prompt:639` there on 24 December 2026, all of them right: 4 to 80
 ms for each case of `decode`, 11 to 170 ms for `prompt`, and up to 1.2 s for `whole-prompt`. Then `whole-prompt:640`
 hung. A mover with the repair for that got `whole-prompt:640` and some longer ones right as each of the four ranks, 4
-cases a rank and 6 as rank 0, in 10 to 15 s with 6 to 11 s for loading. Of a long prompt it compares only the first
-sends, and of `whole-prompt:1000/8` none: there it only looks that each bell comes. `decode:9` is a decode pass of nine
+cases a rank and 6 as rank 0, in 10 to 15 s with 6 to 11 s for loading. Those programs compared only the first sends of a
+long prompt. This one compares the experts' bands too, and hasn't run on a Spark yet. `decode:9` is a decode pass of nine
 rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers, and `draft` the
 drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by itself in
 any case.
@@ -129,10 +129,20 @@ have run without a GPU, but some of these only for their bells. So if `decode` a
 | `... no bell, and a kernel that waits has given up, with fault 5` | The same, but a kernel noticed it first |
 | `... rang too early, or misses numbers` or `... bytes changed after the bell` | The CPU saw the bell before all numbers. That is worse than no bell: four Sparks wouldn't notice |
 | `... numbers are wrong at the bell` | All is there, but it isn't what the CPU has computed. If the same numbers are wrong each time, then it isn't about the bell |
-| `WRONG: 180 s are over, and ... still` | A kernel hangs, or loading took too long. Try `./bells bells-files decode:1` |
+| `WRONG: 180 s are over, and ... still` | A kernel hangs, or loading took too long. Try `./bells bells-files decode:1`. If a line `What was wrong first: ...` follows, then that one says why |
 
 `./bells bells-files CASE` runs one case again. Two runs with the same line are worth more than one. Then look for the
 kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet).
+
+It runs as rank 0. From 640 rows on, each rank has other rows of a prompt, so run these as the others too, above all as
+the last one:
+
+```sh
+for rank in 1 2 3; do ./bells bells-files --rank $rank whole-prompt:640 whole-prompt:1000; done
+```
+
+There the number of rows has to be a multiple of four, or one more than that for rank 0, two more for rank 1 and three
+more for rank 2. With any other number a rank has a row less than another one, and nobody here would know that row.
 
 ### What it covers
 
@@ -144,6 +154,7 @@ kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-
 | `few_8_early`, and `begin_waves` with `many_16_early`, `many_32`, `many_48` or `sent_64` | the attention of decode passes | all of `decode` |
 | `project_share`, `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes | all of `decode` |
 | `send_floats_512`, `send_floats_1024`, and `stage_floats` with `signal` | all other sums of prompts | all of `prompt` |
+| `stage_quarters`, `down` or `down_32_by_64`, with `signal` | the experts of prompts from 640 rows on | `whole-prompt:640`, `whole-prompt:1000`, `whole-prompt:1000/8` |
 | `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts | `draft:1`, `draft:2`, `draft:4`, `draft:16`: only their bells, and not their numbers |
 | `send_bf16_512`, `send_bytes_32`, `send_bytes_256`, `send_bytes_512` | what comes in between and at the end of a pass | `whole-...` and `draft`: only that all of them come |
 
@@ -151,8 +162,8 @@ kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-
 
 - Prompts of more than 1000 rows. From 7168 rows on, a layer works on two batches at a time, and only then `signal_band`
   rings.
-- The numbers in prompts from 640 rows on, where each rank has its own rows: `reserve` with `signal` is only checked for
-  its bells.
+- The queries, keys and heads of prompts from 640 rows on, where each rank has its own rows. They are only checked for
+  their bells.
 - What the other Sparks send. The thread answers with zeros and with this Spark's own numbers, through no network card.
 - Ways through the kernels that the mover never takes. `up_early_8` and `down_early_8` could also send in two waves, but
   the mover sends up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the
