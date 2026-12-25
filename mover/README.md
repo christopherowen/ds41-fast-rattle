@@ -370,6 +370,35 @@ What there is without a GPU:
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
 
+### Packed and plain weights on one GPU
+
+`both_ways` multiplies the real matrices of a pack with the kernels for packed weights and with those for plain ones, and
+compares the bytes. These are the ones for up to 16 rows where ds41-fast takes the plain kernels if a matrix has too many
+rare exponents ("Different on purpose"). It needs a pack with real weights, and no ring:
+
+```sh
+mover/target/release/both_ways PACK                     # `--rounds 0` leaves out the times
+```
+
+- It loads the pack and packs its matrices as the mover does, and launches the kernels with all their blocks, with 1, 8, 9
+  and 16 rows that look like chance. It takes the matrices that it finds, so a pack may have only these.
+- It says how much shared memory a processor has, and how many blocks of each kernel the driver lets run there at once.
+- Then it takes the time of both ways, going from matrix to matrix, so that the weights come from memory as in a pass.
+- The last line is `PASS` or `FAIL`.
+
+On the Sparks it passed with the real packs of all four ranks: 51 matrices and 204 products both ways on each, 0 differ.
+These are the times of a product with those of rank 2, in us, the middle one of 40 rounds. Those of the other ranks are
+the same to within 1 us:
+
+| Matrices | Way | 1 row | 8 rows | 9 rows | 16 rows |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `wq_b` of the index, 8 | plain | 31.0 | 30.8 | 31.1 | 31.1 |
+| | packed | 24.7 | 24.7 | 24.7 | 24.7 |
+| `w2` of the shared experts, 40 | plain | 15.9 | 18.2 | 20.2 | 21.2 |
+| | packed | 16.5 | 16.5 | 15.8 | 15.8 |
+| the drafter's `wq_b`, 3 | plain | 43.9 | 43.9 | 44.7 | 44.6 |
+| | packed | 39.8 | 39.7 | 39.9 | 39.8 |
+
 ### For the Sparks
 
 A Spark has an ARM64 processor, and memory pages of 4 or of 64 KiB, which is up to its kernel. `tools/mover-arm64.sh`
@@ -702,10 +731,10 @@ to do for it has the package's number:
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
-- **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
-  `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
-  then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and
-  doesn't say so. Here that is an error too.
+- **The drafter's packed matrices** (4). A `wo_a` with more than 1600 words of extra exponents in a row of tiles has no
+  kernel for few rows, and `Packs::new` refuses it. The real ones have up to 1312. ds41-fast takes another kernel then,
+  on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and doesn't
+  say so. Here that is an error too.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -719,6 +748,14 @@ to do for it has the package's number:
 - One block has what a pass knows of its rows, also for more than 192 of them, and the windows of these come from pinned
   memory. ds41-fast has a buffer for each kind, and a vector.
 - All new entries of the page tables are sent before the pass. ds41-fast sends those of a layer when it comes to it.
+- Up to 16 rows are multiplied with packed weights, whatever the matrix. In ds41-fast the kernels for it have room for
+  640 words of extra exponents in a row of tiles, or for 320 in the `w2` of the shared experts. If a matrix has more, it
+  takes a kernel for plain weights, which reads more, and nobody hears of it. With the real weights that is so for the
+  `wq_b` of the index in all eight layers, for five to seven of the 40 `w2`, which are others on each rank, and for two
+  or three of the drafter's `wq_b`. Here the room goes up to 1288 and 584 words. No matrix can have more: a row of tiles
+  has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
+  the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
+  and on the Sparks with all of them (`both_ways`).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.

@@ -44,15 +44,16 @@ pub struct Chosen<'a> {
 
 /// The most rows for which there are kernels with packed weights, and the room that they have in shared memory for the
 /// extra exponents of a tile, in words: for up to 16 rows, and for more. `z2b_mxfp8_decode_tide_sma_kernel` and
-/// `z2b_mxfp8_decode_wide_allwarp_kernel`.
+/// `z2b_mxfp8_decode_wide_allwarp_kernel`. For up to 16 rows ds41-fast ends at 648, and takes a kernel for plain
+/// weights if a tile needs more. With the real weights all eight matrices do. The last room here is enough for any
+/// matrix: a tile has 8 x 1280 exponents, a word has eight of them, and the kernel wants eight words more.
 const PACKED: usize = 48;
-const TIDE_ROOMS: [usize; 3] = [264, 456, 648];
+const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];
 const ROOMS: [usize; 2] = [648, 1608];
 
-/// How many words a tile of the matrix needs. The original goes on with other kernels if there is no room, on this rank
-/// alone.
+/// Whether there is room for the words that a tile of the matrix needs.
 pub fn fits(packed: &Packed) -> Result<()> {
-    check!(packed.most + 8 <= TIDE_ROOMS[2], "eight rows of a wq_b have {} words of extra exponents", packed.most);
+    check!(packed.most + 8 <= TIDE_ROOMS[3], "eight rows of a wq_b have {} words of extra exponents", packed.most);
     Ok(())
 }
 
@@ -176,7 +177,11 @@ fn multiply_packed(
         }};
     }
     match m {
-        ..=8 => launch!(tide_8_dense_early, prepare_tide_8_dense_early, TIDE_ROOMS),
+        // With so little room six blocks fit into a processor, and not four.
+        ..=8 if matrix.most + 8 <= TIDE_ROOMS[0] => {
+            launch!(tide_8_dense_early, prepare_tide_8_dense_early, TIDE_ROOMS)
+        }
+        ..=8 => launch!(tide_8_early, prepare_tide_8_early, TIDE_ROOMS),
         ..=16 => launch!(tide_16_early, prepare_tide_16_early, TIDE_ROOMS),
         ..=32 => launch!(many_32, prepare_many_32, ROOMS),
         _ => launch!(many_48, prepare_many_48, ROOMS),
