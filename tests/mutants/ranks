@@ -188,3 +188,83 @@ limit, grace: 0, due: NEVER, own: false }
 Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message,
 =>
 Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
+----
+    let Some(piece) = pipes::take(pipes) else {
+        return Some(End::NoMover);
+=>
+    let Some(piece) = pipes::take(pipes) else {
+        return None;
+----
+        Fed::More => return None,
+=>
+        Fed::More => return Some(End::NoMover),
+----
+        Fed::Wrong => return Some(End::NoMover),
+=>
+        Fed::Wrong => return None,
+----
+    if !links.reply(&encode(reply), after(limit)) {
+        return Some(End::NoLeader);
+=>
+    if !links.reply(&encode(reply), after(limit)) {
+        return None;
+----
+        Did::Done => Some(End::Stopped),
+=>
+        Did::Done => Some(End::NoMover),
+----
+        _ => Some(End::NoMover),
+    }
+}
+=>
+        _ => Some(End::Stopped),
+    }
+}
+----
+        Next::Nothing => return None,
+=>
+        Next::Nothing => return Some(End::NoLeader),
+----
+        Next::Broken => return Some(End::NoLeader),
+=>
+        Next::Broken => return None,
+----
+        Step::Wrong => Some(End::NoLeader),
+=>
+        Step::Wrong => None,
+----
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
+=>
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { None },
+----
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+=>
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoLeader) },
+----
+    let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
+=>
+    let available = if !needs_memory(words.as_slice()) { pipes::available() } else { None };
+----
+        if there[0] {
+=>
+        if there[0] && !there[1] {
+----
+        if there[1] {
+=>
+        if there[1] && !there[0] {
+----
+        let there = wait::ready(&those, NEVER);
+=>
+        let there = wait::ready(&those, limit);
+----
+            wait::Interest { file: leader, events: wait::READABLE },
+=>
+            wait::Interest { file: leader, events: wait::WRITABLE },
+----
+    let words = match links.next(0, after(limit)) {
+=>
+    let words = match links.next(0, NEVER) {
+----
+    let reply = follower.answered(&answer, pipes::available());
+=>
+    let reply = follower.answered(&answer, None);

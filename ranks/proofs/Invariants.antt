@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.ranks.crate.given as given
 from Rattle.ranks.specs.Follow use Goes
 from Rattle.ranks.specs.Guide use Leads, heeds
+from Rattle.ranks.specs.Passes use Turns
 from Rattle.ranks.specs.Reports use Listens
 from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
 from native.List use length
@@ -13,7 +14,10 @@ abbrev pub follow-run {𝓁} : given.follow-run-given {𝓁, _}
 follow-run = record {
   loop-links = λ now.
     (now.links.old.rank ≡ now.args.links.old.rank)
-      × Goes now.args.pipes.orders now.args.follower.old now.follower.old now.io.old now.io.now [];
+      × Goes now.args.pipes.orders now.args.follower.old now.follower.old now.io.old now.io.now []
+      × Turns now.args.pipes now.args.limit now.args.only_first
+          (record { links = now.args.links.old; me = now.args.follower.old; had = [] }) now.io.old
+          (record { links = now.links.old; me = now.follower.old; had = now.inbox.bytes }) now.io.now;
 }
 
 abbrev pub ring-connect {𝓁} : given.ring-connect-given {𝓁, _}
