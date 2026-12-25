@@ -590,7 +590,8 @@ so was the list of the kernels that run by default. None of them is there.
 
 One more isn't reached either: `rt_linear_mxfp8_gemv_kernel` (`src/runtime/07_linear_mxfp8.cuh:11`) is for a matrix whose sides
 aren't multiples of 32, or whose weights don't start at a multiple of 16 bytes (`:1144`). All matrices that go this way have
-sides that are multiples of 32. The port still has it, as `coded_one` and `coded_one_bf16`.
+sides that are multiples of 32, and a pack starts each tensor at a multiple of 256 bytes (`pack/ds41_pack.py:25`).
+The port still has it, as `coded_one` and `coded_one_bf16`.
 
 ### Kernels that only a setting reaches
 
