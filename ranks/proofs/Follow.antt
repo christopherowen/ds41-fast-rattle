@@ -12,6 +12,7 @@ use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Follow use
     Goes, ends_loaded, is_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
     was_answered
+from Rattle.ranks.specs.Reports use after_is_silent
 from Rattle.ranks.specs.Then use asking_is_silent, given_part, reading_is_silent, took_is_silent
 from Rattle.ranks.types use follow-End as End
 from Rattle.std.specs.System.Io use Exchange
@@ -77,7 +78,7 @@ follow-from_mover-after-always it =
 pub follow-from_mover-reply-always : goal.follow-from_mover-reply-always-goal
 follow-from_mover-reply-always it =
     let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
-    own_steps λ _ calls. silent_then (silent_then quiet it.after.ensures.io) (timely_is_silent calls)
+    own_steps λ _ calls. silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (timely_is_silent calls)
 
 pub follow-from_mover-returns-then-not-reply : goal.follow-from_mover-returns-then-not-reply-goal
 follow-from_mover-returns-then-not-reply it =
@@ -85,7 +86,7 @@ follow-from_mover-returns-then-not-reply it =
     record {
       plain = record { rank = says_rank _ it.reply.ensures.io; first = λ _. never refl };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io));
     }
 
 pub follow-from_mover-returns-then-not-is_over : goal.follow-from_mover-returns-then-not-is_over-goal
@@ -100,7 +101,7 @@ follow-from_mover-returns-then-not-is_over it =
         ];
       };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io));
     }
 
 pub follow-from_mover-returns : goal.follow-from_mover-returns-goal
@@ -115,7 +116,7 @@ follow-from_mover-returns it =
         ];
       };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
-        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+        (silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (says_is_silent _ it.reply.ensures.io));
     }
 
 -- ## `from_leader`
@@ -125,7 +126,7 @@ follow-from_leader-after-always it = own_steps λ _ calls. still_passed it.args.
 
 pub follow-from_leader-next-always : goal.follow-from_leader-next-always-goal
 follow-from_leader-next-always it =
-    own_steps λ _ calls. still_passed it.args.follower.old (silent_then it.after.ensures.io (timely_is_silent calls))
+    own_steps λ _ calls. still_passed it.args.follower.old (silent_then (after_is_silent it.after.ensures.io) (timely_is_silent calls))
 
 pub follow-from_leader-returns-in-Nothing : goal.follow-from_leader-returns-in-Nothing-goal
 follow-from_leader-returns-in-Nothing it = record {
@@ -133,7 +134,7 @@ follow-from_leader-returns-in-Nothing it = record {
     rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
     loaded = refl;
   };
-  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io)));
 }
 
 pub follow-from_leader-returns-in-Broken : goal.follow-from_leader-returns-in-Broken-goal
@@ -142,17 +143,17 @@ follow-from_leader-returns-in-Broken it = record {
     rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
     loaded = refl;
   };
-  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io)));
 }
 
 pub follow-from_leader-available-available-always : goal.follow-from_leader-available-available-always-goal
 follow-from_leader-available-available-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     own_steps λ _ calls. still_passed it.args.follower.old (silent_then quiet (asking_is_silent calls))
 
 pub follow-from_leader-give-always : goal.follow-from_leader-give-always-goal
 follow-from_leader-give-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
       | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
@@ -164,7 +165,7 @@ follow-from_leader-give-always it =
 
 pub follow-from_leader-after-in-Say-always : goal.follow-from_leader-after-in-Say-always-goal
 follow-from_leader-after-in-Say-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
       | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
@@ -173,20 +174,20 @@ follow-from_leader-after-in-Say-always it =
 
 pub follow-from_leader-reply-always : goal.follow-from_leader-reply-always-goal
 follow-from_leader-reply-always it =
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
       | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     own_steps λ _ calls. still_passed it.args.follower.old
-      (silent_then (silent_then (silent_then quiet asked) it.after-in-Say.ensures.io) (timely_is_silent calls))
+      (silent_then (silent_then (silent_then quiet asked) (after_is_silent it.after-in-Say.ensures.io)) (timely_is_silent calls))
 
 pub follow-from_leader-returns : goal.follow-from_leader-returns-goal
 follow-from_leader-returns it =
     let old = it.args.follower.old in
     let new = it.args.follower.new in
     let file = it.args.pipes.orders in
-    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
       | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
@@ -228,7 +229,7 @@ follow-from_leader-returns it =
           };
           io = ([], λ _. refl, subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
             (gave_nothing it.take.result (ap given_by way.in-Say.is) meets
-              (silent_then (silent_then until_then way.after-in-Say.ensures.io) (says_is_silent _ way.reply.ensures.io))));
+              (silent_then (silent_then until_then (after_is_silent way.after-in-Say.ensures.io)) (says_is_silent _ way.reply.ensures.io))));
         }
       | inr (inr way) ↦ record {
           plain = record {

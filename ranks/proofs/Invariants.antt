@@ -3,7 +3,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.ranks.crate.given as given
 from Rattle.ranks.specs.Follow use Goes
 from Rattle.ranks.specs.Guide use Leads, heeds
-from Prim.Native.Nat use ◌+◌, ◌<◌
+from Rattle.ranks.specs.Reports use Listens
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
 from native.List use length
 from std.List use [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
@@ -25,7 +26,8 @@ abbrev pub guide-impl-Guide-hears {𝓁} : given.guide-impl-Guide-hears-given {�
 guide-impl-Guide-hears = record {
   loop-rank = λ now.
     (now.self.old.pipes ≡ now.args.self.old.pipes) × (now.self.old.links.ranks ≡ now.args.self.old.links.ranks)
-      × Leads now.args.self.old.pipes.orders now.args.self.old.root now.self.old.root now.io.old now.io.now [];
+      × Leads now.args.self.old.pipes.orders now.args.self.old.root now.self.old.root now.io.old now.io.now []
+      × Listens now.there.now now.args.self.old now.io.old now.rank now.self.old now.io.now × (now.rank ≤ length now.there.now);
 }
 
 abbrev pub guide-impl-Guide-interests {𝓁} : given.guide-impl-Guide-interests-given {𝓁, _}

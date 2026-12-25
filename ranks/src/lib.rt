@@ -13,6 +13,7 @@ pub mod ring;
 pub mod start;
 
 ghost { from Rattle.links.specs.Silent use Silent };
+ghost { from Rattle.ranks.specs.Reports use After };
 ghost { from Rattle.std.specs.System.Io use Own };
 
 use links::clock;
@@ -24,7 +25,7 @@ const NEVER: u64 = 18446744073709551615;
 #[never_panics]
 fn after(limit: u64) -> u64
     always io { Own (Silent io.old) io.log }
-    ensures io { Silent io.old io.new }
+    ensures io { After limit io.old io.new result }
 {
     match clock::now() {
         Some(now) if now <= NEVER - limit => now + limit,

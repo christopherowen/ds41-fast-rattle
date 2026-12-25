@@ -2,15 +2,42 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Follow
 pub mod Guide
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.ranks.crate.needs {𝓁} as goal
-from Rattle.links.specs.Silent use looks_is_silent, timely_is_silent
+from Rattle.links.specs.Silent use timely_is_silent
+from Rattle.ranks.specs.Reports use later
 from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (auto)
 
 pub after-now-always : goal.after-now-always-goal
 after-now-always it = own_steps λ _ calls. timely_is_silent calls
 
+-- Either the sum is a number of 64 bits, or this is the largest one.
+sum_fits : (now limit : ℕ) → limit < 18446744073709551616 → now ≤ 18446744073709551615 - limit
+    → later (some now) limit ≡ now + limit
+sum_fits now limit small fits =
+    let less : now + limit ≤ 18446744073709551615 = omega only (small, fits) in
+    grind only less
+
+too_large : (now limit : ℕ) → limit < 18446744073709551616 → 18446744073709551615 - limit < now
+    → later (some now) limit ≡ 18446744073709551615
+too_large now limit small more =
+    let larger : 18446744073709551615 < now + limit = omega only (small, more) in
+    grind only larger
+
 pub after-returns : goal.after-returns-goal
-after-returns it = record { plain = tt; io = looks_is_silent _ it.now.ensures.io }
+after-returns it =
+    let limit = it.args.limit in
+    let so : it.after-match-now.value ≡ later it.now.result limit = elim it.after-match-now.branch [
+      | inl way ↦ way.value-is
+          ∙ sym (ap (λ found. later found limit) way.in-Some.is ∙ sum_fits way.in-Some.field-0 limit it.ranges.limit way.if-now-limit.is)
+      | inr (inl way) ↦ way.value-is
+          ∙ sym (ap (λ found. later found limit) way.in-Some.is ∙ too_large way.in-Some.field-0 limit it.ranges.limit way.if-now-limit.is)
+      | inr (inr way) ↦ way.value-is ∙ sym (ap (λ found. later found limit) way.in-None.is)
+    ] in
+    record { plain = tt; io = (it.now.result, it.now.ensures.io, so) }
