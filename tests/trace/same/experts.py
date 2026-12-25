@@ -249,7 +249,7 @@ def gate_rows(l):
 
 @same.launch('wide')
 def apart(l):
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, room, groups = l.arguments
     assert l.template == ['576u', 'false']
     m, (extra, small, frequent, _) = int(m), same.packed(view)

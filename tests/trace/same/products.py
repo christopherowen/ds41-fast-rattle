@@ -70,6 +70,8 @@ def few_rows(l):
 @same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
 def fused(l):
     what, rows = l.template[5], int(l.template[8])
+    heavy = same.heavy.get(l.arguments[2].removesuffix('.weight'))
+    if heavy and rows <= 16: return stays_packed(l, *heavy)
     assert what in '013' and l.template[9].split(')')[1] in ('0', '2'), l.template
     many = rows > 64 or (rows >= 48 and what == '1')
     many = many or what == '0'
@@ -85,8 +87,6 @@ def fused(l):
     is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
-    heavy = same.heavy.get(l.arguments[2].removesuffix('.weight'))
-    if heavy and int(rows) <= 16: return stays_packed(l, *heavy)
     before, numbers, size = product(l, 8 if is_wide else 1)
     positions, turns, codes, scales, a, b, to = l.arguments[16:]
     assert (a, b) == ('0', '0')
@@ -155,7 +155,7 @@ def tide(l):
     if not turns:
         l.built_in('no positions, so no angles', {11: 0})
         l.not_read('no positions, so no heads', '<7>')
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (positions, turns, a, b, to) = rest[:5], rest[5:]
     is_bf16, _, high, room, places, is_odd, _, head, early = l.template
@@ -183,10 +183,17 @@ def stays_packed(l, view, room):
     x, scales, w, w_scale, out, m, n, k, row, column, columns, *steps = l.arguments[:16]
     x_row, x_group, y_row, y_group, w_group = steps
     positions, turns, *others = l.arguments[16:]
-    is_bf16, high, across, step, _, what, head, early, _, _, by_rows = l.template
+    is_bf16, _, across, _, _, what, head, _, _, _, by_rows = l.template
     *_, (made, looked) = packed(view)
+    if positions == '0': l.built_in('no positions, so no angles', {17: 0})
+    # Each of the three has one form there: the index, the drafter's queries, and the second step of the shared expert.
+    index, drafter = '.indexer.' in w, w.startswith('mtp.')
+    l.built_in('the packed kernel divides the work its own way', {
+        '<1>': 1, '<2>': 2 if what == '0' else 4, '<3>': 6 if what == '0' else 8, '<4>': 2,
+        '<6>': 128 if index else 512, '<7>': str(not index).lower(), '<8>': 8 if drafter and int(m) <= 8 else 16,
+        '<9>': f'(ds41::decode_fused::DenseLoad){2 if drafter else 0}'})
     # All of the matrix, or this rank's quarter of the drafter's.
-    first = same.rank * made if w.startswith('mtp.') else 0
+    first = same.rank * made if drafter else 0
     assert w_scale == w.replace('.weight', '.scale') and by_rows == 'false' and not is_sent(others[-1])
     assert set(others[:-1]) == {'0'} and (what == '1') == (is_bf16 == 'true') == (positions != '0')
     assert [*map(int, (n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group))] == [
@@ -205,7 +212,7 @@ def stays_packed(l, view, room):
 def many(l):
     if l[11] == '0': l.built_in('no positions, so no angles', {12: 0})
     if l[14] == '0': l.built_in('no codes, so no scales', {15: 0})
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, positions, turns, head, codes, code_scales, a, b) = rest[:5], rest[5:]
     _, warps, tiles, room, groups, early = l.template
@@ -219,7 +226,7 @@ def many(l):
 
 @same.launch('z2b_mxfp8_decode_seq16_kernel')
 def few(l):
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, *others) = rest[:5], rest[5:]
     is_bf16, tiles, is_eight, early, room, groups = l.template
@@ -231,7 +238,7 @@ def few(l):
 def few_codes(l):
     l.built_in('how the work is divided', {'<2>': 16})
     l.built_in('its shared memory has a fixed size there', {'shared': 0})
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '2.10', '2.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '2.10', '2.11', '2.12')
     x, scales, view, sums, arrived, codes, code_scales, m, *sizes = l.arguments
     rows, room, _, early = l.template
     m, (extra, small, frequent, (_, k)), room = int(m), packed(view), int(room[:-1]) + 8
@@ -246,7 +253,7 @@ def few_codes(l):
 def compare_unpacked(l):
     l.built_in('the only way that these packs have', {'<0>': 'true'})
     l.not_compared('buffers that are only there while a matrix is checked', 1, 2, 3)
-    l.not_read('only the launch asks how many words a tile has, and then there is a gap', '0.10', '0.12')
+    l.not_read('only the launch asks how many words a tile has at most, and a gap', '0.10', '0.11', '0.12')
     view, weight, scale, wrong = l.arguments
     extra, small, frequent, (n, k) = packed(view)
     name = extra[0].removesuffix('.panels')

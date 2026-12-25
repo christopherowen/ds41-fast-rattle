@@ -186,7 +186,8 @@ To port a phase:
    | `same.place(NAME, pointer)` | a buffer that has no name in ds41-fast | refuses it if it moves |
 
    `dropped.py cpp.{rank}.txt` finds what a rule forgot. It gives each argument other values, and if the rule neither
-   refuses one of them nor makes something else of it, nothing compares that argument.
+   refuses one of them nor makes something else of it, nothing compares that argument. It has to pass, as `compare.py`
+   does. For traces over cables both need `--more real`, which adds the rules of the real ring.
 
 `layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
@@ -251,7 +252,12 @@ more. Both launches were in the traces, and `compare.py` passed them:
   it doesn't say.
 - `balance_mixes` got 4 parts, as ds41-fast's kernel does. That one reads the number only if the mixes come in parts,
   and ours read an empty slice then. The lines were the same, and meant something else. No trace can show this, only a
-  test that gives our kernel what the mover gives it.
+  test that gives our kernel what the mover gives it: `tests/ptx/meaning.py` takes the launches of the byte tests through
+  the rules, and compares what comes out with the launch of ours in the same test.
+
+The day before, `down` had got the starts of 384 experts, and it takes the end of the last one from the 385th.
+ds41-fast passes no lengths, so the rule had the mover's. A launch contract can refuse this, or a run of the kernel with
+the slices that the mover gives it, as `bells` does.
 
 So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
 four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
