@@ -75,6 +75,42 @@ void look(PromptLookup& index, const Words& text) {
     found += is.count > 0; tokens_found += is.count; longest += is.match_len == 64; far += is.distance > 60000;
 }
 
+// Start below one group. Complete the group and then give it a successor,
+// with separate appends so that an empty lookup has to grow in place.
+void first_group() {
+    auto index = std::make_unique<PromptLookup>();
+    Words text{1, 2, 3};
+    list(text.data(), text.size());
+    for (auto token : text) index->append(int32_t(token));
+    in.push_back(9);
+    const auto append = [&](const Words& more) {
+        in.push_back(0);
+        list(more.data(), more.size());
+        for (auto token : more) {
+            text.push_back(token);
+            index->append(int32_t(token));
+        }
+    };
+    const int32_t tail[] = {1, 2, 3, 4};
+    const auto ask = [&]() {
+        in.insert(in.end(), {1, 8, 4, 1, 2, 3, 4});
+        const auto is = index->propose_for_tail(tail, 4, 8);
+        asked.push_back({texts.size(), text.size(), is});
+        found += is.count > 0;
+        tokens_found += is.count;
+    };
+    ask();
+    append({4});
+    ask();
+    append({5});
+    ask();
+    append({1, 2, 3, 4});
+    ask();
+    append({6});
+    ask();
+    texts.push_back(std::move(text));
+}
+
 void play(bool wide) {
     static const uint32_t kinds[] = {1, 2, 3, 5, 20, 300, 129280};
     const uint32_t some = kinds[below(7)];
@@ -106,6 +142,7 @@ int main(int argc, char** argv) {
     if (argc < 4) return 2;
     const size_t count = std::strtoull(argv[1], nullptr, 10);
     rng.seed(std::strtoull(argv[2], nullptr, 10));
+    first_group();
     for (size_t i = 0; i < count; ++i) play(i % 50 == 0);
     const std::string name = "/tmp/copies_diff." + std::to_string(getpid());
     FILE* file = std::fopen(name.c_str(), "wb");
