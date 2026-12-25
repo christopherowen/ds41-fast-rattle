@@ -1,4 +1,5 @@
 """What moves a prefill between the ranks, kernels/prefill."""
+import itertools
 from inputs import *
 from ptx import TESTS, At, Call, Slice, Struct, main, test
 from ring import CONTROL, SLAB, STATE, Ring, reserve
@@ -378,10 +379,17 @@ def _(rng, rows, layer=1, layers=3):
         Call('commit_window', 128, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
-@test('pack_entries', cases=[dict(wide=0, count=11, ratio=1), dict(wide=1, count=3, ratio=2)], pairs=ADDS_ZERO)
-def _(rng, wide, count, ratio, first=70):
+@test('pack_entries', cases=[dict(wide=0, count=11, ratio=1), dict(wide=1, count=3, ratio=2), dict(wide=1, count=24, ratio=1, first=690, close=True)], pairs=ADDS_ZERO)
+def _(rng, wide, count, ratio, first=70, close=False):
     b = dict(pooled=bf16(rng, (count, 512)), matrix=bf16(rng, (128, 512)), **norms(rng, 128, wide), speeds=speeds(), entries=junk(rng, (count, 356), np.uint8))
     b['pooled'][1, :256] = 0; b['pooled'][2] = bf16(rng, 512, -30, -9)
+    # The bytes rarely show which product is fused with the sum when a pair is turned, so here are pairs where they do.
+    for row, block in itertools.product(range(count), range(4)) if close else ():
+        first_pair = 8 * block; angle = (np.float32((first + row) * ratio) * b['speeds'][first_pair:first_pair + 8]).astype(np.float64); sine, cosine = np.sin(angle), np.cos(angle)
+        k, largest = rng.permutation(8)[:2]; found = close_pair(rng, sine[k], cosine[k]) if abs(cosine[k]) > 0.1 else None
+        if not found: continue
+        its = np.zeros(16); its[2 * k:2 * k + 2] = found[:2]; its[2 * largest] = 6 * found[2] / max(abs(sine[largest]), abs(cosine[largest]))
+        b['pooled'][row, 448 + 16 * block:464 + 16 * block] = to_bf16(its).view(np.uint32) >> 16
     return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, ratio]), \
         Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6, ratio])
 

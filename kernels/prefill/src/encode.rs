@@ -334,7 +334,7 @@ pub mod encode {
                 let (sine, cosine) = sin_cos(position as f32 * speeds[thread]);
                 unsafe {
                     let at = i * DIM + DIM - 64 + 2 * thread;
-                    (ROW[at], ROW[at + 1]) = turned(ROW[at], ROW[at + 1], sine, cosine);
+                    (ROW[at], ROW[at + 1]) = turned_by_cosine(ROW[at], ROW[at + 1], sine, cosine);
                     let at = i * KEY + KEY - 64 + 2 * thread;
                     (KEYS[at], KEYS[at + 1]) = turned(KEYS[at], KEYS[at + 1], sine, cosine);
                 }
@@ -471,5 +471,15 @@ pub fn turned(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
     (
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine)),
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a.mul_add(sine, b * cosine))),
+    )
+}
+
+/// The same, but the product with the cosine is the one that isn't rounded before the second sum. The source of ds41-fast
+/// leaves that open, and nvcc chooses for each place. The last bit of the sum depends on it.
+#[inline(always)]
+fn turned_by_cosine(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
+    (
+        convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine)),
+        convert::bf16_to_f32(convert::f32_to_bf16_rne(b.mul_add(cosine, a * sine))),
     )
 }
