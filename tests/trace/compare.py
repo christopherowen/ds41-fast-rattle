@@ -22,12 +22,38 @@ class Launch:
     def __init__(self, name, template, grid, block, shared, marks, arguments, stream):
         self.name, self.template, self.grid, self.block, self.shared = name, template, grid, block, shared
         self.marks, self.arguments, self.stream = marks, arguments, stream
+        # What the rule says that nobody reads, which only `dropped.py` asks for.
+        self.unread = []
 
     def __getitem__(self, i):
         return self.arguments[i]
 
     def number(self, i):
         return int(self.arguments[i], 0)
+
+    def at(self, place):
+        """What stands at a place: `14` is an argument, `'3.5'` a word of one that is a structure, `'3.*'` all of its
+        words, and `'<2>'` a template argument."""
+        if isinstance(place, int): return [self.arguments[place]]
+        if place.startswith('<'): return [self.template[int(place[1:-1])]]
+        i, _, word = place.partition('.')
+        words = self.arguments[int(i)].strip('{}').split()
+        return words if word == '*' else [words[int(word)]]
+
+    def built_in(self, reason, places):
+        """Arguments of ds41-fast that a kernel here doesn't have, since it only knows one value of each: `places` has
+        these, or a set where several do the same."""
+        for place, wanted in places.items():
+            wanted = {str(each) for each in (wanted if isinstance(wanted, (set, tuple)) else [wanted])}
+            for found in self.at(place):
+                if found not in wanted:
+                    raise AssertionError(f'{self.name} has {found} at {place}, and here is {" or ".join(sorted(wanted))}'
+                                         f' built in: {reason}')
+
+    def not_read(self, reason, *places):
+        """Arguments that ds41-fast's kernel doesn't read either when it is launched like this."""
+        assert reason
+        self.unread += places
 
 class Rules:
     """What `same/*.py` are given as `same`."""
@@ -285,8 +311,9 @@ def main():
             try: name, arguments = rule(launch)
             except (AssertionError, LookupError, ValueError) as error:
                 # It counts as a difference.
-                at = traceback.extract_tb(error.__traceback__)[-1]
-                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect: {line}', False
+                at = [it for it in traceback.extract_tb(error.__traceback__) if '/same/' in it.filename][-1]
+                why = f' ({error})' if isinstance(error, AssertionError) and launch.name in str(error) else ''
+                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect{why}: {line}', False
             # The trace of the mover has a bool as a number.
             arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:
