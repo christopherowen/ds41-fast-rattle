@@ -420,8 +420,9 @@ mover/target/release/both_ways PACK                     # `--rounds 0` leaves ou
 - Then it takes the time of both ways, going from matrix to matrix, so that the weights come from memory as in a pass.
 - The last line is `PASS` or `FAIL`.
 
-On a Spark, with the real pack of rank 2, it passed: 51 matrices, 204 products both ways, 0 differ. These are the times
-of a product, in us, the middle one of 40 rounds:
+On the Sparks it passed with the real packs of all four ranks: 51 matrices and 204 products both ways on each, 0 differ.
+These are the times of a product with those of rank 2, in us, the middle one of 40 rounds. Those of the other ranks are
+the same to within 0.9 us:
 
 | Matrices | Way | 1 row | 8 rows | 9 rows | 16 rows |
 | :--- | :--- | ---: | ---: | ---: | ---: |
@@ -788,7 +789,7 @@ to do for it has the package's number:
   or three of the drafter's `wq_b`. Here the room goes up to 1288 and 584 words. No matrix can have more: a row of tiles
   has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
   the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
-  and on a Spark with all of rank 2 (`both_ways`).
+  and on the Sparks with all of them (`both_ways`).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.
