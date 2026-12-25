@@ -95,7 +95,6 @@ ds41_common::programs! {
     lost = lost::kernels,
     mapped = mapped::mapped,
     mapped_sums = mapped::mapped_output,
-    mapped_gate = mapped::mapped_gate,
     mapped_two = mapped::mapped_two,
     mapped_two_wide = mapped::mapped_two_wide,
     up_by_sm = pipe::up_by_sm,

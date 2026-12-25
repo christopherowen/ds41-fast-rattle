@@ -21,6 +21,13 @@ pub const NOTHING: Quad = Quad(0, 0, 0, 0);
 /// but the mover can't launch it, since the index of a thread in a row of blocks isn't one in a grid.
 pub type Grid = cuda_device::thread::Index2D<1>;
 
+/// Whether a row can have these six experts. The router leaves six different ones, in order. The kernels that add up what
+/// a row's experts make wait for the turn of each, so with others they would wait for good.
+#[inline(always)]
+pub fn are_experts(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> bool {
+    (a < b) & (b < c) & (c < d) & (d < e) & (e < f) & (f < 384)
+}
+
 /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as `dev_ue8m0_inv_to_f32` does.
 #[inline(always)]
 pub fn inverse(scale: u32) -> f32 {

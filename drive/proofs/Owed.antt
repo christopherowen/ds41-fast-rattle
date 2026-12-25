@@ -1,0 +1,96 @@
+-- Which slabs `shrink` may take while copies wait for the next pass.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Owed ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.accept.specs use Model
+from Rattle.drive.specs use Loses
+from Rattle.lead.specs.Owed use
+    Besides, NoneOwed, Owes, in_turn, is_in, is_owed, owes-lost
+from Rattle.pool.specs use TakesSlab, slab_of
+from Rattle.pool.specs.Cells use Beside, Cells, Rows
+from Rattle.pool.types use Copied
+from Rattle.serve.specs.Right use Right
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Slabs that lose their memory
+
+-- So far these slabs were taken. Whatever is in them now, each slot still reads the right things in the others.
+pub record SoFar (owed : List Copied) (gone : List ℕ) (before now : Engine) : Type 0 where
+  pub none : NoneOwed gone before.memory.slots.pool.backing.slab owed
+  pub size : now.memory.slots.pool.backing.slab ≡ before.memory.slots.pool.backing.slab
+  pub right : (model : Model) (rows : Rows ℕ) (cells later : Cells ℕ) → Right model rows cells before
+      → Besides gone before.memory.slots.pool.backing.slab cells later → Right model rows later now
+
+pub none-gone : {owed : List Copied} {engine : Engine} → SoFar owed [] engine engine
+none-gone {engine = engine} = record {
+  none = λ _ never. absurd (grind only never);
+  size = refl;
+  right = λ model rows cells later right besides.
+    record {
+      reads = λ slot inside source i few below. besides _ _ refl ∙ right.reads slot inside source i few below;
+      made = right.made;
+    };
+}
+
+either : (a b : Bool) → a || b ≡ false → (a ≡ false) × (b ≡ false)
+either true _ never = absurd (grind only never)
+either false _ is = (refl, is)
+
+mod _ {owed : List Copied} {gone : List ℕ} {before now after : Engine} (slab : ℕ) (so_far : SoFar owed gone before now)
+    (free : is_owed slab before.memory.slots.pool.backing.slab owed ≡ false)
+    (same : after.memory.slots.pool.backing.slab ≡ now.memory.slots.pool.backing.slab)
+    (takes : (model : Model) (rows : Rows ℕ) (cells later : Cells ℕ) → Right model rows cells now
+      → Beside slab now.memory.slots.pool.backing.slab cells later → Right model rows later after) where
+  size : ℕ
+  size = before.memory.slots.pool.backing.slab
+
+  -- What the pages would have if only the slabs before this one were gone.
+  abbrev between : (cells later : Cells ℕ) → Cells ℕ
+  between cells later page entry =
+      cond (eqb (slab_of page before.memory.slots.pool.backing.slab) slab) (cells page entry) (later page entry)
+
+  up-to-now : {cells later : Cells ℕ} → Besides (slab ∷ gone) before.memory.slots.pool.backing.slab cells later
+      → Besides gone before.memory.slots.pool.backing.slab cells (between cells later)
+  up-to-now {cells} {later} besides page entry outside =
+      on (eqb (slab_of page before.memory.slots.pool.backing.slab) slab) refl
+    where
+      on : (test : Bool) → eqb (slab_of page before.memory.slots.pool.backing.slab) slab ≡ test
+          → cond test (cells page entry) (later page entry) ≡ cells page entry
+      on true _ = refl
+      on false isnt = besides page entry
+          (ap (λ test. test || is_in (slab_of page before.memory.slots.pool.backing.slab) gone) isnt ∙ outside)
+
+  from-now : (cells later : Cells ℕ) → Beside slab before.memory.slots.pool.backing.slab (between cells later) later
+  from-now cells later page entry outside =
+      sym (ap (λ test. cond test (cells page entry) (later page entry))
+        {x = eqb (slab_of page before.memory.slots.pool.backing.slab) slab} {y = false} (grind only outside))
+
+  pub one-gone : SoFar owed (slab ∷ gone) before after
+  one-gone = record {
+    none = λ other there. on (eqb other slab) refl there (so_far.none other);
+    size = same ∙ so_far.size;
+    right = λ model rows cells later right besides.
+      takes model rows (between cells later) later
+        (so_far.right model rows cells (between cells later) right (up-to-now besides))
+        (subst (λ size. Beside slab size (between cells later) later) (sym so_far.size) (from-now cells later));
+  }
+    where
+      on : {other : ℕ} (test : Bool) → eqb other slab ≡ test → test || is_in other gone ≡ true
+          → (is_in other gone ≡ true → is_owed other before.memory.slots.pool.backing.slab owed ≡ false)
+          → is_owed other before.memory.slots.pool.backing.slab owed ≡ false
+      on true is _ _ = ap (λ slab. is_owed slab before.memory.slots.pool.backing.slab owed) (grind only is) ∙ free
+      on false _ there more = more there
+
+pub loses : {owed : List Copied} {gone : List ℕ} {before after : Engine} → SoFar owed gone before after
+    → Loses owed gone before after
+loses {owed} {gone} {before} so_far model rows real real' later right owes besides =
+    let (still, same) =
+      owes-lost gone before.memory.slots.pool.backing.slab owed {later = later} so_far.none owes besides in
+    (in_turn owed real', still, so_far.right model rows later (in_turn owed real') right same)

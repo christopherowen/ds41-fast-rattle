@@ -4,10 +4,11 @@
     RUST=kernels tests/ptx/tested.py [CRATE...]
     RUST=kernels tests/ptx/tested.py --write COMMIT CRATE [KERNEL...]
 
-RUST is as for ptx.py. kernels/tested.txt has a checksum for each kernel. It covers its instructions, the shared memory that it names,
-and the functions that it calls. Some names have a hash of the crate in them, which differs between the mover's build and one of the
-crate alone, so names like that count as the same. With --write, the list takes over the PTX that is there now, for a crate or
-some of its kernels. Do that only after their tests have passed with it, and give the commit that they ran on.
+RUST is as for ptx.py. kernels/tested.txt has a checksum for each kernel. It covers its instructions, the shared memory that it
+names, and the functions that it calls. Some names have a hash of the crate in them, which differs between the mover's build and
+one of the crate alone, so names like that count as the same. So do the numbers of the functions in the names of labels. With
+--write, the list takes over the PTX that is there now, for a crate or some of its kernels. Do that only after their tests have
+passed with it, and give the commit that they ran on.
 """
 import hashlib, os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
@@ -40,6 +41,8 @@ def checksums(crate):
                 if word in calls and calls[word][1] == 'func' and word not in done: todo.append(word)
         for word in dict.fromkeys(re.findall(r'[\w$]+', whole)):
             if word in places: whole += places[word] + '\n'
+        # Labels and the places of local variables have the function's number in the file, which changes when another kernel goes.
+        whole = re.sub(r'(\$L__BB|__local_depot)\d+', r'\1', whole)
         numbers = {}
         whole = re.sub(r'(__(?:device_global|dynamic_smem|shared_mem)_)[0-9a-f]{16}(?:_[0-9a-f]{16})?',
                        lambda it: numbers.setdefault(it[0], f'{it[1]}{len(numbers)}'), whole)

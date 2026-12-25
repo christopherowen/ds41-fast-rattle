@@ -9,12 +9,12 @@
 //!
 //! Each run is a copy of this process too, so that the weights are only loaded once.
 
-use super::{Recorder, SAMPLE, GREEDY, Told, entries, token};
+use super::{Recorder, SAMPLE, GREEDY, Told, entries};
 use mover::check;
 use mover::device::Device;
-use mover::engram::fours::IMAGE;
+use mover::engram::fours::{BEFORE, IMAGE};
 use mover::engram::store::Store;
-use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::error::{Error, Result};
 use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE};
 use mover::mover::Mover;
@@ -38,6 +38,11 @@ const SLOTS: u32 = 10;
 /// How many orders a run has, and how many runs go on at the same time.
 const ORDERS: usize = 80;
 const BESIDE: usize = 4;
+
+/// The token at a position. Some are the one that stands for a row of an image, which the model can write too.
+fn token(at: u32) -> u32 {
+    if at % 11 == 3 { IMAGE } else { super::token(at) }
+}
 
 /// The first orders of each run. The mover gets them only once. `Stage` gets them as rank 0, where the engine has it.
 fn first(rank: u32, pack: &str) -> [Order; 2] {
@@ -647,16 +652,18 @@ impl Run<'_> {
                 let holds = |part: &Rows| {
                     part.tables.iter().flatten().all(|page| seen.mapped.contains(&(page / SLAB)))
                 };
-                let is_image = |part: &Rows| part.tokens.iter().chain(&part.drafts).any(|&token| token == IMAGE);
                 add(of().any(|(part, _)| short(part)), "a table without a page for each entry");
                 add(of().any(|(part, _)| !holds(part)), "a page without memory");
-                add(of().any(|(part, _)| is_image(part)), "a row of an image, with nothing in it");
                 let left = |(part, asked): (&Rows, &Asked)| {
                     let known = seen.slot(part.slot);
                     known.whole > known.length && (decodes || asked.prompt < known.whole)
                 };
                 add(of().any(left), "rows are left out above that this prompt needs");
                 add(of().any(|(part, _)| !seen.slot(part.slot).window), state);
+                let alone = |part: &Rows| {
+                    seen.slot(part.slot).last < part.from.min(BEFORE as u32) && part.tokens.first() == Some(&IMAGE)
+                };
+                add(of().any(|(part, _)| alone(part)), "a first token that looks up nothing before it, as 129264 does");
                 let other = self.half.as_ref().is_some_and(|(_, old)| work.from > 0 && *old != *asked);
                 add(other, "a chunk that goes on as part of another prompt");
                 let end = |(part, asked): (&Rows, &Asked)| part.from + part.len() as u32 >= asked.prompt;
@@ -728,6 +735,13 @@ impl Run<'_> {
 
     fn taken(&mut self, given: &Given) -> Result<()> {
         if let (Order::Run { work: words, .. }, Some((work, asked))) = (&given.order, &given.work) {
+            let kind = if work.kind == Kind::Decode as u32 { "that decodes" } else { "of a prompt" };
+            if work.parts.iter().any(|part| part.tokens.contains(&IMAGE)) {
+                self.count(format!("both take a pass {kind} with {IMAGE}"));
+            }
+            if work.parts.iter().any(|part| part.drafts.contains(&IMAGE)) {
+                self.count(format!("both take a pass {kind} with {IMAGE} as a draft"));
+            }
             self.known.follow(words)?;
             for part in &work.parts {
                 self.tables.insert(part.slot, part.tables.clone());
@@ -802,7 +816,6 @@ fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, 
 
 /// All runs. It fails if one of them does.
 pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, seed: u64) -> Result<()> {
-    leave_out_what_is_missing();
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
         move |device: &Device, _: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {

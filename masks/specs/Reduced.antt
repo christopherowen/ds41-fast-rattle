@@ -1,0 +1,33 @@
+from Rattle.masks.specs.Faults use reduced_score
+from Rattle.masks.types use fault-Fault as Fault, fault-Score as Score, session-Session as Session, session-Decision as Decision
+from Rattle.masks.specs.Sessions use committed
+from Prim.Native.Nat use ℕ, ◌*◌
+from Rattle.wire.specs use wide
+from native.Bool use eqb, ltb
+from native.List use length, get_or, drop
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev pub fits_rows : ℕ → ℕ → Bool
+fits_rows size expected = ltb expected 193 && eqb size (3 * expected)
+
+abbrev pub read_row : List ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+read_row words expected index =
+    let rest = drop (3 * index) words in
+    cond (fits_rows (length words) expected && ltb index expected) (some (get_or rest 0 0, wide rest 1)) none
+
+abbrev pub consistent_score : ℕ → Score → Bool
+consistent_score token Score.Valid = ltb token 129280
+consistent_score token _ = eqb token 4294967295
+
+abbrev pub row_consistent : ℕ → ℕ → Bool
+row_consistent token bits = consistent_score token (reduced_score bits)
+
+abbrev pub validated : Option (ℕ × ℕ) → Option (ℕ × ℕ)
+validated none = none
+validated (some (t , b)) = cond (row_consistent t b) (some (t , b)) none
+
+abbrev pub decide : List (List ℕ) → ℕ → Session → Option ℕ → Fault → Bool → ℕ → Option (ℕ × ℕ) → Option Decision
+decide _ _ _ _ _ _ _ none = none
+decide v end s d prior i left (some (t , b)) = some (committed v end s d prior i b t left)

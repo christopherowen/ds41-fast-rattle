@@ -132,6 +132,8 @@ def _(rng, ratio, wide, both, keep, n=5):
 def _(rng, n=9): return dict(page=i32(3, 1), keys=key_pages(rng, 5)), Call('rt_repack_index_prefix_kernel', n, 128, ['page', 'keys']), Call('repack_keys', n, 128, [Slice('page'), Slice('keys')])
 
 # ---------------------------------------------------------------- verify.rs
+# What `named.py` finds in both kernels that draw a token.
+NOISE = 'the port takes each logarithm in f32 first, for a bound that spares it tokens that can\'t win. Every sum of the C++ has its partner'
 LESS = 'ptxas 13.5.79 fuses each scaled logit with the logarithm taken from it, in both kernels, and no other product: without that pair the machine code has one DFMA less'
 LEFT = 'ptxas 13.5.79 fuses each scaled chance with the one taken from it, in both kernels, and leaves the mass outside apart'
 SHARE = np.dtype([('most', 'f8'), ('sum', 'f8'), ('logit', 'f8'), ('found', 'i4'), ('pad', 'i4')])
@@ -181,7 +183,7 @@ def _(rng, parts, n=12):
     return b, Call('rt_sharded_logsumexp_and_tok_final_kernel', n, 1, ['parts', 'rows', n, parts]), Call('sum_parts', n, 1, [Slice('parts', n * parts), Slice('rows', n), parts])
 
 
-@test('draw_part', fused=LESS, cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False), dict(kinds=True, moments=False, n=120, width=600, parts=1)], flips=16)
+@test('draw_part', fused=LESS, named=NOISE, cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False), dict(kinds=True, moments=False, n=120, width=600, parts=1)], flips=16)
 def _(rng, kinds, moments, n=8, width=2560, parts=8):
     a, b = logits(rng, 6, width); more = n - 8; rows, drafts, by, draft_by = np.append(i32(0, 5, 3, 1, 2, 5, 4, 3), rng.integers(0, 6, more).astype(np.int32)), np.append(i32(0, 5, 3, -1, 2, 5, 4, 1), rng.integers(0, 6, more).astype(np.int32)), 1 / np.append([1, 0.7, 0.3, 1.3, 0.02, 0.9, 1.1, 0.7], rng.uniform(0.6, 1.4, more)), 1 / np.append([1, 0.6, 1, 1, 0.8, 0.8, 1.2, 0.7], rng.uniform(0.6, 1.4, more))
     z = [np.array([log_z(x[max(r, 0)], t) for r, t in zip(k, ts)]) for x, k, ts in ((a, rows, by), (b, drafts, draft_by))]
@@ -233,7 +235,7 @@ def support(rng, tokens, siblings=2):
     n = len(tokens); chances = rng.dirichlet(np.ones(n) * 0.4, 2) + 1e-9; it = records(SUPPORT, 1, count=n, depth=2, primary=tokens[0], siblings=siblings); it['tokens'] = -1; it['tokens'][0, :n] = tokens; it['chances'][0, :, :n] = chances; it['place'] = [1, 2]; it['sibling'] = tokens[1:3]; return it
 
 
-@test('fork_part', cases=[dict(kind=0), dict(kind=1), dict(kind=2), dict(kind=0, bad=True), *[dict(kind=1, width=300 + k, parts=1, share=k / 50) for k in range(1, 50)]], flips=16)
+@test('fork_part', cases=[dict(kind=0), dict(kind=1), dict(kind=2), dict(kind=0, bad=True), *[dict(kind=1, width=300 + k, parts=1, share=k / 50) for k in range(1, 50)]], flips=16, named=NOISE)
 def _(rng, kind, bad=False, width=2560, parts=8, share=0.4):
     a, b = logits(rng, 3, width); near = b[2] if kind == 1 else a[1]; named = FIRST + int(np.nanargmax(np.where(np.isfinite(near), near, np.nan))); drawn = -2 if kind == 2 else 2; by, draft_by = 1 / 0.7, 1 / 1.1
     it = dict(logits=a, draft=b, w=np.array([-rng.uniform(0.05, 1.5), 5]), p=np.array([log_z(a[1], by), 5]), q=np.array([log_z(b[2], draft_by), 5]), support=support(rng, FIRST + rng.permutation(width + 40)[:20]), parts=junk(rng, (parts, FORK.itemsize), np.uint8)); seed, at = int(rng.integers(0, 2**62)), int(rng.integers(0, 2**33))
@@ -653,7 +655,6 @@ def groups(name, cpp):
 
 
 test('project_groups', cases=[dict(m=130, k=64), dict(m=77, k=128, n=256), dict(m=1040, k=192, count=1), dict(m=5, k=320)])(groups('project_groups', WIDE.format('true, false, false, false')))
-test('project_groups_once', cases=[dict(m=130, k=64), dict(m=70, k=256)])(groups('project_groups_once', WIDE.format('true, false, false, true')))
 test('project_groups_narrow', cases=SMALL)(groups('project_groups_narrow', None))
 
 

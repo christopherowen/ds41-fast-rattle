@@ -141,7 +141,7 @@ merges_of names texts pairs = cond (ltb (length pairs) 4294967295) (with_merges 
 
 -- ## The vocabulary
 
-abbrev pub load : (texts specials : List Listed) → List Pair → Result (Loaded (List Merge)) Wrong
+abbrev pub load : (texts specials : List Listed) → List Pair → Result (Loaded (List Merge) (List Listed)) Wrong
 load texts specials pairs =
     and_then (named specials texts) (λ names.
       and_then (starts_of names texts) (λ starts.

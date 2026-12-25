@@ -8,13 +8,15 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Result};
 use crate::kernels::Kernels;
+use crate::long::experts::PIPED;
 use crate::memory::{Fixed, Place, Table};
 use crate::model::{
     CHOOSERS, DRAFT_EXPERTS, DRAFT_LAYERS, ENGRAM_LAYERS, EXPERTS, HEAD_ROWS, HEAD_WIDTH, HEADS, HIDDEN, INNER, LAYERS,
     RANKS, SCALED, SOURCES, VOCABULARY, halves,
 };
-use crate::pack::{Kind, Pack, row_starts, rows};
+use crate::pack::{ExpertFile, Kind, Pack, row_starts, rows};
 use crate::tiles::Tile;
+use std::path::Path;
 
 /// A matrix in fp8, with a scale for each 32 x 32 of it.
 pub struct Fp8 {
@@ -48,7 +50,7 @@ pub struct Attention {
 pub struct Compressor {
     pub keys: Fixed<u16>,
     pub norm: Fixed<u16>,
-    /// How two tokens are weighed that share an entry.
+    /// One score per token or a separate score for each of the 512 key channels.
     pub gate: Option<Fixed<u16>>,
     pub index_keys: Fixed<u16>,
     pub index_norm: Fixed<u16>,
@@ -85,13 +87,26 @@ pub struct Experts {
     pub narrow_tiles: Option<Fixed<[u64; 16]>>,
 }
 
-pub struct FeedForward {
+/// A paged layer has the same scale and row tables, but no weight pointers or tile descriptors.
+/// Only the eager type can go to the existing passes and graphs.
+pub struct Scales {
+    pub scales: Table<u8>,
+    pub rows: Table<u32>,
+}
+
+pub struct PagedExperts {
+    pub w1: Scales,
+    pub w3: Scales,
+    pub w2: Scales,
+}
+
+pub struct FeedForward<E = Experts> {
     pub gate: Fixed<u16>,
     pub bias: Fixed<f32>,
     /// The bias for tokens of images.
     pub image_bias: Option<Fixed<f32>>,
     pub shared: Shared,
-    pub experts: Experts,
+    pub experts: E,
 }
 
 /// Four weights for each number of a row, one for each stream.
@@ -103,13 +118,13 @@ pub struct Engram {
     pub table: Fp8,
 }
 
-pub struct Layer {
+pub struct Layer<E = Experts> {
     pub attention_mix: Mix,
     pub forward_mix: Mix,
     pub attention: Attention,
     pub compressor: Option<Compressor>,
     pub chooser: Option<Chooser>,
-    pub forward: FeedForward,
+    pub forward: FeedForward<E>,
     pub engram: Option<Engram>,
 }
 
@@ -140,24 +155,49 @@ pub struct PackedHead {
     pub finer: Fixed<f32>,
 }
 
-pub struct Weights {
+pub struct Weights<E = Experts> {
     pub rank: usize,
     pub embed: Fixed<u16>,
     pub norm: Fixed<u16>,
     pub head: Fixed<u16>,
-    pub layers: Vec<Layer>,
+    pub layers: Vec<Layer<E>>,
     pub draft: Draft,
     pub packed_head: PackedHead,
 }
 
 impl Weights {
-    /// `bind_from_pack` and `build_lmhead_g16_from_bf16`.
-    pub fn bind(pack: &Pack, kernels: &Kernels) -> Result<Self> {
+    /// For passes of up to `most` rows. `bind_from_pack` and `build_lmhead_g16_from_bf16`.
+    pub fn bind(pack: &Pack, kernels: &Kernels, most: usize) -> Result<Self> {
+        let bound = Self::bind_with(pack, kernels, bind_experts)?;
+        if let Some(plain) = bound.layers.iter().position(|layer| layer.forward.experts.narrow_tiles.is_none()) {
+            check!(most < PIPED, "passes of {PIPED} rows need experts with coded scales, and layer {plain} has others. \
+                                  Load it for fewer rows than that");
+        }
+        Ok(bound)
+    }
+}
+
+impl Weights<PagedExperts> {
+    /// Bind the model with main routed FP4 weights on disk. Draft experts stay eager.
+    /// This checks the entire expert directory before allocating the resident pack.
+    pub fn load_paged(device: &Device, kernels: &Kernels, path: &Path, rank: usize) -> Result<(Self, ExpertFile)> {
+        let file = ExpertFile::open(path, rank, RANKS)?;
+        file.whole()?;
+        let (pack, file) = Pack::resident_from(device, file)?;
+        let weights = Self::bind_with(&pack, kernels, |pack, prefix, count| bind_scales(pack, prefix, count, INNER))?;
+        Ok((weights, file))
+    }
+}
+
+type Bind<E> = fn(&Pack, &str, usize) -> Result<E>;
+
+impl<E> Weights<E> {
+    fn bind_with(pack: &Pack, kernels: &Kernels, bind: Bind<E>) -> Result<Self> {
         check!(pack.ranks == RANKS, "the pack is for {} ranks, and not for {RANKS}", pack.ranks);
         let embed = pack.tensor("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?;
         let norm = pack.tensor("norm.weight", Kind::Bf16, &[HIDDEN])?;
         let head = pack.tensor("head.weight", Kind::Bf16, &[HEAD_ROWS, HIDDEN])?;
-        let layers = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer)).collect::<Result<_>>()?;
+        let layers = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer, bind)).collect::<Result<_>>()?;
         let draft = bind_draft(pack)?;
         let packed_head = pack_head(pack.device(), kernels, &head)?;
         Ok(Self { rank: pack.rank, embed, norm, head, layers, draft, packed_head })
@@ -200,7 +240,7 @@ fn attention(pack: &Pack, layer: &str) -> Result<Attention> {
     })
 }
 
-fn feed_forward(pack: &Pack, layer: &str, experts: usize) -> Result<FeedForward> {
+fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, bind: Bind<E>) -> Result<FeedForward<E>> {
     let at = |name: &str| format!("{layer}ffn.{name}");
     let image = at("gate.bias_vl");
     Ok(FeedForward {
@@ -212,7 +252,7 @@ fn feed_forward(pack: &Pack, layer: &str, experts: usize) -> Result<FeedForward>
             w3: fp8(pack, &at("shared_experts.w3"), INNER, HIDDEN)?,
             w2: fp8(pack, &at("shared_experts.w2"), HIDDEN, INNER)?,
         },
-        experts: bind_experts(pack, &at("experts."), experts)?,
+        experts: bind(pack, &at("experts."), experts)?,
     })
 }
 
@@ -223,38 +263,50 @@ struct Found {
     scales: Vec<Place<u8>>,
     /// Where the rows of all experts start, one expert after the other.
     starts: Vec<u32>,
-    coded: usize,
 }
 
 impl Found {
-    fn add(&mut self, pack: &Pack, name: &str, rows: usize, columns: usize) -> Result<()> {
-        self.weights.push(pack.tensor::<u8>(&format!("{name}.weight"), Kind::Fp4, &[rows, columns / 2])?.place()?);
+    fn add_scale(&mut self, pack: &Pack, name: &str, rows: usize, columns: usize) -> Result<u32> {
         let (name, shape) = (format!("{name}.scale"), [rows, columns / SCALED]);
         let (scale, coded) = pack.scales(&name, shape)?;
         self.scales.push(scale.place()?);
         if coded {
-            self.coded += 1;
             let bytes = pack.device().get_now(&scale, ..)?;
             self.starts.extend(row_starts(&bytes, shape[0], shape[1]).during(&name)?);
         }
-        Ok(())
+        Ok(if coded { 5 } else { 3 })
     }
+}
+
+// Intermediate tables, in the order of uploads in bind_experts_with_prefix. Build weight tables
+// between row starts and scales only when the caller also supplies the weights.
+struct Tables {
+    found: [Found; 3],
+    weights: Vec<Table<u128>>,
+    scales: PagedExperts,
+    coded: bool,
 }
 
 /// `bind_experts_with_prefix`. The original can also do with experts of which only some have coded scales. No pack has
 /// that, and it is an error here.
-fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
+fn tables(pack: &Pack, prefix: &str, count: usize, inner: usize, eager: bool) -> Result<Tables> {
     let device = pack.device();
     // The original goes through the matrices in this order: w1, w3, w2.
-    let shapes = [("1", INNER, HIDDEN), ("3", INNER, HIDDEN), ("2", HIDDEN, INNER)];
+    let shapes = [("1", inner, HIDDEN), ("3", inner, HIDDEN), ("2", HIDDEN, inner)];
+    let mut kinds = Vec::new();
     let mut found: [Found; 3] = Default::default();
     for expert in 0..count {
         for (found, (which, rows, columns)) in found.iter_mut().zip(shapes) {
-            found.add(pack, &format!("{prefix}{expert}.w{which}"), rows, columns)?;
+            let name = format!("{prefix}{expert}.w{which}");
+            if eager {
+                let weight = pack.tensor::<u8>(&format!("{name}.weight"), Kind::Fp4, &[rows, columns / 2])?;
+                found.weights.push(weight.place()?);
+            }
+            kinds.push(found.add_scale(pack, &name, rows, columns)?);
         }
     }
-    let coded = found[0].coded > 0;
-    check!(found.iter().all(|found| found.coded == if coded { count } else { 0 }), "only some of `{prefix}` are coded");
+    let coded = mover_disk::rules::expert_scales(&kinds, count as u32)
+        .ok_or_else(|| crate::error::Error(format!("bad scale encodings for `{prefix}`")))?;
 
     let name = |what: String| format!("{prefix}{what}");
     let mut starts = Vec::new();
@@ -264,8 +316,10 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
         }
     }
     let mut weights = Vec::new();
-    for (found, (which, ..)) in found.iter().zip(shapes) {
-        weights.push(device.table(&name(format!("w{which}_at")), &found.weights)?);
+    if eager {
+        for (found, (which, ..)) in found.iter().zip(shapes) {
+            weights.push(device.table(&name(format!("w{which}_at")), &found.weights)?);
+        }
     }
     let mut scales = Vec::new();
     for (found, (which, ..)) in found.iter().zip(shapes) {
@@ -281,6 +335,23 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
         rows_at.push(device.table(&name(format!("s{which}_rows")), &places)?);
     }
 
+    let mut pairs = scales.into_iter().zip(rows_at);
+    let mut next = || {
+        let (scales, rows) = pairs.next().expect("each matrix has both tables");
+        Scales { scales, rows }
+    };
+    let scales = PagedExperts { w1: next(), w3: next(), w2: next() };
+    Ok(Tables { found, weights, scales, coded })
+}
+
+fn bind_scales(pack: &Pack, prefix: &str, count: usize, inner: usize) -> Result<PagedExperts> {
+    Ok(tables(pack, prefix, count, inner, false)?.scales)
+}
+
+fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
+    let Tables { found, weights, scales, coded } = tables(pack, prefix, count, INNER, true)?;
+    let device = pack.device();
+    let name = |what: String| format!("{prefix}{what}");
     let tiles = |found: &Found, rows: usize, columns: usize, tile: Tile| -> Result<Vec<[u64; 16]>> {
         found.weights.iter().map(|place| tile.of(place.address(), rows, columns / 2)).collect()
     };
@@ -300,27 +371,48 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
         narrow_tiles = Some(device.fixed(&name("w1_pipe_tiles".into()), &both)?);
     }
 
-    let (mut weights, mut scales, mut rows_at) = (weights.into_iter(), scales.into_iter(), rows_at.into_iter());
-    let mut next = |tiles| {
-        let (weights, scales, rows) = (weights.next(), scales.next(), rows_at.next());
-        let there = "each of the three matrices has its tables";
-        Matrices { weights: weights.expect(there), scales: scales.expect(there), rows: rows.expect(there), tiles }
+    let mut weights = weights.into_iter();
+    let mut next = |tiles, Scales { scales, rows }| {
+        let weights = weights.next().expect("each eager matrix has its weights");
+        Matrices { weights, scales, rows, tiles }
     };
     Ok(Experts {
-        w1: next(tiles_1_to.promise_fixed()),
-        w3: next(tiles_3_to.promise_fixed()),
-        w2: next(tiles_2),
+        w1: next(tiles_1_to.promise_fixed(), scales.w1),
+        w3: next(tiles_3_to.promise_fixed(), scales.w3),
+        w2: next(tiles_2, scales.w2),
         narrow_tiles,
     })
 }
 
-fn bind_layer(pack: &Pack, kernels: &Kernels, number: usize) -> Result<Layer> {
+fn gate_shape(shape: &[usize]) -> bool {
+    matches!(shape, [1 | HEAD_WIDTH, HIDDEN])
+}
+
+#[test]
+fn gate_shapes() {
+    for rows in [1, 512] {
+        assert!(gate_shape(&[rows, 5120]));
+        assert!(!gate_shape(&[rows, 5121]));
+        assert!(!gate_shape(&[rows, 5120, 1]));
+    }
+    for rows in [0, 2, 511, 513, usize::MAX] {
+        assert!(!gate_shape(&[rows, 5120]));
+    }
+    assert!(!gate_shape(&[5120]));
+}
+
+fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, bind: Bind<E>) -> Result<Layer<E>> {
     let layer = format!("layers.{number}.");
     let at = |name: &str| format!("{layer}attn.{name}");
     let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
     let attention = attention(pack, &layer)?;
     let compressor = if SOURCES.contains(&number) {
-        let gate = || pack.tensor(&at("compressor.wgate.weight"), Kind::Bf16, &[1, HIDDEN]);
+        let gate = || {
+            let name = at("compressor.wgate.weight");
+            let shape = pack.shape(&name)?;
+            check!(gate_shape(shape), "invalid compressor gate `{name}` of {shape:?}");
+            pack.tensor(&name, Kind::Bf16, shape)
+        };
         Some(Compressor {
             keys: pack.tensor(&at("compressor.wkv.weight"), Kind::Bf16, &[HEAD_WIDTH, HIDDEN])?,
             norm: pack.tensor(&at("compressor.norm.weight"), Kind::Bf16, &[HEAD_WIDTH])?,
@@ -339,7 +431,7 @@ fn bind_layer(pack: &Pack, kernels: &Kernels, number: usize) -> Result<Layer> {
     } else {
         None
     };
-    let forward = feed_forward(pack, &layer, EXPERTS)?;
+    let forward = feed_forward(pack, &layer, EXPERTS, bind)?;
     let engram =
         if ENGRAM_LAYERS.contains(&number) { Some(bind_engram(pack, kernels, &layer)?) } else { None };
     Ok(Layer { attention_mix, forward_mix, attention, compressor, chooser, forward, engram })
@@ -381,7 +473,7 @@ fn bind_draft(pack: &Pack) -> Result<Draft> {
     let layers = (0..DRAFT_LAYERS).map(|number| {
         let layer = format!("mtp.{number}.");
         let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
-        let (attention, forward) = (attention(pack, &layer)?, feed_forward(pack, &layer, DRAFT_EXPERTS)?);
+        let (attention, forward) = (attention(pack, &layer)?, feed_forward(pack, &layer, DRAFT_EXPERTS, bind_experts)?);
         Ok(DraftLayer { attention_mix, forward_mix, attention, forward })
     });
     Ok(Draft {

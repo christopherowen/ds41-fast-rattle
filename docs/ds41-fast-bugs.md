@@ -415,12 +415,14 @@ The port does the same for now, so that both can be compared.
 
 ## 35. Small ones
 
-Most of these were found by reading. None of them makes an answer wrong with the default settings.
+Most of these were found by reading. The first could affect answers even with the default settings if one rank keeps an old pack. The others don't make an answer wrong with the default settings.
 
 | Where | What |
 |---|---|
+| `pack/pack_model_1214.py:339-342`, `src/engine/14_c_api.cuh:840-844`, `include/ds41_startup_agree.hpp:470` | **Confirmed for the startup comparison.** A stale rank pack passes if the checkpoints have the same index and tensor count. Only those two inputs enter the pack comparison. Packed `norm.weight` twice with the same index, once with ones and once with twos. Both passed the loader's checksums. With the other fields fixed, `verify_cluster_agreement` accepted replacing rank 1 with the second pack. A newline added to the index made it refuse. A full run on mixed weights wasn't tried. Comparing the local tensor table with the common manifest catches the substitution, as do the checksums after copying |
 | `src/runtime/34_eagle3.cuh:590` | Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
 | `include/ds41_nvme_kv_store.hpp:570` | `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
+| `include/ds41_dspark_b3_adapter.hpp:82` | `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
 | `include/ds41_dspark_svd_head.cuh:706` | Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
 | `include/ds41_dspark_diet_cuda.cuh:1153` | **Fixed** in `f3b6f71` (v0.16.0), as 8. The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
 | `include/ds41_dspark_diet_cuda.cuh:1418` | Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
@@ -455,12 +457,15 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/runtime/32_dspark_draft.cuh:331` | If there is no memory for the INT8 head of the drafter, the reason is dropped, and this rank takes the BF16 head. Each draft tries it again. The line at the start says `int8` all the same, since it only looks at the settings (`src/engine/14_c_api.cuh:1520`) |
 | `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
 | `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
+| `include/ds41_z2b_mxfp8_cuda.cuh:2757`, `:2931`, `src/runtime/25_attention.cuh:1679`, `src/runtime/26_moe.cuh:437`, `src/runtime/31_dspark_body.cuh:331` | **Confirmed** with the counts of the real weights. For up to 16 rows, the kernels for packed weights only take a matrix in which no eight rows need more than 640 words for their rarer exponents, or 320 in the `w2` of the shared experts. If one has more, its rank takes the kernel for plain weights, and nothing is printed. With the published weights that is so for the `wq_b` of the index in all eight layers, on all ranks, with 717 to 1273 words. So in decode passes the packed copy of these is only read from 17 rows on. It is also so for five to seven of the 40 shared `w2`, others on each rank, from 9 rows on, and for two or three of the drafter's three `wq_b`. The plain kernels read 8 to 12 % more. How much time that costs ds41-fast isn't measured. The mover's kernels were timed alone, on the Sparks with the real matrices of all four ranks: the plain way took about 31 us instead of 25 for a matrix of the index, 20 to 21 instead of 16 for a `w2` from 9 rows on, and 44 instead of 40 for a `wq_b` of the drafter. Reckoned from these, the eight matrices of the index would make about 50 us in a decode pass. Neither a pass nor ds41-fast's own kernels were timed for it. The numbers stay right: the results have the same bytes both ways, so it doesn't matter either that one rank takes a layer packed and another one plain |
 | `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
 | `src/runtime/21_kv_pool.cuh:1093`, `:904` | A slot that took entries from another one has a note not to write these again (`arm_resume_redirect`, `:1682`). `reset_slot` removes the note (`:727`), and `truncate_slot` doesn't. `prepare_fork_slots` resets a slot only if it has tokens. So one that was cut to nothing before that would become a branch and still have the note, and what the branch writes at those positions would be lost without a word. No request brings that about. The engine cuts a slot to where the rows began that it checks, plus those that stay (`src/engine/12_step_tp4.cuh:5850`), or to a checkpoint, and neither is ever 0. Random orders found the same gap in the port. It is closed there, and `stage` refuses such a cut too |
 | `include/ds41_sparknet_transport.cuh:197` | Only with cables in a ring. `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` takes `24576x` for 24576, and a value above 1 MiB leaves the default in place without a word. If the ranks differ then, they do refuse to start |
 | `include/ds41_sparknet_transport.cuh:203`, `include/ds41_sparknet_config.hpp:78` | **Confirmed** by a comparison of 100,000 maps. If a name or an address in the map has a byte 0 in it, what follows is cut off without a word |
 | `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
 | `include/ds41_sparknet_transport.cuh:772` | The ranks don't compare their maps, and what doesn't fit in one of them is only a warning in the log. If two maps differ, the start fails later, with `ibv_modify_qp(RTR,mesh): Connection timed out`, which names neither a rank nor a card. The port tries each cable then, and says which one |
+| `include/ds41_gpu_direct_ring.hpp:2527`, `:2593`, `:3335`, `include/ds41_wormhole_roce.cuh:1474` | A kernel that waits for the ring reads `fault_cached`, waits, and writes 0 there if all went well. It would take back what a kernel on another stream has noted meanwhile. **Can't happen** in what the engine launches with the default settings, up to chunks of 16,384 rows: in recordings of 744 passes no two launches on different streams write this word at the same time. The ring's own word, `fault`, would still have it too, and the engine reads that one before it uses a pass's results. The port writes the 0 only where it waits for a send buffer |
+| `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048`, `:1067` | Only with `DS41_W2_DIRECT_MR_CDFP16=1`. If the head of a coded band is wrong, the kernel notes that in `fault_cached` alone, and nothing on the CPU reads that. The rank sends nothing more and says nothing, and the others stop after their time limit. So the log blames the wrong ranks |
 
 ## 36. A silent connection blocks the start
 
@@ -505,6 +510,29 @@ it. Each request has a thread of its own, so the others go on, with one core les
 
 A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
+## 39. After a fault of the ring, a long prompt can wait for good
+
+**Read, not seen.** Once the ring has a fault, its kernels return and leave the receive buffer as it is
+(`ds41_ring_unpack_allgather_bytes_wide_kernel`, `include/ds41_gpu_direct_ring.hpp:4963`). Prompts of 640 rows or more send each row's six
+experts that way. The buffer is `d_q_local`, which also holds queries of the attention. The kernels after the ring don't look at
+what is in it:
+
+- `rt_sp_unpack_moe_ag_kernel` (`src/runtime/03_device_mem_mma.cuh:277`) and `rt_cyclic4_unpack_moe_ag_kernel`
+  (`include/ds41_prefill_cyclic4_ced.cuh:508`) copy it.
+- From 7,168 rows on, `rt_moe_pack_csr_scatter_ab_packed_kernel` (`include/ds41_prefill_w1w3_warp_tma.cuh:271`) puts it into
+  the lists of the experts, and leaves out what is no expert (`:305`, `:322`).
+
+The second step of the experts then adds up a row's six parts one after the other, and each waits on the GPU until the
+one before it has been added (`include/ds41_prefill_w2_direct_mr.cuh:439`, `include/ds41_prefill_w2_l2reuse.cuh:710`,
+`include/ds41_prefill_opt.cuh:2389` and others). These loops have no time limit, and don't ask whether the ring has a fault.
+If the bytes say 384, or the same expert twice, a row lacks a part, and whoever needs it waits for good. The host only asks
+for the ring's fault after the pass, so it never gets there: the process has to be killed, and nobody learns the reason.
+
+A NaN can't cause this, since the router repairs its choice (`include/ds41_router_guard.cuh:53`).
+
+A fix: look at the six when they come. The port's kernels give a row with experts that no row can have the first six and
+weights of zero, and note it. So the pass ends, and then it fails with the ring's fault.
+
 ## Kernels that nothing launches
 
 This is dead code and no bug: it makes no output wrong. 117 of the kernels, with about 9,500 lines, are never launched
@@ -521,7 +549,7 @@ Two more are launched in the source, but nothing can get there. `rt_mhc_project_
 weren't split. With `DS41_MHC_ONTHEFLY_FP32=0` the start splits the weights of all layers, or it fails
 (`src/runtime/22_init_lifecycle.cuh:1565`), and with the default they aren't used. They stay out too.
 
-Kernels that only run with a switch that is off by default aren't here.
+Kernels that this model never reaches, and those that only a setting reaches, have tables of their own below.
 
 **T**: a test of ds41-fast launches it, so removing it means changing that test. **P**: `pack/build_svd_head.cu` does. **A**: the
 runtime sets its attributes at the start, and never launches it. **N**: it isn't in the library either.
@@ -563,4 +591,125 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
 | `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
-| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` (`:82`) does nothing. The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
+| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` does nothing, see [35](#35-small-ones). The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
+
+### Kernels that this model never reaches
+
+These have a launch, but it is for a size that DeepSeek-V4.1-Flash doesn't have on four ranks, or behind a choice that no
+caller makes. So no setting and no request gets there. It is dead code for this model only, and no bug: another model or another
+number of ranks could need some of it. The port had 66 kernels for them, and leaves them out since 25 December 2026. They
+aren't among the 117 above.
+
+How we know: each condition was read at the place that is named. Apart from that, all traces of ds41-fast were searched for
+these kernels, of each of the four ranks, alone and over cables, with made-up weights and with the sizes of the real ones, and
+so was the list of the kernels that run by default. None of them is there.
+
+| Kernel | Which of its variants | Why never here | Kernels in the port |
+| :--- | :--- | :--- | ---: |
+| `rt_moe_decode_w2_fast_p13c_kernel` (`include/ds41_decode_moe_opt.cuh:1564`), `rt_moe_decode_w2_wormhole_p15o_kernel` (`include/ds41_wormhole_roce.cuh:345`), `rt_moe_decode_w2_lpt_kernel` (`include/ds41_decode_moe_lpt.cuh:2927`), `rt_moe_decode_lpt_fused_kernel` (`:3518`) | those for 512 inner columns | An expert has 2304 inner columns, so a rank has 576 | 28 |
+| `z2b_mxfp8_decode_coop4_kernel` (`include/ds41_z2b_mxfp8_cuda.cuh:1007`) | all | For packed matrices of up to 1,152 rows (`:2502`). Only those with 4,096 rows or more are packed (`include/ds41_z2b_mxfp8.hpp:190`), or 2,048 for `wo_a`, which has a kernel of its own | 8 |
+| `z2b_mxfp8_decode_seq16_kernel` (`include/ds41_z2b_mxfp8_cuda.cuh:822`) | for 9 to 16 rows of input | Only if `force_mode` asks for it (`:2348`, `:2502`), and no caller does | 2 |
+| `z2b_mxfp8_decode_seq16_kernel`, `z2b_mxfp8_decode_wide_allwarp_kernel` (`:1165`) | for up to 16 rows of input and an odd number of panels of 64 columns | Only the shared expert's `w2` has an odd number, and it has kernels of its own for up to 16 rows (`:2907`) | 6 |
+| `z2b_mxfp8_decode_wide_allwarp_kernel` | with one or two warps for 17 rows of input and more, and with two for up to 16 | For matrices of up to 2,048 rows (`:2372`), which aren't packed as above, or for more than 48 rows of input, which never go there (`include/ds41_z2b_runtime_bridge.cuh:149`) | 16 |
+| `wide` (`include/ds41_z2b_mxfp8.cuh:153`), `coop8` (`:64`) | `wide` for 1,280, 2,048 and 4,096 columns, `coop8` for 5,120 | Only the shared expert's `w2` goes there, which has 576 columns (`include/ds41_z2b_runtime_bridge.cuh:134`) | 4 |
+| `rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel` (`include/ds41_prefill_tma.cuh:1604`) | all | For shared experts of 1,024 columns or more on a rank (`:120`), and here they are 576. That holds for each value of `DS41_PREFILL_TMA` | 1 |
+| `rt_prefill_mxfp8_128x128_k64_s3_kernel` (`include/ds41_prefill_attn_opt.cuh:214`) | the one that evicts what it has read | Only with `a_evict_first` (`:1875`), which is off, and all five callers leave it so | 1 |
+
+One more isn't reached either: `rt_linear_mxfp8_gemv_kernel` (`src/runtime/07_linear_mxfp8.cuh:11`) is for a matrix whose sides
+aren't multiples of 32, or whose weights don't start at a multiple of 16 bytes (`:1144`). All matrices that go this way have
+sides that are multiples of 32, and a pack starts each tensor at a multiple of 256 bytes (`pack/ds41_pack.py:25`).
+The port still has it, as `coded_one` and `coded_one_bf16`.
+
+### Kernels that only a setting reaches
+
+They run if somebody sets one of these, so they aren't dead. Each is off by default, or on by default if the table says `=0`.
+The port has 691 kernels for them, and doesn't launch them yet. `kernels/unlaunched.txt` has their names.
+
+| Setting | Read at | Kernels in the port |
+| :--- | :--- | ---: |
+| `DS41_BATCH_INVARIANT_EXACT=0` | `src/runtime/25_attention.cuh:1656`, `src/runtime/26_moe.cuh:570`, `src/runtime/27_layer_forward.cuh:261` | 55 |
+| `DS41_C1_GPU_PIPELINE=1` | `include/ds41_c1_gpu_pipeline.cuh:29` | 4 |
+| `DS41_DECODE_STAGE_PROF` | `src/runtime/22_init_lifecycle.cuh:627` | 1 |
+| `DS41_DECODE_STAGE_PROF` with `DS41_P38A_PROF=1` | `include/ds41_decode_ar_overlap.hpp:16` | 3 |
+| `DS41_GATE_SEP=1` | `src/runtime/02_env_flags.cuh:157` | 1 |
+| `DS41_RING_DIRECT=0` | `src/engine/06_cluster_mesh.cuh:99` | 10 |
+| `DS41_C1_RDMA_STRIPE=1` | `include/ds41_wormhole_roce.hpp:154` | 5 |
+| `DS41_GLP_*` with a file | `include/ds41_glp.hpp:108` | 9 |
+| `DS41_P41A_MHC_TERMS=1` | `include/ds41_mhc_behind_ar.hpp:652` | 1 |
+| `DS41_MHC_ONTHEFLY_FP32=0` | `include/ds41_mhc_behind_ar.hpp:101` | 8 |
+| `DS41_MHC_ONTHEFLY_FP32=0` with `DS41_PREFILL_MHC_P13E=0` | the same, `src/runtime/02_env_flags.cuh:197` | 2 |
+| `DS41_PREFILL_MHC64=1` | `include/ds41_prefill_mhc64.cuh:25` | 4 |
+| `DS41_PREFILL_MHC_P13E=0` | `src/runtime/02_env_flags.cuh:197` | 2 |
+| `DS41_PREFILL_MHC_SKIP_H4B=0` | `src/runtime/02_env_flags.cuh:207` | 4 |
+| `DS41_PREFILL_MHC_P21B=0` | `include/ds41_prefill_mhc_direct_ag.cuh:60` | 1 |
+| `DS41_PREFILL_MHC_DIRECT_MOE_AG=0` | `src/runtime/02_env_flags.cuh:208` | 1 |
+| `DS41_ROUTER_SHARED_LDG256=0` | `include/ds41_router_l2_prefetch.hpp:94` | 2 |
+| `DS41_PDL_FUSED_EPILOGUE=0` | `src/engine/06_cluster_mesh.cuh:9542` | 5 |
+| `DS41_PDL_FUSED_EPILOGUE=0` with `DS41_DECODE_FUSED=0` | `src/runtime/27_layer_forward.cuh:1234` | 1 |
+| `DS41_ENGRAM_GATE_FAST=0` | `src/runtime/02_env_flags.cuh:97` | 1 |
+| `DS41_P41B_DENSE=0` or `=1` | `include/ds41_decode_fused.cuh:116` | 24 |
+| `DS41_BINV_COSCHED_ROUTER_SHARED=0` | `include/ds41_decode_fused.cuh:184` | 3 |
+| `DS41_DECODE_MOE_LPT=0` or `DS41_DECODE_MOE_LPT_MODE` | `include/ds41_decode_moe_lpt.cuh:166`, `:246` | 22 |
+| `DS41_C1_MOE_PDL_REDASYNC=0` or `DS41_DECODE_M32_FAST`, or if such a launch fails | `include/ds41_decode_moe_lpt.cuh:347`, `include/ds41_decode_m32_fast.hpp:139` | 16 |
+| `DS41_WORMHOLE_LOW_M=1` | `src/runtime/02_env_flags.cuh:275` | 3 |
+| `DS41_DECODE_FUSED=0` or `DS41_TC_DECODE_GEMV=0` | `include/ds41_mhc_sharded.hpp:224` | 10 |
+| `DS41_TC_DECODE_GEMV=0` | `src/runtime/02_env_flags.cuh:89`, `src/runtime/07_linear_mxfp8.cuh:1151` | 10 |
+| `DS41_DECODE_MOE_OPT=0` | `src/runtime/02_env_flags.cuh:278` | 11 |
+| `DS41_CERT_INT8_ROUTER=1` | `include/ds41_router_l2_prefetch.hpp:184` | 21 |
+| `DS41_Z2B_P37D_SHARED_W2=0` | `include/ds41_z2b_runtime_bridge.cuh:101` | 4 |
+| `DS41_DSPARK_MOE_M3_PDL=0` | `include/ds41_dspark_moe_m3_pdl.hpp:175` | 1 |
+| `DS41_DECODE_PDL=0` | `include/ds41_decode_fused.cuh:67` | 44 |
+| `DS41_ATTN_SERIAL3_M16=1` | `src/runtime/02_env_flags.cuh:171` | 4 |
+| `DS41_LONGCTX_OPT=0` | `src/runtime/02_env_flags.cuh:92` | 9 |
+| `DS41_SPEC_VERIFY_MODE=token` or `=block` | `include/ds41_block_verify.hpp:178` | 12 |
+| `DS41_PB_CERT_BV=1` | `src/runtime/02_env_flags.cuh:293` | 20 |
+| `DS41_LMHEAD_G16=0` | `include/ds41_lmhead_g16_rt.hpp:39` | 25 |
+| `DS41_LMHEAD_G16_WARPS` | `include/ds41_lmhead_g16_rt.hpp:54` | 4 |
+| `DS41_DSPARK_HEAD_G16=1` | `include/ds41_dspark_head_g16.hpp:52` | 8 |
+| `DS41_CERT_SPLIT_NIBBLE` and its kind | `src/runtime/02_env_flags.cuh:113` to `:139` | 7 |
+| `DS41_DSPARK_DIRECT_MR=0` | `include/ds41_dspark_diet.hpp:131` | 3 |
+| `DS41_DSPARK_FAST_P17F=0` | `include/ds41_dspark_fast_body.cuh:77` | 8 |
+| `DS41_HYBRID_TOPRACE=1` | `include/ds41_gumbel_top8_switch.hpp:253` | 1 |
+| `DS41_GSAMPLE_TOP8=0` or `DS41_GUMBEL_TOP8_SWITCH=0` | `include/ds41_gumbel_top8_switch.hpp:231`, `:234` | 7 |
+| `DS41_DSPARK_OVERRIDE_PACK`, a pack with a refiner | `src/runtime/22_init_lifecycle.cuh:2128` | 46 |
+| `DS41_DSPARK_OVERRIDE_PACK` or `DS41_DSPARK_MARKOV_OVERRIDE`, a pack whose table of the last token is wider than 256 | `src/runtime/22_init_lifecycle.cuh:2128` | 20 |
+| `DS41_DSPARK_B2_ADAPTER` | `src/runtime/22_init_lifecycle.cuh:2138` | 1 |
+| `DS41_DSPARK_GUMBEL_1AG=1` and `DS41_DSPARK_MK_SHORTLIST_1AG=1` | `include/ds41_dspark_gumbel_1ag.hpp:17`, `include/ds41_dspark_diet.hpp:93` | 6 |
+| `DS41_DSPARK_DENSE_FP4=1` | `include/ds41_dspark_diet.hpp:126` | 25 |
+| `DS41_DSPARK_SVD_HEAD=1` | `include/ds41_dspark_svd_head.cuh:107` | 33 |
+| `DS41_DSPARK_INT4_HEAD=1` | `src/runtime/02_env_flags.cuh:103` | 12 |
+| `DS41_DSPARK_RES16_ADAPTER` | `include/ds41_res16_adapter.hpp:380` | 5 |
+| `DS41_EAGLE3_PATH` | `src/engine/14_c_api.cuh:691` | 21 |
+| `DS41_OCO_LOGIT_TEMP=1` | `include/ds41_oco_sam_hfd.hpp:197` | 1 |
+| `DS41_SAM_SOFT_PRIOR=1` | `include/ds41_oco_sam_hfd.hpp:512` | 2 |
+| `DS41_PROPOSAL_CALIBRATE=1` | `src/engine/10_step_common.cuh:126` | 3 |
+| `DS41_PROPOSAL_CALIBRATE=1` with `DS41_SPEC_VERIFY_MODE=block` | `src/engine/12_step_tp4.cuh:2945` | 7 |
+| `DS41_HFD_FASTWEIGHTS` with room for it, which 64 slots don't have | `include/ds41_hfd_fastweights.hpp:82` | 7 |
+| The same with `DS41_SPEC_VERIFY_MODE=block` | `src/runtime/33_verify.cuh:1643`, `:1934` | 3 |
+| `DS41_DSPARK_HEAD_PACKED5=0` | `include/ds41_dspark_packed_head.hpp:17` | 8 |
+| `DS41_DSPARK_MTP2_DEMAND_PRUNE=0` | `src/runtime/32_dspark_draft.cuh:852` | 1 |
+| `DS41_PREFILL_PAIRED_32K_W1W3=1` | `include/ds41_prefill_paired_32k.hpp:64` | 3 |
+| `DS41_PREFILL_DISCARD_L2=1` | `src/runtime/02_env_flags.cuh:249` | 1 |
+| `DS41_PREFILL_W1W3_M96=1` | `src/runtime/02_env_flags.cuh:233` | 1 |
+| `DS41_PREFILL_W1W3_P16A=1` | `src/runtime/02_env_flags.cuh:239` | 3 |
+| `DS41_CDFP16_RS=1` | `src/engine/06_cluster_mesh.cuh:150` | 14 |
+| `DS41_W2_DIRECT_MR_CDFP16=1` | `include/ds41_prefill_w2_cdfp16_plan.hpp:62` | 14 |
+| `DS41_W2_P42A_RESW2=1` | `include/ds41_prefill_w2_resw2.cuh:39` | 1 |
+| `DS41_W2_ZIPF_INTERLEAVE=1` | `src/runtime/02_env_flags.cuh:270` | 1 |
+| `DS41_W2_DUAL_MB_REUSE=1` or `DS41_W2_P24A_DUAL_MB=1` | `include/ds41_prefill_w2_dual_mb_plan.hpp:9`, `:14` | 3 |
+| `DS41_PREFILL_DIGEST=1` | `src/engine/09_engine_state.cuh:14` | 2 |
+| `DS41_PREFILL_OPT=0` | `include/ds41_prefill_opt.cuh:38` | 6 |
+| `DS41_CED_W2_P24B=0` | `include/ds41_ced_w2_tiled.cuh:56` | 5 |
+| `DS41_DEC_CQSP64=1` | `include/ds41_prefill_cqsp64_enc.cuh:178` | 1 |
+| `DS41_SP_WO_A2A=0` | `src/engine/07_engram_store.cuh:562` | 4 |
+| `DS41_L20_CKPT=1` | `src/runtime/29_decode_forward.cuh:2964` | 1 |
+| `DS41_PREFILL_WOB_REGCKPT=0` | `include/ds41_prefill_tma.cuh:93` | 2 |
+| `DS41_PREFILL_TMA=0` | `include/ds41_prefill_tma.cuh:80` | 1 |
+| `DS41_PREFILL_TMA=2` | `include/ds41_prefill_tma.cuh:128` | 1 |
+| `DS41_PREFILL_MOE_TMA_W1W3=1` or `DS41_PREFILL_MOE_TMA_W2=1` | `include/ds41_prefill_moe_tma.cuh:72` | 2 |
+| `DS41_PREFILL_MOE_P13C_MAX_M` above 768 | `include/ds41_prefill_cyclic4_ced.cuh:183` | 1 |
+| `DS41_PREFILL_ATTN_OPT=0` | `src/runtime/02_env_flags.cuh:192` | 20 |
+| `DS41_PREFILL_CUBLASLT=0`, or if cuBLASLt has no plan | `include/ds41_prefill_opt.cuh:47` | 6 |
+
+Four more settings make ds41-fast do what it also does when it runs out of memory: `DS41_Z2B_MXFP8=0`, `DS41_DSPARK_MK_INT8=0`,
+`DS41_DSPARK_HEAD_PACKED7=0` and `DS41_DSPARK_BODY_OPT=0`. Their kernels aren't counted here. The list has them under `missing`.

@@ -5,7 +5,7 @@ ghost { from Rattle.serve.specs.Right use Right };
 ghost { from Rattle.accept.specs use Model };
 ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, start_at };
 ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
-ghost { from Rattle.pool.specs.Cells use Cells, Rows };
+ghost { from Rattle.pool.specs.Cells use Beside, Cells, Rows };
 ghost { from Rattle.pool.specs.Slots use pages };
 
 use crate::Engine;
@@ -43,8 +43,10 @@ impl Engine {
             × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
-            → Right model rows cells self.new
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old
+            → Beside slab self.old.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new
         }
     {
         self.memory.add_slab(slab)
@@ -61,8 +63,10 @@ impl Engine {
             × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
-            → Right model rows cells self.new
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old
+            → Beside slab self.old.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new
         }
     {
         self.memory.take_slab(slab)

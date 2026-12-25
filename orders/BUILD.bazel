@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "orders",
     deps = [
+        "//masks",
         "//wire",
         "@rattle//library/std",
     ],

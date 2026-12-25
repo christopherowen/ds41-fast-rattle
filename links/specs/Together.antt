@@ -3,6 +3,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.links.specs.Round use Closes, Fits, Passed, Talks, next, part
 from Rattle.links.specs.Frame use frame_bytes
+from Rattle.links.specs.Talk use State
 from Rattle.links.specs.Votes use verdict_of, vote_word
 from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
 from Rattle.std.specs.System.Io use Exchange
@@ -59,7 +60,7 @@ is_none (some _) = false
 -- What a rank's calls in a round show. Afterwards it may have closed its links.
 abbrev pub Shows : (deadline : ℕ) → Links → (passed : List Passed) → (before after : List Exchange) → Type 0
 Shows deadline links passed before after =
-    (middle : List Exchange) × Talks deadline before passed middle
+    (middle : List Exchange) × (state : State) × Talks deadline before passed middle state
     × ((middle ≡ after) ⊎ Closes links.sockets middle after)
 
 -- A message went out, or the beginning of one if the round didn't get further.

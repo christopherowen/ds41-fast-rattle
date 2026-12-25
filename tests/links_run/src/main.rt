@@ -5,8 +5,9 @@
 //!
 //! 0, the letters of a list of ranks: 1 and for each its address and port in five numbers, or 0.
 //! 1, a time, the job in two numbers, the transport, the rank, the count of ranks and of layers, the address and port
-//! of rank 0 in five numbers, and the 16 of the agreement: 0 if all are there and agree, 1 and the ranks that a problem
-//! names, or 2.
+//! of rank 0 in five numbers, and the 16 of the agreement: 0 if all are there and agree, or 1 and the ranks that a problem
+//! names. 2 if they didn't meet: then 0, the port that rank 0 can't listen at and why, or 1, the rank that is missing and
+//! what was there instead, in two numbers. 4 if one was gone again, and 5 if there is no such rank.
 //! 2, a time, a vote: 1 for yes, 2 for no, 3 if the links are broken. 3 is the same for the barrier.
 //! 4, a time, words: 1 and the words of all ranks, or 0.
 //! 5, a time, a command: 1 if it is told, 2 if there is no such command, 0 if the links are broken.
@@ -26,7 +27,7 @@
 use links::agree::Agreed;
 use links::clock;
 use links::commands::{Polled, Told};
-use links::meet::{self, Home, Started};
+use links::meet::{self, Apart, Home, Refused, Seen, Started};
 use links::peers;
 use links::relay::Next;
 use links::star::Links;
@@ -147,8 +148,42 @@ fn start(message: &Vec<u32>) -> (Option<Links>, Vec<u32>)
             }
             (None, answer)
         }
-        Started::Failed => (None, one(2)),
+        Started::Apart(why) => (None, of_apart(why)),
+        Started::Lost => (None, one(4)),
+        Started::Unfit => (None, one(5)),
     }
+}
+
+fn of_apart(why: Apart) -> Vec<u32> {
+    let mut answer = one(2);
+    match why {
+        Apart::NoPort(port, refused) => {
+            answer.push(0);
+            answer.push(port as u32);
+            answer.push(match refused {
+                Refused::InUse => 0,
+                Refused::NotOurs => 1,
+                Refused::Other => 2,
+            });
+        }
+        Apart::Missing(rank, seen) => {
+            answer.push(1);
+            answer.push(rank);
+            let (what, number) = match seen {
+                Seen::Nobody => (0, 0),
+                Seen::Unreached => (1, 0),
+                Seen::Silent => (2, 0),
+                Seen::Job => (3, 0),
+                Seen::Transport => (4, 0),
+                Seen::Ranks(count) => (5, count),
+                Seen::Layers(count) => (6, count),
+                Seen::Rank(other) => (7, other),
+            };
+            answer.push(what);
+            answer.push(number);
+        }
+    }
+    answer
 }
 
 fn byte(message: &Vec<u32>, at: &mut usize) -> u8 {

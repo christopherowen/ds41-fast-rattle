@@ -216,6 +216,26 @@ vocabulary-names_of-returns it =
         drop_of_length-le it.args.texts.now (grind only (it.loop-next-test.is, it.len-3.ensures.value)) in
     (grind only (same, end), subst (Holds it.loop-next.list) all holds)
 
+pub vocabulary-impl-Specials-new-loop-at-preserved : goal.vocabulary-impl-Specials-new-loop-at-preserved-goal
+vocabulary-impl-Specials-new-loop-at-preserved it =
+    let (_, holds) = it.loop-at.invariant in
+    let there : get_elem? it.args.list it.loop-at.at ≡ Some it.element-value.value =
+        subst (λ list. get_elem? list it.loop-at.at ≡ Some it.element-value.value) it.deref-listed.ensures.value
+          it.element-value.is in
+    let more = it.add.ensures.value (take it.loop-at.at it.args.list) holds in
+    let so_far = take_next it.args.list it.loop-at.at there in
+    let new_list : take it.at.result it.args.list
+          ≡ take it.loop-at.at it.args.list ++ [ record { text = it.clone.result; id = it.element-value.value.id; } ] =
+        grind only (so_far, it.at.is, copied it.clone.ensures.value) in
+    (omega, subst (Holds it.borrow-add.new) (sym new_list) more)
+
+pub vocabulary-impl-Specials-new-invariant_of-result : goal.vocabulary-impl-Specials-new-invariant_of-result-goal
+vocabulary-impl-Specials-new-invariant_of-result it =
+    let (_, holds) = it.loop-at.invariant in
+    let all : take it.loop-at.at it.args.list ≡ it.args.list =
+        take_of_length-le it.args.list (grind only (it.loop-at-test.is, it.len-2.ensures.value)) in
+    record { held = subst (Holds it.loop-at.table) all holds }
+
 starts-next : (names : List Name) (texts : List Listed) (left : ℕ)
     (starts : List ℕ) {id : ℕ} {whole : Result (List ℕ) Wrong}
     → resolve names texts [ letter_of (length starts) ] ≡ Some id → with_starts names texts (suc left) starts ≡ whole
@@ -523,7 +543,10 @@ vocabulary-impl-Vocabulary-load-invariant_of-result it =
     let merges : merges_of it.in_ok-names.field-0.0 it.args.texts.now it.args.pairs.now ≡ Ok it.in_ok-merges.field-0 =
         grind only (it.merges_of-merges.ensures.value it.args.texts.now holds, it.deref-3.ensures.value,
             it.in_ok-merges.is) in
-    record { whole = whole it.args.specials it.args.texts.now it.args.pairs.now names starts merges }
+    record {
+      whole = subst (λ specials. Whole it.in_ok-names.field-0.0 specials it.in_ok-starts.field-0 it.in_ok-merges.field-0)
+        (sym it.new.ensures.value) (whole it.args.specials it.args.texts.now it.args.pairs.now names starts merges)
+    }
 
 pub vocabulary-impl-Vocabulary-load-returns : goal.vocabulary-impl-Vocabulary-load-returns-goal
 vocabulary-impl-Vocabulary-load-returns it =
@@ -535,4 +558,4 @@ vocabulary-impl-Vocabulary-load-returns it =
     let merges : merges_of it.in_ok-names.field-0.0 it.args.texts.now it.args.pairs.now ≡ Ok it.in_ok-merges.field-0 =
         grind only (it.merges_of-merges.ensures.value it.args.texts.now holds, it.deref-3.ensures.value,
             it.in_ok-merges.is) in
-    grind only (names, starts, merges)
+    grind only (names, starts, merges, it.new.ensures.value)

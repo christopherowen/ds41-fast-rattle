@@ -1,6 +1,6 @@
 -- What it means to cut reads up, and to hear of them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.reads.types use Answer, Batch, Broken, Filler, Heard, Read, Unknown, Whole
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -8,6 +8,35 @@ from native.List use get_elem?, length, set
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+
+-- Taking away every spare would leave only protected keys. Demand must fit beside those.
+abbrev pub evictions : (room used misses spare : ℕ) → Option ℕ
+evictions room used misses spare =
+    cond (leb used room && (leb spare used && leb (used - spare + misses) room))
+      (some (used + misses - room)) none
+
+abbrev pub holds : List ℕ → ℕ → Bool
+holds [] _ = false
+holds (key ∷ more) wanted = cond (eqb key wanted) true (holds more wanted)
+
+-- The difference in the order of the first list. The second list names what must be left alone.
+abbrev pub outside : List ℕ → List ℕ → List ℕ
+outside [] _ = []
+outside (key ∷ more) keep =
+    cond (holds keep key) (outside more keep) (key ∷ outside more keep)
+
+-- One tag, then either the scales or a base and the changes from it packed into bytes.
+abbrev pub scale_row : (mode columns room : ℕ) → Option ℕ
+scale_row mode columns room =
+    let len = cond (eqb mode 0) (1 + columns)
+        (cond (eqb mode 1) (2 + (columns + 7) / 8) (2 + (columns + 3) / 4)) in
+    cond (ltb mode 3 && leb len room) (some len) none
+
+abbrev pub covering : (start bytes end : ℕ) → Option (ℕ × ℕ)
+covering start bytes end =
+    let first = start / 65536 * 65536 in
+    let last = (start + bytes + 65535) / 65536 * 65536 in
+    cond (ltb 0 bytes && (eqb (end % 65536) 0 && leb (start + bytes) end)) (some (first, last - first)) none
 
 abbrev pub is_size : (most : ℕ) → Bool
 is_size most = not (eqb most 0) && eqb (most % 4096) 0
@@ -103,3 +132,18 @@ is_good batch = (eqb batch.left 0 && eqb batch.fillers 0) && not batch.failed
 abbrev pub about : (name : ℕ) → List Answer → List ℕ
 about _ [] = []
 about name (answer ∷ rest) = cond (eqb answer.name name) (answer.got ∷ about name rest) (about name rest)
+
+abbrev pub place : (end bytes room : ℕ) → Option (ℕ × ℕ)
+place end bytes room =
+    let at = (end + 255) / 256 * 256 in
+    cond (ltb 0 bytes && leb (at + bytes) room) (some (at, at + bytes)) none
+
+abbrev pub all_scales : List ℕ → ℕ → Bool
+all_scales [] _ = true
+all_scales (kind ∷ rest) wanted = eqb kind wanted && all_scales rest wanted
+
+-- Exactly W1, W3 and W2 for each expert. An empty layer has no encoding.
+abbrev pub expert_scales : List ℕ → ℕ → Option Bool
+expert_scales kinds experts =
+    cond (ltb 0 experts && eqb (length kinds) (3 * experts))
+      (cond (all_scales kinds 3) (some false) (cond (all_scales kinds 5) (some true) none)) none

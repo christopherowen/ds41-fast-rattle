@@ -49,7 +49,6 @@ prefill | rt_prefill_slice_sum_kernel | sum_words: contract blocks == grid.x
 prefill | rt_prefill_wob_canon4_128x128_persist_2cta_kernel | sum_in_slab: round
 prefill | rt_prefill_wob_canon4_smem_128x128_kernel | sum_in_shared: round
 prefill | rt_tma_256t_dense_kernel | mapped_codes, mapped_floats, mapped_queries: round
-prefill | rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel | mapped_gate: round
 prefill | rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel | mapped_sum: round
 prefill | rt_tma_256t_wob_128x128_k64_s2_zerows_kernel | mapped_sum_64: round
 prefill | rt_tma_256t_wq_a_wkv_kernel | mapped_two, mapped_two_wide: round

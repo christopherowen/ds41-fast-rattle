@@ -40,7 +40,7 @@ include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_ker
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel ported bounded_keys::search_pairs_bounded
 include/ds41_prefill_attn_opt.cuh rt_prefill_bf16_64x128_k64_opt_kernel ported projections::project_scores (<false, 2, false>), project_wide (<false, 0, false>), project_narrow (<true, 0, false>), project_scores_of_norm (<false, 2, true>)
 include/ds41_prefill_attn_opt.cuh rt_prefill_csa2_flash_attn_opt_kernel never (only its attributes are set)
-include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel ported projections::project_twice (<true, false, false, true, false>), project_queries (<true, false, true, false, false>), project_groups (<true, true, false, false, false>), project_groups_once (<true, true, false, false, true>)
+include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel ported projections::project_twice (<true, false, false, true, false>), project_queries (<true, false, true, false, false>), project_groups (<true, true, false, false, false>) (<true, true, false, false, true> never reached: every caller leaves it off, include/ds41_prefill_attn_opt.cuh:1875)
 include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_narrow_k64_s4_kernel ported projections::project_twice_narrow (<Bf16>), project_groups_narrow (<Quant>), project_shared_narrow (<SharedSwiglu>)
 include/ds41_prefill_attn_opt.cuh rt_prefill_shared_w1w3_128x64_k64_s3_kernel ported projections::project_shared
 src/runtime/06_norm_rope_quant.cuh rt_kv_win_norm_rope_fp8qdq_kernel ported norms::norm_window

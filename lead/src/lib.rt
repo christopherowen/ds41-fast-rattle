@@ -6,6 +6,8 @@
 ghost {
     from Rattle.lead.specs use Knows, Lent, Sized, all_rows, are_there, message_of, picked, rows_of, work_of
 };
+ghost { from Rattle.lead.specs.Owed use Owes, Separate, is_owed };
+ghost { from Rattle.pool.specs.Cells use Cells, Made };
 ghost { from Rattle.share.specs use HaveTables, after, empties, four_of, part_fits, part_words, parts_fit };
 ghost { from native.List use get_or, length, set };
 
@@ -49,17 +51,39 @@ impl Others {
         Others { tables: Tables::new(slots), known, copies: Vec::new() }
     }
 
-    /// A request came in, and its slot has other tables now. Before its first pass these pages have to be copied.
+    /// A request came in, and its slot has other tables now. Before its first pass these pages have to be copied. The
+    /// copies wait behind those of others, and run after them. So the pages come to hold what `serve` counts on, although
+    /// a page may change its owner until then.
     #[total]
     pub fn begins(&mut self, slot: u32, copies: &[Copied])
+        requires separate { Separate copies.now }
         ensures same { (self.new.tables ≡ self.old.tables) × (length self.new.known ≡ length self.old.known) }
         ensures copies { self.new.copies ≡ self.old.copies ++ copies.now }
+        ensures owes {
+            (real later later' : Cells ℕ) → Owes self.old.copies real later → Made copies.now later later'
+            → Owes self.new.copies real later'
+        }
         ensures marks { self.new.known ≡ set self.old.known slot false }
     {
         if (slot as usize) < self.known.len() {
             self.known[slot as usize] = false;
         }
         self.copies.extend_from_copies(copies);
+    }
+
+    /// Whether a copy that is still to be made reads or writes a page of this slab, if a slab has `size` pages. Then
+    /// the slab has to keep its memory, even if no slot has one of its pages any more.
+    #[total]
+    pub fn owes(&self, slab: u32, size: u32) -> bool
+        requires some { 0 < size }
+        ensures { result ≡ is_owed slab size self.now.copies }
+    {
+        for copy in self.copies.as_slice() {
+            if copy.from / size == slab || copy.to / size == slab {
+                return true;
+            }
+        }
+        false
     }
 
     /// The message that says what the ranks need to run some of these parts, with the copies. Nothing if there is no such part

@@ -216,9 +216,21 @@ pub fn may_overlap(len: u64) -> bool {
     len > ONE_PHASE
 }
 
+/// Exchanges for the small gather and argmax of the CPUs, or zero for a bad rank or group size.
+pub fn host_steps(ranks: u32, me: u32) -> u32 {
+    if me >= ranks { 0 } else if ranks == 2 { 1 } else if ranks == 4 { 2 } else { 0 }
+}
+
 /// Whom `me` exchanges with first (step 0) and then (step 1), if two exchanges bring everything to everybody.
 pub fn hop(me: u32, step: u32) -> u32 {
     me ^ (1 << step)
+}
+
+/// First rank sent, first rank received and number of ranks in each block of a small gather.
+/// The first exchange fills a pair. Only four ranks need the second exchange, of whole pairs.
+pub fn host_block(me: u32, step: u32) -> (u32, u32, u32) {
+    let peer = hop(me, step);
+    if step == 0 { (me, peer, 1) } else { (me / 2 * 2, peer / 2 * 2, 2) }
 }
 
 /// The quarter that `me` sends in each of the three steps of a scattered gather.

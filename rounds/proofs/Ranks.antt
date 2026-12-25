@@ -83,6 +83,14 @@ hop-back me here zero _ = four (λ me. hop (hop me 0) 0 ≡ me) refl refl refl r
 hop-back me here (suc zero) _ = four (λ me. hop (hop me 1) 1 ≡ me) refl refl refl refl me here
 hop-back _ _ (suc (suc _)) never = absurd (omega only never)
 
+two : (P : ℕ → Type 0) → P 0 → P 1 → (rank : ℕ) → rank < 2 → P rank
+two _ zeroth _ zero _ = zeroth
+two _ _ first (suc zero) _ = first
+two _ _ _ (suc (suc _)) never = absurd (omega only never)
+
+pub pair-once : (me : ℕ) → me < 2 → (rank : ℕ) → rank < 2 → count rank (held 1 me) ≡ 1
+pair-once = two _ (two _ refl refl) (two _ refl refl)
+
 pub held-once : (me : ℕ) → me < 4 → (rank : ℕ) → rank < 4 → count rank (held 2 me) ≡ 1
 held-once = four _ (four _ refl refl refl refl) (four _ refl refl refl refl) (four _ refl refl refl refl)
   (four _ refl refl refl refl)

@@ -1,0 +1,19 @@
+from Prim.Native.Nat use ℕ, ◌*◌
+from Rattle.gates.types use Span
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb
+from std.Bool use ◌&&◌
+
+-- The two BF16 matrices. No other description produces scores.
+abbrev pub width : (kind dimensions projected columns : ℕ) → ℕ
+width kind dimensions projected columns =
+    cond (eqb kind 1 && (eqb dimensions 2 && eqb columns 5120))
+        (cond (eqb projected 1) 1 (cond (eqb projected 512) 512 0)) 0
+
+-- Count FP32 elements up to each boundary, then convert to bytes.
+abbrev pub span : (width start end capacity : ℕ) → Option Span
+span width start end capacity =
+    cond (leb start end && leb end capacity)
+        (cond (eqb width 1) (Some (record { start = 4 * start; end = 4 * end; }))
+        (cond (eqb width 512) (Some (record { start = 4 * (512 * start); end = 4 * (512 * end); })) None))
+        None

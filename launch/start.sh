@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # start.sh: starts the engine on four Sparks, and waits until it answers.
 #
-#   launch/start.sh [--config FILE] [--port PORT] [--max-slots N] [--tokenizer FILE] [--dry-run]
+#   launch/start.sh [--config FILE] [--port PORT] [--max-slots N] [--tokenizer FILE] [--check-packs] [--dry-run]
+#
+# --check-packs asks Python 3 on each node to compare the local pack table with the common manifest.
 #
 # Settings come from FILE or from the environment, and have the names of ds41-fast's launcher. So its cluster.conf works
 # here, but for DS41_ENV and what the port doesn't have: a setting that isn't known is an error. Quote paths with a `~`.
@@ -26,7 +28,7 @@
 #   DS41_PORT            rank 0 serves HTTP here, on 127.0.0.1   (8199)
 #   DS41_MIN_FREE_MIB    a rank ends when less memory is free    (3072)
 #   DS41_KV_FLOOR_MIB    no memory for tokens if less was free   (4096)
-#   DS41_PIN_CPU         the CPU of the mover's thread           (none)
+#   DS41_PIN_CPU         the CPU of the mover's thread, or none  (5, a fast one, as in ds41-fast)
 #   DS41_PREFIX_CHAIN_MAX       parked slots of a conversation   (4)
 #   DS41_PREFIX_CKPT_HOST_MIB   memory for all checkpoints       (256)
 #   DS41_PREBOOT_COMPACT        gives caches back before (0, 1)  (1, needs sudo without a password, else it is skipped)
@@ -42,7 +44,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 . "$HERE/common.sh"
 
-CONFIG="" DRY=0 PORT="" SLOTS="" TOKENS_OF=""
+CONFIG="" CHECK_PACKS=0 DRY=0 PORT="" SLOTS="" TOKENS_OF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --config | --port | --max-slots | --tokenizer) [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value" ;;
@@ -52,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift 2 ;;
     --max-slots) SLOTS="$2"; shift 2 ;;
     --tokenizer) TOKENS_OF="$2"; shift 2 ;;
+    --check-packs) CHECK_PACKS=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) die "there is no option '$1' (see --help)" ;;
@@ -76,7 +79,7 @@ DS41_MAX_MODEL_LEN="${DS41_MAX_MODEL_LEN:-1048576}"
 DS41_PORT="${PORT:-${DS41_PORT:-8199}}"
 DS41_MIN_FREE_MIB="${DS41_MIN_FREE_MIB:-3072}"
 DS41_KV_FLOOR_MIB="${DS41_KV_FLOOR_MIB:-4096}"
-DS41_PIN_CPU="${DS41_PIN_CPU:-none}"
+DS41_PIN_CPU="${DS41_PIN_CPU:-5}"
 DS41_PREFIX_CHAIN_MAX="${DS41_PREFIX_CHAIN_MAX:-4}"
 DS41_PREFIX_CKPT_HOST_MIB="${DS41_PREFIX_CKPT_HOST_MIB:-256}"
 DS41_PREBOOT_COMPACT="${DS41_PREBOOT_COMPACT:-1}"
@@ -130,6 +133,7 @@ WAY="through a switch"
 [[ "$DS41_SPARKNET_MAP" == none ]] || WAY="by cables in a ring"
 echo "$WAY, slots $DS41_MAX_SLOTS, tokens $DS41_KV_TOKENS, up to $DS41_MAX_MODEL_LEN in a text, http://127.0.0.1:$DS41_PORT on ${HOSTS[0]}"
 if [[ "$DRY" == 1 ]]; then
+  if [[ "$CHECK_PACKS" == 1 ]]; then echo "each rank would check its pack table against $DS41_PACK_MANIFEST"; fi
   echo "nothing is started. Each rank would run:"
   for rank in $RANKS; do
     echo "$(label "$rank"): $DS41_ENGINE --rank $rank --pack $DS41_PACK_DIR/rank$rank.ds41 --tokenizer $DS41_TOKENIZER --map $DS41_SPARKNET_MAP" \
@@ -140,6 +144,13 @@ fi
 for peer in "${PEERS[@]}"; do
   case "$peer" in 192.0.2.* | 198.51.100.* | 203.0.113.*) die "DS41_PEERS still has the example's address $peer" ;; esac
 done
+# Send the checker with the script. The nodes need only Python and the packs.
+PACK_CHECK=""
+if [[ "$CHECK_PACKS" == 1 ]]; then
+  code="$(cat "$HERE/check_pack.py")"
+  [[ -n "$code" ]] || die "empty pack checker"
+  printf -v PACK_CHECK 'python3 -IBS -c %q "$MANIFEST" "$PACKS/rank$RANK.ds41" "$RANK" %d || fail "cannot verify the pack of rank $RANK"' "$code" "${#HOSTS[@]}"
+fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ds41-start.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -169,6 +180,7 @@ TABLE="$PACKS/engram_hash_meta_1214.bin"
 for file in "$MANIFEST" "$TOKENIZER" "$TABLE" "$PACKS/rank$RANK.ds41" "$PACKS/engram_L1_rank$RANK.bin" "$PACKS/engram_L14_rank$RANK.bin"; do
   [ -f "$file" ] && [ -r "$file" ] && [ -s "$file" ] || fail "$file is missing or empty"
 done
+'"$PACK_CHECK"'
 if [ "$MAP" != none ]; then
   [ -f "$MAP" ] && [ -r "$MAP" ] && [ -s "$MAP" ] || fail "$MAP is missing or empty"
   [ -f "$LIBRARY/libsparknet_roce.so" ] || fail "$LIBRARY has no libsparknet_roce.so"

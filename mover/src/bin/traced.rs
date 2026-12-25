@@ -25,6 +25,7 @@ use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
+use mover::pass::mark_images;
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
@@ -350,6 +351,8 @@ struct Engine {
     free: BTreeSet<u32>,
     next: u32,
     lengths: BTreeMap<u32, usize>,
+    /// Where the text of a slot has the token 129264, as if the model had written it: slots and positions.
+    written: BTreeSet<(u32, u32)>,
 }
 
 /// How branches end: one of them wins and keeps so many of its rows, or the slot keeps so many of its own.
@@ -360,8 +363,18 @@ enum Ends {
 
 impl Engine {
     fn new(recorder: Recorder, mover: Box<dyn Obey>) -> Self {
-        let (tables, free, lengths) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        let (tables, free, lengths, written) = Default::default();
+        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths, written }
+    }
+
+    /// The token of a slot at a position.
+    fn token(&self, slot: u32, at: u32) -> u32 {
+        if self.written.contains(&(slot, at)) { IMAGE } else { token(at) }
+    }
+
+    /// From now on these slots have the token 129264 at these positions.
+    fn wrote(&mut self, slots: &[u32], positions: &[u32]) {
+        self.written = slots.iter().flat_map(|&slot| positions.iter().map(move |&at| (slot, at))).collect();
     }
 
     fn phase(&self, name: &str) {
@@ -410,7 +423,7 @@ impl Engine {
         let parts = rows.iter().map(|&(slot, from, count)| Rows {
             slot,
             from: from as u32,
-            tokens: (from as u32..(from + count) as u32).map(token).collect(),
+            tokens: (from as u32..(from + count) as u32).map(|at| self.token(slot, at)).collect(),
             drafts: Vec::new(),
             tables: self.tables[&slot].clone(),
             same: [0; 4],
@@ -466,8 +479,10 @@ impl Engine {
     fn chunk(&mut self, slot: u32, rows: usize, after: usize, picture: Range<usize>) -> Result<()> {
         self.reset(&[slot])?;
         let mut work = self.work(if after == 0 { Kind::PromptEnd } else { Kind::Prompt }, &[(slot, 0, rows)]);
+        mark_images(!picture.is_empty());
         work.parts[0].tokens[picture].fill(IMAGE);
         self.run(&work, rows + after, SAMPLE)?;
+        mark_images(false);
         Ok(())
     }
 
@@ -494,6 +509,22 @@ impl Engine {
             work.parts[0].tokens = vec![next];
             self.run(&work, 0, SAMPLE)?;
         }
+        Ok(())
+    }
+
+    /// A request that shares 4,096 tokens with another slot. Its pages come with its first pass.
+    fn resume(&mut self, slot: u32, of: u32) -> Result<()> {
+        self.reset(&[slot])?;
+        let shared = self.tables[&of].clone();
+        for (source, (table, pages)) in self.tables.entry(slot).or_default().iter_mut().zip(shared).enumerate() {
+            *table = pages[..entries(source, 4096) / PAGE].to_vec();
+        }
+        self.order(Order::Replay { slot, from: 4096 - 256, kept: 4096 })?;
+        // The Engram needs the last ones before the rows that run.
+        let tokens = (4096 - 256 - 3..4096).map(|at| self.token(slot, at)).collect();
+        self.order(Order::Ahead { slot, from: 4096 - 256 - 3, tokens })?;
+        let work = self.work(Kind::PromptEnd, &[(slot, 4096 - 256, 256 + 40)]);
+        self.run(&work, 4096 + 40, SAMPLE)?;
         Ok(())
     }
 
@@ -871,19 +902,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("sample");
     all.order(Order::Sample { slots: vec![Sampling { slot: 9, position: length - 1, sample: SAMPLE }] })?;
 
-    // A request that shares 4,096 tokens with slot 9. Its pages come with its first pass.
     all.phase("resume");
-    all.reset(&[8])?;
-    let shared = all.tables[&9].clone();
-    for (source, (table, pages)) in all.tables.entry(8).or_default().iter_mut().zip(shared).enumerate() {
-        *table = pages[..entries(source, 4096) / PAGE].to_vec();
-    }
-    all.order(Order::Replay { slot: 8, from: 4096 - 256, kept: 4096 })?;
-    // The Engram needs the last ones before the rows that run.
-    let tokens = (4096 - 256 - 3..4096).map(token).collect();
-    all.order(Order::Ahead { slot: 8, from: 4096 - 256 - 3, tokens })?;
-    let work = all.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
-    all.run(&work, 4096 + 40, SAMPLE)?;
+    all.resume(8, 9)?;
     all.phase("image");
     // There is no order yet that says what is in the image. These tokens say which rows it fills.
     all.chunk(7, 1200, 0, 100..500)?;
@@ -905,6 +925,32 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.phase(&format!("image_{rows}"));
         all.chunk(52, rows, 0, rows / 4..rows / 4 + rows / 2)?;
     }
+    // The model has written the token of an image itself, and this isn't an image, but text like any other: in a short
+    // prompt and a long one, at the end of a chunk and the start of the next, in passes that decode, among drafts, in
+    // rows that run again for a request that shares them, and in the three before these.
+    all.phase("prefill_100_written");
+    all.wrote(&[52], &[0, 40, 41, 99]);
+    all.prompt(52, 100)?;
+    all.phase("prefill_1200_written");
+    all.wrote(&[52], &[7, 600, 601, 602, 1198]);
+    all.prompt(52, 1200)?;
+    all.phase("prefill_2x301_written");
+    all.wrote(&[52], &[150, 299, 301]);
+    all.chunks(52, 602, 301)?;
+    all.phase("prefill_4200_written");
+    // 4200 is for the first pass that decodes. The last two are among the drafts, which are the rows from 4203 to 4207.
+    all.wrote(&[52, 53], &[3838, 3900, 4095, 4096, 4200, 4203, 4205]);
+    all.prompt(52, 4200)?;
+    for name in ["decode_written", "decode_after_written"] {
+        all.phase(name);
+        let work = all.work(Kind::Decode, &[(52, all.length(52), 1)]);
+        all.run(&work, 0, SAMPLE)?;
+    }
+    all.phase("verify_written");
+    all.verify(&[52], 5, 3)?;
+    all.phase("resume_written");
+    all.resume(53, 52)?;
+    all.wrote(&[], &[]);
     for count in [301, 1001, 5001, 9001] {
         all.phase(&format!("prefill_2x{count}"));
         all.chunks(51, 2 * count, count)?;
@@ -1014,6 +1060,27 @@ fn more(all: &mut Engine) -> Result<()> {
                 all.phase(&format!("verify_{count}_of_{depth}"));
                 all.verify(&(0..count).collect::<Vec<_>>(), depth as usize, depth as usize / 2)?;
             }
+        }
+    }
+    // Chunks of which the last layers keep a few rows only.
+    for kept in [1, 2, 3, 4, 5, 8, 9, 12, 13, 16, 17] {
+        for rows in [300, 1000] {
+            all.phase(&format!("kept_{kept}_of_{rows}"));
+            all.chunk(63, rows, 128 - kept, 0..0)?;
+        }
+    }
+    // Several rows of one slot, which read more and more entries, and drafts right after rows that no window has yet.
+    for length in [500, 3000, 20000, 40000] {
+        all.phase(&format!("long_{length}"));
+        all.prompt(62, length)?;
+        all.phase(&format!("draft_after_{length}"));
+        all.draft(&[62], 5)?;
+        for rows in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16] {
+            all.phase(&format!("rows_{rows}_after_{length}"));
+            let work = all.work(Kind::Decode, &[(62, all.length(62), rows)]);
+            all.run(&work, 0, SAMPLE)?;
+            all.phase(&format!("draft_after_{rows}_after_{length}"));
+            all.draft(&[62], 5)?;
         }
     }
     all.phase("stop");

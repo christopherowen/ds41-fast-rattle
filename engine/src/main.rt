@@ -6,6 +6,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+mod apart;
 mod files;
 mod lead;
 mod log;
@@ -15,6 +16,7 @@ mod usual;
 
 use cards::{Net, Rails, What};
 use crew::follower::Follower;
+use crate::apart::{say_apart, say_problem};
 use crate::log::{copy, digit, say};
 use links::clock::{self, SECOND};
 use links::meet::Started;
@@ -74,12 +76,20 @@ fn meet(settings: &Settings) -> Option<Links>
         Started::Ready(links) => Some(links),
         Started::Differ(problems) => {
             for problem in problems.as_slice() {
-                say(&[b"rank ", digit(problem.rank).as_slice(), b" doesn't run the same as rank 0, or can't run it"]);
+                say_problem(*problem);
             }
             None
         }
-        Started::Failed => {
-            say(&[b"not all ranks are there"]);
+        Started::Apart(apart) => {
+            say_apart(settings, apart);
+            None
+        }
+        Started::Lost => {
+            say(&[b"a rank was gone again before all had compared what they run"]);
+            None
+        }
+        Started::Unfit => {
+            say(&[b"the port of rank 0 is too high: 65371 is the last one that fits"]);
             None
         }
     }

@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.pool.specs use count, uses
+from Rattle.pool.specs use count, slab_of, uses
 from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Kept, Listed, Moves, entries_of, pages, table_of
 from Rattle.pool.types use Copied
 from RattleGenerated.Prelude use cond
@@ -39,6 +39,11 @@ pub record Made {Value : Type 0} (copies : List Copied) (before after : Cells Va
   pub made : (copy : Copied) → Listed copy copies → (entry : ℕ) → after copy.to entry ≡ before copy.from entry
   pub rest : (page : ℕ) → ((copy : Copied) → Listed copy copies → copy.to ≢ page) → (entry : ℕ)
       → after page entry ≡ before page entry
+
+-- Nothing differs but the pages of this slab, and these may have anything now.
+abbrev pub Beside : {Value : Type 0} → (slab size : ℕ) → (before after : Cells Value) → Type 0
+Beside slab size before after =
+    (page entry : ℕ) → slab_of page size ≢ slab → after page entry ≡ before page entry
 
 -- ## Places
 
@@ -178,6 +183,18 @@ reads-beside {rows} {cells} {cells'} {tables} {tables'} slot history clean made 
       ap (λ those. cells' (get_or those (i / 64) 0) (i % 64)) (same source few)
         ∙ made.rest (page_of tables slot source i) (not-over (page_of tables slot source i) clean
           (in-use tables (4 * slot + source) (i / 64) (omega only (below, has source few)))) (i % 64))
+
+-- And so does each slot, whatever happens to pages that no table has.
+pub reads-used : {Value : Type 0} {rows : Rows Value} {cells cells' : Cells Value} {tables : List (List ℕ)}
+    (slot : ℕ) (history : List ℕ)
+    → ((page entry : ℕ) → 0 < uses page tables → cells' page entry ≡ cells page entry)
+    → HasRoom (length history) slot tables
+    → Reads rows cells tables slot history → Reads rows cells' tables slot history
+reads-used {rows} {cells} {cells'} {tables} slot history same has =
+    reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = tables} {slot = slot}
+      {slot' = slot} history (λ source i few below.
+        same (page_of tables slot source i) (i % 64)
+          (in-use tables (4 * slot + source) (i / 64) (omega only (below, has source few))))
 
 -- With nothing to copy, nothing is written.
 pub made-none : {Value : Type 0} {cells : Cells Value} → Made [] cells cells

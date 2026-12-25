@@ -163,7 +163,8 @@ impl Rows {
             &mut *stream.write(&mut self.next_weighed, to * 4..(to + kept) * 4)?,
             &mut *stream.write(&mut self.shares, ..kept * 4)?,
             &mut *stream.write(&mut self.crossed, ..kept * 16)?,
-            if in_parts { 40 } else { 4 },
+            // At 0 the kernel reads the whole numbers. With any other count it takes 0.0 if there are no parts.
+            if in_parts { 40 } else { 0 },
         )?;
         Ok(())
     }

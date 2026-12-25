@@ -220,3 +220,6 @@ each_rest = record {
   loop-left = λ now. specs.each_rest now.size now.left now.rest.now ≡ specs.each_rest now.size now.count now.words.now;
   loop-left-measure = λ now. now.left;
 }
+
+abbrev pub scored_rows-size {𝓁} : given.scored_rows-size-type {𝓁}
+scored_rows-size words = length words.now

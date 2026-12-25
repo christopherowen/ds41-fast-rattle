@@ -1,0 +1,246 @@
+-- What the pages hold while copies are still to be made. A slot that begins with another one's pages gets some of
+-- them as copies, and the mover makes these at the start of the next pass. `serve` counts on them from the moment when
+-- the request comes in. So there are two contents: `real`, that of the memory now, and `later`, that after the copies.
+-- Every slot is right with `later`. Start at `Owes`. The theorems are `owes-more` and `owes-lost`.
+--
+-- The page that a copy reads may be in no slot any more, and it may even belong to another request already, which has
+-- it as a new page or as the target of a copy of its own. That is right for two reasons. Only a pass writes to pages,
+-- and every pass makes all copies first. And the copies run in the order in which they came to be owed.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.admit.specs.Memory use Gets
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use slab_of, uses
+from Rattle.pool.specs.Cells use Cells, Made
+from Rattle.pool.specs.Slots use Clean, Listed
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use Submitted
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub written : {Value : Type 0} → Copied → Cells Value → Cells Value
+written copy cells page entry = cond (eqb page copy.to) (cells copy.from entry) (cells page entry)
+
+-- One copy after another, as the mover makes them: each may read what the one before it has written.
+abbrev pub in_turn : {Value : Type 0} → List Copied → Cells Value → Cells Value
+in_turn [] cells = cells
+in_turn (copy ∷ rest) cells = in_turn rest (written copy cells)
+
+-- With these copies still to be made, the pages come to hold `later`.
+abbrev pub Owes : {Value : Type 0} → List Copied → (real later : Cells Value) → Type 0
+Owes copies real later = (page entry : ℕ) → later page entry ≡ in_turn copies real page entry
+
+-- The copies of one request: none reads what another one writes, and no two write the same page.
+pub record Separate (copies : List Copied) : Type 0 where
+  pub apart : (one other : Copied) → Listed one copies → Listed other copies → one.from ≢ other.to
+  pub once : (one other : Copied) → Listed one copies → Listed other copies → one.to ≡ other.to → one ≡ other
+
+-- Whether one of the copies reads or writes a page of the slab.
+abbrev pub is_owed : (slab size : ℕ) → List Copied → Bool
+is_owed _ _ [] = false
+is_owed slab size (copy ∷ rest) =
+    (eqb (slab_of copy.from size) slab || eqb (slab_of copy.to size) slab) || is_owed slab size rest
+
+-- Nothing differs but the pages of these slabs, and those may have anything now.
+abbrev pub is_in : (slab : ℕ) → List ℕ → Bool
+is_in _ [] = false
+is_in slab (one ∷ rest) = eqb slab one || is_in slab rest
+
+abbrev pub Besides : {Value : Type 0} → (slabs : List ℕ) → (size : ℕ) → (before after : Cells Value) → Type 0
+Besides slabs size before after =
+    (page entry : ℕ) → is_in (slab_of page size) slabs ≡ false → after page entry ≡ before page entry
+
+-- No copy reads or writes a page of one of these slabs.
+abbrev pub NoneOwed : (slabs : List ℕ) → (size : ℕ) → List Copied → Type 0
+NoneOwed slabs size copies = (slab : ℕ) → is_in slab slabs ≡ true → is_owed slab size copies ≡ false
+
+-- ## In turn, and all at once
+
+turn-more : {Value : Type 0} (some more : List Copied) (cells : Cells Value)
+    → in_turn (some ++ more) cells ≡ in_turn more (in_turn some cells)
+turn-more [] _ _ = refl
+turn-more (copy ∷ rest) more cells = turn-more rest more (written copy cells)
+
+-- What isn't different stays so.
+written-same : {Value : Type 0} (copy : Copied) {cells cells' : Cells Value}
+    → ((page entry : ℕ) → cells' page entry ≡ cells page entry)
+    → (page entry : ℕ) → written copy cells' page entry ≡ written copy cells page entry
+written-same copy {cells} {cells'} same page entry = on (eqb page copy.to)
+  where
+    on : (test : Bool) → cond test (cells' copy.from entry) (cells' page entry)
+        ≡ cond test (cells copy.from entry) (cells page entry)
+    on true = same copy.from entry
+    on false = same page entry
+
+turn-same : {Value : Type 0} (copies : List Copied) {cells cells' : Cells Value}
+    → ((page entry : ℕ) → cells' page entry ≡ cells page entry)
+    → (page entry : ℕ) → in_turn copies cells' page entry ≡ in_turn copies cells page entry
+turn-same [] same = same
+turn-same (copy ∷ rest) same = turn-same rest (written-same copy same)
+
+written-here : {Value : Type 0} (copy : Copied) (cells : Cells Value) (entry : ℕ)
+    → written copy cells copy.to entry ≡ cells copy.from entry
+written-here copy cells entry =
+    ap (λ test. cond test (cells copy.from entry) (cells copy.to entry)) {x = eqb copy.to copy.to} {y = true} grind
+
+written-other : {Value : Type 0} (copy : Copied) (cells : Cells Value) (page entry : ℕ) → page ≢ copy.to
+    → written copy cells page entry ≡ cells page entry
+written-other copy cells page entry differs =
+    ap (λ test. cond test (cells copy.from entry) (cells page entry)) {x = eqb page copy.to} {y = false}
+      (grind only differs)
+
+fewer-separate : {copy : Copied} {rest : List Copied} → Separate (copy ∷ rest) → Separate rest
+fewer-separate separate = record {
+  apart = λ one other here there. separate.apart one other (inr here) (inr there);
+  once = λ one other here there. separate.once one other (inr here) (inr there);
+}
+
+-- Whether a copy goes to this page.
+goes-to : (page : ℕ) (copies : List Copied)
+    → ((copy : Copied) × Listed copy copies × (copy.to ≡ page))
+      ⊎ ((copy : Copied) → Listed copy copies → copy.to ≢ page)
+goes-to _ [] = inr (λ _ none. absurd none)
+goes-to page (copy ∷ rest) = elim (same_or_not copy.to page) [
+    | inl same ↦ inl (copy, inl refl, same)
+    | inr differs ↦ elim (goes-to page rest) [
+        | inl (one, there, same) ↦ inl (one, inr there, same)
+        | inr none ↦ inr (λ one there. elim there [
+            | inl is ↦ subst (λ (it : Copied). it.to ≢ page) is differs
+            | inr later ↦ none one later
+          ])
+      ]
+  ]
+
+-- One after another, the copies of a request do what `serve` counts on: each page gets what the other one had before
+-- all of them.
+mod _ {Value : Type 0} (copy : Copied) (rest : List Copied) (cells : Cells Value) (separate : Separate (copy ∷ rest))
+    (later : Made rest (written copy cells) (in_turn rest (written copy cells))) where
+  first-made : (entry : ℕ) → in_turn rest (written copy cells) copy.to entry ≡ cells copy.from entry
+  first-made entry = elim (goes-to copy.to rest) [
+      | inl (one, there, same) ↦
+          let is : one ≡ copy = separate.once one copy (inr there) (inl refl) same in
+          ap (λ page. in_turn rest (written copy cells) page entry) (sym same) ∙ later.made one there entry
+            ∙ ap (λ (it : Copied). written copy cells it.from entry) is
+            ∙ written-other copy cells copy.from entry (separate.apart copy copy (inl refl) (inl refl))
+      | inr none ↦ later.rest copy.to none entry ∙ written-here copy cells entry
+    ]
+
+  all-made : (one : Copied) → Listed one (copy ∷ rest) → (entry : ℕ)
+      → in_turn rest (written copy cells) one.to entry ≡ cells one.from entry
+  all-made one there entry = elim there [
+      | inl is ↦
+          subst (λ (it : Copied). in_turn rest (written copy cells) it.to entry ≡ cells it.from entry) is
+            (first-made entry)
+      | inr after ↦ later.made one after entry
+          ∙ written-other copy cells one.from entry (separate.apart one copy (inr after) (inl refl))
+    ]
+
+  nothing-else : (page : ℕ) → ((one : Copied) → Listed one (copy ∷ rest) → one.to ≢ page) → (entry : ℕ)
+      → in_turn rest (written copy cells) page entry ≡ cells page entry
+  nothing-else page none entry =
+      later.rest page (λ one there. none one (inr there)) entry
+        ∙ written-other copy cells page entry (λ same. none copy (inl refl) (sym same))
+
+pub turn-made : {Value : Type 0} (copies : List Copied) (cells : Cells Value) → Separate copies
+    → Made copies cells (in_turn copies cells)
+turn-made [] _ _ = record { made = λ _ none. absurd none; rest = λ _ _ _. refl }
+turn-made (copy ∷ rest) cells separate =
+    let later = turn-made rest (written copy cells) (fewer-separate separate) in
+    record {
+      made = all-made copy rest cells separate later;
+      rest = nothing-else copy rest cells separate later;
+    }
+
+-- Copies leave no choice of what the pages have afterwards.
+made-once : {Value : Type 0} (copies : List Copied) {before after after' : Cells Value} → Made copies before after
+    → Made copies before after' → (page entry : ℕ) → after' page entry ≡ after page entry
+made-once copies {after = after} {after' = after'} made made' page entry = elim (goes-to page copies) [
+    | inl (copy, there, same) ↦
+        subst (λ page. after' page entry ≡ after page entry) same
+          (made'.made copy there entry ∙ sym (made.made copy there entry))
+    | inr none ↦ made'.rest page none entry ∙ sym (made.rest page none entry)
+  ]
+
+-- A request came in, and its copies wait behind those of others. What `serve` counts on is what will be there.
+pub owes-more : {Value : Type 0} (owed more : List Copied) {real later later' : Cells Value} → Separate more
+    → Owes owed real later → Made more later later' → Owes (owed ++ more) real later'
+owes-more owed more {real} {later} {later'} separate owes made page entry =
+    made-once more (turn-made more later separate) made page entry ∙ turn-same more owes page entry
+      ∙ ap (λ cells. cells page entry) (sym (turn-more owed more real))
+
+-- The copies that `serve` asks for are such.
+clean-separate : {tables : List (List ℕ)} {copies : List Copied} → Clean tables copies → Separate copies
+clean-separate {tables} clean = record {
+  apart = λ one other here there same.
+    absurd (grind only (clean.from_held one here, clean.to_free other there, ap (λ page. uses page tables) same));
+  once = clean.once;
+}
+
+none-separate : Separate []
+none-separate = record { apart = λ _ _ none. absurd none; once = λ _ _ none. absurd none }
+
+gets-separate : (start : Start) {slot : ℕ} {copies : List Copied} {before after : Memory}
+    → Gets start slot copies before after → Separate copies
+gets-separate Start.Cold (_, none, _, _) = subst Separate (sym none) none-separate
+gets-separate (Start.Child _ _ _) (_, _, _, _, clean) = clean-separate clean
+gets-separate (Start.Adopt _ _) (_, none, _, _, _) = subst Separate (sym none) none-separate
+
+pub submitted-separate : {job : Job} {prompt : List ℕ} {choices : List Start} {got : Admitted} {before after : Engine}
+    → Submitted job prompt choices got before after → Separate got.copies
+submitted-separate submitted = gets-separate _ submitted.granted.gets
+
+-- ## Slabs that lose their memory
+
+neither : (a b : Bool) → a || b ≡ false → (a ≡ false) × (b ≡ false)
+neither true _ never = absurd (grind only never)
+neither false _ is = (refl, is)
+
+-- A page that a copy needs is in no slab of these.
+stays : (slabs : List ℕ) (size page : ℕ) {copies : List Copied} → NoneOwed slabs size copies
+    → is_owed (slab_of page size) size copies ≡ true → is_in (slab_of page size) slabs ≡ false
+stays slabs size page {copies} none owed = on (is_in (slab_of page size) slabs) refl
+  where
+    on : (test : Bool) → is_in (slab_of page size) slabs ≡ test → test ≡ false
+    on true is = absurd (grind only (none (slab_of page size) is, owed))
+    on false _ = refl
+
+fewer-owed : (slabs : List ℕ) (size : ℕ) {copy : Copied} {rest : List Copied} → NoneOwed slabs size (copy ∷ rest)
+    → NoneOwed slabs size rest
+fewer-owed _ size {copy} {rest} none slab there =
+    (neither (eqb (slab_of copy.from size) slab || eqb (slab_of copy.to size) slab) (is_owed slab size rest)
+      (none slab there)).1
+
+turn-lost : {Value : Type 0} (slabs : List ℕ) (size : ℕ) (copies : List Copied) {cells cells' : Cells Value}
+    → NoneOwed slabs size copies → Besides slabs size cells cells'
+    → Besides slabs size (in_turn copies cells) (in_turn copies cells')
+turn-lost _ _ [] _ besides = besides
+turn-lost slabs size (copy ∷ rest) {cells} {cells'} none besides =
+    turn-lost slabs size rest (fewer-owed slabs size none) first
+  where
+    from-stays : is_in (slab_of copy.from size) slabs ≡ false
+    from-stays = stays slabs size copy.from {copies = copy ∷ rest} none
+        (ap (λ test. (test || eqb (slab_of copy.to size) (slab_of copy.from size))
+            || is_owed (slab_of copy.from size) size rest)
+          {x = eqb (slab_of copy.from size) (slab_of copy.from size)} {y = true} grind)
+
+    one-of : (test : Bool) (page entry : ℕ) → is_in (slab_of page size) slabs ≡ false
+        → cond test (cells' copy.from entry) (cells' page entry) ≡ cond test (cells copy.from entry) (cells page entry)
+    one-of true _ entry _ = besides copy.from entry from-stays
+    one-of false page entry outside = besides page entry outside
+
+    first : Besides slabs size (written copy cells) (written copy cells')
+    first page entry outside = one-of (eqb page copy.to) page entry outside
+
+-- Slabs lost their memory that no waiting copy needs. Then all pages of the others come to hold what they would have.
+pub owes-lost : {Value : Type 0} (slabs : List ℕ) (size : ℕ) (owed : List Copied) {real real' later : Cells Value}
+    → NoneOwed slabs size owed → Owes owed real later → Besides slabs size real real'
+    → Owes owed real' (in_turn owed real') × Besides slabs size later (in_turn owed real')
+owes-lost slabs size owed none owes besides =
+    ((λ _ _. refl), λ page entry outside.
+      turn-lost slabs size owed none besides page entry outside ∙ sym (owes page entry))
