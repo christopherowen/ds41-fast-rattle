@@ -42,14 +42,14 @@ def _(rng, m=5):
         Call('mean_tap', (20, m), 256, [Slice('streams'), Slice('out', 0), Slice('out'), Slice('out', 0), Slice('out', 0), m, m, 1, 0, 0])
 
 
-def last_hidden(rng, batch, kept, m=6, of=4):
-    b = dict(streams=bf16(rng, (m, 4, HIDDEN)), mix=np.abs(floats(rng, (m, 4), -3, 0)), slots=i32(-1, 3, -1, 0, 5, -1), batch=junk(rng, (of, HIDDEN), np.uint16), kept=junk(rng, (8, HIDDEN), np.uint16))
+def last_hidden(rng, batch, kept, m=6, of=4, last=-1):
+    b = dict(streams=bf16(rng, (m, 4, HIDDEN)), mix=np.abs(floats(rng, (m, 4), -3, 0)), slots=i32(-1, 3, -1, 0, 5, last), batch=junk(rng, (of, HIDDEN), np.uint16), kept=junk(rng, (8, HIDDEN), np.uint16))
     return b, ['streams', 'mix', 'slots', 'batch' if batch else None, 'kept' if kept else None, m, of, HIDDEN], [Slice('streams'), Slice('mix'), Slice('slots'), some('batch', batch), some('kept', kept), m, of]
 
 
-@test('last_hidden', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=0)])
+@test('last_hidden', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=0), dict(batch=1, kept=1, last=6)])
 def _(rng, **how): b, c, r = last_hidden(rng, **how); return b, Call('rt_capture_last_hidden_kernel<false>', (20, 6), 256, c), Call('last_hidden', (20, 6), 256, r)
-@test('last_hidden_early', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1)])
+@test('last_hidden_early', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=1, last=6)])
 def _(rng, **how): b, c, r = last_hidden(rng, **how); return b, Call('rt_capture_last_hidden_kernel<true>', (20, 6), 256, c), Call('last_hidden_early', (20, 6), 256, r)
 
 
@@ -65,18 +65,19 @@ def _(rng, layer, n=9):
     return b, Call('rt_csa2_indexer_fast_small_ctx_kernel', n, 256, [*b, n, layer, 2]), Call('pick_all', n, 256, [*map(Slice, b), layer, 2])
 
 
-@test('record_evens', cases=[dict(width=512), dict(width=128)])
-def _(rng, width, n=9, slots=4):
-    b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, width)), slots=i32(0, 0, 0, 1, 1, 2, 2, 3, 3), positions=i32(40, 41, 42, 6, 8, 100, 102, 30, 47), bases=i32(39, 8, -1, 30),
+@test('record_evens', cases=[dict(width=512), dict(width=128), dict(width=128, last=44)])
+def _(rng, width, n=9, slots=4, last=47):
+    b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, width)), slots=i32(0, 0, 0, 1, 1, 2, 2, 3, 3), positions=i32(40, 41, 42, 6, 8, 100, 102, 30, last), bases=i32(39, 8, -1, 30),
              even_keys=junk(rng, (slots, 3, 8, 512), np.float32), even_scores=junk(rng, (slots, 3, 8, 512), np.float32), even_positions=junk(rng, (slots, 3, 8), np.int32))
     return b, Call('rt_csa2_record_spec_even_kernel', (2, n), 256, [*b, n, 1, width]), Call('record_evens', (2, n), 256, [*map(Slice, b), n, 1, width])
 
 
-@test('check_carry', cases=[dict(), dict(width=0), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
+@test('check_carry', cases=[dict(), dict(width=0), dict(width=1), dict(width=512), dict(lone=5), dict(lone=6), dict(at=False, passes=False), dict(n=11)])
 def _(rng, width=128, lone=None, at=True, passes=True, n=12):
     n = 1 if lone else n
     b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, max(width, 1))), slots=(rng.permutation(64)[:n] - 1).astype(np.int32), positions=np.where(rng.random(n) < 0.8, 2, 1).astype(np.int32) * rng.integers(1, 900, n).astype(np.int32),
              faults=junk(rng, 64, np.uint32), fault_at=junk(rng, 64, np.uint32), passes=junk(rng, 1, np.uint32))
+    if n == 11: b['positions'][-1] = 8  # its last row has something to report, and none of the other cases' does
     for row in range(n):
         if row % 3 < 2: b['scores' if width and row % 2 else 'keys'].view(np.uint32)[row, rng.integers(0, width or 512)] = rng.choice([0x7F800000, 0xFF800000, 0x7FC00000, 0xFFFFFFFF])
     return b, Call('rt_csa2_check_even_carry_kernel', n, 256, ['keys', 'scores' if width else None, None if lone else 'slots', None if lone else 'positions', n, width, 'faults', 'fault_at' if at else None, 'passes' if passes else None, 77, 9, lone or -1]), \
@@ -174,7 +175,10 @@ def _(rng, rank, step, given=GIVEN, tokens=True, n=6, rows=3, at=1, known=40):
         Call('adapt_gated', n, (32, 32), [Slice('context'), some('tokens', tokens), Slice('embeddings'), Slice('first'), *slices(*wide, *first), *(some(g, g in given) for g in GIVEN), *outs(b, *last), *edges, rows, step, at, rank])
 
 
-@test('add_adapter', cases=[dict(rank=16), dict(rank=32)])
+TANH = 'the C++ takes tanh the way for small and for large numbers and picks one, and the port takes one'
+
+
+@test('add_adapter', cases=[dict(rank=16), dict(rank=32)], named=TANH)
 def _(rng, rank, n=3, depths=2, step=1, words=600):
     b = dict(tokens=bf16(rng, (words, rank), -7, 1), results=floats(rng, (n, rank), -5, 1), strength=np.array([0.7, 0, 1.4], np.float32), logits=floats(rng, (n * depths, words), -3, 5))
     return b, Call('res16_add_logits_inplace_kernel', (3, n), 256, [*b, n, depths, step, words, rank]), Call('add_adapter', (3, n), 256, [*slices('tokens', 'results', 'strength'), *outs(b, 'logits'), depths, step, words, rank])
@@ -236,12 +240,12 @@ def _(rng, n=20):
     return b, Call('rt_p25b_sam_soft_prior_init_ctx_kernel', 1, n, [*b, n]), Call('start_looking_back', 1, 256, outs(b, *b))
 
 
-@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scales=False), dict(step=2, scales=False, scale=0.0), dict(step=1, tokens=False)])
-def _(rng, step, scales=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
+@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scaled=False), dict(step=2, scaled=False, scale=0.0), dict(step=1, tokens=False)])
+def _(rng, step, scaled=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
     last = rng.integers(-1, 9, n).astype(np.int32); p, looks, counts = priors(rng, n, last if step and tokens else np.full(n, -1, np.int32), 140)
     b = dict(priors=p, looks=looks, counts=counts, tokens=last, logits=floats(rng, (n * depths, words)), scales=floats(rng, n, -15, 2)); b['logits'][rng.random(b['logits'].shape) < 0.05] = -np.inf; b['scales'][:2] = np.inf, np.nan
-    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scales else None, scale, n, depths, step, words, first]), \
-        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scales), scale, depths, step, words, first])
+    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scaled else None, scale, n, depths, step, words, first]), \
+        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scaled), scale, depths, step, words, first])
 
 
 @test('combine_scales', cases=[dict(given=g) for g in ('bmt', 't', 'bt', 'mt', 'b')])
@@ -295,7 +299,11 @@ def _(rng, kind, rows=7, heads=8, per=4, n=4, length=7, first_head=8):
         Call(f'attend_draft_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
 
 
-@test('spread_queries')
+# Three sums take a quarter turn from an angle, and the last seldom matters below 105,615.
+LARGE = 'the C++ brings large angles down the quick way too, before it does that the long way'
+
+
+@test('spread_queries', named=LARGE)
 def _(rng, n=2, length=5, heads=3):
     b = dict(queries=bf16(rng, (n + 1, heads, 512)), positions=places(rng, n * length), turns=TURNS, full=junk(rng, (n * length, heads, 512), np.uint16))
     return b, Call('dspark_dedup_scatter_rope_tail64_bf16_kernel', (heads, n * length), 64, [*b, n, length, heads, 512]), Call('spread_queries', (heads, n * length), 64, [*slices('queries', 'positions', 'turns'), Slice('full', n * length * heads * 64), n, length, heads])
@@ -342,20 +350,20 @@ def _(rng, there, wide=12, n=3000):
     return b, Call('rt_scale_f32_inplace_devscale_kernel', wide, 256, ['logits', n, 'scales']), Call('scale_logits_by', wide, 256, [*outs(b, 'logits'), Slice('scales', 1)])
 
 
-MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', scales=(1, 1)), dict(kinds='FB', first=3)]
+MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', both=(1, 1)), dict(kinds='FB', first=3)]
 
 
-def markov(rng, by, kinds, first=77, scales=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
+def markov(rng, by, kinds, first=77, both=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
     e, h = (('wide' if k == 'F' else 'narrow') for k in kinds); rows = words if first == 3 else words + first - 9; at = 0 if first == 3 else first
     b = dict(logits=floats(rng, (n * depths, words)), tokens=i32(0, -1, 39, 40, 5, 6), wide_e=floats(rng, (known, width), -6, 0), narrow_e=bf16(rng, (known, width), -6, 0), wide_h=floats(rng, (rows, width), -6, 0), narrow_h=bf16(rng, (rows, width), -6, 0),
-             scales=np.array(scales, np.float32))
+             scales=np.array(both, np.float32))
     t = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
     return b, Call('rt_dspark_markov_add_devscale_kernel' if by else 'rt_dspark_markov_add_kernel', (18, n), (32, 4), ['logits', 'tokens', f'{e}_e', int(e != 'wide'), known, f'{h}_h', int(h != 'wide'), rows, n, depths, step, words, first, width,
-                *(['scales'] if by else scales)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else scales)])
+                *(['scales'] if by else both)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else both)])
 
 
 @test('add_markov', cases=MARKOV)
-def _(rng, scales=(0.8, 1.3), **how): return markov(rng, False, scales=tuple(map(float, scales)), **how)
+def _(rng, both=(0.8, 1.3), **how): return markov(rng, False, both=tuple(map(float, both)), **how)
 @test('add_markov_by', cases=MARKOV)
 def _(rng, **how): return markov(rng, True, **how)
 
@@ -527,9 +535,9 @@ def coded(rng, rows, width, low=118, high=124):
     return fp8(rng, (rows, width)), rng.integers(low, high, (rows, width // 32)).astype(np.uint8)
 
 
-@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)])
+@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 16, **how)
-@test('first_queries_32', cases=[dict(drafts=18, length=2)])
+@test('first_queries_32', cases=[dict(drafts=18, length=2)], named=LARGE)
 def _(rng, **how): return first_queries(rng, 32, **how)
 
 
@@ -724,7 +732,7 @@ HEADS = [(1, 32, 32, 256), (2, 32, 32, 256), (4, 32, 32, 256), (8, 24, 32, 256),
 for rows, warps, tile, wide in HEADS:
     for int8 in (True, False):
         name = f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
-        @test(name, flips=16, cases=[
+        @test(name, flips=16, named=TANH, cases=[
             dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
             dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True),
             # With one part each kernel goes through its tiles more than once.
@@ -783,7 +791,7 @@ QUOTA = (12, 2, 1, 1)
 WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
 
 
-@test('choose_drafts', flips=40, cases=[
+@test('choose_drafts', flips=40, named=TANH, cases=[
     # The network, with every list in order, and with one token twice, few tokens or none.
     dict(heat=0.8, sees='publication'), dict(heat=1.0, step=6, sure=False), dict(heat=1.0, twice=True), dict(heat=0.3, counts=(1, 0, 1, 0)), dict(heat=0.7, counts=(0, 0, 0, 0), sees='mailbox', drafts=1),
     # Greedy, and one rank.
@@ -901,7 +909,7 @@ def _(rng, step, chosen=1, head=64, heads=4, key_heads=2, passes=2, most=8, draf
 
 
 def best_token(name, most, cpp):
-    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
+    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), dict(drafts=most + 1), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
     def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2, warm=False):
         # If `warm`, all drafts have a race among numbers.
         w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where((np.arange(drafts) % 4 == 3) & (not warm), rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = 0.8 if warm else rng.choice([0.8, 0])

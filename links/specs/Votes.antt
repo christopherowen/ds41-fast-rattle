@@ -1,9 +1,9 @@
 -- Votes, the agreement at the start, and commands: what a rank concludes from what it hears.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.links.specs.Frame use MissedBy, frame_bytes
+from Rattle.links.specs.Frame use IsBroken, frame_bytes
 from Rattle.links.specs.Round use Breaks, Closes, IsRound, RoundBreaks, Talks, ToldPart, after_turn, broken, told
-from Rattle.links.specs.Talk use EndsLate, Talk
+from Rattle.links.specs.Talk use State, Talk, late_for, talking
 from Rattle.links.types use
     agree-Agreed as Agreed, commands-Polled as Polled, commands-Told as Told, star-Links as Links,
     votes-Verdict as Verdict,
@@ -100,7 +100,7 @@ pub record Tells (deadline : ℕ) (command : Command) (old new : Links) (before 
   pub outcome : elim result [
     | Told.Yes ↦
         (0 < length old.sockets) × (new ≡ after_turn old) × (command_fits command ≡ true)
-        × Talks deadline before (told old.turn 4 (command_words command) old.sockets) after
+        × Talks deadline before (told old.turn 4 (command_words command) old.sockets) after talking
     | Told.NoSuch ↦
         (new ≡ old) × (before ≡ after)
         × ((command_fits command ≡ false) ⊎ (16777216 < length (command_words command)))
@@ -121,17 +121,17 @@ IsOnly command =
 
 abbrev pub HearsNone : (deadline turn socket : ℕ) (before after : List Exchange) → Type 0
 HearsNone deadline turn socket before after =
-    (came : List ℕ) × Talk socket deadline before [] came after × (MissedBy deadline after ⊎ IsNoCommand turn came)
+    (came : List ℕ) × (state : State) × Talk socket deadline before [] came after state
+    × IsBroken deadline came state (IsNoCommand turn came)
 
 pub record Polls (first last : ℕ) (old new : Links) (before after : List Exchange) (result : Polled) : Type 0 where
   pub outcome : elim result [
     | Polled.Got command ↦
         (0 < length old.sockets) × (new ≡ after_turn old) × (command_fits command ≡ true)
-        × Talk (get_or old.sockets 0 0) last before [] (frame_bytes old.turn 4 (command_words command)) after
+        × Talk (get_or old.sockets 0 0) last before [] (frame_bytes old.turn 4 (command_words command)) after talking
         × IsOnly command
     | Polled.Nothing ↦
-        (0 < length old.sockets) × (new ≡ old) × Talk (get_or old.sockets 0 0) last before [] [] after
-        × EndsLate first after
+        (0 < length old.sockets) × (new ≡ old) × Talk (get_or old.sockets 0 0) last before [] [] after (late_for first)
     | Polled.Broken ↦ (new ≡ broken old) × Breaks old (HearsNone last old.turn (get_or old.sockets 0 0)) before after
   ]
 

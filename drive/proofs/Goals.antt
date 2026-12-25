@@ -7,19 +7,25 @@ from Rattle.accept.specs use ends, reason
 from Rattle.accept.types use Stop
 from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
+from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.lead.specs use Sized
-from Rattle.orders.types use Asked
+from Rattle.lead.specs use Knows, Sized
+from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
+from Rattle.orders.types use Asked, Order
+from Rattle.pool.types use Backing
 from Rattle.resume.types use Engine as Rules
-from Rattle.drive.specs use Asks, cached_by, origin_by
+from Rattle.drive.crate.proofs.Known use still-knows, unmoved
+from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
+from Rattle.drive.specs use Asks, cached_by, origin_by, unmaps
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
+from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
 from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
-from std.List use List, [], append-nil, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -138,3 +144,82 @@ books-cached-returns-then-choice-len it =
 pub books-origin-returns-then-choice-len : goal.books-origin-returns-then-choice-len-goal
 books-origin-returns-then-choice-len it =
     ap origin_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))
+
+-- ## Copies that wait for the next pass
+
+pub books-impl-Books-restart-begins-requires-clause-separate : goal.books-impl-Books-restart-begins-requires-clause-separate-goal
+books-impl-Books-restart-begins-requires-clause-separate it =
+    let got = it.in-Some-restart.field-0 in
+    let restarted = it.restart-got.ensures.restarted got it.in-Some-restart.is in
+    subst Separate (sym it.as_slice-5.ensures.value) (submitted-separate restarted.begins)
+
+pub books-impl-Books-admit-begins-requires-clause-separate : goal.books-impl-Books-admit-begins-requires-clause-separate-goal
+books-impl-Books-admit-begins-requires-clause-separate it =
+    let got = it.in-Some-submit_text.field-0 in
+    subst Separate (sym it.as_slice-5.ensures.value)
+      (submitted-separate (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is))
+
+pub books-impl-Books-shrink-loop-left-preserved : goal.books-impl-Books-shrink-loop-left-preserved-goal
+books-impl-Books-shrink-loop-left-preserved it =
+    let (count, knows, so_far) = it.loop-left.invariant in
+    let slab = it.in-Some-pop.field-0 in
+    let owed = it.args.self.old.others.copies in
+    let first = it.args.stepper.old.inner.engine in
+    let So : List ℕ → Engine → Type 0 = λ gone now. SoFar owed gone first now in
+    let They : Stepper → Type 0 = λ stepper. Knows it.args.self.old.others stepper.inner.engine in
+    elim it.after-if-not-owes.branch [
+      | inl way ↦
+          let now = it.loop-left.stepper.inner.engine in
+          let then = way.borrow-take_slab.new.inner.engine in
+          let taken = way.take_slab.ensures.taken way.if-take_slab.is in
+          let size : it.backing-size.result.now.slab ≡ first.memory.slots.pool.backing.slab =
+            ap (λ (backing : Backing). backing.slab) it.backing-size.ensures.is
+              ∙ ap (λ (memory : Memory). memory.slots.pool.backing.slab) it.memory-2.ensures.value
+              ∙ ap (λ (engine : Engine). engine.memory.slots.pool.backing.slab) it.engine-2.ensures.value in
+          let free : is_owed slab first.memory.slots.pool.backing.slab owed ≡ false =
+            ap (λ size. is_owed slab size owed) (sym size) ∙ sym it.owes.ensures.value ∙ way.if-not-owes.is in
+          let grown : it.after-if-not-owes.slabs ≡ slab ∷ it.loop-left.slabs =
+            way.slabs-is ∙ way.insert.ensures.value in
+          let more : So (slab ∷ it.loop-left.slabs) way.borrow-take_slab.new.inner.engine =
+            one-gone slab so_far free taken.same.size (way.take_slab.ensures.right way.if-take_slab.is) in
+          (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) way.stepper-is
+              ∙ way.take_slab.ensures.same.limits.0 ∙ count,
+            subst They (sym way.stepper-is)
+              (still-knows {others = it.args.self.old.others} {before = now} {after = then}
+                (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
+            subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym grown)
+              (subst (λ (stepper : Stepper). So (slab ∷ it.loop-left.slabs) stepper.inner.engine)
+                (sym way.stepper-is) more))
+      | inr way ↦
+          let same : it.after-if-not-owes.stepper ≡ it.loop-left.stepper =
+            way.stepper-is ∙ elim way.not-then-not-owes.branch [
+              | inl owed ↦ owed.stepper-is
+              | inr kept ↦ kept.stepper-is ∙ (kept.take_slab.ensures.refused kept.if-take_slab.is).0
+            ] in
+          (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) same ∙ count,
+            subst They (sym same) knows,
+            subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym way.slabs-is)
+              (subst (λ (stepper : Stepper). So it.loop-left.slabs stepper.inner.engine) (sym same) so_far))
+    ]
+
+some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs
+some-unmapped [] none = absurd (omega only none)
+some-unmapped (_ ∷ _) _ = refl
+
+none-unmapped : (slabs : List ℕ) → length slabs ≤ 0 → unmaps slabs ≡ []
+none-unmapped [] _ = refl
+none-unmapped (_ ∷ _) some = absurd (omega only some)
+
+pub books-impl-Books-shrink-returns-clause-loses : goal.books-impl-Books-shrink-returns-clause-loses-goal
+books-impl-Books-shrink-returns-clause-loses it =
+    let gone = it.loop-left.slabs in
+    let orders : it.if-len-gt0-2.self-orders ≡ it.args.self.old.orders ++ unmaps gone =
+      elim it.if-len-gt0-2.branch [
+        | inl way ↦ way.self-orders-is ∙ way.push.ensures.value
+            ∙ ap (it.args.self.old.orders ++◌)
+                (some-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-2.ensures.value)))
+        | inr way ↦ way.self-orders-is ∙ sym (append-nil it.args.self.old.orders)
+            ∙ ap (it.args.self.old.orders ++◌)
+                (sym (none-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-2.ensures.value))))
+      ] in
+    rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-left.invariant.2)

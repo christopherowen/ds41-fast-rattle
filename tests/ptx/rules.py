@@ -1,10 +1,13 @@
-"""Tests what `ptx.py` says of two kinds of small kernels in PTX: those that are launched while the one before still runs, and those
-whose lanes don't agree on the scales of a matrix product."""
+"""Tests what `ptx.py` says of small kernels in PTX: those that are launched while the one before still runs, those whose lanes
+don't agree on the scales of a matrix product, those whose last block does something for all, and those that count on where their
+arrays lie in shared memory. One more kind is for `named.py`: sums of two products of which either can be fused."""
 import contextlib, io, sys, tempfile
 
 import numpy as np
 
-from ptx import Call, Module, Pair, fixed
+import named
+from inputs import tensor_map
+from ptx import LIB, Call, Module, Pair, fixed
 
 HEAD = '.version 8.6\n.target sm_121a\n.address_size 64\n'
 KERNEL = """
@@ -146,4 +149,166 @@ for cpp, rust, right in SCALES:
     if passed: fine &= sides == ({'C++', 'Rust'} if right else set())
     bad += not fine
     print(f'{"ok  " if fine else "FAIL"} scales: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {len(CASES) + len(SCALES) - bad} of {len(CASES) + len(SCALES)} cases'); sys.exit(bool(bad))
+
+# Each block writes its own number and counts itself. Who comes last of so many writes the sum, and the count starts again. If a kernel
+# expects too few, more than one block does that, and in whatever order they run here, the last one of all has the right sum.
+COUNTED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<3>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd4, %r1, 4;
+    add.s64 %rd5, %rd2, %rd4;
+    add.s32 %r2, %r1, 5;
+    st.global.u32 [%rd5], %r2;
+    atom.global.acq_rel.add.u32 %r3, [%rd1], 1;
+    setp.ne.u32 %p1, %r3, {last};
+    @%p1 bra END;
+    st.global.u32 [%rd1], 0;
+    ld.global.u32 %r4, [%rd2];
+    ld.global.u32 %r5, [%rd2+4];
+    ld.global.u32 %r6, [%rd2+8];
+    ld.global.u32 %r7, [%rd2+12];
+    add.s32 %r8, %r4, %r5;
+    add.s32 %r9, %r6, %r7;
+    add.s32 %r10, %r8, %r9;
+    st.global.u32 [%rd3], %r10;
+END:
+    ret;
+}}
+"""
+OVER = "blocks of the Rust kernel write over what others wrote in count, sum, and those of the C++ don't"
+COUNTS = [('all_four', 'all_four', None, ()), ('all_four', 'each_two', OVER, ()), ('each_two', 'each_two', None, ()),
+          ('all_four', 'each_two', OVER.replace('count, sum', 'count'), ('sum',))]  # `over` is only for the buffers that it names
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(COUNTED.format(name=name, last=last) for name, last in dict(all_four=3, each_two=1).items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right, over in COUNTS:
+    def make(rng):
+        buffers = dict(count=np.zeros(1, np.uint32), numbers=np.zeros(4, np.uint32), sum=np.zeros(1, np.uint32))
+        return buffers, *(Call(name, 4, 1, [*buffers]) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote', over=over)
+    text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
+
+# `a * s + b * c`, with the one or the other product fused. All results may well have the same bf16.
+TURNED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1) {{
+    .reg .b16 %rs<2>;
+    .reg .b32 %r<3>;
+    .reg .f32 %f<8>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd3, %r1, 16;
+    add.s64 %rd4, %rd1, %rd3;
+    ld.global.f32 %f1, [%rd4];
+    ld.global.f32 %f2, [%rd4+4];
+    ld.global.f32 %f3, [%rd4+8];
+    ld.global.f32 %f4, [%rd4+12];
+    mul.rn.f32 %f5, {rounded};
+    fma.rn.f32 %f6, {fused}, %f5;
+    cvt.rn.bf16.f32 %rs1, %f6;
+    mul.wide.u32 %rd5, %r1, 2;
+    add.s64 %rd6, %rd2, %rd5;
+    st.global.b16 [%rd6], %rs1;
+    ret;
+}}
+"""
+TURNS = [('by_sine', 'by_sine', 'same'), ('by_sine', 'by_cosine', 'DIFFERS'), ('by_cosine', 'by_sine', 'DIFFERS')]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    products = '%f1, %f3', '%f2, %f4'
+    file.write(HEAD + TURNED.format(name='by_sine', fused=products[0], rounded=products[1]) + TURNED.format(name='by_cosine', fused=products[1], rounded=products[0])); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in TURNS:
+    def make(rng):
+        buffers = dict(numbers=rng.uniform(0.1, 1, (200, 4)).astype(np.float32), out=np.zeros(200, np.uint16))
+        return buffers, *(Call(name, 200, 1, [*buffers]) for name in (cpp, rust))
+    pair.kept = pair.early = None; pair.hints = False; pair.races = [set(), set()]; pair.notes = set()
+    said = named.verdict(named.alone(make, {}, pair, 1)); bad += said != right; bytes_differ = pair.once(make, 0)
+    print(f'{"ok  " if said == right else "FAIL"} {cpp} and {rust}: the sums {"are the same" if said == "same" else "differ"}, and the bytes {"differ" if bytes_differ else "are the same"}')
+
+# Two warps, each with an array of its own. Ours lie where they are least lucky, so the second one starts in the middle of a word whose
+# first half the other warp reads. That's no race, but it is one if both use the same number.
+BESIDE = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<3>;
+    .reg .b16 %rs<3>;
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<4>;
+    .shared .align 2 .b16 {name}_two[2];
+    .shared .align 2 .b16 {name}_one[1];
+    ld.param.u64 %rd1, [{name}_param_2];
+    mov.u32 %r1, %tid.x;
+    mov.b16 %rs1, 7;
+    setp.eq.u32 %p1, %r1, 32;
+    @%p1 bra SECOND;
+    setp.ne.u32 %p2, %r1, 0;
+    @%p2 bra END;
+    st.shared.b16 [{name}_two+2], %rs1;
+    ld.shared.b16 %rs2, [{name}_two+2];
+    st.global.b16 [%rd1], %rs2;
+    bra END;
+SECOND:
+    st.shared.b16 [{name}_{to}], %rs1;
+    st.global.b16 [%rd1+4], %rs1;
+END:
+    ret;
+}}
+"""
+# Copies a box of 128 x 4 bytes by its tensor map, and stores it as it lies in shared memory.
+BOX = """
+.extern .shared .align {align} .b8 {name}_room[];
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<3>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<9>;
+    ld.param.u64 %rd1, [{name}_param_1];
+    ld.param.u64 %rd2, [{name}_param_2];
+    mov.u32 %r1, {name}_room;
+    add.s32 %r2, %r1, 512;
+    mov.u32 %r3, 0;
+    mov.u32 %r4, 1;
+    mov.u32 %r5, 512;
+    mbarrier.init.shared.b64 [%r2], %r4;
+    mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 %rd3, [%r2], %r5;
+    cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%r1], [%rd1, {{%r3, %r3}}], [%r2];
+WAIT:
+    mbarrier.try_wait.parity.shared::cta.b64 %p1, [%r2], %r3;
+    @!%p1 bra WAIT;
+    mov.u32 %r6, 0;
+NEXT:
+    add.s32 %r7, %r1, %r6;
+    ld.shared.b64 %rd4, [%r7];
+    cvt.u64.u32 %rd5, %r6;
+    add.s64 %rd6, %rd2, %rd5;
+    st.global.b64 [%rd6], %rd4;
+    add.s32 %r6, %r6, 8;
+    setp.lt.u32 %p2, %r6, 512;
+    @%p2 bra NEXT;
+    ret;
+}}
+"""
+PLACED = {name: BESIDE.format(name=name, to=to) for name, to in dict(apart='one', both='two+2').items()}
+PLACED.update({f'box_{align}': BOX.format(name=f'box_{align}', align=align) for align in (128, 256, 512, 1024)})
+OTHER = "a tensor copy to an address or of a width that its map doesn't allow"
+# The kernel, what is said of it as a port of itself, and for a box how many bytes its rows have and how many the swizzle is about.
+PLACES = [('apart', None, ()), ('both', 'the Rust kernel races', ()), ('box_128', OTHER, (128, 128)), ('box_512', OTHER, (128, 128)), ('box_1024', None, (128, 128)),
+          ('box_256', OTHER, (64, 64)), ('box_512', None, (64, 64)), ('box_128', OTHER, (32, 32)), ('box_256', None, (32, 32)), ('box_128', None, (128, 0))]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD.replace('8.6', '9.0') + ''.join(PLACED.values())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name)); LIB.px_unlucky(pair.rust.handle)
+for name, right, box in PLACES:
+    def make(rng):
+        buffers = dict(codes=rng.integers(0, 256, 512, np.uint8), map=tensor_map(4, 128, (box[0], 512 // box[0]), box[1]).copy() if box else np.zeros(128, np.uint8), out=np.zeros(512, np.uint8))
+        call = lambda: Call(name, 1, 1 if box else 64, [*buffers], shared=520 if box else 0)
+        return buffers, call(), call(), (), {'map': {8: ('codes', 0)}} if box else {}
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{name} {box or ""}', make, seeds=2, flips=0)
+    text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} place: ' + text.strip().replace('\n', '\n     '))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES)) - bad} of {all} cases'); sys.exit(bool(bad))

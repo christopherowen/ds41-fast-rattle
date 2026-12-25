@@ -99,3 +99,125 @@ answer.got >= 2_147_483_648 {
         self.is_over() && !self.failed
 =>
         !self.failed
+----
+bytes == 0 || end % 65536 != 0
+=>
+end % 65536 != 0
+----
+end % 65536 != 0
+=>
+end % 4096 != 0
+----
+bytes as u64 > end - start
+=>
+bytes as u64 >= end - start
+----
+skip + bytes as u64 + 65535
+=>
+skip + bytes as u64 + 65534
+----
+Some((start - skip, len))
+=>
+Some((start, len))
+----
+n + 1
+=>
+n + 2
+----
+(n + 7) / 8
+=>
+(n + 6) / 8
+----
+(n + 3) / 4
+=>
+(n + 3) / 8
+----
+else if mode == 2
+=>
+else if mode >= 2
+----
+if size > room
+=>
+if size >= room
+----
+used > room || spare > used
+=>
+used > room
+----
+let free = room - used;
+=>
+let free = room;
+----
+if take > spare
+=>
+if take >= spare
+----
+*key == wanted
+=>
+*key != wanted
+----
+*key == wanted
+=>
+*key < wanted
+----
+    false
+}
+
+/// In request order
+=>
+    true
+}
+
+/// In request order
+----
+if !holds(keep, *key)
+=>
+if holds(keep, *key)
+----
+found.push(*key);
+=>
+found.push(0);
+----
+let pad = (256 - end % 256) % 256;
+=>
+let pad = 0;
+----
+bytes == 0 || end > room
+=>
+end > room
+----
+if bytes > room - at
+=>
+if bytes >= room - at
+----
+Some((at, at + bytes))
+=>
+Some((end, at + bytes))
+----
+Some((at, at + bytes))
+=>
+Some((at, room))
+----
+*kind != wanted
+=>
+*kind == wanted
+----
+experts == 0 || kinds.len()
+=>
+kinds.len()
+----
+kinds.len() as u64 != 3 * experts
+=>
+kinds.len() as u64 > 3 * experts
+----
+3 * experts as u64
+=>
+2 * experts as u64
+----
+all_scales(kinds, 3)
+=>
+all_scales(kinds, 5)
+----
+all_scales(kinds, 5)
+=>
+all_scales(kinds, 4)

@@ -6,10 +6,13 @@ from RattleGenerated.Prelude use ⊤
 from std.Path use ◌≡◌
 
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
-main = record { loop-at = λ _. ⊤; }
+main = record { loop-at = λ _. ⊤; loop-key = λ _. ⊤; }
 
 abbrev pub hear {𝓁} : given.hear-given {𝓁, _}
 hear = record { loop-left = λ _. ⊤; loop-answers = λ now. now.batch.left ≡ count_open now.batch.waiting; }
 
 abbrev pub reads {𝓁} : given.reads-given {𝓁, _}
 reads = record { loop-left = λ _. ⊤; }
+
+abbrev pub keys {𝓁} : given.keys-given {𝓁, _}
+keys = record { loop-left = λ _. ⊤; }

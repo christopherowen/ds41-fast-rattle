@@ -64,6 +64,10 @@ fn answer(output: &mut Vec<u8>, question: &[u8]) {
             match answer {
                 Answer::Done => put(output, 1),
                 Answer::Full => put(output, 2),
+                Answer::Scored { words } => {
+                    put(output, 48);
+                    put_list(output, words.as_slice());
+                }
                 Answer::Tokens { tokens } => {
                     put(output, 3);
                     put_tokens(output, tokens.as_slice());

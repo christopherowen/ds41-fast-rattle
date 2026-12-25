@@ -151,17 +151,13 @@ fn each_row(coded: &[u8], rows: usize, columns: usize, mut take: impl FnMut(usiz
     for row in 0..rows {
         let wrong = || Error(format!("row {row} of coded scales is broken"));
         let &mode = coded.get(at).ok_or_else(wrong)?;
-        let length = match mode {
-            0 => columns,
-            1 => 1 + columns.div_ceil(8),
-            2 => 1 + columns.div_ceil(4),
-            _ => return Err(wrong()),
-        };
-        let bytes = coded[at + 1..].get(..length).ok_or_else(wrong)?;
-        if !take(at, mode, bytes) {
+        let columns = u32::try_from(columns).map_err(|_| wrong())?;
+        let size = mover_disk::rules::scale_row(mode.into(), columns, (coded.len() - at) as u64).ok_or_else(wrong)?;
+        let end = at + size as usize;
+        if !take(at, mode, &coded[at + 1..end]) {
             return Err(wrong());
         }
-        at += 1 + length;
+        at = end;
     }
     check!(at == coded.len(), "{} bytes are left after the last coded row", coded.len() - at);
     Ok(())
@@ -251,7 +247,261 @@ fn aligned(room: &mut Vec<u8>, len: usize) -> &mut [u8] {
     &mut room[skip..][..len]
 }
 
+fn directory(file: &File, room: &mut Vec<u8>) -> Result<(Header, Vec<Entry>)> {
+    file.read_exact_at(aligned(room, ALIGNED), 0).during("read the header")?;
+    let header = header(aligned(room, ALIGNED))?;
+    let length = file.metadata().during("ask for the length")?.len();
+    check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
+    let front = aligned(room, header.data);
+    file.read_exact_at(front, 0).during("read the table")?;
+    let table = front[header.table..].chunks_exact(ENTRY).take(header.entries);
+    let entries = table.map(|bytes| entry(bytes, &header)).collect::<Result<Vec<_>>>()?;
+    Ok((header, entries))
+}
+
+fn by_name(entries: Vec<Entry>) -> Result<HashMap<String, Entry>> {
+    let mut names = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(twice) = names.insert(entry.name.clone(), entry) {
+            return Err(Error(format!("`{}` is there twice", twice.name)));
+        }
+    }
+    Ok(names)
+}
+
+/// The rank pack kept open for routed FP4 weights. Only the directory and one read buffer stay here.
+/// Scales, row offsets and device pointers are separate. This does not load a model.
+pub struct ExpertFile {
+    file: File,
+    header: Header,
+    entries: HashMap<String, Entry>,
+    room: Vec<u8>,
+    inner: usize,
+}
+
+/// Scales in W1, W3, W2 order, kept as the kernels use them. Only coded matrices need a row index.
+pub struct ExpertScales {
+    pub bytes: [Vec<u8>; 3],
+    pub starts: Option<[Vec<u32>; 3]>,
+}
+
+impl ExpertFile {
+    /// Check the requested rank and the partition before any weight is read.
+    pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
+        let file = open(path).during(path.display())?;
+        let (header, entries) = directory(&file, &mut Vec::new())?;
+        check!(rank == header.rank && ranks == header.ranks, "wrong rank or number of ranks in the pack");
+        let whole = crate::model::INNER * crate::model::RANKS;
+        check!(whole.is_multiple_of(ranks) && (whole / ranks).is_multiple_of(32), "uneven expert partition");
+        Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner: whole / ranks })
+    }
+
+    /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read
+    /// or a wrong checksum, even if the earlier matrices were good.
+    pub fn read(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        self.three(layer, expert, Kind::Fp4)
+    }
+
+    /// Read the scales independently so they can stay resident when the weights are evicted.
+    /// The checksum is over the decoded rows. The C++ can mix raw and coded matrices. The packer
+    /// uses one encoding for all three and the Rust mover requires that here and in `bind_experts`.
+    pub fn scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        use crate::model::{HIDDEN, SCALED};
+        let name = format!("layers.{layer}.ffn.experts.{expert}.w1.scale");
+        let coded = self.entries.get(&name).is_some_and(|t| t.kind == Kind::Coded);
+        let bytes = self.three(layer, expert, if coded { Kind::Coded } else { Kind::Scale })?;
+        let starts = if coded {
+            Some([
+                row_starts(&bytes[0], self.inner, HIDDEN / SCALED)?,
+                row_starts(&bytes[1], self.inner, HIDDEN / SCALED)?,
+                row_starts(&bytes[2], HIDDEN, self.inner / SCALED)?,
+            ])
+        } else {
+            None
+        };
+        Ok(ExpertScales { bytes, starts })
+    }
+
+    fn three(&mut self, layer: usize, expert: usize, kind: Kind) -> Result<[Vec<u8>; 3]> {
+        use crate::model::{EXPERTS, HIDDEN, LAYERS, SCALED};
+        check!(layer < LAYERS && expert < EXPERTS, "no expert {expert} in layer {layer}");
+        let (part, group) = if kind == Kind::Fp4 { ("weight", 2) } else { ("scale", SCALED) };
+        let mut matrices = [Vec::new(), Vec::new(), Vec::new()];
+        for (out, which) in matrices.iter_mut().zip([1, 3, 2]) {
+            let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
+            let tensor = self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))?;
+            let shape = if which == 2 { [HIDDEN, self.inner / group] } else { [self.inner, HIDDEN / group] };
+            check!(tensor.kind == kind && tensor.shape == shape, "wrong type or shape for `{name}`");
+            check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
+            if kind == Kind::Coded {
+                // A raw row is longest except at one column, where a tag, base and bits take three bytes.
+                check!(tensor.bytes <= shape[0] * (1 + shape[1]).max(3), "too many bytes for `{name}`");
+            }
+            let start = (self.header.data + tensor.start) as u64;
+            let bytes = u32::try_from(tensor.bytes).map_err(|_| Error(format!("`{name}` is too long")))?;
+            let (first, len) = mover_disk::rules::covering(start, bytes, self.header.end as u64)
+                .ok_or_else(|| Error(format!("bad range for `{name}`")))?;
+            let buffer = aligned(&mut self.room, len as usize);
+            self.file.read_exact_at(buffer, first).during(&name)?;
+            let data = &buffer[(start - first) as usize..][..tensor.bytes];
+            let mut sum = Sum::new(tensor);
+            sum.add(data);
+            check!(sum.end()?.is_none(), "short tensor `{name}`");
+            out.extend_from_slice(data);
+        }
+        Ok(matrices)
+    }
+
+    // A partial pack is enough for individual reads. For a model, find every matrix before
+    // allocating the resident pack, including experts that the first pass might never select.
+    pub(crate) fn whole(&self) -> Result<()> {
+        use crate::model::{EXPERTS, LAYERS};
+        let mut kinds = Vec::with_capacity(3 * EXPERTS);
+        for layer in 0..LAYERS {
+            kinds.clear();
+            for expert in 0..EXPERTS {
+                self.check_expert(layer, expert, &mut kinds)?;
+            }
+            check!(
+                mover_disk::rules::expert_scales(&kinds, EXPERTS as u32).is_some(),
+                "mixed expert scale encodings in layer {layer}"
+            );
+        }
+        Ok(())
+    }
+
+    fn check_expert(&self, layer: usize, expert: usize, kinds: &mut Vec<u32>) -> Result<()> {
+        use crate::model::{HIDDEN, SCALED};
+        for which in [1, 3, 2] {
+            let (rows, columns) = if which == 2 { (HIDDEN, self.inner) } else { (self.inner, HIDDEN) };
+            let find = |part: &str| {
+                let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
+                self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))
+            };
+            let weight = find("weight")?;
+            let right = weight.kind == Kind::Fp4 && weight.shape == [rows, columns / 2];
+            check!(right && weight.bytes == rows * (columns / 2), "bad weight `{}`", weight.name);
+            check!(weight.start.is_multiple_of(16), "unaligned tensor `{}`", weight.name);
+            let scale = find("scale")?;
+            let n = columns / SCALED;
+            check!(scale.shape == [rows, n], "wrong shape for `{}`", scale.name);
+            // The exact row boundaries and logical checksum are checked during the copy.
+            let shortest = (1 + n).min(2 + n.div_ceil(8));
+            let sizes = rows * shortest..=rows * (1 + n).max(3);
+            kinds.push(match scale.kind {
+                Kind::Scale if scale.bytes == rows * n => 3,
+                Kind::Coded if sizes.contains(&scale.bytes) => 5,
+                _ => return Err(Error(format!("bad scales `{}`", scale.name))),
+            });
+        }
+        Ok(())
+    }
+
+    // The writer also puts draft weights in the experts section. Remove only the triples
+    // that read() can fetch. Keep file offsets intact in self for later cache misses.
+    fn resident(&self) -> Result<(Vec<Entry>, usize)> {
+        use crate::model::{EXPERTS, HIDDEN, LAYERS};
+        let mut tensors = self.entries.values().collect::<Vec<_>>();
+        tensors.sort_by_key(|entry| entry.start);
+        let mut deferred = std::collections::HashSet::new();
+        for layer in 0..LAYERS {
+            for expert in 0..EXPERTS {
+                let mut count = 0;
+                for which in [1, 3, 2] {
+                    let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.weight");
+                    if let Some(tensor) = self.entries.get(&name) {
+                        let shape = if which == 2 { [HIDDEN, self.inner / 2] } else { [self.inner, HIDDEN / 2] };
+                        check!(tensor.kind == Kind::Fp4 && tensor.shape == shape, "wrong type or shape for `{name}`");
+                        check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
+                        deferred.insert(tensor.name.as_str());
+                        count += 1;
+                    }
+                }
+                check!(count == 0 || count == 3, "incomplete expert {expert} in layer {layer}");
+            }
+        }
+        let room = (self.header.end - self.header.data) as u64;
+        let mut size = 0;
+        let mut kept = Vec::new();
+        let mut previous: Option<(&Entry, usize)> = None;
+        for tensor in tensors {
+            if deferred.contains(tensor.name.as_str()) {
+                continue;
+            }
+            if tensor.bytes == 0 {
+                check!(Sum::new(tensor).end()?.is_none(), "short tensor `{}`", tensor.name);
+                kept.push(Entry { start: 0, ..tensor.clone() });
+                continue;
+            }
+            // Two names can stand for the same bytes. Share only an identical representation
+            // and checksum, so checking the first suffices for both.
+            if let Some((other, at)) = previous {
+                if tensor.start == other.start && tensor.bytes == other.bytes {
+                    let same = tensor.kind == other.kind && tensor.shape == other.shape && tensor.sum == other.sum;
+                    check!(same, "conflicting tensors at `{}`", tensor.name);
+                    kept.push(Entry { start: at, ..tensor.clone() });
+                    continue;
+                }
+                check!(tensor.start >= other.start + other.bytes, "overlapping tensor `{}`", tensor.name);
+            }
+            let (at, after) = mover_disk::rules::place(size, tensor.bytes as u64, room)
+                .ok_or_else(|| Error(format!("cannot place `{}`", tensor.name)))?;
+            kept.push(Entry { start: at as usize, ..tensor.clone() });
+            previous = Some((tensor, at as usize));
+            size = after;
+        }
+        // A last coded row can be read a whole word at a time.
+        Ok((kept, (size as usize).next_multiple_of(256)))
+    }
+
+    fn copy_resident(&mut self, kept: &[Entry], mut put: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<()> {
+        let mut previous = None;
+        for target in kept {
+            if target.bytes == 0 || previous == Some(target.start) {
+                continue;
+            }
+            previous = Some(target.start);
+            let source = &self.entries[&target.name];
+            let mut sum = Sum::new(source);
+            for offset in (0..source.bytes).step_by(WINDOW) {
+                let start = (self.header.data + source.start + offset) as u64;
+                let bytes = WINDOW.min(source.bytes - offset);
+                let (first, len) = mover_disk::rules::covering(start, bytes as u32, self.header.end as u64)
+                    .ok_or_else(|| Error(format!("bad range for `{}`", source.name)))?;
+                let buffer = aligned(&mut self.room, len as usize);
+                self.file.read_exact_at(buffer, first).during(&source.name)?;
+                let data = &buffer[(start - first) as usize..][..bytes];
+                sum.add(data);
+                put(target.start + offset, data)?;
+            }
+            check!(sum.end()?.is_none(), "short tensor `{}`", source.name);
+        }
+        Ok(())
+    }
+}
+
 impl Pack {
+    /// Keep scales, shared experts and all other resident tensors on the device. Leave main
+    /// routed FP4 weights in the same open file for ExpertPool, which checks them on demand.
+    /// Requires checksums and a paged expert binder.
+    pub fn load_resident(device: &Device, path: &Path, rank: usize, ranks: usize) -> Result<(Self, ExpertFile)> {
+        Self::resident_from(device, ExpertFile::open(path, rank, ranks)?)
+    }
+
+    pub(crate) fn resident_from(device: &Device, mut file: ExpertFile) -> Result<(Self, ExpertFile)> {
+        let (rank, ranks) = (file.header.rank, file.header.ranks);
+        let (kept, size) = file.resident()?;
+        let mut bytes = device.zeros::<u8>("pack", size)?;
+        file.copy_resident(&kept, |at, data| device.put_now(&mut bytes, at, data))?;
+        // The staging window can be much larger than a single expert read.
+        file.room = Vec::new();
+        device.settle()?;
+        let bytes = bytes.fix()?;
+        check!(bytes.address().is_multiple_of(256), "unaligned resident pack");
+        let pack = Self { rank, ranks, entries: by_name(kept)?, bytes, device: device.clone() };
+        Ok((pack, file))
+    }
+
     /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
     /// `PackVmmLoader::load_file`.
     pub fn load(device: &Device, path: &Path, check: bool) -> Result<Self> {
@@ -261,14 +511,7 @@ impl Pack {
     fn load_from(device: &Device, path: &Path, check: bool) -> Result<Self> {
         let file = open(path).during("open")?;
         let mut room = Vec::new();
-        file.read_exact_at(aligned(&mut room, ALIGNED), 0).during("read the header")?;
-        let header = header(aligned(&mut room, ALIGNED))?;
-        let length = file.metadata().during("ask for the length")?.len();
-        check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
-        let front = aligned(&mut room, header.data);
-        file.read_exact_at(front, 0).during("read the table")?;
-        let table = front[header.table..].chunks_exact(ENTRY).take(header.entries);
-        let mut entries = table.map(|bytes| entry(bytes, &header)).collect::<Result<Vec<_>>>()?;
+        let (header, mut entries) = directory(&file, &mut room)?;
         entries.sort_by_key(|entry| entry.start);
 
         let size = header.end - header.data;
@@ -293,12 +536,7 @@ impl Pack {
         // SAFETY: the file is open, and this only says that its pages needn't stay in memory.
         unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         device.settle()?;
-        let mut names = HashMap::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(twice) = names.insert(entry.name.clone(), entry) {
-                return Err(Error(format!("`{}` is there twice", twice.name)));
-            }
-        }
+        let names = by_name(entries)?;
         Ok(Self { rank: header.rank, ranks: header.ranks, entries: names, bytes: bytes.fix()?, device: device.clone() })
     }
 
@@ -314,10 +552,15 @@ impl Pack {
         self.entries.get(name).ok_or_else(|| Error(format!("there is no `{name}` in the pack")))
     }
 
+    pub(crate) fn shape(&self, name: &str) -> Result<&[usize]> {
+        Ok(&self.entry(name)?.shape)
+    }
+
     /// A tensor of a kind and a shape that are known before.
     pub fn tensor<T: Plain>(&self, name: &str, kind: Kind, shape: &[usize]) -> Result<Fixed<T>> {
         let entry = self.entry(name)?;
-        check!(entry.kind == kind && entry.shape == shape, "`{name}` is {:?} of {:?}", entry.kind, entry.shape);
+        let (its, of) = (entry.kind, &entry.shape);
+        check!(its == kind && of == shape, "`{name}` is {its:?} of {of:?}, and has to be {kind:?} of {shape:?}");
         self.bytes.part(name, entry.start..entry.start + entry.bytes)
     }
 
@@ -363,6 +606,162 @@ mod tests {
     fn read(bytes: &[u8]) -> Result<Entry> {
         let header = header(bytes)?;
         entry(&bytes[header.table..], &header)
+    }
+
+    // Only the directory matters here. Like bells, give equal matrices the same bytes.
+    #[test]
+    fn a_model_needs_every_expert_and_one_encoding_per_layer() {
+        use crate::model::{EXPERTS, HIDDEN, INNER, LAYERS, SCALED};
+        let mut entries = HashMap::new();
+        for layer in 0..LAYERS {
+            for expert in 0..EXPERTS {
+                for w in [1, 3, 2] {
+                    let (rows, columns) = if w == 2 { (HIDDEN, INNER) } else { (INNER, HIDDEN) };
+                    for (part, kind, group) in [("weight", Kind::Fp4, 2), ("scale", Kind::Scale, SCALED)] {
+                        let name = format!("layers.{layer}.ffn.experts.{expert}.w{w}.{part}");
+                        let shape = vec![rows, columns / group];
+                        let bytes = rows * (columns / group);
+                        entries.insert(name.clone(), Entry { name, kind, shape, start: 0, bytes, sum: [0; 32] });
+                    }
+                }
+            }
+        }
+        let mut file = ExpertFile {
+            file: File::open("/dev/null").unwrap(),
+            header: header(&front(|_| {})).unwrap(),
+            entries, room: Vec::new(), inner: INNER,
+        };
+        file.whole().unwrap();
+        let name = "layers.0.ffn.experts.1.w2.scale";
+        file.entries.get_mut(name).unwrap().kind = Kind::Coded;
+        assert!(file.whole().is_err());
+        file.entries.get_mut(name).unwrap().kind = Kind::Scale;
+        for w in [1, 3, 2] {
+            file.entries.remove(&format!("layers.39.ffn.experts.383.w{w}.weight")).unwrap();
+        }
+        assert!(file.whole().is_err());
+    }
+
+    #[test]
+    fn one_expert_from_a_two_rank_pack() {
+        let bytes = 1152 * 2560;
+        let end = (ALIGNED + 3 * (bytes + 256)).next_multiple_of(ALIGNED);
+        let mut pack = front(|_| {});
+        pack[12..16].copy_from_slice(&1u32.to_le_bytes());
+        pack[16..20].copy_from_slice(&2u32.to_le_bytes());
+        pack[24..32].copy_from_slice(&3u64.to_le_bytes());
+        pack[48..56].copy_from_slice(&(end as u64).to_le_bytes());
+        pack.truncate(HEADER);
+        pack.resize(end, 0);
+        for (i, which) in [2, 3, 1].into_iter().enumerate() {
+            let start = ALIGNED + 256 + i * (bytes + 256);
+            let data = &mut pack[start..start + bytes];
+            data.fill(which);
+            let digest = sum(data);
+            let at = HEADER + i * ENTRY;
+            let tensor = &mut pack[at..at + ENTRY];
+            let name = format!("layers.0.ffn.experts.1.w{which}.weight");
+            tensor[..name.len()].copy_from_slice(name.as_bytes());
+            tensor[128] = 4; // MXFP4
+            tensor[136] = 2;
+            let (rows, columns) = if which == 2 { (5120, 576) } else { (1152, 2560) };
+            for (at, value) in [(144, rows), (152, columns), (176, start), (184, bytes), (192, bytes)] {
+                tensor[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+            }
+            tensor[200..232].copy_from_slice(&digest);
+        }
+        let path = std::env::temp_dir().join(format!("expert-{}.ds41", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        file.write_all_at(&pack, 0).unwrap();
+        let opened = ExpertFile::open(&path, 1, 2);
+        std::fs::remove_file(path).unwrap();
+        let mut reader = opened.unwrap();
+        assert!(reader.read(0, 2).is_err());
+        let weights = reader.read(0, 1).unwrap();
+        for (matrix, which) in weights.iter().zip([1, 3, 2]) {
+            assert_eq!(matrix.len(), bytes);
+            assert!(matrix.iter().all(|&byte| byte == which));
+        }
+        // The same file bytes may be needed by the draft and omitted for main routing.
+        let routed = "layers.0.ffn.experts.1.w2.weight";
+        let mut draft = reader.entries[routed].clone();
+        draft.name = "mtp.0.ffn.experts.1.w2.weight".into();
+        reader.entries.insert(draft.name.clone(), draft.clone());
+        let mut alias = draft.clone();
+        alias.name = "mtp.1.ffn.experts.1.w2.weight".into();
+        reader.entries.insert(alias.name.clone(), alias.clone());
+        let (kept, size) = reader.resident().unwrap();
+        assert_eq!((kept.len(), size), (2, bytes));
+        assert!(kept.iter().all(|t| t.start == 0 && t.name.starts_with("mtp.")));
+        let mut copied = Vec::new();
+        reader.copy_resident(&kept, |at, data| {
+            assert_eq!(at, copied.len());
+            copied.extend_from_slice(data);
+            Ok(())
+        }).unwrap();
+        assert_eq!(copied, weights[2]);
+        assert_eq!(reader.entries[routed].start, 256);
+        reader.entries.get_mut(&alias.name).unwrap().sum[0] ^= 1;
+        assert!(reader.resident().is_err());
+        reader.entries.get_mut(&alias.name).unwrap().start += 256;
+        assert!(reader.resident().is_err());
+        reader.entries.remove(&alias.name);
+        let removed = reader.entries.remove(routed).unwrap();
+        assert!(reader.resident().is_err());
+        reader.entries.insert(removed.name.clone(), removed);
+        file.write_all_at(&[0], (ALIGNED + 256) as u64).unwrap();
+        assert!(reader.read(0, 1).is_err());
+    }
+
+    #[test]
+    fn an_experts_coded_scales_and_starts_stay_together() {
+        // Rank 1 of 2. Each row here has one bit per scale, so all its values can be the same.
+        let mut pack = front(|_| {});
+        pack.truncate(HEADER);
+        pack[12..16].copy_from_slice(&1u32.to_le_bytes());
+        pack[16..20].copy_from_slice(&2u32.to_le_bytes());
+        pack[24..32].copy_from_slice(&3u64.to_le_bytes());
+        pack.resize(ALIGNED, 0);
+        for (i, which) in [2, 3, 1].into_iter().enumerate() {
+            let (rows, columns): (usize, usize) = if which == 2 { (5120, 36) } else { (1152, 160) };
+            let mut row = vec![1, which];
+            row.resize(2 + columns.div_ceil(8), 0);
+            let start = pack.len().next_multiple_of(256);
+            pack.resize(start, 0);
+            pack.extend(row.repeat(rows));
+            let at = HEADER + i * ENTRY;
+            let tensor = &mut pack[at..at + ENTRY];
+            let name = format!("layers.0.ffn.experts.1.w{which}.scale");
+            tensor[..name.len()].copy_from_slice(name.as_bytes());
+            tensor[128] = 5;
+            tensor[136] = 2;
+            for (at, value) in [(144, rows), (152, columns), (176, start), (184, rows * row.len()), (192, rows * columns)] {
+                tensor[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+            }
+            tensor[200..232].copy_from_slice(&sum(&vec![which; rows * columns]));
+        }
+        let end = pack.len().next_multiple_of(ALIGNED);
+        pack.resize(end, 0);
+        pack[48..56].copy_from_slice(&(end as u64).to_le_bytes());
+        let path = std::env::temp_dir().join(format!("scales-{}.ds41", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        file.write_all_at(&pack, 0).unwrap();
+        let opened = ExpertFile::open(&path, 1, 2);
+        std::fs::remove_file(path).unwrap();
+        let mut reader = opened.unwrap();
+        let scales = reader.scales(0, 1).unwrap();
+        let starts = scales.starts.unwrap();
+        for (i, which) in [1, 3, 2].into_iter().enumerate() {
+            let (count, size) = if which == 2 { (5120, 7) } else { (1152, 22) };
+            assert_eq!(starts[i].len(), count);
+            assert_eq!(scales.bytes[i].len(), count * size);
+            for (row, &at) in starts[i].iter().enumerate() {
+                assert_eq!(at as usize, row * size);
+                assert_eq!(scales.bytes[i][row * size + 1], which);
+            }
+        }
+        file.write_all_at(&[7], (ALIGNED + 1) as u64).unwrap();
+        assert!(reader.scales(0, 1).is_err());
     }
 
     #[test]

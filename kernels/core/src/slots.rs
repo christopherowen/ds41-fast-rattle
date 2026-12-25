@@ -102,7 +102,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        ring.len() >= 2621440 * from + 2621440, ring.len() >= 2621440 * to + 2621440,
+        ring.len() >= 2621440 * from + 2621440, ring.len() >= 2621440 * to + 2621440, 40 <= grid.x,
     ))]
     #[verify(no_oob_idx(ring), disjoint_writes(ring))]
     pub fn commit_win_ring(ring: &mut [u16], from: u32, to: u32, position: u32, count: u32) {
@@ -133,6 +133,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 9, ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
+        40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(saved))]
     pub fn snapshot_win_ring(ring: &[u16], saved: &mut [u16], slot: u32, base: u32, rows: u32) {
@@ -159,6 +160,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
+        40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(ring))]
     pub fn restore_win_ring(saved: &[u16], ring: &mut [u16], slot: u32, base: u32, length: u32, rows: u32) {
@@ -195,7 +197,7 @@ pub mod kernels {
         ring.len() == 327680 * slots, saved.len() == 23040 * slots,
         key.len() == 384 * slots, score.len() == 384 * slots, at.len() == 3 * slots,
         saved_key.len() == 384 * slots, saved_score.len() == 384 * slots, saved_at.len() == 3 * slots,
-        even_at.len() == 24 * slots,
+        even_at.len() == 24 * slots, 41 <= grid.x, slots <= grid.y,
     ))]
     #[verify(
         no_oob_idx(bases, rows, ring, key, score, at, saved, saved_key, saved_score, saved_at, base_of, even_at),
@@ -251,7 +253,7 @@ pub mod kernels {
         slot < slots,
         saved_key.len() == 1536 * slots, saved_score.len() == 1536 * slots, saved_at.len() == 3 * slots,
         even_key.len() == 12288 * slots, even_score.len() == 12288 * slots, even_at.len() == 24 * slots,
-        key.len() == 1536 * slots, score.len() == 1536 * slots, at.len() == 3 * slots,
+        key.len() == 1536 * slots, score.len() == 1536 * slots, at.len() == 3 * slots, 3 <= grid.x,
     ))]
     #[verify(
         no_oob_idx(saved_key, saved_score, saved_at, even_key, even_score, even_at, key, score, at, KEPT),
@@ -313,7 +315,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         from != to, from < slots, to < slots,
         even_key.len() == 12288 * slots, even_score.len() == 12288 * slots, even_at.len() == 24 * slots,
-        key.len() == 1536 * slots, score.len() == 1536 * slots, at.len() == 3 * slots,
+        key.len() == 1536 * slots, score.len() == 1536 * slots, at.len() == 3 * slots, 3 <= grid.x,
     ))]
     #[verify(
         no_oob_idx(even_key, even_score, even_at, key, score, at),
@@ -363,7 +365,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         slots.len() == count, hidden.len() == 1280 * rows, streams.len() == 5120 * count,
-        mix.len() == 4 * count,
+        mix.len() == 4 * count, count <= grid.x,
     ))]
     #[verify(no_oob_idx(hidden, slots, streams, mix), disjoint_writes(streams, mix))]
     pub fn gather_hidden(hidden: &[u64], slots: &[u32], streams: &mut [u64], mix: &mut [f32], rows: u32, count: u32) {
@@ -398,7 +400,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        packed.len() == 33 * rows, values.len() == 64 * rows,
+        packed.len() == 33 * rows, values.len() == 64 * rows, rows <= 8 * grid.x,
     ))]
     #[verify(no_oob_idx(packed, values), disjoint_writes(values))]
     pub fn unpack_window(packed: &[u128], values: &mut [Quad], rows: u32) {
@@ -434,7 +436,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        hidden.len() == 5120 * faults.len(),
+        hidden.len() == 5120 * faults.len(), faults.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(hidden, faults, SEEN), no_data_race(SEEN), disjoint_writes(faults), uniform_barriers)]
     pub fn find_faults(hidden: &[u16], faults: &mut [u32]) {
@@ -468,7 +470,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        scores.len() == out.len(), ids.len() == out.len(),
+        scores.len() == out.len(), ids.len() == out.len(), out.len() <= 32 * grid.x,
     ))]
     #[verify(no_oob_idx(scores, ids, fault, faults, fault_at, cleared_at, slots, positions, out), disjoint_writes(out))]
     pub fn pack_candidates(
@@ -485,7 +487,7 @@ pub mod kernels {
     #[programmatic_dependent_launch]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        scores.len() == out.len(), ids.len() == out.len(),
+        scores.len() == out.len(), ids.len() == out.len(), out.len() <= 32 * grid.x,
     ))]
     #[verify(
         no_oob_idx(scores, ids, fault, faults, fault_at, cleared_at, slots, positions, out),

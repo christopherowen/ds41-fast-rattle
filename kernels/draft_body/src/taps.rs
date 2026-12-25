@@ -62,7 +62,9 @@ pub mod kernels {
     /// With one tap and only `batch` it is `rt_sp_mhc_mean_tap_local_kernel` (:89).
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (streams.len() == 20480 * rows))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        streams.len() == 20480 * rows, 20 <= grid.x, rows <= grid.y,
+    ))]
     pub fn mean_tap(
         streams: &[u16], slots: &[i32], mut batch: DisjointSlice<u16, Grid>, mut tail: DisjointSlice<u16, Grid>,
         mut kept: DisjointSlice<u16, Grid>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
@@ -86,7 +88,9 @@ pub mod kernels {
     /// have gathered.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (means.len() == 5120 * rows))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        means.len() == 5120 * rows, 20 <= grid.x, rows <= grid.y,
+    ))]
     pub fn place_taps(
         means: &[u16], slots: &[i32], mut batch: DisjointSlice<u16, Grid>, mut tail: DisjointSlice<u16, Grid>,
         mut kept: DisjointSlice<u16, Grid>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
@@ -105,7 +109,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        bands.len() == 640 * rows, joined.len() == 640 * rows,
+        bands.len() == 640 * rows, joined.len() == 640 * rows, 3 <= grid.x, rows <= grid.y,
     ))]
     pub fn join_bands(bands: &[u128], mut joined: DisjointSlice<u128, Grid>, rows: u32, width: u32) {
         let _ = launch;
@@ -124,7 +128,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        picks.len() == 512 * positions.len(), counts.len() == positions.len(),
+        picks.len() == 512 * positions.len(), counts.len() == positions.len(), positions.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(positions, picks, counts, candidates), disjoint_writes(picks, counts, candidates))]
     pub fn pick_all(
@@ -157,7 +161,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         keys.len() == 512 * rows, slots.len() == rows, positions.len() == rows, even_scores.len() == even_keys.len(),
-        even_keys.len() == 512 * even_positions.len(),
+        even_keys.len() == 512 * even_positions.len(), 2 <= grid.x, rows <= grid.y,
     ))]
     pub fn record_evens(
         keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], bases: &[i32],
@@ -202,7 +206,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        keys.len() == 512 * rows,
+        keys.len() == 512 * rows, rows <= grid.x,
     ))]
     pub fn check_carry(
         keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], rows: u32, width: u32,
@@ -253,7 +257,7 @@ macro_rules! last_hidden {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-                streams.len() == 20480 * rows, mix.len() == 4 * rows,
+                streams.len() == 20480 * rows, mix.len() == 4 * rows, 20 <= grid.x, rows <= grid.y,
             ))]
             pub fn $name(
                 streams: &[u16], mix: &[f32], slots: &[i32], mut batch: DisjointSlice<u16, Grid>,

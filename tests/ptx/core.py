@@ -54,7 +54,7 @@ def _(rng, n=5000): return dict(experts=pairs(rng, n), packed=junk(rng, n, np.ui
 def _(rng, n): return dict(experts=pairs(rng, n), counts=junk(rng, (48, 384), np.uint32)), Call('rt_moe_pack_csr_hist_kernel', 48, 256, ['experts', n, 'counts']), Call('count_experts', 48, 256, [Slice('experts'), Slice('counts'), -(-n // 48)])
 
 
-@test('place_experts')
+@test('place_experts', cases=[dict(), dict(tile=0)])
 def _(rng, n=5000, tile=5):
     counts = np.zeros((48, 384), np.uint32); e = pairs(rng, n); ok = (e >= 0) & (e < 384); np.add.at(counts, (np.arange(n)[ok] // 105, e[ok]), 1); counts[:, 40:50] = 0
     b = dict(counts=counts, active=junk(rng, 384, np.uint32), starts=junk(rng, 385, np.uint32), actives=junk(rng, 1, np.uint32), tile_expert=junk(rng, 2048, np.uint32), tile_first=junk(rng, 2048, np.uint32), tiles=junk(rng, 1, np.uint32))

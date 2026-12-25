@@ -8,7 +8,11 @@ rings with one to three ranks of each. `same` runs a script with both and compar
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
 ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are
 there, and then that rank has to say so, and no other. In `late` one rank stands still, and the others have to say
-which one.
+which one. In `after` it sends when they have given up already, and they still have to name it. In `behind` one rank
+reads a slot late, and nobody may have written to it yet.
+
+`lost` needs `cables`. There all writes of one rank get lost from some point on, so that only a part of an exchange
+between the CPUs is there, and nobody may say that all has come.
 
 `asleep` needs `cables`. There SparkNet's threads are held between their looks and their sleep (`held.py`), and none may
 sleep on although there is something to do. COUNT rings have scripts, orders and delays of their own, from SEED on.
@@ -224,7 +228,11 @@ elif kind == "like":
     movers = [open(f"{left}/calls{rank}").read().splitlines() for rank in range(4)]
     asked = [[line.split(": ")[1] for line in trace if line.startswith("asked")] for trace in movers]
     if not asked[0] or any(one != asked[0] for one in asked): sys.exit("the movers asked for different operations")
-    said, codes, traces = ring(["original_cables"] * 4, [f"gpu {line} 0" for line in asked[0]], 1, trace=True)
+    # A long prompt asks for gigabytes. A ring that runs out of time says nothing about what it didn't get to.
+    wait = 240 + 5 * len(asked[0])
+    lines = [f"gpu {line} 0" for line in asked[0]]
+    said, codes, traces = ring(["original_cables"] * 4, lines, 1, trace=True, wait=wait)
+    if None in codes: sys.exit(f"ds41-fast's ring hasn't ended within {wait} s, so nothing was compared: {codes}")
     if codes != [0] * 4: failed(1, [], said, codes, "it should end well")
     count = 0
     for rank in range(4):
@@ -335,6 +343,49 @@ elif kind == "late":
                 failed(seed, [way, rank, *lines[:3]], said, codes, f"rank {rank} stands still, and nobody says it")
             if os.environ.get("RING_SAY"): print(f"{way} rank {rank} {codes}", *said, sep="\n    ", flush=True)
     print(f"{rounds} rings in which a rank stood still, {bad} bad")
+elif kind == "after":
+    # The others give up after 5 s and look only after 9. By then all flags are up, so they have to note at once who was
+    # missing. What the ring's thread says before that doesn't count.
+    def tardy(seed):
+        late = seed % 4
+        lines = ["small 8", f"nap {late} 6500", gpu(3, 20_000, 4), "nap 4 9000 1"]
+        return late, *ring(["ring_rank"] * 4, lines, seed)
+    seeds = range(seed0, seed0 + rounds)
+    with ThreadPoolExecutor(4) as pool:
+        for seed, (late, said, codes, _) in zip(seeds, pool.map(tardy, seeds)):
+            end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
+            if codes != [3] * 4 or not all(f"came from rank {late}" in end[one] for one in range(4) if one != late):
+                failed(seed, [], said, codes, f"rank {late} sends too late, and not all others name it")
+            if os.environ.get("RING_SAY"): print(f"rank {late} {codes}", *said, sep="\n    ", flush=True)
+    print(f"{rounds} rings in which a rank sent too late, {bad} bad")
+elif kind == "behind":
+    # Operation s + 3 gets the slot of s, and here it is a long one. A rank that still reads s hasn't begun it, so
+    # nobody may write to that rank yet. Two small ones lie between, for which no rank waits before it sends.
+    for seed in range(seed0, seed0 + rounds):
+        r, slow, lines = random.Random(seed), seed % 4, ["small 8"]
+        for _ in range(4):
+            op, least, width = r.choice([(4, 524_289, 1), (6, 131_073, 4), (8, 524_289, 1)])
+            lines += [gpu(4, r.randrange(524_289, 700_000), 1), gpu(1, r.randrange(1, 5000), 4, overlap=1),
+                gpu(1, r.randrange(1, 5000), 4, overlap=2), f"nap {slow} 400 3",
+                gpu(op, r.randrange(least, 2 * least), width, overlap=2)]
+        said, codes, _ = ring(["ring_rank"] * 4, lines, seed, {"RING_DELAY": "5"})
+        if codes != [0] * 4: failed(seed, [], said, codes, f"rank {slow} reads late, and somebody has written there")
+    print(f"{rounds} rings in which a rank read late, {bad} bad")
+elif kind == "lost":
+    def loses(seed):
+        rank, nth = seed % 4, random.Random(seed).randrange(9, 80)
+        fail = {rank: {"RING_FAIL": f"mute:{nth}"}}
+        return rank, nth, *ring(["ring_rank"] * 4, ["small 40000"] * 16, seed, each=fail)
+    seeds = range(seed0, seed0 + rounds)
+    with ThreadPoolExecutor(4) as pool:
+        for seed, (rank, nth, said, codes, _) in zip(seeds, pool.map(loses, seeds)):
+            others = [said[one] for one in range(4) if one != rank]
+            blames = f"came from rank {rank}", f"what rank {rank} sent", f"rank {rank} didn't pass on"
+            named = any(blame in text for blame in blames for text in others)
+            if codes != [3] * 4 or not named or any("came just after that" in text for text in others):
+                failed(seed, [f"mute:{nth}"], said, codes, f"writes of rank {rank} got lost, and it isn't named")
+            if os.environ.get("RING_SAY"): print(f"rank {rank} mute:{nth} {codes}", *said, sep="\n    ", flush=True)
+    print(f"{rounds} rings in which writes got lost, {bad} bad")
 elif kind == "asleep":
     # Each place by itself, one of each side, and all of them. Then the thread looks too early, which has to be seen.
     places = [str(place) for place in range(1, 10)] + ["1,7", "3,6", "3,7", "5,8", "5,9", "2,3,4,5,6,7,8,9"]

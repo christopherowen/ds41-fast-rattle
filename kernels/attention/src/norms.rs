@@ -81,7 +81,7 @@ macro_rules! norm_to_fp8 {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                x.len() == 160 * rows, codes.len() == 320 * rows, scales.len() == 40 * rows,
+                x.len() == 160 * rows, codes.len() == 320 * rows, scales.len() == 40 * rows, rows <= grid.x,
             ))]
             #[allow(unused_mut)]
             pub fn $name(
@@ -156,7 +156,7 @@ pub mod norm_window {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        x.len() == 64 * rows, positions.len() == rows, speeds.len() == 32,
+        x.len() == 64 * rows, positions.len() == rows, speeds.len() == 32, rows <= grid.x,
     ))]
     pub fn norm_window(
         mut x: DisjointSlice<Quad>, wide: &[f32], narrow: &[u16], positions: &[i32], speeds: &[f32], rows: u32,
@@ -228,7 +228,9 @@ pub mod norm_in_place {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (x.len() == width * rows))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        x.len() == width * rows, rows <= grid.x,
+    ))]
     pub fn norm_in_place(
         mut x: DisjointSlice<u16>, wide: &[f32], narrow: &[u16], rows: u32, width: u32, epsilon: f32,
         faults: &[SystemAtomicU32], slots: &[u32], slot: u32, pairs: &[i32], number: u32, first: &[SystemAtomicU32],
@@ -291,6 +293,7 @@ pub mod scale_and_fp8 {
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == 1280 * by.len(), weights.len() == 1280, codes.len() == x.len(), scales.len() == 160 * by.len(),
+        scales.len() <= 16 * grid.x,
     ))]
     pub fn scale_and_fp8(
         mut x: DisjointSlice<u64>, by: &[f32], weights: &[u64], mut codes: DisjointSlice<u32>,
@@ -332,7 +335,7 @@ macro_rules! rotate {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, $heads, 1), requires = (
-                positions.len() == rows, speeds.len() == 32,
+                positions.len() == rows, speeds.len() == 32, heads <= $heads * grid.x, rows <= grid.y,
             ))]
             pub fn $name(
                 mut x: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,

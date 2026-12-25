@@ -88,6 +88,10 @@ fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
             Some(work) => stage.run(asked.as_slice(), &work),
             None => return (NONE, None),
         },
+        Order::RunScored { as_many: _, asked, work } => match tables.follow(work.as_slice()) {
+            Some(work) => stage.run(asked.as_slice(), &work),
+            None => return (NONE, None),
+        },
         _ => stage.give(&order),
     };
     match next {

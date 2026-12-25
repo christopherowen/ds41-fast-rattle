@@ -80,8 +80,9 @@ SPECIAL = {name for name, token in MARKS.items() if token <= PAD or token > 1292
 READABLE = [10, *range(32, 127)]
 BYTES = READABLE + [byte for byte in range(256) if byte not in READABLE]
 TOKEN_OF = {byte: FIRST + at for at, byte in enumerate(BYTES)}
-# The toy says no marks but the first three.
-SAYS = {**{MARKS[name]: name.encode() for name in list(MARKS)[:3]},
+# The toy says no marks but the first three, and that of an image if it is told to.
+IMAGE = MARKS['<｜deepseek_image｜>']
+SAYS = {**{MARKS[name]: name.encode() for name in [*list(MARKS)[:3], '<｜deepseek_image｜>']},
         **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
 FEW, ALL = FIRST + len(READABLE), FIRST + 256
 
@@ -1275,6 +1276,44 @@ class Whole(unittest.TestCase):
                 self.assertIn('error', json.loads(answer.bytes))
         answer = Answer('/v1/completions', method='GET').whole()
         self.assertIn(answer.status, (404, 405))
+        self.works()
+        self.stop()
+
+    def test_the_token_of_an_image(self):
+        """Nobody may send the token of an image's rows as it is, but the model may write it. Others notice neither."""
+        dice = random.Random(3)
+        bodies = {name: words(dice, count) for name, count in (('alone', 300), ('middle', 900), ('other', 200))}
+        prompts = {name: [START, *tokens_of(text)] for name, text in bodies.items()}
+        says = {'alone': [IMAGE, END], 'middle': [*tokens_of('before'), IMAGE, IMAGE, *tokens_of('and after'), END],
+                'other': [*tokens_of(words(dice, 8000)), END]}
+        self.start(told=[(prompts[name], says[name]) for name in says])
+        # This one runs beside the others.
+        _, body, _, _ = self.request(dice, 'text', True, prompt=bodies['other'], most=9000, sampled=False)
+        other = Answer('/v1/completions', body)
+        other.until(3)
+
+        def refused(prompt):
+            answer = Answer('/v1/completions', {'model': 'toy', 'prompt': prompt, 'max_tokens': 5}).whole()
+            self.assertEqual(answer.status, 400, f'{answer.bytes[:300]}\n{self.logs()}')
+            self.assertIn('error', json.loads(answer.bytes))
+
+        def said(name, streams, most):
+            _, body, _, _ = self.request(dice, 'text', streams, prompt=bodies[name], most=most, sampled=False)
+            answer = Answer('/v1/completions', body).whole()
+            self.check(answer, Wanted(says[name][:most], most), prompts[name], 'text', streams)
+        for prompt in ([IMAGE], [START, *tokens_of('a picture: '), IMAGE], [IMAGE] * 700): refused(prompt)
+        for streams in (False, True):
+            said('alone', streams, 1)
+            said('alone', streams, 20)
+            said('middle', streams, 40)
+        # The slot is parked. The next request goes on in it, from before the token and with other tokens.
+        more = [*prompts['middle'], *tokens_of('before'), *tokens_of(' this')]
+        self.ask(dice, 'text', False, cached=len(prompts['middle']) - 128, prompt=more, most=40)
+        refused([*prompts['middle'], *says['middle'][:-1], *tokens_of(' this')])
+        # As a text it is a word like others, also in a conversation that goes on.
+        turns = [('user', bodies['middle']), ('assistant', text_of(says['middle'])), ('user', 'go on')]
+        for kind in ('chat', 'message'): self.ask(dice, kind, False, prompt=turns, most=40)
+        self.check(other.whole(), Wanted(says['other'], 9000), prompts['other'], 'text', True)
         self.works()
         self.stop()
 

@@ -37,6 +37,19 @@ For a ring of cables these are constants too: `DS41_SPARKNET_SINGLE_LANE_MAX_BYT
 ds41-fast without a switch). `libsparknet_roce.so` still reads variables of its own, among them
 `SPARKNET_ROCE_PROXY_CPU` and `SPARKNET_ROCE_QP_TIMEOUT`.
 
+## Two CPUs
+
+For two ranks, `hosts::Pair` takes one connected `link::Link` to the other rank. After both ends connect,
+call `Pair::start` on both. It checks the rank numbers. Then the two ranks make the same calls with the same sizes, in order.
+An error stops the pair.
+
+- `small` gathers up to 16 MiB per rank, rank 0 first. Four ranks exchange one block each and then whole pairs, so each
+  rank can contribute at most 8 MiB there.
+- `best` compares each candidate once. As in `hypercube_allreduce_argmax`, a tie goes to the lower token. If a score is
+  NaN, neither comparison succeeds and each side keeps its own candidate.
+
+This covers the two host exchanges only. The GPU ring, weight packs used by the mover and launcher still need four ranks.
+
 ## How a ring starts
 
 The library opens no sockets. A rank opens its cards (`Opened::new`) and has an `Offer` then: its queue pairs, addresses
@@ -279,7 +292,12 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
   objects. All have to stop, except when a queue pair could be made with less room, or the one for messages is missing;
 - looks whether two ranks ever send something long to the same one at once, in operations that go in phases;
 - lets a whole rank stand still for 25 s, or one of SparkNet's threads for good (`late`), and looks whether the others
-  name that rank and its cable. And whenever a ring of the other tests has ended well, nothing in it may count as late.
+  name that rank and its cable. And whenever a ring of the other tests has ended well, nothing in it may count as late;
+- lets one rank read a slot 0.4 s late, while two small operations and then a long one follow (`behind`). The long one
+  gets the same slot, and nobody may write there before that rank has begun it too;
+- lets a rank send only when the others have given up, and these look only after that (`after`). They still have to name
+  it. In a ring of cables all writes of a rank also get lost from some point on, so that only a part of an exchange
+  between the CPUs is there (`lost`). Then nobody may say that all has come.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 

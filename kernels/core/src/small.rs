@@ -69,12 +69,17 @@ pub mod kernels {
     }
 
     /// `rt_embed_mhc_init_kernel` (05_embed_mhc.cuh:8). The table is `wide` or `narrow`, and the other is empty. Two
-    /// counters of each row become 0, unless they are empty. The grid is 80 x rows, a stream to 20 blocks, where a block
-    /// of the C++ writes to all four streams. 4 rows blocks in the other direction would be too many for 16384 rows.
+    /// counters of each row become 0, unless they are empty. A table that isn't whole would give zeros for the tokens
+    /// that it lacks, so a launch without all of the vocabulary is refused. The grid is 80 x rows, a stream to 20
+    /// blocks, where a block of the C++ writes to all four streams. 4 rows blocks in the other direction would be too
+    /// many for 16384 rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * tokens.len(), mix.len() == 4 * tokens.len(), 80 <= grid.x, tokens.len() <= grid.y,
+        wide.len() + narrow.len() == 5120 * vocabulary, wide.len() * narrow.len() == 0,
+        chosen.len() * chosen.len() == chosen.len() * tokens.len(),
+        candidates.len() * candidates.len() == candidates.len() * tokens.len(),
     ))]
     #[verify(
         no_oob_idx(tokens, wide, narrow, streams, mix, chosen, candidates),
@@ -118,7 +123,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 2560 * scales.len(),
+        streams.len() == 2560 * scales.len(), scales.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, scales, SUMS), no_data_race(SUMS), disjoint_writes(scales), uniform_barriers)]
     pub fn inverse_rms(streams: &[u128], scales: &mut [f32], epsilon: f32) {
@@ -182,6 +187,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * rows, weights.len() == 491520, mixes.len() == 24 * rows, rows <= grid.x,
+        rows <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, weights, mixes, SQUARES), no_data_race(SQUARES), disjoint_writes(mixes), uniform_barriers)]
     pub fn project(streams: &[u16], weights: &[f32], mixes: &mut [f32], rows: u32, epsilon: f32) {
@@ -242,7 +248,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 20480 * sources.len(), record.len() == 4,
+        streams.len() == 20480 * sources.len(), record.len() == 4, 20 <= grid.x, 4 * sources.len() <= grid.y,
     ))]
     #[verify(no_oob_idx(sources, image, record, streams), disjoint_writes(streams))]
     pub fn place_image(
@@ -268,7 +274,9 @@ pub mod kernels {
     /// `rt_fp4_quant_dequant_ue8m0_inplace_kernel` (06_norm_rope_quant.cuh:368).
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (values.len() == 32 * blocks))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        values.len() == 32 * blocks, blocks <= 4 * grid.x,
+    ))]
     #[verify(no_oob_idx(values), disjoint_writes(values), uniform_barriers)]
     pub fn round_to_fp4(values: &mut [u16], blocks: u32) {
         let _ = (launch, blocks);
@@ -302,7 +310,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        counts.len() == 18432, 48 * share >= experts.len(), 48 * share < experts.len() + 48,
+        counts.len() == 18432, 48 * share >= experts.len(), 48 * share < experts.len() + 48, 48 <= grid.x,
     ))]
     #[verify(no_oob_idx(experts, counts, LOCAL), no_data_race(LOCAL), disjoint_writes(counts), uniform_barriers)]
     pub fn count_experts(experts: &[u32], counts: &mut [u32], share: u32) {

@@ -25,6 +25,7 @@ use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, SLOTS};
 use draft_head::DraftHead;
+use ds41_core::slots::Candidate;
 use graphs::Graphs;
 use head::{Head, Suspects};
 use pause::Paused;
@@ -60,10 +61,14 @@ impl Passes {
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
 ///
-/// `_as_many` changes nothing. ds41-fast can force the kernels for many rows onto up to 1,024 rows of one slot's text.
+/// `as_many` changes nothing. ds41-fast can force the kernels for many rows onto up to 1,024 rows of one slot's text.
 /// But with `DS41_BATCH_INVARIANT_EXACT`, which is on by default, those have them anyway: `class_chunk` in
 /// `29_decode_forward.cuh:685`. Nothing else there reads `micro_forced_class`, but for a check that such a pass fits.
-pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
+pub fn run(all: &mut Loaded, as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
+    pass(all, as_many, asked, work, false)
+}
+
+pub(crate) fn pass(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
     drafter::catch_up(all)?;
@@ -78,10 +83,15 @@ pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> R
     if let Some(digests) = &mut all.layers.rows.digests {
         digests.begin(&work)?;
     }
-    match work.kind()? {
+    let rows = match work.kind()? {
         Kind::Decode => decode::run(all, &work),
         Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
-    }
+    }?;
+    reply(&rows, scores)
+}
+
+fn reply(rows: &[Candidate], scores: bool) -> Result<Answer> {
+    if scores { Ok(Answer::Scored(scored(rows)?)) } else { Ok(tokens(rows)) }
 }
 
 /// The four streams of each row, from its token. The counts of what the rows choose start at zero too.
@@ -165,20 +175,91 @@ pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
     head.send(on, count)?;
     stream.finish()?;
     let asked: Vec<_> = asked.iter().map(|of| (of.slot as usize, of.position)).collect();
-    Ok(Answer::Tokens(by_host(on, weights, slots, head, &asked)?))
+    Ok(tokens(&by_host(on, weights, slots, head, &asked)?))
 }
 
-/// The best tokens of all ranks for rows of slots, which this rank's candidates have come for. A slot whose entries are
-/// bad at that position gets none.
+fn tokens(rows: &[Candidate]) -> Answer {
+    Answer::Tokens(rows.iter().map(head::token).collect())
+}
+
+/// A separate scored reply uses the token or the fault sentinel, then the low and high
+/// halves of the original score. Keep the bits even when no token can be used.
+fn scored(rows: &[Candidate]) -> Result<Vec<u32>> {
+    check!(rows.len() <= crate::pass::FEW, "too many winners");
+    let mut words = Vec::with_capacity(3 * rows.len());
+    for row in rows {
+        let token = match head::token(row) {
+            Some(id) if (id as usize) < VOCABULARY => id,
+            Some(id) => return Err(Error::new(format!("invalid token {id}"))),
+            None => u32::MAX,
+        };
+        words.extend([token, row.0 as u32, (row.0 >> 32) as u32]);
+    }
+    Ok(words)
+}
+
+/// Mark faults at or before the requested position before exchanging candidates.
 fn by_host(
     on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)],
-) -> Result<Vec<Option<u32>>> {
-    let mut own = head.sent(asked.len())?;
+) -> Result<Vec<Candidate>> {
+    gather(on.ring, weights.rank, head.sent(asked.len())?, asked, |slot| slots.faults.first(slot))
+}
+
+fn gather(
+    ring: &dyn crate::ring::Ring, rank: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
+    first_fault: impl Fn(usize) -> Option<u32>,
+) -> Result<Vec<Candidate>> {
+    check!(own.len() == asked.len(), "wrong number of candidates");
     for (candidate, &(slot, position)) in own.iter_mut().zip(asked) {
-        if slots.faults.first(slot).is_some_and(|first| first <= position) {
+        if first_fault(slot).is_some_and(|first| first <= position) {
             candidate.0 = f64::INFINITY.to_bits();
         }
     }
-    let best = head::best_by_host(on.ring, weights.rank, &own)?;
-    Ok(best.iter().map(head::token).collect())
+    head::best_by_host(ring, rank, &own)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_the_score_even_when_there_is_no_token() {
+        let rows = [
+            Candidate((-0.0f64).to_bits(), 129279, 0),
+            Candidate((-1e300f64).to_bits(), 9, 0),
+            Candidate(0x7ff8_0000_0000_0021, 5, 0),
+        ];
+        assert_eq!(reply(&rows, false).unwrap(), Answer::Tokens(vec![Some(129279), None, None]));
+        let answer = reply(&rows, true).unwrap();
+        assert_eq!(answer.words(), [
+            129279, 0, 0x8000_0000, u32::MAX, 0x8800_759c, 0xfe37_e43c, u32::MAX, 33, 0x7ff8_0000,
+        ]);
+        assert_eq!(Answer::read(48, &answer.words()).unwrap(), answer);
+        assert!(Answer::read(48, &[0, 0, 0, 1]).is_err());
+        assert!(Answer::read(48, &[0, 0, 0x7ff0_0000]).is_err());
+        assert!(Answer::read(48, &[u32::MAX, 0, 0]).is_err());
+        assert!(scored(&[Candidate(0, 129280, 0)]).is_err());
+        assert!(scored(&[rows[0]; 193]).is_err());
+        assert_eq!(scored(&[rows[0]; 192]).unwrap().len(), 576);
+    }
+
+    #[test]
+    fn a_slot_fault_goes_to_the_other_ranks_at_its_first_bad_position() {
+        struct Ring;
+        impl crate::ring::Ring for Ring {
+            fn gather_host(&self, sent: &[u8]) -> Result<Vec<u8>> {
+                let score = |i| u64::from_le_bytes(sent[i..i + 8].try_into().unwrap());
+                assert_eq!(score(0), 0);
+                assert_eq!(score(16), f64::INFINITY.to_bits());
+                Ok(sent.repeat(RANKS))
+            }
+        }
+        let own = vec![Candidate(0, 7, 0), Candidate(0, 42, 0)];
+        let rows = gather(&Ring, 0, own, &[(9, 50), (2, 127)], |slot| match slot {
+            9 => Some(51),
+            2 => Some(127),
+            _ => unreachable!(),
+        }).unwrap();
+        assert_eq!(tokens(&rows), Answer::Tokens(vec![Some(7), None]));
+    }
 }

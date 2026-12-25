@@ -5,6 +5,9 @@
 //! the other sign. So the streams keep their direction, and each layer gets the same rows. In a gather or a swap, the
 //! others send what this rank sends.
 //!
+//! If the ranks share the rows, a sum goes to the rank that has the row, and the numbers for its own rows never leave a
+//! rank. But all rows are of the same token then, so what this rank sends for a row of another one is the same.
+//!
 //! What is wrong with a bell:
 //! - It doesn't come. Then the thread stops the ring, so that all kernels that wait end.
 //! - It comes too early. The memory is full of `EMPTY` before each send. So a number that isn't there yet shows, if the
@@ -12,6 +15,8 @@
 //! - Something still changes after it. The bytes stay for two more sends, and until then they have to be as they were
 //!   at the bell.
 
+use mover::layers::Halves;
+use mover::model::RANKS;
 use mover_common::memory::before_gpu_sees;
 use mover_ring::layout::{Flag, PEERS, SLOTS, Slot, fault, slot_of};
 use mover_ring::rounds::{Job, Piece, ROOM, check, partner};
@@ -20,7 +25,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -49,6 +54,8 @@ pub enum What {
     Attended(usize),
     /// What the experts make of them.
     Made(usize),
+    /// So many columns of that, from this one on, if the ranks share the rows: for each other rank those of its rows.
+    Band(Halves, usize, usize),
     /// Something of the drafter. Only its bells count.
     Drafted,
 }
@@ -62,11 +69,23 @@ pub struct Came {
     pub bytes: Vec<u8>,
 }
 
+/// How many rows are in what this rank sends to each one in an operation, if there is room for `most`.
+pub struct Dealt {
+    pub op: u32,
+    pub most: usize,
+    /// The bytes of a row.
+    pub width: usize,
+    pub rows: [usize; RANKS],
+}
+
+/// The first thing that was wrong in this pass, for whoever ends a pass that hangs.
+pub static NOTED: Mutex<Option<String>> = Mutex::new(None);
+
 /// What is asked of the thread.
 enum Ask {
     /// These sends have to come in this order. Unless it is `only` these, others may come between them. `pass` is a
     /// name for messages.
-    Expect { due: Vec<Due>, only: bool, pass: String },
+    Expect { due: Vec<Due>, dealt: Vec<Dealt>, only: bool, pass: String },
     /// The pass has ended. All that came, or what is wrong.
     Settle,
 }
@@ -94,6 +113,7 @@ impl Others {
             numbers,
             held: [const { None }; SLOTS],
             due: VecDeque::new(),
+            dealt: Vec::new(),
             only: true,
             pass: String::new(),
             came: Vec::new(),
@@ -107,10 +127,11 @@ impl Others {
         Ok(Self { ask, said, slab, thread })
     }
 
-    /// Says which sends the next kernels have to make, and whether they make `only` these.
-    pub fn expect(&self, due: Vec<Due>, only: bool, pass: &str) {
+    /// Says which sends the next kernels have to make, and whether they make `only` these. `dealt` is for passes
+    /// whose rows the ranks share.
+    pub fn expect(&self, due: Vec<Due>, dealt: Vec<Dealt>, only: bool, pass: &str) {
         // If the thread has ended, `settle` says so.
-        let _ = self.ask.send(Ask::Expect { due, only, pass: pass.into() });
+        let _ = self.ask.send(Ask::Expect { due, dealt, only, pass: pass.into() });
     }
 
     /// After all kernels have ended. What came, or the first thing that was wrong.
@@ -146,6 +167,7 @@ struct Worker {
     numbers: bool,
     held: [Option<Held>; SLOTS],
     due: VecDeque<Due>,
+    dealt: Vec<Dealt>,
     only: bool,
     pass: String,
     came: Vec<Came>,
@@ -181,8 +203,9 @@ impl Worker {
                 asked.recv_timeout(Duration::from_millis(50)).map_err(|error| error == RecvTimeoutError::Disconnected)
             };
             match ask {
-                Ok(Ask::Expect { due, only, pass }) => {
-                    (self.due, self.only, self.pass, self.last) = (due.into(), only, pass, None);
+                Ok(Ask::Expect { due, dealt, only, pass }) => {
+                    *NOTED.lock().unwrap_or_else(|error| error.into_inner()) = None;
+                    (self.due, self.dealt, self.only, self.pass, self.last) = (due.into(), dealt, only, pass, None);
                     (self.runs, self.since) = (true, Instant::now());
                 }
                 Ok(Ask::Settle) => {
@@ -217,6 +240,7 @@ impl Worker {
     /// Notes what is wrong, and stops the ring. Kernels that wait for it see that and end.
     fn stop(&mut self, what: String) {
         self.slab.note(what.clone());
+        NOTED.lock().unwrap_or_else(|error| error.into_inner()).get_or_insert_with(|| what.clone());
         self.wrong.get_or_insert(what);
         self.slab.stop_for(fault::TOO_LATE);
     }
@@ -318,7 +342,7 @@ impl Worker {
         while rung[..waves].contains(&false) {
             for wave in 0..waves {
                 if !rung[wave] && (waves == 1 || is_up(&slot.wave_ready[wave].0, seq)) {
-                    self.wave(slot, at, &job, wave, op, &mut held)?;
+                    self.wave(slot, at, &job, wave, (op, due.as_ref()), &mut held)?;
                     (rung[wave], since) = (true, Instant::now());
                 }
             }
@@ -347,7 +371,9 @@ impl Worker {
     }
 
     /// The bell of a wave, or of all: takes what is there, answers for the others, and raises their flags.
-    fn wave(&self, slot: &Slot, at: usize, job: &Job, wave: usize, op: u32, held: &mut Held) -> Result<(), String> {
+    fn wave(
+        &self, slot: &Slot, at: usize, job: &Job, wave: usize, (op, due): (u32, Option<&Due>), held: &mut Held,
+    ) -> Result<(), String> {
         let number = wave as u32;
         let mut pieces: Vec<Range<usize>> = Vec::new();
         let mut add = |piece: Piece| {
@@ -394,14 +420,19 @@ impl Worker {
                 job.first(number, peer, area as u32)
             };
             let to = self.slab.incoming(at, area, span(piece.at, piece.len));
-            if job.has_sum() || (matches!(op, 1 | 6 | 10) && (area > 0 || op == 6)) {
+            if job.has_sum() || (matches!(op, 1 | 6 | 10) && area > 0) {
                 zeros(to, piece.len);
                 continue;
             }
-            let from = self.outgoing(at, &span(piece.from, piece.len));
+            let mut from = self.outgoing(at, &span(piece.from, piece.len));
+            match op {
+                4 | 8 => self.repeat_last_row(op, &mut from, peer),
+                6 => repeat_row_before(due, &mut from, peer as usize),
+                _ => {}
+            }
             // SAFETY: as for the zeros, and the bytes are in a list of their own.
             unsafe { to.copy_from_nonoverlapping(from.as_ptr(), from.len()) };
-            if matches!(op, 1 | 10) {
+            if matches!(op, 1 | 6 | 10) {
                 // The first of the others has the same numbers with the other sign.
                 // SAFETY: these are the floats that were just written, and they start at a multiple of their size.
                 let floats = unsafe { std::slice::from_raw_parts_mut(to.cast::<f32>(), from.len() / 4) };
@@ -418,6 +449,28 @@ impl Worker {
             flags.iter().for_each(|flag| raise(&flag.0, seq));
         }
         Ok(())
+    }
+}
+
+impl Worker {
+    /// If the bytes that go to `peer` have room for more rows than this rank has, nobody has written those. Then this
+    /// makes them the last one, since the other rank may have them. All rows are of the same token.
+    fn repeat_last_row(&self, op: u32, bytes: &mut [u8], peer: u32) {
+        let is_it = |its: &&Dealt| its.op == op && its.most * its.width == bytes.len();
+        let Some(Dealt { most, width, rows, .. }) = self.dealt.iter().find(is_it) else { return };
+        for row in rows[peer as usize].max(1)..*most {
+            bytes.copy_within((row - 1) * width..row * width, row * width);
+        }
+    }
+}
+
+/// In a band, `peer` may have a row less than this rank, and gets zeros for that. This makes that row the one before,
+/// which is of the same token.
+fn repeat_row_before(due: Option<&Due>, band: &mut [u8], peer: usize) {
+    let Some(Due { what: What::Band(half, _, columns), .. }) = due else { return };
+    let row = columns * size_of::<f32>();
+    for at in half.own(peer, half.first).len().max(1)..band.len() / row {
+        band.copy_within((at - 1) * row..at * row, at * row);
     }
 }
 

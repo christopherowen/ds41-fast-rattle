@@ -382,7 +382,7 @@ pub mod certified {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        codes.len() == w.len(), scale.len() == experts, error.len() == experts,
+        codes.len() == w.len(), scale.len() == experts, error.len() == experts, experts <= grid.x,
     ))]
     pub fn code_gate(
         w: &[u16], mut codes: DisjointSlice<i8>, mut scale: DisjointSlice<f32>, mut error: DisjointSlice<f32>,
@@ -505,7 +505,7 @@ macro_rules! bound_row {
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 640, codes.len() == 122880, scale.len() == 384, error.len() == 384, bounds.len() == 384,
-                kept.len() == 12, chosen.len() == 384, choices.len() == 1,
+                kept.len() == 12, chosen.len() == 384, choices.len() == 1, grid.x == 96,
             ))]
             pub fn $name(
                 x: &[u128], codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
@@ -559,7 +559,7 @@ macro_rules! bound_rows {
             #[launch_bounds(128, 3)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 m <= $most, x.len() == 640 * m, codes.len() == 122880, scale.len() == 384, error.len() == 384,
-                bounds.len() == 384 * m, kept.len() == 12 * m, chosen.len() == 384, choices.len() == 1,
+                bounds.len() == 384 * m, kept.len() == 12 * m, chosen.len() == 384, choices.len() == 1, grid.x == 48,
             ))]
             pub fn $name(
                 x: &[u128], codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
@@ -607,7 +607,7 @@ macro_rules! bound_and_gate {
                 w3.len() == 184320, s3.len() == 2880, gate_up.len() == 1152 * m, coded.len() == 576 * m,
                 scales.len() == 18 * m, plain.len() == 640 * m, codes.len() == 122880, scale.len() == 384,
                 error.len() == 384, bounds.len() == 384 * m, kept.len() == 12 * m, chosen.len() == 384,
-                choices.len() == 1,
+                choices.len() == 1, grid.x == 192,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
@@ -786,6 +786,7 @@ macro_rules! rescore {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
+            // No grid in the contract: the number of experts to score is on the GPU. 48 blocks are always enough.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 m <= $most, x.len() == 640 * m, gate.len() == 245760, kept.len() == 12 * m, chosen.len() == 384,
                 choices.len() == 1, scores.len() == 384 * m, ids.len() == 6 * m, weights.len() == 6 * m,

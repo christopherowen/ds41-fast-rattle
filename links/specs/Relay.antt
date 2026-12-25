@@ -1,9 +1,9 @@
 -- Words that go through the links as they are: what rank 0 passes on, and what each worker replies.
 
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from Rattle.links.specs.Frame use IsStrange, MissedBy, frame_bytes
+from Rattle.links.specs.Frame use IsBroken, IsStrange, frame_bytes
 from Rattle.links.specs.Round use Breaks, Passed, Talks, ToldPart, after_turn, broken, told
-from Rattle.links.specs.Talk use EndsLate, Talk
+from Rattle.links.specs.Talk use State, Stopped, Talk, late_for, talking
 from Rattle.links.types use commands-Told as Told, frame-Wanted as Wanted, relay-Next as Next, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
@@ -22,7 +22,7 @@ pub record PassesOn (deadline : ℕ) (words : List ℕ) (old new : Links) (befor
   pub outcome : elim result [
     | Told.Yes ↦
         (0 < length old.sockets) × (new ≡ after_turn old)
-        × Talks deadline before (told old.turn 8 words old.sockets) after
+        × Talks deadline before (told old.turn 8 words old.sockets) after talking
     | Told.NoSuch ↦ (new ≡ old) × (before ≡ after) × (16777216 < length words)
     | Told.Broken ↦ (new ≡ broken old) × Breaks old (ToldPart deadline old.turn 8 words old.sockets) before after
   ]
@@ -30,7 +30,8 @@ pub record PassesOn (deadline : ℕ) (words : List ℕ) (old new : Links) (befor
 -- A front of a message at most, or something else.
 abbrev pub ComesNot : (last turn kind socket : ℕ) (before after : List Exchange) → Type 0
 ComesNot last turn kind socket before after =
-    (came : List ℕ) × Talk socket last before [] came after × (MissedBy last after ⊎ IsStrange (any_of turn kind) came)
+    (came : List ℕ) × (state : State) × Talk socket last before [] came after state
+    × IsBroken last came state (IsStrange (any_of turn kind) came)
 
 -- The message on the link at this place, the first of which has place 0. `counted` are the links once it is there.
 pub record Comes (first last kind place : ℕ) (old counted new : Links) (before after : List Exchange) (result : Next)
@@ -38,10 +39,10 @@ pub record Comes (first last kind place : ℕ) (old counted new : Links) (before
   pub outcome : elim result [
     | Next.Got words ↦
         (place < length old.sockets) × (new ≡ counted) × (length words ≤ 16777216) × AreWords words
-        × Talk (get_or old.sockets place 0) last before [] (frame_bytes old.turn kind words) after
+        × Talk (get_or old.sockets place 0) last before [] (frame_bytes old.turn kind words) after talking
     | Next.Nothing ↦
-        (place < length old.sockets) × (new ≡ old) × Talk (get_or old.sockets place 0) last before [] [] after
-        × EndsLate first after
+        (place < length old.sockets) × (new ≡ old)
+        × Talk (get_or old.sockets place 0) last before [] [] after (late_for first)
     | Next.Broken ↦
         (new ≡ broken old) × Breaks old (ComesNot last old.turn kind (get_or old.sockets place 0)) before after
   ]
@@ -66,16 +67,17 @@ pub record RepliedPart (deadline turn : ℕ) (sockets : List ℕ) (before after 
   pub socket : ℕ
   pub rest : List ℕ
   pub came : List ℕ
+  pub state : State
   pub are : done ++ socket ∷ rest ≡ sockets
   pub talks : Talks deadline before
-      (replied turn done lists ++ [ record { socket = socket; went = []; came = came } ]) after
-  pub why : MissedBy deadline after ⊎ IsStrange (any_of turn 9) came
+      (replied turn done lists ++ [ record { socket = socket; went = []; came = came } ]) after state
+  pub why : Stopped deadline state ⊎ ((state ≡ talking) × IsStrange (any_of turn 9) came)
 
 pub record Replies (deadline : ℕ) (old new : Links) (before after : List Exchange) (result : Option (List (List ℕ)))
     : Type 0 where
   pub outcome : elim result [
     | some lists ↦
         (0 < length old.sockets) × (new ≡ after_turn old) × (length lists ≡ length old.sockets) × AreShort lists
-        × Talks deadline before (replied old.turn old.sockets lists) after
+        × Talks deadline before (replied old.turn old.sockets lists) after talking
     | none ↦ (new ≡ broken old) × Breaks old (RepliedPart deadline old.turn old.sockets) before after
   ]

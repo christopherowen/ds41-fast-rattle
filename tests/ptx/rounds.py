@@ -13,35 +13,22 @@ number of blocks, this looks up what ours does, by the pairs of the byte tests:
 
 `kernels/rounds.txt` has the result, and `--write` makes it anew for the crates that are named. Without it, a line that isn't
 as in the file is an error, and so is a kernel for which there is no answer. CPP and RUST are as for ptx.py."""
-import glob, importlib, os, re, sys
+import importlib, os, re, sys
 import numpy as np
 import ptx
+from contracts import HERE, kernels
 
 REASONS = [
     (r'wait_|end_after_wait', 'one block does it all'),
     (r'(last_layers|up_tiles|down_tiles)(_|$)|down(_64)?(_coded|_two)?$', 'blocks take their work from a counter'),
     (r'forget', 'one block for each slot'),
 ]
-HERE = os.path.dirname(os.path.abspath(__file__)); TABLE = f'{HERE}/../../kernels/rounds.txt'
+TABLE = f'{HERE}/../../kernels/rounds.txt'
 HEAD = '# CRATE | KERNEL OF ds41-fast THAT READS THE NUMBER OF BLOCKS | OURS: WHAT KEEPS TOO FEW BLOCKS FROM LEAVING WORK OUT. Made by tests/ptx/rounds.py\n'
-
-def kernels(crate):
-    """For each kernel in the sources that a macro doesn't make: the names of its parameters, and what its contract says of the grid."""
-    found = {}
-    for path in glob.glob(f'{HERE}/../../kernels/{crate}/src/**/*.rs', recursive=True):
-        with open(path) as file: text = re.sub(r'\s*//.*', '', file.read())
-        starts = [it.start() for it in re.finditer(r'#\[kernel\b', text)] + [len(text)]
-        for start, end in zip(starts, starts[1:]):
-            name = re.search(r'pub (?:unsafe )?fn (\w+)(?:<[^(]*>)?\(([^{]*?)\) \{', text[start:end])
-            if not name: continue
-            above = re.sub(r'\s+', ' ', text[start:start + name.start()]); it = re.search(r'requires = \((.*?),? ?\)\)\]', above)
-            found[name[1]] = re.findall(r'(\w+): ', name[2]), [part.strip() for part in it[1].split(',') if 'grid.' in part] if it else []
-            if 'writes_all_elems(' in above: found[name[1]][1].append(re.search(r'writes_all_elems\(\w+\)', above)[0])
-    return found
 
 def table(crate):
     ptx.TESTS.clear(); importlib.import_module(crate)
-    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; asks = {}; pairs = {}; said = {name: ', '.join(it) for name, (_, it) in kernels(crate).items() if it}
+    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; asks = {}; pairs = {}; said = {name: ', '.join(it) or why for name, (_, it, why, _) in kernels(crate).items() if it or why}
     def grid(module, name):
         if (key := (id(module), name)) not in asks: asks[key] = '%nctaid' in module.alone(name)
         return asks[key]

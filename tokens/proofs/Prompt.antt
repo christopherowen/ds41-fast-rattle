@@ -4,6 +4,7 @@ from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
 use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Before use Knows
 from Rattle.tokens.specs.Prompt use is_image, many, next_image, part_tokens, placed, places, prompt_tokens, with_images
 from Rattle.tokens.specs.Words use Vocabulary
 from Rattle.tokens.types use prompt-Misfit as Misfit, prompt-Part as Part, prompt-WithImages as WithImages
@@ -14,29 +15,18 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub prompt-find-returns-then-same : goal.prompt-find-returns-then-same-goal
-prompt-find-returns-then-same it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
-        it.same.ensures.value,
-      it.deref.ensures.value)
-
-pub prompt-find-loop-at-preserved : goal.prompt-find-loop-at-preserved-goal
-prompt-find-loop-at-preserved it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
-        it.same.ensures.value,
-      it.deref.ensures.value, it.at.is)
-
 pub prompt-impl-Vocabulary-encode-loop-at-preserved : goal.prompt-impl-Vocabulary-encode-loop-at-preserved-goal
 prompt-impl-Vocabulary-encode-loop-at-preserved it =
-    let (in_text, same) = it.loop-at.invariant in
+    let (in_text, same, _) = it.loop-at.invariant in
     let parts = it.args.parts.now in
     let step = drop_next parts it.loop-at.at it.element-parts.is in
     (omega,
       grown it.loop-at.tokens (part_tokens it.args.self.now it.element-parts.value)
-        (prompt_tokens it.args.self.now (drop it.at.result parts)) it.push_part.ensures.value
+        (prompt_tokens it.args.self.now (drop it.at.result parts)) it.push_known_part.ensures.value
         (ap (λ at. it.loop-at.tokens ++ (part_tokens it.args.self.now it.element-parts.value
               ++ prompt_tokens it.args.self.now (drop at parts))) it.at.is
-          ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens it.args.self.now list) (sym step) ∙ same))
+          ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens it.args.self.now list) (sym step) ∙ same),
+      it.push_known_part.ensures.knows)
 
 -- One part: a place for an image, or any other.
 pub placed-image : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
@@ -110,7 +100,7 @@ prompt-impl-Vocabulary-encode_with_images-returns-clause-fits it same =
 pub prompt-impl-Vocabulary-placed-returns-then-len-len :
   goal.prompt-impl-Vocabulary-placed-returns-then-len-len-goal
 prompt-impl-Vocabulary-placed-returns-then-len-len it =
-    let (in_text, few, same) = it.loop-at.invariant in
+    let (in_text, few, same, _) = it.loop-at.invariant in
     let parts = it.args.parts.now in
     let starts = it.loop-at.starts in
     let none : drop (length starts) it.args.sizes.now ≡ [] =
@@ -125,7 +115,7 @@ prompt-impl-Vocabulary-placed-returns-then-len-len it =
 pub prompt-impl-Vocabulary-placed-loop-at-preserved :
   goal.prompt-impl-Vocabulary-placed-loop-at-preserved-goal
 prompt-impl-Vocabulary-placed-loop-at-preserved it =
-    let (in_text, few, same) = it.loop-at.invariant in
+    let (in_text, few, same, knows) = it.loop-at.invariant in
     let vocabulary = it.args.self.now in
     let parts = it.args.parts.now in
     let sizes = it.args.sizes.now in
@@ -147,10 +137,12 @@ prompt-impl-Vocabulary-placed-loop-at-preserved it =
               grind only (starts_are, length-append starts [ start ]) in
           (omega, grind only (more, place.if-len-len.is, place.len-then-is_image.ensures.value,
               place.len-then-is_image-2.ensures.value),
-            grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is))
+            grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is),
+            subst (Knows vocabulary) (sym place.before-is) knows)
       | inr other ↦
           let next = placed-other vocabulary it.loop-at.tokens starts part later (drop (length starts) sizes) step
               (sym it.is_image.ensures.value ∙ other.if-is_image.is) same in
           (omega, grind only (other.starts-is, few),
-            grind only (other.starts-is, other.tokens-is, it.at.is, next, other.push_part.ensures.value))
+            grind only (other.starts-is, other.tokens-is, it.at.is, next, other.push_known_part.ensures.value),
+            subst (Knows vocabulary) (sym other.before-is) other.push_known_part.ensures.knows)
     ]

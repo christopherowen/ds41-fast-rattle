@@ -140,7 +140,7 @@ for cpp_args, rust_name, how in (('8, 16, 2', 'scan_8_16w', dict(warps=16, size=
                                  ('32, 16, 2', 'scan_32', dict(warps=16, size=64, few=17, most=32)), ('48, 16, 2', 'scan_48', dict(warps=16, size=48, few=33, most=48)), ('64, 16, 2', 'scan_64', dict(warps=16, size=64, few=49, most=64))):
     def make(rng, rows, cpp=f'g16_stage1_kernel<{cpp_args}>', rust=rust_name, how=how):
         return scan(rng, cpp, rust, rows, how['warps'], 2048 // how['warps'], (0, 1880 % (2048 // how['warps'])), how['size'])
-    test(rust_name, cases=[dict(rows=how['few']), dict(rows=how['most'])], flips=8)(make)
+    test(rust_name, cases=[dict(rows=how['few']), dict(rows=how['most'])], flips=8, by_grid=('best',))(make)
 
 
 def scan_rests(rng, size, rust, rows, words, kb, count, finer=False, blocks=6):
@@ -442,7 +442,8 @@ for size, kernel in ((1, '1, true'), (4, '4, false'), (6, '6, true'), (8, '8, fa
         if rows > 1: b['x_rest'][rows - 1, 5] = 0x7F80; b['most'][0] = order_f32(50)
         grid, block = (tokens // 4 + 1, (32, 4)) if few else (tokens // 64 + 2, 384 if size == 48 else 256); given = [k for k in b if k not in ('logits', 'most')]
         return b, Call(f'pb_cert_base_{"gemv" if few else "mma"}_kernel<{kernel}>', grid, block, [*b, rows, layout(tokens)]), Call(f'bound_{"few" if few else "many"}_{size}', grid, block, [*map(Slice, given), *out(b, 'logits'), Slice('most')])
-    test(f'bound_{"few" if size <= 8 else "many"}_{size}', cases=[dict(rows=size), dict(rows=size if kernel.endswith('true') else size * 3 // 4 - 1, tokens=60)], flips=12)(make)
+    test(f'bound_{"few" if size <= 8 else "many"}_{size}', cases=[dict(rows=size), dict(rows=size if kernel.endswith('true') else size * 3 // 4 - 1, tokens=60)], flips=12,
+         named='the C++ computes the room of the last row too, whose logits aren\'t finite, and then takes infinity as the port does')(make)
 
 
 # ---------------------------------------------------------------- likely.rs

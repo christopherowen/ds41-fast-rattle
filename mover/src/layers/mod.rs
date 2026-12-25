@@ -126,7 +126,7 @@ impl Scores {
 impl Rows {
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
     /// many, and has eight more in `d_h4_b`.
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let large = Large::new(device, on, weights, most)?;
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {

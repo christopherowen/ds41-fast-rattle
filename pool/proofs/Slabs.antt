@@ -244,6 +244,10 @@ slabs-impl-Pool-add_slab-invariant_of-self it =
       apart = rw (mapped, away) (more-apart {backing = old.backing} {free = old.free} accounts apart slab here some was);
     }
 
+zero-if-not-some : (n : ℕ) → (0 < n → ⊥) → n ≡ 0
+zero-if-not-some zero _ = refl
+zero-if-not-some (suc n) none = absurd (none omega)
+
 pub slabs-impl-Pool-add_slab-returns-clause-added : goal.slabs-impl-Pool-add_slab-returns-clause-added-goal
 slabs-impl-Pool-add_slab-returns-clause-added it _ =
     let old = it.args.self.old in
@@ -261,6 +265,10 @@ slabs-impl-Pool-add_slab-returns-clause-added it _ =
       it.ranges.self-backing-invariant.some was in
     rw it.end-self (record {
       was = (here, was);
+      unused = λ page inside. zero-if-not-some (uses page old.tables) (λ some. absurd (grind only
+        (used-has {backing = old.backing} {free = old.free} {holders = old.holders} {tables = old.tables}
+          it.ranges.self-invariant.accounts it.ranges.self-invariant.apart page some,
+        ap (λ slab. get_or old.backing.mapped slab false) inside ∙ was)));
       mapped = mapped;
       same = record { tables = refl; holders = refl; size = refl };
       free = omega only (ap length free, length-append new old.free, size);

@@ -16,7 +16,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{HIDDEN, Quad};
+use ds41_common::{BOXES, HIDDEN, Quad};
 
 /// Rows that a task counts by, and columns of a block.
 const TILE: i32 = 96;
@@ -198,6 +198,7 @@ macro_rules! up {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(384, 1)]
+            // No grid in the contract: the number of tasks is on the GPU, in the only element of `count`.
             #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), dynamic_shared = $bytes, requires = (
                 x_stride > 0, count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(),
             ))]
@@ -235,7 +236,7 @@ macro_rules! up {
                     hint_map(w1);
                     hint_map(w3);
                 }
-                let room = DynamicSharedArray::<Room<$rows>, 128>::get();
+                let room = DynamicSharedArray::<Room<$rows>, BOXES>::get();
                 let bars = unsafe { &raw mut (*room).bars as *mut Barrier };
                 if thread == 0 {
                     unsafe {
@@ -436,6 +437,7 @@ pub mod up_team {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // No grid in the contract: the number of tasks is on the GPU, in the only element of `count`.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 90368, requires = (
         x_stride > 0, count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(),
     ))]
@@ -453,7 +455,7 @@ pub mod up_team {
         }
         let thread = thread::threadIdx_x() as usize;
         let width = width as usize;
-        let room = DynamicSharedArray::<TeamRoom, 128>::get();
+        let room = DynamicSharedArray::<TeamRoom, BOXES>::get();
         let weights_full = unsafe { &raw mut (*room).weights_full as *mut Barrier };
         let x_full = unsafe { &raw mut (*room).x_full as *mut Barrier };
         let empty = unsafe { &raw mut (*room).empty as *mut Barrier };

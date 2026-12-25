@@ -42,6 +42,7 @@ pub mod few {
     /// take tasks of 64 columns of an expert from `next`. The weights stay in registers until the block needs them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         rows.len() == slots.len(), count.len() == 1, next.len() == 1, w.len() == w_scales.len(), width > 0,
     ))]
@@ -236,8 +237,10 @@ pub mod many {
     /// row `tile_row` of its rows on. Block x has columns from 256 x on.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
+    // No grid in the contract for the tiles: their number is on the GPU, in the only element of `count`.
     #[launch_contract(domain = 2, coordinates = u32, block = (512, 1, 1), dynamic_shared = 65536, requires = (
         rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, w.len() == w_scales.len(),
+        width <= 256 * grid.x,
     ))]
     pub fn many_rows_to_parts(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], active: &[u32], tile_expert: &[u32],
@@ -433,7 +436,7 @@ macro_rules! sum_parts {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
-                failed.len() == 1, reserved.len() == 3,
+                failed.len() == 1, reserved.len() == 3, rows <= grid.x,
             ))]
             pub fn $name(
                 mut parts: DisjointSlice<Quad>, shared: &[Quad], shared_stride: u32, shared_first: u32,

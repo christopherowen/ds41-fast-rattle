@@ -1,4 +1,9 @@
 -- What is proved of the definitions.
+pub mod Commits
+pub mod Faults
+pub mod Scores
+pub mod Pass
+pub mod Reduced
 pub mod Rows
 pub mod Trails
 pub mod Sorting

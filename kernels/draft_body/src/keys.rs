@@ -62,7 +62,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        keys.len() == 512 * positions.len(),
+        keys.len() == 512 * positions.len(), positions.len() <= grid.x,
     ))]
     pub fn finish_draft_keys(
         mut keys: DisjointSlice<u16>, wide: &[f32], narrow: &[u16], positions: &[i32], turns: &[f32], epsilon: f32,
@@ -85,7 +85,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        keys.len() == 512 * positions.len(), slots.len() == positions.len(),
+        keys.len() == 512 * positions.len(), slots.len() == positions.len(), positions.len() <= grid.x,
     ))]
     pub fn keys_to_window(
         keys: &[u16], wide: &[f32], narrow: &[u16], positions: &[i32], turns: &[f32], slots: &[i32],
@@ -107,7 +107,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        positions.len() == drafts * length, full.len() == 512 * positions.len(),
+        positions.len() == drafts * length, full.len() == 512 * positions.len(), positions.len() <= grid.x,
     ))]
     pub fn spread_keys(
         keys: &[u16], wide: &[f32], narrow: &[u16], positions: &[i32], turns: &[f32], mut full: DisjointSlice<u16>,
@@ -130,7 +130,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rows.len() == 32 * scales.len(), codes.len() == 8 * scales.len(),
+        rows.len() == 32 * scales.len(), codes.len() == 8 * scales.len(), scales.len() <= 160 * grid.x,
     ))]
     pub fn norm_and_quantize(
         rows: &[u16], wide: &[f32], narrow: &[u16], mut codes: DisjointSlice<u32>, mut scales: DisjointSlice<u8>,

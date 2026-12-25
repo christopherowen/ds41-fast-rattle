@@ -13,8 +13,8 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
-        job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
+        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, closes, completed, held_by,
+        is_bad, is_its, job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
 };
 ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
@@ -301,6 +301,45 @@ impl Engine {
         self.memory.finish(slot, keep);
         self.jobs[at] = None;
         true
+    }
+
+    /// The grammar of a request has its whole text with the tokens that `Pass::take` just gave in `answer`. `taken` holds
+    /// the tokens the grammar took. The request ends as after its last token: the slot keeps what it has, and is parked if `keep`.
+    /// At the budget it has ended already, and only the reason changes. `Err` gives the answer back and changes nothing: the
+    /// grammar took other tokens than the request got, there was a fault, or the slot isn't this request's any more.
+    #[total]
+    pub fn complete(&mut self, slot: u32, answer: Answer, taken: &[u32], keep: bool) -> Result<Answer, Answer>
+        ensures says { result ≡ completed (is_its answer.id (job_of slot self.old)) taken.now answer }
+        ensures stays { closes slot taken.now answer self.old ≡ false → self.new ≡ self.old }
+        ensures ended { closes slot taken.now answer self.old ≡ true → Cancelled keep slot self.old self.new }
+        ensures others { Beside slot self.old self.new }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
+            → Right model rows cells self.new
+        }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
+    {
+        let count = taken.len();
+        if count == 0 || answer.tokens.len() != count || !starts_same(answer.tokens.as_slice(), taken, count) {
+            return Err(answer);
+        }
+        let Answer { id, tokens, reason } = answer;
+        match reason {
+            Some(Reason::Fault) => return Err(Answer { id, tokens, reason }),
+            Some(_) => return Ok(Answer { id, tokens, reason: Some(Reason::End) }),
+            None => {}
+        }
+        if slot >= self.memory.count() {
+            return Err(Answer { id, tokens, reason });
+        }
+        let Some(job) = self.job(slot) else {
+            return Err(Answer { id, tokens, reason });
+        };
+        if job.id != id {
+            return Err(Answer { id, tokens, reason });
+        }
+        self.cancel(slot, keep);
+        Ok(Answer { id, tokens, reason: Some(Reason::End) })
     }
 
     /// Empties a slot that is parked.

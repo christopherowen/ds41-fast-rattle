@@ -147,7 +147,7 @@ macro_rules! row_and_norm {
                 before.len() == 2560 * scales.len(), sub.len() == 1280 * scales.len(), post.len() == 4 * scales.len(),
                 matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 1280,
                 after.len() == 2560 * scales.len(), x.len() == 1280 * scales.len(), codes.len() == 1280 * scales.len(),
-                shifts.len() == 160 * scales.len(),
+                shifts.len() == 160 * scales.len(), scales.len() <= grid.x,
             ))]
             pub fn $name(
                 before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], norm: &[u64],
@@ -256,7 +256,8 @@ macro_rules! update_part {
             #[launch_contract(domain = 2, coordinates = u32, block = (96, 1, 1), requires = (
                 before.len() == 640 * post.len(), sub.len() == 320 * post.len(), matrix.len() == 4 * post.len(),
                 premix.len() == post.len(), after.len() == 640 * post.len(), x.len() == 160 * post.len(),
-                all_squares.len() == 2 * post.len(), x_squares.len() == 2 * post.len(),
+                all_squares.len() == 2 * post.len(), x_squares.len() == 2 * post.len(), 8 <= grid.x,
+                post.len() <= 4 * grid.y,
             ))]
             pub fn $name(
                 before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
@@ -328,7 +329,8 @@ macro_rules! norm_part {
             #[launch_contract(domain = 2, coordinates = u32, block = (160, 1, 1), requires = (
                 mixed.len() == 1280 * scales.len(), norm.len() == 1280, all_squares.len() == 8 * scales.len(),
                 x_squares.len() == 8 * scales.len(), x.len() == 1280 * scales.len(),
-                codes.len() == 1280 * scales.len(), shifts.len() == 160 * scales.len(),
+                codes.len() == 1280 * scales.len(), shifts.len() == 160 * scales.len(), 8 <= grid.x,
+                scales.len() <= grid.y,
             ))]
             pub fn $name(
                 mixed: &[u64], norm: &[u64], all_squares: &[f64], x_squares: &[f64],
@@ -443,7 +445,7 @@ pub mod premixing {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
         x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(),
-        shifts.len() == 160 * scales.len(),
+        shifts.len() == 160 * scales.len(), scales.len() <= grid.x,
     ))]
     pub fn mix_and_quantize(
         streams: &[u128], premix: &[f32], norm: &[u128], mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
@@ -465,7 +467,7 @@ pub mod premixing {
         before.len() == 2560 * scales.len(), sub.len() == 1280 * scales.len(), post.len() == 4 * scales.len(),
         matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
         after.len() == 2560 * scales.len(), x.len() == 640 * scales.len() * keep_norm,
-        codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(),
+        codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(), scales.len() <= grid.x,
     ))]
     pub fn update_mix_and_quantize(
         before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], norm: &[u128],

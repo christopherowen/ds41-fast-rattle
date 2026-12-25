@@ -547,7 +547,9 @@ pub mod sum_part {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (tokens.len() == rows.len()))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        tokens.len() == rows.len(), count <= grid.x, rows.len() + draft_rows.len() <= grid.y,
+    ))]
     pub fn sum_part(
         logits: &[f32], draft: &[f32], rows: &[i32], draft_rows: &[i32], tokens: &[i32], by: &[f64], draft_by: &[f64],
         mut parts: DisjointSlice<Share, Grid>, width: u32, first: u32, count: u32,
@@ -648,7 +650,9 @@ pub mod sum_parts {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (count >= 1, count <= 16))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
+        count >= 1, count <= 16, rows.len() <= grid.x,
+    ))]
     pub fn sum_parts(parts: &[Share], mut rows: DisjointSlice<Share>, count: u32) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -698,7 +702,9 @@ pub mod draw_part {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (draft_rows.len() == rows.len()))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        draft_rows.len() == rows.len(), count <= grid.x, rows.len() <= grid.y,
+    ))]
     pub fn draw_part(
         logits: &[f32], draft: &[f32], rows: &[u32], draft_rows: &[i32], by: &[f64], draft_by: &[f64],
         log_weights: &[f64], log_z_p: &[f64], log_z_q: &[f64], seeds: &[u64], positions: &[u64],
@@ -885,7 +891,9 @@ pub mod draw_parts {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (count >= 1, count <= 16))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
+        count >= 1, count <= 16, rows.len() <= grid.x,
+    ))]
     pub fn draw_parts(
         parts: &[Candidate], mut rows: DisjointSlice<Candidate>, count: u32, moments: &[[f64; 10]],
         probabilities: &[f64], mut packets: DisjointSlice<Packet>,
@@ -942,7 +950,7 @@ pub mod unpack {
     #[kernel(launch_context = launch)]
     #[launch_bounds(64)]
     #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
-        ranks >= 1, ranks <= 4, probabilities.len() == moments.len(),
+        ranks >= 1, ranks <= 4, probabilities.len() == moments.len(), moments.len() <= 64 * grid.x,
     ))]
     pub fn unpack(
         packets: &[Packet], mut candidates: DisjointSlice<Candidate>, mut moments: DisjointSlice<[f64; 10]>,
@@ -986,7 +994,7 @@ pub mod weigh {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        ranks >= 1, ranks <= 4, sums.len() == 2 * by.len() * ranks,
+        ranks >= 1, ranks <= 4, sums.len() == 2 * by.len() * ranks, slots.len() <= grid.x,
     ))]
     pub fn weigh(
         sums: &[Share], by: &[f64], draft_by: &[f64], seeds: &[u64], positions: &[u64], depths: &[i32],
@@ -1130,6 +1138,7 @@ pub mod choose {
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         ranks >= 1, ranks <= 4, slots.len() == results.len(), first_items.len() == results.len(),
+        results.len() <= grid.x,
     ))]
     pub fn choose(
         slots: &[Weights], candidates: &[Candidate], first_items: &[u32], mut results: DisjointSlice<Verdict>,
@@ -1228,7 +1237,7 @@ pub mod fork_part {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        log_weight.len() >= 1, log_z_p.len() >= 1, log_z_q.len() >= 1, support.len() >= 1,
+        log_weight.len() >= 1, log_z_p.len() >= 1, log_z_q.len() >= 1, support.len() >= 1, parts.len() <= grid.x,
     ))]
     pub fn fork_part(
         logits: &[f32], draft: &[f32], row: u32, draft_row: i32, by: f64, draft_by: f64, log_weight: &[f64],

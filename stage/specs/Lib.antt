@@ -410,7 +410,7 @@ fork_takes (some forked) work =
 
 abbrev pub tokens_fit : List ℕ → Bool
 tokens_fit [] = true
-tokens_fit (token ∷ rest) = (ltb token 129280 && not (eqb token 129264)) && tokens_fit rest
+tokens_fit (token ∷ rest) = ltb token 129280 && tokens_fit rest
 
 abbrev pub tables_there : Stage → List (List ℕ) → Bool
 tables_there _ [] = true
@@ -527,6 +527,7 @@ give (Order.Map slabs) stage = each map_one slabs (some stage)
 give (Order.Unmap slabs) stage = each unmap_one slabs (some stage)
 give Order.Warm stage = some (used stage)
 give (Order.Run _ _ _) _ = none
+give (Order.RunScored _ _ _) _ = none
 give (Order.Draft count slots) stage = draft count slots (used stage)
 give (Order.Shorten slots) stage = each cut slots (some (used stage))
 give (Order.Fork slot base branches) stage = fork slot base branches (used stage)

@@ -22,6 +22,7 @@ macro_rules! scan_draft {
             #[doc = $doc]
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes,
                 requires = (x.len() == 640 * rows, logits.len() == 32320 * rows)
@@ -97,7 +98,7 @@ pub mod choose_likely {
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
-        logits.len() == 32320 * rows, ids.len() == most * rows,
+        logits.len() == 32320 * rows, ids.len() == most * rows, rows <= grid.x,
     ))]
     pub fn choose_likely(logits: &[f32], mut ids: DisjointSlice<i32>, most: u32, rows: u32) {
         static mut COUNTS: SharedArray<BlockAtomicU32, BINS> = SharedArray::UNINIT;
@@ -244,7 +245,8 @@ pub mod refine_few {
     #[launch_bounds(128, 6)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
         x.len() == 640 * rows, tiles.len() == 10 * scales.len(), low.len() == 960 * scales.len(),
-        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows,
+        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows, most <= 4 * grid.x,
+        rows <= grid.y,
     ))]
     pub fn refine_few(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],
@@ -296,7 +298,8 @@ pub mod refine_many {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 640 * rows, tiles.len() == 10 * scales.len(), low.len() == 960 * scales.len(),
-        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows,
+        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows, most <= 8 * grid.x,
+        rows <= grid.y,
     ))]
     pub fn refine_many(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],

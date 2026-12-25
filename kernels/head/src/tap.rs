@@ -41,7 +41,7 @@ pub mod taps {
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == codes.len(), codes.len() == 8 * scales.len(),
     ))]
-    #[verify(no_oob_idx(x, codes, scales), disjoint_writes(codes, scales), uniform_barriers)]
+    #[verify(no_oob_idx(x, codes, scales), disjoint_writes(codes, scales), writes_all_elems(codes), uniform_barriers)]
     pub fn quantize_rows(x: &[u64], codes: &mut [u32], scales: &mut [u8]) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 128 + thread::threadIdx_x() as usize;
@@ -55,11 +55,11 @@ pub mod taps {
     }
 
     /// `rt_act_quant_mxfp8_bf16_kernel<true>` (ds41_tap_quant.cuh:6): the same for the chosen rows. `blocks` is the
-    /// number of scales in a row.
+    /// number of scales in a row. `writes_all_elems` takes Lean too long here, so the contract asks for the blocks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        codes.len() == 8 * scales.len(), scales.len() == rows.len() * blocks, blocks > 0,
+        codes.len() == 8 * scales.len(), scales.len() == rows.len() * blocks, blocks > 0, codes.len() <= 128 * grid.x,
     ))]
     #[verify(no_oob_idx(x, rows, codes, scales), disjoint_writes(codes, scales), uniform_barriers)]
     pub fn quantize_chosen_rows(x: &[u64], rows: &[u32], codes: &mut [u32], scales: &mut [u8], blocks: u32) {
@@ -82,7 +82,7 @@ pub mod taps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        out.len() == slots.len() * width,
+        out.len() == slots.len() * width, width <= 256 * grid.x, slots.len() <= grid.y,
     ))]
     pub fn gather_taps(taps: &[u128], slots: &[u32], mut out: DisjointSlice<u128, Grid>, width: u32) {
         let _ = launch;

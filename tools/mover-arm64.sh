@@ -3,11 +3,12 @@
 # the container of cuda-oxide and needs no network. The steps, in this order:
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
-#   mover    only the mover, `bells` and `digests`, which takes two minutes if no kernel has changed
+#   mover    only the mover, `bells`, `both_ways` and `digests`, which takes two minutes if no kernel has changed
 #   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
 #            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
 #            dgx-spark-networking at v0.8.0, also its library for a ring of cables
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
+#   pack     `try_pack`, which says whether the mover can start with a pack. It takes seconds and has no kernels
 #   rows     after these two, with ORIG and the kernels of `streams` in STREAMS: what `tests/trace/engram/run.py gpu` needs
 #            on a Spark, and `try_tables`
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
@@ -16,7 +17,8 @@
 #   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
 #   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
 #            and libc6-dev-arm64-cross
-# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts` and `rows`. CUDA_OXIDE_BACKEND is as for other builds.
+# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts`, `pack` and `rows`. CUDA_OXIDE_BACKEND
+# is as for other builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
 export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1
@@ -63,7 +65,7 @@ made_by_ptxas() {
   python3 -I "$here/tools/ptxas.py" "${programs[@]}" || { rm -f "${programs[@]}"; return 1; }
 }
 
-mover() { build --bin mover --bin bells --bin digests; }
+mover() { build --bin mover --bin bells --bin both_ways --bin digests; }
 
 library() {
   # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
@@ -128,6 +130,15 @@ parts() {
   ls "$at/parts"
 }
 
+pack() {
+  cd "$here/mover-pack"
+  cargo +$version build --release --target $host --offline --target-dir "$at/target/pack" --bin try_pack
+  rm -rf "$at/pack"; mkdir -p "$at/pack"
+  cp "$at/target/pack/$host/release/try_pack" "$at/pack/"
+  echo "try_pack needs $(readelf -d "$at/pack/try_pack" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
+    "$(readelf -V "$at/pack/try_pack" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+}
+
 rows() {
   local made=$at/rows trace=$here/tests/trace/engram x86 cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6
   x86=$(mktemp -d); rm -rf "$made"; mkdir -p "$made"
@@ -146,7 +157,7 @@ rows() {
 
 check() {
   local each made=$at/target/$host/release
-  for each in "$made"/{mover,traced,bells,digests}; do
+  for each in "$made"/{mover,traced,bells,both_ways,digests}; do
     echo "$each needs $(readelf -d "$each" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
       "$(readelf -V "$each" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
     python3 "$here/tests/ptx/same.py" "$KERNELS" "$each"
