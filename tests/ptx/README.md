@@ -23,6 +23,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `widths.py` | Finds the shared and local arrays that are declared for less than a kernel reads or writes at once |
 | `starts.py` | The same for the addresses that the mover gives to a kernel, from recordings of `tests/trace` |
 | `unaligned.py` | Puts each such array at a place that is too narrow, and expects the test of its kernel to stop there |
+| `boxes.py` | Reads finished programs: whether the boxes of tensor maps go to a multiple of 1024 in shared memory. `uncub.py` takes the machine code out of a program |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 
 ```sh
@@ -34,6 +35,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME..
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NAME...]
 python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
+python3 tests/ptx/boxes.py MOVER [BELLS...]                                          # finished programs. Needs nvdisasm, takes minutes
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 ```
 

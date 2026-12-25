@@ -342,9 +342,11 @@ Three more are never launched with four nodes and this model: `rt_moe_exact1214_
 How this is known: what a kernel needs is computed from its PTX, and where an array lies from the machine code that `ptxas`
 makes of it. All 423 instances in the runtime and those of the last row were assembled with 13.5.79 and with 13.0.88. Both
 put each array at the same place, but for one instance of `rt_tma_256t_dense_kernel`, which has an instruction that 13.0.88
-doesn't know. Only the PTX of `nvcc` 13.5 was looked at. `ptxas` puts the arrays of a kernel one after the other as they are
-declared, from 1024 on, each at the next multiple of its own alignment. So today's places hold until somebody declares another
-array before one of these, changes a length, or uses a compiler that sorts them. Nobody has seen one fail on a GPU, or tried to.
+doesn't know. Only the PTX of `nvcc` 13.5 was looked at. It has 2,837 kernels, and in these 240 accesses take their address
+from memory or from a place that the reading lost. Nobody has looked at those, so the table may lack some. `ptxas` puts the
+arrays of a kernel one after the other as they are declared, from 1024 on, each at the next multiple of its own alignment. So
+today's places hold until somebody declares another array before one of these, changes a length, or uses a compiler that sorts
+them. Nobody has seen one fail on a GPU, or tried to.
 
 A fix: `alignas(16)` for the arrays, and `alignas(1024)` for the memory of the boxes, which the port has.
 
