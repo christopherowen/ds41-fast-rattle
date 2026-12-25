@@ -45,7 +45,7 @@ macro_rules! turned {
     ($a:ident, $b:ident, $c:ident, $s:ident) => {
         (
             convert::f32_to_bf16_rne(difference!($a, $c, $b, $s)),
-            convert::f32_to_bf16_rne($b.mul_add($c, $a * $s)),
+            convert::f32_to_bf16_rne($a.mul_add($s, $b * $c)),
         )
     };
 }
