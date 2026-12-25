@@ -9,7 +9,7 @@
 ghost { from native.List use drop, get_elem?, length, replicate };
 ghost {
     from Rattle.copies.specs use
-        Right, Stands, add, before_end, bucket, bucket_at, copied, first, found_by, lesser, matched, places
+        Right, Stands, add, before_end, bucket, bucket_at, copied, first, found_by, heads, lesser, matched, places, space
 };
 
 use std::vec::Vec;
@@ -46,7 +46,7 @@ pub struct Text {
     tokens: Vec<u32>,
     /// For each token the last place before it whose group is in the same bucket.
     before: Vec<u32>,
-    /// For each bucket the last place whose group is in it.
+    /// For each bucket the last place whose group is in it. Empty until there is a group.
     last: Vec<u32>,
 }
 
@@ -74,6 +74,18 @@ fn filled() -> Vec<u32>
     std::vec::from_zero(NONE, BUCKETS)
 }
 
+/// The fourth token completes the first group. After that, retain all the earlier heads.
+#[total]
+fn prepare(last: &mut Vec<u32>, at: usize)
+    requires { 3 ≤ at × length last.old ≡ space at }
+    ensures is { last.new ≡ heads last.old at }
+    ensures full { length last.new ≡ 32768 }
+{
+    if at == 3 {
+        *last = filled();
+    }
+}
+
 impl Text {
     /// A text with the last tokens of the prompt, as many as a copy may come from.
     #[total]
@@ -81,8 +93,7 @@ impl Text {
         ensures right { Right result }
         ensures is { result.tokens ≡ drop (length prompt.now - 65536) prompt.now }
     {
-        let last = filled();
-        let mut text = Text { tokens: Vec::new(), before: Vec::new(), last };
+        let mut text = Text { tokens: Vec::new(), before: Vec::new(), last: Vec::new() };
         let mut at = low(prompt.len());
         while at < prompt.len() {
             text.add(prompt[at]);
@@ -114,6 +125,7 @@ impl Text {
             self.before.push(NONE);
             return;
         }
+        prepare(&mut self.last, at);
         let bucket = bucket(self.tokens[at - 3], self.tokens[at - 2], self.tokens[at - 1], token);
         self.before.push(self.last[bucket]);
         self.last[bucket] = at as u32;
