@@ -33,6 +33,24 @@ fn add(parts: [f32; 4]) -> u16 {
     if sum.is_nan() { 0x7FFF } else { rounded }
 }
 
+/// Canonical TP2 (`r0 + r1`) -> RNE BF16, branchless for ARM64 NEON auto-vectorization.
+#[inline(always)]
+fn add2(a: f32, b: f32) -> u16 {
+    let sum = a + b;
+    let bits = sum.to_bits();
+    let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
+    if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
+/// Canonical TP3 (`(r0 + r1) + r2`) -> RNE BF16, branchless for ARM64 NEON auto-vectorization.
+#[inline(always)]
+fn add3(a: f32, b: f32, c: f32) -> u16 {
+    let sum = (a + b) + c;
+    let bits = sum.to_bits();
+    let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
+    if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
 /// Canonical rank-ordered FP32 sum across `world in {1, 2, 3, 4}`, matching `ds41_ring_add_ranks_f32_to_bf16_rn`:
 /// - `TP1`: `r0`
 /// - `TP2`: `r0 + r1`
@@ -138,8 +156,9 @@ unsafe fn add_range_world(world: WorldSize, sum: &Sum, from: usize, to: usize) {
                     std::slice::from_raw_parts(sum.parts[1].add(from), len),
                 )
             };
+            // Branchless inline RNE BF16 enables ARM64 NEON SIMD auto-vectorization on GB10.
             for (i, dst) in sums.iter_mut().enumerate() {
-                *dst = canonical_sum_bf16(WorldSize::Tp2, &[a[i], b[i]]);
+                *dst = add2(a[i], b[i]);
             }
         }
         WorldSize::Tp3 => {
@@ -152,7 +171,7 @@ unsafe fn add_range_world(world: WorldSize, sum: &Sum, from: usize, to: usize) {
                 )
             };
             for (i, dst) in sums.iter_mut().enumerate() {
-                *dst = canonical_sum_bf16(WorldSize::Tp3, &[a[i], b[i], c[i]]);
+                *dst = add3(a[i], b[i], c[i]);
             }
         }
         WorldSize::Tp4 => unreachable!(),
