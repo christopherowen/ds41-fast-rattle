@@ -12,7 +12,7 @@ include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_hi4_m16_pass1_kernel ported s
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_lo4_refine_m16_kernel ported keep_by_low::keep_by_low off DS41_CERT_SPLIT_LO4_REFINE
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_nibble_build_from_bf16_kernel ported pack_planes::pack_planes off DS41_CERT_SPLIT_NIBBLE
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_reconstruct_row_int8_kernel never 8 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_wide_fused_pass1_kernel ported scan_int8_48::scan_int8_48 (<48, 3, 4, 2>), scan_int8_64::scan_int8_64 (<64, 4, 2, 2>), scan_int8_96::scan_int8_96 (<96, 6, 2, 1>) off DS41_CERT_INT8_WIDE_FUSED
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_wide_fused_pass1_kernel ported scan_int8_48::scan_int8_48 (<48, 3, 4, 2>), scan_int8_64::scan_int8_64 (<64, 4, 2, 2>), scan_int8_96::scan_int8_96 (<96, 6, 2, 1>) off DS41_LMHEAD_G16=0
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_wide_yhat_kernel ported multiply_planes::multiply_planes off DS41_CERT_SPLIT_NIBBLE
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_gemv_kernel ported bound_few_1::bound_few_1 (<1, true>), bound_few_4::bound_few_4 (<4, false>), bound_few_6::bound_few_6 (<6, true>), bound_few_8::bound_few_8 (<8, false>) off DS41_PB_CERT_BV
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r1_kernel ported weigh_interval::weigh_interval off DS41_PB_CERT_BV
