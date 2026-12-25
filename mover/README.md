@@ -363,7 +363,7 @@ stand-ins until one fails. A bug counts as caught only then.
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | no count yet, 29 bugs | |
+| `mover` | 27 of 29, and the other two change nothing | 25 December 2026 |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
@@ -374,11 +374,23 @@ before it writes to the opposite rank. That one piece already says that the oppo
 slot is free, and only the time differs. `mover-ring/tests/phases.rs` finds it, by christomitov: the real thread runs there
 with a writer that says when each piece arrives. It finds 29 too.
 
-`mover` has no count yet. A first run, with the code of 17088ea2, let 2, 3, 4, 14 and 19 through. Of those that it caught, 28 and
-29 only ran into the script's limit of 10 minutes, and 27 has no reason in the log, so the clock may have decided there too. These
-run again. The newer checks `start`, `wrong` and `exam` are meant to find 2, 3, 4 and 14, which nobody has tried yet. Number 19 can't
-make a difference: it leaves out the question whether there are more than 16 rows, and `read_after`, which that way needs, is
-only called for 17 to 32.
+21 of the bugs in `mover` were caught with the code of 17088ea2. That run let 2, 3, 4, 14 and 19 through. 28 and 29 only ran into
+the script's limit of 10 minutes, and most likely 27 too, which has no reason in the log: `exam` takes 5 to 6 minutes without any
+bug on a busy machine, and `real.sh` 7 to 9. So these eight ran again with the code of a2e05a69 and half an hour for each check:
+
+| Bug | What it does | What found it |
+| :--- | :--- | :--- |
+| 2 | the ranks don't meet at the end, and the ring isn't closed | `start`: 15 queue pairs and 24 regions of memory are still open |
+| 3 | a second order to open the cards is taken | `wrong`: the order comes twice, and all go on |
+| 4 | after an error the ring isn't told to stop | `wrong`: "an exchange began after an error" |
+| 14 | hints go to another piece of a long sum | `exam`: 49 hints were given, and 34 kernels got one |
+| 28 | nobody waits for the stream that goes on reading ahead | `real.sh`: "stream ends a graph without waiting for s_l2_post" |
+| 29 | the third part to read ahead is lost | `real.sh`: `decode_4` doesn't launch `wait_for_quarters_and_fetch` as ds41-fast does |
+| 19 | leaves out the question whether there are more than 16 rows | nothing. `read_after`, which that way needs, is only called for 17 to 32 |
+| 27 | leaves out the question whether what is read ahead begins at a multiple of 16 | nothing. The mover puts each tensor at a multiple of 256, and what it reads there begins at a quarter of a matrix. All 1,480 such launches in the traces begin at a multiple of 16 in their tensor |
+
+A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
+happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
 
 These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if

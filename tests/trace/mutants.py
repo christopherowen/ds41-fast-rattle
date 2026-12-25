@@ -3,8 +3,11 @@
 
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
 that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled. Run this in a copy of the tree, where `cargo --offline`
-works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`."""
-import os, pathlib, re, shutil, signal, subprocess, sys
+works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`.
+
+A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
+bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
+import os, pathlib, re, shutil, signal, subprocess, sys, time
 
 root = pathlib.Path(__file__).resolve().parent.parent.parent
 crate, out = sys.argv[1], os.path.abspath(sys.argv[2])
@@ -21,14 +24,28 @@ tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--rele
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
-def run(*command, patience=600, **more):
+NEVER = "it never ends"
+took = {}
+
+def run(*command, patience=int(os.environ.get("PATIENCE", 600)), **more):
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         **more) as running:
         try: said = running.communicate(timeout=patience)
         except subprocess.TimeoutExpired:
             os.killpg(running.pid, signal.SIGKILL)
-            return subprocess.CompletedProcess(command, 1, "it never ends", "")
+            return subprocess.CompletedProcess(command, 1, NEVER, "")
         return subprocess.CompletedProcess(command, running.returncode, *said)
+
+def last(done):
+    """The last two lines that a command said."""
+    return " / ".join(line.strip()[:160] for line in (done.stdout + done.stderr).strip().splitlines()[-2:])
+
+def timed(words, *command, **more):
+    """Runs a check, and notes how long it took."""
+    start = time.time()
+    done = run(*command, **more)
+    took[words] = f"{words} {time.time() - start:.0f} s"
+    return done
 
 def put(file, to):
     """A program that still runs can't be written to, but it can make way."""
@@ -41,29 +58,32 @@ def build():
     if done.returncode != 0: return done.stderr
     for program in programs: put(target / program, f"{out}/{program}")
 
-def check():
-    """What fails first, or nothing."""
+def check(only=None):
+    """What fails first, or nothing. `only` is the one check that has to run."""
     tests = run("cargo", *tried, "--no-run", patience=None, cwd=root / crate)
     if tests.returncode != 0: sys.exit(tests.stderr)
-    tests = run("cargo", *tried, cwd=root / crate)
-    if tests.returncode != 0: return "tests: " + " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M))
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
-    for words in checks:
+    if only in (None, "tests"):
+        tests = timed("tests", "cargo", *tried, cwd=root / crate)
+        if tests.returncode != 0:
+            failed = " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M))
+            return "tests: " + (failed or last(tests))
+    for words in checks if only is None else [only] if only in checks else []:
         if words.startswith("maps.py"):
             put(target / "map_table", f"{out}/map_table")
-            done = run("python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
-        else: done = run(root / "tests/trace" / script, out, *words.split())
+            done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",
+                *words.split()[1:])
+        else: done = timed(words, root / "tests/trace" / script, out, *words.split())
         if done.returncode != 0:
             lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]
             return f"{words}: " + " / ".join(lines[:2])
-    if crate == "mover":
-        done = run(root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
+    if crate == "mover" and only in (None, "real.sh"):
+        done = timed("real.sh", root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
         if done.returncode != 0:
-            # Without a difference one of the programs has stopped, and says why at its end.
-            last = " / ".join(line.strip()[:160] for line in done.stderr.strip().splitlines()[-2:])
-            return "real.sh: " + (" ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last)
+            # Without a difference one of the programs has stopped, and says why at its end. `ranks.py` prints that.
+            return "real.sh: " + (" ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done))
 
 def twice():
     """What fails, or nothing. On a computer with too much to do a ring may run out of time, so it has to fail twice in a row."""
@@ -74,8 +94,16 @@ def twice():
         whys.append(why)
     return f"UNSURE, not each time: {whys[0]}"
 
+def without_it(why):
+    """How the check that never ended with a bug goes now, without it. The source has no bug any more."""
+    if trouble := build(): sys.exit(f"this doesn't compile without a bug: {trouble}")
+    words = why.removesuffix(f": {NEVER}")
+    if trouble := check(words): return f"UNSURE, without the bug too: {trouble}"
+    return f"{why}, and without the bug: {took[words]}"
+
 caught = 0
 if trouble := build() or twice(): sys.exit(f"it fails without any bug: {trouble}")
+print("without a bug:", ", ".join(took.values()), flush=True)
 for number in map(int, some):
     old, new = bugs[number - 1]
     new = new.removeprefix("\n")
@@ -88,6 +116,7 @@ for number in map(int, some):
         if trouble := build(): sys.exit(f"{number}: this doesn't compile: {trouble}")
         why = twice()
     finally: found[0].write_text(text)
+    if why and why.endswith(NEVER) and not why.startswith("UNSURE"): why = without_it(why)
     unsure = bool(why) and why.startswith("UNSURE"); caught += bool(why) and not unsure
     print(number, "unsure" if unsure else "caught" if why else "MISSED", "|", " / ".join(line.strip() for line in new.splitlines())[:90]
         or "gone: " + old.strip().splitlines()[0][:80], "|", why or "", flush=True)
