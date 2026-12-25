@@ -527,6 +527,7 @@ give (Order.Map slabs) stage = each map_one slabs (some stage)
 give (Order.Unmap slabs) stage = each unmap_one slabs (some stage)
 give Order.Warm stage = some (used stage)
 give (Order.Run _ _ _) _ = none
+give (Order.RunScored _ _ _) _ = none
 give (Order.Draft count slots) stage = draft count slots (used stage)
 give (Order.Shorten slots) stage = each cut slots (some (used stage))
 give (Order.Fork slot base branches) stage = fork slot base branches (used stage)

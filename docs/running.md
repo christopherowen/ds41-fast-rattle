@@ -301,7 +301,7 @@ the search for a wrong address end with `Connection timed out`, as Linux does af
 
 ```sh
 cp launch/cluster.conf.example cluster.conf      # and change the lines below
-launch/start.sh --config cluster.conf --dry-run  # says what it would start, and starts nothing
+launch/start.sh --config cluster.conf --check-packs --dry-run  # says what it would start, and starts nothing
 ```
 
 | Line | The first time |
@@ -323,8 +323,12 @@ Anything else that uses the GPUs has to be stopped first, on all four nodes. Mem
 and the weights take most of it: `free -g` has to show 100 GB or more as available on each.
 
 ```sh
-launch/start.sh --config cluster.conf
+launch/start.sh --config cluster.conf --check-packs
 ```
+
+With `--check-packs` each node uses Python 3 to compare the pack's header and tensor table with its entry in the
+common manifest. This catches an old rank file beside a new manifest even if both checkpoints have the same index.
+It reads no tensor payload. Still check `SHA256SUMS` after copying the files, including the Engram tables.
 
 It prints for each rank how much memory is free, then its process and its log. It is ready with the line
 `it answers after N seconds: http://127.0.0.1:8199/v1/chat/completions on` and the name of rank 0's Spark. The engine
@@ -525,7 +529,7 @@ DS41_ENV=(DS41_SPEC_K=0 DS41_PREFIX_PARK=0 DS41_ENGRAM_STALL_LOG=1)
 
 ```sh
 NODES=(spark-01 spark-02 spark-03 spark-04)
-DS41_MOVER='~/ds41-run/digests' launch/start.sh --config cluster.conf      # cluster.conf must not set DS41_MOVER itself
+DS41_MOVER='~/ds41-run/digests' launch/start.sh --config cluster.conf --check-packs      # cluster.conf must not set DS41_MOVER itself
 tests/digests/first.py ask 8199
 launch/stop.sh --config cluster.conf
 for r in 0 1 2 3; do scp "${NODES[$r]}:.cache/ds41-rattle/rank$r.log" ours.$r.txt; done

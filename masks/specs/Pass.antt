@@ -1,0 +1,58 @@
+from Rattle.masks.types use pass-Stop as Stop, pass-Taken as Taken, session-Session as Session, session-Decision as Decision, fault-Fault as Fault
+from Rattle.masks.specs.Reduced use decide, validated, read_row
+from Rattle.masks.specs.Tokens use size_of
+from Rattle.masks.specs.Sessions use decision_fault
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
+from native.Bool use eqb, ltb
+from native.List use length, drop
+from std.Bool use Bool, false, true, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from RattleGenerated.Prelude use Result, Ok, Err
+from std.Option use Option, none, some
+
+abbrev pub permitted : ℕ → Option (ℕ × ℕ) → Bool
+permitted _ none = false
+permitted size (some (t , b)) = eqb t 4294967295 || ltb t size
+
+abbrev pub good_rows : ℕ → List ℕ → List ℕ → Bool
+good_rows size [] words = permitted size (validated (read_row words 1 0))
+good_rows size (d ∷ ds) words =
+    permitted size (validated (read_row words (length ds + 2) 0)) &&
+    ltb d 129280 && ltb d size && good_rows size ds (drop 3 words)
+
+abbrev pub inject_here : Option ℕ → ℕ → Bool
+inject_here none _ = false
+inject_here (some first) emitted = ltb first (emitted + 1)
+
+-- Only a matching draft with room for more may invoke the continuation.
+abbrev pub finish_pass : List ℕ → Option Decision → (Session → List ℕ → Option Taken) → Option Taken
+finish_pass ts none _ = none
+finish_pass ts (some (Decision.Take t true s)) more = more s (ts ++ [ t ])
+finish_pass ts (some (Decision.Take t false s)) _ =
+    some (record { tokens = ts ++ [ t ]; accepted = length ts; stop = Stop.Next s; })
+finish_pass ts (some (Decision.End t same)) _ =
+    some (record { tokens = ts ++ [ t ]; accepted = cond same (length ts + 1) (length ts); stop = Stop.Complete; })
+finish_pass ts (some (Decision.Length t same)) _ =
+    some (record { tokens = ts ++ [ t ]; accepted = cond same (length ts + 1) (length ts); stop = Stop.Length; })
+finish_pass ts (some bad) _ =
+    some (record { tokens = ts; accepted = length ts; stop = Stop.Failed (decision_fault bad); })
+
+abbrev pub run_rows : List (List ℕ) → ℕ → Session → List ℕ → List ℕ → ℕ → Fault → Option ℕ → List ℕ → Option Taken
+run_rows _ _ _ _ _ zero _ _ _ = none
+run_rows v end s [] ws (suc left) prior at ts =
+    finish_pass ts (decide v end s none prior (inject_here at (length ts)) (suc left)
+        (validated (read_row ws 1 0))) (λ _ _. none)
+run_rows v end s (d ∷ ds) ws (suc left) prior at ts =
+    finish_pass ts (decide v end s (some d) prior (inject_here at (length ts)) (suc left)
+        (validated (read_row ws (length ds + 2) 0)))
+        (λ next sent. run_rows v end next ds (drop 3 ws) left Fault.Clear at sent)
+
+abbrev pub answer : List (List ℕ) → ℕ → Session → List ℕ → List ℕ → ℕ → Fault → Option ℕ → Option Taken
+answer v end s ds ws left prior at =
+    cond (ltb (length ds) left && ltb (length ds) 9 && good_rows (size_of v end) ds ws)
+        (run_rows v end s ds ws left prior at []) none
+
+-- Returning an earlier or partially advanced grammar is also wrong on a refusal.
+abbrev pub retained : Session → Option Taken → Result Taken Session
+retained s none = Err s
+retained _ (some t) = Ok t

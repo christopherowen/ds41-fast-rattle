@@ -149,3 +149,9 @@ vocabulary-longest = record {
       (now.i ≤ length now.words.now) × ((token : ℕ) → token < now.i → length (specs.word_of now.words.now token) ≤ now.longest);
   loop-i-measure = λ now. length now.words - now.i;
 }
+
+abbrev pub pass-ready-size {𝓁} : given.pass-ready-size-type {𝓁}
+pass-ready-size size drafts words = length drafts.now
+
+abbrev pub pass-walk-size {𝓁} : given.pass-walk-size-type {𝓁}
+pass-walk-size session vocabulary drafts words left prior inject_at tokens = length drafts.now

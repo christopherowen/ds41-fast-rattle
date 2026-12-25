@@ -151,6 +151,14 @@ order_again (Order.Run as_many asked work) _ =
       | true ↦ grind only (those, rest)
       | false ↦ grind only (those, rest)
     ]
+order_again (Order.RunScored as_many asked work) _ =
+    let (those, left) = each_again asked_words read_asked 6 asked_back asked (list_words work) in
+    let rest : read_list (each_rest 6 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
+      ap read_list left ∙ all_of work in
+    elim as_many [
+      | true ↦ grind only (those, rest)
+      | false ↦ grind only (those, rest)
+    ]
 order_again (Order.Draft count slots) _ =
     ap (Order.Draft count)
       (ap (read_each read_drafting 9 (length slots)) (sym (append-nil (each_words drafting_words slots)))
@@ -222,6 +230,7 @@ pub answer_again : (answer : Answer) → answer_fits answer ≡ true → Sized a
     → read_answer (answer_kind answer) (answer_words answer) ≡ answer
 answer_again Answer.Done _ _ = refl
 answer_again Answer.Full _ _ = refl
+answer_again (Answer.Scored _) _ _ = refl
 answer_again (Answer.Tokens tokens) fits _ =
     let (long, again) = options_again tokens (grind only fits) in
     let front : take (length tokens) (options_words tokens) ≡ options_words tokens =
@@ -316,6 +325,7 @@ words_append (_ ∷ first) second (small, are) those = (small, words_append firs
 body_small : (answer : Answer) → answer_fits answer ≡ true → Sized answer → AreWords (answer_words answer)
 body_small Answer.Done _ _ = tt
 body_small Answer.Full _ _ = tt
+body_small (Answer.Scored _) _ sized = sized
 body_small (Answer.Tokens tokens) fits _ = (grind, options_small tokens (grind only fits))
 body_small (Answer.Drafts tokens sure seen others after) fits (sure_small, seen_small, others_small, after_small) =
     let one = each_words likely_words others in
@@ -335,6 +345,7 @@ body_small (Answer.Experts experts) fits _ = (grind, pairs_small experts (grind 
 kind_small : (answer : Answer) → answer_kind answer < 2 ^ 32
 kind_small Answer.Done = grind
 kind_small Answer.Full = grind
+kind_small (Answer.Scored _) = grind
 kind_small (Answer.Tokens _) = grind
 kind_small (Answer.Drafts _ _ _ _ _) = grind
 kind_small (Answer.Failed _) = grind

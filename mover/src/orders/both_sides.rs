@@ -83,7 +83,7 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        match self.below(19) {
+        match self.below(20) {
             0 => Order::Load {
                 rank: self.up_to(3),
                 rows: self.pick(&[8192, 16384, 16384, 0]),
@@ -154,6 +154,11 @@ impl Random {
                 Order::Follow { before: self.up_to(7), token: self.up_to(VOCABULARY - 1), wanted }
             }
             17 => Order::Experts,
+            18 => Order::RunScored {
+                as_many: self.one_in(2),
+                asked: (0..self.below(5)).map(|_| Asked { prompt: self.up_to(LONGEST), sample: self.sample() }).collect(),
+                work: self.list(u32::MAX),
+            },
             _ => Order::Stop,
         }
     }
@@ -192,7 +197,7 @@ impl Random {
     }
 
     fn answer(&mut self) -> Answer {
-        match self.below(7) {
+        match self.below(8) {
             0 => Answer::Done,
             1 => Answer::Full,
             2 => Answer::Tokens(self.maybe_tokens()),
@@ -204,6 +209,22 @@ impl Random {
                 after: self.guesses(),
             }),
             5 => Answer::Experts(self.experts()),
+            6 => {
+                let count = self.pick(&[0, 1, 2, 8, 192, 193]);
+                let mut rows = Vec::new();
+                for _ in 0..count {
+                    let token = self.below(VOCABULARY);
+                    let row = self.pick(&[
+                        [token, 0, 0],
+                        [token, 0, 0x8000_0000],
+                        [u32::MAX, 0, 0x7ff0_0000],
+                        [u32::MAX, 1, 0x7ff8_0000],
+                        [u32::MAX, 0x8800_759c, 0xfe37_e43c],
+                    ]);
+                    rows.extend(row);
+                }
+                Answer::Scored(rows)
+            }
             _ => Answer::Failed(self.pick(&["", "a", "no", "GPU", "gone", "Spark", "the GPU is \u{fffd} broken", "zu heiß"]).into()),
         }
     }
@@ -269,13 +290,14 @@ fn guesses(said: &mut &[u8]) -> Vec<Guess> {
 }
 
 /// The kinds of orders, and where each has its counts. The first place is for all others.
-const KINDS: usize = 20;
+const KINDS: usize = 21;
 
 fn place(kind: u32) -> usize {
     match kind {
         1..=17 => kind as usize,
         32 => 18,
         56 => 19,
+        48 => 20,
         _ => 0,
     }
 }
@@ -382,6 +404,7 @@ fn both_sides_know_the_same_answers() {
             1 => Answer::Done,
             2 => Answer::Full,
             3 => Answer::Tokens(maybe_tokens(&mut said)),
+            48 => Answer::Scored(list(&mut said)),
             4 => Answer::Drafts(Drafts {
                 tokens: maybe_tokens(&mut said),
                 sure: list(&mut said),

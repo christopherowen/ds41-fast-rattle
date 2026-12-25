@@ -313,7 +313,7 @@ enum Matrix<'a> {
 }
 
 /// All of these, and the shapes of their products, still without a count of rows.
-fn matrices(weights: &Weights) -> Vec<(Shape, Matrix<'_>)> {
+fn matrices<E>(weights: &Weights<E>) -> Vec<(Shape, Matrix<'_>)> {
     let coded = |of: &Fp8, reads| Shape { rows: 0, makes: of.weight.len() / reads, reads, coded: true, rounded: true };
     let mut all = Vec::new();
     for layer in &weights.layers {
@@ -384,7 +384,7 @@ fn scales_of<'a>(
 
 impl Large {
     /// For passes of up to `most` rows.
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let (stream, matrices) = (on.stream, matrices(weights));
         let coded = matrices.iter().map(|(shape, _)| shape).filter(|shape| shape.coded);
         let tiles = coded.map(|shape| shape.tiles(most_at_once(shape, most))).max();

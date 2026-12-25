@@ -85,6 +85,7 @@ What there is:
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
+| `gates` | Which BF16 compressor gates have one score or 512 per token, and the exact byte range of the scores of any rows | Proved for the layout model. The mover computes the offsets in Rust |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
 | `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original | Proved |
@@ -180,6 +181,7 @@ research preview that its authors say isn't maintained or audited.
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
 | `masks` | `StagedGrammarMasks` and how the C++ sends them | 240,000 messages, right and spoiled, all the same but for 345 with a flag that only the C++ takes |
+| `masks` | `check_sampled_row` and whether a fault puts shared entries in doubt | 2,496 cases with 416 distinct inputs, all the same in the Rattle interpreter |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
 middle of files of thousands of lines. `share` and `lead` differ from the C++ on purpose. For all but `accept`, and for
@@ -265,6 +267,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `lead` | 18 of 18 | |
 | `stage` | 71 of 71 | 64 ran before the slots had their marks |
 | `orders` | 48 of 48 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
@@ -310,7 +313,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `wire` | 53 of 53, older rule | |
 | `schema` | 43 of 43, older rule | |
 | `grammar` | 47 of 47, older rule | |
-| `masks` | 35 of 35, older rule | |
+| `masks` | 10 of 10 for sampled scores | 35 of 35 before these, by the older rule and not repeated |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and

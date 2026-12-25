@@ -7,7 +7,7 @@ LOOKED, MADE, GROUPS = 6144, 25600, 192
 def quantize_rows(l):
     rows, codes, scales, count, width, before = l.arguments
     assert (l.template, before) == (['false'], '0')
-    numbers = int(count) * int(width)
+    numbers = int(count) * same.over(width, 32) * 32
     return 'quantize_rows', [rows, numbers // 4, codes, numbers // 4, scales, numbers // 32]
 
 @same.launch('rt_engram_gather_quant_mxfp8_kernel')
@@ -26,6 +26,7 @@ def join_rows(l):
 
 @same.launch('rt_engram_gate_add_fast_kernel')
 def add_engram_rows_by_products(l):
+    l.not_read('it gets the products of the weights instead', 4, 7)
     streams, made, products, one, query, a, b, key, c, d, rows, width, epsilon, sources, images = l.arguments
     assert (l.template, one, a, b, c, d, width) == (['true'], *('1',) * 5, '5120')
     assert (sources, images) == ('0', '0')
@@ -47,6 +48,9 @@ def add_engram(l):
 
 @same.launch('rt_early_l2_prefetch_kernel')
 def prefetch_early(l):
+    for i in range(3):
+        if l[i].startswith('{0 '): l.built_in('no span', {f'{i}.*': 0})
+        else: l.not_read('the gap behind the last number', f'{i}.4')
     *spans, stop, number = l.arguments
     given, heads = [], []
     for span in spans:
@@ -64,6 +68,7 @@ same.only('rust', '^(allocate|fill) .*[dh]_vis_row_mask ', "there these come wit
 same.anywhere('^copy-async h2d d_vis_row_mask ', "the pages of all layers come before these here")
 same.only('cpp', '^allocate device d_vis_row_mask ', "the same", r'image(_\d+)?')
 same.only('cpp', '^free device d_vis_', "ds41-fast makes larger ones for a longer chunk", r'image_\d+')
-same.only('cpp', r'^allocate device d_(embeds|vis_(chunk_rows|embed_idx)) |^copy-async h2d d_vis_(chunk_rows|embed_idx) |'
+same.only('cpp', r'^allocate device d_(embeds|vis_(chunk_rows|embed_idx)) |'
+          r'^copy-async h2d d_vis_(chunk_rows|embed_idx) |'
           r'^launch rt_vision_inject_mhc_kernel ', "NOT PORTED YET: what images put into their rows. The mover stops "
           "at such a pass, and only `traced` goes on (`Pass::send_images`)", r'image(_\d+)?')

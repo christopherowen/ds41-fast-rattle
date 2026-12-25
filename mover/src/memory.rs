@@ -1024,3 +1024,57 @@ impl<T> DerefMut for ValuesMut<'_, T> {
         self.values
     }
 }
+
+/// A temporary table of FP4 matrices indexed by expert number. Unlike a `Table`, the data and
+/// addresses can both change between passes. Only the current list has nonempty slices.
+pub(crate) struct MatrixSlots {
+    data: Buffer<u8>,
+    addresses: Buffer<[u64; 2]>,
+    bytes: usize,
+    ready: bool,
+}
+
+impl MatrixSlots {
+    pub(crate) fn new(device: &Device, name: &str, count: usize, bytes: usize, experts: usize) -> Result<Self> {
+        check!(bytes > 0 && bytes.is_multiple_of(16), "invalid matrix size {bytes}");
+        Ok(Self {
+            data: device.unwritten(name, count * bytes)?,
+            addresses: device.unwritten(format!("{name}_at"), experts)?,
+            bytes,
+            ready: false,
+        })
+    }
+
+    /// Publish the addresses only after copying all the matrices. The caller settles the default
+    /// stream before launching, and waits for the reading stream before reusing the slots.
+    pub(crate) fn put<'a>(&mut self, device: &Device, items: impl Iterator<Item = (u32, &'a [u8])>) -> Result<()> {
+        self.ready = false;
+        let mut addresses = vec![Place::<u128>::nowhere().0; self.addresses.len()];
+        let base = self.data.memory.raw.cu_deviceptr();
+        for (slot, (id, data)) in items.enumerate() {
+            check!(data.len() == self.bytes, "wrong matrix size for expert {id}");
+            let at = slot * self.bytes;
+            device.put_now(&mut self.data, at, data)?;
+            let address = (base + at as u64) as *const u128;
+            check!(address.is_aligned(), "misaligned matrix for expert {id}");
+            let place = addresses.get_mut(id as usize).ok_or_else(|| crate::error::Error(format!("no expert {id}")))?;
+            *place = std::ptr::slice_from_raw_parts(address, self.bytes / 16);
+        }
+        // SAFETY: as for Device::table, each pointer is two words, and any bits are numbers.
+        let words = addresses.into_iter().map(|p| unsafe { std::mem::transmute::<*const [u128], [u64; 2]>(p) });
+        device.put_now(&mut self.addresses, 0, &words.collect::<Vec<_>>())?;
+        self.ready = true;
+        Ok(())
+    }
+
+    pub(crate) fn read<'a>(&'a self, stream: &Stream) -> Result<Read<'a, &'a [u128]>> {
+        check!(self.ready, "no matrices to read");
+        // Log indirect reads too, so a different stream cannot overwrite the matrices during a launch.
+        let _data = stream.read(&self.data, ..)?;
+        let view = self.addresses.view(stream, .., false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: put made each entry an aligned slice of this object's data or an empty slice.
+        // Both buffers are borrowed together and both reads are tracked until the stream is done.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+}
