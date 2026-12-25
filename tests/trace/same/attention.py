@@ -422,7 +422,8 @@ def pack_entries(l):
     pooled, keys, norm, is_bf16, speeds, to, count, first, epsilon, ratio = l.arguments
     n = int(count)
     assert is_bf16 == '1'
-    return 'pack_entries', [pooled, 64 * n, keys, 8192, *no, norm, 128, speeds, 32, to, 356 * n, n, first, epsilon]
+    return 'pack_entries', [pooled, 64 * n, keys, 8192, *no, norm, 128, speeds, 32, to, 356 * n, n, first, epsilon,
+                            ratio]
 
 def placing(l, count, slot, source, most, each, counts, firsts, size):
     sent, pages, plain, entries, plain_keys, keys = l[:6]

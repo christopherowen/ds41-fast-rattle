@@ -251,7 +251,7 @@ pub mod encode {
 
     /// `rt_prefill_csa2_pack_356b_local_kernel` (:2005): makes entries of pooled rows, eight a block. An entry has the
     /// row in e2m1, and its key for the index: the row times a matrix, normed. The last 64 dimensions of both are
-    /// rotated by the entry's position. No launch has another ratio than two rows an entry.
+    /// rotated by the position of the entry's first row. An entry has `ratio` rows of the text.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -259,7 +259,7 @@ pub mod encode {
     ))]
     pub fn pack_entries(
         pooled: &[Quad], matrix: &[Quad], wide: &[f32], narrow: &[u16], speeds: &[f32], mut entries: DisjointSlice<u8>,
-        count: u32, first: i32, epsilon: f32,
+        count: u32, first: i32, epsilon: f32, ratio: u32,
     ) {
         const ROWS: usize = 8;
         static mut ROW: SharedArray<f32, { ROWS * DIM }> = SharedArray::UNINIT;
@@ -332,11 +332,11 @@ pub mod encode {
             unsafe { KEYS[i * KEY + thread] = convert::bf16_to_f32(convert::f32_to_bf16_rne(weight * (value * by))) };
             thread::sync_threads();
             if thread < 32 {
-                let position = first.wrapping_add((block + i) as i32).wrapping_mul(2);
+                let position = first.wrapping_add((block + i) as i32).wrapping_mul(ratio as i32);
                 let (sine, cosine) = sin_cos(position as f32 * speeds[thread]);
                 unsafe {
                     let at = i * DIM + DIM - 64 + 2 * thread;
-                    (ROW[at], ROW[at + 1]) = turned(ROW[at], ROW[at + 1], sine, cosine);
+                    (ROW[at], ROW[at + 1]) = turned_by_cosine(ROW[at], ROW[at + 1], sine, cosine);
                     let at = i * KEY + KEY - 64 + 2 * thread;
                     (KEYS[at], KEYS[at + 1]) = turned(KEYS[at], KEYS[at + 1], sine, cosine);
                 }
@@ -473,5 +473,15 @@ pub fn turned(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
     (
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine)),
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a.mul_add(sine, b * cosine))),
+    )
+}
+
+/// The same, but the product with the cosine is the one that isn't rounded before the second sum. The source of ds41-fast
+/// leaves that open, and nvcc chooses for each place. The last bit of the sum depends on it.
+#[inline(always)]
+pub fn turned_by_cosine(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
+    (
+        convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine)),
+        convert::bf16_to_f32(convert::f32_to_bf16_rne(b.mul_add(cosine, a * sine))),
     )
 }
