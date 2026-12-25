@@ -342,7 +342,8 @@ pub struct PldSpecController {
 
 impl PldSpecController {
     pub fn new(world_size: u8, avg_resident_cap: u32, min_layer_cap: u32) -> Result<Self> {
-        let world = mover_exec::WorldSize::from_u8(world_size)?;
+        let world = mover_exec::WorldSize::try_from(world_size)
+            .map_err(|e| crate::error::Error(e.0))?;
         let mut cfg = mover_exec::spec::DynamicKConfig::for_world(world);
         cfg.avg_resident_cap = avg_resident_cap;
         cfg.min_layer_cap = min_layer_cap;
@@ -381,7 +382,7 @@ impl PldSpecController {
         if room == 0 {
             return Vec::new();
         }
-        self.pld.propose(room).drafts
+        self.pld.propose(room).tokens
     }
 
     /// Plans a compact 2-branch speculative tree (`SpecTree`) using pure integer Q16 throughput
@@ -408,6 +409,7 @@ impl PldSpecController {
             &dk_cfg,
             telemetry,
         )
+        .map_err(|e| crate::error::Error(e.0))
     }
 
     /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
@@ -427,9 +429,10 @@ impl PldSpecController {
             drafts.len() as u32,
             eos,
             max_left,
-        )?;
+        )
+        .map_err(|e| crate::error::Error(e.0))?;
         self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
-        self.governor.observe_step(drafts.len() as u32, outcome.accepted_drafts, telemetry);
+        self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
         self.pld.append_slice(&outcome.emitted);
         Ok(outcome)
     }
@@ -447,7 +450,7 @@ impl PldSpecController {
         let outcome = mover_exec::tree::verify_tree_greedy(tree, target_winners, eos, max_left);
         let proposed = tree.primary.len() as u32;
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
-        self.governor.observe_step(proposed, outcome.accepted_drafts as u32, telemetry);
+        self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
         self.pld.append_slice(&outcome.tokens);
         outcome
     }

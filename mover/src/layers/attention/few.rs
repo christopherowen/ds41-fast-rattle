@@ -823,7 +823,6 @@ impl Layer {
             }
         };
         let memory = wired.then(|| ring.memory()).transpose()?;
-        let nothing = || stream.nothing_mut::<u8>()?.shared();
         macro_rules! launch {
             ($name:ident, $shape:expr $(, $last:expr)*) => {
                 kernels.moe.$name.$name(
@@ -850,10 +849,10 @@ impl Layer {
                     n,
                     room as u32,
                     turning,
-                    &*memory.as_ref().map_or_else(nothing, |m| m.control())?,
-                    &*memory.as_ref().map_or_else(nothing, |m| m.state())?,
-                    &*memory.as_ref().map_or_else(nothing, |m| m.waves())?,
-                    &*memory.as_ref().map_or_else(nothing, |m| m.slab())?,
+                    &*match &memory { Some(m) => m.control()?, None => stream.nothing_mut()?.shared()? },
+                    &*match &memory { Some(m) => m.state()?, None => stream.nothing_mut()?.shared()? },
+                    &*match &memory { Some(m) => m.waves()?, None => stream.nothing_mut()?.shared()? },
+                    &*match &memory { Some(m) => m.slab()?, None => stream.nothing_mut()?.shared()? },
                     way.layout,
                     way.op,
                     way.flags,
