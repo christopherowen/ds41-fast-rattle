@@ -4,6 +4,7 @@
 pub mod Agrees
 pub mod Faults
 pub mod Mover
+pub mod Shown
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use is_parked, start_at
 from Rattle.admit.types use
@@ -12,9 +13,11 @@ from Rattle.admit.types use
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after
 from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, faults-Origin as Origin, parked-Offer as Offer
+from Rattle.begin.specs.Shown use Goes_by_kind, Stays
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.orders.types use Order
 from Rattle.resume.specs use Best, Knows, Near, Reuses, shortened
-from Rattle.resume.specs.Checkpoint use Goes, all_alike
+from Rattle.resume.specs.Checkpoint use all_alike
 from Rattle.resume.specs.Donor use Picked, case_of, common
 from Rattle.resume.types use
     Engine as Rules, Neither, Now, Later, Piece, Plan, Ready, Taken, checkpoint-Continuation as Continuation,
@@ -131,10 +134,17 @@ pub record Lends (pasts : Pasts) (engine : Engine) (text : List ℕ) (salt : ℕ
 
 -- After a checkpoint, the next chunk adds `first` tokens, unless it has the whole prompt. Then each later row runs the
 -- kernels that it would have run if nothing were reused, or ones that round alike.
-abbrev pub Continues : Rules → (prompt tokens known first : ℕ) (as_full : Bool) → Type 0
-Continues rules prompt tokens known first as_full =
+abbrev pub Runs_alike : Rules → (prompt tokens known first : ℕ) (as_full : Bool) → Type 0
+Runs_alike rules prompt tokens known first as_full =
     ((prompt ≤ tokens) × (first ≡ 0) × (as_full ≡ false))
-    ⊎ ((tokens < prompt) × Goes rules prompt tokens known (record { first = first; as_full = as_full })
+    ⊎ ((tokens < prompt) × (tokens ≤ known) × (first ≤ prompt - tokens)
+      × all_alike rules prompt tokens (record { first = first; as_full = as_full }))
+
+-- The same, and why it is these rows. `marks` says where the prompt's pictures are.
+abbrev pub Continues : Rules → List Mark → (prompt tokens known first : ℕ) (as_full : Bool) → Type 0
+Continues rules marks prompt tokens known first as_full =
+    ((prompt ≤ tokens) × (first ≡ 0) × (as_full ≡ false))
+    ⊎ ((tokens < prompt) × Goes_by_kind rules marks prompt tokens known first as_full
       × all_alike rules prompt tokens (record { first = first; as_full = as_full }))
 
 abbrev pub At_checkpoint : Pasts → Engine → (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ)
@@ -142,7 +152,7 @@ abbrev pub At_checkpoint : Pasts → Engine → (prompt : ℕ) (text : List ℕ)
 At_checkpoint pasts engine prompt text salt limits slot tokens first as_full =
     Lends pasts engine text salt limits slot tokens × (0 < tokens) × (tokens ≤ prompt)
       × (is_parked slot engine.memory.parked ≡ true) × ((past_at slot pasts).kept ≡ tokens)
-      × Continues pasts.rules prompt tokens (past_at slot pasts).known first as_full
+      × Runs_alike pasts.rules prompt tokens (past_at slot pasts).known first as_full
 
 -- Why a prompt may begin so. `prompt` is its length, and `text` may have more tokens that the request has already.
 abbrev pub Sound : Pasts → Engine → (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ) → Way → Type 0
@@ -169,14 +179,14 @@ Sound pasts engine prompt text salt limits (Way.Adopt slot tokens first as_full)
 -- ## The parked slots
 
 -- What a slot offers from its checkpoint, if that has at least `least` tokens and at most `most`. `asked` is the
--- prompt.
-pub record By_checkpoint (rules : Rules) (past : Past) (own asked : List ℕ) (salt limit least most : ℕ) (offer : Offer)
-    : Type 0 where
+-- prompt, and `marks` its pictures.
+pub record By_checkpoint (rules : Rules) (past : Past) (own asked : List ℕ) (marks : List Mark)
+    (salt limit least most : ℕ) (offer : Offer) : Type 0 where
   pub same_salt : past.salt ≡ salt
   pub fits : (least ≤ past.kept) × (past.kept ≤ most) × (past.kept ≤ limit)
   pub same : starts_same past.kept own asked ≡ true
   pub saves : (offer.saves ≡ past.kept) × (offer.kept ≡ past.kept)
-  pub goes_on : Continues rules (length asked) past.kept past.known offer.first offer.as_full
+  pub goes_on : Continues rules marks (length asked) past.kept past.known offer.first offer.as_full
 
 -- What it offers from its pages alone. The rows from `saves` on run again.
 pub record By_pages (rules : Rules) (past : Past) (own asked : List ℕ) (held salt limit : ℕ) (offer : Offer)
@@ -186,11 +196,11 @@ pub record By_pages (rules : Rules) (past : Past) (own asked : List ℕ) (held s
       (Some (record { start = offer.saves; kept = offer.kept; first = offer.first }))
   pub as_full : offer.as_full ≡ false
 
-abbrev pub Offers_checkpoint : Pasts → Engine → (asked : List ℕ) (salt : ℕ) (limits : List ℕ) (least most : ℕ)
-    → Parked → Offer → Type 0
-Offers_checkpoint pasts engine asked salt limits least most one offer =
+abbrev pub Offers_checkpoint : Pasts → Engine → (asked : List ℕ) (marks : List Mark) (salt : ℕ) (limits : List ℕ)
+    (least most : ℕ) → Parked → Offer → Type 0
+Offers_checkpoint pasts engine asked marks salt limits least most one offer =
     (offer.slot ≡ one.slot) × (offer.time ≡ one.time)
-      × By_checkpoint pasts.rules (past_at one.slot pasts) (text_of one.slot engine) asked salt
+      × By_checkpoint pasts.rules (past_at one.slot pasts) (text_of one.slot engine) asked marks salt
           (get_or limits one.slot 0) least most offer
 
 abbrev pub Offers_pages : Pasts → Engine → (asked : List ℕ) (salt : ℕ) (limits : List ℕ) → Parked → Offer → Type 0
@@ -318,11 +328,11 @@ has_all None _ = false
 has_all (Some offer) prompt = eqb offer.kept prompt
 
 -- All that a prompt can begin with, the best first. If a checkpoint has the whole prompt, nothing else is worth it.
-pub record Lists (pasts : Pasts) (engine : Engine) (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ)
-    (ways : List Way) : Type 0 where
+pub record Lists (pasts : Pasts) (engine : Engine) (prompt : ℕ) (text : List ℕ) (marks : List Mark) (salt : ℕ)
+    (limits : List ℕ) (ways : List Way) : Type 0 where
   pub checkpoint : Option Offer
   pub its_best : Best_of
-      (Offers_checkpoint pasts engine (take prompt text) salt limits 256 (min prompt (length text - 1)))
+      (Offers_checkpoint pasts engine (take prompt text) marks salt limits 256 (min prompt (length text - 1)))
       engine.memory.parked (length engine.memory.parked) checkpoint
   pub others : ((has_all checkpoint prompt ≡ true) × (ways ≡ from_checkpoint checkpoint))
       ⊎ ((has_all checkpoint prompt ≡ false)
@@ -331,8 +341,11 @@ pub record Lists (pasts : Pasts) (engine : Engine) (prompt : ℕ) (text : List �
             (length engine.memory.parked) pages
         × Picked pasts.rules (take prompt text) (offered pages checkpoint)
             (donors_of pasts engine salt limits engine.memory.active) choice
-        × (ways ≡ if_some (from_running engine choice)
-            ++ (if_some (from_pages pages checkpoint) ++ from_checkpoint checkpoint)))
+        -- Rows that run again do so in a chunk of the right kind, or it isn't one of the choices.
+        × (running replays : Option Way)
+        × Stays pasts.rules.chunk marks (from_running engine choice) running
+        × Stays pasts.rules.chunk marks (from_pages pages checkpoint) replays
+        × (ways ≡ if_some running ++ (if_some replays ++ from_checkpoint checkpoint)))
 
 -- ## Afterwards
 

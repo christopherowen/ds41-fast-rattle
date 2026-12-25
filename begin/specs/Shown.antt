@@ -1,0 +1,74 @@
+-- What pictures change in what a prompt can begin with. All rows of all pictures have the same token, so equal tokens don't
+-- say that two prompts are equal. And a chunk with a picture runs other kernels, also for its rows of text. Start at
+-- `Shown_well`. `gallery` has the rules for two prompts, with `Mark` for a picture and where it is.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.begin.types use Way
+from Rattle.gallery.specs use FirstOf, Goes as Goes_shown, Ordered, SameRows, Uniform, all_kinds, has_image, runs_as, splits
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.resume.specs.Checkpoint use Goes
+from Rattle.resume.types use Engine as Rules
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.List use get_or
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- A chunk with the rows from `low` to before `high` runs as each of them does when nothing is reused.
+abbrev pub Runs_well : (chunk : ℕ) → List Mark → (low high : ℕ) → Type 0
+Runs_well chunk marks low high =
+    (row : ℕ) → low ≤ row → row < high → runs_as true chunk low high marks ≡ has_image chunk (row / chunk) marks
+
+-- Why the chunk after a checkpoint has `first` rows. With pictures it has more than 1024 of them, and all rows after the
+-- checkpoint are in chunks of the kind that they are in when nothing is reused.
+abbrev pub Goes_by_kind : Rules → List Mark → (prompt tokens known first : ℕ) (as_full : Bool) → Type 0
+Goes_by_kind rules [] prompt tokens known first as_full =
+    Goes rules prompt tokens known (record { first = first; as_full = as_full })
+Goes_by_kind rules (mark ∷ rest) prompt tokens known first as_full =
+    (as_full ≡ false)
+      × FirstOf (Goes_shown rules (mark ∷ rest) prompt tokens known) (splits rules.chunk tokens (prompt - tokens)) (Some first)
+      × Goes_shown rules (mark ∷ rest) prompt tokens known first
+      × (Ordered 0 (mark ∷ rest) → all_kinds rules (mark ∷ rest) prompt tokens first)
+
+-- The rows that run again and those after them are in chunks of one kind when nothing is reused. So their chunk runs as
+-- one of that kind.
+abbrev pub Of_kind : (chunk : ℕ) → List Mark → Way → Type 0
+Of_kind chunk (mark ∷ rest) (Way.Replay _ from_ kept first) =
+    (from_ + 1024 < kept + first) × Uniform (mark ∷ rest) chunk from_ (kept + first)
+      × (Ordered 0 (mark ∷ rest) → Runs_well chunk (mark ∷ rest) from_ (kept + first))
+Of_kind _ _ _ = ⊤
+
+-- Only then such a way stays in the list.
+abbrev pub Stays : (chunk : ℕ) → List Mark → (before after : Option Way) → Type 0
+Stays _ _ None after = after ≡ None
+Stays chunk marks (Some way) after =
+    (Of_kind chunk marks way × (after ≡ Some way)) ⊎ ((Of_kind chunk marks way → ⊥) × (after ≡ None))
+
+-- ## What that is for
+
+-- The first rows are of the same pictures, and were computed in chunks of the same kind.
+abbrev pub Same_to : (chunk rows : ℕ) (donor prompt : List Mark) → Type 0
+Same_to chunk rows donor prompt =
+    SameRows rows donor prompt
+      × ((number : ℕ) → number * chunk < rows → has_image chunk number donor ≡ has_image chunk number prompt)
+
+-- So many rows of each slot at most. `slots` has the marks of each.
+abbrev pub Limited : (chunk : ℕ) (slots : List (List Mark)) (marks : List Mark) (limits : List ℕ) → Type 0
+Limited chunk slots marks limits = (slot : ℕ) → Same_to chunk (get_or limits slot 0) (get_or slots slot []) marks
+
+abbrev pub Goes_on_well : Rules → (marks : List Mark) (prompt tokens first : ℕ) (as_full : Bool) → Type 0
+Goes_on_well _ [] _ _ _ _ = ⊤
+Goes_on_well rules (mark ∷ rest) prompt tokens first as_full =
+    tokens < prompt → (as_full ≡ false) × all_kinds rules (mark ∷ rest) prompt tokens first
+
+-- What the prompt reuses is what it would have computed itself, pictures and kinds of chunks included. Its next chunk
+-- is of the right kind too, and so are all later ones: after `Replay` they are those of a prompt that reuses nothing.
+abbrev pub Shown_well : Rules → (slots : List (List Mark)) (marks : List Mark) (prompt : ℕ) → Way → Type 0
+Shown_well _ _ _ _ (Way.Wait _ _ _) = ⊤
+Shown_well rules slots marks _ (Way.Replay slot from_ kept first) =
+    Same_to rules.chunk kept (get_or slots slot []) marks × Runs_well rules.chunk marks from_ (kept + first)
+Shown_well rules slots marks prompt (Way.Share slot tokens first as_full) =
+    Same_to rules.chunk tokens (get_or slots slot []) marks × Goes_on_well rules marks prompt tokens first as_full
+Shown_well rules slots marks prompt (Way.Adopt slot tokens first as_full) =
+    Same_to rules.chunk tokens (get_or slots slot []) marks × Goes_on_well rules marks prompt tokens first as_full

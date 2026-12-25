@@ -542,3 +542,7 @@ give (Order.Ahead slot from_ tokens) stage = ahead slot from_ (length tokens) (u
 give Order.Stop stage = some (used stage)
 give Order.Experts stage = if_so (ltb 0 stage.routed) stage
 give (Order.Follow before _ wanted) stage = if_so (may_follow stage before wanted) stage
+-- What pictures there are, and where, is in `shown`.
+give (Order.Look _ _ _ _) stage = some (used stage)
+give (Order.Place slot _ _) stage = if_so (is_whole stage slot) (used stage)
+give (Order.Discard _) stage = some (used stage)

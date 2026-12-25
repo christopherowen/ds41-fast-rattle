@@ -1,0 +1,45 @@
+//! Prompts with pictures. All rows of all pictures have the same token, so a prompt may use less of a slot than they have
+//! in common. `image_reuse_cap` in `src/engine/14_c_api.cuh`.
+
+ghost { from Rattle.begin.specs.Shown use Limited };
+ghost { from Rattle.gallery.specs use Ordered };
+ghost { from native.List use get_or, length };
+ghost { from std.List use [] };
+
+use gallery::prefix_image::{limit, Mark};
+use std::vec::Vec;
+
+/// The pictures in the text of a slot, if this is what all of them have.
+#[total]
+pub fn marks_of(slots: &[Vec<Mark>], slot: usize) -> &[Mark]
+    ensures { result.now ≡ get_or slots.now slot [] }
+{
+    if slot < slots.len() { slots[slot].as_slice() } else { &[] }
+}
+
+/// How many tokens a prompt may use of each slot: no more than `limits` says, and none from the first picture that differs
+/// on, or from the first chunk that has a picture in one of the two prompts only. `marks` are the prompt's, and `slots`
+/// has those of each slot. Without any pictures it is `limits`.
+#[total]
+pub fn limited(chunk: u32, slots: &[Vec<Mark>], marks: &[Mark], prompt: u32, limits: &[u32]) -> Vec<u32>
+    requires { 0 < chunk }
+    ensures long { length result ≡ length limits.now }
+    ensures fewer { (slot : ℕ) → get_or result slot 0 ≤ get_or limits.now slot 0 }
+    ensures same {
+        Ordered 0 marks.now → ((slot : ℕ) → Ordered 0 (get_or slots.now slot []))
+        → Limited chunk slots.now marks.now result
+    }
+{
+    let (mut all, mut at) = (Vec::new(), 0);
+    while at < limits.len() {
+        let (most, its) = (limits[at], marks_of(slots, at));
+        if its.len() == 0 && marks.len() == 0 {
+            all.push(most);
+        } else {
+            let most = if most < prompt { most } else { prompt };
+            all.push(limit(its, marks, most, chunk, true).rows);
+        }
+        at += 1;
+    }
+    all
+}

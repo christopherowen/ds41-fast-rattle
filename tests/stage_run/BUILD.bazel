@@ -6,6 +6,7 @@ rattle_binary(
     deps = [
         "//orders",
         "//share",
+        "//shown",
         "//stage",
         "//wire",
         "@rattle//library/std",

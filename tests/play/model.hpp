@@ -2,7 +2,7 @@
 //
 // It has the shape of the real one, and hashes instead of numbers. A row looks up something for its token and the three
 // before it. Below layer 20 it depends on the last 2,541 of these: that is as far as 20 layers with windows of 128 rows
-// reach. At layers 2, 8, 14 and 20 it reads all compressed entries before it, and adds its own. Three of these four
+// reach. A row of a picture has what the image model makes of it instead of a token. At layers 2, 8, 14 and 20 it reads all compressed entries before it, and adds its own. Three of these four
 // sources have an entry for two tokens, whose first half waits until the second one is there. Above layer 20 a row
 // depends on what the last 2,541 rows brought there. The next token depends on the last row of all four ranks, each of
 // which has other entries. So a wrong page, a missing copy, a window that isn't full again, or a rank that lost
@@ -80,6 +80,9 @@ using Four = std::array<u32, 4>;
 inline u64 looked_up(int rank, u32 at, const Four &four) {
     return mix(mix(mix(rank + 1, at), (u64)four[0] << 32 | four[1]), (u64)four[2] << 32 | four[3]);
 }
+// A row of a picture looks nothing up. It gets what the image model makes of the picture for this very row. `picture` is
+// a hash of its sides and its patches, and isn't 0.
+inline u64 shown(int rank, u32 at, u64 picture, u32 row) { return mix(mix(mix(rank + 1, at), picture), row); }
 // What a row is after it has read the entries of a source before it.
 inline u64 reads(u64 row, int source, u64 sum) { return mix(mix(row, 100 + source), sum); }
 // The first half of an entry for two tokens, from the row before it reads.
@@ -99,6 +102,20 @@ inline u32 token_of(u64 sum, u32 words, u32 image = 0) {
     return image > 0 && sum / words % image == 0 ? kImage : sum % words;
 }
 
+// ---- Pictures
+
+constexpr u32 kPatchSide = 14, kPatch = 3 * kPatchSide * kPatchSide;  // the numbers of a patch
+
+// How many rows of a prompt a picture of so many patches has.
+inline u32 picture_rows(u32 high, u32 wide) { return (high + 2) / 3 * ((wide + 2) / 3 + 1) + 2; }
+// What is told apart of a picture. It isn't 0.
+inline u64 picture_hash(u32 high, u32 wide, const List &patches) {
+    u64 hash = mix(high, wide);
+    for (u32 word : patches) hash = (hash ^ word) * 0xff51afd7ed558ccdull + (hash >> 31);
+    return mix(hash, patches.size()) | 1;
+}
+struct Looked { u32 rows; u64 hash; };
+
 // ---- One token at a time
 
 class Alone {
@@ -107,13 +124,14 @@ public:
         for (int rank = 0; rank < kRanks; ++rank) ranks_[rank].rank = rank;
     }
     u32 size() const { return text_.size(); }
-    void add(u32 token) {
+    // The next token, or the next row of a picture.
+    void add(u32 token, u64 picture = 0, u32 row = 0) {
         const u32 at = text_.size();
         text_.push_back(token);
         Four four{token, kNoToken, kNoToken, kNoToken};
         for (u32 back = 1; token != kImage && back < 4 && back <= at && text_[at - back] != kImage;
             ++back) four[back] = text_[at - back];
-        for (Rank &one : ranks_) one.add(at, four);
+        for (Rank &one : ranks_) one.add(at, picture ? shown(one.rank, at, picture, row) : looked_up(one.rank, at, four));
     }
     // What all ranks together say about the next token.
     u64 sum(const Sample &sample) const {
@@ -129,8 +147,8 @@ private:
         Window low, high;
         std::array<u64, kSources> sums{}, waits{};
         u64 state = 0;
-        void add(u32 at, const Four &four) {
-            low.push(looked_up(rank, at, four));
+        void add(u32 at, u64 begins) {
+            low.push(begins);
             u64 row = low.sum();
             for (int source = 0; source < kSources; ++source) {
                 const u64 before = row;

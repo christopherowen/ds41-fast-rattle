@@ -5,17 +5,18 @@ mod Sounds ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use active_of, is_parked, promised
 from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
-from Rattle.begin.crate.proofs.Begin use long-take
+from Rattle.begin.crate.proofs.Begin use long-take, runs-alike
 from Rattle.begin.crate.proofs.Lists use beyond, both, conj, not-none, same-some, which
 from Rattle.begin.crate.proofs.Known use is-max
 from Rattle.begin.specs use
-    At_checkpoint, Best_of, Continues, Fits, Is_clean, Lends, Of_slot, Offers_checkpoint, Offers_pages, Placed,
+    At_checkpoint, Best_of, Fits, Runs_alike, Is_clean, Lends, Of_slot, Offers_checkpoint, Offers_pages, Placed,
     Runs_enough, Sound, donor_for,
     donor_of, donors_of, from_pages, from_running, has_job, id_of, is_kept, is_used, max_of, nobody, past_at,
     plan_of, replay,
     replay_of, saves_more, slot_at, way_end
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.types use Past, Pasts, Way, parked-Offer as Offer
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.resume.specs use Best, Near, Reuses, floor, shortened
 from Rattle.resume.specs.Donor use
     Each, OffersLater, OffersNow, OffersWith, Picked, SafeChoice, SafeLater, best_from, better, case_of, common,
@@ -493,11 +494,12 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
   -- ## Why each of them is right
 
   mod _ {world : World} (fits : Fits pasts engine world) (clean : Is_clean pasts engine) where
-    pub offers-checkpoint : {most : ℕ} (one : Parked) (offer : Offer) → is_parked one.slot engine.memory.parked ≡ true
+    pub offers-checkpoint : {marks : List Mark} {most : ℕ} (one : Parked) (offer : Offer)
+        → is_parked one.slot engine.memory.parked ≡ true
         → most ≤ prompt → most < length text
-        → Offers_checkpoint pasts engine asked salt limits 256 most one offer
+        → Offers_checkpoint pasts engine asked marks salt limits 256 most one offer
         → At_checkpoint pasts engine prompt text salt limits offer.slot offer.kept offer.first offer.as_full
-    offers-checkpoint {most} one offer parked in_prompt in_text (slot, _, its) =
+    offers-checkpoint {marks} {most} one offer parked in_prompt in_text (slot, _, its) =
         let has : 0 < (past_at one.slot pasts).kept = omega only its.fits.0 in
         let inside = inside-of {pasts = pasts} {engine = engine} one.slot fits.size.0 (inl has) in
         let used = used-of {pasts = pasts} {engine = engine} one.slot clean (inl has) in
@@ -510,9 +512,9 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
           } in
         let there : At_checkpoint pasts engine prompt text salt limits one.slot kept offer.first offer.as_full =
           (lends, has, omega only (its.fits.1, in_prompt), parked, refl,
-            subst (λ n. Continues pasts.rules n kept (past_at one.slot pasts).known offer.first offer.as_full)
+            subst (λ n. Runs_alike pasts.rules n kept (past_at one.slot pasts).known offer.first offer.as_full)
                 asked_long
-              its.goes_on) in
+              (runs-alike marks its.goes_on)) in
         subst (λ slot. At_checkpoint pasts engine prompt text salt limits slot offer.kept offer.first offer.as_full)
             (sym slot)
           (subst (λ n. At_checkpoint pasts engine prompt text salt limits one.slot n offer.first offer.as_full)

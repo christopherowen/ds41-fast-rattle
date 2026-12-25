@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Blame
 pub mod Goals
 pub mod Known
+pub mod Named
 pub mod Others
 pub mod Owed
 pub mod Spare

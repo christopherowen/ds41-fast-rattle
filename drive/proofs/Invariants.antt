@@ -1,15 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
-from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, prompt_fits
+from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, spans_in
+from Rattle.drive.specs.Pictures use
+    all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
 from Rattle.lead.specs use Knows
 from Rattle.orders.types use Asked
-from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
-from RattleGenerated.Prelude use ⊤
-from native.List use length
-from std.List use List, ◌++◌
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb
+from native.List use get_or, length
+from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub ahead-ahead {𝓁} : given.ahead-ahead-given {𝓁, _}
@@ -32,6 +35,10 @@ books-impl-Books-prepare = record {
       × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
   loop-slot-measure = λ now. now.count - now.slot;
+  loop-self-2 = λ now.
+    Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
+      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
+  loop-self-2-measure = λ now. now.tries;
 }
 
 abbrev pub books-impl-Books-mapped {𝓁} : given.books-impl-Books-mapped-given {𝓁, _}
@@ -100,8 +107,101 @@ books-impl-Books-admit = record {
   loop-self-measure = λ now. length now.self.waiting;
 }
 
-abbrev pub books-are_tokens {𝓁} : given.books-are_tokens-given {𝓁, _}
-books-are_tokens = record { loop-token = λ now. prompt_fits now.token-iterator ≡ prompt_fits now.tokens.now; }
+abbrev pub books-spans_in {𝓁} : given.books-spans_in-given {𝓁, _}
+books-spans_in = record { loop-one = λ now. now.spans ++ spans_in now.one-iterator ≡ spans_in now.pictures.now; }
+
+abbrev pub pictures-are_tokens {𝓁} : given.pictures-are_tokens-given {𝓁, _}
+pictures-are_tokens = record {
+  loop-token = λ now. (now.at + length now.token-iterator ≡ length now.tokens.now)
+      × (prompt_fits now.at now.pictures.now now.token-iterator ≡ prompt_fits 0 now.pictures.now now.tokens.now);
+}
+
+abbrev pub pictures-has_row {𝓁} : given.pictures-has_row-given {𝓁, _}
+pictures-has_row = record { loop-one = λ now. has_row now.row now.one-iterator ≡ has_row now.row now.pictures.now; }
+
+abbrev pub pictures-are_pictures {𝓁} : given.pictures-are_pictures-given {𝓁, _}
+pictures-are_pictures = record { loop-one = λ now. are_pictures now.one-iterator ≡ are_pictures now.pictures.now; }
+
+abbrev pub pictures-marks_in {𝓁} : given.pictures-marks_in-given {𝓁, _}
+pictures-marks_in = record { loop-one = λ now. now.marks ++ marks_in now.one-iterator ≡ marks_in now.pictures.now; }
+
+abbrev pub pictures-needed {𝓁} : given.pictures-needed-given {𝓁, _}
+pictures-needed = record { loop-one = λ now. ⊤; }
+
+abbrev pub pictures-is_there {𝓁} : given.pictures-is_there-given {𝓁, _}
+pictures-is_there = record {
+  loop-one = λ now. is_there now.slot now.number now.mark.now now.one-iterator ≡ is_there now.slot now.number now.mark.now now.places.now;
+}
+
+abbrev pub pictures-impl-Album-new {𝓁} : given.pictures-impl-Album-new-given {𝓁, _}
+pictures-impl-Album-new = record { loop-left = λ now. ⊤; loop-left-measure = λ now. now.left; }
+
+abbrev pub pictures-impl-Album-begins_anew {𝓁} : given.pictures-impl-Album-begins_anew-given {𝓁, _}
+pictures-impl-Album-begins_anew = record {
+  loop-mark = λ now. ⊤;
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.self.owing - now.at;
+}
+
+abbrev pub pictures-impl-Album-tidy {𝓁} : given.pictures-impl-Album-tidy-given {𝓁, _}
+pictures-impl-Album-tidy = record {
+  loop-at = λ now. (length now.self.old.owing ≤ length now.args.self.old.owing) × (now.self.old.held ≡ now.args.self.old.held);
+  loop-at-measure = λ now. length now.self.owing - now.at;
+}
+
+abbrev pub pictures-impl-Album-number_of {𝓁} : given.pictures-impl-Album-number_of-given {𝓁, _}
+pictures-impl-Album-number_of = record {
+  loop-one = λ now. number_of now.key.now now.one-iterator ≡ number_of now.key.now now.self.now.held;
+}
+
+abbrev pub pictures-impl-Album-holds {𝓁} : given.pictures-impl-Album-holds-given {𝓁, _}
+pictures-impl-Album-holds = record {
+  loop-one = λ now. is_named now.number (names now.one-iterator) ≡ is_named now.number (names now.self.now.held);
+}
+
+abbrev pub pictures-impl-Album-bytes {𝓁} : given.pictures-impl-Album-bytes-given {𝓁, _}
+pictures-impl-Album-bytes = record { loop-one = λ now. ⊤; }
+
+abbrev pub pictures-impl-Album-oldest {𝓁} : given.pictures-impl-Album-oldest-given {𝓁, _}
+pictures-impl-Album-oldest = record { loop-one = λ now. ⊤; }
+
+abbrev pub pictures-impl-Album-drop {𝓁} : given.pictures-impl-Album-drop-given {𝓁, _}
+pictures-impl-Album-drop = record {
+  loop-one = λ now. names now.kept ++ unnamed now.number (names now.one-iterator) ≡ unnamed now.number (names now.args.self.old.held);
+}
+
+abbrev pub pictures-impl-Album-touch {𝓁} : given.pictures-impl-Album-touch-given {𝓁, _}
+pictures-impl-Album-touch = record {
+  loop-at = λ now. (now.self.old.owing ≡ now.args.self.old.owing) × (names now.self.old.held ≡ names now.args.self.old.held);
+  loop-at-measure = λ now. length now.self.held - now.at;
+}
+
+abbrev pub pictures-impl-Album-first {𝓁} : given.pictures-impl-Album-first-given {𝓁, _}
+pictures-impl-Album-first = record { loop-at = λ now. ⊤; loop-at-measure = λ now. length now.self.owing - now.at; }
+
+abbrev pub pictures-impl-Album-next {𝓁} : given.pictures-impl-Album-next-given {𝓁, _}
+pictures-impl-Album-next = record { loop-shown = λ now. now.number ≤ 4294967295; loop-shown-measure = λ now. 4294967295 - now.number; }
+
+abbrev pub pictures-impl-Album-are_whole {𝓁} : given.pictures-impl-Album-are_whole-given {𝓁, _}
+pictures-impl-Album-are_whole = record {
+  loop-at = λ now. are_whole now.self.now now.shown.now.places now.parts.now now.at-iterator
+      ≡ are_whole now.self.now now.shown.now.places now.parts.now now.which.now;
+}
+
+abbrev pub pictures-impl-Album-is_whole {𝓁} : given.pictures-impl-Album-is_whole-given {𝓁, _}
+pictures-impl-Album-is_whole = record {
+  loop-mark = λ now.
+      let end = now.part.now.from + length now.part.now.tokens in
+      all_there now.self.now.held now.shown.now.places now.part.now.slot now.part.now.from end now.mark-iterator
+        ≡ all_there now.self.now.held now.shown.now.places now.part.now.slot now.part.now.from end
+          (get_or now.self.now.marks now.part.now.slot []);
+}
+
+abbrev pub pictures-impl-Album-learned {𝓁} : given.pictures-impl-Album-learned-given {𝓁, _}
+pictures-impl-Album-learned = record {
+  loop-all = λ now. length now.all ≤ length now.alone.now;
+  loop-all-measure = λ now. length now.alone - length now.all;
+}
 
 abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
 books-slot_of = record {
@@ -123,7 +223,7 @@ flying-are_alone = record {
 }
 
 abbrev pub flying-shapes_of {𝓁} : given.flying-shapes_of-given {𝓁, _}
-flying-shapes_of = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.rows.now; }
+flying-shapes_of = record { loop-part = λ now. ⊤; loop-part-2 = λ now. length now.all + length now.part-iterator ≡ length now.rows.now; }
 
 abbrev pub flying-asked_for {𝓁} : given.flying-asked_for-given {𝓁, _}
 flying-asked_for = record {

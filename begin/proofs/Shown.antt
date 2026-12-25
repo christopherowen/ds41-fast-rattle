@@ -1,0 +1,302 @@
+-- How much pictures leave of each slot, and that a prompt reuses only what it would have computed itself.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shown {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.admit.types use parked-Parked as Parked
+from Rattle.begin.crate.proofs.Begin use long-take
+from Rattle.begin.crate.proofs.Blame {𝓁} use allowed-at
+from Rattle.begin.crate.proofs.Good {𝓁} use impl-Pasts-ways-returns-clause-lists, impl-Pasts-ways-returns-clause-sound
+from Rattle.begin.crate.proofs.Lists use beyond, is-item, last-one, long-append, neither, not-none, same-some, within-append
+from Rattle.begin.crate.proofs.Ways {𝓁} use both-of, each-of
+from Rattle.begin.specs use
+    Best_of, Continues, Lists, Offers_checkpoint, Sound, from_checkpoint, from_pages, from_running, plan_of, replay,
+    replay_of, saves_more
+from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.specs.Shown use Goes_on_well, Limited, Of_kind, Runs_well, Same_to, Shown_well, Stays
+from Rattle.begin.types use Pasts, Way, faults-Origin as Origin, parked-Offer as Offer
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.gallery.specs use Limits, Ordered, matched, same_mark
+from Rattle.gallery.types use
+    Image, Kind, Nothing, prefix_image-Limit as Limit, prefix_image-Mark as Mark, prefix_image-Reason as Reason
+from Rattle.resume.specs use shortened
+from Rattle.resume.types use Engine as Rules, Later, Neither, Now, Plan, donor-Choice as Choice
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Limits
+
+-- Fewer rows are the same too.
+fewer : {chunk rows less : ℕ} {donor prompt : List Mark} → Same_to chunk rows donor prompt → less ≤ rows
+    → Same_to chunk less donor prompt
+fewer (same, kinds) below = (λ row there. same row (omega only (there, below)), λ number there. kinds number (omega only (there, below)))
+
+no-rows : {chunk : ℕ} {donor prompt : List Mark} → Same_to chunk 0 donor prompt
+no-rows = (λ _ never. absurd (omega only never), λ _ never. absurd (omega only never))
+
+no-items : (marks : List Mark) → length marks ≡ 0 → marks ≡ []
+no-items [] _ = refl
+no-items (_ ∷ _) never = absurd (omega only never)
+
+-- Two prompts without pictures.
+no-pictures : {chunk rows : ℕ} (donor prompt : List Mark) → length donor ≡ 0 → length prompt ≡ 0
+    → Same_to chunk rows donor prompt
+no-pictures {chunk} {rows} donor prompt none none' =
+    subst (λ donor. Same_to chunk rows donor prompt) (sym (no-items donor none))
+      (subst (Same_to chunk rows []) (sym (no-items prompt none')) (λ _ _. refl, λ _ _. refl))
+
+matched-few : (donor prompt : List Mark) (common : ℕ) → matched donor prompt common ≤ common
+matched-few [] [] _ = omega
+matched-few (_ ∷ _) [] _ = omega
+matched-few [] (_ ∷ _) _ = omega
+matched-few (one ∷ donor) (other ∷ prompt) common = on (same_mark one other) (matched-few donor prompt common)
+  where
+    on : (test : Bool) {rest : ℕ} → rest ≤ common → cond test rest (min (min one.start other.start) common) ≤ common
+    on true few = few
+    on false _ = omega
+
+limit-fewer : {donor prompt : List Mark} {common chunk : ℕ} {kinds : Bool} (it : Limit)
+    → Limits donor prompt common chunk kinds it → it.rows ≤ common
+limit-fewer {donor} {prompt} {common} it its = on it.reason refl
+  where
+    on : (reason : Reason) → it.reason ≡ reason → it.rows ≤ common
+    on Nothing is = omega only (its.nothing is).0
+    on Image is = omega only (its.image is).1
+    on Kind is = omega only ((its.kind is).3, matched-few donor prompt common)
+
+-- What is said of one slot.
+abbrev Cut : (chunk : ℕ) (slots : List (List Mark)) (marks : List Mark) (limits : List ℕ) (slot rows : ℕ) → Type 0
+Cut chunk slots marks limits slot rows =
+    (rows ≤ get_or limits slot 0)
+      × (Ordered 0 marks → Ordered 0 (get_or slots slot []) → Same_to chunk rows (get_or slots slot []) marks)
+
+one-more : {chunk : ℕ} {slots : List (List Mark)} {marks : List Mark} {limits all new : List ℕ} (one at : ℕ)
+    → length all ≡ at → new ≡ all ++ [ one ] → Cut chunk slots marks limits at one
+    → ((slot : ℕ) → slot < at → Cut chunk slots marks limits slot (get_or all slot 0))
+    → (slot : ℕ) → slot < at + 1 → Cut chunk slots marks limits slot (get_or new slot 0)
+one-more {chunk} {slots} {marks} {limits} {all} {new} one at long is its so_far slot below = elim (same_or_not slot at) [
+  | inl same ↦
+      let last : get_or new slot 0 ≡ one =
+          ap (λ new. get_or new slot 0) is ∙ ap (λ n. get_or (all ++ [ one ]) n 0) (same ∙ sym long) ∙ last-one all one 0 in
+      subst (Cut chunk slots marks limits slot) (sym last) (subst (λ slot. Cut chunk slots marks limits slot one) (sym same) its)
+  | inr differs ↦
+      let less : slot < at = omega only (below, differs) in
+      let before : get_or new slot 0 ≡ get_or all slot 0 =
+          ap (λ new. get_or new slot 0) is ∙ within-append all one 0 slot (omega only (less, long)) in
+      subst (Cut chunk slots marks limits slot) (sym before) (so_far slot less)
+]
+
+pub shown-limited-loop-at-init : goal.shown-limited-loop-at-init-goal
+shown-limited-loop-at-init it =
+    (omega, ap length it.new.ensures.value, λ _ never. absurd (omega only never))
+
+pub shown-limited-loop-at-preserved : goal.shown-limited-loop-at-preserved-goal
+shown-limited-loop-at-preserved it =
+    let (_, long, so_far) = it.loop-at.invariant in
+    let at = it.loop-at.at in
+    let slots = it.args.slots.now in
+    let marks = it.args.marks.now in
+    let limits = it.args.limits.now in
+    let there : it.element-limits.value ≡ get_or limits at 0 = sym (is-item' limits at it.element-limits.is) in
+    let step : (one : ℕ) → it.after-if-len-eq0.all ≡ it.loop-at.all ++ [ one ] → Cut it.args.chunk slots marks limits at one
+        → (at + 1 ≤ length limits) × (length it.after-if-len-eq0.all ≡ at + 1)
+          × ((slot : ℕ) → slot < at + 1 → Cut it.args.chunk slots marks limits slot (get_or it.after-if-len-eq0.all slot 0)) =
+      λ one is its.
+        ( omega only (it.loop-at-test.is, it.len.ensures.value)
+        , ap length is ∙ long-append it.loop-at.all [ one ] ∙ omega only long
+        , one-more one at long is its so_far ) in
+    rw it.at.is (elim it.after-if-len-eq0.branch [
+      | inl way ↦ step it.element-limits.value (way.all-is ∙ way.push.ensures.value)
+          ( omega only there
+          , λ _ _. no-pictures (get_or slots at []) marks
+              (ap length (sym it.marks_of.ensures.value) ∙ sym it.len-2.ensures.value ∙ way.if-len-eq0.is)
+              (sym way.len-then-len-eq0.ensures.value ∙ way.if-len-eq0-then-len-eq0.is) )
+      | inr way ↦
+          let its = way.limit.ensures in
+          let most : way.if-most-prompt.most ≤ it.element-limits.value = elim way.if-most-prompt.branch [
+              | inl way ↦ omega only way.most-is
+              | inr way ↦ omega only (way.most-is, way.if-most-prompt.is)
+            ] in
+          step way.limit.result.rows (way.all-is ∙ way.push-else-len-eq0.ensures.value)
+            ( omega only (limit-fewer way.limit.result its.value, most, there)
+            , λ ordered ordered'.
+                subst (λ donor. Same_to it.args.chunk way.limit.result.rows donor marks) it.marks_of.ensures.value
+                  ( its.same (subst (Ordered 0) (sym it.marks_of.ensures.value) ordered') ordered
+                  , its.value.alike refl it.requires ) )
+    ])
+  where
+    is-item' : (all : List ℕ) (at : ℕ) {one : ℕ} → get_elem? all at ≡ Some one → get_or all at 0 ≡ one
+    is-item' [] _ never = absurd (grind only never)
+    is-item' (_ ∷ _) zero is = same-some is
+    is-item' (_ ∷ rest) (suc at) is = is-item' rest at is
+
+
+pub shown-limited-returns-clause-long : goal.shown-limited-returns-clause-long-goal
+shown-limited-returns-clause-long it =
+    let (below, long, _) = it.loop-at.invariant in
+    omega only (below, long, it.loop-at-test.is, it.len.ensures.value)
+
+all-cut : {chunk : ℕ} {slots : List (List Mark)} {marks : List Mark} {limits all : List ℕ}
+    → length limits ≤ length all
+    → ((slot : ℕ) → slot < length all → Cut chunk slots marks limits slot (get_or all slot 0))
+    → (slot : ℕ) → Cut chunk slots marks limits slot (get_or all slot 0)
+all-cut {chunk} {slots} {marks} {limits} {all} long its slot = elim (either slot (length all)) [
+  | inl below ↦ its slot below
+  | inr past ↦ subst (Cut chunk slots marks limits slot) (sym (beyond all slot 0 past)) (omega, λ _ _. no-rows)
+]
+  where
+    either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    either a b = omega
+
+pub shown-limited-returns-clause-fewer : goal.shown-limited-returns-clause-fewer-goal
+shown-limited-returns-clause-fewer it slot =
+    let (below, long, its) = it.loop-at.invariant in
+    (all-cut {chunk = it.args.chunk} {slots = it.args.slots.now} {marks = it.args.marks.now} {limits = it.args.limits.now}
+      {all = it.loop-at.all} (omega only (long, it.loop-at-test.is, it.len.ensures.value))
+      (λ slot there. its slot (omega only (there, long))) slot).0
+
+pub shown-limited-returns-clause-same : goal.shown-limited-returns-clause-same-goal
+shown-limited-returns-clause-same it ordered all_ordered slot =
+    let (below, long, its) = it.loop-at.invariant in
+    (all-cut {chunk = it.args.chunk} {slots = it.args.slots.now} {marks = it.args.marks.now} {limits = it.args.limits.now}
+      {all = it.loop-at.all} (omega only (long, it.loop-at-test.is, it.len.ensures.value))
+      (λ slot there. its slot (omega only (there, long))) slot).1 ordered (all_ordered slot)
+
+-- ## Each way
+
+-- What the list says of a way, beside what holds without pictures.
+abbrev Why : Rules → (marks : List Mark) (prompt : ℕ) → Way → Type 0
+Why rules marks prompt (Way.Share _ tokens first as_full) = Goes_on_well rules marks prompt tokens first as_full
+Why rules marks prompt (Way.Adopt _ tokens first as_full) = Goes_on_well rules marks prompt tokens first as_full
+Why rules marks prompt way = Of_kind rules.chunk marks way
+
+-- Without pictures no chunk has any.
+runs-plain : (chunk low high : ℕ) → Runs_well chunk [] low high
+runs-plain _ low high _ _ _ = neither (ltb 1024 (high - low))
+
+allowed-fewer : (slots : List Origin) (limits : List ℕ) (slot : ℕ) → get_or (allowed slots limits) slot 0 ≤ get_or limits slot 0
+allowed-fewer slots limits slot = omega only (allowed-at slots limits slot, less (get_or slots slot (record { family = 0; bad = false })).bad (get_or limits slot 0))
+  where
+    less : (test : Bool) (n : ℕ) → cond test 0 n ≤ n
+    less true _ = omega
+    less false _ = omega
+
+mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List ℕ) (slots : List (List Mark))
+    (marks : List Mark) (limited : Limited pasts.rules.chunk slots marks limits) (ordered : Ordered 0 marks)
+    where
+  same-to : (slot tokens : ℕ) → tokens ≤ get_or (allowed pasts.origins.slots limits) slot 0
+      → Same_to pasts.rules.chunk tokens (get_or slots slot []) marks
+  same-to slot tokens few = fewer (limited slot) (omega only (few, allowed-fewer pasts.origins.slots limits slot))
+
+  runs-well : (slot from_ kept first : ℕ) → Of_kind pasts.rules.chunk marks (Way.Replay slot from_ kept first)
+      → Runs_well pasts.rules.chunk marks from_ (kept + first)
+  runs-well slot from_ kept first why = on marks ordered why
+    where
+      on : (marks : List Mark) → Ordered 0 marks → Of_kind pasts.rules.chunk marks (Way.Replay slot from_ kept first)
+          → Runs_well pasts.rules.chunk marks from_ (kept + first)
+      on [] _ _ = runs-plain pasts.rules.chunk from_ (kept + first)
+      on (_ ∷ _) ordered (_, _, runs) = runs ordered
+
+  shown-well : (way : Way) → Sound pasts engine prompt text salt (allowed pasts.origins.slots limits) way
+      → Why pasts.rules marks prompt way → Shown_well pasts.rules slots marks prompt way
+  shown-well (Way.Wait _ _ _) _ _ = _
+  shown-well (Way.Replay slot from_ kept first) sound why = (same-to slot kept sound.0.limit, runs-well slot from_ kept first why)
+  shown-well (Way.Share slot tokens _ _) sound why = (same-to slot tokens sound.0.limit, why)
+  shown-well (Way.Adopt slot tokens _ _) sound why = (same-to slot tokens sound.0.limit, why)
+
+  -- Rows that run again.
+  kind-of : (before : Option Way) {after : Option Way} {way : Way} → Stays pasts.rules.chunk marks before after
+      → after ≡ Some way → (before ≡ Some way) × Of_kind pasts.rules.chunk marks way
+  kind-of None none is = absurd (not-none (sym is ∙ none))
+  kind-of (Some way) (inl (kind, same)) is =
+      (sym same ∙ is, subst (Of_kind pasts.rules.chunk marks) (same-some (sym same ∙ is)) kind)
+  kind-of (Some _) (inr (_, none)) is = absurd (not-none (sym is ∙ none))
+
+  replay-why : (slot : ℕ) (plan : Plan) {way : Way} → replay slot plan ≡ Some way → Of_kind pasts.rules.chunk marks way
+      → Why pasts.rules marks prompt way
+  replay-why slot plan = on (shortened plan)
+    where
+      on : (it : Option Plan) {way : Way} → replay_of slot it ≡ Some way → Of_kind pasts.rules.chunk marks way
+          → Why pasts.rules marks prompt way
+      on None never _ = absurd (not-none (sym never))
+      on (Some it) is kind = subst (λ way. Of_kind pasts.rules.chunk marks way → Why pasts.rules marks prompt way)
+        (same-some is) (λ kind. kind) kind
+
+  running-why : (choice : Choice) {way : Way} → from_running engine choice ≡ Some way → Of_kind pasts.rules.chunk marks way
+      → Why pasts.rules marks prompt way
+  running-why Neither never _ = absurd (not-none (sym never))
+  running-why (Now offer) is kind = replay-why _ offer.plan is kind
+  running-why (Later _) is kind = subst (λ way. Of_kind pasts.rules.chunk marks way → Why pasts.rules marks prompt way)
+    (same-some is) (λ kind. kind) kind
+
+  pages-why : (pages checkpoint : Option Offer) {way : Way} → from_pages pages checkpoint ≡ Some way
+      → Of_kind pasts.rules.chunk marks way → Why pasts.rules marks prompt way
+  pages-why None _ never _ = absurd (not-none (sym never))
+  pages-why (Some pages) checkpoint is kind = on (saves_more (Some pages) checkpoint) is kind
+    where
+      on : (test : Bool) {way : Way} → cond test (replay pages.slot (plan_of pages)) None ≡ Some way
+          → Of_kind pasts.rules.chunk marks way → Why pasts.rules marks prompt way
+      on true is kind = replay-why pages.slot (plan_of pages) is kind
+      on false never _ = absurd (not-none (sym never))
+
+  -- After a checkpoint.
+  checkpoint-why : {limits' : List ℕ} {most : ℕ} (checkpoint : Option Offer) → prompt ≤ length text
+      → Best_of (Offers_checkpoint pasts engine (take prompt text) marks salt limits' 256 most) engine.memory.parked
+        (length engine.memory.parked) checkpoint
+      → (at : ℕ) (way : Way) → get_elem? (from_checkpoint checkpoint) at ≡ Some way → Why pasts.rules marks prompt way
+  checkpoint-why None _ _ _ _ never = absurd (grind only never)
+  checkpoint-why (Some offer) long ((_, _, _, _, (_, _, its)), _) at way found =
+      let goes : Goes_on_well pasts.rules marks prompt offer.kept offer.first offer.as_full =
+          subst (λ n. Goes_on_well pasts.rules marks prompt n offer.first offer.as_full) (sym its.saves.1)
+            (subst (λ n. Goes_on_well pasts.rules marks n _ offer.first offer.as_full) (long-take prompt text long)
+              (on marks ordered its.goes_on)) in
+      both-of (Why pasts.rules marks prompt) offer goes goes at way found
+    where
+      on : (marks : List Mark) {prompt tokens known first : ℕ} {as_full : Bool} → Ordered 0 marks
+          → Continues pasts.rules marks prompt tokens known first as_full
+          → Goes_on_well pasts.rules marks prompt tokens first as_full
+      on [] _ _ = _
+      on (_ ∷ _) _ (inl (all, _, _)) = λ less. absurd (omega only (less, all))
+      on (_ ∷ _) ordered (inr (_, (full, _, _, kinds), _)) = λ _. (full, kinds ordered)
+
+  lists-why : {limits' : List ℕ} {ways : List Way} → prompt ≤ length text
+      → Lists pasts engine prompt text marks salt limits' ways → (at : ℕ) (way : Way) → get_elem? ways at ≡ Some way
+      → Why pasts.rules marks prompt way
+  lists-why long lists at way found = elim lists.others [
+    | inl (_, are) ↦
+        checkpoint-why lists.checkpoint long lists.its_best at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
+    | inr (_, pages, choice, _, _, running, replays, stays, stay, are) ↦
+        each-of (Why pasts.rules marks prompt) running replays (from_checkpoint lists.checkpoint)
+          (λ way is. let (was, kind) = kind-of (from_running engine choice) stays is in running-why choice was kind)
+          (λ way is. let (was, kind) = kind-of (from_pages pages lists.checkpoint) stay is in
+            pages-why pages lists.checkpoint was kind)
+          (checkpoint-why lists.checkpoint long lists.its_best) at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
+  ]
+
+pub impl-Pasts-ways-returns-clause-shown : goal.impl-Pasts-ways-returns-clause-shown-goal
+impl-Pasts-ways-returns-clause-shown it world fits clean slots limited ordered at way found =
+    let pasts = it.args.self.now in
+    let engine = it.args.engine.now in
+    let prompt = it.args.prompt in
+    let text = it.args.text.now in
+    let limits = it.args.limits.now in
+    let marks = it.args.marks.now in
+    shown-well pasts engine prompt it.args.salt text limits slots marks limited ordered way
+      (impl-Pasts-ways-returns-clause-sound it world fits clean at way found)
+      (lists-why pasts engine prompt it.args.salt text limits slots marks limited ordered it.requires.some.1
+        (impl-Pasts-ways-returns-clause-lists it) at way found)
+
+pub shown-marks_of-returns : goal.shown-marks_of-returns-goal
+shown-marks_of-returns it = elim it.if-slot-len.branch [
+  | inl way ↦ ap (λ (slice : _). slice.now) way.value-is ∙ way.as_slice.ensures.value
+      ∙ sym (is-item {all = it.args.slots.now} {at = it.args.slot} [] way.element-slots.is).1
+  | inr way ↦ ap (λ (slice : _). slice.now) way.value-is
+      ∙ sym (beyond it.args.slots.now it.args.slot [] (omega only (way.if-slot-len.is, it.len.ensures.value)))
+]

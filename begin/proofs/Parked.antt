@@ -2,24 +2,48 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Parked {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.begin.crate.needs {𝓁} as goal
-from Rattle.begin.crate.proofs.Lists use not-none
+from Rattle.begin.crate.proofs.Lists use not-none, same-some
 from Rattle.begin.crate.proofs.Offers use common-short
+from Rattle.begin.specs use By_checkpoint, Continues
+from Rattle.begin.specs.Shown use Goes_by_kind
+from Rattle.begin.types use parked-Offer as Offer
+from Rattle.gallery.specs use FirstOf, Goes as Goes_shown, Ordered, all_kinds, splits
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.resume.specs use Best, Near
 from Rattle.resume.specs.Checkpoint use Goes
 from Rattle.resume.specs.Donor use case_of, common
-from RattleGenerated.Prelude use Some
+from Rattle.resume.types use Engine as Rules
+from RattleGenerated.Prelude use None, Some
 from native.List use length
+from std.Bool use Bool, false
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+no-marks : (marks : List Mark) → length marks ≤ 0 → marks ≡ []
+no-marks [] _ = refl
+no-marks (_ ∷ _) never = absurd (omega only never)
+
+-- Without pictures it goes on as `resume` says.
+plain : {rules : Rules} (marks : List Mark) {prompt tokens known first : ℕ} {as_full : Bool} → length marks ≤ 0
+    → Continues rules marks prompt tokens known first as_full → Continues rules [] prompt tokens known first as_full
+plain {rules} marks {prompt} {tokens} {known} {first} {as_full} none goes =
+    subst (λ marks. Continues rules marks prompt tokens known first as_full) (no-marks marks none) goes
+
+no-choice : {Holds : ℕ → Type 0} (all : List ℕ) {first : ℕ} → FirstOf Holds all None → FirstOf Holds all (Some first) → ⊥
+no-choice [] _ never = not-none never
+no-choice {Holds} (one ∷ rest) none some =
+    no-choice {Holds = Holds} rest (none.1 (λ holds. not-none (sym (none.0 holds))))
+      (some.1 (λ holds. not-none (sym (none.0 holds))))
 
 pub parked-by_checkpoint-returns-clause-all : goal.parked-by_checkpoint-returns-clause-all-goal
-parked-by_checkpoint-returns-clause-all it none offer offers = elim it.match-go_on.branch [
+parked-by_checkpoint-returns-clause-all it none offer offers = elim it.match-go_on-2.branch [
   | inl way ↦ not-none (sym way.value-is ∙ none)
-  | inr way ↦ elim offers.goes_on [
+  | inr way ↦ elim (plain it.args.marks.now (omega only (it.if-len-gt0.is, it.len-2.ensures.value)) offers.goes_on) [
       | inl (all, _, _) ↦ absurd (omega only (all, it.if-kept-prompt.is, it.prompt.is, it.len.ensures.value))
-      | inr (_, goes, _) ↦ it.go_on.ensures.if_any way.in-None.is
+      | inr (_, goes, _) ↦ it.go_on-2.ensures.if_any way.in-None-go_on.is
           (record { first = offer.first; as_full = offer.as_full })
           (subst (λ n. Goes it.args.rules.now n it.args.past.now.kept it.args.past.now.known
               (record { first = offer.first; as_full = offer.as_full }))
@@ -48,4 +72,69 @@ parked-by_pages-returns-clause-all it none offer offers = elim it.match-plan.bra
             same_class = it.args.past.now.known; })
                 (record { start = offer.saves; kept = offer.kept; first = offer.first }))
           (sym it.len.ensures.value) there.0)
+]
+
+-- ## With pictures
+
+by-kind : {rules : Rules} (marks : List Mark) {prompt tokens known first : ℕ} → 0 < length marks
+    → FirstOf (Goes_shown rules marks prompt tokens known) (splits rules.chunk tokens (prompt - tokens)) (Some first)
+    → Goes_shown rules marks prompt tokens known first
+    → (Ordered 0 marks → all_kinds rules marks prompt tokens first)
+    → Goes_by_kind rules marks prompt tokens known first false
+by-kind [] never _ _ _ = absurd (omega only never)
+by-kind (_ ∷ _) _ is goes kinds = (refl, is, goes, kinds)
+
+shown-goes : {rules : Rules} (marks : List Mark) {prompt tokens known first : ℕ} {as_full : Bool} → 0 < length marks
+    → tokens < prompt → Continues rules marks prompt tokens known first as_full
+    → FirstOf (Goes_shown rules marks prompt tokens known) (splits rules.chunk tokens (prompt - tokens)) (Some first)
+shown-goes [] never _ _ = absurd (omega only never)
+shown-goes (_ ∷ _) _ less (inl (all, _, _)) = absurd (omega only (less, all))
+shown-goes (_ ∷ _) _ _ (inr (_, (_, is, _, _), _)) = is
+
+pub parked-by_checkpoint-returns-then-len-gt0-clause-all : goal.parked-by_checkpoint-returns-then-len-gt0-clause-all-goal
+parked-by_checkpoint-returns-then-len-gt0-clause-all it none offer offers = elim it.match-go_on.branch [
+  | inl way ↦ not-none (sym way.value-is ∙ none)
+  | inr way ↦
+      let rules = it.args.rules.now in
+      let marks = it.args.marks.now in
+      let kept = it.args.past.now.kept in
+      let known = it.args.past.now.known in
+      let long : it.prompt.result ≡ length it.args.asked.now = it.prompt.is ∙ it.len.ensures.value in
+      let goes = subst (λ n. Continues rules marks n kept known offer.first offer.as_full) (sym long) offers.goes_on in
+      no-choice {Holds = Goes_shown rules marks it.prompt.result kept known}
+        (splits rules.chunk kept (it.prompt.result - kept))
+        (subst (FirstOf (Goes_shown rules marks it.prompt.result kept known)
+          (splits rules.chunk kept (it.prompt.result - kept))) way.in-None.is it.go_on.ensures.value)
+        (shown-goes marks (omega only (it.if-len-gt0.is, it.len-2.ensures.value)) it.if-kept-prompt.is goes)
+]
+
+pub parked-by_checkpoint-returns-then-len-gt0-clause-only :
+    goal.parked-by_checkpoint-returns-then-len-gt0-clause-only-goal
+parked-by_checkpoint-returns-then-len-gt0-clause-only it offer is = elim it.match-go_on.branch [
+  | inl way ↦
+      let rules = it.args.rules.now in
+      let marks = it.args.marks.now in
+      let past = it.args.past.now in
+      let first = way.in-Some.field-0 in
+      let long : it.prompt.result ≡ length it.args.asked.now = it.prompt.is ∙ it.len.ensures.value in
+      let (goes, alike) = it.go_on.ensures.full first way.in-Some.is in
+      let there : Continues rules marks it.prompt.result past.kept past.known first false =
+          inr (it.if-kept-prompt.is,
+            by-kind marks (omega only (it.if-len-gt0.is, it.len-2.ensures.value))
+              (subst (FirstOf (Goes_shown rules marks it.prompt.result past.kept past.known)
+                (splits rules.chunk past.kept (it.prompt.result - past.kept))) way.in-Some.is it.go_on.ensures.value)
+              goes (it.go_on.ensures.alike first way.in-Some.is),
+            alike) in
+      subst (λ (offer : Offer). (offer.slot ≡ it.args.slot) × (offer.time ≡ it.args.time)
+          × By_checkpoint rules past it.args.own.now it.args.asked.now marks it.args.salt it.args.limit it.args.least
+            it.args.most offer)
+        (same-some (sym way.value-is ∙ is))
+        (refl, refl, record {
+          same_salt = it.if-salt-salt.is;
+          fits = (it.if-kept-least.is, it.if-kept-most.is, it.if-kept-limit.is);
+          same = sym it.starts_same.ensures.value ∙ it.if-not-starts_same.is;
+          saves = (refl, refl);
+          goes_on = subst (λ n. Continues rules marks n past.kept past.known first false) long there;
+        })
+  | inr way ↦ absurd (not-none (sym is ∙ way.value-is))
 ]

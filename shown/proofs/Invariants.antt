@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+use Rattle.shown.crate.given as given
+use Rattle.shown.specs as specs
+from RattleGenerated.Prelude use leb
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Shown-run {𝓁} : given.impl-Shown-run-given {𝓁, _}
+impl-Shown-run = record {
+  loop-part = λ now. specs.ran_parts now.part-iterator now.this ≡ specs.ran_parts now.work.now.parts now.args.self;
+}
+
+abbrev pub impl-Shown-take_back {𝓁} : given.impl-Shown-take_back-given {𝓁, _}
+impl-Shown-take_back = record {
+  loop-one = λ now. now.kept ++ specs.without now.number now.one-iterator ≡ specs.without now.number now.self.pictures;
+}
+
+abbrev pub impl-Shown-rows_of {𝓁} : given.impl-Shown-rows_of-given {𝓁, _}
+impl-Shown-rows_of = record {
+  loop-one = λ now. specs.rows_of now.number now.one-iterator ≡ specs.rows_of now.number now.self.now.pictures;
+}
+
+abbrev pub impl-Shown-has {𝓁} : given.impl-Shown-has-given {𝓁, _}
+impl-Shown-has = record {
+  loop-one = λ now. specs.has_picture now.number now.one-iterator ≡ specs.has_picture now.number now.self.now.pictures;
+}
+
+abbrev pub impl-Shown-is_placed {𝓁} : given.impl-Shown-is_placed-given {𝓁, _}
+impl-Shown-is_placed = record {
+  loop-one = λ now. specs.has_place now.number now.one-iterator ≡ specs.has_place now.number now.self.now.places;
+}
+
+abbrev pub impl-Shown-discard {𝓁} : given.impl-Shown-discard-given {𝓁, _}
+impl-Shown-discard = record {
+  loop-number = λ now. specs.thrown now.number-iterator now.this ≡ specs.thrown now.numbers.now now.args.self;
+}
+
+abbrev pub impl-Shown-has_places {𝓁} : given.impl-Shown-has_places-given {𝓁, _}
+impl-Shown-has_places = record {
+  loop-one = λ now. specs.no_places now.slot now.one-iterator ≡ specs.no_places now.slot now.self.now.places;
+}
+
+abbrev pub impl-Shown-end {𝓁} : given.impl-Shown-end-given {𝓁, _}
+impl-Shown-end = record {
+  loop-one = λ now. specs.end_in now.slot now.end now.one-iterator ≡ specs.end_in now.slot 0 now.self.now.places;
+}
+
+abbrev pub impl-Shown-count {𝓁} : given.impl-Shown-count-given {𝓁, _}
+impl-Shown-count = record {
+  loop-one = λ now.
+      (now.count + specs.count_in now.slot now.one-iterator ≡ specs.count_in now.slot now.self.now.places)
+      × (now.count + length now.one-iterator ≤ length now.self.now.places);
+}
+
+abbrev pub impl-Shown-have_at_most {𝓁} : given.impl-Shown-have_at_most-given {𝓁, _}
+impl-Shown-have_at_most = record {
+  loop-one = λ now.
+      leb (specs.rows_in now.slot now.one-iterator) now.left ≡ leb (specs.rows_in now.slot now.self.now.places) now.rows;
+}
+
+abbrev pub impl-Shown-ran {𝓁} : given.impl-Shown-ran-given {𝓁, _}
+impl-Shown-ran = record {
+  loop-one = λ now.
+      now.kept ++ specs.left_after now.slot now.length now.one-iterator ≡ specs.left_after now.slot now.length now.self.places;
+}
+
+abbrev pub impl-Shown-forget {𝓁} : given.impl-Shown-forget-given {𝓁, _}
+impl-Shown-forget = record {
+  loop-one = λ now. now.kept ++ specs.without_slot now.slot now.one-iterator ≡ specs.without_slot now.slot now.self.places;
+}
+
+abbrev pub impl-Shown-forget_all {𝓁} : given.impl-Shown-forget_all-given {𝓁, _}
+impl-Shown-forget_all = record {
+  loop-slot = λ now. specs.forget_all now.slot-iterator now.this ≡ specs.forget_all now.slots.now now.args.self;
+}
+
+abbrev pub impl-Shown-forget_cut {𝓁} : given.impl-Shown-forget_cut-given {𝓁, _}
+impl-Shown-forget_cut = record {
+  loop-one = λ now.
+      specs.forget_all (specs.only (λ cut. cut.slot) now.one-iterator) now.this
+      ≡ specs.forget_all (specs.only (λ cut. cut.slot) now.cuts.now) now.args.self;
+}
+
+abbrev pub impl-Shown-no_branch {𝓁} : given.impl-Shown-no_branch-given {𝓁, _}
+impl-Shown-no_branch = record {
+  loop-one = λ now.
+      specs.no_shares (specs.only (λ one. one.slot) now.one-iterator) now.self.now.places
+      ≡ specs.no_shares (specs.only (λ one. one.slot) now.branches.now) now.self.now.places;
+}
+
+abbrev pub impl-Shown-no_draft {𝓁} : given.impl-Shown-no_draft-given {𝓁, _}
+impl-Shown-no_draft = record {
+  loop-one = λ now.
+      specs.no_shares (specs.only (λ one. one.slot) now.one-iterator) now.self.now.places
+      ≡ specs.no_shares (specs.only (λ one. one.slot) now.slots.now) now.self.now.places;
+}
+
+abbrev pub impl-Shown-shows {𝓁} : given.impl-Shown-shows-given {𝓁, _}
+impl-Shown-shows = record {
+  loop-one = λ now. specs.shows now.part.now now.one-iterator ≡ specs.shows now.part.now now.self.now.places;
+}
+
+abbrev pub impl-Shown-all_shown {𝓁} : given.impl-Shown-all_shown-given {𝓁, _}
+impl-Shown-all_shown = record {
+  loop-one = λ now. specs.all_shown now.part.now now.one-iterator ≡ specs.all_shown now.part.now now.self.now.places;
+}
+
+abbrev pub impl-Shown-fits_parts {𝓁} : given.impl-Shown-fits_parts-given {𝓁, _}
+impl-Shown-fits_parts = record {
+  loop-part = λ now.
+      specs.fits_parts now.as_shown now.writes now.alone now.self.now.places now.part-iterator
+      ≡ specs.fits_parts now.as_shown now.writes now.alone now.self.now.places now.parts.now;
+}
+
+abbrev pub are_images {𝓁} : given.are_images-given {𝓁, _}
+are_images = record {
+  loop-at = λ now. (now.first ≤ now.at)
+      × (specs.are_images (take (now.last - now.at) (drop now.at now.tokens.now))
+        ≡ specs.are_images (take (now.last - now.first) (drop now.first now.tokens.now)));
+  loop-at-measure = λ now. now.last - now.at;
+}

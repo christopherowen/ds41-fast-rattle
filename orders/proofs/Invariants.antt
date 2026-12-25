@@ -65,6 +65,11 @@ tokens_fit = record {
   loop-token = λ now. specs.each_fits specs.is_token now.token-iterator ≡ specs.each_fits specs.is_token now.tokens.now;
 }
 
+abbrev pub are_finite {𝓁} : given.are_finite-given {𝓁, _}
+are_finite = record {
+  loop-number = λ now. specs.each_fits specs.is_finite now.number-iterator ≡ specs.each_fits specs.is_finite now.numbers.now;
+}
+
 abbrev pub are_tokens {𝓁} : given.are_tokens-given {𝓁, _}
 are_tokens = record {
   loop-token = λ now. specs.each_fits specs.token_fits now.token-iterator ≡ specs.each_fits specs.token_fits now.tokens.now;

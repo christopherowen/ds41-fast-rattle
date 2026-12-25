@@ -9,6 +9,7 @@ use lead::Span;
 use orders::{Asked, Cut, Sample};
 use crate::request::Line;
 use serve::{Engine, Part};
+use shown::Shown;
 use stage::LAYERS;
 use std::vec::Vec;
 
@@ -26,16 +27,23 @@ fn prompt_of(engine: &Engine, slot: u32) -> u32 {
 
 /// What decides where each part runs. `rows` are `parts` with the rows that run again. A chunk that reaches its prompt's
 /// end needs the state after that, also if the request has its first token already.
+///
+/// While a prompt has a picture to come, no two prompts share a pass.
 #[total]
-pub fn shapes_of(engine: &Engine, pasts: &Pasts, rows: &[Part]) -> Vec<Shape>
+pub fn shapes_of(engine: &Engine, pasts: &Pasts, shown: &Shown, rows: &[Part]) -> Vec<Shape>
     ensures { length result ≡ length rows.now }
 {
+    let mut has_pictures = false;
+    for part in rows {
+        has_pictures = has_pictures || shown.has_places(part.slot);
+    }
     let mut all = Vec::new();
     for part in rows {
         let prompt = prompt_of(engine, part.slot);
         let count = fewer(part.tokens.len() + part.drafts.len());
         let writes = prompt <= part.from;
-        all.push(Shape { rows: count, writes, ends: !writes && prompt - part.from <= count, alone: pasts.as_full(part.slot) });
+        let alone = pasts.as_full(part.slot) || has_pictures && !writes;
+        all.push(Shape { rows: count, writes, ends: !writes && prompt - part.from <= count, alone });
     }
     all
 }

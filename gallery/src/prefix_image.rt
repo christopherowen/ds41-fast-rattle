@@ -15,7 +15,7 @@ ghost {
         Fine, FirstOf, Goes, Limits, Ordered, SameRows, Uniform, all_kinds, has_image, matched, overlapped, runs_as,
         same_mark, splits
 };
-ghost { from Rattle.resume.specs.Checkpoint use IsLong, last_rows };
+ghost { from Rattle.resume.specs.Checkpoint use IsLong, all_alike, last_rows };
 
 use crate::key::Key;
 use resume::Engine;
@@ -150,6 +150,19 @@ fn is_uniform(marks: &[Mark], chunk: u32, low: u32, high: u32) -> bool
     true
 }
 
+/// Whether a chunk of these rows is of the kind that each of them is in when nothing is reused.
+#[total]
+pub fn is_of_kind(marks: &[Mark], chunk: u32, low: u32, high: u32) -> bool
+    requires { (0 < chunk) × (low < high) }
+    ensures is { result ≡ true ↔ Uniform marks.now chunk low high }
+    ensures kinds {
+        result ≡ true → Ordered 0 marks.now → low + 1024 < high → (row : ℕ) → low ≤ row → row < high
+        → runs_as true chunk low high marks.now ≡ has_image chunk (row / chunk) marks.now
+    }
+{
+    is_uniform(marks, chunk, low, high)
+}
+
 /// `chunk_vision_class`: whether a chunk runs as one with images. One that has none itself does so if its rows are in
 /// one with images when nothing is reused. A prompt that reuses nothing never needs that. Up to 1024 rows don't either,
 /// since the kernels for them are others anyway.
@@ -221,6 +234,11 @@ pub fn go_on(engine: &Engine, marks: &[Mark], prompt: u32, hit: u32, same_class:
     requires { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) × (0 < hit) × (hit < prompt) }
     ensures { FirstOf (Goes engine.now marks.now prompt hit same_class) (splits engine.now.chunk hit (prompt - hit)) result }
     ensures alike { (first : ℕ) → result ≡ Some first → Ordered 0 marks.now → all_kinds engine.now marks.now prompt hit first }
+    ensures full {
+        (first : ℕ) → result ≡ Some first
+        → Goes engine.now marks.now prompt hit same_class first
+            × all_alike engine.now prompt hit (record { first = first; as_full = false })
+    }
 {
     let chunk = engine.chunk;
     if chunk <= 1024 || same_class < hit || !is_long(engine, rest_of(prompt, chunk)) {

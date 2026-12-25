@@ -3,7 +3,7 @@ from Rattle.masks.specs.Reduced use row_consistent
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Likely, Order, Sample, Sampling
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, wide, wide_words, word
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -146,6 +146,21 @@ is_number (some number) = not (eqb number 4294967295)
 abbrev pub length_fits : (length : ℕ) → Bool
 length_fits length = leb 1 length && leb length 1048576
 
+-- A picture has one row of the prompt to begin, for each line its tiles and one that ends it, and one to end. A tile is
+-- three rows of three patches.
+abbrev pub picture_rows : (high wide : ℕ) → ℕ
+picture_rows high wide = (high + 2) / 3 * ((wide + 2) / 3 + 1) + 2
+
+-- The bits of a float that is neither infinite nor none.
+abbrev pub is_finite : (bits : ℕ) → Bool
+is_finite bits = ltb (bits % 2147483648) 2139095040
+
+-- 588 numbers for each patch.
+abbrev pub picture_fits : (high wide : ℕ) → (patches : List ℕ) → Bool
+picture_fits high wide patches =
+    leb 1 high && (leb high 3072 && (leb 1 wide && (leb wide 3072 && (leb (picture_rows high wide) 1024
+      && (eqb (length patches) (high * wide * 588) && each_fits is_finite patches)))))
+
 abbrev pub order_fits : Order → Bool
 order_fits (Order.Load rank rows pages slab _ pack) =
     ltb rank 4 && ((eqb rows 8192 || eqb rows 16384) && (ltb 0 pages && (ltb 0 slab
@@ -177,6 +192,9 @@ order_fits Order.Stop = true
 order_fits Order.Experts = true
 order_fits (Order.Follow before token wanted) =
     leb 1 wanted && (leb wanted 2 && (ltb before 8 && (leb (before + 1 + wanted) 8 && is_token token)))
+order_fits (Order.Look _ high wide patches) = short (length patches) && picture_fits high wide patches
+order_fits (Order.Place slot from_ _) = slot_fits slot && ltb from_ 1048576
+order_fits (Order.Discard numbers) = short (length numbers) && (ltb 0 (length numbers) && distinct numbers)
 
 -- ## Their words
 
@@ -201,6 +219,9 @@ kind (Order.Ahead _ _ _) = 16
 kind Order.Stop = 17
 kind Order.Experts = 32
 kind (Order.Follow _ _ _) = 56
+kind (Order.Look _ _ _ _) = 40
+kind (Order.Place _ _ _) = 41
+kind (Order.Discard _) = 42
 
 abbrev pub sample_words : Sample → List ℕ
 sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
@@ -220,16 +241,19 @@ branch_words one = [ one.slot, one.depth, one.length ]
 abbrev pub sampling_words : Sampling → List ℕ
 sampling_words one = one.slot ∷ one.position ∷ sample_words one.sample
 
+abbrev pub how_word : How → ℕ
+how_word how = cond how.as_many 1 0 + cond how.as_shown 2 0
+
 abbrev pub body : Order → List ℕ
 body (Order.Load rank rows pages slab checks pack) =
     [ rank, rows, pages, slab, cond checks 1 0 ] ++ text_words pack
 body (Order.Map slabs) = list_words slabs
 body (Order.Unmap slabs) = list_words slabs
 body Order.Warm = []
-body (Order.Run as_many asked work) =
-    [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
-body (Order.RunScored as_many asked work) =
-    [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
+body (Order.Run how asked work) =
+    [ how_word how, length asked ] ++ (each_words asked_words asked ++ list_words work)
+body (Order.RunScored how asked work) =
+    [ how_word how, length asked ] ++ (each_words asked_words asked ++ list_words work)
 body (Order.Draft count slots) = [ count, length slots ] ++ each_words drafting_words slots
 body (Order.Shorten slots) = length slots ∷ each_words cut_words slots
 body (Order.Fork slot base branches) =
@@ -245,6 +269,9 @@ body (Order.Ahead slot from_ tokens) = [ slot, from_ ] ++ list_words tokens
 body Order.Stop = []
 body Order.Experts = []
 body (Order.Follow before token wanted) = [ before, token, wanted ]
+body (Order.Look number high wide patches) = [ number, high, wide ] ++ list_words patches
+body (Order.Place slot from_ number) = [ slot, from_, number ]
+body (Order.Discard numbers) = list_words numbers
 
 abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
@@ -283,6 +310,9 @@ read_branch words = record { slot = get_or words 0 0; depth = get_or words 1 0; 
 abbrev pub read_sampling : List ℕ → Sampling
 read_sampling words = record { slot = get_or words 0 0; position = get_or words 1 0; sample = read_sample (drop 2 words); }
 
+abbrev pub read_how : (word : ℕ) → How
+read_how word = record { as_many = eqb (word % 2) 1; as_shown = eqb (word / 2 % 2) 1; }
+
 abbrev pub read_order : (kind : ℕ) → List ℕ → Order
 read_order kind words =
     let one = get_or words 0 0 in
@@ -294,7 +324,7 @@ read_order kind words =
     (cond (eqb kind 3) (Order.Unmap (read_list words))
     (cond (eqb kind 4) Order.Warm
     (cond (eqb kind 5)
-      (Order.Run (not (eqb one 0)) (read_each read_asked 6 two (drop 2 words))
+      (Order.Run (read_how one) (read_each read_asked 6 two (drop 2 words))
         (read_list (each_rest 6 two (drop 2 words))))
     (cond (eqb kind 6) (Order.Draft one (read_each read_drafting 9 two (drop 2 words)))
     (cond (eqb kind 7) (Order.Shorten (read_each read_cut 3 one (drop 1 words)))
@@ -308,11 +338,14 @@ read_order kind words =
     (cond (eqb kind 15) (Order.Choose (read_each read_sampling 7 one (drop 1 words)))
     (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
     (cond (eqb kind 32) Order.Experts
+    (cond (eqb kind 40) (Order.Look one two three (read_list (drop 3 words)))
+    (cond (eqb kind 41) (Order.Place one two three)
+    (cond (eqb kind 42) (Order.Discard (read_list words))
     (cond (eqb kind 48)
-      (Order.RunScored (not (eqb one 0)) (read_each read_asked 6 two (drop 2 words))
+      (Order.RunScored (read_how one) (read_each read_asked 6 two (drop 2 words))
         (read_list (each_rest 6 two (drop 2 words))))
     (cond (eqb kind 56) (Order.Follow one two three)
-      Order.Stop))))))))))))))))))
+      Order.Stop)))))))))))))))))))))
 
 -- ## Answers
 
@@ -456,6 +489,7 @@ gives_more _ = false
 
 abbrev pub may_be_full : Order → Bool
 may_be_full (Order.Map _) = true
+may_be_full (Order.Look _ _ _ _) = true
 may_be_full _ = false
 
 abbrev pub tokens_suit : Order → (count : ℕ) → Bool

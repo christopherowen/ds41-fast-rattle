@@ -3,8 +3,8 @@
 //! `docs/engine.md` has the plan. Nothing here makes a system call. There is one order at a time: `next` gives one, and
 //! `heard` takes its answer. Between a turn's last pass and the next one, requests come in and go. What each part
 //! decides is in the packages below: `begin` says what a prompt starts from, `slabs` which pages need memory, `step` what
-//! runs, `forwards` in which passes, and `lead` writes the message. `stage` follows what the mover has, and no order goes
-//! out that it wouldn't take.
+//! runs, `forwards` in which passes, and `lead` writes the message. `stage` and `shown` follow what the mover has, and no
+//! order goes out that it wouldn't take.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -16,6 +16,7 @@ mod ahead;
 pub mod books;
 pub mod counts;
 pub mod flying;
+pub mod pictures;
 pub mod request;
 pub mod writing;
 
@@ -27,8 +28,10 @@ use forwards::flight::Flight;
 use forwards::{PROMPT, PROMPT_END};
 use lead::Span;
 use orders::{Answer, Order};
+use crate::pictures::patch_memory;
 use crate::request::{News, Request};
 use resume::Engine as Rules;
+use shown::Shown;
 use stage::{Stage, LAYERS};
 use std::vec::Vec;
 use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
@@ -77,6 +80,8 @@ pub enum Sent {
     First,
     /// The answer has drafts.
     Drafts,
+    /// A picture. The answer may also be that there is no memory.
+    Look { number: u32 },
 }
 
 #[derive(Drop)]
@@ -84,6 +89,7 @@ pub struct Drive {
     books: Books,
     doing: Doing,
     stage: Stage,
+    shown: Shown,
     sent: Sent,
     ghost size: { slots_of doing ≡ books.settings.slots },
     ghost knows: { Knows books.others (engine_of doing) },
@@ -106,7 +112,7 @@ impl Drive {
         let mut books = Books::new(settings, rules);
         books.open(&stepper);
         let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
-        Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing }
+        Drive { books, doing: Doing::Rests(stepper), stage, shown: Shown::new(), sent: Sent::Nothing }
     }
 
     /// How many pages there are, with memory or without.
@@ -121,6 +127,16 @@ impl Drive {
     #[total]
     pub fn enter(&mut self, request: Request) -> Option<u64> {
         self.books.enter(request)
+    }
+
+    /// The memory of all patches that the requests here still need, in bytes.
+    #[total]
+    pub fn patch_memory(&self) -> u64 {
+        let mut all = self.books.album.waiting();
+        for one in self.books.waiting.as_slice() {
+            all = all.saturating_add(patch_memory(one.request.pictures.as_slice()));
+        }
+        all
     }
 
     /// Nobody wants this request any more. It gets nothing after its last news, which says so.
@@ -178,42 +194,42 @@ impl Drive {
     /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back.
     #[total]
     pub fn next(self, times: &Times, free: u64) -> Next {
-        let Drive { mut books, doing, stage, sent } = self;
+        let Drive { mut books, doing, stage, shown, sent } = self;
         if let Sent::Nothing = sent {
         } else {
             return Next::Fault(Fault::Answer);
         }
         books.now = Now { time: times.now, free };
         let stepper = match doing {
-            Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage),
-            Doing::Layers(stepper, piece) => return slice(books, stepper, piece, stage),
+            Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage, shown),
+            Doing::Layers(stepper, piece) => return slice(books, stepper, piece, stage, shown),
             Doing::Rests(stepper) => stepper,
         };
         let mut stepper = stepper;
         if books.orders.len() == 0 {
-            books.prepare(&mut stepper);
+            books.prepare(&mut stepper, &stage, &shown);
         }
-        begin(books, stepper, stage, times)
+        begin(books, stepper, stage, shown, times)
     }
 
     /// The mover's answer to the last order, after so many microseconds.
     #[total]
     pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault> {
-        let Drive { mut books, doing, stage, sent } = self;
+        let Drive { mut books, doing, stage, shown, sent } = self;
         match (sent, answer) {
-            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing }),
             (Sent::Map, Answer::Done) => match doing {
                 Doing::Rests(stepper) => {
                     let mut stepper = stepper;
                     books.mapped(&mut stepper, us);
-                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
                 }
                 _ => Err(Fault::Answer),
             },
             (Sent::Map, Answer::Full) => {
                 let order = Order::Unmap { slabs: books.refused() };
                 match stage.give(&order) {
-                    Some(stage) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+                    Some(stage) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing }),
                     None => Err(Fault::Order),
                 }
             }
@@ -222,12 +238,20 @@ impl Drive {
                     return Err(Fault::Answer);
                 }
                 books.first(tokens[0]);
-                Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
             }
             (Sent::Drafts, Answer::Drafts { .. }) => {
                 // If it doesn't fit, nobody has drafts in the next pass.
                 books.guesses.heard(answer);
-                Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+            }
+            (Sent::Look { .. }, Answer::Done) => {
+                books.album.looked();
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+            }
+            (Sent::Look { number }, Answer::Full) => {
+                books.album.refused();
+                Ok(Drive { books, doing, stage, shown: shown.take_back(number), sent: Sent::Nothing })
             }
             (Sent::Run, Answer::Tokens { tokens }) => match doing {
                 Doing::Rests(_) => Err(Fault::Answer),
@@ -238,7 +262,7 @@ impl Drive {
                     let mut stepper = stepper;
                     stepper.took(&piece, us);
                     books.counts.step();
-                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
                 }
                 Doing::Turn(run, flight, before) => {
                     let Some(flight) = flight.heard(tokens.as_slice()) else {
@@ -253,7 +277,7 @@ impl Drive {
                         };
                         Doing::Rests(stepper)
                     };
-                    Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+                    Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
                 }
             },
             _ => Err(Fault::Answer),
@@ -263,20 +287,20 @@ impl Drive {
 
 /// The next order that is ready, or else the next pass.
 #[total]
-fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
+fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Next
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
 {
     let mut books = books;
     if books.orders.len() > 0 {
         let order = books.orders.remove(0);
-        return say(books, Doing::Rests(stepper), stage, order);
+        return say(books, Doing::Rests(stepper), stage, shown, order);
     }
     if !runs_any(&stepper) {
-        return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing });
+        return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing });
     }
     if let Some(order) = books.guess(stepper.engine(), &stage) {
-        return say(books, Doing::Rests(stepper), stage, order);
+        return say(books, Doing::Rests(stepper), stage, shown, order);
     }
     let drafts = books.drafts(stepper.engine(), &stage);
     let firsts = books.pasts.firsts(stepper.engine());
@@ -285,13 +309,13 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
             // What comes after the chunk is said once, before its first piece.
             let soon = if piece.from == 0 { stepper.soon(&books.settings.rule, &books.settings.turn) } else { None };
             if let Some(order) = ahead(stepper.engine(), soon, &stage) {
-                return say(books, Doing::Layers(stepper, piece), stage, order);
+                return say(books, Doing::Layers(stepper, piece), stage, shown, order);
             }
-            slice(books, stepper, piece, stage)
+            slice(books, stepper, piece, stage, shown)
         }
         Then::Pass(run) => {
             let rows = books.pasts.rows(run.engine(), run.parts());
-            let shapes = shapes_of(run.engine(), &books.pasts, rows.as_slice());
+            let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
             let flight = Flight::new(rows, shapes.as_slice());
             // The end of a chunk that has stopped had its turn before the first piece.
             let soon = match run.kind() {
@@ -299,16 +323,16 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
                 _ => None,
             };
             if let Some(order) = ahead(run.engine(), soon, &stage) {
-                return say(books, Doing::Turn(run, flight, 0), stage, order);
+                return say(books, Doing::Turn(run, flight, 0), stage, shown, order);
             }
-            fly(books, run, flight, 0, stage)
+            fly(books, run, flight, 0, stage, shown)
         }
     }
 }
 
 /// An order that isn't a pass.
 #[total]
-fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
+fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> Next
     requires size { slots_of doing ≡ books.settings.slots }
     requires knows { Knows books.others (engine_of doing) }
 {
@@ -316,17 +340,22 @@ fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
         Order::Choose { .. } => Sent::First,
         Order::Map { .. } => Sent::Map,
         Order::Draft { .. } => Sent::Drafts,
+        Order::Look { number, .. } => Sent::Look { number: *number },
         _ => Sent::Plain,
     };
-    match stage.give(&order) {
-        Some(stage) => Next::Order(Drive { books, doing, stage, sent }, order),
-        None => Next::Fault(Fault::Order),
+    let length = match &order {
+        Order::Place { slot, .. } => stage.known(*slot).length,
+        _ => 0,
+    };
+    match (stage.give(&order), shown.give(&order, length)) {
+        (Some(stage), Some(shown)) => Next::Order(Drive { books, doing, stage, shown, sent }, order),
+        _ => Next::Fault(Fault::Order),
     }
 }
 
 /// The next pass of a turn.
 #[total]
-fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Next
+fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Next
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
 {
@@ -338,16 +367,18 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Nex
         return Next::Fault(Fault::Stall);
     };
     let span = Span { kind: forward.kind, from, to: LAYERS };
-    let sent = books.pass(run.engine(), &span, forward.as_many, flight.parts.as_slice(), forward.parts.as_slice(), stage);
-    match sent {
-        Some((books, stage, order)) => Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, sent: Sent::Run }, order),
+    let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
+    match books.pass(run.engine(), &span, forward.as_many, parts, which, stage, shown) {
+        Some((books, stage, shown, order)) => {
+            Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run }, order)
+        }
         None => Next::Fault(Fault::Order),
     }
 }
 
 /// Some layers of a chunk.
 #[total]
-fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next
+fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Next
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
 {
@@ -357,14 +388,16 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next
     let mut parts = Vec::new();
     parts.push(part);
     let rows = books.pasts.rows(stepper.engine(), parts.as_slice());
-    let shapes = shapes_of(stepper.engine(), &books.pasts, rows.as_slice());
+    let shapes = shapes_of(stepper.engine(), &books.pasts, &shown, rows.as_slice());
     if shapes.len() == 0 {
         return Next::Fault(Fault::Stall);
     }
     let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
     let span = Span { kind, from: piece.from, to: piece.to };
-    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], stage) {
-        Some((books, stage, order)) => Next::Order(Drive { books, doing: Doing::Layers(stepper, piece), stage, sent: Sent::Run }, order),
+    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], stage, shown) {
+        Some((books, stage, shown, order)) => {
+            Next::Order(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Run }, order)
+        }
         None => Next::Fault(Fault::Order),
     }
 }

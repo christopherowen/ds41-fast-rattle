@@ -1,18 +1,22 @@
 -- What holds between the parts of `Drive`.
 
 pub mod Counts
+pub mod Pictures
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use Model
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
-from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, request-Line as Line, request-Request as Request
+from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, pictures-Picture as Picture, request-Line as Line, request-Request as Request
+from Rattle.drive.specs.Pictures use are_pictures, prompt_fits
+from Rattle.images.specs use fits, rows_in
+from Rattle.images.types use spans-Span as Span
 from Rattle.lead.specs use Sized
 from Rattle.lead.types use Others
 from Rattle.lead.specs.Owed use Besides, Owes
 from Rattle.orders.specs use sample_fits
-from Rattle.orders.types use Asked, Order
+from Rattle.orders.types use Asked, How, Order
 from Rattle.pool.specs use UsedSlab
 from Rattle.pool.specs.Cells use Cells, Rows
 from Rattle.pool.types use Copied, Pool
@@ -43,7 +47,7 @@ slots_of doing = (engine_of doing).memory.count
 
 -- This order brings the work to ranks that have the tables of `before`, and then they have those of `now`. The copies are in it.
 pub record Told (before now : Others) (work : Work) (order : Order) : Type 0 where
-  pub says : (as_many : Bool) × (asked : List Asked) × (order ≡ Order.Run as_many asked (work_words before.tables.lists work))
+  pub says : (how : How) × (asked : List Asked) × (order ≡ Order.Run how asked (work_words before.tables.lists work))
   pub tables : now.tables.lists ≡ tables_after before.tables.lists work.parts
   pub copies : now.copies ≡ []
 
@@ -94,18 +98,22 @@ Blamed count parts answers slots = (at : ℕ) (part : Part) (answer : Answer) �
     → get_elem? parts at ≡ Some part → get_elem? answers at ≡ Some answer → answer.reason ≡ Some Reason.Fault
     → part.slot < length slots → (origin_at part.slot slots).bad ≡ true
 
--- 129264 stands for a row of an image, and no order says yet what is in an image. So no prompt may have it. ds41-fast
--- lets a client send it as one of a list of tokens, and runs it as text.
-abbrev pub prompt_fits : List ℕ → Bool
-prompt_fits [] = true
-prompt_fits (token ∷ rest) = (ltb token 129280 && not (eqb token 129264)) && prompt_fits rest
+-- The pictures come one after the other in the prompt, each on the tokens for it, and there are at most 32 with 16,384 rows.
+abbrev pub spans_in : List Picture → List Span
+spans_in [] = []
+spans_in (one ∷ rest) = record { start = one.mark.start; count = one.mark.count } ∷ spans_in rest
+
+abbrev pub pictures_fit : List ℕ → List Picture → Bool
+pictures_fit prompt pictures =
+    (leb (length (spans_in pictures)) 32 && leb (rows_in (spans_in pictures)) 16384 && fits 0 prompt (spans_in pictures))
+      && are_pictures pictures
 
 -- What a request needs so that it can run at all, if nobody else runs. The mover takes no other samples.
 abbrev pub CanRun : Settings → Request → Type 0
 CanRun settings request = (0 < length request.prompt) × (0 < request.most)
     × (length request.prompt + request.most ≤ settings.longest) × (length request.prompt + request.most ≤ settings.pages)
-    × (length request.prompt + request.most ≤ 1048576) × (prompt_fits request.prompt ≡ true)
-    × (sample_fits request.sample ≡ true)
+    × (length request.prompt + request.most ≤ 1048576) × (prompt_fits 0 request.pictures request.prompt ≡ true)
+    × (sample_fits request.sample ≡ true) × (pictures_fit request.prompt request.pictures ≡ true)
 
 -- The list says of each slab with memory whether a slot has a page of it. What it says of the others counts for nothing:
 -- `one-answer` in `proofs/Spare.antt`.

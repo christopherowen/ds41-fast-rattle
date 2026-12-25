@@ -6,7 +6,9 @@
 //! on all ranks, in halves, and with the wide kernels. Then there are these kinds.
 //!
 //! 0, an id, the most tokens to make, 1 and the token that ends the text or 0 and 0, the salt, how many tokens of each
-//! slot may be used, the prompt, and the token that the model gives after it. The answer has 1 and the slot if a
+//! slot may be used, the prompt, its pictures, and the token that the model gives after it. There is a count of pictures,
+//! and each has its first row, how many rows it has, its two sides in patches, and a number that stands for its file. All
+//! of their rows have the token 1023. The answer has 1 and the slot if a
 //! checkpoint has the whole prompt, or 0. Then come the ways to begin and what became of the request: 0 if it was
 //! refused, 1 with its slot and the number of its way, or 2 if its first token ended it. It is 3 if that token isn't a
 //! number, and then comes the list of the slots that went.
@@ -40,15 +42,19 @@ ghost { from native.List use get_elem?, length };
 
 use accept::Reason;
 use admit::{Admitted, Limits};
+use begin::shown::{limited, marks_of};
 use begin::{starts, Begun, Pasts, Way};
 use drive::flying::shapes_of;
 use forwards::split;
+use gallery::key::Key;
+use gallery::prefix_image::Mark;
 use known::say;
 use lead::{Others, Span};
 use orders::{Asked, Order, Sample, Sampling};
 use resume::Engine as Rules;
 use serve::{Engine, Part, Want};
 use share::Tables;
+use shown::Shown;
 use stage::{Stage, DECODE, LAYERS};
 use std::io;
 use std::vec::Vec;
@@ -60,6 +66,8 @@ struct Mover {
     others: Others,
     tables: Tables,
     limits: Limits,
+    /// The pictures in the text of each slot.
+    marks: Vec<Vec<Mark>>,
 }
 
 #[unconfined]
@@ -85,7 +93,11 @@ fn main() -> u8 {
     let Some(stage) = Stage::new(65536, 1048576, 1048576, 1).give(&Order::Map { slabs }) else {
         return 7;
     };
-    let mut mover = Mover { stage, others: Others::new(count), tables: Tables::new(count), limits };
+    let mut marks = Vec::new();
+    while marks.len() < count as usize {
+        marks.push(Vec::new());
+    }
+    let mut mover = Mover { stage, others: Others::new(count), tables: Tables::new(count), limits, marks };
     if !write_message(&Vec::new()) {
         return 3;
     }
@@ -107,9 +119,7 @@ fn main() -> u8 {
             engine = after;
             mover = moved;
         } else {
-            let limits = mover.limits;
-            let orders =
-                other(&mut engine, &mut pasts, &mut mover.others, limits, kind, &message, &mut at, &mut answer);
+            let orders = other(&mut engine, &mut pasts, &mut mover, kind, &message, &mut at, &mut answer);
             let Some(orders) = orders else {
                 return 5;
             };
@@ -127,22 +137,23 @@ fn main() -> u8 {
 }
 
 fn all_given(mover: Mover, orders: &[Order]) -> Option<Mover> {
-    let Mover { stage, others, tables, limits } = mover;
+    let Mover { stage, others, tables, limits, marks } = mover;
     let mut stage = stage;
     for order in orders {
         stage = stage.give(order)?;
     }
-    Some(Mover { stage, others, tables, limits })
+    Some(Mover { stage, others, tables, limits, marks })
 }
 
 // All but the passes. Gives the orders that follow.
 fn other(
-    engine: &mut Engine, pasts: &mut Pasts, others: &mut Others, limits: Limits, kind: u32, message: &Vec<u32>,
-    at: &mut usize, answer: &mut Vec<u32>,
+    engine: &mut Engine, pasts: &mut Pasts, mover: &mut Mover, kind: u32, message: &Vec<u32>, at: &mut usize,
+    answer: &mut Vec<u32>,
 ) -> Option<Vec<Order>> {
     if kind == 0 {
-        return submit(engine, pasts, others, message, at, answer);
+        return submit(engine, pasts, mover, message, at, answer);
     }
+    let limits = mover.limits;
     let slot = next(message, at);
     if slot >= engine.memory().count() || pasts.slots.len() != engine.memory().count() as usize {
         return None;
@@ -156,10 +167,13 @@ fn other(
             || engine.memory().capacity() >= 2147483648 {
             return None;
         }
-        let ways = pasts.ways(engine, text.as_slice(), job.prompt, salt, most.as_slice());
+        let marks = same(marks_of(mover.marks.as_slice(), slot as usize));
+        let most =
+            limited(pasts.rules.chunk, mover.marks.as_slice(), marks.as_slice(), job.prompt, most.as_slice());
+        let ways = pasts.ways(engine, text.as_slice(), job.prompt, marks.as_slice(), salt, most.as_slice());
         write_ways(answer, ways.as_slice());
         let got = engine.restart(slot, starts(ways.as_slice()).as_slice());
-        return begun(engine, pasts, others, &got, ways.as_slice(), salt, answer);
+        return begun(engine, pasts, mover, &got, ways.as_slice(), marks, salt, answer);
     }
     let done = if kind == 2 { engine.cancel(slot, next(message, at) != 0) } else { engine.evict(slot) };
     answer.push(done as u32);
@@ -204,21 +218,23 @@ fn empty(engine: &mut Engine, slots: &[u32], all: &mut Vec<u32>) -> Option<()> {
 }
 
 fn submit(
-    engine: &mut Engine, pasts: &mut Pasts, others: &mut Others, message: &Vec<u32>, at: &mut usize,
-    answer: &mut Vec<u32>,
+    engine: &mut Engine, pasts: &mut Pasts, mover: &mut Mover, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>,
 ) -> Option<Vec<Order>> {
     let (id, most) = (next(message, at) as u64, next(message, at));
     let (has_stop, stop) = (next(message, at) != 0, next(message, at));
     let salt = next(message, at) as u64;
     let limits = read_list(message, at);
     let mut text = read_list(message, at);
+    let marks = read_marks(message, at);
     let token = next(message, at);
     let count = text.len();
     if count == 0 || count > 1048576 || most < 2 || most > 1048576 || engine.memory().capacity() >= 2147483648 {
         return None;
     }
+    let limits =
+        limited(pasts.rules.chunk, mover.marks.as_slice(), marks.as_slice(), count as u32, limits.as_slice());
     let mut orders = Vec::new();
-    match pasts.whole(engine, text.as_slice(), salt, limits.as_slice()) {
+    match pasts.whole(engine, text.as_slice(), marks.as_slice(), salt, limits.as_slice()) {
         Some(whole) => {
             answer.push(1);
             answer.push(whole.slot);
@@ -250,18 +266,18 @@ fn submit(
         }
         None => answer.push(0),
     }
-    let ways = pasts.ways(engine, text.as_slice(), count as u32, salt, limits.as_slice());
+    let ways = pasts.ways(engine, text.as_slice(), count as u32, marks.as_slice(), salt, limits.as_slice());
     write_ways(answer, ways.as_slice());
     let stop = if has_stop { Some(stop) } else { None };
     let got = engine.submit_text(id, text, count as u32, most, stop, starts(ways.as_slice()).as_slice());
-    let mut more = begun(engine, pasts, others, &got, ways.as_slice(), salt, answer)?;
+    let mut more = begun(engine, pasts, mover, &got, ways.as_slice(), marks, salt, answer)?;
     orders.append(&mut more);
     Some(orders)
 }
 
 fn begun(
-    engine: &Engine, pasts: &mut Pasts, others: &mut Others, got: &Option<Admitted>, ways: &[Way], salt: u64,
-    answer: &mut Vec<u32>,
+    engine: &Engine, pasts: &mut Pasts, mover: &mut Mover, got: &Option<Admitted>, ways: &[Way], marks: Vec<Mark>,
+    salt: u64, answer: &mut Vec<u32>,
 ) -> Option<Vec<Order>>
     requires ends { (at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way → way_end way < 2 ^ 32 }
     requires separate { (one : _) → got.now ≡ Some one → Separate one.copies }
@@ -276,7 +292,10 @@ fn begun(
     let Some(_) = engine.job(got.slot) else {
         return None;
     };
-    others.begins(got.slot, got.copies.as_slice());
+    mover.others.begins(got.slot, got.copies.as_slice());
+    if (got.slot as usize) < mover.marks.len() {
+        mover.marks[got.slot as usize] = marks;
+    }
     let Begun { orders, hold } = pasts.begins(engine, got, ways, salt);
     answer.push(1);
     answer.push(got.slot);
@@ -296,9 +315,9 @@ fn pass(
         return None;
     }
     let rows = pasts.rows(plan.engine(), plan.parts());
-    let Mover { stage, others, tables, limits } = mover;
+    let Mover { stage, others, tables, limits, marks } = mover;
     let (mut others, mut tables, mut stage) = (others, tables, stage);
-    let shapes = shapes_of(plan.engine(), pasts, rows.as_slice());
+    let shapes = shapes_of(plan.engine(), pasts, &Shown::new(), rows.as_slice());
     let passes = split(shapes.as_slice());
     for one in passes.as_slice() {
         let span = Span { kind: one.kind, from: 0, to: LAYERS };
@@ -331,7 +350,10 @@ fn pass(
         return None;
     }
     let mut alone = Vec::new();
-    alone.push(parts.len() == 1);
+    // As in `drive::pictures::Album::learned`.
+    let is_short =
+        rows.len() > 0 && rows[0].tokens.len() <= 1024 && marks_of(marks.as_slice(), rows[0].slot as usize).len() > 0;
+    alone.push(parts.len() == 1 && !is_short);
     let mut orders = pasts.ran(&after, parts.as_slice(), alone.as_slice());
     let (mut slots, mut faults, mut at) = (Vec::new(), Vec::new(), 0);
     for one in answers.as_slice() {
@@ -348,7 +370,7 @@ fn pass(
     let mut more = ended(&mut after, pasts, slots.as_slice(), faults.as_slice(), limits, answer)?;
     orders.append(&mut more);
     write_orders(answer, orders.as_slice());
-    let mover = all_given(Mover { stage, others, tables, limits }, orders.as_slice())?;
+    let mover = all_given(Mover { stage, others, tables, limits, marks }, orders.as_slice())?;
     Some((after, mover))
 }
 
@@ -385,6 +407,14 @@ fn copied(list: &[u32]) -> Vec<u32> {
     all
 }
 
+fn same(marks: &[Mark]) -> Vec<Mark> {
+    let mut all = Vec::new();
+    for &one in marks {
+        all.push(one);
+    }
+    all
+}
+
 // ## Messages
 
 // All numbers here are small. A larger one would be sent as the largest.
@@ -409,6 +439,17 @@ fn read_list(message: &Vec<u32>, at: &mut usize) -> Vec<u32> {
         left -= 1;
     }
     list
+}
+
+fn read_marks(message: &Vec<u32>, at: &mut usize) -> Vec<Mark> {
+    let (mut marks, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        let (start, count) = (next(message, at), next(message, at));
+        let (rows, columns) = (next(message, at), next(message, at));
+        marks.push(Mark { start, count, rows, columns, key: Key::of(&[], &next(message, at).to_le_bytes()) });
+        left -= 1;
+    }
+    marks
 }
 
 // What the model gave for some rows of each part.

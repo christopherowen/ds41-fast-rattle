@@ -4,14 +4,19 @@
 ghost { from Rattle.admit.specs.Memory use must };
 ghost { from Rattle.begin.specs use Lists, way_at, way_end };
 ghost { from Rattle.begin.specs.Faults use allowed };
+ghost { from Rattle.begin.specs.Shown use Limited };
 ghost {
-    from Rattle.drive.specs use Blamed, CanRun, Loses, Tells, Told, cached_by, origin_by, prompt_fits, unmaps
+    from Rattle.drive.specs use Blamed, CanRun, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
+ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
+ghost { from Rattle.drive.types use pictures-Step as Then };
+ghost { from Rattle.gallery.specs use Ordered };
+ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.lead.specs use Knows, Sized, picked, work_of };
 ghost { from Rattle.slabs.specs use spare_in, wants_in };
 ghost { from native.Bool use eqb };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use Bool };
 ghost { from std.List use List, ◌∷◌ };
 
@@ -26,23 +31,24 @@ use forwards::flight::Flight;
 use guesses::Guesses;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
-use orders::{sample_fits, Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
+use images::spans::{may_have, Span as Rows};
+use orders::{sample_fits, Cut, How, Order, Sample, Sampling, LONGEST};
+use crate::pictures::{are_pictures, are_tokens, marks_in, Album, Picture, Step};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
 use serve::{Answer, Engine, Part};
+use shown::Shown;
 use slabs::Slabs;
 use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
+use turn::Hold;
 use crate::writing::{that_write, writers};
 
 /// So often slabs that nobody needs may lose their memory, in microseconds. `kv_vmm_shrink_tick_locked`.
 const SHRINK: u64 = 500000;
 /// For so many rows of a pass the mover gives chances: `logits_buf_rows` for 64 slots.
 const HEADS: u32 = 512;
-
-/// A row of an image has this token.
-const IMAGE: u32 = 129_264;
 
 /// What doesn't change while the engine runs.
 #[derive(Drop)]
@@ -104,6 +110,8 @@ pub struct Books {
     pub limits: Vec<u32>,
     /// The first one came first.
     pub waiting: Vec<Waiting>,
+    /// The pictures of those that have a slot.
+    pub album: Album,
     /// Requests that nobody wants any more.
     pub unwanted: Vec<u64>,
     /// What goes out before anything else, the first one first.
@@ -155,6 +163,7 @@ impl Books {
             lines: Vec::new(),
             limits,
             waiting: Vec::new(),
+            album: Album::new(count),
             unwanted: Vec::new(),
             orders: Vec::new(),
             news: Vec::new(),
@@ -177,7 +186,9 @@ impl Books {
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
         0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
-            && are_tokens(request.prompt.as_slice())
+            && are_tokens(request.prompt.as_slice(), request.pictures.as_slice())
+            && may_have(request.prompt.as_slice(), spans_in(request.pictures.as_slice()).as_slice())
+            && are_pictures(request.pictures.as_slice())
     }
 
     /// A number for the request, unless it could never run, or all numbers are used up.
@@ -204,7 +215,7 @@ impl Books {
 
     /// Lets requests go and come, before the next pass.
     #[total]
-    pub fn prepare(&mut self, stepper: &mut Stepper)
+    pub fn prepare(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -212,7 +223,7 @@ impl Books {
         ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         while let Some(id) = self.unwanted.pop() {
-            self.end_one(stepper, id);
+            self.end_one(stepper, stage, shown, id, End::Cancelled);
         }
         self.tidy(stepper, &[]);
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
@@ -223,9 +234,35 @@ impl Books {
             slot += 1;
         }
         self.admit(stepper);
-        if self.orders.len() == 0 {
-            self.shrink(stepper);
+        // Whoever can't have its pictures makes room for the next one, so each request may be looked at once.
+        let mut tries = self.waiting.len().saturating_add(self.album.owing.len()).saturating_add(1);
+        while self.orders.len() == 0 && tries > 0 {
+            tries -= 1;
+            match self.pictures(stepper.engine(), shown) {
+                Step::Nothing => {
+                    self.shrink(stepper);
+                    return;
+                }
+                Step::Order(order) => self.orders.push(order),
+                Step::Refuse(id) => {
+                    self.end_one(stepper, stage, shown, id, End::Refused);
+                    if self.orders.len() == 0 {
+                        self.admit(stepper);
+                    }
+                }
+            }
         }
+    }
+
+    /// What the mover gets so that the requests in the slots have their pictures.
+    #[total]
+    fn pictures(&mut self, engine: &Engine, shown: &Shown) -> Step
+        ensures same { self.new ≡ record self.old { album = self.new.album } }
+        ensures fewer {
+            (id : ℕ) → result ≡ Then.Refuse id → length self.new.album.owing < length self.old.album.owing
+        }
+    {
+        self.album.next(engine, shown)
     }
 
     /// These slabs are to get memory. `mapped` or `refused` says what came of it.
@@ -368,8 +405,12 @@ impl Books {
         }
         ensures ways {
             (one : _) (rest : _) (ways : _) → self.now.waiting ≡ one ∷ rest → result.ways ≡ Some ways
-            → Lists self.now.pasts engine.now (length one.request.prompt) one.request.prompt one.request.salt
-                (allowed self.now.pasts.origins.slots self.now.limits) ways
+            → (limits : List ℕ)
+                × Lists self.now.pasts engine.now (length one.request.prompt) one.request.prompt (marks_in one.request.pictures)
+                    one.request.salt (allowed self.now.pasts.origins.slots limits) ways
+                × ((slot : ℕ) → get_or limits slot 0 ≤ get_or self.now.limits slot 0)
+                × (Ordered 0 (marks_in one.request.pictures) → ((slot : ℕ) → Ordered 0 (marks_at self.now.album slot))
+                    → Limited self.now.pasts.rules.chunk self.now.album.marks (marks_in one.request.pictures) limits)
         }
         ensures ends {
             (ways : _) → result.ways ≡ Some ways → (at : ℕ) (way : _) → get_elem? ways at ≡ Some way → way_end way < 2 ^ 32
@@ -385,7 +426,9 @@ impl Books {
         if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
             return Wants { slabs: Vec::new(), ways: None };
         }
-        let ways = self.pasts.ways(engine, prompt, prompt.len() as u32, one.request.salt, self.limits.as_slice());
+        let (count, marks) = (prompt.len() as u32, marks_in(one.request.pictures.as_slice()));
+        let limits = self.album.limits(self.pasts.rules.chunk, marks.as_slice(), count, self.limits.as_slice());
+        let ways = self.pasts.ways(engine, prompt, count, marks.as_slice(), one.request.salt, limits.as_slice());
         let lacks = engine.lacks(prompt, one.request.most, starts(ways.as_slice()).as_slice());
         let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free);
         if lacks == 0 || slabs.len() > 0 {
@@ -394,10 +437,13 @@ impl Books {
         Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free), ways: Some(ways) }
     }
 
-    /// Ends a request that nobody wants any more.
+    /// Ends a request that nobody wants any more, or that can't have its pictures.
+    ///
+    /// A slot that had a picture to come forgets that, or it would keep the memory of a picture that nobody shows.
     #[total]
-    fn end_one(&mut self, stepper: &mut Stepper, id: u64)
+    fn end_one(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown, id: u64, end: End)
         ensures left { self.new.unwanted ≡ self.old.unwanted }
+        ensures album { self.new.album ≡ self.old.album }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -408,7 +454,7 @@ impl Books {
         while at < self.waiting.len() {
             if self.waiting[at].id == id {
                 self.waiting.remove(at);
-                self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled), cached: 0 });
+                self.news.push(News { id, tokens: Vec::new(), end: Some(end), cached: 0 });
                 return;
             }
             at += 1;
@@ -430,6 +476,16 @@ impl Books {
         if !stepper.cancel(slot, true) {
             return;
         }
+        if shown.has_places(slot) {
+            if let None = stopped {
+                let known = stage.known(slot);
+                if known.length > 0 {
+                    stopped = Some(known.length);
+                } else {
+                    stepper.evict(slot);
+                }
+            }
+        }
         if let Some(length) = stopped {
             let mut slots = Vec::new();
             slots.push(Cut { slot, length, rows: 0 });
@@ -442,7 +498,7 @@ impl Books {
             let kept = self.pasts.past(slot).kept;
             self.counts.park(0 < kept);
         }
-        self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled), cached: 0 });
+        self.news.push(News { id, tokens: Vec::new(), end: Some(end), cached: 0 });
     }
 
     /// The requests in these slots have ended, in this order. Parked slots that nobody may use after a fault are emptied,
@@ -450,6 +506,7 @@ impl Books {
     #[total]
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
         ensures left { self.new.unwanted ≡ self.old.unwanted }
+        ensures album { self.new.album ≡ self.old.album }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -487,7 +544,9 @@ impl Books {
             return;
         };
         let salt = line.salt;
-        let ways = self.pasts.ways(stepper.engine(), stepper.engine().text(slot), job.prompt, salt, self.limits.as_slice());
+        let marks = self.album.marks(slot);
+        let limits = self.album.limits(self.pasts.rules.chunk, marks, job.prompt, self.limits.as_slice());
+        let ways = self.pasts.ways(stepper.engine(), stepper.engine().text(slot), job.prompt, marks, salt, limits.as_slice());
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
         };
@@ -500,6 +559,7 @@ impl Books {
         let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
         let (mut orders, hold) = (begun.orders, begun.hold);
         self.orders.append(&mut orders);
+        self.album.begins_anew(slot, got.slot, job.id, is_some(hold), had);
         if let Some(hold) = hold {
             stepper.wait(got.slot, hold);
         }
@@ -538,8 +598,11 @@ impl Books {
             }
             let one = &self.waiting[0];
             let salt = one.request.salt;
+            let marks = marks_in(one.request.pictures.as_slice());
+            let limits = self.album.limits(self.pasts.rules.chunk, marks.as_slice(), prompt, self.limits.as_slice());
             if let None = one.first {
-                if let Some(whole) = self.pasts.whole(stepper.engine(), one.request.prompt.as_slice(), salt, self.limits.as_slice()) {
+                let text = one.request.prompt.as_slice();
+                if let Some(whole) = self.pasts.whole(stepper.engine(), text, marks.as_slice(), salt, limits.as_slice()) {
                     let (mut orders, slot) = (whole.orders, whole.slot);
                     self.family = whole.family;
                     let mut slots = Vec::new();
@@ -551,21 +614,22 @@ impl Books {
             }
             let one = self.waiting.remove(0);
             let Waiting { id, request, first } = one;
-            let Request { prompt: text, most, stop, sample, salt } = request;
+            let Request { prompt: text, most, stop, sample, salt, pictures } = request;
             let mut text = text;
             if let Some(token) = first {
                 text.push(token);
             }
             let ways = match (first, ways) {
                 (None, Some(ways)) => ways,
-                _ => self.pasts.ways(stepper.engine(), text.as_slice(), prompt, salt, self.limits.as_slice()),
+                _ => self.pasts.ways(stepper.engine(), text.as_slice(), prompt, marks.as_slice(), salt, limits.as_slice()),
             };
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 self.news.push(News { id, tokens: Vec::new(), end: Some(End::Refused), cached: 0 });
                 return;
             };
             let mut lines = kept(self.lines.as_slice(), stepper.engine());
-            let cached = if let Some(_) = first { prompt } else { cached(ways.as_slice(), got.choice) };
+            let kept = cached(ways.as_slice(), got.choice);
+            let cached = if let Some(_) = first { prompt } else { kept };
             if let None = first {
                 if let Some(origin) = origin(ways.as_slice(), got.choice) {
                     self.counts.begin(origin, prompt, cached);
@@ -577,6 +641,7 @@ impl Books {
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
             self.orders.append(&mut orders);
+            self.album.begins(got.slot, id, is_some(hold), kept, pictures);
             if let Some(hold) = hold {
                 stepper.wait(got.slot, hold);
             }
@@ -642,8 +707,8 @@ impl Books {
     /// goes out. Then nobody gets the books back, which say what the other ranks have.
     #[total]
     pub fn pass(
-        self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage,
-    ) -> Option<(Books, Stage, Order)>
+        self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage, shown: Shown,
+    ) -> Option<(Books, Stage, Shown, Order)>
         requires size { engine.now.memory.count ≡ self.settings.slots }
         requires knows { Knows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
@@ -651,16 +716,29 @@ impl Books {
         ensures told {
             (sent : _) → result ≡ Some sent
             → Told self.others sent.0.others
-                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) sent.2
+                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) sent.3
+        }
+        ensures pictures {
+            (sent : _) → result ≡ Some sent
+            → (are_whole self.album shown.places parts.now which.now ≡ true)
+                × (as_many' : Bool) × (asked : _) × (words : _)
+                × (sent.3
+                  ≡ Order.Run (record { as_many = as_many'; as_shown = as_shown self.pasts.rules.chunk self.album parts.now which.now })
+                    asked words)
         }
     {
         let mut books = self;
+        if !books.album.are_whole(&shown, parts, which) {
+            return None;
+        }
+        let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);
         let asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which)?;
         let words = books.others.message(engine, span, parts, which)?;
         let work = books.others.work(engine, span, parts, which)?;
         let stage = stage.run_held(asked.as_slice(), &work, engine.memory().slots())?;
+        let shown = shown.run(as_shown, &work)?;
         books.others.sent(work);
-        Some((books, stage, Order::Run { as_many, asked, work: words }))
+        Some((books, stage, shown, Order::Run { how: How { as_many, as_shown }, asked, work: words }))
     }
 
     /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
@@ -707,7 +785,8 @@ impl Books {
         if slots.len() > 0 {
             self.orders.push(Order::Shorten { slots });
         }
-        let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
+        let learned = self.album.learned(flight.parts.as_slice(), alone.as_slice());
+        let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), learned.as_slice());
         self.orders.append(&mut orders);
         self.blame(parts.as_slice(), answers.as_slice());
         let ended = ended_in(parts.as_slice(), answers.as_slice());
@@ -837,6 +916,11 @@ fn ended_in(parts: &[Part], answers: &[Answer]) -> Vec<u32> {
 }
 
 #[total]
+fn is_some(hold: Option<Hold>) -> bool {
+    if let Some(_) = hold { true } else { false }
+}
+
+#[total]
 fn is_end(end: Option<End>) -> bool {
     if let Some(_) = end { true } else { false }
 }
@@ -882,16 +966,14 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
     all
 }
 
-/// Whether these can be a prompt: tokens that the model has, and no rows of images, since no order says yet what is in
-/// an image.
+/// Where the pictures are in a prompt.
 #[total]
-fn are_tokens(tokens: &[u32]) -> bool
-    ensures { result ≡ prompt_fits tokens.now }
+fn spans_in(pictures: &[Picture]) -> Vec<Rows>
+    ensures { result ≡ spans_in pictures.now }
 {
-    for &token in tokens {
-        if token >= VOCABULARY || token == IMAGE {
-            return false;
-        }
+    let mut spans = Vec::new();
+    for one in pictures {
+        spans.push(Rows { start: one.mark.start, count: one.mark.count });
     }
-    true
+    spans
 }

@@ -1,0 +1,537 @@
+//! The pictures of the requests: which ones the text of each slot has, which ones the mover has, and what it has to get
+//! before the next pass.
+//!
+//! A request that has got a slot gets its pictures one after the other. `Look` has the mover compute the rows of one,
+//! unless it still has them, and `Place` says where they are in the text. No pass goes out before that: `are_whole` looks
+//! at each one, since the mover can't tell that a picture is missing.
+//!
+//! The mover keeps the rows of a picture until others need the memory, and then the one goes that nobody has asked for
+//! the longest. ds41-fast keeps them in the memory of rank 0's host (`DS41_VISION_CACHE_MIB`), and sends them again.
+
+ghost {
+    from Rattle.drive.specs.Pictures use
+        Remembers, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, marks_at, marks_in, names, number_of,
+        part_as_shown, prompt_fits, unnamed
+};
+ghost { from Rattle.begin.specs.Shown use Limited };
+ghost { from Rattle.drive.types use pictures-Step as Then };
+ghost { from Rattle.gallery.specs use Ordered };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+
+use begin::shown::{limited, marks_of};
+use gallery::key::Key;
+use gallery::prefix_image::{overlaps, runs_with_images, Mark};
+use images::limits::{feature_bytes, MOST_HELD};
+use orders::{picture_fits, picture_rows, Order, VOCABULARY};
+use serve::{Engine, Part};
+use shown::{Place, Shown, IMAGE};
+use std::vec::Vec;
+
+/// A chunk with more rows runs with other kernels than one with fewer.
+const LONG: usize = 1024;
+
+/// A picture of a request: where it is in the prompt, and its patches, as the program `pictures` makes them.
+#[derive(Drop)]
+pub struct Picture {
+    pub mark: Mark,
+    /// The bits of an `f32` each, 588 for a patch.
+    pub patches: Vec<u32>,
+}
+
+/// The memory of their patches in bytes.
+#[total]
+pub fn patch_memory(pictures: &[Picture]) -> u64 {
+    let mut all: u64 = 0;
+    for one in pictures {
+        all = all.saturating_add((one.patches.len() as u64).saturating_mul(4));
+    }
+    all
+}
+
+/// A picture that the mover has.
+#[derive(Clone, Copy, Drop)]
+pub struct Held {
+    pub number: u32,
+    pub key: Key,
+    pub rows: u32,
+    /// When a request last got it. A larger one is later.
+    pub used: u64,
+}
+
+/// A request whose pictures don't all have their place yet.
+#[derive(Drop)]
+pub struct Owing {
+    pub slot: u32,
+    pub id: u64,
+    /// It waits for another request, and nobody knows yet how many rows it gets from that one.
+    pub waits: bool,
+    /// The first one comes first in the prompt.
+    pub left: Vec<Picture>,
+}
+
+#[derive(Drop)]
+pub struct Album {
+    /// The pictures in the text of each slot.
+    pub marks: Vec<Vec<Mark>>,
+    /// Whether the text began with rows of another one.
+    pub reused: Vec<bool>,
+    pub owing: Vec<Owing>,
+    pub held: Vec<Held>,
+    /// The one of the last `Look`, until it has its answer.
+    pub asked: Option<Held>,
+    /// The mover had no memory for the last one.
+    pub is_full: bool,
+    pub clock: u64,
+}
+
+/// What comes before the next pass.
+#[derive(Drop)]
+pub enum Step {
+    Nothing,
+    Order(Order),
+    /// There is no memory for a picture of this request, and nothing can go for it.
+    Refuse(u64),
+}
+
+/// Whether these can be the tokens of a prompt with these pictures.
+#[total]
+pub fn are_tokens(tokens: &[u32], pictures: &[Picture]) -> bool
+    requires { length tokens.now < 2 ^ 32 }
+    ensures { result ≡ prompt_fits 0 pictures.now tokens.now }
+{
+    let mut at = 0;
+    for &token in tokens {
+        if token >= VOCABULARY || token == IMAGE && !has_row(at, pictures) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[total]
+fn has_row(row: u64, pictures: &[Picture]) -> bool
+    ensures { result ≡ has_row row pictures.now }
+{
+    for one in pictures {
+        if one.mark.start as u64 <= row && row < one.mark.start as u64 + one.mark.count as u64 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the mover takes these pictures, and each has as many rows as its mark says.
+#[total]
+pub fn are_pictures(pictures: &[Picture]) -> bool
+    ensures { result ≡ are_pictures pictures.now }
+{
+    for one in pictures {
+        let Mark { rows, columns, count, .. } = one.mark;
+        if !picture_fits(rows, columns, one.patches.as_slice()) || picture_rows(rows, columns) != count as u64 {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+pub fn marks_in(pictures: &[Picture]) -> Vec<Mark>
+    ensures { result ≡ marks_in pictures.now }
+{
+    let mut marks = Vec::new();
+    for one in pictures {
+        marks.push(one.mark);
+    }
+    marks
+}
+
+/// Those of a prompt that end after its first `kept` rows.
+#[total]
+fn needed(pictures: Vec<Picture>, kept: u32) -> Vec<Picture> {
+    let mut left = Vec::new();
+    for one in pictures {
+        if one.mark.start as u64 + one.mark.count as u64 > kept as u64 {
+            left.push(one);
+        }
+    }
+    left
+}
+
+impl Album {
+    /// For so many slots, and before any request.
+    #[total]
+    pub fn new(count: u32) -> Album {
+        let (mut marks, mut reused, mut left) = (Vec::new(), Vec::new(), count);
+        while left > 0 {
+            marks.push(Vec::new());
+            reused.push(false);
+            left -= 1;
+        }
+        Album { marks, reused, owing: Vec::new(), held: Vec::new(), asked: None, is_full: false, clock: 0 }
+    }
+
+    /// The pictures in the text of this slot.
+    #[total]
+    pub fn marks(&self, slot: u32) -> &[Mark]
+        ensures { result.now ≡ marks_at self.now slot }
+    {
+        marks_of(self.marks.as_slice(), slot as usize)
+    }
+
+    /// How much of each slot a prompt with these pictures may use, if it may use `limits` without them.
+    #[total]
+    pub fn limits(&self, chunk: u32, marks: &[Mark], prompt: u32, limits: &[u32]) -> Vec<u32>
+        requires { 0 < chunk }
+        ensures long { length result ≡ length limits.now }
+        ensures fewer { (slot : ℕ) → get_or result slot 0 ≤ get_or limits.now slot 0 }
+        ensures same {
+            Ordered 0 marks.now → ((slot : ℕ) → Ordered 0 (marks_at self.now slot))
+            → Limited chunk self.now.marks marks.now result
+        }
+    {
+        limited(chunk, self.marks.as_slice(), marks, prompt, limits)
+    }
+
+    // ## Requests come and go
+
+    #[total]
+    fn put(&mut self, slot: u32, marks: Vec<Mark>, reused: bool) {
+        if (slot as usize) < self.marks.len() {
+            self.marks[slot as usize] = marks;
+        }
+        if (slot as usize) < self.reused.len() {
+            self.reused[slot as usize] = reused;
+        }
+    }
+
+    /// A request has got a slot. It has `kept` rows from others, or waits for them.
+    #[total]
+    pub fn begins(&mut self, slot: u32, id: u64, waits: bool, kept: u32, pictures: Vec<Picture>) {
+        self.put(slot, marks_in(pictures.as_slice()), !waits && kept > 0);
+        let left = if waits { pictures } else { needed(pictures, kept) };
+        if left.len() > 0 {
+            self.owing.push(Owing { slot, id, waits, left });
+        }
+    }
+
+    /// A request that has waited in the slot `before` begins anew in `slot`, or waits for another one.
+    #[total]
+    pub fn begins_anew(&mut self, before: u32, slot: u32, id: u64, waits: bool, kept: u32) {
+        let mut marks = Vec::new();
+        for &mark in self.marks(before) {
+            marks.push(mark);
+        }
+        if before != slot {
+            self.put(before, Vec::new(), false);
+        }
+        self.put(slot, marks, !waits && kept > 0);
+        let mut at = 0;
+        while at < self.owing.len() {
+            if self.owing[at].id == id {
+                let Owing { left, .. } = self.owing.remove(at);
+                let left = if waits { left } else { needed(left, kept) };
+                if left.len() > 0 {
+                    self.owing.push(Owing { slot, id, waits, left });
+                }
+                return;
+            }
+            at += 1;
+        }
+    }
+
+    /// Forgets what requests need that have no slot any more.
+    #[total]
+    fn tidy(&mut self, engine: &Engine)
+        ensures { length self.new.owing ≤ length self.old.owing }
+        ensures same { self.new.held ≡ self.old.held }
+    {
+        let mut at = 0;
+        while at < self.owing.len() {
+            let Owing { slot, id, .. } = &self.owing[at];
+            let is_there = *slot < engine.memory().count() && match engine.job(*slot) {
+                Some(job) => job.id == *id,
+                None => false,
+            };
+            if is_there {
+                at += 1;
+            } else {
+                self.owing.remove(at);
+            }
+        }
+    }
+
+    // ## Before a pass
+
+    /// The number of a picture, if the mover has it.
+    #[total]
+    fn number_of(&self, key: &Key) -> Option<u32>
+        ensures { result ≡ number_of key.now self.now.held }
+    {
+        for one in self.held.as_slice() {
+            if one.key.is(key) {
+                return Some(one.number);
+            }
+        }
+        None
+    }
+
+    #[total]
+    fn holds(&self, number: u32) -> bool
+        ensures { result ≡ is_named number (names self.now.held) }
+    {
+        for one in self.held.as_slice() {
+            if one.number == number {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The memory of all pictures that the mover has.
+    #[total]
+    fn bytes(&self) -> u64 {
+        let mut all: u64 = 0;
+        for one in self.held.as_slice() {
+            all = all.saturating_add(feature_bytes(one.rows));
+        }
+        all
+    }
+
+    /// Of those that are in no text now, the one that nobody has asked for the longest.
+    #[total]
+    fn oldest(&self, shown: &Shown) -> Option<u32> {
+        let mut found: Option<Held> = None;
+        for &one in self.held.as_slice() {
+            let is_older = match found {
+                Some(other) => one.used < other.used,
+                None => true,
+            };
+            if is_older && !shown.is_placed(one.number) {
+                found = Some(one);
+            }
+        }
+        match found {
+            Some(one) => Some(one.number),
+            None => None,
+        }
+    }
+
+    #[total]
+    fn drop(&mut self, number: u32)
+        ensures { self.new.owing ≡ self.old.owing }
+        ensures names { names self.new.held ≡ unnamed number (names self.old.held) }
+    {
+        let mut kept = Vec::new();
+        for &one in self.held.as_slice() {
+            if one.number != number {
+                kept.push(one);
+            }
+        }
+        self.held = kept;
+    }
+
+    /// A request gets this one now.
+    #[total]
+    fn touch(&mut self, number: u32)
+        ensures { self.new.owing ≡ self.old.owing }
+        ensures names { names self.new.held ≡ names self.old.held }
+    {
+        self.clock = self.clock.saturating_add(1);
+        let mut at = 0;
+        while at < self.held.len() {
+            if self.held[at].number == number {
+                self.held[at].used = self.clock;
+            }
+            at += 1;
+        }
+    }
+
+    /// The first request that lacks a picture and waits for nobody.
+    #[total]
+    fn first(&self) -> Option<usize>
+        ensures {
+            (at : ℕ) → result ≡ Some at
+            → (at < length self.now.owing) × ((one : _) → get_elem? self.now.owing at ≡ Some one → 0 < length one.left)
+        }
+    {
+        let mut at = 0;
+        while at < self.owing.len() {
+            if !self.owing[at].waits && self.owing[at].left.len() > 0 {
+                return Some(at);
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// What the mover gets before the next pass, so that the requests in the slots have their pictures.
+    #[total]
+    pub fn next(&mut self, engine: &Engine, shown: &Shown) -> Step
+        ensures fewer { (id : ℕ) → result ≡ Then.Refuse id → length self.new.owing < length self.old.owing }
+        ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
+    {
+        self.tidy(engine);
+        let Some(at) = self.first() else {
+            return Step::Nothing;
+        };
+        let (slot, mark) = (self.owing[at].slot, self.owing[at].left[0].mark);
+        if let Some(number) = self.number_of(&mark.key) {
+            self.touch(number);
+            self.owing[at].left.remove(0);
+            if self.owing[at].left.len() == 0 {
+                self.owing.remove(at);
+            }
+            return Step::Order(Order::Place { slot, from: mark.start, number });
+        }
+        if self.is_full || self.bytes().saturating_add(feature_bytes(mark.count)) > MOST_HELD {
+            self.is_full = false;
+            let Some(number) = self.oldest(shown) else {
+                let Owing { id, .. } = self.owing.remove(at);
+                return Step::Refuse(id);
+            };
+            self.drop(number);
+            let mut numbers = Vec::new();
+            numbers.push(number);
+            return Step::Order(Order::Discard { numbers });
+        }
+        let mut number = 0;
+        while (shown.has(number) || self.holds(number)) && number < 4294967295 {
+            number += 1;
+        }
+        self.asked = Some(Held { number, key: mark.key, rows: mark.count, used: self.clock });
+        let mut patches = Vec::new();
+        patches.extend_from_copies(self.owing[at].left[0].patches.as_slice());
+        Step::Order(Order::Look { number, high: mark.rows, wide: mark.columns, patches })
+    }
+
+    /// The mover has the picture of the last `Look` now.
+    #[total]
+    pub fn looked(&mut self)
+        ensures { self.new.held ≡ elim self.old.asked [ Some one ↦ self.old.held ++ one ∷ [] | None ↦ self.old.held ] }
+    {
+        if let Some(one) = self.asked {
+            self.held.push(one);
+        }
+        self.asked = None;
+    }
+
+    /// Some rank had no memory for it. There is another try after some other picture has gone.
+    #[total]
+    pub fn refused(&mut self) {
+        self.asked = None;
+        self.is_full = true;
+    }
+
+    /// The memory of the patches of all pictures that have no place yet.
+    #[total]
+    pub fn waiting(&self) -> u64 {
+        let mut all: u64 = 0;
+        for one in self.owing.as_slice() {
+            all = all.saturating_add(patch_memory(one.left.as_slice()));
+        }
+        all
+    }
+
+    // ## Passes
+
+    /// Whether every row of a picture in these parts has that very picture.
+    #[total]
+    pub fn are_whole(&self, shown: &Shown, parts: &[Part], which: &[usize]) -> bool
+        ensures { result ≡ are_whole self.now shown.now.places parts.now which.now }
+    {
+        for &at in which {
+            if at >= parts.len() {
+                return false;
+            }
+            if !self.is_whole(shown, &parts[at]) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn is_whole(&self, shown: &Shown, part: &Part) -> bool
+        ensures { result ≡ is_whole self.now shown.now.places part.now }
+    {
+        let (low, high) = (part.from as u64, part.from as u64 + part.tokens.len() as u64);
+        for mark in self.marks(part.slot) {
+            let is_seen = (mark.start as u64) < high && low < mark.start as u64 + mark.count as u64;
+            if is_seen && !self.is_placed(shown, part.slot, mark) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn is_placed(&self, shown: &Shown, slot: u32, mark: &Mark) -> bool
+        ensures { result ≡ is_placed self.now.held shown.now.places slot mark.now }
+    {
+        match self.number_of(&mark.key) {
+            Some(number) => is_there(shown.places.as_slice(), slot, number, mark),
+            None => false,
+        }
+    }
+
+    /// Whether a pass with these parts runs as if it showed a picture, though it doesn't. The rows of a prompt that
+    /// reuses others then run with the kernels that they would have had if it didn't.
+    #[total]
+    pub fn as_shown(&self, chunk: u32, parts: &[Part], which: &[usize]) -> bool
+        requires { 0 < chunk }
+        ensures { result ≡ as_shown chunk self.now parts.now which.now }
+    {
+        let [at] = which else {
+            return false;
+        };
+        if *at >= parts.len() {
+            return false;
+        }
+        self.part_as_shown(chunk, &parts[*at])
+    }
+
+    #[total]
+    fn part_as_shown(&self, chunk: u32, part: &Part) -> bool
+        requires { 0 < chunk }
+        ensures { result ≡ part_as_shown chunk self.now part.now }
+    {
+        let (slot, marks) = (part.slot as usize, self.marks(part.slot));
+        let reused = slot < self.reused.len() && self.reused[slot];
+        let end = part.from as u64 + part.tokens.len() as u64;
+        if end > 4294967295 {
+            return false;
+        }
+        runs_with_images(marks, chunk, part.from, end as u32, reused) && !overlaps(marks, part.from as u64, end)
+    }
+
+    /// Of which parts something is learned: those that ran alone, but no short one of a text with pictures, whose rows
+    /// ran with other kernels than those of a whole chunk. The parts have the rows too that ran again.
+    #[total]
+    pub fn learned(&self, parts: &[Part], alone: &[bool]) -> Vec<bool>
+        ensures { length result ≡ length alone.now }
+    {
+        let mut all = Vec::new();
+        while all.len() < alone.len() {
+            let at = all.len();
+            let is_short = at < parts.len() && parts[at].tokens.len() <= LONG && self.marks(parts[at].slot).len() > 0;
+            all.push(alone[at] && !is_short);
+        }
+        all
+    }
+}
+
+#[total]
+fn is_there(places: &[Place], slot: u32, number: u32, mark: &Mark) -> bool
+    ensures { result ≡ is_there slot number mark.now places.now }
+{
+    for one in places {
+        if one.slot == slot && one.number == number && one.from == mark.start as u64
+            && one.end == mark.start as u64 + mark.count as u64
+        {
+            return true;
+        }
+    }
+    false
+}

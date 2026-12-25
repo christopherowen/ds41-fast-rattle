@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌
+from Rattle.shown.specs use are_images
+from RattleGenerated.Prelude use ◌&&◌
+from native.Bool use eqb
+from native.List use drop, drop-eq-get_or-cons, get_elem?-eq-get_or, get_or, length, take
+from std.List use List, ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+use Rattle.shown.crate.needs {𝓁} as goal
+
+images-step : (tokens : List ℕ) (at last : ℕ) → at < last → at < length tokens
+    → are_images (take (last - at) (drop at tokens))
+      ≡ (eqb (get_or tokens at 0) 129264 && are_images (take (last - suc at) (drop (suc at) tokens)))
+images-step tokens at last more within =
+    ap (λ rest. are_images (take (last - at) rest)) (drop-eq-get_or-cons tokens at 0 within)
+      ∙ ap (λ n. are_images (take n (get_or tokens at 0 ∷ drop (suc at) tokens))) {y = suc (last - suc at)} (omega only more)
+
+pub are_images-returns-then-tokens-ne129264 : goal.are_images-returns-then-tokens-ne129264-goal
+are_images-returns-then-tokens-ne129264 it =
+    let within : it.loop-at.at < length it.args.tokens.now = omega only (it.if-at-len.is, it.len.ensures.value) in
+    grind (images-step it.args.tokens.now it.loop-at.at it.args.last it.if-at-last.is within,
+      get_elem?-eq-get_or it.args.tokens.now 0 {n = it.loop-at.at} within, it.loop-at.invariant.1)
+
+pub are_images-loop-at-preserved : goal.are_images-loop-at-preserved-goal
+are_images-loop-at-preserved it =
+    let within : it.loop-at.at < length it.args.tokens.now = omega only (it.if-at-len.is, it.len.ensures.value) in
+    grind (images-step it.args.tokens.now it.loop-at.at it.args.last it.if-at-last.is within,
+      get_elem?-eq-get_or it.args.tokens.now 0 {n = it.loop-at.at} within, it.loop-at.invariant.1)

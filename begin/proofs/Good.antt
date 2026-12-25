@@ -45,7 +45,7 @@ clear {has} {slot} good traced source fault = on (has slot source) refl
 
 pub impl-Pasts-ways-returns-clause-lists : goal.impl-Pasts-ways-returns-clause-lists-goal
 impl-Pasts-ways-returns-clause-lists it =
-    subst (λ limits. Lists it.args.self.now it.args.engine.now it.args.prompt it.args.text.now it.args.salt limits
+    subst (λ limits. Lists it.args.self.now it.args.engine.now it.args.prompt it.args.text.now it.args.marks.now it.args.salt limits
         it.within.result) (it.as_slice.ensures.value ∙ it.allowed.ensures.value) it.within.ensures.lists
 
 pub impl-Pasts-ways-returns-clause-sound : goal.impl-Pasts-ways-returns-clause-sound-goal
@@ -74,7 +74,7 @@ impl-Pasts-whole-returns-clause-good it whole is =
     (good, λ has faulty traced. clear {slot = whole.slot} good traced)
   where
     right : (best : Option Offer)
-        → Best_of (Offers_checkpoint it.args.self.now it.args.engine.now it.args.prompt.now it.args.salt
+        → Best_of (Offers_checkpoint it.args.self.now it.args.engine.now it.args.prompt.now it.args.marks.now it.args.salt
             (allowed it.args.self.now.origins.slots it.args.limits.now)
             (max_of 256 (length it.args.prompt.now)) (length it.args.prompt.now)) it.args.engine.now.memory.parked
           (length it.args.engine.now.memory.parked) best

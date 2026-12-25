@@ -1,0 +1,169 @@
+-- Which pictures there are, and where, and what each order changes of it. Start at `give` and `run`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.orders.specs use picture_rows
+from Rattle.orders.types use Order
+from Rattle.share.types use Rows, Work
+from Rattle.shown.types use Picture, Place, Shown
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- One thing of each.
+abbrev pub only : {A : Type 0} → (A → ℕ) → List A → List ℕ
+only _ [] = []
+only of (one ∷ rest) = of one ∷ only of rest
+
+-- ## Pictures
+
+abbrev pub has_picture : (number : ℕ) → List Picture → Bool
+has_picture _ [] = false
+has_picture number (one ∷ rest) = eqb one.number number || has_picture number rest
+
+abbrev pub rows_of : (number : ℕ) → List Picture → ℕ
+rows_of _ [] = 0
+rows_of number (one ∷ rest) = cond (eqb one.number number) one.rows (rows_of number rest)
+
+abbrev pub without : (number : ℕ) → List Picture → List Picture
+without _ [] = []
+without number (one ∷ rest) = cond (eqb one.number number) (without number rest) (one ∷ without number rest)
+
+abbrev pub looked : (number rows : ℕ) → Shown → Option Shown
+looked number rows old = cond (has_picture number old.pictures) none
+    (some (record old { pictures = old.pictures ++ record { number = number; rows = rows } ∷ []; }))
+
+-- Some slot still has a place with it.
+abbrev pub has_place : (number : ℕ) → List Place → Bool
+has_place _ [] = false
+has_place number (one ∷ rest) = eqb one.number number || has_place number rest
+
+abbrev pub thrown : List ℕ → Shown → Option Shown
+thrown [] old = some old
+thrown (number ∷ rest) old = cond (has_picture number old.pictures && not (has_place number old.places))
+    (thrown rest (record old { pictures = without number old.pictures })) none
+
+-- ## Places
+
+abbrev pub no_places : (slot : ℕ) → List Place → Bool
+no_places _ [] = true
+no_places slot (one ∷ rest) = not (eqb one.slot slot) && no_places slot rest
+
+abbrev pub no_shares : List ℕ → List Place → Bool
+no_shares [] _ = true
+no_shares (slot ∷ rest) places = no_places slot places && no_shares rest places
+
+-- Where the last place of a slot ends, or else `before`.
+abbrev pub end_in : (slot before : ℕ) → List Place → ℕ
+end_in _ before [] = before
+end_in slot before (one ∷ rest) = end_in slot (cond (eqb one.slot slot) one.end before) rest
+
+abbrev pub count_in : (slot : ℕ) → List Place → ℕ
+count_in _ [] = 0
+count_in slot (one ∷ rest) = cond (eqb one.slot slot) 1 0 + count_in slot rest
+
+abbrev pub rows_in : (slot : ℕ) → List Place → ℕ
+rows_in _ [] = 0
+rows_in slot (one ∷ rest) = cond (eqb one.slot slot) (one.end - one.from) 0 + rows_in slot rest
+
+-- Its last row is in the longest text, and not all of its rows are there already. It comes after the slot's other ones.
+abbrev pub place_fits : (slot from_ rows length : ℕ) → List Place → Bool
+place_fits slot from_ rows length places =
+    leb (from_ + rows) 1048576 && (ltb length (from_ + rows) && (leb (end_in slot 0 places) from_
+      && (ltb (count_in slot places) 32 && leb (rows_in slot places) (16384 - rows))))
+
+abbrev pub placed : (slot from_ number length : ℕ) → Shown → Option Shown
+placed slot from_ number length old =
+    let rows = rows_of number old.pictures in
+    cond (has_picture number old.pictures && (leb rows 16384 && place_fits slot from_ rows length old.places))
+      (some (record old {
+        places = old.places ++ record { slot = slot; from = from_; end = from_ + rows; number = number } ∷ [];
+      })) none
+
+abbrev pub without_slot : (slot : ℕ) → List Place → List Place
+without_slot _ [] = []
+without_slot slot (one ∷ rest) = cond (eqb one.slot slot) (without_slot slot rest) (one ∷ without_slot slot rest)
+
+abbrev pub forgotten : (slot : ℕ) → Shown → Shown
+forgotten slot old = record old { places = without_slot slot old.places }
+
+abbrev pub forget_all : List ℕ → Shown → Shown
+forget_all [] old = old
+forget_all (slot ∷ rest) old = forget_all rest (forgotten slot old)
+
+-- Those of the slot that end after `length`, and all others.
+abbrev pub left_after : (slot length : ℕ) → List Place → List Place
+left_after _ _ [] = []
+left_after slot length (one ∷ rest) =
+    cond (not (eqb one.slot slot) || ltb length one.end) (one ∷ left_after slot length rest) (left_after slot length rest)
+
+abbrev pub ran_part : (slot length : ℕ) → Shown → Shown
+ran_part slot length old = record old { places = left_after slot length old.places }
+
+-- ## Orders
+
+abbrev pub if_so : Bool → Shown → Option Shown
+if_so so shown = cond so (some shown) none
+
+abbrev pub give : Order → (length : ℕ) → Shown → Option Shown
+give (Order.Look number high wide _) _ old = looked number (picture_rows high wide) old
+give (Order.Place slot from_ number) length old = placed slot from_ number length old
+give (Order.Discard numbers) _ old = thrown numbers old
+give (Order.Reset slots) _ old = some (forget_all slots old)
+give (Order.Restore slot _ _) _ old = some (forgotten slot old)
+give (Order.Shorten slots) _ old = some (forget_all (only (λ cut. cut.slot) slots) old)
+give (Order.Fork slot _ branches) _ old =
+    if_so (no_places slot old.places && no_shares (only (λ one. one.slot) branches) old.places) old
+give (Order.Draft _ slots) _ old = if_so (no_shares (only (λ one. one.slot) slots) old.places) old
+give (Order.Run _ _ _) _ _ = none
+give (Order.RunScored _ _ _) _ _ = none
+give _ _ old = some old
+
+-- ## Passes
+
+abbrev pub are_images : List ℕ → Bool
+are_images [] = true
+are_images (token ∷ rest) = eqb token 129264 && are_images rest
+
+abbrev pub end_of : Rows → ℕ
+end_of part = part.from + length part.tokens
+
+abbrev pub overlaps : Rows → Place → Bool
+overlaps part one = eqb one.slot part.slot && (ltb one.from (end_of part) && ltb part.from one.end)
+
+-- The part has rows of a picture.
+abbrev pub shows : Rows → List Place → Bool
+shows _ [] = false
+shows part (one ∷ rest) = overlaps part one || shows part rest
+
+-- The tokens from one position of the text to before another one.
+abbrev pub between : Rows → (from_ end : ℕ) → List ℕ
+between part from_ end = take (end - part.from - (from_ - part.from)) (drop (from_ - part.from) part.tokens)
+
+-- The rows that a place covers have the token of a picture.
+abbrev pub all_shown : Rows → List Place → Bool
+all_shown _ [] = true
+all_shown part (one ∷ rest) =
+    (not (overlaps part one) || are_images (between part one.from (cond (ltb one.end (end_of part)) one.end (end_of part))))
+    && all_shown part rest
+
+-- A slot that writes has no picture to come. A pass that shows one has nothing else in it, and isn't told to run as if.
+abbrev pub fits_part : (as_shown writes alone : Bool) → List Place → Rows → Bool
+fits_part as_shown writes alone places part = cond writes (not as_shown && no_places part.slot places)
+    (cond (shows part places) (alone && (not as_shown && all_shown part places)) true)
+
+abbrev pub fits_parts : (as_shown writes alone : Bool) → List Place → List Rows → Bool
+fits_parts _ _ _ _ [] = true
+fits_parts as_shown writes alone places (part ∷ rest) =
+    fits_part as_shown writes alone places part && fits_parts as_shown writes alone places rest
+
+abbrev pub ran_parts : List Rows → Shown → Shown
+ran_parts [] old = old
+ran_parts (part ∷ rest) old = ran_parts rest (ran_part part.slot (end_of part) old)
+
+-- Only the last layers end a pass for its places.
+abbrev pub run : (as_shown : Bool) → Work → Shown → Option Shown
+run as_shown work old = cond (fits_parts as_shown (eqb work.kind 2) (eqb (length work.parts) 1) old.places work.parts)
+    (some (cond (eqb work.to 40) (ran_parts work.parts old) old)) none

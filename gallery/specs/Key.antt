@@ -2,7 +2,8 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.digest.specs use sha256
+from Rattle.digest.specs use Holds, sha256
+from Rattle.gallery.types use key-Making as Making
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
@@ -23,3 +24,7 @@ pub record Collision : Type 0 where
   pub other : List ℕ
   pub differ : one ≢ other
   pub hashes : sha256 one ≡ sha256 other
+
+-- The key in the making is that of these weights, and of a file that begins with these bytes.
+abbrev pub Makes : Making → (weights before : List ℕ) → Type 0
+Makes now weights before = Holds now.hash (message weights before)
