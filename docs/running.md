@@ -421,10 +421,10 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
-   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only. If it
+   (`DS41_SPEC_K=0`). This is the comparison that counts, and [four Sparks have made it](../README.md#on-four-sparks). If it
    isn't the same, the digests below find the first layer that differs.
 5. **Then** how fast it is. Before 4 there is no point in it.
-6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
+6. **Do long prompts that begin alike work?** They bring two orders that nothing else does.
    [Below](#long-prompts-that-begin-alike) is how to see them.
 
 ### Long prompts that begin alike

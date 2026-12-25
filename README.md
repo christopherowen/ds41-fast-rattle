@@ -4,14 +4,15 @@ A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA en
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
 function states what it does, and the build fails unless a proof shows that it does that.
 
-**It runs on four Sparks at a switch, with the real weights and for plain text, since 25 December 2026.** At temperature 0
-[it gives the same answers as ds41-fast without drafts](#on-four-sparks), and both have the same numbers after each layer.
-It is slower than ds41-fast so far. That was c0ad21c1. The engine's drafts and `/v1/responses` came after that, and haven't
-run on a Spark yet. What isn't there: the engine's trees of drafts, its pictures, and answers by a grammar. In a ring of
-cables it has only run with stand-ins.
+**It runs on four Sparks at a switch, with the real weights, since 25 December 2026**: chats, completions and
+`/v1/responses`, with the engine's drafts. At temperature 0 [it gives the same answers as ds41-fast](#on-four-sparks), and both
+have the same numbers after each layer. It is slower than ds41-fast so far. What isn't there: the engine's trees of drafts,
+its pictures, and answers by a grammar. In a ring of cables it has only run with stand-ins.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
-repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
+repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
+to 4. That is repaired too, and the tests see such places now. [What each check can't see](mover/README.md#what-each-check-cant-see)
+says how this could go unnoticed.
 
 What there is:
 
@@ -93,7 +94,7 @@ What there is:
 | `grammar` | Follows an answer byte by byte, and takes a byte exactly if some right text goes on like that. So it never gets stuck, and an answer that is complete is right | Proved |
 | `masks` | Which tokens may come next in such an answer: exactly those after which it can still be completed, and the end only when it is complete. Also after a few drafts, and as a message for the other ranks | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 577 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide. ds41-fast launches [614](kernels/launched.txt), and can reach 612 of them. Of the other 35, 34 belong to the experts and still have to pass their tests. The last one does nothing, so there is nothing to compare. A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
+| `kernels` | 1,251 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
 | `gallery` | Which images' features are kept for the next request, within a limit that follows the free memory, and which rows of an earlier prompt with images can be used again. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |
@@ -131,23 +132,40 @@ and that is tested, but the proof about its machine code doesn't cover it. The p
 ## On four Sparks
 
 On 25 December 2026 four Sparks at a switch ran this and ds41-fast at `d29e908` one after the other: driver 580.196.07, kernel
-7.0.0-1027-nvidia, the packs of version 1214, 8 slots, 1,048,576 tokens, no drafts (`DS41_SPEC_K=0`), temperature 0. Both had
-the [digests](tests/digests/README.md) of each layer. ds41-fast kept no prompts (`DS41_PREFIX_PARK=0`), and this one did.
+7.0.0-1027-nvidia, the packs of version 1214, 8 slots, 1,048,576 tokens, temperature 0. Both had the
+[digests](tests/digests/README.md) of each layer. This one had its drafts. ds41-fast ran without them (`DS41_SPEC_K=0`) and kept
+no prompts (`DS41_PREFIX_PARK=0`): that is what one token at a time gives, and drafts must not change it.
 
 | | Real weights | Made-up weights |
 | :--- | :--- | :--- |
 | Answers, whole | 56 of 56 the same | 90 of 90 the same |
-| One client: prompts from 1 to 8,000 tokens (made-up: 16,000), and what follows them | Each row that has a digest is the same after each layer, on each rank | The same |
-| 4 and 8 clients at once (made-up: 2, too) | The answers are the same. Rows were only compared if both programs ran that prompt alone in a pass, and these are the same | The same |
-| [Long prompts that begin alike](docs/running.md#long-prompts-that-begin-alike), of 8,001 to 9,204 tokens | 8 of 8 answers the same, with 2,816 to 8,001 tokens reused in four of them. Each row that ds41-fast has a digest of is the same here | not run |
-| From `start.sh` to the first answer | 40 and 42 seconds | 33 seconds |
+| `/v1/responses`: the same chats, whole and as a stream, and a second question that goes on from a stored answer | 25 of 25 the same as in the chat | not run |
+| Rows that both have a digest of, after each layer and on each rank: one client with prompts from 1 to 8,000 tokens (made-up: 16,000), then 4 and 8 clients at once (made-up: 2, too) | The same | The same, in 2,800 passes |
+| [Long prompts that begin alike](docs/running.md#long-prompts-that-begin-alike), of 8,001 to 9,204 tokens | 8 of 8 answers the same, with 2,816 to 8,001 tokens reused in four of them | not run |
+| From `start.sh` to the first answer | 40 seconds | 40 seconds |
+| Drafts that the model took | 3,685 of 5,406 | None, as it should be: nobody can guess what random weights say |
 
-The engine was 47e620e7…, the mover with digests 38dbb8f8…. `tests/digests/all.py` compared the rows. What this doesn't show:
+The engine was 49d27604…, the mover with digests 7e136d3f…, both of e7639c30. `tests/digests/all.py` compared the rows. Without
+drafts c0ad21c1 had gone through the same before. What this doesn't show:
 
 - Rows that have [no digest](tests/digests/README.md#what-it-doesnt-see): those of passes with more than one slot, and all but a
-  rank's last 128 in a pass.
-- How fast it is. It is slower than ds41-fast without drafts, mostly between two passes, and ds41-fast is faster still with drafts.
+  rank's last 128 in a pass. With drafts a pass has several rows, so fewer passes have a partner in the other log.
+- How fast it is. It is slower than ds41-fast, mostly between two passes.
+- Drafts at a temperature above 0.
 - A ring of cables, more than 8 slots, hours of work, and a kernel with pages of 64 KiB. These four had 4 KiB.
+
+### The kernels on a GPU
+
+`tests/ptx/card.py` launched 1,221 kernels on one Spark in 4,743 of the tests' cases, with the machine code of ds41-fast's library
+and of the mover. 4,641 cases gave the same bytes. In 88 ds41-fast differed from itself in a second run. The other 14 are no faults:
+
+- 7 have a `nan` on both sides with other bits, or a runner-up that depends on which thread comes first. Over 25 runs both programs
+  gave one of the same two.
+- 4 say which of two broken rows was reported, and that is the one that comes last.
+- 3 have other numbers in rows that both programs have added up already and thrown out of the cache. Their sums are the same.
+
+Not in this test are 15 kernels that read by tensor maps, since the tests make theirs for the interpreter, 14 that scan the
+model's head, since their tests only run a few blocks, and one that does nothing.
 
 ## What was checked
 
@@ -359,7 +377,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
 - The arithmetic of 28 of those kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
-  references in `kernels` say. That isn't the comparison with the C++ kernels on a GPU, which hasn't been run.
+  references in `kernels` say. [That comparison](#the-kernels-on-a-gpu) came later.
 - Each ported kernel against the C++ one, by running the PTX of both on the CPU: [tests/ptx](tests/ptx). Both write the same
   bytes, also where the assembler is free to round a sum in one of two ways. In the Rust one, a flag or a
   barrier orders any two accesses that could race. It orders memory at least as strictly as the C++, and waits for the kernel
@@ -519,9 +537,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
-Not checked: anything on a DGX Spark. The processor was emulated in each of these, and no kernel has run on a GPU.
-What a trace of calls can't show is which numbers the kernels then make of them. The same prompt has to go through ds41-fast
-and the port on four Sparks for that, before anybody trusts an answer.
+None of these ran on a DGX Spark. The processor was emulated in each, and the drivers and cards were stand-ins. What a trace of
+calls can't show is which numbers the kernels then make of them. [Four Sparks](#on-four-sparks) showed that.
 
 ## Building
 

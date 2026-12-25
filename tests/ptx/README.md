@@ -204,4 +204,8 @@ tests/ptx/card.py libds41_fast.so mover /tmp/prefill --only pack_entries        
 bytes behind each one, which have to stay as they are. If a kernel differs from itself in a second run, it says that instead.
 Tests with tensor maps are left out so far, since theirs are made for the interpreter, and it says how many. So `ring`, `head` and
 much of `moe` need the engine's digests (`tests/digests`). A difference isn't always a fault: some buffers hold what only one side
-writes, and `ptx.py` knows from the test which bytes don't count, while this doesn't.
+writes, and `ptx.py` knows from the test which bytes don't count, while this doesn't. A kernel may also throw lines out of the cache
+that nobody reads again (`discard`), and then they hold what was in memory before, or not. [Four Sparks](../../README.md#the-kernels-on-a-gpu)
+says what came of it.
+
+A kernel that the GPU stops ends `card.py`, with its name. Take it out with `--without`, and go on.

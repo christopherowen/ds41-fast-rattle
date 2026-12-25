@@ -276,6 +276,12 @@ The day before, `down` had got the starts of 384 experts, and it takes the end o
 ds41-fast passes no lengths, so the rule had the mover's. A launch contract can refuse this, or a run of the kernel with
 the slices that the mover gives it, as `bells` does.
 
+And the first pass with drafts stopped the GPUs of all four Sparks with `CUDA_ERROR_MISALIGNED_ADDRESS`. `first_layers_8_early`
+fills an array of scales with 16 bytes at once, and had declared it for 4. So did three more kernels beside it. The interpreter of
+`tests/ptx` took the arrays in their order, and there this one lay at a multiple of 16 by luck. Now it puts each array at the least
+lucky place that its alignment allows, and `widths.py` finds such an array without running anything. `card.py` had stopped at
+all four within a second on one Spark, had it been run before.
+
 So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
 four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
 `pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
@@ -676,7 +682,7 @@ store say that it has no rows, and leaves the Engram out then. Here a rank witho
 memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
 numbers of them. The ring lends it the links between the hosts (`Links`), since the ranks exchange rows over the same
 ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the network:
-[mover-engram](../mover-engram/README.md#how-it-was-checked) says how, and it never ran on a GPU.
+[mover-engram](../mover-engram/README.md#how-it-was-checked) says how. With the tables of the real model it ran on [four Sparks](../README.md#on-four-sparks).
 
 The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
 `engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
