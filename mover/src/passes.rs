@@ -4,11 +4,11 @@
 mod decode;
 pub mod draft_head;
 pub mod graphs;
-mod head;
+pub mod head;
 mod moves;
 pub mod pause;
 mod prompt;
-mod states;
+pub(crate) mod states;
 pub use graphs::GraphGate;
 
 use crate::check;
@@ -49,10 +49,14 @@ pub struct Passes {
 }
 
 impl Passes {
-    pub fn new(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Self> {
+    pub fn new<E>(device: &Device, kernels: &Kernels, weights: &Weights<E>) -> Result<Self> {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
-        let (graphs, head, ended) = (Graphs::default(), Head::new(device)?, device.event("ev_fwd_out")?);
+        let (graphs, head, ended) = (
+            Graphs::default(),
+            Head::new_for_world(device, weights.rank, weights.ranks)?,
+            device.event("ev_fwd_out")?,
+        );
         let draft_head = DraftHead::new(device, kernels, &weights.head)?;
         let mut routes = device.pinned("h_tetris_eids", ROUTED.len() * ROUTES * 6)?;
         routes.values_mut(..)?.fill(u16::MAX);
@@ -107,7 +111,15 @@ fn reply(rows: &[Candidate], scores: bool) -> Result<Answer> {
 }
 
 /// The four streams of each row, from its token. The counts of what the rows choose start at zero too.
-pub fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Result<()> {
+pub fn embed<E>(on: On<'_>, weights: &Weights<E>, pass: &Pass, layers: &mut Layers) -> Result<()> {
+    embed_into(on, weights, pass, &mut layers.rows, &mut layers.attention)
+}
+
+/// Generic version of `embed` that operates directly on `Rows` and `Attention` (for `PagedResident` TP1/TP2).
+pub fn embed_into<E>(
+    on: On<'_>, weights: &Weights<E>, pass: &Pass, rows: &mut crate::layers::Rows,
+    attention: &mut crate::layers::attention::Attention,
+) -> Result<()> {
     let On { kernels, stream, .. } = on;
     let (count, program) = (pass.rows(), &kernels.core.small);
     program.embed_tokens(
@@ -116,13 +128,13 @@ pub fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) ->
         &*pass.read(stream, Part::Tokens)?,
         &*stream.nothing()?,
         &*stream.read(&weights.embed, ..)?,
-        &mut *stream.write(&mut layers.rows.streams, ..count * 4 * HIDDEN)?,
-        &mut *stream.write(&mut layers.rows.weighed, ..count * 4)?,
-        &mut *stream.write(&mut layers.attention.chosen, ..count)?,
-        &mut *stream.write(&mut layers.attention.candidates, ..count)?,
+        &mut *stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?,
+        &mut *stream.write(&mut rows.weighed, ..count * 4)?,
+        &mut *stream.write(&mut attention.chosen, ..count)?,
+        &mut *stream.write(&mut attention.candidates, ..count)?,
         VOCABULARY as u32,
     )?;
-    layers.rows.show_embedded(on, count)
+    rows.show_embedded(on, count)
 }
 
 /// `Order::Experts`. `get_last_tetris_row_eids`, for all rows at once.
@@ -227,14 +239,14 @@ fn scored(rows: &[Candidate]) -> Result<Vec<u32>> {
 }
 
 /// Mark faults at or before the requested position before exchanging candidates.
-fn by_host(
-    on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)],
+fn by_host<E>(
+    on: On<'_>, weights: &Weights<E>, slots: &Slots, head: &Head, asked: &[(usize, u32)],
 ) -> Result<Vec<Candidate>> {
     by_host_for_world(on, weights, slots, head, asked, RANKS)
 }
 
-fn by_host_for_world(
-    on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)], world_size: usize,
+pub(crate) fn by_host_for_world<E>(
+    on: On<'_>, weights: &Weights<E>, slots: &Slots, head: &Head, asked: &[(usize, u32)], world_size: usize,
 ) -> Result<Vec<Candidate>> {
     gather_for_world(
         on.ring,

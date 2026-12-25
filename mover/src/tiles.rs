@@ -172,8 +172,9 @@ pub fn queries_of(
     let On { kernels, stream, .. } = on;
     let (m, n) = (x.rows, heads.len() * HEAD_WIDTH);
     check!(x.columns == QUERY && positions.len() == m, "{} positions for {m} rows of {}", positions.len(), x.columns);
-    check!(heads.end <= HEADS, "there are no heads {heads:?}");
-    let up = Matrix::weights(on, up, HEADS * HEAD_WIDTH, QUERY)?.until(heads.end * HEAD_WIDTH);
+    let up_rows = up.weight.len() / QUERY;
+    check!(heads.end * HEAD_WIDTH <= up_rows, "there are no heads {heads:?} in {up_rows} rows");
+    let up = Matrix::weights(on, up, up_rows, QUERY)?.until(heads.end * HEAD_WIDTH);
     let program = &kernels.prefill.mapped;
     let blocks = [n / 128, high(m)];
     let shape = kernels.two_sharing(blocks, [256, 1], 50048, |shape| program.prepare_mapped_queries(shape))?;
@@ -204,8 +205,9 @@ pub fn join_of(
     let On { kernels, stream, .. } = on;
     let m = x.rows;
     check!(x.columns == groups.len() * COLUMNS, "rows of {} numbers", x.columns);
-    check!(groups.end <= GROUPS, "there are no groups {groups:?}");
-    let join = Matrix::weights(on, join, JOINED, COLUMNS)?.until(groups.end * MADE);
+    let join_rows = join.weight.len() / COLUMNS;
+    check!(groups.end * MADE <= join_rows, "there are no groups {groups:?} in {join_rows} rows");
+    let join = Matrix::weights(on, join, join_rows, COLUMNS)?.until(groups.end * MADE);
     let program = &kernels.prefill.mapped;
     let blocks = [MADE / 256, high(m) * groups.len()];
     let shape = kernels.two_sharing(blocks, [256, 1], 99456, |shape| program.prepare_mapped_codes(shape))?;

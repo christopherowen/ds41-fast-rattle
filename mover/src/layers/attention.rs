@@ -14,16 +14,18 @@ mod whole;
 pub use bounds::Certified;
 
 use super::{Form, Halves, Rows};
+use crate::check;
 use crate::device::{Device, Event, Stream};
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::long::mixes::of;
 use crate::long::{TOP, plan::Batch};
 use crate::memory::{Buffer, Fixed, Read};
-use crate::model::{HEADS, HEAD_WIDTH, QUERY, RANKS, SOURCES};
+use crate::model::{HEADS, HEAD_WIDTH, HIDDEN, QUERY, RANKS, SOURCES, heads_for_world};
 use crate::pass::{Pass, Text};
 use crate::slots::{Slots, TABLE};
-use crate::weights::{Chooser, Layer, Weights};
+use crate::tiles::GROUPS;
+use crate::weights::{self, Chooser, Layer, Weights};
 use few::Few;
 use index::Chosen;
 use search::{Asking, BLOCKS, Places, Search};
@@ -35,6 +37,100 @@ const HEADS_ROW: usize = HEADS * HEAD_WIDTH;
 const JOINED: usize = 8192;
 /// What the scores are scaled by: one over the root of 512.
 const SCORE: f32 = f32::from_bits(0x3d3504f3);
+
+/// Per-rank attention sharding geometry for TP1–TP4, supporting BOTH replicated
+/// (64-head / 8192 o_mid) and rank-sharded (e.g. TP2 32-head / 4096 o_mid) weight packs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Shard {
+    pub own_heads: usize,
+    pub heads_row: usize,
+    pub own_groups: usize,
+    pub part: usize,
+    pub up_head_start: usize,
+    pub sink_head_start: usize,
+    pub join_group_start: usize,
+    pub out_columns: usize,
+    pub out_col_start: usize,
+}
+
+impl Shard {
+    pub(super) fn of(rank: usize, ranks: usize, own: &weights::Attention) -> Result<Self> {
+        Self::from_dims(rank, ranks, own.up.weight.len(), own.sink.len(), own.join.weight.len(), own.out.weight.len())
+    }
+
+    fn from_dims(
+        rank: usize, ranks: usize, up_weight_len: usize, sink_len: usize, join_weight_len: usize, out_weight_len: usize,
+    ) -> Result<Self> {
+        let own_heads = heads_for_world(rank, ranks)
+            .ok_or_else(|| Error::new(format!("invalid attention (rank={rank}, ranks={ranks})")))?;
+        let mut head_offset = 0usize;
+        for r in 0..rank {
+            head_offset += heads_for_world(r, ranks).unwrap_or(0);
+        }
+        let own_groups = own_heads / (HEADS / GROUPS);
+        let group_offset = head_offset / (HEADS / GROUPS);
+        let part = own_groups * (JOINED / GROUPS);
+        let part_offset = group_offset * (JOINED / GROUPS);
+        let heads_row = own_heads * HEAD_WIDTH;
+
+        let up_rows = up_weight_len / QUERY;
+        let up_head_start = if up_rows == HEADS * HEAD_WIDTH {
+            head_offset
+        } else {
+            check!(
+                up_rows == heads_row,
+                "wq_b rows {up_rows} matches neither full {} nor sharded {heads_row}",
+                HEADS * HEAD_WIDTH
+            );
+            0
+        };
+
+        let sink_head_start = if sink_len == HEADS {
+            head_offset
+        } else {
+            check!(
+                sink_len == own_heads,
+                "attn_sink len {sink_len} matches neither full {HEADS} nor sharded {own_heads}"
+            );
+            0
+        };
+
+        let join_cols = HEADS / GROUPS * HEAD_WIDTH;
+        let join_rows = join_weight_len / join_cols;
+        let join_group_start = if join_rows == JOINED {
+            group_offset
+        } else {
+            check!(
+                join_rows == part,
+                "wo_a rows {join_rows} matches neither full {JOINED} nor sharded {part}"
+            );
+            0
+        };
+
+        let out_total_cols = out_weight_len / HIDDEN;
+        let (out_columns, out_col_start) = if out_total_cols == JOINED {
+            (JOINED, part_offset)
+        } else {
+            check!(
+                out_total_cols == part,
+                "wo_b cols {out_total_cols} matches neither full {JOINED} nor sharded {part}"
+            );
+            (part, 0)
+        };
+
+        Ok(Self {
+            own_heads,
+            heads_row,
+            own_groups,
+            part,
+            up_head_start,
+            sink_head_start,
+            join_group_start,
+            out_columns,
+            out_col_start,
+        })
+    }
+}
 
 /// What attention has on the GPU for itself, such as `d_q_local` and `d_comp_topk`.
 pub struct Attention {
@@ -168,7 +264,7 @@ fn speeds() -> [f32; 2 * SPEEDS] {
 }
 
 impl Attention {
-    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+    pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
             few: Few::new(device, on, weights)?,
@@ -315,8 +411,8 @@ impl Attention {
     /// of its own rows, and the ring takes them to the others on `side.comm`. `run_kv_source_write` of
     /// `24_engram_kv_write.cuh`.
     #[allow(clippy::too_many_arguments)]
-    pub fn compress_batch(
-        &self, on: On<'_>, layer: &Layer, number: usize, batch: &Batch, slots: &mut Slots, pass: &mut Pass,
+    pub fn compress_batch<E>(
+        &self, on: On<'_>, layer: &Layer<E>, number: usize, batch: &Batch, slots: &mut Slots, pass: &mut Pass,
         rows: &mut Rows,
     ) -> Result<()> {
         let (all, own) = (batch.rows.clone(), batch.own.start);
@@ -354,8 +450,8 @@ impl Attention {
 
     /// Reads `rows.codes` with `rows.scales`, and leaves the sum over all ranks in `rows.output`.
     /// `run_attention_sublayer`.
-    pub fn run(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    pub fn run<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         match half.form {
             Form::Many => self.run_whole(on, half, weights, slots, pass, rows),
@@ -367,9 +463,9 @@ impl Attention {
     /// Compresses some rows of the pass for all layers from `TRIMS` on, whatever these go on with. This rank has its
     /// own ones in `input`: all, or a block if they are in blocks. `run_kv_source_write` of layer 20.
     #[allow(clippy::too_many_arguments)]
-    pub fn compress(
-        &mut self, on: On<'_>, which: Range<usize>, form: Form, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
-        rows: &mut Rows,
+    pub fn compress<E>(
+        &mut self, on: On<'_>, which: Range<usize>, form: Form, weights: &Weights<E>, slots: &mut Slots,
+        pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         const TRIMS: usize = super::plan::TRIMS;
         let layer = &weights.layers[TRIMS];
@@ -394,4 +490,42 @@ fn from_zero(texts: Vec<Text>, start: usize) -> Vec<(usize, Range<usize>)> {
 
 fn speeds_of<'a>(speeds: &'a Fixed<f32>, on: &Stream, layer: usize) -> Result<Read<'a, f32>> {
     on.read(speeds, if layer < SOURCES[0] { 0..SPEEDS } else { SPEEDS..2 * SPEEDS })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shard_geometry_replicated_and_sharded_tp1_to_tp4() {
+        let join_cols = (HEADS / GROUPS) * HEAD_WIDTH;
+        // TP2 sharded (Odin + Mimir live pack): 32 heads, wq_b [16384, 1280], sink [32], wo_a [4096, 4096], wo_b [5120, 4096].
+        for rank in 0..2 {
+            let s = Shard::from_dims(rank, 2, 16384 * QUERY, 32, 4096 * join_cols, HIDDEN * 4096).unwrap();
+            assert_eq!(s.own_heads, 32);
+            assert_eq!(s.heads_row, 16384);
+            assert_eq!(s.own_groups, 4);
+            assert_eq!(s.part, 4096);
+            assert_eq!(s.up_head_start, 0);
+            assert_eq!(s.sink_head_start, 0);
+            assert_eq!(s.join_group_start, 0);
+            assert_eq!(s.out_columns, 4096);
+            assert_eq!(s.out_col_start, 0);
+        }
+        // TP2 replicated: 64 heads in pack, rank 1 slices offsets 32 / 4 / 4096.
+        let r1 = Shard::from_dims(1, 2, HEADS * HEAD_WIDTH * QUERY, HEADS, JOINED * join_cols, HIDDEN * JOINED).unwrap();
+        assert_eq!((r1.own_heads, r1.up_head_start, r1.sink_head_start, r1.join_group_start, r1.out_columns, r1.out_col_start),
+            (32, 32, 32, 4, 8192, 4096));
+        // TP4 replicated: bit-identical to original TP4 offsets.
+        for rank in 0..4 {
+            let s = Shard::from_dims(rank, 4, HEADS * HEAD_WIDTH * QUERY, HEADS, JOINED * join_cols, HIDDEN * JOINED).unwrap();
+            assert_eq!((s.own_heads, s.part, s.up_head_start, s.sink_head_start, s.join_group_start, s.out_columns, s.out_col_start),
+                (16, 2048, rank * 16, rank * 16, rank * 2, 8192, rank * 2048));
+        }
+        // TP3 sharded: 24, 24, 16 heads.
+        let tp3_r2 = Shard::from_dims(2, 3, 16 * HEAD_WIDTH * QUERY, 16, 2048 * join_cols, HIDDEN * 2048).unwrap();
+        assert_eq!((tp3_r2.own_heads, tp3_r2.own_groups, tp3_r2.part, tp3_r2.out_columns), (16, 2, 2048, 2048));
+        // Invalid pack dimension fails closed.
+        assert!(Shard::from_dims(0, 2, 1234 * QUERY, 32, 4096 * join_cols, HIDDEN * 4096).is_err());
+    }
 }

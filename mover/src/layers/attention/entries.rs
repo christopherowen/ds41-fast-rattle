@@ -81,8 +81,8 @@ impl Attention {
     /// have kernels for a few rows. While drafts of theirs may be taken back, the slot also keeps the first token of
     /// each pair, and what branches have in common goes to the pages of each.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn compress_whole(
-        &self, on: On<'_>, layer: &Layer, number: usize, which: Range<usize>, input: usize, slots: &mut Slots,
+    pub(super) fn compress_whole<E>(
+        &self, on: On<'_>, layer: &Layer<E>, number: usize, which: Range<usize>, input: usize, slots: &mut Slots,
         pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let making = Making::new(on, layer, number, which, self.speeds_of(on.stream, number)?)?;
@@ -98,8 +98,8 @@ impl Attention {
     /// The same if each rank has a block of the rows in `rows.input`, from `input` on. The ring takes what it makes of
     /// them to the others, and that is `beside` the kernels if there are some that don't wait for it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn compress_shared(
-        &self, on: On<'_>, layer: &Layer, number: usize, which: Range<usize>, rank: usize, input: usize, beside: bool,
+    pub(super) fn compress_shared<E>(
+        &self, on: On<'_>, layer: &Layer<E>, number: usize, which: Range<usize>, rank: usize, input: usize, beside: bool,
         slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let making = Making::new(on, layer, number, which, self.speeds_of(on.stream, number)?)?;
@@ -202,8 +202,8 @@ impl Pairs {
 }
 
 impl<'a> Making<'a> {
-    fn new(
-        on: On<'a>, layer: &'a Layer, number: usize, rows: Range<usize>, speeds: Read<'a, f32>,
+    fn new<E>(
+        on: On<'a>, layer: &'a Layer<E>, number: usize, rows: Range<usize>, speeds: Read<'a, f32>,
     ) -> Result<Self> {
         let compressor = layer.compressor.as_ref();
         let compressor = compressor.ok_or_else(|| Error::new(format!("layer {number} makes no entries")))?;

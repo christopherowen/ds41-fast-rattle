@@ -76,8 +76,8 @@ fn part(rows: &Rows, start: usize, which: &Range<usize>, bytes: usize) -> Range<
 
 impl Attention {
     /// From this rank's rows in `rows.codes` and `rows.input` to those in `rows.attended`.
-    pub(super) fn run_shared(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    pub(super) fn run_shared<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (layer, own) = (&weights.layers[half.layer], Own::new(&half, weights.rank)?);
@@ -131,8 +131,8 @@ impl Attention {
 
     /// Each rank does all heads of its own rows.
     #[allow(clippy::too_many_arguments)]
-    fn all_heads(
-        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer, slots: &mut Slots, pass: &mut Pass,
+    fn all_heads<E>(
+        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer<E>, slots: &mut Slots, pass: &mut Pass,
         rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, side, ring } = on;
@@ -202,8 +202,8 @@ impl Attention {
     /// Each own row chooses its entries. If later layers have all rows again, the ranks tell each other. Returns which
     /// rows of the pass these are, and where their choice is.
     #[allow(clippy::too_many_arguments)]
-    fn choose_shared(
-        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer, between: Range<usize>, slots: &mut Slots,
+    fn choose_shared<E>(
+        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer<E>, between: Range<usize>, slots: &mut Slots,
         pass: &Pass, rows: &mut Rows,
     ) -> Result<(Range<usize>, To)> {
         let (number, kept) = (half.layer, half.first..half.end);
@@ -469,8 +469,8 @@ impl Attention {
 
     /// The ranks give each other what their rows' queries are made of, and each does a quarter of the heads for all.
     #[allow(clippy::too_many_arguments)]
-    fn own_heads(
-        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer, slots: &mut Slots, pass: &mut Pass,
+    fn own_heads<E>(
+        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer<E>, slots: &mut Slots, pass: &mut Pass,
         rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
@@ -541,8 +541,9 @@ impl Attention {
 
     /// Each rank chooses for its own rows, and then all know the entries of all rows.
     #[allow(clippy::too_many_arguments)]
-    fn choose_and_tell(
-        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer, slots: &mut Slots, pass: &Pass, rows: &mut Rows,
+    fn choose_and_tell<E>(
+        &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer<E>, slots: &mut Slots, pass: &Pass,
+        rows: &mut Rows,
     ) -> Result<()> {
         let On { stream, ring, .. } = on;
         check!(own.spread == Spread::Blocks, "layer {} has fourths that don't know their entries", half.layer);

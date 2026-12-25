@@ -165,8 +165,8 @@ impl Head {
 
     /// Finds this rank's best token of the first `count` rows of `input`. In decode passes the ranks `share` the bounds
     /// of the best scores, so that fewer tokens are left. `run_lmhead_g16`.
-    pub fn choose(
-        &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
+    pub fn choose<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
         share: bool,
     ) -> Result<()> {
         self.choose_for_world(on, weights, input, pass, faults, count, share, self.world_size)
@@ -177,8 +177,8 @@ impl Head {
     ///
     /// Fails closed on any invalid `(rank, world_size)` or mismatched weight/scratch buffer shapes.
     #[allow(clippy::too_many_arguments)]
-    pub fn choose_for_world(
-        &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
+    pub fn choose_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
         share: bool, world_size: usize,
     ) -> Result<()> {
         let head_rows = head_rows_for_world(weights.rank, world_size).ok_or_else(|| {
@@ -233,8 +233,8 @@ impl Head {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn choose_some(
-        &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults,
+    fn choose_some<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, input: &Buffer<u16>, pass: &Pass, faults: &Faults,
         which: Range<usize>, share: bool, world_size: usize, head_rows: usize,
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;

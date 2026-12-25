@@ -129,6 +129,11 @@ impl Rows {
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let large = Large::new(device, on, weights, most)?;
         let most = (most + 3).next_multiple_of(4);
+        let heads_row = crate::model::heads_for_world(weights.rank, weights.ranks)
+            .unwrap_or(crate::model::HEADS / RANKS)
+            * crate::model::HEAD_WIDTH;
+        let code_width = heads_row.max(8192);
+        let scale_width = (code_width / crate::model::SCALED).max(256);
         Ok(Self {
             large,
             digests: None,
@@ -154,8 +159,8 @@ impl Rows {
             attended: device.zeros("d_sub_out_bf16", (most + 3) / RANKS * HIDDEN)?,
             made: device.zeros("d_sub_out_band_bf16", (most + 3) / RANKS * HIDDEN)?,
             // Attention joins heads here, which are wider than a row.
-            codes: device.zeros("d_act_fp8", most * 8192)?,
-            scales: device.zeros("d_act_scale", most * 256)?,
+            codes: device.zeros("d_act_fp8", most * code_width)?,
+            scales: device.zeros("d_act_scale", most * scale_width)?,
             quarter: device.zeros("d_sharded_ag_tx", plan::FEW * MADE / RANKS)?,
             quarters: device.zeros("d_sharded_ag_buf", plan::FEW * MADE)?,
             shared: device.zeros("d_q_local", most * SHARED_ROW + SHARED_SCORES)?,
