@@ -625,7 +625,7 @@ timed there.
 
 ## Which cuda-oxide
 
-`upstreams.json` has the commit: `06dbe7a` of the branch `requires-grid` in our fork. The kernels need these of its commits,
+`upstreams.json` has the commit: `a3de5ad` of the branch `inline-closures` in our fork. The kernels need these of its commits,
 which NVIDIA's `main` doesn't have:
 
 | What | Why |
@@ -634,6 +634,7 @@ which NVIDIA's `main` doesn't have:
 | `.sys` on updates of system scope, and `convert::cvt_f32_bf16` | The network cards and the CPU read these words, and the instruction is that of the C++ |
 | `CUDA_OXIDE_PTX_VERSION`, `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
+| A closure without an attribute is always inlined | As a call it reads what it captures through local memory. 17 kernels had such calls, and `project_twice_narrow` took seven times as long as the kernel that it ports. `tests/ptx/calls.py` finds them |
 
 **Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
 `unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks

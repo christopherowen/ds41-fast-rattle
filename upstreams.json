@@ -16,7 +16,7 @@
   },
   "cuda-rust": {
     "url": "https://github.com/christopherowen/cuda-rust",
-    "revision": "06dbe7a399c86e27b15b528336243a2d6688fbc5",
-    "use": "cuda-oxide, which compiles the kernels, with our proof rules for mma, for indices of several digits, for writes after a barrier, for lanes that have to meet, with cubins in the program, and with contracts that name the number of blocks."
+    "revision": "a3de5adfd6c619872c91ee69d6e733621785795f",
+    "use": "cuda-oxide, which compiles the kernels, with our proof rules for mma, for indices of several digits, for writes after a barrier, for lanes that have to meet, with cubins in the program, with contracts that name the number of blocks, and with closures that are always inlined."
   }
 }

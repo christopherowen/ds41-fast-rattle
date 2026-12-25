@@ -10,11 +10,11 @@ description = "ds41-fast's CUDA kernels in Rust, built by NVIDIA's cuda-oxide."
 exclude = ["target"]
 
 # cuda-oxide from our fork, whose commits over NVIDIA's let `verify` prove more kernels, such as one that has `mma`, let
-# contracts name the number of blocks (`grid.x`), and embed machine code (`CUDA_OXIDE_EMBED`).
+# contracts name the number of blocks (`grid.x`), inline closures, and embed machine code (`CUDA_OXIDE_EMBED`).
 # cargo-oxide builds its compiler from the same checkout. Make it once, and again after `cargo clean`:
 #
-#   git clone --branch requires-grid https://github.com/christopherowen/cuda-rust.git ../target/cuda-rust
-#   git -C ../target/cuda-rust checkout 06dbe7a399c86e27b15b528336243a2d6688fbc5
+#   git clone --branch inline-closures https://github.com/christopherowen/cuda-rust.git ../target/cuda-rust
+#   git -C ../target/cuda-rust checkout a3de5adfd6c619872c91ee69d6e733621785795f
 [dependencies]
 ds41-common = { path = "../common" }
 cuda-core = { path = "../target/cuda-rust/cuda-core" }
