@@ -133,7 +133,8 @@ impl Slabs {
     }
 
     /// Whether it is of any use to ask `wanted` and `fewer` for a request that lacks at least `must` pages. It isn't if all
-    /// slabs have memory, or if as many as it needs were refused.
+    /// slabs have memory, or if as many as it needs were refused. The contract speaks of a no only. A yes may be wrong on
+    /// purpose: then the request is planned once more than it had to be, and nothing else happens.
     #[total]
     pub fn may_get(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> bool
         ensures {

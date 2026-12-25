@@ -46,15 +46,11 @@
 ----
         let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
 =>
-        let least = choose(backing, pages, must, 0).len();
-----
-        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
-=>
         let least = if must == 0 { 1 } else { choose(backing, pages, must, 1).len() };
 ----
         choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
 =>
-        choose(backing, pages, 1, 0).len() > 1 && self.allows(least, free)
+        choose(backing, pages, 0, 0).len() > 0 && self.allows(least, free)
 ----
         choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
 =>

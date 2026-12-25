@@ -104,7 +104,7 @@ let mut room: u32 = 8;
 ----
 at = if at > step { at - step } else { 0 };
 =>
-at = if at > 128 { at - 128 } else { 0 };
+at = if at > step { at - 128 } else { 0 };
 ----
 let least = if prompt > 2304 { prompt - 2176 } else { 128 };
 =>
@@ -188,7 +188,7 @@ plan.kept >= least / 128 * 128 {
 ----
         let from = if taken > at { taken } else { at };
 =>
-        let from = at;
+        let from = if taken < at { taken } else { at };
 ----
         as_full = false;
 =>
