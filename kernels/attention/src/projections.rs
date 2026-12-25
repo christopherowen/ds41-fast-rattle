@@ -905,7 +905,7 @@ fn multiply_narrow(room: &Narrow, a: Matrix, b: Matrix, d: Matrix, steps: usize)
         thread::sync_threads();
     };
     let mut sums = [[0.0f32; 4]; 4];
-    let mut run = #[inline(always)] |stage: usize, step: usize| {
+    let mut run = |stage: usize, step: usize| {
         if step >= steps {
             return;
         }

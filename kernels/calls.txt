@@ -1,1 +1,2 @@
-# empty
+# Kernels that may call a function, and why. tests/ptx/calls.py reads this: crate, kernel, reason.
+streams patch_angles CUDA's `pow` for doubles is a function, and ds41-fast's kernel calls it as well
