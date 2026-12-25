@@ -9,8 +9,10 @@ ghost {
         Arrives, EntersIf, Greeted, Greets, IsOther, Listening, Listens, Meets, MeetsWorkers, OpensIf, Reaches,
         StartsAs, Welcomes, hello, hello_bytes
 };
-ghost { from Rattle.links.specs.Frame use MissedBy };
-ghost { from Rattle.links.specs.Talk use Talk, Timely, Waits, address_of, closes, lets_in, makes };
+ghost {
+    from Rattle.links.specs.Talk use
+        State, Stopped, Talk, Timely, Waits, address_of, closes, lets_in, makes, talking
+};
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
 
@@ -81,8 +83,11 @@ fn hears(socket: u32, wanted: &[u32], limit: u64) -> bool
     requires { length wanted.now ≡ 6 }
     always io { Own (Timely limit io.old) io.log }
     ensures io {
-        (came : List ℕ) × Talk socket limit io.old [] came io.new
-        × elim result [ true ↦ came ≡ hello_bytes wanted.now | false ↦ MissedBy limit io.new ⊎ IsOther wanted.now came ]
+        (came : List ℕ) × (state : State) × Talk socket limit io.old [] came io.new state
+        × elim result [
+            true ↦ (came ≡ hello_bytes wanted.now) × (state ≡ talking)
+            | false ↦ Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted.now came)
+        ]
     }
 {
     let shape = Wanted { turn: 0, kind: HELLO, fewest: SIZE, most: SIZE };

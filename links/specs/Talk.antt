@@ -97,8 +97,8 @@ lets_in listener = request "accept4" [ listener, 1, 0x80800 ] [ [ 128, 0, 0, 0 ]
 abbrev pub connects : (socket : ℕ) (address : List ℕ) → SystemRequest
 connects socket address = request "connect" [ socket, 1, 16 ] [ address ]
 
--- The calls that never wait. Every socket is made with `SOCK_NONBLOCK`, so this includes the last three. A `ppoll` that may
--- take no time only looks.
+-- The calls that never wait. Every socket is made with `SOCK_NONBLOCK`, so this includes the last three. A `ppoll`
+-- that may take no time only looks.
 pub data IsQuick : SystemRequest → Type 0 where
   looks_at_clock : IsQuick looks
   looks_at_files : {count : ℕ} {entries span : List ℕ} → time_in span ≡ 0 → IsQuick (waits count entries span)
@@ -135,20 +135,10 @@ IsLate deadline clock =
     (clock.request ≡ looks)
     × ((now : ℕ) → clock.result ≡ pos 0 → moment (get_or clock.received 0 []) ≡ some now → deadline ≤ now)
 
--- What a call says of a connection that is over: nothing came or went, or an error other than `EAGAIN` and `EINTR`.
-abbrev pub is_lost : (result : ℤ) → Bool
-is_lost (pos zero) = true
-is_lost (pos (suc _)) = false
-is_lost (negsuc code) = not (eqb code 10 || eqb code 3)
-
 -- What the last call says.
 abbrev pub EndsLate : (deadline : ℕ) (now : List Exchange) → Type 0
 EndsLate deadline now =
     (earlier : List Exchange) × (clock : Exchange) × (earlier ++ [ clock ] ≡ now) × IsLate deadline clock
-
-abbrev pub EndsLost : (now : List Exchange) → Type 0
-EndsLost now =
-    (earlier : List Exchange) × (call : Exchange) × (earlier ++ [ call ] ≡ now) × (is_lost call.result ≡ true)
 
 -- After `before`, all calls are quick, or a wait that is over at the deadline.
 pub data Timely (deadline : ℕ) (before : List Exchange) : (now : List Exchange) → Type 0 where
@@ -159,21 +149,46 @@ pub data Timely (deadline : ℕ) (before : List Exchange) : (now : List Exchange
       → Timely deadline before (now ++ [ clock ]) → IsWait deadline clock call
       → Timely deadline before ((now ++ [ clock ]) ++ [ call ])
 
--- The same for calls that only concern one socket, with all bytes that went out over it, and all that came in.
-pub data Talk (socket deadline : ℕ) (before : List Exchange) : (went came : List ℕ) (now : List Exchange) → Type 0 where
-  silent : Talk socket deadline before [] [] before
-  looked : {went came : List ℕ} {now : List Exchange} (call : Exchange)
-      → Talk socket deadline before went came now → call.request ≡ looks
-      → Talk socket deadline before went came (now ++ [ call ])
+-- Where a talk with one socket stands.
+pub data State : Type 0 where
+  -- The next bytes can go or come.
+  talking : State
+  -- The socket had no room or no bytes just now, or a signal came. So a wait is next.
+  unready : State
+  -- It was unready, and then the clock showed this deadline, or no time.
+  late_for : (deadline : ℕ) → State
+  -- The connection is over.
+  gone : State
+
+-- What a call says of the connection: some bytes went or came, or `EAGAIN` or `EINTR`, or another error or none at all.
+abbrev pub state_after : (result : ℤ) → State
+state_after (pos zero) = gone
+state_after (pos (suc _)) = talking
+state_after (negsuc code) = cond (eqb code 10 || eqb code 3) unready gone
+
+-- The same for calls that only concern one socket, with all bytes that went out over it, and all that came in. Once the
+-- connection is over, or it is too late, there is no other call. A call without any bytes would say that it is over.
+pub data Talk (socket deadline : ℕ) (before : List Exchange)
+    : (went came : List ℕ) (now : List Exchange) → State → Type 0 where
+  silent : Talk socket deadline before [] [] before talking
   rested : {went came : List ℕ} {now : List Exchange} (clock call : Exchange)
-      → Talk socket deadline before went came (now ++ [ clock ]) → IsWait deadline clock call
-      → Talk socket deadline before went came ((now ++ [ clock ]) ++ [ call ])
-  sent : {went came : List ℕ} {now : List Exchange} (call : Exchange) {bytes : List ℕ}
-      → Talk socket deadline before went came now → call.request ≡ sends socket bytes
-      → Talk socket deadline before (went ++ bytes_written call) came (now ++ [ call ])
-  took : {went came : List ℕ} {now : List Exchange} (call : Exchange) {size : ℕ}
-      → Talk socket deadline before went came now → call.request ≡ takes socket size
-      → Talk socket deadline before went (came ++ bytes_read call) (now ++ [ call ])
+      → Talk socket deadline before went came now unready → IsWait deadline clock call
+      → Talk socket deadline before went came ((now ++ [ clock ]) ++ [ call ]) talking
+  was_late : {went came : List ℕ} {now : List Exchange} (moment : ℕ) (clock : Exchange)
+      → Talk socket deadline before went came now unready → IsLate moment clock
+      → Talk socket deadline before went came (now ++ [ clock ]) (late_for moment)
+  sent : {went came : List ℕ} {now : List Exchange} (call : Exchange) {bytes : List ℕ} {state : State}
+      → Talk socket deadline before went came now talking → call.request ≡ sends socket bytes → 0 < length bytes
+      → state_after call.result ≡ state
+      → Talk socket deadline before (went ++ bytes_written call) came (now ++ [ call ]) state
+  took : {went came : List ℕ} {now : List Exchange} (call : Exchange) {size : ℕ} {state : State}
+      → Talk socket deadline before went came now talking → call.request ≡ takes socket size → 0 < size
+      → state_after call.result ≡ state
+      → Talk socket deadline before went (came ++ bytes_read call) (now ++ [ call ]) state
+
+-- It didn't work: the deadline came first, or the connection is over.
+abbrev pub Stopped : (deadline : ℕ) → State → Type 0
+Stopped deadline state = (state ≡ late_for deadline) ⊎ (state ≡ gone)
 
 -- One wait, or none if it is too late for that.
 pub data Waits (deadline : ℕ) (before : List Exchange) : (goes_on : Bool) (after : List Exchange) → Type 0 where
@@ -199,10 +214,10 @@ abbrev pub IsSome : (most : ℕ) → Came → Type 0
 IsSome most (Came.Bytes bytes) = (0 < length bytes) × (length bytes ≤ most)
 IsSome _ _ = Unit {0}
 
-abbrev pub Ends : (deadline : ℕ) → Came → (now : List Exchange) → Type 0
-Ends deadline (Came.Bytes _) _ = Unit {0}
-Ends deadline Came.Late now = EndsLate deadline now
-Ends deadline Came.Gone now = EndsLost now
+abbrev pub state_of : (deadline : ℕ) → Came → State
+state_of _ (Came.Bytes _) = talking
+state_of deadline Came.Late = late_for deadline
+state_of _ Came.Gone = gone
 
 -- One option after another, until one can't be set.
 abbrev pub Sets : List SystemRequest → (before after : List Exchange) → Bool → Type 0

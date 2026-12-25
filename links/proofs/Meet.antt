@@ -5,11 +5,11 @@ mod Meet {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.links.crate.proofs.Alive {𝓁} use sets_timely
 from Rattle.links.crate.proofs.Calls use
-    closes_timely, either, ends_late, if_none, if_some, one_more, talk_then, talks_timely, timely, timely_later, timely_then, waits_timely
+    closes_timely, either, ends_late, if_none, if_some, one_more, talk_then, talks_timely, timely, timely_later, timely_then, waits_timely, why_broken
 from Rattle.links.crate.proofs.Talk {𝓁} use seen, waited_as
 from Rattle.links.crate.proofs.Words use are_words, one_frame, starts, starts_again
 use Rattle.links.crate.needs {𝓁} as goal
-from Rattle.links.specs.Frame use HeardAs, MissedBy, frame_bytes
+from Rattle.links.specs.Frame use HeardAs, frame_bytes
 from Rattle.links.specs.Meet use
     Meets, MeetsWorkers, Starts, StartsAs, fresh,
     Arrives, Enters, EntersIf, Greeted, Greets, IsOther, Listening, Listens, Opening, OpensIf, Reaches, Tries, Welcomes, gave_none, hello, hello_bytes, none_yet, rested, soon, turned_away
@@ -17,7 +17,7 @@ from Rattle.links.specs.Round use
     Breaks, Closes, HeardPart, RootBreaks, RoundBreaks, ToldPart, WorkerBreaks, misquoted, while_asking, while_hearing, while_telling, while_waiting
 from Rattle.links.specs.Votes use Agrees
 from Rattle.links.specs.Talk use
-    EndsLate, IsQuick, address_of, binds, listens, reuses, binds_one, listens_on, Looks, Talk, Timely, Waits, closes, closes_one, connects_one, lets_in, lets_one_in, looks_at_clock, makes,
+    EndsLate, IsQuick, State, Stopped, talking, address_of, binds, listens, reuses, binds_one, listens_on, Looks, Talk, Timely, Waits, closes, closes_one, connects_one, lets_in, lets_one_in, looks_at_clock, makes,
     makes_one, nothing_yet, quick, sets_reuse, time_in, too_late
 from Rattle.links.types use agree-Agreed as Agreed, star-Links as Links, frame-Heard as Heard, frame-Wanted as Wanted, meet-Home as Home
 from Rattle.std.specs.System.Io use Exchange
@@ -43,12 +43,14 @@ abbrev shape : Wanted
 shape = record { turn = 0; kind = 6; fewest = 6; most = 6 }
 
 all_sent : {socket deadline : ℕ} {all : List ℕ} {before after : List Exchange} {result : Bool}
-    → (went : List ℕ) × (left : List ℕ) × Talk socket deadline before went [] after × (went ++ left ≡ all)
-      × elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline after ]
-    → result ≡ true → Talk socket deadline before all [] after
-all_sent {socket} {deadline} {before} {after} {result} (went, left, talk, are, end) is =
-    let nothing_left = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline after ]) is end in
-    subst (λ those. Talk socket deadline before those [] after) (sym (append-nil went) ∙ ap (went ++◌) (sym nothing_left) ∙ are) talk
+    → (went : List ℕ) × (left : List ℕ) × (state : State) × Talk socket deadline before went [] after state × (went ++ left ≡ all)
+      × elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped deadline state ]
+    → result ≡ true → Talk socket deadline before all [] after talking
+all_sent {socket} {deadline} {before} {after} {result} (went, left, state, talk, are, end) is =
+    let (nothing_left, goes_on) =
+      subst (λ result. elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped deadline state ]) is end in
+    subst (λ those. Talk socket deadline before those [] after talking) (sym (append-nil went) ∙ ap (went ++◌) (sym nothing_left) ∙ are)
+      (subst (Talk socket deadline before went [] after) goes_on talk)
 
 -- Words that begin otherwise aren't the wanted ones.
 other_words : (body wanted : List ℕ) → AreWords body → AreWords wanted → length body ≡ 6 → length wanted ≡ 6
@@ -63,76 +65,82 @@ right_words : (body wanted : List ℕ) → length body ≡ 6 → length wanted �
 right_words body wanted size wanted_size is =
     sym (take-length body) ∙ ap (λ size. take size body) (size ∙ sym wanted_size) ∙ starts body wanted is
 
-unheard : {wanted came : List ℕ} {limit : ℕ} {now : List Exchange} {result : Heard} → length wanted ≡ 6
+unheard : {wanted came : List ℕ} {limit : ℕ} {state : State} {result : Heard} → length wanted ≡ 6
     → (record { is : result ≡ Heard.Nothing } ⊎ record { is : result ≡ Heard.Broken })
-    → HeardAs shape limit limit came now result → MissedBy limit now ⊎ IsOther wanted came
-unheard {came = came} {limit} {now} _ (inl nothing) it = inl (inl (subst (HeardAs shape limit limit came now) nothing.is it).1)
-unheard {wanted} {came} {limit} {now} size (inr broken) it =
-    elim (subst (HeardAs shape limit limit came now) broken.is it) [
+    → HeardAs shape limit limit came state result → Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted came)
+unheard {came = came} {limit} {state} _ (inl nothing) it = inl (inl (subst (HeardAs shape limit limit came state) nothing.is it).1)
+unheard {wanted} {came} {limit} {state} size (inr broken) it =
+    elim (why_broken (subst (HeardAs shape limit limit came state) broken.is it)) [
       | inl missed ↦ inl missed
-      | inr strange ↦ inr (λ rest same. strange wanted rest (omega only size, omega only size) same)
+      | inr (goes_on, strange) ↦ inr (goes_on, λ rest same. strange wanted rest (omega only size, omega only size) same)
     ]
 
 pub meet-hears-returns-else-take : goal.meet-hears-returns-else-take-goal
 meet-hears-returns-else-take it =
-    let (came, talk, heard) = it.take-words.ensures.io in
-    record { plain = tt; io = (came, talk, unheard it.requires.plain it.in_default.is heard); }
+    let (came, state, talk, heard) = it.take-words.ensures.io in
+    record { plain = tt; io = (came, state, talk, unheard it.requires.plain it.in_default.is heard); }
 
 pub meet-hears-returns : goal.meet-hears-returns-goal
 meet-hears-returns it =
-    let (came, talk, heard) = it.take-words.ensures.io in
-    let ((fewest, most), small, came_is) = subst (HeardAs shape it.args.limit it.args.limit came it.take-words.io) it.in-Whole.is heard in
+    let (came, state, talk, heard) = it.take-words.ensures.io in
+    let (goes_on, (fewest, most), small, came_is) = subst (HeardAs shape it.args.limit it.args.limit came state) it.in-Whole.is heard in
     let body = it.in-Whole.field-0 in
     let size : length body ≡ 6 = omega only (fewest, most) in
     let test : it.starts_with.result ≡ starts_with body it.args.wanted.now =
       it.starts_with.ensures.value ∙ ap (λ words. starts_with words it.args.wanted.now) it.as_slice.ensures.value in
     record {
       plain = tt;
-      io = (came, talk, judged it.starts_with.result (sym test) came_is
+      io = (came, state, talk, judged it.starts_with.result (sym test) goes_on came_is
           (right_words body it.args.wanted.now size it.requires.plain)
           (other_words body it.args.wanted.now small (are_words it.args.wanted.now it.ranges.wanted-items) size it.requires.plain));
     }
   where
-    judged : {body wanted came : List ℕ} {limit : ℕ} {now : List Exchange} (result : Bool) → starts_with body wanted ≡ result
-        → came ≡ frame_bytes 0 6 body
+    judged : {body wanted came : List ℕ} {limit : ℕ} {state : State} (result : Bool) → starts_with body wanted ≡ result
+        → state ≡ talking → came ≡ frame_bytes 0 6 body
         → (starts_with body wanted ≡ true → body ≡ wanted)
         → (starts_with body wanted ≡ false → IsOther wanted (frame_bytes 0 6 body))
-        → elim result [ true ↦ came ≡ hello_bytes wanted | false ↦ MissedBy limit now ⊎ IsOther wanted came ]
-    judged true is came_is right _ = came_is ∙ ap (frame_bytes 0 6) (right is)
-    judged {wanted} false is came_is _ other = inr (subst (IsOther wanted) (sym came_is) (other is))
+        → elim result [
+            true ↦ (came ≡ hello_bytes wanted) × (state ≡ talking)
+            | false ↦ Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted came)
+          ]
+    judged true is goes_on came_is right _ = (came_is ∙ ap (frame_bytes 0 6) (right is), goes_on)
+    judged {wanted} false is goes_on came_is _ other = inr (goes_on, subst (IsOther wanted) (sym came_is) (other is))
 
 abbrev Hearing : (socket limit : ℕ) (wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
 Hearing socket limit wanted before after result =
-    (came : List ℕ) × Talk socket limit before [] came after
-    × elim result [ true ↦ came ≡ hello_bytes wanted | false ↦ MissedBy limit after ⊎ IsOther wanted came ]
+    (came : List ℕ) × (state : State) × Talk socket limit before [] came after state
+    × elim result [
+      true ↦ (came ≡ hello_bytes wanted) × (state ≡ talking)
+      | false ↦ Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted came)
+    ]
 
 mod _ {socket limit : ℕ} {wanted : List ℕ} {before after : List Exchange} where
   heard_right : {result : Bool} → result ≡ true → Hearing socket limit wanted before after result
-      → Talk socket limit before [] (hello_bytes wanted) after
+      → Talk socket limit before [] (hello_bytes wanted) after talking
   heard_right is it =
-      let (came, talk, came_is) = subst (Hearing socket limit wanted before after) is it in
-      subst (λ those. Talk socket limit before [] those after) came_is talk
+      let (came, state, talk, (came_is, goes_on)) = subst (Hearing socket limit wanted before after) is it in
+      subst (λ those. Talk socket limit before [] those after talking) came_is (subst (Talk socket limit before [] came after) goes_on talk)
 
 mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List Exchange} where
   -- A worker that hears an answer, or none.
-  asked : (result : Bool) → Talk socket limit before (hello_bytes own) [] middle → Hearing socket limit wanted middle after result
+  asked : (result : Bool) → Talk socket limit before (hello_bytes own) [] middle talking → Hearing socket limit wanted middle after result
       → Greeted socket limit own wanted before after result
-  asked true first (came, talk, came_is) =
-      subst (λ those. Talk socket limit before those (hello_bytes wanted) after) (append-nil (hello_bytes own))
-        (talk_then first (subst (λ those. Talk socket limit middle [] those after) came_is talk))
-  asked false first (came, talk, why) =
-      (hello_bytes own ++ [], [], came, talk_then first talk, append-nil _ ∙ append-nil (hello_bytes own), why)
+  asked true first heard =
+      subst (λ those. Talk socket limit before those (hello_bytes wanted) after talking) (append-nil (hello_bytes own))
+        (talk_then first (heard_right refl heard))
+  asked false first (came, state, talk, why) =
+      (hello_bytes own ++ [], [], came, state, talk_then first talk, append-nil _ ∙ append-nil (hello_bytes own), why)
 
   -- Rank 0 that answers.
-  answered : (result : Bool) → Talk socket limit before [] (hello_bytes wanted) middle
-      → (went : List ℕ) × (left : List ℕ) × Talk socket limit middle went [] after × (went ++ left ≡ hello_bytes own)
-        × elim result [ true ↦ left ≡ [] | false ↦ MissedBy limit after ]
+  answered : (result : Bool) → Talk socket limit before [] (hello_bytes wanted) middle talking
+      → (went : List ℕ) × (left : List ℕ) × (state : State) × Talk socket limit middle went [] after state × (went ++ left ≡ hello_bytes own)
+        × elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped limit state ]
       → Greeted socket limit own wanted before after result
   answered true first sent =
-      subst (λ those. Talk socket limit before (hello_bytes own) those after) (append-nil (hello_bytes wanted))
+      subst (λ those. Talk socket limit before (hello_bytes own) those after talking) (append-nil (hello_bytes wanted))
         (talk_then first (all_sent sent refl))
-  answered false first (went, left, talk, whole, missed) =
-      (went, left, hello_bytes wanted ++ [], talk_then first talk, whole, inl missed)
+  answered false first (went, left, state, talk, whole, missed) =
+      (went, left, hello_bytes wanted ++ [], state, talk_then first talk, whole, inl missed.1)
 
 pub meet-greet-set_up-always : goal.meet-greet-set_up-always-goal
 meet-greet-set_up-always it = own_steps λ _. timely_later omega
@@ -141,7 +149,7 @@ pub meet-greet-greet_now-always : goal.meet-greet-greet_now-always-goal
 meet-greet-greet_now-always it = own_steps λ _. timely_then (sets_timely it.set_up.ensures.io)
 
 pub meet-greet_now-hears-always : goal.meet-greet_now-hears-always-goal
-meet-greet_now-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.2)
+meet-greet_now-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.3)
 
 pub meet-greet_now-returns-then-speaks_first : goal.meet-greet_now-returns-then-speaks_first-goal
 meet-greet_now-returns-then-speaks_first it = record {
@@ -150,7 +158,7 @@ meet-greet_now-returns-then-speaks_first it = record {
 }
 
 pub meet-greet_now-send-2-always : goal.meet-greet_now-send-2-always-goal
-meet-greet_now-send-2-always it = own_steps λ _. timely_then (timely it.hears-2.ensures.io.1)
+meet-greet_now-send-2-always it = own_steps λ _. timely_then (timely it.hears-2.ensures.io.2)
 
 pub meet-greet_now-returns : goal.meet-greet_now-returns-goal
 meet-greet_now-returns it = record {
@@ -299,7 +307,7 @@ greeted : {socket limit : ℕ} {own wanted : List ℕ} {before after : List Exch
     → Greets socket limit own wanted before after result → Timely limit before after
 greeted (inl (sets, _)) = sets_timely sets
 greeted {result = true} (inr (_, sets, talk)) = timely_then (sets_timely sets) (timely talk)
-greeted {result = false} (inr (_, sets, (_, _, _, talk, _, _))) = timely_then (sets_timely sets) (timely talk)
+greeted {result = false} (inr (_, sets, (_, _, _, _, talk, _, _))) = timely_then (sets_timely sets) (timely talk)
 
 -- What is opened in time is over in time.
 record Within (deadline : ℕ) (Opens : Opening) : Type 0 where

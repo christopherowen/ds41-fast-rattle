@@ -1,11 +1,11 @@
 -- How a rank gets its links: which calls it makes, and what it has to hear before it keeps a socket.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
-from Rattle.links.specs.Frame use MissedBy, frame_bytes
+from Rattle.links.specs.Frame use frame_bytes
 from Rattle.links.specs.Round use Closes
 from Rattle.links.specs.Talk use
-    EndsLate, Looks, Sets, Talk, Timely, Waits, address_of, binds, closes, connects, lets_in, listens, makes, options,
-    reuses
+    EndsLate, Looks, Sets, State, Stopped, Talk, Timely, Waits, address_of, binds, closes, connects, lets_in, listens,
+    makes, options, reuses, talking
 from Rattle.links.specs.Votes use Agrees
 from Rattle.links.types use agree-Agreed as Agreed, meet-Home as Home, meet-Started as Started, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
@@ -38,10 +38,10 @@ IsOther wanted came = (rest : List ℕ) → came ++ rest ≡ hello_bytes wanted 
 
 abbrev pub Greeted : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
 Greeted socket limit own wanted before after true =
-    Talk socket limit before (hello_bytes own) (hello_bytes wanted) after
+    Talk socket limit before (hello_bytes own) (hello_bytes wanted) after talking
 Greeted socket limit own wanted before after false =
-    (went : List ℕ) × (left : List ℕ) × (came : List ℕ) × Talk socket limit before went came after
-    × (went ++ left ≡ hello_bytes own) × (MissedBy limit after ⊎ IsOther wanted came)
+    (went : List ℕ) × (left : List ℕ) × (came : List ℕ) × (state : State)
+    × Talk socket limit before went came after state × (went ++ left ≡ hello_bytes own) × (Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted came))
 
 -- First the options are set. If one can't be, nothing is said.
 abbrev pub Greets : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
