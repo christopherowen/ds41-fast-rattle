@@ -204,18 +204,20 @@ impl Early {
         } else {
             // Unified TP2/TP3/TP4(rows==1) exact row-major unpack handling unequal TP3 column widths
             // (8544 / 8544 / 8512) without truncating or relying on equal-quarter GPU `join`.
-            let dst = self.all.values_mut(..total_bytes)?;
-            let row_stride = MADE * size_of::<u16>();
-            for r in 0..self.world_size {
-                let r_cols = owned_cols(r, self.world_size);
-                let r_row_bytes = r_cols.len() * size_of::<u16>();
-                let r_dst_off = r_cols.start * size_of::<u16>();
-                let r_src_base = r * padded_own;
-                for row in 0..rows {
-                    let src_start = r_src_base + row * r_row_bytes;
-                    let dst_start = row * row_stride + r_dst_off;
-                    dst[dst_start..dst_start + r_row_bytes]
-                        .copy_from_slice(&gathered[src_start..src_start + r_row_bytes]);
+            {
+                let mut dst = self.all.values_mut(..total_bytes)?;
+                let row_stride = MADE * size_of::<u16>();
+                for r in 0..self.world_size {
+                    let r_cols = owned_cols(r, self.world_size);
+                    let r_row_bytes = r_cols.len() * size_of::<u16>();
+                    let r_dst_off = r_cols.start * size_of::<u16>();
+                    let r_src_base = r * padded_own;
+                    for row in 0..rows {
+                        let src_start = r_src_base + row * r_row_bytes;
+                        let dst_start = row * row_stride + r_dst_off;
+                        dst[dst_start..dst_start + r_row_bytes]
+                            .copy_from_slice(&gathered[src_start..src_start + r_row_bytes]);
+                    }
                 }
             }
             stream.put(&mut self.made, 0, &self.all, ..total_bytes)?;
