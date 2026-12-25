@@ -2,7 +2,7 @@
 // at the commit in upstreams.json.
 //   g++ -std=c++17 -O2 -I$DS41/include tests/copies_diff.cpp -o copies_diff && ./copies_diff COUNT SEED ./copies_run
 //
-// The answers of `PromptLookup` have tokens where `copies` has a place, so both are turned into the tokens here.
+// Check both the place and the tokens. Two different places can give the same tokens.
 #include "ds41_prompt_lookup.hpp"
 
 #include <algorithm>
@@ -21,7 +21,7 @@ using Words = std::vector<uint32_t>;
 std::mt19937_64 rng;
 uint64_t below(uint64_t n) { return rng() % n; }
 
-struct Asked { size_t text; uint32_t first; PldResult is; };
+struct Asked { size_t text, end; PldResult is; };
 Words in;
 std::vector<Words> texts;    // what each has in the end
 std::vector<size_t> dropped; // tokens of the prompt that are too old
@@ -61,7 +61,7 @@ void look(PromptLookup& index, const Words& text) {
                 if (!text.empty()) {
                     // The oldest tokens are the ones that the C++ is about to forget.
                     size_t from = below(3) ? below(text.size()) : below(std::min<size_t>(text.size(), 9000));
-                    tail.assign(text.begin() + from, text.begin() + std::min(text.size(), from + below(80)));
+                    tail.assign(text.begin() + from, text.begin() + std::min<size_t>(text.size(), from + below(80)));
                 }
                 break;
             case 2: tail.clear(); for (size_t left = below(9); left; --left) tail.push_back(uint32_t(below(3))); break;
@@ -71,7 +71,7 @@ void look(PromptLookup& index, const Words& text) {
         list(tail.data(), tail.size());
         is = index.propose_for_tail(reinterpret_cast<const int32_t*>(tail.data()), tail.size(), int(most));
     }
-    asked.push_back({texts.size(), 0, is});
+    asked.push_back({texts.size(), text.size(), is});
     found += is.count > 0; tokens_found += is.count; longest += is.match_len == 64; far += is.distance > 60000;
 }
 
@@ -121,11 +121,14 @@ int main(int argc, char** argv) {
         const Words& text = texts[asked[i].text];
         const PldResult& is = asked[i].is;
         const uint32_t from = got[3 * i], some = got[3 * i + 1], matched = got[3 * i + 2];
-        bool same = some == is.count && matched == is.match_len && size_t(from) + some <= text.size();
+        // The C++ gives the distance back from the end at the time of the question.
+        const size_t end = asked[i].end;
+        const size_t expected = is.count ? end - is.distance : 0;
+        bool same = from == expected && some == is.count && matched == is.match_len && size_t(from) + some <= end;
         for (uint32_t j = 0; same && j < some; ++j) same = int32_t(text[from + j]) == is.tokens[j];
         if (!same && wrong++ < 5)
-            std::printf("question %zu: %u tokens from %u with %u the same, and not %d with %d\n", i, some, from, matched,
-                        is.count, is.match_len);
+            std::printf("question %zu: %u tokens from %u with %u the same, expected %d from %zu with %d\n",
+                        i, some, from, matched, is.count, expected, is.match_len);
     }
     std::printf("%zu texts, %zu questions: %zu copies with %zu tokens, %zu of them with 64 the same, %zu from far back; "
                 "exit %d: %zu wrong\n",
