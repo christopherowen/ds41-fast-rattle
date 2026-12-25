@@ -1,36 +1,45 @@
-//! True GPU-Direct RDMA pairwise all-reduce for TP2 (`world_size = 2`),
+//! True GPU-Direct RDMA pairwise all-reduce and all-gather for TP2 (`world_size = 2`),
 //! replacing the slow 3-sync, 4-RTT host-checked `pair/sum.rs`.
 //!
 //! Key guarantees:
 //! - Deterministic canonical FP32 sum order: `rank0 + rank1` (identical bits on both ranks).
 //! - ZERO host `stream.finish()` inside the 40-layer forward loop.
 //! - Fully CUDA-graph capturable (device-side slot credit + doorbell + peer flag wait).
+//! - Dispatches the `W = 2` (`PEERS = 1`, `lane < 2`) `kernels/ring` wait/reduce/gather kernels.
 //! - Supports `DS41_TP2_COMBINE_TX=1`, decoupled W2 TX bands (slots 0..8), dual/quad-rail
 //!   RSBAL splitting, and PDL (`EARLY_READER`) consumer overlap hooks.
-//!
-//! **Toolchain-Gated Kernel Seam:** The currently compiled `kernels/ring` (`cuda-oxide` SM121a)
-//! wait/reduce kernels hardcode `PEERS = 3` (`W = 4`). Rather than silently dispatching 4-rank
-//! wait kernels on TP2 (which would hang waiting on nonexistent peer flags `1..2`), `take_sum_tp2`
-//! fails closed at the explicit world-parameterized dispatch seam until `W = 2` (`PEERS = 1`,
-//! `r0 + r1`) `cuda-oxide` cubins are built under CUDA 13.5 / PTX 9.1–9.2.
 
 use super::Cluster;
 use super::ahead::Hints;
-use super::launches::{Bytes, Parts, for_words, launch};
+use super::launches::{Bytes, LOOKS, Parts, blocks, for_words, launch, most_blocks, parts_of};
+use super::slots::Which;
 use crate::check;
 use crate::device::Stream;
 use crate::error::{Error, Result};
-use crate::memory::Write;
+use crate::memory::{Read, Write};
 use crate::model::HIDDEN;
 use crate::ring::{Meanwhile, Ring};
+use ds41_common::Quad;
 use ds41_ring::state::{EARLY_READER, op};
-use mover_ring::rounds::{AREA, TP2_RSAG_MIN_ELEMS};
+use mover_ring::rounds::{AREA, ONE_PHASE, TP2_RSAG_MIN_ELEMS};
 use mover_ring::topology::WorldSize;
+use std::cell::RefCell;
+use std::sync::atomic::Ordering::{Relaxed, Release};
 
+/// Active rank count for TP2.
+const TP2_RANKS: usize = 2;
+const TP2_RANKS_U32: u32 = 2;
+const TP2_PEERS: usize = 1;
 /// Max f32 elements per ring slot (`12 MiB / 4 = 3_145_728`).
 const IN_A_SLOT: usize = AREA as usize / 4;
+/// Max bytes per rank in one slot (`12 MiB`).
+const BYTES_IN_A_SLOT: usize = AREA as usize;
 /// 1-CTA fast-path cap for TP2 small decode (`M <= 2` = `10_240` floats, `40 KiB`).
 const SINGLE_CTA_MAX: usize = 10_240;
+/// 1-CTA fast-path caps for TP2 gathers.
+const FEW_HALVES: usize = 20_480;
+const FEW_BYTES: usize = 32 << 10;
+const MANY_BYTES: usize = 64 << 10;
 
 /// Optional TP2 GPU-direct overlap hooks (`COMBINE_TX`, `W2_DECOUPLED_TX`, `PDL`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +71,18 @@ pub struct Tp2ChunkPlan {
     pub single_cta: bool,
 }
 
+fn byte_work(bytes: usize, apart: usize, parts: usize) -> usize {
+    if (bytes | apart).is_multiple_of(16) { parts * bytes / 16 } else { parts * bytes }
+}
+
 impl Cluster {
+    /// Stamps `Control.world = 2` on the host-mapped control block without any host `stream.finish()`.
+    fn ensure_control_world_tp2(&self) {
+        if self.slab.control().ranks.load(Relaxed) != TP2_RANKS_U32 {
+            self.slab.control().ranks.store(TP2_RANKS_U32, Release);
+        }
+    }
+
     /// Computes the TP2 GPU-direct chunk schedule without launching any kernel or host sync.
     pub fn plan_tp2_allreduce(&self, all: usize, hooks: Tp2Hooks) -> Result<Vec<Tp2ChunkPlan>> {
         check!(self.topology.world == WorldSize::Tp2, "plan_tp2_allreduce called on {:?}", self.topology.world);
@@ -91,8 +111,6 @@ impl Cluster {
     /// TP2 GPU-direct pairwise FP32 all-reduce (`rank0 + rank1`), zero host `stream.finish()`.
     ///
     /// Replaces legacy host-checked `pair/sum.rs` (3 `stream.finish()` + 4 host RTTs/layer).
-    /// Fails closed at `launch_tp2_wait_and_reduce` until `W = 2` (`PEERS = 1`) `cuda-oxide`
-    /// wait/reduce cubins are available (never silently dispatches 4-rank `PEERS = 3` kernels).
     pub(super) fn add_up_tp2(
         &self,
         on: &Stream,
@@ -101,9 +119,7 @@ impl Cluster {
         hooks: Tp2Hooks,
     ) -> Result<()> {
         let plans = self.plan_tp2_allreduce(values.len(), hooks)?;
-        // Fail closed BEFORE staging TX into the ring if W=2 receive/wait kernels are not yet compiled,
-        // so the ring never posts an unconsumed doorbell or hangs waiting on nonexistent peer flags.
-        self.ensure_tp2_world_kernels_available()?;
+        self.ensure_control_world_tp2();
 
         let (mut meanwhile, mut hints) = (meanwhile, Some(self.ahead.take()));
         let total = values.len();
@@ -120,35 +136,228 @@ impl Cluster {
                         send_floats_1024(&control, &state, &slab, &own, plan.ring_op, plan.flags));
                 }
             } else {
-                self.send(on, Bytes::Floats(&*part.part(..)?), for_words(plan.count, 48), plan.ring_op, plan.flags)?;
+                self.send(
+                    on,
+                    Bytes::Floats(&*part.part::<u32>(..)?),
+                    for_words(plan.count, 48),
+                    plan.ring_op,
+                    plan.flags,
+                )?;
             }
             if let Some(run) = meanwhile.take() {
                 run(on)?;
             }
             let step_hints = if plan.offset + plan.count == total { hints.take() } else { None };
             self.launch_tp2_wait_and_reduce(on, &mut part, plan, step_hints.unwrap_or_default())?;
+            self.takes(on, Which::Last(0), false)?;
         }
         Ok(())
     }
 
-    /// Explicit fail-closed guard preventing accidental launch of 4-rank (`PEERS = 3`) receive
-    /// kernels on TP2 (`PEERS = 1`).
-    fn ensure_tp2_world_kernels_available(&self) -> Result<()> {
-        Err(Error::new(
-            "TP2 GPU-direct wait/reduce requires W=2 (PEERS=1, r0+r1) cuda-oxide kernels compiled with \
-             CUDA 13.5 / PTX 9.1-9.2; refusing to dispatch 4-rank PEERS=3 kernels (fail-closed)",
-        ))
-    }
-
-    /// Toolchain-gated world-parameterized TP2 wait+reduce kernel seam (`W = 2`, `PEERS = 1`, `r0 + r1`).
+    /// Launches the `W = 2` (`PEERS = 1`, `rank0 + rank1`) wait + reduce/widen kernel path.
     fn launch_tp2_wait_and_reduce(
         &self,
-        _on: &Stream,
+        on: &Stream,
         values: &mut Write<'_, f32>,
         plan: Tp2ChunkPlan,
-        _hints: Hints,
+        hints: Hints,
     ) -> Result<()> {
-        check!(values.len() == plan.count && plan.count <= IN_A_SLOT, "TP2 chunk count mismatch");
-        self.ensure_tp2_world_kernels_available()
+        let count = values.len();
+        check!(count == plan.count && count <= IN_A_SLOT, "TP2 chunk count mismatch");
+        let Parts { control, state, slab } = self.parts()?;
+        let mut out = values.part::<u32>(..)?;
+        if plan.use_rsag_halves {
+            self.wait_for_quarters(on, count, &hints)?;
+            let blocks = blocks(count.div_ceil(8), 48);
+            launch!(self, on, blocks x 256, receive.prepare_widen_parts_world,
+                widen_parts_world(&state, &slab, &mut out, TP2_RANKS_U32));
+        } else if plan.single_cta {
+            let nothing = on.nothing::<u8>()?;
+            let [first, second, _] =
+                if hints.any() { parts_of(&hints, &nothing) } else { [&nothing, &nothing, &nothing] };
+            launch!(self, on, 1 x 512, receive.prepare_wait_and_add_floats,
+                wait_and_add_floats(&control, &state, &slab, &mut out, first, second, LOOKS));
+        } else {
+            self.wait_for_bytes(on, 4 * count, 0, &hints)?;
+            let blocks = blocks(count.div_ceil(4), 48);
+            launch!(self, on, blocks x 256, receive.prepare_add_floats_of_ranks_world,
+                add_floats_of_ranks_world(&state, &slab, &mut out, TP2_RANKS_U32));
+        }
+        Ok(())
+    }
+
+    /// TP2 GPU-direct BF16 all-gather (`W = 2`, `PEERS = 1`), zero host `stream.finish()`.
+    pub fn gather_halves_tp2(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        const MOST: usize = BYTES_IN_A_SLOT / 2;
+        check!(self.topology.world == WorldSize::Tp2, "gather_halves_tp2 called on {:?}", self.topology.world);
+        let (each, flags) = (own.len(), self.flags()?);
+        check!(all.len() == TP2_RANKS * each, "TP2 halves of {each} numbers for {}", all.len());
+        self.ensure_control_world_tp2();
+        for from in (0..each).step_by(MOST) {
+            let count = MOST.min(each - from);
+            let part = own.part::<u16>(from..from + count)?;
+            if count <= FEW_HALVES {
+                self.sends(on, op::GATHER_BF16, count, 2, None)?;
+                let Parts { control, state, slab } = self.parts()?;
+                launch!(self, on, 1 x 512, send_bf16_512.prepare_send_bf16_512,
+                    send_bf16_512(&control, &state, &slab, &part, op::GATHER_BF16, flags));
+            } else {
+                self.send(on, Bytes::Halves(&part), for_words(count.div_ceil(2), 48), op::GATHER_BF16, flags)?;
+            }
+            let mut out = all.part::<u16>(from..)?;
+            let Parts { control, state, slab } = self.parts()?;
+            let (n, apart) = (count as u64, each as u64);
+            if count <= FEW_HALVES {
+                launch!(self, on, 1 x 512, wait_and_gather_bf16_512.prepare_wait_and_gather_bf16_512,
+                    wait_and_gather_bf16_512(&control, &state, &slab, &mut out, n, apart, 0, LOOKS));
+            } else {
+                self.wait_for_bytes(on, 2 * count, 0, &Hints::default())?;
+                let work = if count.is_multiple_of(8) { TP2_RANKS * count / 8 } else { TP2_RANKS * count };
+                let blocks = blocks(work, 48);
+                launch!(self, on, blocks x 256, receive.prepare_gather_bf16_world,
+                    gather_bf16_world(&state, &slab, &mut out, n, apart, TP2_RANKS_U32));
+            }
+            self.takes(on, Which::Last(0), false)?;
+        }
+        Ok(())
+    }
+
+    /// TP2 GPU-direct byte all-gather (`W = 2`, `PEERS = 1`), zero host `stream.finish()`.
+    pub fn gather_bytes_tp2(
+        &self,
+        on: &Stream,
+        own: Option<&Read<'_, u8>>,
+        all: &mut Write<'_, u8>,
+    ) -> Result<()> {
+        check!(self.topology.world == WorldSize::Tp2, "gather_bytes_tp2 called on {:?}", self.topology.world);
+        let (each, flags) = (all.len() / TP2_RANKS, self.flags()?);
+        check!(all.len().is_multiple_of(TP2_RANKS), "TP2 halves of {} bytes", all.len());
+        check!(
+            own.is_none_or(|own| own.len() == each),
+            "{} bytes for TP2 halves of {each}",
+            own.map_or(0, |own| own.len())
+        );
+        if each == 0 {
+            return Ok(());
+        }
+        self.ensure_control_world_tp2();
+        if each <= FEW_BYTES {
+            let (n, first) = (each as u64, self.rank as usize * each);
+            self.sends(on, op::GATHER_BYTES, each, 1, None)?;
+            let Parts { control, state, slab } = self.parts()?;
+            macro_rules! with_few {
+                ($threads:literal, $send:ident, $prepare_send:ident, $take:ident, $prepare_take:ident) => {{
+                    let mine = own.map_or_else(|| all.seen(first..first + each), |own| own.part(..))?;
+                    launch!(self, on, 1 x $threads, $send.$prepare_send,
+                        $send(&control, &state, &slab, &mine, op::GATHER_BYTES, flags));
+                    drop(mine);
+                    launch!(self, on, 1 x $threads, $take.$prepare_take,
+                        $take(&control, &state, &slab, all, n, n, u32::from(own.is_none()), LOOKS));
+                }};
+            }
+            match each {
+                ..=512 => with_few!(
+                    32,
+                    send_bytes_32,
+                    prepare_send_bytes_32,
+                    wait_and_gather_bytes_32,
+                    prepare_wait_and_gather_bytes_32
+                ),
+                ..=4096 => with_few!(
+                    256,
+                    send_bytes_256,
+                    prepare_send_bytes_256,
+                    wait_and_gather_bytes_256,
+                    prepare_wait_and_gather_bytes_256
+                ),
+                _ => with_few!(
+                    512,
+                    send_bytes_512,
+                    prepare_send_bytes_512,
+                    wait_and_gather_bytes_512,
+                    prepare_wait_and_gather_bytes_512
+                ),
+            }
+            return self.takes(on, Which::Last(0), false);
+        }
+
+        let first = self.rank as usize * each;
+        let start = own.map_or(all.cu_deviceptr() + first as u64, |own| own.cu_deviceptr());
+        let aligned = each.is_multiple_of(16) && (start | all.cu_deviceptr()).is_multiple_of(16);
+        let is_wide = |count: usize| aligned && count >= MANY_BYTES && count.is_multiple_of(16);
+        let (most, pieces) = (most_blocks(on), each.div_ceil(BYTES_IN_A_SLOT));
+        let count_of = |piece: usize| BYTES_IN_A_SLOT.min(each - piece * BYTES_IN_A_SLOT);
+        let overlap = pieces > 1 && BYTES_IN_A_SLOT.min(each) > ONE_PHASE as usize;
+        let all = RefCell::new(all);
+        let send_piece = |piece: usize| -> Result<()> {
+            let (from, count, all) = (piece * BYTES_IN_A_SLOT, count_of(piece), all.borrow());
+            let mine = match own {
+                Some(own) => own.part::<u8>(from..from + count)?,
+                None => all.seen(first + from..first + from + count)?,
+            };
+            let blocks = blocks(byte_work(count, 0, 1), most);
+            if is_wide(count) {
+                self.send(on, Bytes::Wide(&*mine.of::<Quad>()?), blocks, op::GATHER_BYTES, flags)
+            } else {
+                self.send(on, Bytes::Bytes(&mine), blocks, op::GATHER_BYTES, flags)
+            }
+        };
+        for piece in 0..pieces {
+            if piece == 0 || !overlap {
+                send_piece(piece)?;
+            }
+            let next = overlap && piece + 1 < pieces;
+            if next {
+                send_piece(piece + 1)?;
+            }
+            let (from, count, lag, peers_only) =
+                (piece * BYTES_IN_A_SLOT, count_of(piece), u64::from(next), own.is_none());
+            let wide = is_wide(count);
+            self.wait_for_bytes(on, count, lag, &Hints::default())?;
+            let Parts { state, slab, .. } = self.parts()?;
+            let parts = if peers_only { TP2_PEERS } else { TP2_RANKS };
+            let blocks = blocks(byte_work(count, each, parts), most);
+            let [n, apart, at] = [count, each, from].map(|b| b as u64 / if wide { 16 } else { 1 });
+            let mut all_mut = all.borrow_mut();
+            let all_w: &mut Write<'_, u8> = &mut **all_mut;
+            if wide {
+                launch!(self, on, blocks x 256, receive.prepare_gather_bytes_wide_world,
+                    gather_bytes_wide_world(
+                        &state,
+                        &slab,
+                        &mut *all_w.part::<Quad>(..)?,
+                        n,
+                        apart,
+                        at,
+                        lag,
+                        0,
+                        parts as u32,
+                        TP2_RANKS_U32,
+                    ));
+            } else {
+                launch!(self, on, blocks x 256, receive.prepare_gather_bytes_world,
+                    gather_bytes_world(
+                        &state,
+                        &slab,
+                        all_w,
+                        n,
+                        apart,
+                        at,
+                        lag,
+                        u32::from(peers_only),
+                        TP2_RANKS_U32,
+                    ));
+            }
+            drop(all_mut);
+            self.takes(on, Which::Last(lag), false)?;
+        }
+        Ok(())
+    }
+
+    /// Explicit fail-closed guard for TP2 wave/cyclic kernels not yet implemented for `W = 2`.
+    pub fn fail_unimplemented_tp2_wave(&self, op_name: &str) -> Result<()> {
+        Err(Error::new(format!(
+            "TP2 wave/cyclic kernel '{op_name}' is not yet implemented for W=2; refusing to dispatch 4-rank wave kernels (fail-closed)"
+        )))
     }
 }
