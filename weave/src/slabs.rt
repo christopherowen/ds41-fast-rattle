@@ -6,7 +6,7 @@ ghost { from Rattle.serve.specs.Right use Right };
 ghost { from Rattle.accept.specs use Model };
 ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
 ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
-ghost { from Rattle.pool.specs.Cells use Cells, Rows };
+ghost { from Rattle.pool.specs.Cells use Beside, Cells, Rows };
 ghost { from Rattle.pool.specs.Slots use pages };
 
 use crate::Loop;
@@ -43,8 +43,10 @@ impl Loop {
             (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
-            → Right model rows cells self.new.engine
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old.engine
+            → Beside slab self.old.engine.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
     {
@@ -63,8 +65,10 @@ impl Loop {
             (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
-            → Right model rows cells self.new.engine
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old.engine
+            → Beside slab self.old.engine.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
     {

@@ -3,19 +3,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.admit.specs.Memory use Unmoved
+from Rattle.admit.specs.Memory use Sound, Unmoved, tokens_in
 from Rattle.admit.types use memory-Memory as Memory
-from Rattle.pool.specs.Cells use Cells, Rows
+from Rattle.pool.specs use UsedSlab, uses
+from Rattle.pool.specs.Cells use Beside, Cells, Rows, reads-used
+from Rattle.pool.specs.Slots use HasRoom, Kept
 use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use slot-room
 from Rattle.serve.crate.proofs.Lists use beyond, either, not-none
 from Rattle.serve.specs use Sane
 from Rattle.serve.specs.Right use Right
 from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_or
+from native.List use get_or, length, length-take_of_le, take
+from std.Bool use false
 from std.List use List, []
 from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 still-sane : {before after : Memory} {texts : List (List ℕ)} {jobs : List (Option Job)} → Unmoved before after
     → Sane before texts jobs → Sane after texts jobs
@@ -43,14 +47,37 @@ still-right un texts jobs right = record {
   made = λ slot job has. rw texts (right.made slot job (sym (ap (λ those. get_or those slot None) jobs) ∙ has));
 }
 
+-- What a slab without a page of a slot has counts for nothing.
+right-beside : {engine : Engine} {model : _} {rows : Rows ℕ} {cells later : Cells ℕ} (slab : ℕ)
+    → Sane engine.memory engine.texts engine.jobs
+    → Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity
+    → Kept engine.memory.slots.pool.tables engine.memory.slots.entries
+    → UsedSlab false slab engine.memory.slots.pool → Beside slab engine.memory.slots.pool.backing.slab cells later
+    → Right model rows cells engine → Right model rows later engine
+right-beside {engine} {rows = rows} {cells} {later} slab sane sound kept unused beside right = record {
+  reads = λ slot inside.
+    let history = take (tokens_in slot engine.memory.slots.entries) (get_or engine.texts slot []) in
+    let size : length history ≡ tokens_in slot engine.memory.slots.entries =
+      length-take_of_le _ (get_or engine.texts slot []) (sane.known slot inside) in
+    reads-used {rows = rows} {cells = cells} {cells' = later} {tables = engine.memory.slots.pool.tables} slot history
+      (λ page entry some. beside page entry (λ here. absurd (grind only (unused page here, some))))
+      (subst (λ n. HasRoom n slot engine.memory.slots.pool.tables) (sym size)
+        (slot-room {engine = engine} sane sound kept slot inside))
+      (right.reads slot inside);
+  made = right.made;
+}
+
 pub slabs-impl-Engine-add_slab-invariant_of-self : goal.slabs-impl-Engine-add_slab-invariant_of-self-goal
 slabs-impl-Engine-add_slab-invariant_of-self it = record {
   sane = still-sane it.add_slab.ensures.same it.ranges.self-invariant.sane;
 }
 
 pub slabs-impl-Engine-add_slab-returns-clause-right : goal.slabs-impl-Engine-add_slab-returns-clause-right-goal
-slabs-impl-Engine-add_slab-returns-clause-right it model rows cells right =
-    rw it.end-self (still-right {before = it.args.self.old} it.add_slab.ensures.same refl refl right)
+slabs-impl-Engine-add_slab-returns-clause-right it added model rows cells later right beside =
+    let memory = it.ranges.self-memory-invariant in
+    rw it.end-self (still-right {before = it.args.self.old} it.add_slab.ensures.same refl refl
+      (right-beside {engine = it.args.self.old} {rows = rows} {cells = cells} it.args.slab it.ranges.self-invariant.sane
+        memory.sound memory.kept (it.add_slab.ensures.added added).unused beside right))
 
 pub slabs-impl-Engine-take_slab-invariant_of-self : goal.slabs-impl-Engine-take_slab-invariant_of-self-goal
 slabs-impl-Engine-take_slab-invariant_of-self it = record {
@@ -58,8 +85,11 @@ slabs-impl-Engine-take_slab-invariant_of-self it = record {
 }
 
 pub slabs-impl-Engine-take_slab-returns-clause-right : goal.slabs-impl-Engine-take_slab-returns-clause-right-goal
-slabs-impl-Engine-take_slab-returns-clause-right it model rows cells right =
-    rw it.end-self (still-right {before = it.args.self.old} it.take_slab.ensures.same refl refl right)
+slabs-impl-Engine-take_slab-returns-clause-right it taken model rows cells later right beside =
+    let memory = it.ranges.self-memory-invariant in
+    rw it.end-self (still-right {before = it.args.self.old} it.take_slab.ensures.same refl refl
+      (right-beside {engine = it.args.self.old} {rows = rows} {cells = cells} it.args.slab it.ranges.self-invariant.sane
+        memory.sound memory.kept (it.take_slab.ensures.taken taken).unused beside right))
 
 -- ## An engine without memory
 

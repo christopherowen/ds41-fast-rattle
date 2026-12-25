@@ -208,7 +208,8 @@ public:
         if (seed % 8 == 5) { set_.min_rows = 2048; set_.few = set_.min_rows - 1; }
     }
 
-    void play() {
+    // The movers and the engine begin.
+    void begin() {
         Settings &s = set_;
         if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, "
             "%u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once "
@@ -244,6 +245,11 @@ public:
         engine_.receive();
         ring_.memory.slab = s.cost;
         ring_.memory.floor = s.floor;
+    }
+
+    void play() {
+        begin();
+        const Settings &s = set_;
         blind_ = rng_.once_in(12) ? ~0ull : rng_.below(4);
         for (int rank = 0; rank < kRanks; ++rank) change_memory(rank);
         const u32 bases = rng_.within(1, 4);
@@ -286,6 +292,65 @@ public:
         }
         for (const Request &one : all_) fail_unless(!one.entered || one.done, "a request has no end");
         done();
+    }
+
+    // By hand: request 3 goes on from the pages of request 2, and some of them are only to be copied for it at the start
+    // of the next pass. Before that pass request 4 gets the slot of request 2, and is cancelled. So these pages are in no
+    // slot any more, and each slab is a single page. Now memory is short, and all slabs go that nobody needs. Then
+    // request 5 needs so much that they get memory again. If the pages to copy were among them, the copies have nothing
+    // to take, no order says so, and request 3 would go on from whatever is there. Request 1 runs all the time.
+    void lose_a_page() {
+        set_ = Settings{};
+        Settings &s = set_;
+        s.slots = 3; s.longest = 2000; s.pages = 4000;
+        s.max_short = 1; s.chunk = 1000; s.min_rows = 640; s.few = 639;
+        s.parallel = 640; s.paired = 7168; s.wide = 14336; s.most = 8192;
+        s.all = ((5 * s.pages + 1) / 2 + kPage - 1) / kPage + 4 * s.slots;
+        s.slab = 1; s.cost = 1; s.line = 4; s.mib = 256; s.words = 60; s.salts = 1;
+        begin();
+        for (int rank = 0; rank < kRanks; ++rank) change_memory(rank);
+        // The engine hears that no memory is free.
+        blind_ = ~0ull;
+        hurry_ = calm_ = ~0u / 4;
+        const auto ask = [&](u32 most, List prompt) {
+            Request one;
+            one.prompt = std::move(prompt);
+            one.most = most;
+            one.has_stop = false;
+            one.stop = 0;
+            one.sample = {(u32)all_.size() + 1, 1, 0, as_word(1.0f), 0};
+            one.salt = 0;
+            submit(std::move(one));
+        };
+        const auto next = [&] {
+            now_ += 600000;
+            const List heard = ask_next();
+            fail_unless(heard[0] != 0, "by hand: there is nothing to do");
+            Words from(heard);
+            from.one();
+            return from.list();
+        };
+        ask(100, some_tokens(100));
+        while (all_[0].given.size() < 3) obey(next());
+        const List prompt = some_tokens(300);
+        ask(1, prompt);
+        while (!all_[1].done) obey(next());
+        ask(20, prompt);
+        // Its first token comes from the checkpoint of request 2. Then its slot begins.
+        List order = next();
+        while (order[0] != kRestore || all_[2].given.empty()) { obey(order); order = next(); }
+        ask(20, some_tokens(10));
+        bool lost = false;
+        for (; order[0] != kRun; order = next()) {
+            if (order[0] == kReset && !all_[3].cancelled) drop(3);
+            if (order[0] == kUnmap && !lost) { lost = true; ask(20, some_tokens(1500)); }
+            obey(order);
+        }
+        fail_unless(lost, "by hand: no slab lost its memory before the pass");
+        const u64 copies = ring_.ranks[0].copies;
+        obey(order);
+        fail_unless(ring_.ranks[0].copies > copies, "by hand: nothing had to be copied");
+        while (living_ > 0) obey(next());
     }
 
     // Whether the request for which something was broken has all its tokens.
@@ -410,6 +475,12 @@ private:
         ++made_;
         // What a request goes on from may have the token of an image's rows. Nobody may send it, but most should run.
         if (!rng_.once_in(10)) for (u32 &token : one.prompt) if (token == kImage) token = 3;
+        submit(std::move(one));
+    }
+
+    void submit(Request one) {
+        const Settings &s = set_;
+        const u32 room = std::min(s.longest, s.pages);
         // These could never run.
         bool possible = !one.prompt.empty() && one.most > 0 && one.prompt.size() + one.most <= room;
         for (u32 token : one.prompt) possible &= token < kVocabulary && token != kImage;
@@ -458,6 +529,10 @@ private:
         u32 which = left[rng_.once_in(2) ? left.size() - 1 : rng_.below(left.size())];
         if (prompted_ && rng_.below(2) && !request(prompted_).done
             && !request(prompted_).cancelled) which = prompted_ - 1;
+        drop(which);
+    }
+
+    void drop(u32 which) {
         Request &one = all_[which];
         if (loud) printf("request %u isn't wanted any more\n", one.sample[0]);
         one.cancelled = true;
@@ -830,6 +905,16 @@ int main(int count, char **words) {
     u32 failed = 0, breaks = 0;
     std::map<std::string, u32> reasons;
     const time_t end = getenv("SECONDS_LEFT") ? time(nullptr) + atoi(getenv("SECONDS_LEFT")) : 0;
+    if (broken.empty()) {
+        Breaker none;
+        Counts others;
+        try {
+            Schedule(0, 5, path, &none, others).lose_a_page();
+        } catch (const Failure &failure) {
+            printf("the schedule by hand: %s\n", failure.why.c_str());
+            ++failed;
+        }
+    }
     for (u64 at = seed; at < seed + schedules && (end == 0 || time(nullptr) < end); ++at) {
         Breaker breaker;
         breaker.kind = broken;

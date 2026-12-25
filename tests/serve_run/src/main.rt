@@ -43,6 +43,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+ghost { from Rattle.lead.specs.Owed use Separate };
 ghost { from Rattle.serve_run.specs use UsesOnlyStreams };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
@@ -431,7 +432,9 @@ fn write_list(answer: &mut Vec<u32>, list: &[u32]) {
     answer.extend_from_copies(list);
 }
 
-fn write_admitted(answer: &mut Vec<u32>, others: &mut Others, got: &Option<Admitted>) {
+fn write_admitted(answer: &mut Vec<u32>, others: &mut Others, got: &Option<Admitted>)
+    requires separate { (one : _) → got.now ≡ Some one → Separate one.copies }
+{
     let Some(got) = got else {
         answer.push(0);
         return;

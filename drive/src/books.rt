@@ -2,7 +2,7 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by, prompt_fits };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Loses, Tells, cached_by, origin_by, prompt_fits, unmaps };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use length };
@@ -246,6 +246,9 @@ impl Books {
     /// While requests run, it takes some only once between two turns. What it takes may be what a request that waits has
     /// just been given, and then `admit` asks for it again. If the movers take long for that, it would be time for the
     /// next look before anybody gets a token, and so on for ever. In ds41-fast each step has a pass.
+    ///
+    /// A slab also stays if a copy that waits for the next pass needs one of its pages. In ds41-fast none waits:
+    /// `kv_copy_page` puts each on the GPU's stream at once.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -256,6 +259,10 @@ impl Books {
             → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
         }
         ensures once { (self.new.orders ≡ self.old.orders) ⊎ (self.new.ran ≡ false) }
+        ensures loses {
+            (gone : List ℕ) × (self.new.orders ≡ self.old.orders ++ unmaps gone) × (self.new.others ≡ self.old.others)
+                × Loses self.old.others.copies gone stepper.old.inner.engine stepper.new.inner.engine
+        }
     {
         if let Some(_) = stepper.part() {
             return;
@@ -268,10 +275,12 @@ impl Books {
             return;
         }
         self.looked = now;
+        let size = stepper.engine().memory().backing().slab;
         let mut left = self.spare(stepper.engine());
         let mut slabs = Vec::new();
         while let Some(slab) = left.pop() {
-            if stepper.take_slab(slab) {
+            // A page may be in no slot any more, and still a copy of it is to be made.
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
                 slabs.insert(0, slab);
             }
         }

@@ -8,7 +8,7 @@ ghost { from Rattle.accept.specs use Model };
 ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
 ghost { from Rattle.cut.specs use at_first };
 ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
-ghost { from Rattle.pool.specs.Cells use Cells, Rows };
+ghost { from Rattle.pool.specs.Cells use Beside, Cells, Rows };
 ghost { from Rattle.pool.specs.Slots use pages };
 
 use crate::Stepper;
@@ -62,8 +62,10 @@ impl Stepper {
             × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
-            → Right model rows cells self.new.inner.engine
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old.inner.engine
+            → Beside slab self.old.inner.engine.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new.inner.engine
         }
         ensures begun {
             (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner)
@@ -87,8 +89,10 @@ impl Stepper {
             × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
         }
         ensures right {
-            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
-            → Right model rows cells self.new.inner.engine
+            result ≡ true
+            → (model : Model) (rows : Rows _) (cells later : Cells _) → Right model rows cells self.old.inner.engine
+            → Beside slab self.old.inner.engine.memory.slots.pool.backing.slab cells later
+            → Right model rows later self.new.inner.engine
         }
         ensures begun {
             (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner)

@@ -115,3 +115,12 @@ token == IMAGE
         Some(stepper)
 =>
         Some(stepper)
+
+----
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
+=>
+            if !self.others.owes(0, size) && stepper.take_slab(slab) {
+----
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
+=>
+            if !self.others.owes(slab, 1) && stepper.take_slab(slab) {
