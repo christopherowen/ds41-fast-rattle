@@ -12,7 +12,7 @@
 //!   (`down_32_by_64_1152`, `down_by_expert_1152`) for batched TP2 prefill (`m >= 32`).
 
 use super::graphs::{GraphGate, Graphs, Key};
-use super::head::{self, Head, Suspects};
+use super::head::{Head, Suspects};
 use super::states;
 use crate::check;
 use crate::engram::Engram;
@@ -23,12 +23,13 @@ use crate::layers::experts::PagedResident;
 use crate::layers::mixes::Half;
 use crate::layers::{EPSILON, Form, Rows, plan};
 use crate::long::experts::{PICKED, Pairs, TILES};
-use crate::memory::{MatrixSlots, Read, Write};
+use crate::memory::{Read, Table, Write};
 use crate::model::{ENGRAM_LAYERS, EXPERTS, HIDDEN, LAYERS, SCALED};
 use crate::pass::Pass;
 use crate::slots::{Slots, UNSURE};
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
+use ds41_common::Quad;
 use ds41_core::slots::Candidate;
 use std::mem::take;
 
@@ -130,6 +131,10 @@ impl PagedDecode {
                             rows.start_few(on, &layer.attention_mix, m)?;
                         }
                         let sent = attention.run_few_for_world(on, *half, weights, slots, pass, rows)?;
+                        // `run_few_for_world` launched `rows.share_beside(..., Half::Attention, ...)` which
+                        // calls `project(..., balances: true)` so the last block already Sinkhorn-balances
+                        // into `shares`/`crossed`/`next_weighed` (matching `layers/mod.rs::run_few`);
+                        // `rows.sum` waits on `mixed[Attention]` before `rows.go_on`.
                         rows.sum(on, Half::Attention, m, sent)?;
                         rows.go_on(on, &layer.forward_mix, m, true)?;
                         rows.share_beside(on, &layer.forward_mix, Half::Forward, false, m)?;
@@ -161,12 +166,15 @@ impl PagedDecode {
         if world_size > 1 {
             on.ring.check()?;
         }
-        let local = head.sent(m)?;
-        if world_size > 1 {
-            head::best_by_host_for_world(on.ring, rank, world_size, &local)
-        } else {
-            Ok(local)
+        // Note: `engram.begin(..., Form::Few, None)` does not populate `engram.many` (`engram.rs:161-166`),
+        // so `Form::Few` decode passes never call `engram.end()` (matching `passes/decode.rs`).
+        let mut wanted = Vec::with_capacity(m);
+        for part in &work.parts {
+            for offset in 0..part.len() {
+                wanted.push((part.slot as usize, part.from + offset as u32));
+            }
         }
+        super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)
     }
 }
 
@@ -223,9 +231,9 @@ impl PagedPrefill1152 {
     pub fn launch_down_32_by_64_1152(
         on: On<'_>,
         pairs: &mut Pairs,
-        w2_weights: &MatrixSlots,
-        w2_scales: &MatrixSlots,
-        w2_rows: &MatrixSlots,
+        w2_weights: &Table<Quad>,
+        w2_scales: &Table<u8>,
+        w2_rows: &Table<u32>,
         count: usize,
         blocks: usize,
         rows: &mut Rows,
@@ -296,9 +304,9 @@ impl PagedPrefill1152 {
     pub fn launch_down_by_expert_1152(
         on: On<'_>,
         pairs: &mut Pairs,
-        w2_weights: &MatrixSlots,
-        w2_scales: &MatrixSlots,
-        w2_rows: &MatrixSlots,
+        w2_weights: &Table<Quad>,
+        w2_scales: &Table<u8>,
+        w2_rows: &Table<u32>,
         count: usize,
         blocks: usize,
         rows: &mut Rows,
