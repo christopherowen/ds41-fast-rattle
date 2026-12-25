@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.lead.crate.given as given
 from Rattle.lead.specs use all_rows, are_there, picked
+from Rattle.lead.specs.Owed use is_owed
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -12,4 +13,9 @@ impl-Others-work = record {
         ≡ all_rows now.engine.now (picked now.parts.now now.which.now))
       × (are_there now.engine.now.memory.count now.parts.now now.at-iterator
         ≡ are_there now.engine.now.memory.count now.parts.now now.which.now);
+}
+
+abbrev pub impl-Others-owes {𝓁} : given.impl-Others-owes-given {𝓁, _}
+impl-Others-owes = record {
+  loop-copy = λ now. is_owed now.slab now.size now.copy-iterator ≡ is_owed now.slab now.size now.self.now.copies;
 }
