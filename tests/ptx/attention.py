@@ -27,12 +27,14 @@ test('norm_and_fp8', cases=[dict(wide=True), dict(wide=False)])(norm_to_fp8(True
 test('norm_to_fp8', cases=[dict(wide=True), dict(wide=False)])(norm_to_fp8(False))
 
 
-def places(rng, n): return np.array([0, 1, 77, 5000, 204800, 1048575, 131072, 33], np.int32)[:n]
+def places(rng, n, near=False):
+    """Positions of rows. From 105,615 on, an angle takes another way, and what the usual one has computed is thrown away. `near` has none of those."""
+    return rng.integers(1, 100_000, n).astype(np.int32) if near else np.array([0, 1, 77, 5000, 204800, 1048575, 131072, 33], np.int32)[:n]
 
 
-@test('norm_window', cases=[dict(wide=True), dict(wide=False)])
-def _(rng, wide, n=6):
-    w, cpp, rust = weights(rng, 'weight', DIM, wide); b = dict(x=bf16(rng, (n, DIM), -12, 3), at=places(rng, n), speeds=speeds(), **w); b['x'][1, :64] = 0
+@test('norm_window', cases=[dict(wide=True), dict(wide=False), dict(wide=False, near=True)])
+def _(rng, wide, near=False, n=6):
+    w, cpp, rust = weights(rng, 'weight', DIM, wide); b = dict(x=bf16(rng, (n, DIM), -12, 3), at=places(rng, n, near), speeds=speeds(), **w); b['x'][1, :64] = 0
     return b, Call('rt_kv_win_norm_rope_fp8qdq_kernel', n + 1, 256, ['x', *cpp, 'at', 'speeds', n, 1e-6]), Call('norm_window', n + 1, 256, [Slice('x'), *rust, Slice('at'), Slice('speeds'), n, 1e-6])
 
 
@@ -55,14 +57,14 @@ def _(rng, n=3, d=HIDDEN):
 
 
 def rotate(per):
-    def make(rng, heads, d, back, n=6):
-        b = dict(x=bf16(rng, (n, heads, d)), at=places(rng, n), speeds=speeds()); grid = (heads // per, n + 1)
+    def make(rng, heads, d, back, near=False, n=6):
+        b = dict(x=bf16(rng, (n, heads, d)), at=places(rng, n, near), speeds=speeds()); grid = (heads // per, n + 1)
         return b, Call('rt_rope_tail64_bf16_kernel', grid, (32, per), ['x', 'at', 'speeds', n, heads, d, back]), Call(f'rotate_{"8_heads" if per == 8 else "head"}', grid, (32, per), [Slice('x'), Slice('at'), Slice('speeds'), n, heads, d, int(back)])
     return make
 
 
-test('rotate_8_heads', cases=[dict(heads=16, d=512, back=False)])(rotate(8))
-test('rotate_head', cases=[dict(heads=16, d=512, back=True), dict(heads=32, d=128, back=False)])(rotate(1))
+test('rotate_8_heads', cases=[dict(heads=16, d=512, back=False), dict(heads=16, d=512, back=False, near=True)])(rotate(8))
+test('rotate_head', cases=[dict(heads=16, d=512, back=True), dict(heads=32, d=128, back=False), dict(heads=32, d=128, back=False, near=True)])(rotate(1))
 
 # ---------------------------------------------------------------- caches.rs
 @test('add_engram', cases=[dict(four=False), dict(four=True)])

@@ -637,7 +637,8 @@ that a lane gives to the shuffle depends on what it has read. So this is a promi
 
 In a few more places several blocks write the same word without an atomic: 1 for a fault, or the same sequence number
 (`include/ds41_cdfp16_ring_cuda.cuh:726` and `:812`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048` and `:1067`,
-`src/runtime/06_norm_rope_quant.cuh:258`). And some read a word plainly that others raise by atomics, to skip work
+`src/runtime/06_norm_rope_quant.cuh:258`). `include/ds41_router_guard.cuh:47` and `:48` write the number of a bad row there, so if
+two rows are bad, chance decides which one the log names. And some read a word plainly that others raise by atomics, to skip work
 (`src/runtime/16_lm_head.cuh:876`, `src/runtime/17_eagle3_kernels.cuh:732` and `:1489`, `include/ds41_pb_cert_bv_cuda.cuh:1216`). An old value there only means that less is skipped.
 
 A fix: `__syncwarp()` before the first lane writes, and before the next step. The port has that. In v0.16.0 the two places at `:2297` and
