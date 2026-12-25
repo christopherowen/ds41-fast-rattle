@@ -138,3 +138,17 @@ memory.must(one.request.most));
 =>
         if slabs.len() > 0 {
             return Wants
+----
+        if !self.ran && stepper.engine().memory().active().len() > 0 {
+=>
+        if !self.ran && stepper.engine().memory().active().len() > 1 {
+----
+            self.slabs.lost();
+            self.ran = false;
+=>
+            self.slabs.lost();
+----
+        self.ran = true;
+        Some(stepper)
+=>
+        Some(stepper)
