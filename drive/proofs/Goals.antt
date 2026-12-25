@@ -147,16 +147,16 @@ books-origin-returns-then-choice-len it =
 
 -- ## Copies that wait for the next pass
 
-pub books-impl-Books-restart-copy-requires-clause-separate : goal.books-impl-Books-restart-copy-requires-clause-separate-goal
-books-impl-Books-restart-copy-requires-clause-separate it =
+pub books-impl-Books-restart-begins-requires-clause-separate : goal.books-impl-Books-restart-begins-requires-clause-separate-goal
+books-impl-Books-restart-begins-requires-clause-separate it =
     let got = it.in-Some-restart.field-0 in
     let restarted = it.restart-got.ensures.restarted got it.in-Some-restart.is in
     subst Separate (sym it.as_slice-5.ensures.value) (submitted-separate restarted.begins)
 
-pub books-impl-Books-admit-copy-requires-clause-separate : goal.books-impl-Books-admit-copy-requires-clause-separate-goal
-books-impl-Books-admit-copy-requires-clause-separate it =
+pub books-impl-Books-admit-begins-requires-clause-separate : goal.books-impl-Books-admit-begins-requires-clause-separate-goal
+books-impl-Books-admit-begins-requires-clause-separate it =
     let got = it.in-Some-submit_text.field-0 in
-    subst Separate (sym it.as_slice-7.ensures.value)
+    subst Separate (sym it.as_slice-5.ensures.value)
       (submitted-separate (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is))
 
 pub books-impl-Books-shrink-loop-left-preserved : goal.books-impl-Books-shrink-loop-left-preserved-goal
@@ -169,6 +169,8 @@ books-impl-Books-shrink-loop-left-preserved it =
     let They : Stepper → Type 0 = λ stepper. Knows it.args.self.old.others stepper.inner.engine in
     elim it.after-if-not-owes.branch [
       | inl way ↦
+          let now = it.loop-left.stepper.inner.engine in
+          let then = way.borrow-take_slab.new.inner.engine in
           let taken = way.take_slab.ensures.taken way.if-take_slab.is in
           let size : it.backing-size.result.now.slab ≡ first.memory.slots.pool.backing.slab =
             ap (λ (backing : Backing). backing.slab) it.backing-size.ensures.is
@@ -183,7 +185,8 @@ books-impl-Books-shrink-loop-left-preserved it =
           (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) way.stepper-is
               ∙ way.take_slab.ensures.same.limits.0 ∙ count,
             subst They (sym way.stepper-is)
-              (still-knows (unmoved way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
+              (still-knows {others = it.args.self.old.others} {before = now} {after = then}
+                (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym grown)
               (subst (λ (stepper : Stepper). So (slab ∷ it.loop-left.slabs) stepper.inner.engine)
                 (sym way.stepper-is) more))
