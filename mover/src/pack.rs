@@ -727,11 +727,16 @@ mod tests {
         assert!(short.next().unwrap().is_err());
         out.set_len(end as u64).unwrap();
         let corrupt = ALIGNED + file.entries["layers.7.ffn.experts.4.w2.weight"].start + bytes - 1;
+        // Start with no scratch left from the direct reader checks above.
+        file.room.clear();
         let mut pool = ExpertPool::new(file, 3).unwrap();
         assert!(pool.load(7, &[0, 1, 2, 3]).is_err());
         assert!(pool.load(7, &[0, 384]).is_err());
         assert!(pool.is_empty());
         pool.load(7, &[0, 1, 2]).unwrap();
+        // A single matrix covers at most three blocks here. Six disjoint read
+        // buffers distinguish the pool's parallel path from serial fallback.
+        assert!(pool.file_for_test().room.len() >= 6 * ALIGNED);
         out.write_all_at(&[0xff], corrupt as u64).unwrap();
         let err = pool.load(7, &[3, 4, 5]).unwrap_err();
         assert!(err.0.contains("4.w2.weight") && err.0.contains("checksum"));
@@ -780,11 +785,21 @@ mod tests {
 
     #[test]
     fn one_expert_from_a_two_rank_pack() {
-        let bytes = 1152 * 2560;
+        check_one_expert(2);
+    }
+
+    #[test]
+    fn one_expert_from_a_four_rank_pack() {
+        check_one_expert(4);
+    }
+
+    fn check_one_expert(ranks: usize) {
+        let inner = 2304 / ranks;
+        let bytes = inner * 2560;
         let end = (ALIGNED + 3 * (bytes + 256)).next_multiple_of(ALIGNED);
         let mut pack = front(|_| {});
         pack[12..16].copy_from_slice(&1u32.to_le_bytes());
-        pack[16..20].copy_from_slice(&2u32.to_le_bytes());
+        pack[16..20].copy_from_slice(&(ranks as u32).to_le_bytes());
         pack[24..32].copy_from_slice(&3u64.to_le_bytes());
         pack[48..56].copy_from_slice(&(end as u64).to_le_bytes());
         pack.truncate(HEADER);
@@ -800,16 +815,16 @@ mod tests {
             tensor[..name.len()].copy_from_slice(name.as_bytes());
             tensor[128] = 4; // MXFP4
             tensor[136] = 2;
-            let (rows, columns) = if which == 2 { (5120, 576) } else { (1152, 2560) };
+            let (rows, columns) = if which == 2 { (5120, inner / 2) } else { (inner, 2560) };
             for (at, value) in [(144, rows), (152, columns), (176, start), (184, bytes), (192, bytes)] {
                 tensor[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
             }
             tensor[200..232].copy_from_slice(&digest);
         }
-        let path = std::env::temp_dir().join(format!("expert-{}.ds41", std::process::id()));
+        let path = std::env::temp_dir().join(format!("expert-{ranks}-{}.ds41", std::process::id()));
         let file = File::create_new(&path).unwrap();
         file.write_all_at(&pack, 0).unwrap();
-        let opened = ExpertFile::open(&path, 1, 2);
+        let opened = ExpertFile::open(&path, 1, ranks);
         std::fs::remove_file(path).unwrap();
         let mut reader = opened.unwrap();
         assert!(reader.read(0, 2).is_err());
@@ -817,6 +832,11 @@ mod tests {
         for (matrix, which) in weights.iter().zip([1, 3, 2]) {
             assert_eq!(matrix.len(), bytes);
             assert!(matrix.iter().all(|&byte| byte == which));
+        }
+        #[cfg(feature = "parallel-expert-reads")]
+        {
+            let got = reader.read_parallel(0, &[1]).unwrap().pop().unwrap().unwrap();
+            assert_eq!(got, weights);
         }
         // The same file bytes may be needed by the draft and omitted for main routing.
         let routed = "layers.0.ffn.experts.1.w2.weight";
@@ -847,6 +867,18 @@ mod tests {
         reader.entries.insert(removed.name.clone(), removed);
         file.write_all_at(&[0], (ALIGNED + 256) as u64).unwrap();
         assert!(reader.read(0, 1).is_err());
+        #[cfg(feature = "parallel-expert-reads")]
+        {
+            let bad = reader.read_parallel(0, &[1]).unwrap().pop().unwrap().unwrap_err();
+            assert!(bad.0.contains("w2.weight") && bad.0.contains("checksum"));
+            // A later missing descriptor must not mask an earlier bad payload.
+            let w1 = &reader.entries["layers.0.ffn.experts.1.w1.weight"];
+            file.write_all_at(&[0], (ALIGNED + w1.start) as u64).unwrap();
+            reader.entries.remove("layers.0.ffn.experts.1.w3.weight").unwrap();
+            let error = reader.read(0, 1).unwrap_err();
+            assert!(error.0.contains("w1.weight") && error.0.contains("checksum"));
+            assert_eq!(reader.read_parallel(0, &[1]).unwrap().pop().unwrap().unwrap_err(), error);
+        }
     }
 
     #[test]

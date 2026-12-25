@@ -132,9 +132,9 @@ python3 tests/trace/launchable.py
 
 ### Parallel reads for paged experts
 
-With `--features parallel-expert-reads`, the host pool can read the FP4 weights of up to six experts at once.
-For a strictly increasing batch that fits in the pool, one miss uses three readers and two or more use six,
-including the caller. Other batches use the serial reader. Each reader reuses its own aligned buffer.
+With `--features parallel-expert-reads`, the host pool overlaps reads of FP4 matrices for batches of one to six routes.
+The routes must be strictly increasing and fit in the pool. A single miss uses three readers and two or more
+use six, including the caller. Other batches use the serial reader. Each reader reuses its own aligned buffer.
 Overlapping reads of the pack never share a destination.
 
 The pool checks each tensor before admitting it. It admits in expert order, even if a later read finishes first.

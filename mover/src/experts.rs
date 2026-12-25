@@ -23,6 +23,11 @@ impl ExpertPool {
         Ok(Self { file, cache: Cache::new(capacity)? })
     }
 
+    #[cfg(all(test, feature = "parallel-expert-reads"))]
+    pub(crate) fn file_for_test(&self) -> &ExpertFile {
+        &self.file
+    }
+
     pub fn len(&self) -> usize {
         self.cache.resident.len()
     }
