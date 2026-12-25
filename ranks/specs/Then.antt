@@ -3,11 +3,12 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from Rattle.links.specs.Silent use Silent, silent_call, silent_then
-from Rattle.pipes.specs use Asking, Reading, Took, closed, has_read, not_yet, opened
+from Rattle.pipes.specs use Asking, Given, Reading, Took, Writing, closed, has_read, not_yet, opened
 from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, read_adds_no_output, take-drop, write_adds_output
 from Rattle.std.specs.System.Io use Exchange, Reads, WritesOn, bytes_out, count_of, joined, no_write_yet, one_more_write, output_of
 from Rattle.wire.specs use bytes
 from native.List use drop, take
+from std.Bool use false
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
@@ -39,7 +40,7 @@ reading_is_silent (inr it) = reads_is_silent it
 
 pub took_is_silent : {file : ℕ} {before after : List Exchange} (got : Option (List ℕ)) → Took file before after got → Silent before after
 took_is_silent (some _) (it, _) = reads_is_silent it
-took_is_silent none it = reads_is_silent it
+took_is_silent none (it, _) = reads_is_silent it
 
 -- ## What is written
 
@@ -51,6 +52,10 @@ wrote {file} (one_more_write middle _ left earlier it) =
     let count = count_of it.call in
     ap (◌++ drop count left) (write_adds_output it) ∙ append_assoc (bytes_out file middle) (take count left) (drop count left)
       ∙ ap (bytes_out file middle ++◌) (take-drop count left) ∙ wrote earlier
+
+-- A write that gave up left only a front of them.
+pub given_part : {file : ℕ} {those : List ℕ} {before after : List Exchange} → Given file those before after false → Writing file those before after
+given_part {after = after} (_, (middle, left, writes, one, _, _)) = (_, one_more_write middle after left writes one)
 
 -- ## Lists
 

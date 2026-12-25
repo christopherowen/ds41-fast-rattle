@@ -1,16 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.pipes.crate.needs {𝓁} as goal
-from Rattle.pipes.specs use Asking, Given, Took, closed, has_read, not_yet, opened
+from Rattle.crew.specs.Memory use available_in
+from Rattle.pipes.specs use Asking, Available, Given, Took, closed, has_read, no_file, not_yet, opened, says
 from Rattle.std.specs.Lemmas.Io use count_is
-from Rattle.std.specs.System.Io use Exchange, GivesUp, Reads, StartsWith, WritesOn, bytes_read, decode, one_more_write
+from Rattle.std.specs.System.Io use Exchange, GivesUp, Reads, StartsWith, WritesOn, bytes_read, count_of, decode
 from Rattle.std.specs.System.Linux use Appends
 from RattleDenotation.Platform use SystemRequest
 from RattleGenerated.Prelude use Err, None, Ok, Result, Some
-from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleIntegers.Integer use negsuc, pos, positive_part, ℤ, ◌<ℤ◌, ◌≤ℤ◌
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.List use length, length-replicate, take
 from std.Bool use Bool, false, true
@@ -29,8 +30,7 @@ mod _ {file : ℕ} {bytes : List ℕ} {before after : List Exchange} where
       → elim result [ Ok _ ↦ WritesOn file bytes before after [] | Err error ↦ GivesUp file bytes before after (number error) ]
       → Given file bytes before after all
   given (Ok _) _ is it = subst (Given file bytes before after) (sym is) it
-  given (Err _) _ is (middle, left, writes, one, _, _) =
-      subst (Given file bytes before after) (sym is) (_, one_more_write middle after left writes one)
+  given {number = number} (Err error) _ is gives_up = subst (Given file bytes before after) (sym is) (number error, gives_up)
 
 pub give-returns : goal.give-returns-goal
 give-returns it = record {
@@ -51,6 +51,13 @@ answered : {E : Type 0} {count : ℕ} {error : ℕ → E} (answer : ℤ)
     → Ok count ≡ decode {A = Result ℕ E} Ok (λ n. Err (error n)) answer → answer ≡ pos count
 answered (pos _) is = cc only is
 answered (negsuc _) is = absurd (cc only is)
+
+-- Neither the end of the pipe nor an error moves any bytes.
+nothing_came : {E : Type 0} {error : ℕ → E} {result : Result ℕ E} (answer : ℤ)
+    → result ≡ decode {A = Result ℕ E} Ok (λ n. Err (error n)) answer → ((count : ℕ) → result ≡ Ok count → count ≤ 0)
+    → elim answer as (λ _. ℕ) [ pos count ↦ count | _ ↦ 0 ] ≡ 0
+nothing_came (pos count) is few = omega only (few count is)
+nothing_came (negsuc _) _ _ = refl
 
 pub take-returns : goal.take-returns-goal
 take-returns it =
@@ -77,10 +84,19 @@ take-returns it =
             io = subst (Took file it.io.old it.read.io) (sym way.value-is)
                 (subst (λ size. (did : Reads file size it.io.old it.read.io) × (way.borrow-extend_from_copies.new ≡ bytes_read did.call)) size (reads, whole));
           }
-      | inr way ↦ record {
-          plain = record { some_bytes = λ _ is. absurd (cc only (is, way.value-is)) };
-          io = subst (Took file it.io.old it.read.io) (sym way.value-is) (subst (λ size. Reads file size it.io.old it.read.io) size reads);
-        }
+      | inr way ↦
+          let few : (count : ℕ) → it.read.result ≡ Ok count → count ≤ 0 = elim way.not-in-Ok.branch [
+            | inl failed ↦ λ _ ok. absurd (cc only (failed.in-Err.is, ok))
+            | inr ended ↦ λ count ok.
+                let same : ended.in-Ok.field-0 ≡ count = grind only (ended.in-Ok.is, ok) in
+                subst (λ count. count ≤ 0) same ended.if-read-gt0.is
+          ] in
+          let none = nothing_came {error = λ n. record { field-0 = n }} reads.call.result is few in
+          record {
+            plain = record { some_bytes = λ _ is. absurd (cc only (is, way.value-is)) };
+            io = subst (Took file it.io.old it.read.io) (sym way.value-is)
+                (subst (λ size. (did : Reads file size it.io.old it.read.io) × (count_of did.call ≡ 0)) size (reads, none));
+          }
     ]
 
 -- ## `available`
@@ -102,8 +118,34 @@ available-openat-file-requires _ = record { plain = record { string_2 = refl; ma
 pub available-openat-file-always : goal.available-openat-file-always-goal
 available-openat-file-always _ = own_steps λ _. opens refl not_yet
 
+no_number : {goal : Type 0} (answer : ℤ) {file : ℕ} → answer <ℤ pos 0 → answer ≡ pos file → goal
+no_number (pos _) less _ = absurd (omega only less)
+no_number (negsuc _) _ is = absurd (cc only is)
+
+large_number : (answer : ℤ) {file least : ℕ} → pos least <ℤ answer → answer ≡ pos file → least < file
+large_number answer {file} {least} more is =
+    let more : pos least <ℤ pos file = subst (λ answer. pos least <ℤ answer) is more in
+    omega only more
+
+its_number : (answer : ℤ) → pos 0 ≤ℤ answer → answer ≡ pos (positive_part answer)
+its_number (pos _) _ = refl
+its_number (negsuc _) less = absurd omega
+
+-- An error moves no bytes.
+no_bytes : {E : Type 0} {error : ℕ → E} {result : Result ℕ E} {failed : E} (answer : ℤ)
+    → result ≡ decode {A = Result ℕ E} Ok (λ n. Err (error n)) answer → result ≡ Err failed
+    → elim answer as (λ _. ℕ) [ pos count ↦ count | _ ↦ 0 ] ≡ 0
+no_bytes (pos _) is failed = absurd (cc only (is, failed))
+no_bytes (negsuc _) _ _ = refl
+
 pub available-returns-then-file-gt : goal.available-returns-then-file-gt-goal
-available-returns-then-file-gt it = record { plain = tt; io = opens refl not_yet it.openat-file.ensures.io.0 }
+available-returns-then-file-gt it = record {
+  plain = tt;
+  io = (opens refl not_yet it.openat-file.ensures.io.0, no_file it.openat-file.ensures.io.0 λ file is. elim it.after-if-file-lt0-2.branch [
+    | inl way ↦ no_number it.openat-file.result way.if-file-lt0.is (it.openat-file.ensures.io.1.0 ∙ is)
+    | inr way ↦ large_number it.openat-file.result way.if-file-gt.is (it.openat-file.ensures.io.1.0 ∙ is)
+  ]);
+}
 
 pub available-read-always : goal.available-read-always-goal
 available-read-always it = own_steps λ _. has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0)
@@ -113,7 +155,24 @@ available-close-always it =
     own_steps λ _. closes refl (has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0) it.read.ensures.io.0)
 
 pub available-returns : goal.available-returns-goal
-available-returns it = record {
+available-returns it =
+    let (reads, starts, is) = it.read.ensures.io in
+    let count = it.match-read.count in
+    let counted : count ≡ count_of reads.call = elim it.match-read.branch [
+      | inl way ↦ way.count-is ∙ sym (count_is reads.call way.in-Ok.field-0
+          (answered {error = λ n. record { field-0 = n }} reads.call.result (sym way.in-Ok.is ∙ is)))
+      | inr way ↦ way.count-is ∙ sym (no_bytes {error = λ n. record { field-0 = n }} reads.call.result is way.in-Err.is)
+    ] in
+    let front : it.split_at.result.0.now ≡ bytes_read reads.call =
+      it.split_at.ensures.front ∙ ap (λ n. take n it.borrow-read.new) counted ∙ starts in
+    let file = positive_part it.openat-file.result in
+    let (text, same) = subst
+      (λ size. (did : Reads file size it.openat-file.io it.read.io) × (it.split_at.result.0.now ≡ bytes_read did.call))
+      (length-replicate 4096 0) (reads, front) in
+    record {
   plain = tt;
-  io = closes refl (has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0) it.read.ensures.io.0) it.close.ensures.io.0;
+  io = (closes refl (has_read _ _ (opens refl not_yet it.openat-file.ensures.io.0) it.read.ensures.io.0) it.close.ensures.io.0,
+    subst (Available it.io.old it.close.io) (ap available_in (sym same) ∙ sym it.available_in.ensures.value)
+      (says file it.openat-file.ensures.io.0
+        (sym it.openat-file.ensures.io.1.0 ∙ its_number it.openat-file.result it.if-file-lt0.is) text it.close.ensures.io.0));
 }

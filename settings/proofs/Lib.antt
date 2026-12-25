@@ -42,7 +42,8 @@ maybe_is _ _ _ is_none _ none is = is_none is
 maybe_is _ _ _ _ is_some (some n) is = (is_some n is).0
 
 maybe_text : (args : List (List ℕ)) (name : List ℕ) {E : Type 0} (result : Result (Option (List ℕ)) E)
-    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((text : List ℕ) → result ≡ Ok (some text) → Has args name text × 0 < length text)
+    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((text : List ℕ) → result ≡ Ok (some text)
+      → Has args name text × 0 < length text × (text ≡ [ 110, 111, 110, 101 ] → ⊥))
     → (map : Option (List ℕ)) → result ≡ Ok map → MaybeText args name map
 maybe_text _ _ _ is_none _ none is = is_none is
 maybe_text _ _ _ _ is_some (some text) is = is_some text is
