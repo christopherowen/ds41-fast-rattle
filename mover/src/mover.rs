@@ -20,6 +20,7 @@ use crate::orders::{Answer, Asked, Order, Sampling};
 use crate::pack::{ExpbFile, Pack};
 use crate::pass::{Part, Pass};
 use crate::passes::head::{self, Head, Suspects};
+use crate::passes::paged_decode::PagedDecode;
 use crate::passes::{self, Passes, pause, states};
 use crate::pictures::{self, Pictures};
 use crate::pipe::Obey;
@@ -136,6 +137,7 @@ pub struct PagedLoaded {
     pub attention: Attention,
     pub engram: Engram,
     pub head: Head,
+    decode: PagedDecode,
     first: Pinned<f32>,
 }
 
@@ -164,7 +166,19 @@ impl PagedLoaded {
         store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
-        Ok(Self { gpu, resident, slots, tables, pass, rows: layer_rows, attention, engram, head, first })
+        Ok(Self {
+            gpu,
+            resident,
+            slots,
+            tables,
+            pass,
+            rows: layer_rows,
+            attention,
+            engram,
+            head,
+            decode: PagedDecode::new(),
+            first,
+        })
     }
 
     fn world_size(&self) -> usize {
@@ -236,11 +250,16 @@ impl PagedLoaded {
         let all_resident_hit = self.resident.all_resident();
         self.resident.before_pass(rows_count as u32, false, false)?;
 
-        let Self { gpu, resident, slots, pass, rows, attention, engram, head, .. } = self;
+        let Self { gpu, resident, slots, pass, rows, attention, engram, head, decode, .. } = self;
         let on = gpu.on();
         slots.save(on, &work)?;
         slots.send(on.stream, &work)?;
         pass.send(on.stream, &work, asked, slots, Vec::new(), as_shown)?;
+
+        if PagedDecode::supports(kind, rows_count, from, to) {
+            let chosen = decode.run_decode(on, resident, slots, pass, rows, attention, engram, head, &work)?;
+            return reply_paged(&chosen, scores);
+        }
 
         let after = match (kind, &work.parts[..], asked) {
             (Kind::Prompt | Kind::PromptEnd, [part], [asked]) => {
