@@ -301,7 +301,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `admit` | 95 of 95, older rule | |
 | `resume` | 59 of 59 | |
 | `begin` | 50 of 50, older rule | There are 52 bugs now, and the two new ones are refused by today's rule |
-| `slabs` | 14 of 14 | |
+| `slabs` | 15 of 15 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
 | `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
@@ -339,7 +339,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
-| `images` | 54 of 54, older rule | |
+| `images` | 54 of 54 | |
 | `gallery` | 64 of 64, older rule | |
 | `gauges` | 26 of 26, older rule | |
 | `digest` | 24 of 24, older rule | |
@@ -360,7 +360,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `decimal` | 86 of 86 | |
 | `http` | 33 of 33, older rule | |
 | `responses` | 34 of 34, older rule | |
-| `respond` | 31 of 31, older rule | |
+| `respond` | 41 of 41 | |
 | `ask` | 53 of 53 | |
 | `wire` | 53 of 53, older rule | |
 | `schema` | 43 of 43, older rule | |

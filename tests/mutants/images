@@ -32,7 +32,7 @@ if twice > den { whole + 1 }
 ----
     let whole = if scaled - low * low > low { low + 1 } else { low };
 =>
-    let whole = low;
+    let whole = if scaled - low * low > low { low } else { low };
 ----
         if (low + gap) * (low + gap) <= scaled {
 =>
@@ -84,11 +84,8 @@ quotient(inverse.whole, inverse.parts)
         return Sides { width: 3, height: 1530 };
 ----
     if down.whole < down.parts {
-        return Sides { width: 3063, height: 3 };
-    }
-
 =>
-
+    if down.whole < down.parts / 2 {
 ----
 if one.whole * other.parts <= other.whole * one.parts { one }
 =>
