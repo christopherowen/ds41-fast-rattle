@@ -14,7 +14,9 @@ use ds41_common::Quad;
 use ds41_ring::state::op;
 use mover_ring::layout::{PEERS, RANKS};
 use mover_ring::rounds::{AREA, ONE_PHASE};
+use mover_ring::topology::WorldSize;
 use std::cell::RefCell;
+use std::sync::atomic::Ordering::{Relaxed, Release};
 
 /// The most bytes of a rank's part in one slot, for gathers, and for swaps, whose send buffer has parts for all.
 /// `roce_chunk_bytes_`, and `kRingSlotTxBytes / 4`.
@@ -110,16 +112,40 @@ impl Cluster {
     /// `ring_direct_mr_wait_allgather_bf16`.
     pub(super) fn wait_for_halves(&self, on: &Stream, each: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
         check!(0 < each && each <= IN_A_SLOT / 2, "{each} numbers of each rank in one slot");
+        let w = self.topology.world.as_u32();
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
         self.wait_for_bytes(on, 2 * each, 0, &Hints::only(next)?)?;
         self.takes(on, Which::Placed(What::new(op::GATHER_BF16, each, 2)), true)
     }
 
     /// `ring_direct_mr_finish_allgather_bf16`.
     pub(super) fn take_halves(&self, on: &Stream, all: &mut Write<'_, u16>) -> Result<()> {
-        let each = all.len() / RANKS;
-        check!(all.len().is_multiple_of(RANKS), "quarters of {} numbers", all.len());
+        let ranks = self.topology.world.as_usize();
+        let w = self.topology.world.as_u32();
+        let each = all.len() / ranks;
+        check!(all.len().is_multiple_of(ranks), "{ranks} parts of {} numbers", all.len());
         check!(0 < each && each <= IN_A_SLOT / 2, "{each} numbers of each rank in one slot");
-        self.take_some_halves(on, all, each, each)?;
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
+        if self.topology.world == WorldSize::Tp4 {
+            self.take_some_halves(on, all, each, each)?;
+        } else {
+            let Parts { control, state, slab } = self.parts()?;
+            let (n, apart) = (each as u64, each as u64);
+            if each <= FEW_HALVES {
+                launch!(self, on, 1 x 512, wait_and_gather_bf16_512.prepare_wait_and_gather_bf16_512,
+                    wait_and_gather_bf16_512(&control, &state, &slab, all, n, apart, 0, LOOKS));
+            } else {
+                self.wait_for_bytes(on, 2 * each, 0, &Hints::default())?;
+                let work = if each.is_multiple_of(8) { ranks * each / 8 } else { ranks * each };
+                let blocks = blocks(work, 48);
+                launch!(self, on, blocks x 256, receive.prepare_gather_bf16_world,
+                    gather_bf16_world(&state, &slab, all, n, apart, w));
+            }
+        }
         self.takes(on, Which::Placed(What::new(op::GATHER_BF16, each, 2)), false)
     }
 
@@ -242,11 +268,16 @@ impl Cluster {
         Ok(())
     }
 
-    /// `ring_alltoall_bytes`: each rank's quarter of `from` goes to that rank.
+    /// `ring_alltoall_bytes`: each rank's partition of `from` goes to that rank (supports `W in {2, 3, 4}`).
     pub(super) fn swap_bytes(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
-        let (each, flags, most) = (from.len() / RANKS, self.flags()?, most_blocks(on));
-        let fits = from.len() == to.len() && from.len().is_multiple_of(RANKS);
-        check!(fits, "quarters of {} bytes for {}", from.len(), to.len());
+        let (ranks, peers, w) =
+            (self.topology.world.as_usize(), self.topology.world.peers(), self.topology.world.as_u32());
+        let (each, flags, most) = (from.len() / ranks, self.flags()?, most_blocks(on));
+        let fits = from.len() == to.len() && from.len().is_multiple_of(ranks);
+        check!(fits, "{ranks} parts of {} bytes for {}", from.len(), to.len());
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
         let count = |piece: usize| TO_EACH.min(each - piece * TO_EACH);
         in_pieces(
             each.div_ceil(TO_EACH),
@@ -256,30 +287,45 @@ impl Cluster {
                 self.sends(on, op::SWAP_BYTES, n, 1, None)?;
                 self.wait_for_room(on)?;
                 let Parts { state, slab, .. } = self.parts()?;
-                let blocks = blocks(work(n, each, PEERS), most);
+                let blocks = blocks(work(n, each, peers), most);
                 // This rank's own part stays, and `take_swap` finds it in `from`.
-                launch!(self, on, blocks x 256, swap.prepare_stage_swap,
-                stage_swap(from, &slab, &state, n as u64, each as u64, at, 1));
+                if self.topology.world == WorldSize::Tp4 {
+                    launch!(self, on, blocks x 256, swap.prepare_stage_swap,
+                        stage_swap(from, &slab, &state, n as u64, each as u64, at, 1));
+                } else {
+                    launch!(self, on, blocks x 256, swap.prepare_stage_swap_world,
+                        stage_swap_world(from, &slab, &state, n as u64, each as u64, at, 1, w));
+                }
                 self.ring(on, op::SWAP_BYTES, n, 1, flags, -1)
             },
             |piece, lag| {
                 let (n, at) = (count(piece), (piece * TO_EACH) as u64);
                 self.wait_for_bytes(on, n, lag, &Hints::default())?;
                 let Parts { state, slab, .. } = self.parts()?;
-                let blocks = blocks(work(n, each, RANKS), most);
-                launch!(self, on, blocks x 256, swap.prepare_take_swap,
-                take_swap(&state, &slab, from, to, n as u64, each as u64, at, lag, 0, each as u64));
+                let blocks = blocks(work(n, each, ranks), most);
+                if self.topology.world == WorldSize::Tp4 {
+                    launch!(self, on, blocks x 256, swap.prepare_take_swap,
+                        take_swap(&state, &slab, from, to, n as u64, each as u64, at, lag, 0, each as u64));
+                } else {
+                    launch!(self, on, blocks x 256, swap.prepare_take_swap_world,
+                        take_swap_world(&state, &slab, from, to, n as u64, each as u64, at, lag, 0, each as u64, w));
+                }
                 self.takes(on, Which::Last(lag), false)
             },
         )
     }
 
-    /// `ring_reducescatter_f32_to_bf16`: each rank gets the sums of its quarter of `values`.
+    /// `ring_reducescatter_f32_to_bf16`: each rank gets the sums of its partition of `values` (`W in {2, 3, 4}`).
     pub(super) fn sum_quarters(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
         const MOST: usize = TO_EACH / 4 & !3;
-        let (each, flags, most) = (values.len() / RANKS, self.flags()? | TO_HALVES, most_blocks(on).min(32));
-        let fits = values.len().is_multiple_of(RANKS) && own.len() == each && values.len() <= u32::MAX as usize;
-        check!(fits, "quarters of {} numbers for {}", values.len(), own.len());
+        let (ranks, peers, w) =
+            (self.topology.world.as_usize(), self.topology.world.peers(), self.topology.world.as_u32());
+        let (each, flags, most) = (values.len() / ranks, self.flags()? | TO_HALVES, most_blocks(on).min(32));
+        let fits = values.len().is_multiple_of(ranks) && own.len() == each && values.len() <= u32::MAX as usize;
+        check!(fits, "{ranks} parts of {} numbers for {}", values.len(), own.len());
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
         let count = |piece: usize| MOST.min(each - piece * MOST);
         in_pieces(
             each.div_ceil(MOST),
@@ -288,10 +334,16 @@ impl Cluster {
                 let n = count(piece);
                 self.sends(on, op::PREFILL_SCATTER, n, 4, None)?;
                 self.wait_for_room(on)?;
-                let (Parts { state, slab, .. }, blocks) = (self.parts()?, for_words(PEERS * n, most));
-                launch!(self, on, blocks x 256, send.prepare_stage_quarters, stage_quarters(
-                    &*values.part(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32,
-                ));
+                let (Parts { state, slab, .. }, blocks) = (self.parts()?, for_words(peers * n, most));
+                if self.topology.world == WorldSize::Tp4 {
+                    launch!(self, on, blocks x 256, send.prepare_stage_quarters, stage_quarters(
+                        &*values.part(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32,
+                    ));
+                } else {
+                    launch!(self, on, blocks x 256, send.prepare_stage_quarters_world, stage_quarters_world(
+                        &*values.part::<u32>(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32, w,
+                    ));
+                }
                 self.ring(on, op::PREFILL_SCATTER, n, 4, flags, -1)
             },
             |piece, lag| {
@@ -299,9 +351,16 @@ impl Cluster {
                 let Parts { control, state, slab } = self.parts()?;
                 launch!(self, on, 1 x 32, wait.prepare_wait_for_floats,
                     wait_for_floats(&control, &state, n as u64, lag, LOOKS));
-                launch!(self, on, blocks x 256, receive.prepare_add_quarters, add_quarters(
-                    &state, &slab, &*values.part(..)?, own, each as u64, (piece * MOST) as u64, n as u64, lag,
-                ));
+                if self.topology.world == WorldSize::Tp4 {
+                    launch!(self, on, blocks x 256, receive.prepare_add_quarters, add_quarters(
+                        &state, &slab, &*values.part(..)?, own, each as u64, (piece * MOST) as u64, n as u64, lag,
+                    ));
+                } else {
+                    launch!(self, on, blocks x 256, receive.prepare_add_quarters_world, add_quarters_world(
+                        &state, &slab, &*values.part::<u32>(..)?, own, each as u64, (piece * MOST) as u64, n as u64,
+                        lag, w,
+                    ));
+                }
                 self.takes(on, Which::Last(lag), false)
             },
         )
@@ -317,6 +376,10 @@ impl Cluster {
             "a band of {values} numbers with {} here, {empty} and {empties}",
             own.len()
         );
+        let w = self.topology.world.as_u32();
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
         self.fills(on, ahead)?;
         let Parts { control, state, slab } = self.parts()?;
         launch!(self, on, 1 x 32, send.prepare_reserve, reserve(
@@ -342,7 +405,7 @@ impl Cluster {
         Ok(())
     }
 
-    /// `ring_w2_direct_mr_wait_reduce`, and with a slot `ring_w2_direct_mr_wait_reduce_band`.
+    /// `ring_w2_direct_mr_wait_reduce`, and with a slot `ring_w2_direct_mr_wait_reduce_band` (`W in {2, 3, 4}`).
     pub(super) fn take_band(
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
         slot: Option<usize>,
@@ -351,6 +414,10 @@ impl Cluster {
         let Columns { row, count, from, split, lag } = columns;
         let small = [row, count, from, split].iter().all(|&number| number <= i32::MAX as usize);
         check!(small && own.len() == values, "a band of {values} numbers with {} here, in {columns:?}", own.len());
+        let w = self.topology.world.as_u32();
+        if self.slab.control().ranks.load(Relaxed) != w {
+            self.slab.control().ranks.store(w, Release);
+        }
         let Parts { control, state, slab } = self.parts()?;
         // `direct_mr_comm_blocks`
         let (blocks, mut nowhere) = (for_words(values, if is_main(on) { 32 } else { 16 }), on.nothing_mut()?);
@@ -359,15 +426,30 @@ impl Cluster {
             let slot = slot as u32;
             launch!(self, on, 1 x 32, wait.prepare_wait_for_band,
                 wait_for_band(&control, &state, values as u64, slot, LOOKS));
-            launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_of_band, add_quarter_to_rows_of_band(
-                &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, slot,
-            ));
+            if self.topology.world == WorldSize::Tp4 {
+                launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_of_band,
+                    add_quarter_to_rows_of_band(
+                        &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, slot,
+                    ));
+            } else {
+                launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_of_band_world,
+                    add_quarter_to_rows_of_band_world(
+                        &state, &slab, &*own.part::<u32>(..)?, to, &mut nowhere, row, count, from, split, slot, w,
+                    ));
+            }
         } else {
             launch!(self, on, 1 x 32, wait.prepare_wait_for_floats,
                 wait_for_floats(&control, &state, values as u64, lag, LOOKS));
-            launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows, add_quarter_to_rows(
-                &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, lag,
-            ));
+            if self.topology.world == WorldSize::Tp4 {
+                launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows, add_quarter_to_rows(
+                    &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, lag,
+                ));
+            } else {
+                launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_world,
+                    add_quarter_to_rows_world(
+                        &state, &slab, &*own.part::<u32>(..)?, to, &mut nowhere, row, count, from, split, lag, w,
+                    ));
+            }
         }
         self.takes(on, slot.map_or(Which::Last(lag), Which::Band), false)
     }

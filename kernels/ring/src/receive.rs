@@ -218,6 +218,27 @@ fn add_quarter(from: &Parts, count: usize, a: Sink<u16>, b: Sink<u16>, rows: Row
     }
 }
 
+/// World-parameterized `add_quarter` for `world in {2, 3, 4}` (using cached self-TX loads).
+#[inline(always)]
+fn add_quarter_world(
+    from: &Parts, count: usize, a: Sink<u16>, b: Sink<u16>, rows: Rows, world: u32, self_rank: u32,
+) {
+    let w = world_ranks(world);
+    let split = rows.stride > 0 && rows.columns > 0;
+    if whole_n(from, w as usize)
+        && a.aligned(8)
+        && b.aligned(8)
+        && count % 4 == 0
+        && (!split || (rows.columns | rows.first | rows.stride) % 4 == 0)
+    {
+        let (from, a, b) = (cast(from), a.cast::<u64>(), b.cast::<u64>());
+        deal!(i in 0, count / 4 => { rows.put(i, narrow(four_sums_world(&from, i, w, self_rank)), 4, a, b) });
+    } else {
+        let from = cast(from);
+        deal!(i in 0, count => { rows.put(i, convert::f32_to_bf16_rne(one_sum_world(&from, i, w, self_rank)), 1, a, b) });
+    }
+}
+
 /// Copies `count` elements from each of the first `copies` of four parts to `out`. That of rank `r` goes to `r *
 /// apart`. They go 16 bytes at a time where they can, and then byte by byte. bf16 go one by one if the last 16 bytes
 /// aren't full.
@@ -336,6 +357,37 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `add_quarters` for `world in {2, 3, 4}`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn add_quarters_world(
+        state: &[State], slab: &[Word<u8>], from: &[u32], mut out: DisjointSlice<u16>, part: u64, at: u64,
+        count: u64, lag: u64, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let me = state.rank.get();
+        let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
+        let own = Span::of(from).from((me as u64 * part + at) as usize).cast();
+        let from = parts_world(slab, state, slot, own, w);
+        let (out, count) = (Sink::of(&mut out).from(at as usize), count as usize);
+        if whole_n(&from, w as usize) && out.aligned(16) && count % 4 == 0 {
+            let (from, to) = (cast(&from), out.cast::<u64>());
+            deal!(i in 0, count / 4 => { to.put(i, narrow(four_sums_world(&from, i, w, me))) });
+        } else {
+            let from = cast(&from);
+            deal!(i in 0, count => { out.put(i, convert::f32_to_bf16_rne(one_sum_world(&from, i, w, me))) });
+        }
+    }
+
     /// `ds41_ring_reduce_rs_f32_to_bf16_direct_kernel` (line 3813): adds this rank's quarter, `own`, to what the other
     /// ranks sent, and rounds the sums to bf16. They go to `out` one after another or, with a `row_stride`, as
     /// `columns` of each row from `column` on. If there is an `out_b`, it gets the rows from `split` on.
@@ -357,6 +409,28 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `add_quarter_to_rows` for `world in {2, 3, 4}` (`DS41_W2_DECOUPLED_TX`).
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn add_quarter_to_rows_world(
+        state: &[State], slab: &[Word<u8>], own: &[u32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
+        row_stride: u32, columns: u32, column: u32, split: i32, lag: u64, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() == 0 {
+            let w = world_ranks(world);
+            let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
+            let from = parts_world(slab, state, slot, Span::of(own).cast(), w);
+            let rows = Rows { stride: row_stride as usize, columns: columns as usize, first: column as usize, split };
+            add_quarter_world(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows, w, state.rank.get());
+        }
+    }
+
     /// `ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel` (line 3862): `add_quarter_to_rows` for a band of a prefill
     /// that `wait_for_band` waited for.
     #[kernel(launch_context = launch)]
@@ -374,6 +448,28 @@ pub mod kernels {
             let from = parts(slab, state, slot, Span::of(own).cast());
             let rows = Rows { stride: row_stride as usize, columns: columns as usize, first: column as usize, split };
             add_quarter(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows);
+        }
+    }
+
+    /// World-parameterized `add_quarter_to_rows_of_band` for `world in {2, 3, 4}` (`DS41_W2_DECOUPLED_TX`).
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, band < 8, 2 <= world, world <= 4,
+    ))]
+    pub fn add_quarter_to_rows_of_band_world(
+        state: &[State], slab: &[Word<u8>], own: &[u32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
+        row_stride: u32, columns: u32, column: u32, split: i32, band: u32, world: u32,
+    ) {
+        let _ = launch;
+        let (state, band) = (&state[0], band as usize);
+        if state.band_received[band].get() != 0 {
+            let w = world_ranks(world);
+            let slot = state.slot_of(state.band_seq[band].get());
+            let from = parts_world(slab, state, slot, Span::of(own).cast(), w);
+            let rows = Rows { stride: row_stride as usize, columns: columns as usize, first: column as usize, split };
+            add_quarter_world(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows, w, state.rank.get());
         }
     }
 
@@ -445,7 +541,7 @@ pub mod kernels {
         }
         if me < 32 {
             let n = out.len() as u64;
-            let wait = Wait { seq: 0, spins, decode: false, hints: Hints::none() };
+            let wait = Wait { seq: 0, spins, decode: true, hints: Hints::none() };
             let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * n, n, 0, wait);
             if me == 0 {
                 let slot = state.slot_of(state.seq.get());
