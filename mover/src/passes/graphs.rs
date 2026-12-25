@@ -65,6 +65,21 @@ impl GraphGate {
         }
     }
 
+    /// Build a cross-track `GraphGate` directly from `tp-collective`'s `CollectiveCapabilities`
+    /// and `tp-paging`'s `PagingGraphEligibility` (`PARITY_PLAN.md` Section 5).
+    pub const fn from_contracts(
+        collective: &mover_ring::topology::CollectiveCapabilities,
+        paging: &crate::layers::experts::offload::PagingGraphEligibility,
+    ) -> Self {
+        Self {
+            world_size: collective.world_size,
+            gpu_direct: collective.gpu_direct,
+            collective_capturable: collective.graph_capturable,
+            all_resident_hit: paging.all_resident_hit,
+            gpu_doorbell_cold: paging.gpu_doorbell_cold,
+        }
+    }
+
     /// True iff this decode segment can be captured and replayed without host `stream.finish()`.
     #[inline]
     pub const fn is_capturable(&self) -> bool {

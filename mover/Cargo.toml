@@ -35,6 +35,8 @@ ds41-moe = { path = "../kernels/moe" }
 ds41-mover-common = { path = "../mover-common" }
 ds41-mover-disk = { path = "../mover-disk" }
 ds41-mover-engram = { path = "../mover-engram" }
+ds41-mover-exec = { path = "../mover-exec" }
+ds41-mover-paging = { path = "../mover-paging" }
 ds41-mover-ring = { path = "../mover-ring" }
 ds41-prefill = { path = "../kernels/prefill" }
 ds41-ring = { path = "../kernels/ring" }

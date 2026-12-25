@@ -3,12 +3,13 @@
 
 mod decode;
 pub mod draft_head;
-mod graphs;
+pub mod graphs;
 mod head;
 mod moves;
 pub mod pause;
 mod prompt;
 mod states;
+pub use graphs::GraphGate;
 
 use crate::check;
 use crate::device::{Device, Event};

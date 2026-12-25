@@ -75,6 +75,17 @@ impl Gpu {
 }
 
 impl Loaded {
+    /// Active tensor-parallel world size (`1..=4`) reported by the connected ring/collective backend.
+    pub fn world_size(&self) -> usize {
+        self.gpu.ring.world_size() as usize
+    }
+
+    /// Cross-track CUDA graph eligibility gate combining `tp-collective` capabilities with
+    /// `tp-paging` eligibility (`PARITY_PLAN.md` Section 5).
+    pub fn graph_gate(&self, paging: &crate::layers::experts::offload::PagingGraphEligibility) -> passes::GraphGate {
+        passes::GraphGate::from_contracts(&self.gpu.ring.capabilities(), paging)
+    }
+
     /// `Ds41Tp4Runtime::init`, and before that the weights.
     fn new(names: Option<Names>, connect: Connect, order: Order) -> Result<Self> {
         let Order::Load { rank, rows, pages, slab, checks, pack } = order else {
@@ -130,9 +141,29 @@ impl Obey for Mover {
                 stream.finish()?;
                 all.slots.pages.unmap(&slabs(old))?;
             }
-            Order::Warm => return passes::warm(all),
-            Order::Run { as_many, asked, work } => return passes::run(all, as_many, &asked, &work),
-            Order::RunScored { as_many, asked, work } => return passes::pass(all, as_many, &asked, &work, true),
+            Order::Warm => return passes::warm_for_world(all, all.world_size()),
+            Order::Run { as_many, asked, work } => {
+                let world = all.world_size();
+                let paging = crate::layers::experts::offload::PagingGraphEligibility::new(
+                    true,
+                    false,
+                    false,
+                    crate::model::min_layer_cap_for_world(world).unwrap_or(crate::model::EXPERTS as u32),
+                );
+                let gate = all.graph_gate(&paging);
+                return passes::pass_for_world(all, as_many, &asked, &work, false, world, gate);
+            }
+            Order::RunScored { as_many, asked, work } => {
+                let world = all.world_size();
+                let paging = crate::layers::experts::offload::PagingGraphEligibility::new(
+                    true,
+                    false,
+                    false,
+                    crate::model::min_layer_cap_for_world(world).unwrap_or(crate::model::EXPERTS as u32),
+                );
+                let gate = all.graph_gate(&paging);
+                return passes::pass_for_world(all, as_many, &asked, &work, true, world, gate);
+            }
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
                 drafter::catch_up(all)?;
@@ -162,7 +193,7 @@ impl Obey for Mover {
             }
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
-            Order::Sample { slots } => return passes::sample(all, &slots),
+            Order::Sample { slots } => return passes::sample_for_world(all, &slots, all.world_size()),
             Order::Experts => return passes::experts(all),
             Order::Ahead { slot, from, tokens } => {
                 pause::check_whole(all, [slot])?;
