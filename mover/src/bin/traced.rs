@@ -86,6 +86,14 @@ impl Told {
     }
 }
 
+/// Where the rows of the second of two chunks go, or 0 for a chunk alone.
+fn second_chunk(to: &Write<'_, u16>, columns: Columns) -> Given {
+    match columns.split * columns.row {
+        0 => Number(0),
+        numbers => At(to.cu_deviceptr() + 2 * numbers as u64),
+    }
+}
+
 impl Ring for Told {
     fn memory(&self) -> Result<&Memory> {
         Ok(&self.memory)
@@ -215,11 +223,7 @@ impl Ring for Told {
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
     ) -> Result<()> {
         check!(own.len() == values, "{} own values of a band of {values}", own.len());
-        let second = match columns.split * columns.row {
-            0 => Number(0),
-            numbers => At(to.cu_deviceptr() + 2 * numbers as u64),
-        };
-        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), second];
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), second_chunk(to, columns)];
         let numbers = [values, columns.row, columns.count, columns.from, columns.split, columns.lag as usize];
         said.extend(numbers.map(|number| Number(number as u64)));
         self.tell(Some(on), "w2_sum", &said)
@@ -232,7 +236,7 @@ impl Ring for Told {
     fn sum_band_in(
         &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
     ) -> Result<()> {
-        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), Number(0)];
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), second_chunk(to, columns)];
         let numbers = [own.len(), columns.row, columns.count, columns.from, columns.split, slot];
         said.extend(numbers.map(|number| Number(number as u64)));
         self.tell(Some(on), "w2_sum_band", &said)

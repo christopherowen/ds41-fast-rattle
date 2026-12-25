@@ -442,7 +442,7 @@ for each, there, here, reason in (
         ('device d_logits_local', 66191360, 24821760, "a batch has no more than 192 rows"),
         ('pinned h_dspark_meta_slab', 6592, 6464, "the last 128 bytes are never sent")):
     same.line(rf'^(allocate {each}) {there}$', rf'\1 {here}', reason)
-    same.line(rf'^(fill {each.split()[1]} 0) {there} ', rf'\1 {here} ', reason)
+    if each.startswith('device'): same.line(rf'^(fill {each.split()[1]} 0) {there} ', rf'\1 {here} ', reason)
 same.only('rust', r'^(allocate device|fill) d_dspark_kept_pos ', "the same", 'start')
 # How `few_codes` adds what its blocks have made.
 JOINED = "it has no name there"

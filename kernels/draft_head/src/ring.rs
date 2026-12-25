@@ -154,10 +154,10 @@ impl Control {
         self.fault.load(Acquire) != 0
     }
 
-    /// Stops the ring.
+    /// Stops the ring, unless it has stopped for another reason.
     #[inline(always)]
     fn fail(&self, why: u32) {
-        self.fault.fetch_or(why, Relaxed);
+        let _ = self.fault.compare_exchange(0, why, Relaxed, Relaxed);
         fence::threadfence_system();
     }
 }

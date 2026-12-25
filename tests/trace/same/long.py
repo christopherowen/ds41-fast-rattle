@@ -270,7 +270,7 @@ def count_two(l):
 @same.launch('rt_moe_pack_csr_scan_ab_kernel')
 def scan_two(l):
     l.not_read('these lists are for another kernel, and no launch here reads them', 13, 14, 15)
-    l.built_in('it only lists tiles of 96 rows', {'<1>': 'ds41::prefill_w1w3_p24d::CsrWork96'})
+    l.built_in('it only lists tiles of 96 rows', {'<1>': 'ds41::prefill_w1w3_p24d::CsrWork96T<576>'})
     l.not_read('they are for tiles of other sizes, and there are none', '12.5', '12.7')
     counts_a, counts_b, active, starts, middles, actives, tile, room, experts, firsts, tiles, counters, work = l[:13]
     items, made, columns, most, whole, _, group, _ = work.strip('{}').split()

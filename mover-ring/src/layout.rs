@@ -101,16 +101,16 @@ pub mod fault {
     /// Only the CPU knows this one. For ds41-fast it is `TOO_LATE` too, and then each rank takes it for another's.
     pub const SILENT_GPU: u32 = 8;
 
-    /// The same in words. A kernel ORs its reason onto one that is there, so not every number is one of these.
+    /// The same in words. The first reason stays.
     pub fn why(fault: u32) -> &'static str {
         match fault {
-            _ if fault & SILENT_GPU != 0 => "this rank's own GPU didn't put its numbers in place in time",
             NONE => "nothing is wrong",
             BAD_REQUEST => "a kernel asked for something that makes no sense",
             NETWORK => "the network failed",
             SHUTDOWN => "the ring's thread has ended",
             TOO_LATE => "another rank didn't send in time",
-            _ => "several things went wrong",
+            SILENT_GPU => "this rank's own GPU didn't put its numbers in place in time",
+            _ => "nobody knows this reason",
         }
     }
 }

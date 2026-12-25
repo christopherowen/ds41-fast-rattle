@@ -251,7 +251,7 @@ ring, so the test would notice.
   Here nothing waits for another rank before all are connected. The sockets of `ring_rank` have 180 s.
 - **A wait for 5 s counts from the last thing that moved**, and not from the start of an operation.
 - **A link is set up once.** In the C++ the higher rank of a pair begins again up to 20 times, whatever went wrong.
-- **The first fault stays.** The C++ ORs a new one onto it, and the codes aren't bits.
+- **The first fault stays.** The C++ ORed a new one onto it until v0.18.0, and the codes aren't bits.
 - **Settings have to be the same on all ranks.** The C++ agrees on one of them without a word.
 - **What nobody asks for is refused**: the operations 2, 5, 9 and 13, the splits 4096 and 3840 into two waves, and sums
   of fewer than 16 numbers.
