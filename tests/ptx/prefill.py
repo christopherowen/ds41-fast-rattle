@@ -378,12 +378,12 @@ def _(rng, rows, layer=1, layers=3):
         Call('commit_window', 128, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
-@test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)], pairs=ADDS_ZERO)
-def _(rng, wide, count, first=70):
+@test('pack_entries', cases=[dict(wide=0, count=11, ratio=1), dict(wide=1, count=3, ratio=2)], pairs=ADDS_ZERO)
+def _(rng, wide, count, ratio, first=70):
     b = dict(pooled=bf16(rng, (count, 512)), matrix=bf16(rng, (128, 512)), **norms(rng, 128, wide), speeds=speeds(), entries=junk(rng, (count, 356), np.uint8))
     b['pooled'][1, :256] = 0; b['pooled'][2] = bf16(rng, 512, -30, -9)
-    return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, 2]), \
-        Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6])
+    return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, ratio]), \
+        Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6, ratio])
 
 
 def entries(rng, n):
