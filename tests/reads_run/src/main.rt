@@ -14,10 +14,12 @@
 //! - 6, room, used, misses and spare. Returns 0 or 1 and the number to evict.
 //! - 7, long end, size and room. Returns 0 or 1 and long start and end of the next tensor.
 //! - 8, an expert count and counted scale tags. Returns 0 for invalid, 1 for raw, 2 for coded.
+//! - 9, ranks and inner columns per rank. Returns 0 for invalid, 1 for steps, 2 for tiles.
 
 #![targets("x86_64-linux")]
 
 use reads::{covering, evictions, expert_scales, fillers_for, outside, place, scale_row, split, Answer, Batch, Heard, Read};
+use reads::short_tiles;
 use std::io;
 use std::vec::Vec;
 
@@ -83,6 +85,14 @@ fn main() -> u8 {
             let experts = next(&input, &mut at);
             let kinds = keys(&input, &mut at);
             let code = match expert_scales(kinds.as_slice(), experts) {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            put(&mut output, code);
+        } else if kind == 9 {
+            let (ranks, inner) = (next(&input, &mut at), next(&input, &mut at));
+            let code = match short_tiles(ranks, inner) {
                 None => 0,
                 Some(false) => 1,
                 Some(true) => 2,

@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use mover_disk::rules::{
-    Answer, Batch, Heard, Read, covering, evictions, expert_scales, fillers_for, outside, place, scale_row, split,
+    Answer, Batch, Heard, Read, covering, evictions, expert_scales, fillers_for, outside, place, scale_row, short_tiles,
+    split,
 };
 use std::io::{Read as _, Write as _};
 
@@ -83,6 +84,11 @@ fn main() -> std::io::Result<()> {
                     Some(true) => 2,
                 });
             }
+            9 => output.push(match short_tiles(words.next(), words.next()) {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            }),
             _ => {
                 let (first, fillers) = (words.long(), words.next());
                 let pieces = words.many(|words| Read { from: 0, to: 0, len: words.next() });

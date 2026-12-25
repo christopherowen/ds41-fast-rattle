@@ -112,6 +112,22 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // On the two partitions the mover supports, compare with the short W2 dispatch in
+    // src/runtime/26_moe.cuh at H = 5120. Reject other partitions here, before dispatch.
+    const Words widths = {0, 1, 288, 512, 575, 576, 577, 768, 1151, 1152, 1153, 2304,
+                          0x40000240u, 0x80000480u, ~uint32_t(0)};
+    for (uint32_t ranks : Words{0, 1, 2, 3, 4, 5, 8, ~uint32_t(0)}) {
+        for (uint32_t inner : widths) {
+            in.insert(in.end(), {9, ranks, inner});
+            uint32_t kernel = 0;
+            if ((ranks == 2 || ranks == 4) && uint64_t(ranks) * inner == 2304) {
+                if (inner == 576) kernel = 2; // rt_moe_tc_decode_w2_fast576_kernel
+                else if (inner > 576) kernel = 1; // rt_moe_exact1214_w2_kernel
+            }
+            wanted.push_back(kernel);
+            ends.push_back(wanted.size());
+        }
+    }
     // bind_experts_with_prefix tracks hybrid scales per matrix. The mover requires one
     // encoding across all three matrices of every expert. Count each kind independently.
     const auto scales = [&](uint32_t experts, const Words& kinds) {
