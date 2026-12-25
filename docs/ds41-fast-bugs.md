@@ -681,4 +681,3 @@ The port has 691 kernels for them, and doesn't launch them yet. `kernels/unlaunc
 
 Four more settings make ds41-fast do what it also does when it runs out of memory: `DS41_Z2B_MXFP8=0`, `DS41_DSPARK_MK_INT8=0`,
 `DS41_DSPARK_HEAD_PACKED7=0` and `DS41_DSPARK_BODY_OPT=0`. Their kernels aren't counted here. The list has them under `missing`.
-
