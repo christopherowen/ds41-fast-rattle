@@ -128,7 +128,7 @@ evict-unpinned (first ∷ rest) protect_eid base idx is =
             subst (λ k. Unpinned_at (first ∷ rest) k protect_eid) (sym diff0)
               (first, refl, grind only ok, λ same. absurd (grind only (ok, same))))
     by_case false _ is deeper =
-        let (ge, v, there, unp, neq) = deeper is in
+        let (ge, (v, there, unp, neq)) = deeper is in
         let step : idx - base ≡ suc (idx - suc base) = omega only ge in
         (omega only ge,
             subst (λ k. Unpinned_at (first ∷ rest) k protect_eid) (sym step) (v, there, unp, neq))
@@ -296,7 +296,7 @@ pub admit-evict-sound :
       Pinned_preserved entries new_entries
         × Right (put memory eid v.slot) new_entries
 admit-evict-sound memory _ entries eid protect_eid idx v (_, distinct, _) right _ ev_is at_idx =
-    let (_, v2, at2, unp, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+    let (_, (v2, at2, unp, _)) = evict-unpinned entries protect_eid 0 idx ev_is in
     let unp_all : (w : Entry) → get_elem? entries idx ≡ Some w → w.pinned ≡ false =
         λ w hw. grind only (at2, hw, unp) in
     (set-preserves-pinned entries idx (entry_of eid v.slot false) unp_all,
@@ -402,7 +402,10 @@ pub first-free-sound : (room : ℕ) (entries : List Entry)
     → let found = first_free room entries 0 in
       (found < room) × (unused_slot entries found ≡ true)
 first-free-sound room entries lt =
-    first-free-fuel-sound room room 0 entries (omega only) (exists-unused-slot room entries lt)
+    let r0 : room - 0 ≡ room = omega only in
+    subst (λ k. (first_free_fuel k room entries 0 < room) × (unused_slot entries (first_free_fuel k room entries 0) ≡ true))
+      (sym r0)
+      (first-free-fuel-sound room room 0 entries (omega only) (exists-unused-slot room entries lt))
 
 -- ## 6. Complete `admit_miss` Soundness Across All Branches (Hit / Free-Slot / Evict / Fail-Closed)
 
@@ -464,7 +467,7 @@ admit-miss-pin-safe room entries eid protect_eid = by_hit (slot_of entries eid) 
                 let eq_es : admit_entries_with None room entries eid protect_eid ≡ entries = grind only (ge_b, ev_none) in
                 (at, subst (λ es. get_elem? es at ≡ Some one) (sym eq_es) there)
             by_evict (Some idx) ev_is =
-                let (_, v, at_v, unp, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let (_, (v, at_v, unp, _)) = evict-unpinned entries protect_eid 0 idx ev_is in
                 let unp_all : (w : Entry) → get_elem? entries idx ≡ Some w → w.pinned ≡ false =
                     λ w hw. grind only (at_v, hw, unp) in
                 let eq_es : admit_entries_with None room entries eid protect_eid ≡ set entries idx (entry_of eid v.slot false) =
@@ -526,7 +529,7 @@ admit-miss-weight-identity memory room entries eid protect_eid slot fine right g
                   × Right (put memory eid slot) (admit_entries_with None room entries eid protect_eid)
             by_evict None ev_none never = absurd (grind only (ge_b, ev_none, never))
             by_evict (Some idx) ev_is eq_s =
-                let (_, v, at_v, _, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let (_, (v, at_v, _, _)) = evict-unpinned entries protect_eid 0 idx ev_is in
                 let slot_eq : v.slot ≡ slot = grind only (ge_b, ev_is, at_v, eq_s) in
                 let eq_es : admit_entries_with None room entries eid protect_eid ≡ set entries idx (entry_of eid slot false) =
                     grind only (ge_b, ev_is, at_v, slot_eq) in
