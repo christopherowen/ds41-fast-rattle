@@ -4,7 +4,7 @@
 sums, choices and conversions, whatever the order. That may find too many, and never too few. Prints for each array in
 shared or local memory that is declared for less than its widest access: the kernel, the array, both numbers, and the
 line. With ARGS=FILE it writes the widest access to each argument there, for `starts.py`. It fails if there is such an array,
-or if an entry of `KNOWN` isn't needed any more.
+or if an entry of `KNOWN` isn't needed any more. A run of all tests of a crate does this too, with the crate's PTX.
 """
 import collections, json, math, os, re, sys
 SIZES = {'b8': 1, 's8': 1, 'u8': 1, 'b16': 2, 's16': 2, 'u16': 2, 'f16': 2, 'bf16': 2, 'b32': 4, 's32': 4, 'u32': 4, 'f32': 4, 'b64': 8, 's64': 8,
@@ -155,9 +155,10 @@ def look(module, args, body, tell=False):
     return (arrays, most, len(unknown), unknown) if tell else (arrays, most, len(unknown))
 
 
-if __name__ == '__main__':
+def check(paths):
+    """Looks at all kernels of these files and prints what is wrong. Returns whether something is."""
     wrong = count = lost = 0; of_args = {}; every = {}; excused = set()
-    for path in sys.argv[1:]:
+    for path in paths:
         module, found = kernels(path)
         for what, name, args, body in found:
             arrays, most, unknown = look(module, args, body); count += what == 'entry'; lost += unknown
@@ -173,4 +174,7 @@ if __name__ == '__main__':
     if os.environ.get('ARGS'): json.dump(of_args, open(os.environ['ARGS'], 'w'))
     if os.environ.get('ARRAYS'): json.dump(every, open(os.environ['ARRAYS'], 'w'))
     print(f'{count} kernels, {wrong} arrays with less than their widest access needs, {lost} accesses through an address of unknown origin')
-    sys.exit(bool(wrong or old or not count))
+    return bool(wrong or old or not count)
+
+
+if __name__ == '__main__': sys.exit(check(sys.argv[1:]))

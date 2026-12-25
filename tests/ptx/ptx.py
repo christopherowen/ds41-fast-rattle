@@ -340,4 +340,6 @@ def main(crate):
         if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
         left = [it for it in by_default(said) if not any(pair.has(it) for pair in pairs.values())]
         if left: bad += 1; print('FAIL: ds41-fast launches these by default, and no test compared them:\n  ' + '\n  '.join(left))
+        import widths
+        if widths.check([f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx']): bad += 1; print('FAIL: arrays are declared for less than a kernel needs, see above')
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))

@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, and of lanes that disagree on scales |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, and of arrays in unlucky places |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -20,6 +20,9 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `one_block.py` | Runs the tests with a single block: a kernel that goes round has to do all its work with it too |
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
+| `widths.py` | Finds the shared and local arrays that are declared for less than a kernel reads or writes at once |
+| `starts.py` | The same for the addresses that the mover gives to a kernel, from recordings of `tests/trace` |
+| `unaligned.py` | Puts each such array at a place that is too narrow, and expects the test of its kernel to stop there |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 
 ```sh
@@ -29,6 +32,8 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
+CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NAME...]
+python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 ```
 
@@ -68,6 +73,10 @@ What a test does, for each of its cases:
   inputs.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
+- The shared and local arrays of the Rust kernel lie at the least lucky place that their alignment allows: one that is declared
+  for 4 bytes starts at 4 more than a multiple of 8. `ptxas` puts them where it likes, so a kernel that only works at a lucky
+  place may stop with the next compiler. Those of the C++ lie one after the other, each at the next multiple of its
+  alignment, much as `ptxas` has them. Some of its kernels need that ([number 25](../../docs/ds41-fast-bugs.md#25-shared-arrays-may-be-misaligned)).
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few
   do, the inputs are too tame.
 - It says how much of either kernel ran.
