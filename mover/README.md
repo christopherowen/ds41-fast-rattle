@@ -379,7 +379,7 @@ stand-ins until one fails. A bug counts as caught only then.
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | 28 of 29, 24 of them in one run | 25 December 2026 |
+| `mover` | no count yet, 29 bugs | |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
@@ -390,12 +390,11 @@ before it writes to the opposite rank. That one piece already says that the oppo
 slot is free, and only the time differs. `mover-ring/tests/phases.rs` finds it, by christomitov: the real thread runs there
 with a writer that says when each piece arrives. It finds 29 too.
 
-The 24 in `mover` were caught with the code of the first of these two commits. Numbers 2, 3, 4 and 14 got through that run, and
-newer checks find them: `start` looks at what a mover leaves open (2), `wrong` sends an order twice and goes on after an error
-(3 and 4), and `exam` counts the hints that reach a kernel (14). Number 19 gets through all of them, and it can't make a
-difference: it leaves out the question whether there are more than 16 rows, and `read_after`, which that way needs, is only
-called for 17 to 32. Number 27 stops
-one of the programs in `real.sh`. The script didn't say why at the time, and now it does.
+`mover` has no count yet. A first run, with the code of 17088ea2, let 2, 3, 4, 14 and 19 through. Of those that it caught, 28 and
+29 only ran into the script's limit of 10 minutes, and 27 has no reason in the log, so the clock may have decided there too. These
+run again. The newer checks `start`, `wrong` and `exam` are meant to find 2, 3, 4 and 14, which nobody has tried yet. Number 19 can't
+make a difference: it leaves out the question whether there are more than 16 rows, and `read_after`, which that way needs, is
+only called for 17 to 32.
 
 These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
