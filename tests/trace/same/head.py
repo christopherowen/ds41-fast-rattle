@@ -108,7 +108,9 @@ def pack_candidates(l):
     scores, tokens, out, m, fault, cleared, *slots = l.arguments
     m = int(m)
     # Slots have started over here that had not in the traced original. Its driver leaves out what the engine does then.
-    if fault != '0': cleared = '~'
+    if fault != '0':
+        l.not_compared('slots have started over here that had not in the traced original', 5)
+        cleared = '~'
     given = [part for words in zip(slots, (SLOTS, SLOTS, SLOTS, m, m)) for part in words]
     if slots == ['0'] * 5: given = same.nothing * 5
     return 'pack_candidates_early' if l.template == ['true'] else 'pack_candidates', [

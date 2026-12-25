@@ -69,6 +69,7 @@ def mixes(l):
     if later == 'true': l.not_read('the norm comes later, and so do codes', 20, 21, 22, 27, 30)
     elif codes == '0': l.built_in('no codes, so no scales', {21: 0})
     if mode != '1': l.built_in('there are no bands', {28: 0, 29: 0})
+    else: l.not_read('without bands nobody reads how many rows one has', 29)
     if mode != '0':
         l.built_in('no packets for the other ranks, and nobody asks for the size of the norm', {22: 0, 31: 0})
         l.not_read('no packets, so they have no size', 30)
@@ -87,7 +88,7 @@ def mixes(l):
               *row(before, 4), *row(next_after, 4), *row(next_matrix, 16), *room, *row(x, 640)]
     if l.template == ['0', 'false', 'true']:
         coded = [*no, *no] if codes == '0' else [*row(codes, 320), *row(scales, 10)]
-        return 'between_halves', [*halves, *coded, *row(packed, 333), int(l[30]) // 16, l[31], rows, rows, epsilon]
+        return 'between_halves', [*halves, *coded, *row(packed, 333), same.over(l[30], 16), l[31], rows, rows, epsilon]
     # ds41-fast gives this one the place of the packets, and it writes nothing there. It has a place for codes too.
     assert l.template == ['0', 'true', 'true']
     return 'between_halves_and_norm_later', [*halves, *no, *no, *no, 336, l[31], rows, rows, epsilon]
@@ -97,6 +98,7 @@ def update_twice(l):
     streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
     assert width == '5120' and no_bands(bands, stride, m)
+    l.not_read('without bands nobody reads how many rows one has', 10)
     # For `deal_streams` in `same/moves.py`.
     same.block = streams, m
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
@@ -226,7 +228,9 @@ def project_scores_of_norm(l):
         l.built_in('it only makes scores', {'8.*': 0})
         return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 192 * m, m, 384, 80]
     # A null pointer looks like two zeros.
-    norm, inverses, *coded, packed, stride, _ = more.strip('{}').split()
+    norm, inverses, *coded, packed, stride, gap = more.strip('{}').split()
+    assert gap == '0' and (packed != '0' or stride == '0')
+    assert coded[2:] == ['0'] * len(coded[2:]), more
     if coded == ['0'] * 4: coded = [*no, *no]
     else: coded = [coded[0], 640 * m, coded[1], 160 * m]
     return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *coded,
@@ -257,7 +261,7 @@ def count_two(l):
     a, of_a, b, of_b, stride, ids, *counts = l.arguments
     counts_a, counts_b = map(behind_nothing, counts)
     return 'count_two', [a, int(of_a) * 224, b, int(of_b) * 224, counts_a, 18432, counts_b, 18432, of_a, of_b,
-                         int(stride) // 4, int(ids) // 4]
+                         same.over(stride, 4), same.over(ids, 4)]
 
 @same.launch('rt_moe_pack_csr_scan_ab_kernel')
 def scan_two(l):
@@ -282,7 +286,7 @@ def place_two(l):
     at_a, at_b = behind_nothing(at_a), behind_nothing(at_b)
     return 'place_two', [a, a_words, a, a_words, b, b_words, b, b_words, at_a, 18432, at_b, 18432, tokens, pairs,
                          weights, pairs, slots, pairs, of_a, 0, of_b, first,
-                         *(int(n) // 4 for n in (stride, ids, shares))]
+                         *(same.over(n, 4) for n in (stride, ids, shares))]
 
 @same.launch('rt_moe_build_tiles_seq_kernel')
 def list_tiles_in_order(l):

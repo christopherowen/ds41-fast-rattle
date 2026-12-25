@@ -69,6 +69,7 @@ def project_streams(l):
     m = int(m)
     # With more than 8 rows it counts nothing, and another kernel comes after it. Ours names the counter all the same.
     assert (arrived == '0') == (m > 8)
+    assert arrived in ('0', 'd_dspark_mhc_arrive')
     arrived = 'd_dspark_mhc_arrive'
     return 'project_streams_wide', [
         streams, m * ROW, function, 24 * ROW, scale, m, parts, 48 * m, arrived, 1, factors, 3, *same.nothing,
@@ -182,8 +183,8 @@ def keep_streams(l):
 @same.launch('rt_dspark_compact_mtp2_rows_bf16_kernel')
 def keep_rows(l):
     rows, to, drafts, length, some, width = l.arguments
-    each = int(drafts) * int(width) // 8
-    return 'keep_rows', [rows, each * int(length), to, each * int(some), drafts, length, some, int(width) // 8]
+    each = int(drafts) * same.over(width, 8)
+    return 'keep_rows', [rows, each * int(length), to, each * int(some), drafts, length, some, same.over(width, 8)]
 
 @same.launch('rt_dspark_compact_mtp2_act_fp8_kernel')
 def keep_codes(l):
@@ -220,7 +221,8 @@ def chosen(l):
 
 @same.launch('dspark_router_topk3_csr_pdl_kernel')
 def route_few(l):
-    assert l.template in (['true', '8'], ['true', '16'])
+    # Ours has room for 16 rows, and there is one for 8 there.
+    assert l.template == ['true', '8' if int(l[13]) <= 8 else '16']
     return 'route_three_of_few_early', chosen(l)
 
 @same.launch('dspark_router_topk3_csr_kernel')
@@ -269,7 +271,7 @@ def last_layers(l):
     codes, scales, starts, active, count, *of, out, row, work, rows, slots, shared, turns, to = l.arguments
     assert (l.template[0], l.template[2:4], row) == (str(INNER), ['2', '3'], str(ROW))
     is_sent = l.template[4] == 'true'
-    if not is_sent: l.built_in('it sends nothing', {'15.*': (0, 1)})
+    if not is_sent: l.built_in('it sends nothing', {f'15.{word}': int(word == 6) for word in range(10)})
     # ds41-fast doesn't say how many rows there are if it sends nothing. They are those that just got their experts.
     m = int(to.strip('{}').split()[5]) if is_sent else routed[0]
     assert is_sent or turns != '0'
@@ -305,6 +307,7 @@ def multiply_few(l):
         m = int((l.grid + 'x1').split('x')[1])
         return 'refine_best', [x, m * ROW // 8, *exact, scales, OWN, out, m * OWN, m, rows]
     assert l.template == [str(m), 'true', '5', 'false']
+    l.not_read('the drafter reads 5 bits of a number, which are apart', '10.1', '10.2', '10.3')
     return f'draft_rows{m}', [x, m * ROW // 8, 'head.draft', '~', scales, OWN, out, m * OWN, rows]
 
 @same.launch('dspark_int8_head_mma_kernel')
@@ -357,6 +360,7 @@ def best(l):
     assert l.template[5:] == ['true', count, '0', 'true'] and {mixed, seeds, steps, a, b, *extra} == {'0'}
     assert (rows, width, parts, at) == (str(OWN), str(NARROW), '48', '-1')
     # Ours is told what -1 stands for. Two drafts for one slot read the same logits.
+    assert stride in ('0', '-1')
     are_twins = stride == '0'
     m = int(m)
     return f'best{l.template[0]}_int8', [
@@ -407,7 +411,7 @@ def publish(l):
 @same.launch('rt_gather_slot_taps_kernel')
 def gather_taps(l):
     taps, slots, out, m, width = l.arguments
-    size = int(width) // 8
+    size = same.over(width, 8)
     return 'gather_taps', [taps, '~', slots, m, out, int(m) * size, size]
 
 @same.launch('dspark_main_norm_quant_5120_kernel')

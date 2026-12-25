@@ -27,7 +27,8 @@ def restore_win_ring(l):
 @same.launch('rt_kv_spec_snapshot_batch_kernel')
 def snapshot_slots(l):
     # Here a slot is a row of blocks, and lists on the GPU say which slots take part. There a structure does, with the
-    # slot, the first row and the number of rows of each. The first rows of all slots go to the GPU, and then the numbers.
+    # slot, the first row and the number of rows of each. The first rows of all slots go to the GPU, and then the
+    # numbers.
     (ring, saved, key, score, at, saved_key, saved_score, saved_at, base, pairs_at, taking, layers) = l.arguments
     numbers = [int(word, 0) for word in taking.strip('{}').split()]
     count = int(l.grid.split('x')[1])

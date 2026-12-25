@@ -40,10 +40,12 @@ def narrow_product(l):
     if l.template[0][-1] == '0':
         *zeros, m, n, more_n, k, k_2, groups = rest[:12]
         assert set(zeros + rest[12:]) == {'0'} and k == k_2 and int(groups) * 32 == int(k), l.arguments
+        l.built_in('it makes no codes', {'0.8': 0, '0.9': 0})
         m, n, more_n, k = map(int, (m, n, more_n, k))
         return 'project_twice_narrow', [a, m * k // 16, sa, m * k // 64, b, n * k // 16, sb, n * k // 2048, out,
                                         m * n // 8, d, more_n * k // 16, sd, more_n * k // 2048, more, m * more_n // 8,
                                         m, n, more_n, k // 64]
+    assert l.template == ['(ds41::prefill_attn_opt::NarrowOut)1'], l.template
     l.built_in('it makes codes of one matrix', {f'0.{word}': 0 for word in range(4, 12)})
     l.not_read('the gap behind the last number', '0.29')
     # A null pointer looks like two zeros.
@@ -54,8 +56,8 @@ def narrow_product(l):
     l.grid = f'{across * high}x{groups}'
     return 'project_groups_narrow', [
         a, m * x_stride // 16, sa, m * x_stride // 64, b, JOINED * 4096 // 16, sb, JOINED * 4096 // 2048, codes,
-        m * y_stride // 4, scales, m * y_stride // 32, m, k // 64, x_stride // 64, x_group // 64, y_stride, y_group,
-        first, w_group]
+        m * y_stride // 4, scales, m * y_stride // 32, m, same.over(k, 64), same.over(x_stride, 64),
+        same.over(x_group, 64), y_stride, y_group,        first, w_group]
 
 same.narrow_product = narrow_product
 
@@ -85,8 +87,8 @@ def tiled_product(l):
     whole = 8192 * 4096
     return {'false': 'project_groups', 'true': 'project_groups_once'}[l.template[4]], [
         a, m * int(x_stride) // 16, sa, m * int(x_stride) // 64, b, whole // 16, sb, whole // 2048, codes,
-        m * int(y_stride) // 4, scales, m * int(y_stride) // 32, m, n, k // 64, int(x_stride) // 64, int(x_group) // 64,
-        y_stride, y_group, first, w_group]
+        m * int(y_stride) // 4, scales, m * int(y_stride) // 32, m, n, same.over(k, 64), same.over(x_stride, 64),
+        same.over(x_group, 64), y_stride, y_group, first, w_group]
 
 @same.launch('rt_kv_win_norm_rope_fp8qdq_kernel')
 def norm_window(l):
@@ -422,7 +424,7 @@ def pool_pairs_from(l):
 @same.launch('rt_prefill_csa2_pool_straddle2_kernel')
 def pool_pairs_apart(l):
     sent, each, plain, out, width = l.arguments
-    first, step = int(plain) // 4, int(each) // 4
+    first, step = same.over(plain, 4), same.over(each, 4)
     name, given = pooling(l, (sent, sent, out), 2, first, step, first + 512, step, width, 0)
     given[1] = given[3] = int(each)
     return name, given
@@ -732,15 +734,15 @@ def project_share(l):
     assert (l.grid, width) == ('3x1x10', '5120')
     l.grid = '3x10'
     return 'project_share', [streams, 2560 * m, function, 24 * 5120, m, parts, 240 * m, groups, 9, rank, control, 1,
-                             state, 1, waves, 1, *ring_memory(), int(begin) // 4, blocks, count, flags, told, 1]
+                             state, 1, waves, 1, *ring_memory(), same.over(begin, 4), blocks, count, flags, told, 1]
 
 @same.launch('rt_mhc_shard_dmr_rx_sinkhorn_kernel')
 def balance_shares(l):
     state, told, begin, rows, scale, factors, f, offsets, o, before, after, matrix = l.arguments
     m = int(rows)
     assert (f, o) == ('0', '0')
-    return 'balance_shares', [state, 1, *ring_memory(), told, 1, int(begin) // 4, m, scale, m, factors, 3, offsets, 24,
-                              before, 4 * m, after, 4 * m, matrix, 16 * m]
+    return 'balance_shares', [state, 1, *ring_memory(), told, 1, same.over(begin, 4), m, scale, m, factors, 3,
+                              offsets, 24, before, 4 * m, after, 4 * m, matrix, 16 * m]
 
 @same.launch('p20b_attn_window_l2pf_kernel')
 def prefetch_two(l):

@@ -28,7 +28,7 @@ def product(l, word=1):
     x, scales, w, w_scale, _, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
     m, numbers = int(m), NUMBERS[w.split('.', 2)[-1].removesuffix('.weight')]
     # Those of the matrix's columns are in groups of 32 here, and so are those of the input's.
-    by_scale = [int(number) // 32 for number in (k, column, columns, x_row, x_group)]
+    by_scale = [same.over(number, 32) for number in (k, column, columns, x_row, x_group)]
     k, column, columns, x_row, x_group = by_scale
     if l.grid.count('x') == 2:
         # Blocks in two directions, where ds41-fast has three.
@@ -70,7 +70,7 @@ def few_rows(l):
 @same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
 def fused(l):
     what, rows = l.template[5], int(l.template[8])
-    assert what in '013' and l.template[9][-1] in '02', l.template
+    assert what in '013' and l.template[9].split(')')[1] in ('0', '2'), l.template
     many = rows > 64 or (rows >= 48 and what == '1')
     many = many or what == '0'
     l.built_in('how the work is divided', {'<1>': (rows + 15) // 16, '<2>': 2 if many else 4, '<4>': 2, '<6>': 512})
@@ -100,6 +100,7 @@ def fused(l):
     if is_sent(to):
         # The rows are in the ring's memory, and nobody reads the buffer that ds41-fast names too.
         memory, (order, op, flags, direct) = ring(to)
+        assert order in ('0', '2'), to
         return f'sent_{rows}{end}', [*before, *memory, op, flags, direct, int(order == '2'), by_rows, *numbers, 1]
     return f'floats_{rows}_by_{steps}{end}', [*before, l.arguments[4], size, *numbers, 1]
 
@@ -206,6 +207,7 @@ def many(l):
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, positions, turns, head, codes, code_scales, a, b) = rest[:5], rest[5:]
     _, warps, tiles, room, groups, early = l.template
+    assert groups in ('1', '2')
     assert (warps, a, b) == ('4', '0', '0') and (head == '0') == (positions == '0')
     size = int(m) * int(sizes[3])
     made = [codes, size // 4, code_scales, size // 32] if codes != '0' else same.nothing * 2
@@ -241,7 +243,7 @@ def few_codes(l):
 @same.launch('z2b_verify_roundtrip_gpu_kernel')
 def compare_unpacked(l):
     l.built_in('the only way that these packs have', {'<0>': 'true'})
-    l.not_named('buffers that are only there while a matrix is checked', 1, 2, 3)
+    l.not_compared('buffers that are only there while a matrix is checked', 1, 2, 3)
     l.not_read('only the launch asks how many words a tile has, and then there is a gap', '0.10', '0.12')
     view, weight, scale, wrong = l.arguments
     extra, small, frequent, (n, k) = packed(view)

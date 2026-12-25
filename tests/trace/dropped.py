@@ -2,20 +2,35 @@
 
 A rule turns a launch of ds41-fast into the one that it has to be here. An argument that it unpacks and never looks at
 is gone then, and the two lines are the same whatever its value is. So each number, pointer and template argument gets
-other values here, one at a time. If the rule neither refuses any of these nor makes something else of them, nothing
-compares the argument.
-"""
-import collections, copy, os, re, sys
-import compare
+other values here, one at a time. If a rule neither refuses one of these nor makes something else of it, nothing
+compares the argument. A rule can say what it leaves out: `built_in` has the one value that a kernel here knows, which
+is compared at every launch, `not_read` what the original doesn't read either, and `not_compared` what counts and can't
+be compared.
 
-QUICK = 'QUICK' in os.environ
+It takes one launch for all that differ only in numbers of three digits or more and in the names of buffers, which is
+two or three minutes for a rank. EVERY=1 takes each launch, which is far longer.
+"""
+import collections, copy, re, os, sys
+import compare, ranks
+
+# What it may find, and why.
+KNOWN = {
+    ('rt_dspark_bidir_attn_kernel', '(14)'): "0 says there that all rows are kept, and so does their number",
+}
+NO_RULE = {
+    'rt_row_fault_kernel': "only in `decode_grammar`, and the mover has no masks for grammars yet",
+    'rt_lm_head_local_argmax_kernel': "only in `decode_grammar`, and in `decode_logits`, which no order asks for yet",
+}
+
+EVERY = 'EVERY' in os.environ
+BUFFER, LONG = re.compile(r'(?<![\w.])[A-Za-z_][\w.\[\]]*(\+\d+)?'), re.compile(r'\d{3,}')
 
 def others(text):
     """Other values of the same kind."""
     if text in ('true', 'false'): return ['false' if text == 'true' else 'true']
     if m := re.fullmatch(r'(\(.*\))?(-?\d+)([uUlL]*)', text):
         n = int(m[2])
-        # 1 is the nearest one, the next ones stay multiples of what counts in tiles and pages, the last ones are far off.
+        # The nearest one, then some that are multiples of what counts in tiles and pages, and then those far off.
         more = [n + 1, n + 64, n + 4096, n * 3 + 1048576, 2 * n, n // 2, 0, 1, 2, 3]
         return [(m[1] or '') + str(each) + m[3] for each in dict.fromkeys(more) if each != n]
     if re.fullmatch(r'-?[\d.]+(e[-+]?\d+)?|-?inf|nan', text): return ['0.123', '7.5']
@@ -26,17 +41,19 @@ def others(text):
 
 class State:
     """What the rules remember between launches."""
+    # These don't change after the rules are read.
+    FIXED = {'launches', 'lines', 'renamed', 'hosts', 'renamed_there', 'mixed', 'tables', 'moved', 'said', 'needless'}
+
     def __init__(self, rules, modules):
-        self.rules, self.modules = rules, modules
-        self.fixed = {'launches', 'lines', 'renamed', 'hosts', 'renamed_there', 'mixed', 'tables', 'moved', 'said', 'needless'}
-        self.places = None
+        self.rules, self.modules, self.places = rules, modules, None
 
     def all(self):
         for module in self.modules:
             for name, value in vars(module).items():
-                if isinstance(value, (dict, list, set)) and not name.startswith('__'): yield (module.__name__, name), value
+                if isinstance(value, (dict, list, set)) and not name.startswith('__'):
+                    yield (module.__name__, name), value
         for name, value in vars(self.rules).items():
-            if name not in self.fixed and not callable(value): yield ('same', name), value
+            if name not in self.FIXED and not callable(value): yield ('same', name), value
 
     def look(self):
         return {where: copy.copy(value) for where, value in self.all()}
@@ -52,7 +69,7 @@ class State:
     def back(self, kept):
         for module in self.modules:
             for (where, name), value in kept.items():
-                if where != module.__name__ : continue
+                if where != module.__name__: continue
                 it = vars(module)[name]
                 if isinstance(it, list): it[:] = value
                 else: it.clear(); it.update(value)
@@ -61,87 +78,97 @@ class State:
 
 def places(launch):
     """Each value of a launch: where it is, its text, and a function that gives the launch another one."""
-    def put(i, make): return lambda l, v: l.arguments.__setitem__(i, make(v))
-    for i, text in enumerate(launch.template):
-        yield f'<{i}>', text, lambda l, v, i=i: l.template.__setitem__(i, v)
+    def template(i): return lambda l, v: l.template.__setitem__(i, v)
+    def argument(i): return lambda l, v: l.arguments.__setitem__(i, v)
+    def word(i, before, after): return lambda l, v: l.arguments.__setitem__(i, ''.join([*before, v, *after]))
+    def field(what): return lambda l, v: setattr(l, what, v)
+    for i, text in enumerate(launch.template): yield f'<{i}>', text, template(i)
     for i, text in enumerate(launch.arguments):
-        if text.startswith('{'):
-            parts = re.split(r'([^\s{}]+)', text)
-            for j in range(1, len(parts), 2):
-                yield f'({i}.{j // 2})', parts[j], put(i, lambda v, parts=parts, j=j: ''.join([*parts[:j], v, *parts[j + 1:]]))
-        else: yield f'({i})', text, put(i, lambda v: v)
-    for what in 'grid', 'block', 'shared': yield what, getattr(launch, what) or '0', lambda l, v, what=what: setattr(l, what, v)
+        if not text.startswith('{'): yield f'({i})', text, argument(i); continue
+        parts = re.split(r'([^\s{}]+)', text)
+        for j in range(1, len(parts), 2): yield f'({i}.{j // 2})', parts[j], word(i, parts[:j], parts[j + 1:])
+    for what in 'grid', 'block', 'shared': yield what, getattr(launch, what) or '0', field(what)
 
 def fresh(l):
     return compare.Launch(l.name, l.template[:], l.grid, l.block, l.shared, l.marks[:], l.arguments[:], l.stream)
 
 def outcome(rule, l):
+    """What a rule makes of a launch."""
     try: name, arguments = rule(l)
-    except Exception as error: return 'refused', f'{type(error).__name__} {error}'[:200]
-    return name, tuple(map(str, arguments)), l.grid, l.block, l.shared or '0', tuple(l.marks), l.stream
+    except (AssertionError, LookupError, ValueError) as error: return 'refused', f'{type(error).__name__} {error}'[:200]
+    return name, *map(tuple, (map(str, arguments), l.marks, l.before)), l.grid, l.block, l.shared or '0', l.stream
 
-def check(path, rules, modules, found, phase_of, unruled, wrong):
+def left_out(launch, rule, state, before, result, after):
+    """The places of a launch with the other values that make no difference there."""
+    state.back(before)
+    first = fresh(launch)
+    outcome(rule, first)
+    unread = {place if str(place).startswith('<') else f'({place})' for place in first.unread}
+    for where, text, put in places(launch):
+        if where in unread or re.sub(r'\.\d+\)', '.*)', where) in unread: continue
+        values, same = others(text), []
+        for value in values:
+            state.back(before)
+            changed = fresh(launch)
+            put(changed, value)
+            if outcome(rule, changed) == result and state.keep() == after: same.append(value)
+        if same: yield where, text, 'any value' if same == values else ' '.join(same)
+
+def check(path, found, no_rule, refused):
+    rules = compare.Rules(int(os.environ.get('RANK', 0)))
+    modules = compare.load(rules)
     state = State(rules, modules)
-    trace = {phase: [line for line in map(rules.here(phase), rules.left('cpp', lines, phase, collections.Counter())) if 'launch ' in line]
-             for phase, lines in compare.phases(path).items()}
+    trace = {}
+    for phase, lines in compare.phases(path).items():
+        lines = rules.left('cpp', lines, phase, collections.Counter())
+        trace[phase] = [each for line in map(rules.here(phase), lines) if (each := compare.parse(line))]
     start = state.look()
-    for phase, lines in trace.items():
+    for phase, launches in trace.items():
         rules.phase = phase
-        for line in lines:
-            if (it := compare.parse(line)) and (rule := rules.launches.get(it[1].name)): outcome(rule, it[1])
+        for _, launch in launches:
+            if rule := rules.launches.get(launch.name): outcome(rule, fresh(launch))
     state.learn(start)
     state.back({where: value for where, value in start.items() if where in state.places})
-    done = {}
-    for phase, lines in trace.items():
+    done, count = {}, 0
+    for phase, launches in trace.items():
         rules.phase = phase
-        for line in lines:
-            it = compare.parse(line)
-            if not it: continue
-            launch = it[1]
+        for _, launch in launches:
             rule = rules.launches.get(launch.name)
-            if not rule: unruled[launch.name] += 1; continue
-            before = state.keep()
-            key = (launch.name, *launch.template, *(re.sub(r'(?<![\w.])[A-Za-z_][\w.\[\]]*(\+\d+)?', 'p', re.sub(r'\d{3,}', '#', a)) for a in launch.arguments), launch.grid if QUICK else line, str(before) if not QUICK else '')
+            if not rule: no_rule[launch.name].add(phase); continue
+            before, count = state.keep(), count + 1
             result = outcome(rule, fresh(launch))
             after = state.keep()
-            if result[0] in ('refused', '?'): wrong[launch.name, result[:2]] += 1; continue
-            if key not in done:
-                done[key] = []
-                first = fresh(launch)
-                state.back(before)
-                outcome(rule, first)
-                unread = {f'({place})' if '<' not in str(place) else place for place in first.unread}
-                for where, text, put in places(launch):
-                    if where in unread or re.sub(r'\.\d+\)', '.*)', where) in unread: continue
-                    left = []
-                    values = others(text)
-                    for value in values:
-                        state.back(before)
-                        changed = fresh(launch)
-                        put(changed, value)
-                        if outcome(rule, changed) == result and state.keep() == after: left.append(value)
-                    if left: done[key].append((where, tuple(left), len(left) == len(values)))
-                state.back(after)
-            if not done[key]: continue
-            texts = {where: text for where, text, _ in places(launch)}
-            for where, left, whole in done[key]:
-                found[launch.name, where, result[0], whole or left][texts[where]] += 1
-                phase_of[launch.name, where, texts[where]].add(phase)
+            if result[0] == 'refused': refused[launch.name, result[1]].add(phase); continue
+            shape = [*launch.template, launch.grid, *launch.arguments]
+            if not EVERY: shape = [BUFFER.sub('p', LONG.sub('#', each)) for each in shape]
+            key = (launch.name, result[0], *shape)
+            if key in done: continue
+            done[key] = True
+            for where, text, values in left_out(launch, rule, state, before, result, after):
+                found[launch.name, where, result[0], values].add(text)
+            state.back(after)
+    return count, len(done)
 
-def load(rank):
-    rules = compare.Rules(rank)
-    return rules, compare.load(rules)
+def main():
+    rank = ranks.each(together=True)
+    os.environ['RANK'] = str(rank)
+    found, no_rule, refused = (collections.defaultdict(set) for _ in range(3))
+    count = tried = 0
+    for path in sys.argv[1:]:
+        more, some = check(path, found, no_rule, refused)
+        count, tried = count + more, tried + some
+    bad = 0
+    for (name, where, here, values), texts in sorted(found.items()):
+        if (name, where) in KNOWN: continue
+        bad += 1
+        print(f'{name} {where} is {" or ".join(sorted(texts)[:6])}, and `{here}` is the same with {values}')
+    for name, phases in sorted(no_rule.items()):
+        if name in NO_RULE: continue
+        bad += 1
+        print(f'{name} has no rule, in {" ".join(sorted(phases))}')
+    for (name, why), phases in sorted(refused.items()):
+        bad += 1
+        print(f'{name} is refused in {" ".join(sorted(phases))}: {why}')
+    ranks.end(bad or not tried, f'{count} launches, {tried} of them tried with other values, and {bad} places left out')
 
-if __name__ == '__main__':
-    found, phase_of = collections.defaultdict(collections.Counter), collections.defaultdict(set)
-    unruled, wrong = collections.Counter(), collections.Counter()
-    rules, modules = load(int(os.environ.get('RANK', 0)))
-    for path in sys.argv[1:]: check(path, rules, modules, found, phase_of, unruled, wrong)
-    for whole in True, False:
-        print('== nothing compares' if whole else '== some other values pass')
-        for (name, where, here, all), values in sorted(found.items()):
-            if (all is True) != whole: continue
-            say = ', '.join(f'{v} {c}x' for v, c in values.most_common(6)) + (f' and {len(values) - 6} more' if len(values) > 6 else '')
-            print(f'{name} {where}: {here}: {len(values)} values: {say}' + (f' <- {" ".join(all)}' if all is not True else ''))
-    print('== without a rule:', dict(unruled))
-    print('== refused:', dict(wrong))
+if __name__ == '__main__': main()

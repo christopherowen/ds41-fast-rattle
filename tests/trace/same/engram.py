@@ -7,7 +7,7 @@ LOOKED, MADE, GROUPS = 6144, 25600, 192
 def quantize_rows(l):
     rows, codes, scales, count, width, before = l.arguments
     assert (l.template, before) == (['false'], '0')
-    numbers = int(count) * int(width)
+    numbers = int(count) * same.over(width, 32) * 32
     return 'quantize_rows', [rows, numbers // 4, codes, numbers // 4, scales, numbers // 32]
 
 @same.launch('rt_engram_gather_quant_mxfp8_kernel')

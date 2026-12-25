@@ -59,8 +59,8 @@ class Launch:
         assert reason
         self.unread += places
 
-    def not_named(self, reason, *places):
-        """Buffers that have no name in the trace of ds41-fast, so that nothing can be compared."""
+    def not_compared(self, reason, *places):
+        """Arguments that count, and that can't be compared."""
         self.not_read(reason, *places)
 
 class Rules:
@@ -136,6 +136,13 @@ class Rules:
         is so only in some phases, this goes before what holds for all."""
         if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
         else: self.renamed[cpp] = rust, offset
+
+    @staticmethod
+    def over(number, each):
+        """How often `each` is in a number of ds41-fast. A kernel here that counts in other units can't say the rest."""
+        times, rest = divmod(int(number), each)
+        assert rest == 0, f'{number} is no multiple of {each}'
+        return times
 
     def place(self, name, pointer):
         """Where ds41-fast has what is called `name` here, if it has no name there. It has to be there each time."""

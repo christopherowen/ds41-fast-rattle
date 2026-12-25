@@ -60,7 +60,7 @@ def pick_experts(l):
     if l[10] == '0': l.built_in('there are no pictures', {8: 0})
     scores, bias, bf16, ids, weights, m, packed, stride, theirs, theirs_bf16, marks, first, step = l.arguments
     assert (bf16, theirs_bf16) == ('0', '0')
-    m, words = int(m), int(stride) // 4
+    m, words = int(m), same.over(stride, 4)
     sent = [packed, m * words] if packed != '0' else same.nothing
     images = [theirs, EXPERTS, *same.nothing, marks, 16384] if marks != '0' else [*same.nothing * 3]
     return 'pick_experts', [scores, EXPERTS * m, bias, EXPERTS, *same.nothing, *pairs(m, ids, weights), m, *sent,
@@ -117,6 +117,7 @@ def first_step(l):
 
 @same.launch('rt_moe_decode_w1w3_p15i_k16seq_kernel')
 def first_step_of_one(l):
+    assert l.template[0] == '16'
     name, given = first_step(l)
     return 'first_16_short' + '_early' * (l.template[1] == 'true'), given
 
@@ -132,8 +133,9 @@ def first_step_in_tiles(l):
 def sink(of):
     """Where the pair sends its sums."""
     words = of.strip('{}').split()
-    if words[2] == '0': del words[3]  # No address, but two numbers.
-    control, state, waves, op, flags, m, split, mode = words[:8]
+    if words[2] == '0': assert words.pop(3) == '0'  # No address, but two numbers.
+    control, state, waves, op, flags, m, split, mode, gap = words
+    assert gap == '0'
     return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing),
             'ring_control', same.ring_bytes], [op, flags, m, split]
 
