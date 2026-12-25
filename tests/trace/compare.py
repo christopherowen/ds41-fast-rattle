@@ -99,6 +99,24 @@ class Rules:
         if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
         else: self.renamed[cpp] = rust, offset
 
+    def here(self, phase):
+        """What renames the buffers of a line of ds41-fast in this phase."""
+        there = {cpp: rust for phases, cpp, rust in self.renamed_there if phases.fullmatch(phase)}
+        def other(m):
+            name, offset = there.get(m[1]) or self.renamed.get(m[1], (m[1], 0))
+            offset += int(m[2] or 0)
+            return name + (f'+{offset}' if offset else '')
+        return lambda line: re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
+
+    def left(self, side, lines, phase, used):
+        """The lines that `only` leaves."""
+        found = [rule for rule in self.lines if rule[0] == side and rule[3].fullmatch(phase)]
+        for line in lines:
+            found = [rule for rule in found if not rule[4].search(line)]
+            reason = next((rule[2] for rule in found if rule[1].search(line)), None)
+            if reason: used[side, reason] += 1
+            else: yield line
+
 def split(text):
     """Arguments at the commas that are in no brackets."""
     parts, depth, start = [], 0, 0
@@ -141,6 +159,17 @@ def ported(crates):
                     names[name].add(''.join(choice).split('::')[-1])
     return names
 
+def load(rules, more=None):
+    """Runs the files with the rules, and gives their modules."""
+    modules = []
+    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(glob.glob(f'{HERE}/same/{more}/*.py') if more else []):
+        spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
+        module = importlib.util.module_from_spec(spec)
+        module.same = rules
+        spec.loader.exec_module(module)
+        modules.append(module)
+    return modules
+
 def main():
     rank = ranks.each(together=True)
     words = sys.argv[1:]
@@ -152,23 +181,9 @@ def main():
             del words[at:at + 2]
     cpp, rust = map(phases, words)
     rules, names = Rules(rank), ported(HERE + '/../../kernels')
-    more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
-    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
-        spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
-        module = importlib.util.module_from_spec(spec)
-        module.same = rules
-        spec.loader.exec_module(module)
+    load(rules, options['--more'])
 
     used, loose, left_open, unnamed, back = *(collections.Counter() for _ in range(3)), {}, {}
-
-    def in_both(side, lines, phase):
-        """The lines that `only` leaves."""
-        found = [rule for rule in rules.lines if rule[0] == side and rule[3].fullmatch(phase)]
-        for line in lines:
-            found = [rule for rule in found if not rule[4].search(line)]
-            reason = next((rule[2] for rule in found if rule[1].search(line)), None)
-            if reason: used[side, reason] += 1
-            else: yield line
 
     def name(line):
         """The buffer, stream or event that a line is about."""
@@ -181,13 +196,6 @@ def main():
             line, count = pattern.subn('host', line)
             if count: used['rust', reason] += 1
         return line
-
-    def renamed(line):
-        def other(m):
-            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
-            offset += int(m[2] or 0)
-            return name + (f'+{offset}' if offset else '')
-        return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
 
     def follow(trace, buffer):
         """For each phase: the numbers in this buffer after it, those that were sent in it, and how many copies did that.
@@ -326,10 +334,9 @@ def main():
         print(f'phases that only {side} has, not compared: {" ".join(sorted(trace.keys() - other.keys()))}')
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
-        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         rules.phase = phase
-        theirs = [renamed(line) for line in in_both('cpp', cpp[phase], phase)]
-        lines = [hosted(line) for line in in_both('rust', lines, phase)]
+        theirs = [*map(rules.here(phase), rules.left('cpp', cpp[phase], phase, used))]
+        lines = [hosted(line) for line in rules.left('rust', lines, phase, used)]
         theirs = [here(line) for line in theirs]
         for text, a, b in tables(phase): theirs.append((text.format(a), False)); lines.append(text.format(b))
         if phase in rules.mixed:
