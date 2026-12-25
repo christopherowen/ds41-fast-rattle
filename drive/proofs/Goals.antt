@@ -34,7 +34,7 @@ books-impl-Books-restart-ways-ways-requires-clause-fits it =
 pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
 books-impl-Books-admit-begins-begun-requires-clause-there it =
     let got = it.in-Some-submit_text.field-0 in
-    (_, ap (job_of got.slot) it.engine-5.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+    (_, ap (job_of got.slot) it.engine-4.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
 
 -- At the end of the loop there is nothing left to ask for.
 pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal

@@ -210,13 +210,13 @@ one-promised slot (first ∷ rest) {one} found = on (eqb first.slot slot) found 
 -- Their prompts are not longer than what the engine has pages for.
 pub short-donor : (pasts : Pasts) (engine : Engine) (salt : ℕ) (limits : List ℕ) (slot : ℕ)
     → Sane engine.memory engine.texts engine.jobs → promised engine.memory.active ≤ engine.memory.capacity
-    → length (donor_of pasts engine salt limits slot).tokens ≤ engine.memory.capacity
+    → length (donor_of pasts engine salt limits slot).tokens.now ≤ engine.memory.capacity
 short-donor pasts engine salt limits slot sane fits = on (job_of slot engine) refl
   where
     on : (job : Option Job) → job_of slot engine ≡ job
         → length ((donor_for (past_at slot pasts) (held_by slot engine) (text_of slot engine) salt
             (get_or limits slot 0)
-          job).tokens) ≤ engine.memory.capacity
+          job).tokens.now) ≤ engine.memory.capacity
     on None _ = omega
     on (Some job) is =
         let runs = sane.runs slot job is in
@@ -444,7 +444,7 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
                   (donors_of pasts engine salt limits engine.memory.active) later at are found in
               let (_, _, _, _, below) = donor-at pasts engine salt limits engine.memory.active at there in
               ( omega only (below, here)
-              , elim (which (ltb donor.done (length donor.tokens))) [
+              , elim (which (ltb donor.done (length donor.tokens.now))) [
                   | inl reads ↦
                       let (_, _, those) = offers.1 (grind only reads) in
                       omega only ((with-near those).1.ends, asked_long)

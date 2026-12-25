@@ -29,7 +29,7 @@ What there is:
 | `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
-| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
+| `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them. It also says when asking is in vain, so that a request that waits isn't planned again in each pass | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
@@ -244,8 +244,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | :--- | :--- | :--- |
 | `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
 | `admit` | 95 of 95, older rule | |
-| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
-| `begin` | 50 of 50, older rule | |
+| `resume` | 59 of 59 | |
+| `begin` | 50 of 50, older rule | There are 52 bugs now, and the two new ones are refused by today's rule |
+| `slabs` | 14 of 14 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
 | `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
@@ -255,7 +256,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 25 of 25 | 21 ran before the slots had their marks |
+| `drive` | 29 of 29 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
