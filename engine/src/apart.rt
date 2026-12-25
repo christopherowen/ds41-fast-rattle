@@ -1,0 +1,136 @@
+//! What a rank says if the ranks don't meet, or don't run the same.
+
+use crate::log::{digit, say};
+use decimal::fixed::push_number;
+use links::meet::{Apart, Refused, Seen};
+use settings::Settings;
+use std::vec::Vec;
+use wire::agreement::{Problem, What};
+
+#[total]
+fn number(n: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    push_number(&mut text, n as u64);
+    text
+}
+
+/// Four numbers with points between them.
+#[total]
+fn address(bytes: [u8; 4]) -> Vec<u8> {
+    let [a, b, c, d] = bytes;
+    let mut text = number(a as u32);
+    text.push(b'.');
+    push_number(&mut text, b as u64);
+    text.push(b'.');
+    push_number(&mut text, c as u64);
+    text.push(b'.');
+    push_number(&mut text, d as u64);
+    text
+}
+
+/// Why the ranks didn't meet.
+#[partial]
+#[never_panics]
+pub fn say_apart(settings: &Settings, apart: Apart)
+    always io { ⊤ }
+{
+    let home = address(settings.leader.address);
+    match apart {
+        Apart::NoPort(port, why) => say(&[
+            b"rank 0 can't listen at port ", number(port as u32).as_slice(), b" of ", home.as_slice(),
+            match why {
+                Refused::InUse => b": somebody else has the port",
+                Refused::NotOurs => b": this computer doesn't have the address",
+                Refused::Other => b"",
+            },
+        ]),
+        Apart::Missing(rank, seen) => {
+            let worker = if rank == 0 { settings.rank } else { rank };
+            let port = number((settings.leader.port as u32).saturating_add(100).saturating_add(worker));
+            if rank == 0 {
+                return say_no_root(home.as_slice(), port.as_slice(), seen);
+            }
+            say_no_worker(digit(rank as usize).as_slice(), port.as_slice(), seen);
+        }
+    }
+}
+
+/// What a worker says. Rank 0 only greets a rank that it wants, so nothing else can be wrong with its greeting.
+#[partial]
+#[never_panics]
+fn say_no_root(home: &[u8], port: &[u8], seen: Seen)
+    always io { ⊤ }
+{
+    match seen {
+        Seen::Nobody => say(&[b"rank 0 isn't there: this computer has no socket for it"]),
+        Seen::Unreached => say(&[b"rank 0 isn't there: nobody answers at port ", port, b" of ", home]),
+        Seen::Silent => say(&[
+            b"rank 0 didn't greet: it waits for another rank, or it sent this one away. Its log says why",
+        ]),
+        _ => say(&[b"whoever answers at port ", port, b" of ", home, b" isn't this cluster's rank 0"]),
+    }
+}
+
+/// What rank 0 says. It looks for one worker after the other, so it can't know about those after this one.
+#[partial]
+#[never_panics]
+fn say_no_worker(rank: &[u8], port: &[u8], seen: Seen)
+    always io { ⊤ }
+{
+    let who = b"whoever came to port ";
+    match seen {
+        Seen::Nobody => say(&[b"rank ", rank, b" isn't there: nobody came to port ", port]),
+        Seen::Unreached => say(&[b"rank ", rank, b" isn't there: it came to port ", port, b", and was gone again"]),
+        Seen::Silent => say(&[b"rank ", rank, b" isn't there: ", who, port, b" didn't greet like a rank"]),
+        Seen::Job => say(&[b"rank ", rank, b" isn't there: ", who, port, b" is from another start"]),
+        Seen::Transport => say(&[b"rank ", rank, b" isn't there: ", who, port, b" uses another kind of network"]),
+        Seen::Ranks(count) => say(&[
+            b"rank ", rank, b" isn't there: ", who, port,
+            b" is from a cluster of ", number(count).as_slice(), b" ranks",
+        ]),
+        Seen::Layers(count) => say(&[
+            b"rank ", rank, b" isn't there: ", who, port, b" has ", number(count).as_slice(), b" layers",
+        ]),
+        Seen::Rank(other) => say(&[
+            b"rank ", rank, b" isn't there: ", who, port, b" is rank ", number(other).as_slice(),
+        ]),
+    }
+}
+
+/// What is wrong with a rank that is there.
+#[partial]
+#[never_panics]
+pub fn say_problem(problem: Problem)
+    always io { ⊤ }
+{
+    say(&[b"rank ", digit(problem.rank).as_slice(), words_of(problem.what)]);
+}
+
+#[total]
+fn words_of(what: What) -> &'static [u8] {
+    match what {
+        What::Version => b" speaks another version than rank 0",
+        What::Ranks => b" wants another number of ranks than rank 0",
+        What::Slots => b" has another number of slots than rank 0",
+        What::Context => b" allows another length of a text than rank 0",
+        What::TableLayout => b" has another layout of the Engram's table than rank 0",
+        What::PoolTokens => b" has room for another number of tokens than rank 0",
+        What::Rows => b" has another number of rows in a pass than rank 0",
+        What::Flags => b" was made with other flags than rank 0",
+        What::Pack => b" has other weights than rank 0",
+        What::Guide => b" has another guide than rank 0",
+        What::Binary => b" runs another program than rank 0",
+        What::Table => b" has another table of the Engram than rank 0",
+        What::NoVersion => b" has no version",
+        What::WrongRanks => b" is made for another number of ranks than there are",
+        What::NoSlots => b" has no slots",
+        What::NoPool => b" has no room for tokens",
+        What::Capacity => b" has too little or too much room for its slots and the longest text",
+        What::Embedding => b" doesn't have the whole embedding",
+        What::NoTableLayout => b" has no table of the Engram",
+        What::NoRows => b" has no rows in a pass",
+        What::UnknownFlags => b" has a flag that nobody knows",
+        What::NoGuideDigest => b" has a guide without a checksum",
+        What::UnusedGuideDigest => b" has a checksum of a guide, but no guide",
+    }
+}

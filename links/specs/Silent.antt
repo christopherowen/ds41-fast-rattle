@@ -4,8 +4,8 @@ from Prim.Native.Nat use ℕ
 from Rattle.links.specs.Relay use Comes, ComesNot, PassesOn
 from Rattle.links.specs.Round use Breaks, Closes, Passed, Says, Talks, ToldPart, and_then, nobody_yet
 from Rattle.links.specs.Talk use
-    IsQuick, IsWait, Looks, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looked, looks, makes,
-    nothing_yet, quick, rested, reuses, sends, sent, silent, takes, took, waited, waits, watches
+    IsQuick, IsWait, Looks, State, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looks, makes,
+    nothing_yet, quick, rested, reuses, sends, sent, silent, takes, took, waited, waits, was_late, watches
 use Rattle.links.specs.Talk as talk
 from Rattle.links.specs.Wait use Readies, entries, too_late, waited
 from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links, wait-Interest as Interest
@@ -79,18 +79,19 @@ mod _ {deadline : ℕ} where
       silent_then (timely_is_silent earlier) (silent_call _ call (quick_is_silent call call.request is))
   timely_is_silent (waited clock call earlier is) = silent_then (timely_is_silent earlier) (wait_is_silent clock call is)
 
-  pub talk_is_silent : {before : List Exchange} {socket : ℕ} {went came : List ℕ} {now : List Exchange}
-      → Talk socket deadline before went came now → Silent before now
+  pub talk_is_silent : {before : List Exchange} {socket : ℕ} {went came : List ℕ} {now : List Exchange} {state : State}
+      → Talk socket deadline before went came now state → Silent before now
   talk_is_silent silent = record { same = λ _. refl }
-  talk_is_silent (looked call earlier is) = silent_then (talk_is_silent earlier) (silent_next looks call is (λ _. refl))
-  talk_is_silent (rested clock call earlier is) = silent_then (talk_is_silent earlier) (wait_is_silent clock call is)
-  talk_is_silent {socket} (sent call {bytes} earlier is) =
+  talk_is_silent (rested clock call earlier is) =
+      silent_then (silent_then (talk_is_silent earlier) (silent_next looks clock is.looked (λ _. refl))) (wait_is_silent clock call is)
+  talk_is_silent (was_late _ clock earlier is) = silent_then (talk_is_silent earlier) (silent_next looks clock is.0 (λ _. refl))
+  talk_is_silent {socket} (sent call {bytes} earlier is _ _) =
       silent_then (talk_is_silent earlier) (silent_next (sends socket bytes) call is (λ _. refl))
-  talk_is_silent {socket} (took call {size} earlier is) =
+  talk_is_silent {socket} (took call {size} earlier is _ _) =
       silent_then (talk_is_silent earlier) (silent_next (takes socket size) call is (λ _. refl))
 
-  pub talks_are_silent : {before : List Exchange} {those : List Passed} {now : List Exchange}
-      → Talks deadline before those now → Silent before now
+  pub talks_are_silent : {before : List Exchange} {those : List Passed} {now : List Exchange} {state : State}
+      → Talks deadline before those now state → Silent before now
   talks_are_silent nobody_yet = record { same = λ _. refl }
   talks_are_silent (and_then _ earlier it) = silent_then (talks_are_silent earlier) (talk_is_silent it)
 
@@ -107,9 +108,9 @@ breaks_is_silent links (inr (middle, it, closed)) wrong = silent_then (wrong mid
 pub comes_is_silent : {first last kind place : ℕ} {old counted new : Links} {before after : List Exchange} (result : Next)
     → Comes first last kind place old counted new before after result → Silent before after
 comes_is_silent (Next.Got _) it = let (_, _, _, _, talked) = it.outcome in talk_is_silent talked
-comes_is_silent Next.Nothing it = let (_, _, talked, _) = it.outcome in talk_is_silent talked
+comes_is_silent Next.Nothing it = let (_, _, talked) = it.outcome in talk_is_silent talked
 comes_is_silent {last} {kind} {place} {old} Next.Broken it =
-    breaks_is_silent old {Wrong = ComesNot last old.turn kind (get_or old.sockets place 0)} it.outcome.1 (λ _ (_, talked, _). talk_is_silent talked)
+    breaks_is_silent old {Wrong = ComesNot last old.turn kind (get_or old.sockets place 0)} it.outcome.1 (λ _ (_, _, talked, _). talk_is_silent talked)
 
 pub says_is_silent : {deadline kind : ℕ} {body : List ℕ} {old new : Links} {before after : List Exchange} (result : Bool)
     → Says deadline kind body old new before after result → Silent before after

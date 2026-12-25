@@ -135,7 +135,7 @@ same_links is = (ap (λ (links : Links). links.rank) is, ap (λ (links : Links).
 comes_same : {first last kind place : ℕ} {old new : Links} {before after : List Exchange} (result : Next)
     → Comes first last kind place old old new before after result → SameRanks old new
 comes_same (Next.Got _) it = let (_, is, _, _, _) = it.outcome in same_links is
-comes_same Next.Nothing it = let (_, is, _, _) = it.outcome in same_links is
+comes_same Next.Nothing it = let (_, is, _) = it.outcome in same_links is
 comes_same Next.Broken it =
     (ap (λ (links : Links). links.rank) it.outcome.0, ap (λ (links : Links). links.ranks) it.outcome.0)
 

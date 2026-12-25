@@ -1,9 +1,8 @@
 -- What a message looks like on a connection.
 
-from Prim.Native.Nat use ℕ, ◌≤◌
-from Rattle.links.specs.Talk use EndsLate, EndsLost
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.links.specs.Talk use State, gone, late_for, talking
 from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
-from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords, bytes
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb
@@ -19,10 +18,6 @@ framed turn kind body = length body ∷ turn ∷ kind ∷ body
 abbrev pub frame_bytes : (turn kind : ℕ) (body : List ℕ) → List ℕ
 frame_bytes turn kind body = bytes (framed turn kind body)
 
--- Why a message didn't get through.
-abbrev pub MissedBy : (deadline : ℕ) (now : List Exchange) → Type 0
-MissedBy deadline now = EndsLate deadline now ⊎ EndsLost now
-
 abbrev pub IsWanted : Wanted → (body : List ℕ) → Type 0
 IsWanted wanted body = (wanted.fewest ≤ length body) × (length body ≤ wanted.most)
 
@@ -36,9 +31,14 @@ abbrev pub IsStrange : Wanted → (came : List ℕ) → Type 0
 IsStrange wanted came =
     (body rest : List ℕ) → IsWanted wanted body → came ++ rest ≡ frame_bytes wanted.turn wanted.kind body → ⊥
 
--- What came, and why it is no message.
-abbrev pub HeardAs : Wanted → (first last : ℕ) (came : List ℕ) (now : List Exchange) → Heard → Type 0
-HeardAs wanted _ _ came _ (Heard.Whole body) =
-    IsWanted wanted body × AreWords body × (came ≡ frame_bytes wanted.turn wanted.kind body)
-HeardAs _ first _ came now Heard.Nothing = (came ≡ []) × EndsLate first now
-HeardAs wanted _ last came now Heard.Broken = MissedBy last now ⊎ IsStrange wanted came
+-- Why what came is no message: the rest was too late, or the connection is over, or it is something else.
+abbrev pub IsBroken : (last : ℕ) (came : List ℕ) → State → (Strange : Type 0) → Type 0
+IsBroken last came state Strange =
+    ((state ≡ late_for last) × (0 < length came)) ⊎ (state ≡ gone) ⊎ ((state ≡ talking) × Strange)
+
+-- What came, and what it is.
+abbrev pub HeardAs : Wanted → (first last : ℕ) (came : List ℕ) → State → Heard → Type 0
+HeardAs wanted _ _ came state (Heard.Whole body) =
+    (state ≡ talking) × IsWanted wanted body × AreWords body × (came ≡ frame_bytes wanted.turn wanted.kind body)
+HeardAs _ first _ came state Heard.Nothing = (came ≡ []) × (state ≡ late_for first)
+HeardAs wanted _ last came state Heard.Broken = IsBroken last came state (IsStrange wanted came)

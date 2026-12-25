@@ -1,8 +1,8 @@
 -- What a rank says and hears over all of its sockets.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.links.specs.Frame use IsStrange, MissedBy, frame_bytes
-from Rattle.links.specs.Talk use Talk, closes
+from Rattle.links.specs.Frame use IsStrange, frame_bytes
+from Rattle.links.specs.Talk use State, Stopped, Talk, closes, talking
 from Rattle.links.types use star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
@@ -21,11 +21,12 @@ pub record Passed : Type 0 where
   pub went : List ℕ
   pub came : List ℕ
 
-pub data Talks (deadline : ℕ) (before : List Exchange) : List Passed → (now : List Exchange) → Type 0 where
-  nobody_yet : Talks deadline before [] before
-  and_then : {done : List Passed} {middle now : List Exchange} (next : Passed)
-      → Talks deadline before done middle → Talk next.socket deadline middle next.went next.came now
-      → Talks deadline before (done ++ [ next ]) now
+-- One talk after another, each of which has to go well before the next one begins.
+pub data Talks (deadline : ℕ) (before : List Exchange) : List Passed → (now : List Exchange) → State → Type 0 where
+  nobody_yet : Talks deadline before [] before talking
+  and_then : {done : List Passed} {middle now : List Exchange} {state : State} (next : Passed)
+      → Talks deadline before done middle talking → Talk next.socket deadline middle next.went next.came now state
+      → Talks deadline before (done ++ [ next ]) now state
 
 -- One message of `count` words from each socket. `all` has them one after another.
 abbrev pub heard : (turn kind count : ℕ) (sockets all : List ℕ) → List Passed
@@ -47,11 +48,12 @@ pub record HeardPart (deadline turn kind count : ℕ) (sockets : List ℕ) (befo
   pub socket : ℕ
   pub rest : List ℕ
   pub came : List ℕ
+  pub state : State
   pub are : done ++ socket ∷ rest ≡ sockets
   pub talks : Talks deadline before
-      (heard turn kind count done all ++ [ record { socket = socket; went = []; came = came } ]) after
-  pub why : MissedBy deadline after
-      ⊎ IsStrange (record { turn = turn; kind = kind; fewest = count; most = count }) came
+      (heard turn kind count done all ++ [ record { socket = socket; went = []; came = came } ]) after state
+  pub why : Stopped deadline state
+      ⊎ ((state ≡ talking) × IsStrange (record { turn = turn; kind = kind; fewest = count; most = count }) came)
 
 -- The first sockets got the message, and the next one a part of it.
 pub record ToldPart (deadline turn kind : ℕ) (body sockets : List ℕ) (before after : List Exchange) : Type 0 where
@@ -60,11 +62,12 @@ pub record ToldPart (deadline turn kind : ℕ) (body sockets : List ℕ) (before
   pub rest : List ℕ
   pub went : List ℕ
   pub left : List ℕ
+  pub state : State
   pub are : done ++ socket ∷ rest ≡ sockets
   pub talks : Talks deadline before
-      (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ]) after
+      (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ]) after state
   pub part : went ++ left ≡ frame_bytes turn kind body
-  pub why : MissedBy deadline after
+  pub why : Stopped deadline state
 
 abbrev pub Closes : (sockets : List ℕ) (before after : List Exchange) → Type 0
 Closes [] before after = before ≡ after
@@ -99,7 +102,7 @@ pub record Says (deadline kind : ℕ) (body : List ℕ) (old new : Links) (befor
   pub outcome : elim result [
     | true ↦
         (0 < length old.sockets) × (new ≡ after_turn old)
-        × Talks deadline before (told old.turn kind body old.sockets) after
+        × Talks deadline before (told old.turn kind body old.sockets) after talking
     | false ↦ (new ≡ broken old) × Breaks old (ToldPart deadline old.turn kind body old.sockets) before after
   ]
 
@@ -108,7 +111,7 @@ pub record Hears (deadline kind count : ℕ) (old new : Links) (before after : L
   pub outcome : elim result [
     | some all ↦
         (0 < length old.sockets) × (new ≡ after_turn old) × (length all ≡ count * length old.sockets) × AreWords all
-        × Talks deadline before (heard old.turn kind count old.sockets all) after
+        × Talks deadline before (heard old.turn kind count old.sockets all) after talking
     | none ↦ (new ≡ broken old) × Breaks old (HeardPart deadline old.turn kind count old.sockets) before after
   ]
 
@@ -133,7 +136,7 @@ pub data RootBreaks (deadline kind : ℕ) (own : List ℕ) (links : Links) (befo
       → RootBreaks deadline kind own links before after
   while_telling : (others : List ℕ) (middle : List Exchange)
       → length others ≡ length own * length links.sockets → AreWords others
-      → Talks deadline before (heard links.turn kind (length own) links.sockets others) middle
+      → Talks deadline before (heard links.turn kind (length own) links.sockets others) middle talking
       → Breaks links (ToldPart deadline (next links.turn) kind (own ++ others) links.sockets) middle after
       → RootBreaks deadline kind own links before after
 
@@ -142,11 +145,11 @@ pub data WorkerBreaks (deadline kind : ℕ) (own : List ℕ) (links : Links) (be
   while_asking : Breaks links (ToldPart deadline links.turn kind own links.sockets) before after
       → WorkerBreaks deadline kind own links before after
   while_waiting : (middle : List Exchange)
-      → Talks deadline before (told links.turn kind own links.sockets) middle
+      → Talks deadline before (told links.turn kind own links.sockets) middle talking
       → Breaks links (HeardPart deadline (next links.turn) kind (links.ranks * length own) links.sockets) middle after
       → WorkerBreaks deadline kind own links before after
   misquoted : (all : List ℕ) (middle : List Exchange)
-      → Talks deadline before (round links kind own all) middle → (part (length own) links.rank all ≡ own → ⊥)
+      → Talks deadline before (round links kind own all) middle talking → (part (length own) links.rank all ≡ own → ⊥)
       → Closes links.sockets middle after
       → WorkerBreaks deadline kind own links before after
 
@@ -162,7 +165,7 @@ abbrev pub IsRound : (deadline kind : ℕ) (own : List ℕ) (old : Links) (all :
 IsRound deadline kind own old all before after =
     (0 < length old.sockets) × (length all ≡ old.ranks * length own) × AreWords all
     × (part (length own) old.rank all ≡ own)
-    × Talks deadline before (round old kind own all) after
+    × Talks deadline before (round old kind own all) after talking
 
 pub record Gathers (deadline kind : ℕ) (own : List ℕ) (old new : Links) (before after : List Exchange)
     (result : Option (List ℕ))

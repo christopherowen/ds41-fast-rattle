@@ -374,3 +374,53 @@ home.port + rank as u16)
 =>
         if !talk::send(socket, bytes.as_slice(), deadline) {
             return true;
+----
+        if !wait(socket, READABLE, deadline) {
+            return Came::Late;
+        }
+=>
+        if !wait(socket, READABLE, deadline) {
+            return Came::Gone;
+        }
+----
+    loop {
+        let answer = linux::recvfrom_no_address(
+=>
+    loop {
+        if !wait(socket, READABLE, deadline) {
+            return Came::Late;
+        }
+        let answer = linux::recvfrom_no_address(
+----
+        if answer != AGAIN && answer != INTERRUPTED {
+            return Came::Gone;
+=>
+        if answer < 0 && answer != AGAIN && answer != INTERRUPTED {
+            return Came::Gone;
+----
+        } else if answer != AGAIN && answer != INTERRUPTED {
+            return false;
+=>
+        } else if answer < 0 - 32 && answer != AGAIN && answer != INTERRUPTED {
+            return false;
+----
+    if head.len() < HEAD {
+        return Heard::Broken;
+=>
+    if head.len() < HEAD {
+        return Heard::Nothing;
+----
+    talk::fill(socket, &mut head, HEAD, last);
+=>
+    talk::fill(socket, &mut head, HEAD, first);
+----
+            return;
+        };
+        bytes.extend_from_copies(more.as_slice());
+=>
+            return;
+        };
+        bytes.extend_from_copies(more.as_slice());
+        if more.len() < 3 {
+            return;
+        }

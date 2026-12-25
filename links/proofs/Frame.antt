@@ -5,8 +5,8 @@ from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.links.crate.proofs.Calls use bytes_came, talk_heard, talk_later, timely, timely_later, timely_then
 from Rattle.links.crate.proofs.Words use are_words_append, bytes_append, same_words
 use Rattle.links.crate.needs {𝓁} as goal
-from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes, framed, is_wanted
-from Rattle.links.specs.Talk use Ends, EndsLate, EndsLost, Talk, bytes_of
+from Rattle.links.specs.Frame use HeardAs, IsBroken, IsStrange, IsWanted, frame_bytes, framed, is_wanted
+from Rattle.links.specs.Talk use IsSome, State, Stopped, Talk, bytes_of, gone, late_for, state_of, talking
 from Rattle.links.types use frame-Wanted as Wanted, talk-Came as Came
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords, bytes
@@ -45,47 +45,66 @@ frame-take-take-always it = own_steps λ _. timely_later it.requires.plain
 
 pub frame-take-returns-in-Late : goal.frame-take-returns-in-Late-goal
 frame-take-returns-in-Late it =
-    let (talk, ends) = it.take.ensures.io in
     record {
       plain = tt;
-      io = ([], talk_later it.requires.plain (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io) it.in-Late.is talk),
-          (refl, subst (λ came. Ends it.args.first came it.take.io) it.in-Late.is ends));
+      io = ([], late_for it.args.first,
+          talk_later it.requires.plain
+            (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io (state_of it.args.first came)) it.in-Late.is it.take.ensures.io),
+          (refl, refl));
     }
 
 pub frame-take-returns-in-Gone : goal.frame-take-returns-in-Gone-goal
 frame-take-returns-in-Gone it =
-    let (talk, ends) = it.take.ensures.io in
     record {
       plain = tt;
-      io = ([], talk_later it.requires.plain (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io) it.in-Gone.is talk),
-          inl (inr (subst (λ came. Ends it.args.first came it.take.io) it.in-Gone.is ends)));
+      io = ([], gone,
+          talk_later it.requires.plain
+            (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io (state_of it.args.first came)) it.in-Gone.is it.take.ensures.io),
+          inr (inl refl));
     }
 
 pub frame-take-fill-always : goal.frame-take-fill-always-goal
 frame-take-fill-always it =
-    own_steps λ _. timely_then (timely_later it.requires.plain (timely it.take.ensures.io.0))
+    own_steps λ _. timely_then (timely_later it.requires.plain (timely it.take.ensures.io))
 
 -- What came so far, when the first part has all that there is.
-begun : {socket first last : ℕ} {before middle now : List Exchange} {came : Came} {bytes more all : List ℕ}
+begun : {socket first last : ℕ} {before middle now : List Exchange} {came : Came} {bytes more all : List ℕ} {state : State}
     → first ≤ last → came ≡ Came.Bytes bytes
-    → Talk socket first before [] (bytes_of came) middle → Talk socket last middle [] more now → all ≡ bytes ++ more
-    → Talk socket last before [] all now
-begun {socket} {last} {before} {now} less is start rest all_is =
-    subst (λ those. Talk socket last before [] those now) (sym all_is)
+    → Talk socket first before [] (bytes_of came) middle (state_of first came)
+    → Talk socket last middle [] more now state → all ≡ bytes ++ more
+    → Talk socket last before [] all now state
+begun {socket} {last} {before} {now} {state} less is start rest all_is =
+    subst (λ those. Talk socket last before [] those now state) (sym all_is)
       (talk_heard (talk_later less (bytes_came is start)) rest)
 
-too_few : {size : ℕ} {deadline : ℕ} {now : List Exchange} {list : List ℕ}
-    → (length list ≡ size) ⊎ (EndsLate deadline now ⊎ EndsLost now) → length list < size → MissedBy deadline now
-too_few (inl is) few = absurd (omega only (is, few))
-too_few (inr missed) _ = missed
+-- What `fill` says of too few bytes. Some had come before.
+too_few : {size deadline : ℕ} {list came : List ℕ} {state : State} {Strange : Type 0}
+    → ((length list ≡ size) × (state ≡ talking)) ⊎ ((length list < size) × Stopped deadline state) → length list < size
+    → 0 < length came → IsBroken deadline came state Strange
+too_few (inl (is, _)) few _ = absurd (omega only (is, few))
+too_few (inr (_, inl late)) _ some_came = inl (late, some_came)
+too_few (inr (_, inr over)) _ _ = inr (inl over)
+
+-- The first bytes are some.
+some_first : {came : Came} {bytes more all : List ℕ} {most : ℕ} → IsSome most came → came ≡ Came.Bytes bytes → all ≡ bytes ++ more → 0 < length all
+some_first {bytes} {more} {most} some_bytes is all_is =
+    let some_more = subst (IsSome most) is some_bytes in
+    omega only (some_more.0, ap length all_is, length-append bytes more)
+
+-- With all bytes that were wanted, the talk goes on.
+all_there : {size deadline : ℕ} {list : List ℕ} {state : State}
+    → ((length list ≡ size) × (state ≡ talking)) ⊎ ((length list < size) × Stopped deadline state) → size ≤ length list → state ≡ talking
+all_there (inl (_, is)) _ = is
+all_there (inr (few, _)) enough = absurd (omega only (few, enough))
 
 pub frame-take-returns-then-len-lt12 : goal.frame-take-returns-then-len-lt12-goal
 frame-take-returns-then-len-lt12 it =
-    let (more, talk, all, ends) = it.fill.ensures.io in
+    let (more, state, talk, all, ends) = it.fill.ensures.io in
     record {
       plain = tt;
-      io = (it.borrow-fill.new, begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all,
-          inl (too_few ends (omega only (it.len.ensures.value, it.if-len-lt12.is))));
+      io = (it.borrow-fill.new, state, begun it.requires.plain it.in-Bytes.is it.take.ensures.io talk all,
+          too_few ends (omega only (it.len.ensures.value, it.if-len-lt12.is))
+            (some_first it.take.ensures.plain.some_bytes it.in-Bytes.is all));
     }
 
 three : (list : List ℕ) → length list * 4 ≡ 12 → (a b c : ℕ) × (list ≡ [ a, b, c ])
@@ -114,7 +133,7 @@ strange wanted head long are most_small turn_small kind_small is_not body rest (
 
 pub frame-take-returns-then-not-is_wanted : goal.frame-take-returns-then-not-is_wanted-goal
 frame-take-returns-then-not-is_wanted it =
-    let (more, talk, all, _) = it.fill.ensures.io in
+    let (more, state, talk, all, ends) = it.fill.ensures.io in
     let head = it.whole_words-head.result in
     let head_is : bytes head ≡ it.borrow-fill.new = it.whole_words-head.ensures.same ∙ it.as_slice.ensures.value in
     let twelve : length head * 4 ≡ 12 =
@@ -124,26 +143,33 @@ frame-take-returns-then-not-is_wanted it =
       ap (is_wanted it.args.wanted.now) (sym it.as_slice-2.ensures.value) ∙ sym it.is_wanted.ensures.value in
     record {
       plain = tt;
-      io = (it.borrow-fill.new, begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all,
-          inr (subst (IsStrange it.args.wanted.now) head_is
+      io = (it.borrow-fill.new, state, begun it.requires.plain it.in-Bytes.is it.take.ensures.io talk all,
+          inr (inr (all_there ends (omega only (it.len.ensures.value, it.if-len-lt12.is)), subst (IsStrange it.args.wanted.now) head_is
             (strange it.args.wanted.now head twelve it.whole_words-head.ensures.small
-              it.ranges.wanted-most it.ranges.wanted-turn it.ranges.wanted-kind (wanted_is ∙ it.if-not-is_wanted.is))));
+              it.ranges.wanted-most it.ranges.wanted-turn it.ranges.wanted-kind (wanted_is ∙ it.if-not-is_wanted.is)))));
     }
 
 pub frame-take-fill-2-always : goal.frame-take-fill-2-always-goal
 frame-take-fill-2-always it =
-    let (more, talk, all, _) = it.fill.ensures.io in
-    own_steps λ _. timely_then (timely (begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all))
+    let (more, state, talk, all, ends) = it.fill.ensures.io in
+    own_steps λ _. timely_then (timely (begun it.requires.plain it.in-Bytes.is it.take.ensures.io talk all))
+
+-- The head came, so the talk goes on.
+head_came : {socket last : ℕ} {before now : List Exchange} {all : List ℕ} {state : State}
+    → Talk socket last before [] all now state → state ≡ talking → Talk socket last before [] all now talking
+head_came {socket} {last} {before} {now} {all} talk is = subst (Talk socket last before [] all now) is talk
 
 pub frame-take-returns-then-len-size : goal.frame-take-returns-then-len-size-goal
 frame-take-returns-then-len-size it =
-    let (more, talk, all, _) = it.fill.ensures.io in
-    let (rest, body_talk, body_all, ends) = it.fill-2.ensures.io in
-    let so_far = begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all in
+    let (more, state, talk, all, ends) = it.fill.ensures.io in
+    let (rest, body_state, body_talk, body_all, body_ends) = it.fill-2.ensures.io in
+    let so_far = head_came (begun it.requires.plain it.in-Bytes.is it.take.ensures.io talk all)
+      (all_there ends (omega only (it.len.ensures.value, it.if-len-lt12.is))) in
     record {
       plain = tt;
-      io = (it.borrow-fill.new ++ rest, talk_heard so_far body_talk,
-          inl (too_few ends (omega only (it.len-2.ensures.value, it.if-len-size.is))));
+      io = (it.borrow-fill.new ++ rest, body_state, talk_heard so_far body_talk,
+          too_few body_ends (omega only (it.len-2.ensures.value, it.if-len-size.is))
+            (omega only (some_first it.take.ensures.plain.some_bytes it.in-Bytes.is all, length-append it.borrow-fill.new rest)));
     }
 
 is_right : (wanted : Wanted) (head : List ℕ) → is_wanted wanted head ≡ true
@@ -153,9 +179,10 @@ is_right wanted head is = (grind, grind, grind, grind)
 
 pub frame-take-returns : goal.frame-take-returns-goal
 frame-take-returns it =
-    let (more, talk, all, _) = it.fill.ensures.io in
-    let (rest, body_talk, body_all, _) = it.fill-2.ensures.io in
-    let so_far = begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all in
+    let (more, state, talk, all, ends) = it.fill.ensures.io in
+    let (rest, body_state, body_talk, body_all, body_ends) = it.fill-2.ensures.io in
+    let so_far = head_came (begun it.requires.plain it.in-Bytes.is it.take.ensures.io talk all)
+      (all_there ends (omega only (it.len.ensures.value, it.if-len-lt12.is))) in
     let wanted = it.args.wanted.now in
     let body = it.whole_words.result in
     let head = it.whole_words-head.result in
@@ -177,7 +204,7 @@ frame-take-returns it =
       sym (it.whole_words.ensures.same ∙ it.as_slice-4.ensures.value ∙ body_all ∙ ap (◌++ rest) it.new-body.ensures.value) in
     record {
       plain = tt;
-      io = (it.borrow-fill.new ++ rest, talk_heard so_far body_talk,
-          ((omega only (count, below), omega only (count, above)), it.whole_words.ensures.small,
+      io = (it.borrow-fill.new ++ rest, body_state, talk_heard so_far body_talk,
+          (all_there body_ends (omega only (it.len-2.ensures.value, it.if-len-size.is)), (omega only (count, below), omega only (count, above)), it.whole_words.ensures.small,
             ap (◌++ rest) (sym head_is ∙ ap bytes words_are) ∙ ap (bytes [ length body, wanted.turn, wanted.kind ] ++◌) rest_is));
     }

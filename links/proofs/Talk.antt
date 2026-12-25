@@ -2,12 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod Talk {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.links.crate.proofs.Calls use
-    bytes_came, count_above, ends_late, ends_lost, no_count, one_more, some_count, talk_heard, talk_sends, talk_takes, talk_waits, timely,
+    bytes_came, count_above, goes_on, is_gone, is_unready, no_count, one_more, some_count, talk_heard, talk_sends, talk_takes, talk_waits, timely,
     timely_later, timely_then, waits_timely
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Talk use
-    Ends, EndsLate, EndsLost, IsSome, Looks, Talk, Waits, bytes_of, looks, looks_at_clock, nothing_yet, sends_some, sends, silent, takes, takes_some, time_in, too_late,
-    waits, waits_once
+    IsSome, Looks, State, Stopped, Talk, Waits, bytes_of, gone, late_for, looks, looks_at_clock, nothing_yet, sends_some, sends, silent, state_after,
+    state_of, takes, takes_some, talking, time_in, too_late, unready, waits, waits_once
 from Rattle.links.types use talk-Came as Came
 from Rattle.std.specs.System.Io use Exchange, bytes_read, count_of
 from Rattle.std.specs.System.Linux use Appends, IsCall
@@ -17,7 +17,7 @@ from RattleSpecs.SystemCalls use IsAnswer, next_entry, no_entries
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.List use
     drop, get_or, length, length-append, length-take, take, take-append-drop, take-append_of_le
-from std.Bool use false, true
+from std.Bool use cond, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, some
@@ -155,26 +155,47 @@ talk-take-returns-then-answer-gt0 it =
     record {
       plain = record { some_bytes = (omega only (ap length bytes_are, count, long),
           omega only (ap length bytes_are, count, few, size_is, small.1)) };
-      io = (subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.recvfrom_no_address-answer.io)
-          (sym bytes_are) (talk_takes it.loop-answer.invariant made), tt);
+      io = subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.recvfrom_no_address-answer.io talking)
+          (sym bytes_are) (talk_takes it.loop-answer.invariant (omega only (size_is, few, long)) made
+            (ap state_after (sym same) ∙ goes_on it.recvfrom_no_address-answer.result it.if-answer-gt0.is));
     }
 
-nothing_came : {socket deadline size : ℕ} {result : ℤ} {before now after : List Exchange}
-    → result ≤ℤ pos 0 → (made : Appends (takes socket size) now after) → result ≡ made.call.result
-    → Talk socket deadline before [] [] now → Talk socket deadline before [] [] after
-nothing_came {socket} {deadline} {before} {after} small made same earlier =
+
+-- There is room for some bytes.
+room : {size most : ℕ} {front buffer : List ℕ}
+    → record { if-most-lt4096 : record { is : most < 4096 }; size-is : size ≡ most }
+      ⊎ record { if-most-lt4096 : record { is : 4096 ≤ most }; size-is : size ≡ 4096 }
+    → 0 < most → front ≡ take size buffer → length buffer ≡ 4096 → 0 < length front
+room {size} {buffer = buffer} (inl way) some_wanted is long =
+    omega only (way.size-is, way.if-most-lt4096.is, some_wanted, ap length is, length-take size buffer, long)
+room {size} {buffer = buffer} (inr way) _ is long = omega only (way.size-is, ap length is, length-take size buffer, long)
+
+not_ready : {result : ℤ}
+    → record { if-answer-ne : record { is : result ≡ neg_ℤ (pos 11) } }
+      ⊎ record { if-answer-ne : record { is : ¬ (result ≡ neg_ℤ (pos 11)) }; if-answer-ne-then-answer-ne : record { is : result ≡ neg_ℤ (pos 4) } }
+    → state_after result ≡ unready
+not_ready (inl way) = is_unready (inl way.if-answer-ne.is)
+not_ready (inr way) = is_unready (inr way.if-answer-ne-then-answer-ne.is)
+
+nothing_came : {socket deadline size : ℕ} {result : ℤ} {before now after : List Exchange} {state : State}
+    → result ≤ℤ pos 0 → 0 < size → (made : Appends (takes socket size) now after) → result ≡ made.call.result
+    → state_after result ≡ state
+    → Talk socket deadline before [] [] now talking → Talk socket deadline before [] [] after state
+nothing_came {socket} {deadline} {before} {after} {state} small some_bytes made same says earlier =
     let none_came : bytes_read made.call ≡ [] =
       ap (λ count. take count (get_or made.call.received 0 []))
         (no_count made.call.result (subst (◌≤ℤ pos 0) same small)) in
-    subst (λ those. Talk socket deadline before [] those after) none_came (talk_takes earlier made)
+    subst (λ those. Talk socket deadline before [] those after state) none_came
+      (talk_takes earlier some_bytes made (ap state_after (sym same) ∙ says))
 
 pub talk-take-returns-then-answer-ne : goal.talk-take-returns-then-answer-ne-goal
 talk-take-returns-then-answer-ne it =
     let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
     record {
       plain = record { some_bytes = tt };
-      io = (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant,
-          ends_lost made gave.0 it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is);
+      io = nothing_came it.if-answer-gt0.is (room it.if-most-lt4096.branch it.requires.plain it.split_at_mut.ensures.front it.ranges-loop-answer.buffer-length) made gave.0
+          (is_gone it.recvfrom_no_address-answer.result it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is)
+          it.loop-answer.invariant;
     }
 
 pub talk-take-wait-always : goal.talk-take-wait-always-goal
@@ -185,17 +206,21 @@ talk-take-wait-always it =
 pub talk-take-returns-then-not-wait : goal.talk-take-returns-then-not-wait-goal
 talk-take-returns-then-not-wait it =
     let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
-    let waited = it.wait.ensures.io in
     record {
       plain = record { some_bytes = tt };
-      io = (talk_waits (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant) waited,
-          ends_late waited it.if-not-wait.is);
+      io = subst (λ goes_on. Talk it.args.socket it.args.deadline it.io.old [] [] it.wait.io (cond goes_on talking (late_for it.args.deadline)))
+          it.if-not-wait.is
+          (talk_waits (nothing_came it.if-answer-gt0.is (room it.if-most-lt4096.branch it.requires.plain it.split_at_mut.ensures.front it.ranges-loop-answer.buffer-length) made gave.0
+            (not_ready it.not-then-answer-ne.branch) it.loop-answer.invariant) it.wait.ensures.io);
     }
 
 pub talk-take-loop-answer-preserved : goal.talk-take-loop-answer-preserved-goal
 talk-take-loop-answer-preserved it =
     let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
-    talk_waits (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant) it.wait.ensures.io
+    subst (λ goes_on. Talk it.args.socket it.args.deadline it.io.old [] [] it.wait.io (cond goes_on talking (late_for it.args.deadline)))
+      it.if-not-wait.is
+      (talk_waits (nothing_came it.if-answer-gt0.is (room it.if-most-lt4096.branch it.requires.plain it.split_at_mut.ensures.front it.ranges-loop-answer.buffer-length) made gave.0
+        (not_ready it.not-then-answer-ne.branch) it.loop-answer.invariant) it.wait.ensures.io)
 
 -- ## `send`
 
@@ -205,22 +230,26 @@ talk-send-loop-rest-init _ = ([], silent, refl)
 pub talk-send-sendto-answer-always : goal.talk-send-sendto-answer-always-goal
 talk-send-sendto-answer-always it = own_steps λ _. one_more (timely it.loop-rest.invariant.1) sends_some
 
-nothing_went : {socket deadline : ℕ} {result : ℤ} {went bytes : List ℕ} {before now after : List Exchange}
-    → result ≤ℤ pos 0 → (made : Appends (sends socket bytes) now after) → result ≡ made.call.result
-    → Talk socket deadline before went [] now → Talk socket deadline before went [] after
-nothing_went {socket} {deadline} {went} {bytes} {before} {after} small made same earlier =
+nothing_went : {socket deadline : ℕ} {result : ℤ} {went bytes : List ℕ} {before now after : List Exchange} {state : State}
+    → result ≤ℤ pos 0 → 0 < length bytes → (made : Appends (sends socket bytes) now after) → result ≡ made.call.result
+    → state_after result ≡ state
+    → Talk socket deadline before went [] now talking → Talk socket deadline before went [] after state
+nothing_went {socket} {deadline} {went} {bytes} {before} {after} {state} small some_bytes made same says earlier =
     let none_went : went ++ take (count_of made.call) bytes ≡ went =
       ap (λ count. went ++ take count bytes) (no_count made.call.result (subst (◌≤ℤ pos 0) same small)) ∙ append-nil went in
-    subst (λ those. Talk socket deadline before those [] after) none_went (talk_sends earlier made)
+    subst (λ those. Talk socket deadline before those [] after state) none_went
+      (talk_sends earlier some_bytes made (ap state_after (sym same) ∙ says))
 
 pub talk-send-returns-then-answer-ne : goal.talk-send-returns-then-answer-ne-goal
 talk-send-returns-then-answer-ne it =
     let (went, talk, all) = it.loop-rest.invariant in
     let (made, gave) = it.sendto-answer.ensures.io in
+    let is_over = is_gone it.sendto-answer.result it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is in
     record {
       plain = tt;
-      io = (went, it.loop-rest.rest.now, nothing_went it.if-answer-gt0.is made gave.0 talk, all,
-          inr (ends_lost made gave.0 it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is));
+      io = (went, it.loop-rest.rest.now, gone,
+          nothing_went it.if-answer-gt0.is (omega only (it.len.ensures.value, it.loop-rest-test.is)) made gave.0 is_over talk,
+          all, (omega only (it.len.ensures.value, it.loop-rest-test.is), inr refl));
     }
 
 pub talk-send-wait-always : goal.talk-send-wait-always-goal
@@ -232,11 +261,14 @@ pub talk-send-returns-then-not-wait : goal.talk-send-returns-then-not-wait-goal
 talk-send-returns-then-not-wait it =
     let (went, talk, all) = it.loop-rest.invariant in
     let (made, gave) = it.sendto-answer.ensures.io in
-    let waited = it.wait.ensures.io in
+    let not_ready = nothing_went it.if-answer-gt0.is (omega only (it.len.ensures.value, it.loop-rest-test.is)) made gave.0
+      (not_ready it.not-then-answer-ne.branch) talk in
     record {
       plain = tt;
-      io = (went, it.loop-rest.rest.now, talk_waits (nothing_went it.if-answer-gt0.is made gave.0 talk) waited, all,
-          inl (ends_late waited it.if-not-wait.is));
+      io = (went, it.loop-rest.rest.now, late_for it.args.deadline,
+          subst (λ goes_on. Talk it.args.socket it.args.deadline it.io.old went [] it.wait.io (cond goes_on talking (late_for it.args.deadline)))
+            it.if-not-wait.is (talk_waits not_ready it.wait.ensures.io),
+          all, (omega only (it.len.ensures.value, it.loop-rest-test.is), inl refl));
     }
 
 gone_out : {bytes : List ℕ} {result : ℤ} (went : List ℕ) (call : Exchange)
@@ -257,23 +289,30 @@ pub talk-send-loop-rest-preserved : goal.talk-send-loop-rest-preserved-goal
 talk-send-loop-rest-preserved it =
     let (went, talk, all) = it.loop-rest.invariant in
     let (made, gave) = it.sendto-answer.ensures.io in
+    let some_left : 0 < length it.loop-rest.rest.now = omega only (it.len.ensures.value, it.loop-rest-test.is) in
     elim it.if-answer-gt0.branch [
       | inl way ↦
           let (sent, left) = gone_out {bytes = it.loop-rest.rest.now} went made.call gave.0 way.if-answer-gt0.is in
           (went ++ take (count_of made.call) it.loop-rest.rest.now,
-            subst (Talk it.args.socket it.args.deadline it.io.old _ []) (sym way.io-is) (talk_sends talk made),
+            subst (λ io. Talk it.args.socket it.args.deadline it.io.old (went ++ take (count_of made.call) it.loop-rest.rest.now) [] io talking)
+                (sym way.io-is)
+              (talk_sends talk some_left made (ap state_after (sym gave.0) ∙ goes_on it.sendto-answer.result way.if-answer-gt0.is)),
             ap ((went ++ take (count_of made.call) it.loop-rest.rest.now) ++◌)
                 (ap (λ it. it.now) way.rest-is ∙ way.split_at-rest.ensures.rest) ∙ left ∙ all)
       | inr way ↦
-          let more = talk_waits (nothing_went way.if-answer-gt0.is made gave.0 talk) way.wait.ensures.io in
-          (went, subst (Talk it.args.socket it.args.deadline it.io.old went []) (sym way.io-is) more,
+          let more = subst (λ goes_on. Talk it.args.socket it.args.deadline it.io.old went [] way.wait.io
+              (cond goes_on talking (late_for it.args.deadline)))
+            way.if-not-wait.is
+            (talk_waits (nothing_went way.if-answer-gt0.is some_left made gave.0 (not_ready way.not-then-answer-ne.branch) talk) way.wait.ensures.io) in
+          (went, subst (λ io. Talk it.args.socket it.args.deadline it.io.old went [] io talking) (sym way.io-is) more,
             ap (λ it. went ++ it.now) way.rest-is ∙ all)
     ]
 
 pub talk-send-returns : goal.talk-send-returns-goal
 talk-send-returns it =
     let (went, talk, all) = it.loop-rest.invariant in
-    record { plain = tt; io = (went, it.loop-rest.rest.now, talk, all, none_left it.loop-rest.rest.now (omega only (it.len.ensures.value, it.loop-rest-test.is))); }
+    let nothing_left = none_left it.loop-rest.rest.now (omega only (it.len.ensures.value, it.loop-rest-test.is)) in
+    record { plain = tt; io = (went, it.loop-rest.rest.now, talking, talk, all, (nothing_left, refl)); }
 
 -- ## `fill`
 
@@ -285,30 +324,28 @@ talk-fill-take-more-always it = own_steps λ _. timely_then (timely it.loop-byte
 
 nothing_more : {socket deadline : ℕ} {before now : List Exchange} {came : Came}
     → (record { is : came ≡ Came.Late } ⊎ record { is : came ≡ Came.Gone })
-    → Talk socket deadline before [] (bytes_of came) now → Ends deadline came now
-    → Talk socket deadline before [] [] now × (EndsLate deadline now ⊎ EndsLost now)
-nothing_more {socket} {deadline} {before} {now} (inl late) talk ends =
-    (subst (λ came. Talk socket deadline before [] (bytes_of came) now) late.is talk,
-      inl (subst (λ came. Ends deadline came now) late.is ends))
-nothing_more {socket} {deadline} {before} {now} (inr gone) talk ends =
-    (subst (λ came. Talk socket deadline before [] (bytes_of came) now) gone.is talk,
-      inr (subst (λ came. Ends deadline came now) gone.is ends))
+    → Talk socket deadline before [] (bytes_of came) now (state_of deadline came)
+    → (state : State) × Talk socket deadline before [] [] now state × Stopped deadline state
+nothing_more {socket} {deadline} {before} {now} (inl late) talk =
+    (late_for deadline, subst (λ came. Talk socket deadline before [] (bytes_of came) now (state_of deadline came)) late.is talk, inl refl)
+nothing_more {socket} {deadline} {before} {now} (inr over) talk =
+    (gone, subst (λ came. Talk socket deadline before [] (bytes_of came) now (state_of deadline came)) over.is talk, inr refl)
 
 pub talk-fill-returns-else-take : goal.talk-fill-returns-else-take-goal
 talk-fill-returns-else-take it =
     let (came, talk, all, few) = it.loop-bytes.invariant in
-    let (more, why) = nothing_more it.in_default.is it.take-more.ensures.io.0 it.take-more.ensures.io.1 in
+    let (state, more, why) = nothing_more it.in_default.is it.take-more.ensures.io in
     record {
       plain = record { at_most = omega only (ap length it.end-bytes, few) };
-      io = (came, subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.take-more.io) (append-nil came)
+      io = (came, state, subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.take-more.io state) (append-nil came)
             (talk_heard talk more),
-          it.end-bytes ∙ all, inr why);
+          it.end-bytes ∙ all, inr (omega only (ap length it.end-bytes, it.loop-bytes-test.is, it.len.ensures.value), why));
     }
 
 pub talk-fill-loop-bytes-preserved : goal.talk-fill-loop-bytes-preserved-goal
 talk-fill-loop-bytes-preserved it =
     let (came, talk, all, few) = it.loop-bytes.invariant in
-    let more = bytes_came it.in-Bytes.is it.take-more.ensures.io.0 in
+    let more = bytes_came it.in-Bytes.is it.take-more.ensures.io in
     let some_more = subst (IsSome (it.args.size - it.len-2.result)) it.in-Bytes.is it.take-more.ensures.plain.some_bytes in
     let bytes_are : it.borrow-extend_from_copies.new ≡ it.loop-bytes.bytes ++ it.in-Bytes.field-0 =
       it.extend_from_copies.ensures.value ∙ ap (it.loop-bytes.bytes ++◌) it.as_slice.ensures.value in
