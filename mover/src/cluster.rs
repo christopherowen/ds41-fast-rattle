@@ -200,11 +200,14 @@ impl Ring for Cluster {
                 (Stage::OpenedCables(opened), Answer::OpenedCables(offer))
             }
             (Stage::Opened(mut opened), Order::Connect(offers)) => {
-                let messages = opened.connect(&offers)?;
+                // The parser also accepts two offers. This mesh always needs four.
+                let four: &[_; RANKS] =
+                    offers.as_ref().try_into().map_err(|_| Error::new("the ring needs four switch offers"))?;
+                let messages = opened.connect(four)?.to_vec();
                 (Stage::Opened(opened), Answer::Connected { messages })
             }
             (Stage::OpenedCables(mut opened), Order::ConnectCables(offers)) => {
-                let messages = opened.connect(&offers)?;
+                let messages = opened.connect(&offers)?.to_vec();
                 (Stage::OpenedCables(opened), Answer::Connected { messages })
             }
             (Stage::Opened(opened), Order::Start { messages, cpu }) => {

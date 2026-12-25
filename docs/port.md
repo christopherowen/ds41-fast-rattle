@@ -155,6 +155,9 @@ Not in it yet:
   their number of rows, and not who has which heads.
 - **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
   C++ takes a fixed size.
+- **`cards`, messages through a switch.** The C++ checks the links to and from rank 0 in `rdma_ctrl_links_ready`.
+  The mover greets every pair in `Mesh::greet`, so all ranks have to agree that they can send messages to every other
+  rank. With two ranks these are the same links. With four, losing a link between two followers turns messages off too.
 - **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
   phase, and the layout of the slab have to be the same on all ranks, or none starts. The C++ takes the most careful value
   of all ranks, or goes without RDMA from slab to slab, and only says so in the log.

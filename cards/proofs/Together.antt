@@ -5,57 +5,106 @@ mod Together ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
 from Rattle.cards.crate.proofs.Again use back_of, front_of
 from Rattle.cards.specs use
-    all_yes, connect_words, count_of, failures, goes_on, has_ended, hears, misfits, offer_of, part, went
-from Rattle.cards.types use Meeting, Phase, Step, Trouble
-from RattleGenerated.Prelude use cond
+    all_yes, connect_in, connect_words, count_of, failures_in, goes_on, has_ended, hears, misfits_in, offer_of, part,
+    two_connect_words, two_yes, went
+from Rattle.cards.types use Meeting, Phase, Ranks, Step, Trouble
+from RattleGenerated.Prelude use Option, cond
 from native.Bool use eqb
-from native.List use drop, drop-drop, length, length-append, take
+from native.List use drop, drop-drop, get_or, length, length-append, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ## All do the same
 
--- Two ranks in the same phase are in the same phase after it, too.
-pub in-step : (one other : Meeting) (all : List ℕ) → one.phase ≡ other.phase
+on-either : (take-next : Bool) (found : List Trouble) (it : Meeting) (next : Step × Meeting)
+    → next.1.ranks ≡ it.ranks
+    → (cond take-next next (Step.Stop found, record it { phase = Phase.Ended })).1.ranks ≡ it.ranks
+on-either true _ _ _ same = same
+on-either false _ _ _ _ = refl
+
+either : (found : List Trouble) (it : Meeting) (next : Step × Meeting) → next.1.ranks ≡ it.ranks
+    → (cond (eqb (length found) 0) next (Step.Stop found, record it { phase = Phase.Ended })).1.ranks ≡ it.ranks
+either found it next same = on-either (eqb (length found) 0) found it next same
+
+still-on : (it : Meeting) (phase : Phase) (all : List ℕ) → (goes_on it phase all).1.ranks ≡ it.ranks
+still-on it (Phase.Open cables) all =
+    either (misfits_in it.ranks (offer_of cables) all) it
+      (Step.Give (connect_in it.ranks (offer_of cables) all), record it { phase = Phase.Connect }) refl
+still-on _ Phase.Connect _ = refl
+still-on _ (Phase.Start _) _ = refl
+still-on _ Phase.Ended _ = refl
+
+-- Two ranks in the same phase are in the same phase after it, too. They know of equally many ranks: `links` compares that
+-- before anything else is said.
+pub in-step : (one other : Meeting) (all : List ℕ) → one.ranks ≡ other.ranks → one.phase ≡ other.phase
     → (hears one all).1.phase ≡ (hears other all).1.phase
-in-step one other all same = grind (same)
+in-step one other all many same = grind (many, same)
+
+-- Nobody forgets how many they are.
+pub as-many : (it : Meeting) (all : List ℕ) → (hears it all).1.ranks ≡ it.ranks
+as-many it all =
+    either (failures_in it.ranks (count_of it.ranks it.phase) all) it (goes_on it it.phase all) (still-on it it.phase all)
 
 -- With the same CPU, they do the same altogether.
-pub same-step : (one other : Meeting) (all : List ℕ) → one.phase ≡ other.phase → one.cpu ≡ other.cpu
-    → (hears one all).0 ≡ (hears other all).0
-same-step one other all same cpus = grind (same, cpus)
+pub same-step : (one other : Meeting) (all : List ℕ) → one.ranks ≡ other.ranks → one.phase ≡ other.phase
+    → one.cpu ≡ other.cpu → (hears one all).0 ≡ (hears other all).0
+same-step one other all many same cpus = grind (many, same, cpus)
 
 -- If one stops, all do, and with the same list.
-pub all-stop : (one other : Meeting) (all : List ℕ) (why : List Trouble) → one.phase ≡ other.phase
-    → (hears one all).0 ≡ Step.Stop why → (hears other all).0 ≡ Step.Stop why
-all-stop one other all why same stops = grind (same, stops)
+pub all-stop : (one other : Meeting) (all : List ℕ) (why : List Trouble) → one.ranks ≡ other.ranks
+    → one.phase ≡ other.phase → (hears one all).0 ≡ Step.Stop why → (hears other all).0 ≡ Step.Stop why
+all-stop one other all why many same stops = grind (many, same, stops)
 
 -- If one is ready, all are, and they agree on messages.
-pub all-ready : (one other : Meeting) (all : List ℕ) (messages : Bool) → one.phase ≡ other.phase
-    → (hears one all).0 ≡ Step.Ready messages → (hears other all).0 ≡ Step.Ready messages
-all-ready one other all messages same ready = grind (same, ready)
+pub all-ready : (one other : Meeting) (all : List ℕ) (messages : Bool) → one.ranks ≡ other.ranks
+    → one.phase ≡ other.phase → (hears one all).0 ≡ Step.Ready messages → (hears other all).0 ≡ Step.Ready messages
+all-ready one other all messages many same ready = grind (many, same, ready)
 
 -- ## Nobody goes on without the others
 
 -- A rank whose mover failed is on the list of all.
-pub first-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 0 ≡ false
-    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
-first-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+first-fails : (ranks : Ranks) (it : Meeting) (all : List ℕ) → it.ranks ≡ ranks
+    → went all (count_of it.ranks it.phase) 0 ≡ false → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+first-fails Ranks.Two it all is failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (is, failed))
+first-fails Ranks.Four it all is failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (is, failed))
 
-pub second-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 1 ≡ false
+pub first-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.ranks it.phase) 0 ≡ false
     → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
-second-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+first-failed it all failed = first-fails it.ranks it all refl failed
 
-pub third-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 2 ≡ false
+second-fails : (ranks : Ranks) (it : Meeting) (all : List ℕ) → it.ranks ≡ ranks
+    → went all (count_of it.ranks it.phase) 1 ≡ false → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+second-fails Ranks.Two it all is failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (is, failed))
+second-fails Ranks.Four it all is failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (is, failed))
+
+pub second-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.ranks it.phase) 1 ≡ false
     → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
-third-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+second-failed it all failed = second-fails it.ranks it all refl failed
 
-pub fourth-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 3 ≡ false
-    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
-fourth-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+-- There are two more if there are four.
+pub third-failed : (it : Meeting) (all : List ℕ) → it.ranks ≡ Ranks.Four
+    → went all (count_of it.ranks it.phase) 2 ≡ false → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+third-failed it all four failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (four, failed))
 
--- ## What the four told
+pub fourth-failed : (it : Meeting) (all : List ℕ) → it.ranks ≡ Ranks.Four
+    → went all (count_of it.ranks it.phase) 3 ≡ false → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+fourth-failed it all four failed = (failures_in it.ranks (count_of it.ranks it.phase) all, grind (four, failed))
+
+-- ## What each told
+
+-- What two ranks do depends on four things only.
+by-parts : (cpu : Option ℕ) (phase : Phase) (one other : List ℕ)
+    → went one (count_of Ranks.Two phase) 0 ≡ went other (count_of Ranks.Two phase) 0
+    → went one (count_of Ranks.Two phase) 1 ≡ went other (count_of Ranks.Two phase) 1
+    → part one (count_of Ranks.Two phase) 0 ≡ part other (count_of Ranks.Two phase) 0
+    → part one (count_of Ranks.Two phase) 1 ≡ part other (count_of Ranks.Two phase) 1
+    → hears (record { cpu = cpu; ranks = Ranks.Two; phase = phase }) one
+      ≡ hears (record { cpu = cpu; ranks = Ranks.Two; phase = phase }) other
+by-parts _ (Phase.Open _) _ _ went-0 went-1 part-0 part-1 = grind only (went-0, went-1, part-0, part-1)
+by-parts _ Phase.Connect _ _ went-0 went-1 part-0 part-1 = grind only (went-0, went-1, part-0, part-1)
+by-parts _ (Phase.Start _) _ _ went-0 went-1 _ _ = grind only (went-0, went-1)
+by-parts _ Phase.Ended _ _ went-0 went-1 _ _ = grind only (went-0, went-1)
 
 -- The words that a rank told after the first one, if those before it told so many each.
 told : (front mine rest : List ℕ) (count rank : ℕ) → length front ≡ (1 + count) * rank → length mine ≡ 1 + count
@@ -67,6 +116,18 @@ told front (first ∷ mine) rest count rank before long =
         ∙ ap (drop 1) (ap (λ size. drop size (front ++ (first ∷ mine ++ rest))) (sym before)
           ∙ back_of front (first ∷ mine ++ rest)))
       ∙ ap (λ size. take size (mine ++ rest)) (omega only long) ∙ front_of mine rest
+
+behind : (front rest : List ℕ) → get_or (front ++ rest) (length front) 0 ≡ get_or rest 0 0
+behind [] _ = refl
+behind (_ ∷ front) rest = behind front rest
+
+-- Whether a rank's mover could do it is only in that rank's words.
+went-told : (front mine rest : List ℕ) (count rank : ℕ) → length front ≡ (1 + count) * rank → length mine ≡ 1 + count
+    → went (front ++ (mine ++ rest)) count rank ≡ eqb (get_or mine 0 0) 1
+went-told _ [] _ _ _ _ long = absurd (omega only long)
+went-told front (first ∷ mine) rest count rank before _ =
+    ap (λ at. eqb (get_or (front ++ (first ∷ mine ++ rest)) at 0) 1) (sym before)
+      ∙ ap (λ word. eqb word 1) (behind front (first ∷ mine ++ rest))
 
 -- The order to connect has what each mover said, rank 0 first.
 pub all-offers : (offer : ℕ) (none one two three : List ℕ)
@@ -89,6 +150,41 @@ all-offers offer none one two three none-long one-long two-long three-long =
             ∙ omega only (none-long, one-long, two-long)) three-long in
     grind only (first, second, third, fourth)
 
+-- The same for two ranks.
+pub both-offers : (offer : ℕ) (none one : List ℕ) → length none ≡ 1 + offer → length one ≡ 1 + offer
+    → two_connect_words offer (none ++ one) ≡ 34 ∷ 2 * offer ∷ (drop 1 none ++ drop 1 one)
+both-offers offer none one none-long one-long =
+    let first : part (none ++ one) offer 0 ≡ drop 1 none = told [] none one offer 0 (omega only) none-long in
+    let second : part (none ++ one) offer 1 ≡ drop 1 one =
+      ap (λ last. part (none ++ last) offer 1) (sym (append-nil one))
+        ∙ told none one [] offer 1 (omega only none-long) one-long in
+    grind only (first, second)
+
+-- Two ranks hear what ranks 0 and 1 told, and nothing that comes after it.
+pub only-both : (cpu : Option ℕ) (phase : Phase) (none one rest : List ℕ)
+    → length none ≡ 1 + count_of Ranks.Two phase → length one ≡ 1 + count_of Ranks.Two phase
+    → hears (record { cpu = cpu; ranks = Ranks.Two; phase = phase }) (none ++ (one ++ rest))
+      ≡ hears (record { cpu = cpu; ranks = Ranks.Two; phase = phase }) (none ++ (one ++ []))
+only-both cpu phase none one rest none-long one-long =
+    let count = count_of Ranks.Two phase in
+    let went-0 : went (none ++ (one ++ rest)) count 0 ≡ went (none ++ (one ++ [])) count 0 =
+      went-told [] none (one ++ rest) count 0 (omega only) none-long
+        ∙ sym (went-told [] none (one ++ []) count 0 (omega only) none-long) in
+    let went-1 : went (none ++ (one ++ rest)) count 1 ≡ went (none ++ (one ++ [])) count 1 =
+      went-told none one rest count 1 (omega only none-long) one-long
+        ∙ sym (went-told none one [] count 1 (omega only none-long) one-long) in
+    let part-0 : part (none ++ (one ++ rest)) count 0 ≡ part (none ++ (one ++ [])) count 0 =
+      told [] none (one ++ rest) count 0 (omega only) none-long
+        ∙ sym (told [] none (one ++ []) count 0 (omega only) none-long) in
+    let part-1 : part (none ++ (one ++ rest)) count 1 ≡ part (none ++ (one ++ [])) count 1 =
+      told none one rest count 1 (omega only none-long) one-long
+        ∙ sym (told none one [] count 1 (omega only none-long) one-long) in
+    by-parts cpu phase (none ++ (one ++ rest)) (none ++ (one ++ [])) went-0 went-1 part-0 part-1
+
+-- Messages go between two ranks only if each can send them to the other.
+pub both-can-send : (own own-1 a b : ℕ) → two_yes [ 1, own, a, 1, b, own-1 ] ≡ true → (a ≡ 1) × (b ≡ 1)
+both-can-send own own-1 a b all = grind (all)
+
 -- Messages go only if each rank can send them to the three others and get theirs. Each told a 1, and then a 1 for each
 -- rank that messages can go to, and something for itself.
 pub all-can-send : (own own-1 own-2 own-3 a b c d e f g h i j k l : ℕ)
@@ -108,7 +204,8 @@ reason (_ ∷ _) _ _ _ _ stops = λ none. grind only (stops, none)
 goes-why : (it : Meeting) (phase : Phase) (all : List ℕ) (why : List Trouble) → has_ended phase ≡ false
     → (goes_on it phase all).0 ≡ Step.Stop why → ¬ (length why ≡ 0)
 goes-why it (Phase.Open cables) all why _ stops =
-    reason (misfits (offer_of cables) all) (Step.Give (connect_words (offer_of cables) all), record it { phase = Phase.Connect })
+    reason (misfits_in it.ranks (offer_of cables) all)
+      (Step.Give (connect_in it.ranks (offer_of cables) all), record it { phase = Phase.Connect })
       (record it { phase = Phase.Ended }) why (λ gives. absurd (grind only gives)) stops
 goes-why _ Phase.Connect _ _ _ stops = absurd (grind only stops)
 goes-why _ (Phase.Start _) _ _ _ stops = absurd (grind only stops)
@@ -117,5 +214,5 @@ goes-why _ Phase.Ended _ _ going _ = absurd (grind only going)
 pub says-why : (it : Meeting) (all : List ℕ) (why : List Trouble) → has_ended it.phase ≡ false
     → (hears it all).0 ≡ Step.Stop why → ¬ (length why ≡ 0)
 says-why it all why going stops =
-    reason (failures (count_of it.phase) all) (goes_on it it.phase all) (record it { phase = Phase.Ended }) why
+    reason (failures_in it.ranks (count_of it.ranks it.phase) all) (goes_on it it.phase all) (record it { phase = Phase.Ended }) why
       (goes-why it it.phase all why going) stops
