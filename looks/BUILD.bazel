@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "looks",
+    deps = [
+        "//decimal",
+        "//digest",
+        "//drive",
+        "//gallery",
+        "//images",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

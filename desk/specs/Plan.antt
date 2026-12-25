@@ -45,6 +45,7 @@ probe = record {
   stop = Some 1;
   sample = record { seed = 1; temperature = 0; top_p = 1065353216; top_k = 0; };
   salt = 0;
+  pictures = [];
 }
 
 -- Requests without a salt have the number 0, which no salt gets.
@@ -71,6 +72,7 @@ request_for asking salt facts = Plan.Ask
       top_k = asking.params.top_k;
     };
     salt = salt;
+    pictures = [];
   })
 
 abbrev pub planned : Task → Facts → Kept → Plan × Kept

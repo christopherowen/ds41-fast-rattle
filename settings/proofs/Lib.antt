@@ -1,13 +1,15 @@
 from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Decimal use ReadsAs
 use Rattle.settings.crate.needs {𝓁} as goal
-from Rattle.settings.specs use Has, Maybe, MaybeText, Means, Number
+from Rattle.settings.specs use Flag, Has, Maybe, MaybeText, Means, Number
 from Rattle.settings.types use
-    CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, TOKENIZER, TOKENS
+    CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SEES, SLOTS, TOKENIZER, TOKENS
+from native.Bool use eqb
 from native.List use length
+from std.Bool use Bool
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
@@ -48,6 +50,12 @@ maybe_text : (args : List (List ℕ)) (name : List ℕ) {E : Type 0} (result : R
 maybe_text _ _ _ is_none _ none is = is_none is
 maybe_text _ _ _ _ is_some (some text) is = is_some text is
 
+flag : (args : List (List ℕ)) (name : List ℕ) (n : ℕ) (is_on : Bool) → Number args name n × 0 ≤ n × n ≤ 1
+    → is_on ≡ eqb n 1 → Flag args name is_on
+flag args name zero is_on (has, _, _) is = subst (Flag args name) (sym is) has
+flag args name (suc zero) is_on (has, _, _) is = subst (Flag args name) (sym is) has
+flag _ _ (suc (suc _)) _ (_, _, few) _ = absurd (omega only few)
+
 pub read-returns-clause-means : goal.read-returns-clause-means-goal
 read-returns-clause-means it =
     let args = it.args.args.now in
@@ -72,4 +80,5 @@ read-returns-clause-means it =
       floor = subst (Number args FLOOR) (sym it.floor.is) (it.number-7.ensures.value _ it.in_ok-number-7.is).0;
       chain = subst (Number args CHAIN) (sym it.chain.is) (it.number-8.ensures.value _ it.in_ok-number-8.is).0;
       checkpoints = subst (Number args CHECKPOINTS) (sym it.checkpoints.is) (it.number-9.ensures.value _ it.in_ok-number-9.is).0;
+      sees = flag args SEES _ _ (it.number-10.ensures.value _ it.in_ok-number-10.is) it.sees.is;
     })

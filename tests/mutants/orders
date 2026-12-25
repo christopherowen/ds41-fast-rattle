@@ -140,13 +140,15 @@ count / 4).as_slice()
         let fits = match one.token {
             Some(token) => token <= VOCABULARY,
 ----
-        Answer::Full => match order {
-            Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => false,
+        },
+        Answer::Scored
 =>
-        Answer::Full => match order {
-            Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => true,
+        },
+        Answer::Scored
 ----
  && experts.len() <= (ROUTES * ROUTED) as usize
 =>

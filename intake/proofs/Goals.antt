@@ -4,8 +4,8 @@ use Rattle.intake.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.chat.types use message-Message as Message
 from Rattle.chat.specs.Message use role_name
-from Rattle.intake.specs use role_at, task_at, task_said
-from RattleGenerated.Prelude use Option, Some
+from Rattle.intake.specs use path_at, role_at, task_at, task_said
+from RattleGenerated.Prelude use None, Option, Some, inl, inr
 from native.List use get_elem?, length, length-drop
 from std.List use List, [], append-nil, ◌∷◌
 from std.Path use refl, ◌≡◌
@@ -63,3 +63,17 @@ plain-aimed-returns-in_err-params it =
 
 pub stored-has_query-returns : goal.stored-has_query-returns-goal
 stored-has_query-returns it = grind (length-drop it.mark_end.result it.args.target.now)
+
+path-there : (places : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? places at ≡ Some one → path_at places at ≡ one
+path-there places at one is = grind only (is)
+
+path-none : (places : List (List ℕ)) (at : ℕ) → length places ≤ at → get_elem? places at ≡ None
+path-none [] _ _ = grind
+path-none (_ ∷ _) zero is = absurd (omega only is)
+path-none (_ ∷ rest) (suc at) is = path-none rest at (omega only is)
+
+pub draft-path_at-returns : goal.draft-path_at-returns-goal
+draft-path_at-returns it = elim it.if-at-len.branch [
+    | inl way ↦ grind (way.element-places.is, way.as_slice.ensures.value, path-there)
+    | inr way ↦ grind (path-none it.args.places.now it.args.at)
+  ]

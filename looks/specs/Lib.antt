@@ -1,0 +1,46 @@
+-- What goes into the pipe of the program `pictures` for a file, and what its answers are. `pictures/README.md` has both.
+
+pub mod Queue
+pub mod Turns
+
+from native.Bool use ltb
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Rattle.images.types use grid-Grid as Grid, size-Size as Size
+from Rattle.looks.types use Looks, Waits, Work, ask-Asking as Asking, ask-Hearing as Hearing
+from Rattle.wire.specs use bytes
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- So many bytes with 0 fill the last word.
+abbrev pub missing : ℕ → ℕ
+missing size = (4 - size % 4) % 4
+
+abbrev pub zeros : List ℕ
+zeros = 0 ∷ 0 ∷ 0 ∷ []
+
+abbrev pub head : Size → Grid → (size : ℕ) → List ℕ
+head size grid count = bytes (1 ∷ (5 + (count + 3) / 4) ∷ size.width ∷ size.height ∷ grid.rows ∷ grid.columns ∷ count ∷ [])
+
+-- All that goes into the pipe.
+abbrev pub all_of : Asking → List ℕ
+all_of now = now.head ++ (now.file ++ take (missing (length now.file)) zeros)
+
+-- The next part of it, which is all from the same place.
+abbrev pub next_of : Asking → List ℕ
+next_of now = cond (ltb now.gone 28) (drop now.gone now.head)
+    (cond (ltb (now.gone - 28) (length now.file)) (take 65536 (drop (now.gone - 28) now.file))
+      (drop (now.gone - 28 - length now.file) (take (missing (length now.file)) zeros)))
+
+-- These bytes have come of the answer.
+abbrev pub has_come : Hearing → List ℕ
+has_come now = bytes now.words ++ now.rest
+
+abbrev pub waits_in : Work → Waits
+waits_in (Work.Asks _) = Waits.Room
+waits_in (Work.Hears _) = Waits.Answer
+waits_in _ = Waits.Nothing
+
+-- What the program's file has to be ready for.
+abbrev pub waits : Looks → Waits
+waits looks = waits_in looks.work

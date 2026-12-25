@@ -6,6 +6,9 @@
 //!
 //! A step is short: it takes at most 64 KiB from each client, and reads the JSON of one request at most.
 //!
+//! The pixels of pictures come from the program `pictures`, through two pipes that never make this program wait. They
+//! move at most 64 KiB in a step. `looks` knows what the bytes mean.
+//!
 //! What isn't proved here: that the bytes for a client are all that is written into its socket. `desk` says which they
 //! are.
 
@@ -19,13 +22,20 @@ ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk };
 ghost { from Rattle.door.specs use interests };
 ghost { from Rattle.http.specs use endless };
+ghost { from Rattle.looks.specs.Queue use seen, seen_in };
+ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Bool use true };
+ghost { from std.List use map };
 
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
 use gauges::Front;
 use links::wait::{Interest, READABLE, WRITABLE};
+use looks::ask::Shot;
+use looks::place::placed;
+use looks::plan::Wrong;
+use looks::{Done, Looks, Waits};
 use pace::rule::Rule;
 use seat::said::crowded;
 use std::os::linux;
@@ -53,6 +63,17 @@ pub enum Asked {
     Cancel { id: u64 },
     /// The text of `/metrics` is wanted. `page` gives it, with this key.
     Page { key: u64 },
+    /// The pictures of a client have to be read. `look` begins with that, with this key.
+    Look { key: u64 },
+}
+
+/// The pipes of the program `pictures`. Neither makes anybody wait.
+#[derive(Clone, Copy)]
+pub struct Eyes {
+    /// It reads what comes in here.
+    pub to: u32,
+    /// It writes its answers, and they come out here.
+    pub from: u32,
 }
 
 /// The socket of a connection.
@@ -72,6 +93,11 @@ pub struct Door {
     /// When the old ones went last, in microseconds.
     swept: u64,
     asked: Vec<Asked>,
+    /// Without them the model sees nothing.
+    eyes: Option<Eyes>,
+    looks: Looks,
+    /// The pictures of the client that gets its prompt now.
+    shots: Option<(u64, Vec<Shot>)>,
     ghost few: { length lines ≤ 8192 },
     // No conversation is kept for a connection that is gone.
     ghost kept: { IsKept (view_desk desk) talks },
@@ -195,25 +221,27 @@ fn is_there(there: &[bool], at: usize) -> bool {
 impl Door {
     /// `listener` is what `listen` gave.
     #[total]
-    pub fn new(listener: u32, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
+    pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
         requires { hall.limits.request ≤ endless }
     {
         Door {
             listener: Some(listener),
             lines: Vec::new(),
-            // Nobody here makes pictures small.
-            desk: Desk::new(Hall { sees: false, ..hall }, vocabulary, rule),
+            desk: Desk::new(Hall { sees: eyes.is_some(), ..hall }, vocabulary, rule),
             talks: Talks::new(hall.replies),
             swept: 0,
             asked: Vec::new(),
+            eyes,
+            looks: Looks::new(),
+            shots: None,
         }
     }
 
-    /// The files to wait for: those of all clients, and that at which new ones come while there is room for one. There
-    /// can be none after `closes`.
+    /// The files to wait for: those of all clients, that at which new ones come while there is room for one, and a pipe
+    /// of `pictures` if it has something to do. There can be none after `closes`.
     #[total]
     pub fn interests(&self) -> Vec<Interest>
-        ensures { length result ≤ 8193 }
+        ensures { length result ≤ 8194 }
         ensures those { result ≡ interests self.now }
     {
         let mut all = Vec::new();
@@ -222,11 +250,17 @@ impl Door {
             all.push(Interest { file: line.socket, events: if waits { READABLE | WRITABLE } else { READABLE } });
         }
         // With so many connections, others have to wait in Linux. The program would never rest if it waited for them.
-        if all.len() >= MOST {
-            return all;
+        if all.len() < MOST {
+            if let Some(listener) = self.listener {
+                all.push(Interest { file: listener, events: READABLE });
+            }
         }
-        if let Some(listener) = self.listener {
-            all.push(Interest { file: listener, events: READABLE });
+        if let Some(eyes) = self.eyes {
+            match self.looks.waits() {
+                Waits::Nothing => {}
+                Waits::Room => all.push(Interest { file: eyes.to, events: WRITABLE }),
+                Waits::Answer => all.push(Interest { file: eyes.from, events: READABLE }),
+            }
         }
         all
     }
@@ -258,16 +292,44 @@ impl Door {
         }
         for act in carries(&mut self.desk, &mut self.talks, chance(), now) {
             match act {
-                Act::Close(number) => self.leave(number),
-                Act::Enter(key, request) => self.asked.push(Asked::Request { key, request }),
+                Act::Close(number) => {
+                    self.looks.forget(number);
+                    self.leave(number);
+                }
+                Act::Enter(key, request) => {
+                    let request = self.shows(key, request);
+                    self.asked.push(Asked::Request { key, request });
+                }
                 Act::Cancel(id) => self.asked.push(Asked::Cancel { id }),
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
-                // `new` says that the model sees nothing, so `intake` refuses pictures.
-                Act::Look(_) => {}
+                Act::Look(key) => self.asked.push(Asked::Look { key }),
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
+    }
+
+    /// The request of this client with its pictures, if it has some.
+    #[total]
+    fn shows(&mut self, key: u64, request: Request) -> Request
+        ensures same { self.new.desk ≡ self.old.desk }
+        ensures own {
+            elim self.old.shots [
+              | Some (number, shots) ↦
+                  (number ≡ key → map seen_in result.pictures ≡ map seen shots) × ((number ≡ key → ⊥) → result ≡ request)
+              | None ↦ result ≡ request
+            ]
+        }
+    {
+        let Some((number, shots)) = self.shots.take() else {
+            return request;
+        };
+        if number != key {
+            self.shots = Some((number, shots));
+            return request;
+        }
+        let pictures = placed(request.prompt.as_slice(), shots);
+        Request { pictures, ..request }
     }
 
     /// Closes the socket of a connection.
@@ -349,6 +411,72 @@ impl Door {
         }
     }
 
+    /// This client can't have its pictures.
+    #[total]
+    fn refuses(&mut self, key: u64, wrong: Wrong, now: u64) {
+        if let Some(draft) = self.desk.pictures(key) {
+            let answer = draft.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full);
+            self.desk.say(key, answer, now);
+        }
+    }
+
+    /// Moves bytes to the program `pictures` or from it, if that is possible now.
+    #[partial]
+    #[never_panics]
+    fn sees(&mut self)
+        ensures same { self.new.desk ≡ self.old.desk }
+        always io { ⊤ }
+    {
+        let Some(eyes) = self.eyes else {
+            return;
+        };
+        match self.looks.waits() {
+            Waits::Nothing => {}
+            Waits::Room => match went(linux::write(eyes.to, self.looks.next())) {
+                Went::Some(count) => self.looks.went(count),
+                Went::Nothing => {}
+                Went::Gone => self.looks.ends(),
+            },
+            Waits::Answer => {
+                let mut buffer = [0; 65536];
+                match went(linux::read(eyes.from, &mut buffer)) {
+                    Went::Some(count) => {
+                        if count <= 65536 {
+                            self.looks.hears(buffer.split_at(count).0);
+                        }
+                    }
+                    Went::Nothing => {}
+                    Went::Gone => self.looks.ends(),
+                }
+            }
+        }
+    }
+
+    /// Goes on with a client whose pictures are there, or can't come. False if there is none.
+    #[partial]
+    #[never_panics]
+    fn seen(&mut self, now: u64) -> bool
+        always io { ⊤ }
+    {
+        let Some(Done { number, shots }) = self.looks.done() else {
+            return false;
+        };
+        match shots {
+            Ok(shots) => {
+                let mut sizes = Vec::new();
+                for shot in shots.as_slice() {
+                    sizes.push(shot.grid.tokens);
+                }
+                self.shots = Some((number, shots));
+                self.desk.settle(number, sizes.as_slice(), now, today(), random());
+                self.acts(now);
+                self.shots = None;
+            }
+            Err(wrong) => self.refuses(number, wrong, now),
+        }
+        true
+    }
+
     #[partial]
     #[never_panics]
     fn writes_all(&mut self, now: u64)
@@ -387,6 +515,8 @@ impl Door {
         if self.desk.has_whole() {
             self.desk.prepare(now, today(), random());
         }
+        self.sees();
+        while self.seen(now) {}
         self.desk.tick(now);
         if now.saturating_sub(self.swept) >= SWEEP {
             self.talks.sweep(now);
@@ -400,6 +530,22 @@ impl Door {
     #[total]
     pub fn asked(&mut self) -> Vec<Asked> {
         std::mem::replace(&mut self.asked, Vec::new())
+    }
+
+    /// Has the pictures of this client read. All that the engine has already hold `held` bytes of patches.
+    #[partial]
+    #[never_panics]
+    pub fn look(&mut self, key: u64, held: u64, now: u64)
+        always io { ⊤ }
+    {
+        let went = match self.desk.pictures(key) {
+            Some(draft) => self.looks.enter(key, draft.pictures.as_slice(), draft.shown.as_slice(), held),
+            None => return,
+        };
+        if let Err(wrong) = went {
+            self.refuses(key, wrong, now / 1_000);
+            self.writes_all(now / 1_000);
+        }
     }
 
     /// What became of a request: the number that `Drive::enter` gave, or nothing if the engine refused it.

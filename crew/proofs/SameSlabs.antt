@@ -1,7 +1,7 @@
 -- When a rank has done all orders that it took, it has the slabs that these say, whether it had memory each time or not.
 
 from Prim.Native.Nat use ℕ
-from Rattle.crew.crate.proofs.History use answer_step, ended, first_step, forget_step, later_step, mine, then
+from Rattle.crew.crate.proofs.History use IsLook, answer_step, ended, first_step, forget_step, later_step, mine, then
 from Rattle.crew.specs.Follower use answers_in, gives, says, takes_in, wrong
 from Rattle.crew.specs.History use
     AreNew, IsNew, Met, all_done, changes, does, has_after, history, if_done, is_among, meets, took
@@ -62,6 +62,13 @@ given_back : (slabs again : List ℕ) (order : Order) (has : Memory) → order �
 given_back slabs again order has is_unmap same are_new =
     ap (λ (order : Order). does order (does (Order.Map slabs) has)) (is_unmap ∙ ap Order.Unmap same) ∙ undone slabs has are_new
 
+-- A picture has no slabs.
+none_changed : (order : Order) (orders : List Order) (has after : Memory) → IsLook order
+    → (AreNew orders has → after ≡ all_done orders has) → AreNew (order ∷ orders) has → after ≡ all_done (order ∷ orders) has
+none_changed _ orders has after (_, _, _, _, is_look) right =
+    subst (λ (order : Order). AreNew (order ∷ orders) has → after ≡ all_done (order ∷ orders) has) (sym is_look)
+      (λ are_new. right are_new.1)
+
 pub same_slabs_after : (me : Follower) (phase : Phase) (events : List Met) (has : Memory) → Right me phase events has
 same_slabs_after _ Phase.New [] _ = λ _ _. refl
 same_slabs_after _ Phase.Idle [] _ = λ _ _. refl
@@ -83,7 +90,10 @@ same_slabs_after me (Phase.Busy order) (Met.Answers answer ∷ later) has =
     elim (answer_step order answer) [
       | inl is ↦ λ idle. never me later (sym (ap (λ (phase : Phase). (history me phase later).2) is) ∙ idle)
       | inr (inl is) ↦ subst goal (sym is) (λ idle are_new. same_slabs_after me Phase.Idle later (does order has) idle are_new.1)
-      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is)
+      | inr (inr (inl (is_look, is))) ↦ subst goal (sym is) (λ idle.
+          none_changed order (history me Phase.Idle later).0 has (has_after me Phase.Idle later has) is_look
+            (same_slabs_after me Phase.Idle later has idle))
+      | inr (inr (inr (slabs, is_map, is))) ↦ subst goal (sym is)
           (subst (λ (order : Order). Has (order ∷ (history me (Phase.Refused slabs) later).0) has
               (has_after me (Phase.Refused slabs) later has) (history me (Phase.Refused slabs) later).2)
             (sym is_map) (same_slabs_after me (Phase.Refused slabs) later has))

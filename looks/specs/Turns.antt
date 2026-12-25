@@ -1,0 +1,48 @@
+-- One file goes out, and one answer comes back. So an answer always belongs to the file that was sent last.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.looks.specs use all_of, bytes, has_come, next_of
+from Rattle.looks.types use Work
+from RattleGenerated.Prelude use ⊤
+from native.List use drop, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- What still has to go into the pipe.
+abbrev pub unsent : Work → List ℕ
+unsent (Work.Asks asking) = drop asking.gone (all_of asking)
+unsent _ = []
+
+abbrev pub next_in : Work → List ℕ
+next_in (Work.Asks asking) = next_of asking
+next_in _ = []
+
+-- Nothing has been sent of this one.
+abbrev pub Fresh : Work → Type 0
+Fresh (Work.Asks asking) = asking.gone ≡ 0
+Fresh Work.Rests = ⊤
+Fresh _ = ⊥
+
+-- Another file can only begin when nothing is on its way.
+abbrev pub Begins : (old new : Work) → Type 0
+Begins Work.Rests new = Fresh new
+Begins old new = new ≡ old
+
+-- With so many bytes in the pipe, the rest is left. The program can only have something to say when nothing is.
+abbrev pub Sends : (count : ℕ) → (old new : Work) → Type 0
+Sends count (Work.Asks asking) (Work.Asks next) = unsent (Work.Asks next) ≡ drop count (unsent (Work.Asks asking))
+Sends count (Work.Asks asking) (Work.Hears hearing) = ([] ≡ drop count (unsent (Work.Asks asking))) × (has_come hearing ≡ [])
+Sends count (Work.Asks asking) _ = ⊥
+Sends count old new = new ≡ old
+
+-- These bytes are an answer, from its first to its last one.
+abbrev pub Whole : List ℕ → Type 0
+Whole all = ((patches : List ℕ) × (all ≡ bytes (0 ∷ length patches ∷ patches))) ⊎ ((reason : ℕ) × (all ≡ bytes (1 ∷ 1 ∷ reason ∷ [])))
+
+-- What the program says is the answer to the file that was sent, or its next part. Otherwise nobody listens any more.
+abbrev pub Answers : (part : List ℕ) → (old new : Work) → Type 0
+Answers part _ Work.Gone = ⊤
+Answers part (Work.Hears hearing) (Work.Hears next) = (has_come next ≡ has_come hearing ++ part) × (next.key ≡ hearing.key)
+Answers part (Work.Hears hearing) new = Whole (has_come hearing ++ part) × Fresh new
+Answers part _ _ = ⊥

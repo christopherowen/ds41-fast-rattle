@@ -1,0 +1,147 @@
+Order::Look { number, high, wide, patches: _ } => self.look(*number, picture_rows(*high, *wide)),
+=>
+Order::Look { number, high, wide, patches: _ } => self.look(*number, picture_rows(*wide, *high)),
+----
+Order::Place { slot, from, number } => self.place(*slot, *from, *number, length),
+=>
+Order::Place { slot, from, number } => self.place(*slot, *from, *number, 0),
+----
+Order::Restore { slot, length: _, number: _ } => Some(self.forget(*slot)),
+=>
+Order::Restore { slot: _, length: _, number: _ } => Some(self),
+----
+Order::Shorten { slots } => Some(self.forget_cut(slots.as_slice())),
+=>
+Order::Shorten { slots: _ } => Some(self),
+----
+if self.has_places(*slot) || !self.no_branch(branches.as_slice()) { None } else { Some(self) }
+=>
+if self.has_places(*slot) && !self.no_branch(branches.as_slice()) { None } else { Some(self) }
+----
+Order::Run { .. } => None,
+=>
+Order::Run { .. } => Some(self),
+----
+self.fits_parts(as_shown, work.kind == DECODE, parts.len() == 1, parts)
+=>
+self.fits_parts(as_shown, work.kind == DECODE, parts.len() >= 1, parts)
+----
+        if work.to != LAYERS {
+            return Some(self);
+        }
+
+=>
+        if work.to == LAYERS {
+            return Some(self);
+        }
+
+----
+            if one.number != number {
+                kept.push(one);
+            }
+        }
+        Shown { pictures: kept, places: self.places }
+=>
+            if one.number > number {
+                kept.push(one);
+            }
+        }
+        Shown { pictures: kept, places: self.places }
+----
+        if self.has(number) {
+            return None;
+        }
+        let mut this = self;
+        this.pictures
+=>
+        if self.is_placed(number) {
+            return None;
+        }
+        let mut this = self;
+        this.pictures
+----
+if !this.has(number) || this.is_placed(number) {
+=>
+if !this.has(number) {
+----
+                end = one.end;
+=>
+                end = one.from;
+----
+                if own > left {
+=>
+                if own >= left {
+----
+                left -= own;
+=>
+                left -= 0;
+----
+if !self.has(number) || rows > MOST_PLACED {
+=>
+if rows > MOST_PLACED {
+----
+end > length as u64 && self.end(slot)
+=>
+end >= length as u64 && self.end(slot)
+----
+self.end(slot) <= from as u64
+
+=>
+self.end(slot) <= end
+
+----
+self.count(slot) < MOST_PLACES
+=>
+self.count(slot) <= MOST_PLACES
+----
+self.have_at_most(slot, MOST_PLACED - rows)
+=>
+self.have_at_most(slot, MOST_PLACED)
+----
+this.places.push(Place { slot, from: from as u64, end, number });
+=>
+this.places.push(Place { slot, from: from as u64, end: from as u64 + length as u64, number });
+----
+if one.slot != slot || one.end > length {
+=>
+if one.slot != slot || one.from >= length {
+----
+            if one.slot != slot {
+                kept.push(one);
+=>
+            if one.slot != slot && kept.len() < 1024 {
+                kept.push(one);
+----
+        let (from, end) = (part.from as u64, end_of(part));
+        for one in self.places.as_slice() {
+            if one.slot == part.slot && one.from < end && from < one.end {
+                return true;
+=>
+        let (from, end) = (part.from as u64, end_of(part));
+        for one in self.places.as_slice() {
+            if one.slot == part.slot && one.from <= end && from < one.end {
+                return true;
+----
+let last = if one.end < end { one.end - from } else { end - from };
+=>
+let last = if one.end < end { one.end - one.from } else { end - from };
+----
+return !as_shown && !self.has_places(part.slot);
+=>
+return !self.has_places(part.slot);
+----
+{ alone && !as_shown && self.all_shown(part) }
+=>
+{ alone && self.all_shown(part) }
+----
+{ alone && !as_shown && self.all_shown(part) }
+=>
+{ !as_shown && self.all_shown(part) }
+----
+    part.from as u64 + part.tokens.len() as u64
+=>
+    part.from as u64 + part.tokens.len() as u64 - 1
+----
+        if tokens[at as usize] != IMAGE {
+=>
+        if tokens[first as usize] != IMAGE {

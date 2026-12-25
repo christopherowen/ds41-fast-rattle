@@ -4,11 +4,11 @@
 ----
         hash.update(&VERSION);
 =>
-
+        hash.update(&[0; 36]);
 ----
         hash.update(&(weights.len() as u64).to_le_bytes());
 =>
-
+        hash.update(&(weights.len() as u64 / 2).to_le_bytes());
 ----
 (weights.len() as u64).to_le_bytes()
 =>
@@ -16,12 +16,14 @@
 ----
         hash.update(weights);
 =>
-
+        hash.update(&VERSION);
 ----
-        hash.update(file);
+        self.hash.update(bytes);
+
 =>
-        hash.update(weights);
-        hash.update(file);
+        self.hash.update(bytes);
+        self.hash.update(bytes);
+
 ----
 while at < 32 {
 =>
@@ -55,7 +57,7 @@ used: one.used, features: one.features };
 ----
 if (!kept || one.features.is_some()) &&
 =>
-if
+if (!kept || !one.features.is_some()) &&
 ----
 one.used < age
 =>
@@ -67,7 +69,7 @@ one.used <= age
 ----
         self.held -= held_by(&one);
 =>
-
+        let _left = self.held - held_by(&one);
 ----
             forget.push(number);
 =>
@@ -107,7 +109,7 @@ self.oldest(true).unwrap_or(0)
 ----
 if one.features.is_some() || need > target ||
 =>
-if need > target ||
+if (one.features.is_some() && need < target) || need > target ||
 ----
 if one.features.is_some() || need > target ||
 =>
@@ -128,6 +130,7 @@ let target = self.target(self.held, available);
             self.evict(target, forget);
             return None;
 =>
+            self.evict(need, forget);
             return None;
 ----
 feature_bytes(tokens) <= self.target
@@ -177,15 +180,15 @@ mark.start as u64 + mark.count as u64 >= low
 ----
 smaller(smaller(donor[at].start, prompt[at].start), common)
 =>
-smaller(donor[at].start, common)
+smaller(smaller(donor[at].start, prompt[at].count), common)
 ----
 return smaller(prompt[at].start, common);
 =>
-return common;
+return smaller(prompt[at].count, common);
 ----
 return smaller(donor[at].start, common);
 =>
-return common;
+return smaller(donor[at].count, common);
 ----
 if kinds_matter && chunk > 0 && (donor.len() > 0 || prompt.len() > 0) {
 =>
@@ -246,7 +249,7 @@ rows >= 1024
 ----
 let end = if prompt - at > chunk { at + chunk } else { prompt };
 =>
-let end = prompt;
+let end = if prompt - at > chunk { at + chunk / 2 } else { prompt };
 ----
 same_class < hit ||
 =>
@@ -267,3 +270,7 @@ let whole = smaller(rows, chunk);
 if is_fine(engine, marks, prompt, hit, whole) { Some(whole) } else { None }
 =>
 None
+----
+        hash.update(&(weights.len() as u64).to_le_bytes());
+=>
+        hash.update(&(weights.len() as u8 as u64).to_le_bytes());

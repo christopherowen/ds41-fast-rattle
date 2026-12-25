@@ -2,7 +2,7 @@
 
 ghost {
     from Rattle.crew.specs.Root use
-        all_in, any_full, closes, counts, did_of, gives_in, goes_on, hears_in, is_full, least_of, may_leave, misses,
+        all_full, all_in, any_full, closes, counts, did_of, gives_in, goes_on, hears_in, is_full, least_of, may_leave, misses,
         missing_from, missing_in, nobody, only_others, own_in, settles, undoes, waits
 };
 ghost { from Rattle.crew.types use reply-Did as Did, root-News as News, root-Phase as Phase, root-Sent as Sent };
@@ -65,7 +65,7 @@ pub enum News {
     /// A rank had no memory for the slabs. All other ranks get these words, and so does its own mover if `own` says so.
     /// After that comes `Full`.
     Undo { words: Vec<u32>, own: bool },
-    /// No rank has the new slabs now, and all go on.
+    /// No rank has the new slabs or the picture now, and all go on.
     Full,
     /// This rank failed, or said something that makes no sense. The engine has to end.
     Failed(u32),
@@ -272,7 +272,8 @@ impl Root {
         News::Done(answer)
     }
 
-    /// A rank had no memory for the slabs of this order.
+    /// A rank had no memory for the slabs of this order. For a picture the movers ask each other first, so either all of
+    /// them keep it or none.
     #[total]
     fn undo(&mut self, order: Order, own_is_full: bool) -> News
         ensures {
@@ -280,6 +281,14 @@ impl Root {
             (result ≡ outcome.0) × (self.new ≡ outcome.1)
         }
     {
+        if let Order::Look { .. } = &order {
+            if own_is_full && all_full(self.replies.as_slice()) {
+                self.phase = Phase::Idle;
+                return News::Full;
+            }
+            self.phase = Phase::Ended;
+            return News::Failed(0);
+        }
         let Order::Map { slabs } = order else {
             self.phase = Phase::Ended;
             return News::Failed(0);
@@ -350,6 +359,23 @@ fn any_full(replies: &[Option<Reply>]) -> bool
 }
 
 #[total]
+fn all_full(replies: &[Option<Reply>]) -> bool
+    ensures { result ≡ all_full replies.now }
+{
+    let mut rest = replies;
+    while let [first, later @ ..] = rest {
+        let Some(reply) = first else {
+            return false;
+        };
+        if !is_full(reply.did) {
+            return false;
+        }
+        rest = later;
+    }
+    true
+}
+
+#[total]
 fn least(replies: &[Option<Reply>]) -> Option<u32>
     ensures { result ≡ least_of replies.now }
 {
@@ -387,7 +413,7 @@ fn did_of(answer: &Answer) -> Did
     }
 }
 
-/// Whether an order can go so. Only a `Map` can lack memory.
+/// Whether an order can go so. Only a `Map` or a `Look` can lack memory.
 #[total]
 fn counts(order: &Order, did: Did) -> bool
     ensures { result ≡ counts order.now did }
@@ -396,6 +422,7 @@ fn counts(order: &Order, did: Did) -> bool
         Did::Done => true,
         Did::Full => match order {
             Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => false,
         },
         Did::Failed => false,

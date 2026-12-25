@@ -1,7 +1,7 @@
 # The port
 
 ds41-fast is about 215,000 lines of C++ and CUDA in v0.15.0, compiled into two parts, the engine and the runtime. In v0.18.0 they
-have 670 kernels, of which it can launch 608, and 18 more for images ([launched.txt](../kernels/launched.txt)). This has most of the first 5 of 8 steps, a beginning of the sixth, and the core of the last one. Those are the small ones.
+have 670 kernels, of which it can launch 608, and 18 more for images ([launched.txt](../kernels/launched.txt)). This has most of each of the 8 steps below. What a step lacks stands with it.
 
 ## What goes where
 
@@ -58,9 +58,8 @@ Not in it yet:
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
-- Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
-  program `pictures` makes the numbers that the model reads. Nothing calls them yet. The port has these kernels for chunks
-  with an image, which ds41-fast launches by default and the mover doesn't: `attend_4`, `attend_4_shared`, `attend_8` and
+- Images on real GPUs. All parts are there, and they have run together with stand-ins for the GPUs. The port has these
+  kernels for short chunks with an image, which ds41-fast launches by default and the mover doesn't: `attend_4`, `attend_4_shared`, `attend_8` and
   `attend_8_shared` in `attention`; `shared_8_early`, `shared_16_early`, `shared_32` and `update_row_and_norm_short` in
   `streams`; `decode_16_chance`, `decode_32_chance`, `linear_128x128_chance`, `gate_128_rows`, `coded_128x128_codes` and
   `up_16` in `moe`; and `pack_expert_ids` in `core`.
@@ -195,6 +194,15 @@ Not in it yet:
 - **`pictures`, a color past the palette of a PNG.** It is black. The original takes whatever is in memory there.
 - **`pictures`, a PNG of many empty blocks.** The fixed codes are made once. The original makes them for each block, so
   one file can keep it busy for two minutes.
+- **`looks`, one file at a time.** The files of all requests are read one after another, in the order of the requests. The
+  original reads two at once, whichever come first.
+- **`looks`, the same file again.** It is read again for each request, and only the image model doesn't run again if the
+  ranks still have its rows. Within one request a file that is there twice is read once.
+- **`looks`, an image that is too large for the model.** The answer says so in words of its own.
+- **`looks`, when `pictures` has ended.** Requests with images get 503 until the engine starts again. In the original
+  a fault in the decoder ends the server.
+- **`gallery`, the key of an image.** The original hashes a name of the weights with the file. An engine has one pack for as
+  long as it runs, and its pictures end with it, so this name is empty here.
 - **`gallery`, features have numbers.** The mover has their bytes. The original holds a pointer for as long as a request
   uses them. Here a number is good until a call says to forget it.
 - **`gallery`, when bytes go.** After every call that adds an image, no more are held than the memory allows, also if
@@ -424,7 +432,7 @@ Not in it yet:
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 - **`intake`, what isn't there.** A request that asks for the probabilities of its prompt's tokens gets 501.
 - **`intake`, the token 129264.** The rows of an image have it. A client that sends it in a list of tokens gets 400, and
-  `drive` takes no prompt with it either, as long as no order says what is in an image. The C++ runs it as text. If the
+  `drive` takes no prompt that has it anywhere but in the rows of its pictures. The C++ runs it as text. If the
   model writes it, it is text here too, also when the request goes on or runs again.
 - **`job`, tokens that come with a fault.** They still reach the client, before the error. The original drops them.
 - **`job`, `created`.** In a whole answer it is when the request came, as in a stream. The original takes the time when it
@@ -681,7 +689,6 @@ version does by default with four nodes and the port lacks, from its changelog a
 
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
-| The attention of images runs on tensor cores. Its numbers differ in the last bits, so an image can give another answer than with v0.15.0. `attend_patches` does the same, but no launch of it is there yet | `ds41_vision_vit_mma.hpp`, `ds41_vision_kernels.cu` | The mover, which has no images yet, and what counts as right for them |
 | The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | `Run` has always said these things once: a pair of chunks takes 128 KiB here, and took 1.2 MB there. Still to be ported are orders over RDMA, and the tokens of later chunks with the first one |
 | A ring of cables: sums, gathers and swaps that no neighbour has to pass on | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp` | `rounds`, `mover-ring`, and kernels that add in another order of sends |
 

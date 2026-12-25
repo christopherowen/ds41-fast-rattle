@@ -16,7 +16,7 @@
 ----
     let shared = if same < held { same } else { held };
 =>
-    let shared = same;
+    let shared = if same < held { held } else { same };
 ----
         || two.saves == one.saves && (two.time > one.time
 =>
@@ -24,7 +24,7 @@
 ----
         let least = if count > LEAST { count } else { LEAST };
 =>
-        let least = LEAST;
+        let least = if count > LEAST { LEAST } else { count };
 ----
         let most = if (prompt as usize) < text.len() { prompt } else { prompt - 1 };
 =>
@@ -50,11 +50,11 @@
 ----
         let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
 =>
-        let mut orders = self.sweep(engine, None);
+        let mut orders = self.sweep(engine, if adopts(&way) { Some(slot) } else { None });
 ----
         let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
 =>
-        let mut orders = self.sweep(engine, Some(slot));
+        let mut orders = self.sweep(engine, if adopts(&way) { Some(0) } else { Some(slot) });
 ----
             let kept = if *tokens < prompt || *tokens < LEAST_RUNNING { 0 } else { *tokens };
 =>
@@ -79,19 +79,20 @@
             orders.push(Order::Replay { slot, from: *from, kept: *kept });
             let before = less(*from, 2);
 ----
-    if past.kept != 0 {
-        let mut numbers = Vec::new();
+        numbers.push(part.slot);
+        orders.push(Order::Forget { numbers });
 =>
-    if past.kept == 0 {
-        let mut numbers = Vec::new();
+        numbers.push(part.slot);
+        numbers = Vec::new();
+        orders.push(Order::Forget { numbers });
 ----
     if past.reads == 0 || held < past.reads || held < least(runs) {
 =>
-    if past.reads == 0 || held < least(runs) {
+    if past.reads == 0 || held <= past.reads || held < least(runs) {
 ----
     let known = if alone { known_after(rules, past.known, &piece) } else { past.known };
 =>
-    let known = known_after(rules, past.known, &piece);
+    let known = if alone { known_after(rules, past.known, &piece) } else { known_after(rules, past.known, &piece) };
 ----
     past.as_full && held < past.until
 =>
@@ -100,7 +101,8 @@
         let mut last = self.sweep(engine, None);
         orders.append(&mut last);
 =>
-        let mut last = Vec::new();
+        let mut last = self.sweep(engine, None);
+        last = Vec::new();
         orders.append(&mut last);
 ----
                 if self.slots[slot as usize].kept > 0 {
@@ -153,40 +155,43 @@ let room = mib as u64;
 ----
             self.slots[slot as usize] = own;
 =>
-
+            self.slots[slot as usize] = self.slots[slot as usize];
 ----
 bad: one.bad || one.family == family
 =>
-bad: one.family == family
+bad: (one.bad || one.family == family) && one.family == family
 ----
 bad: one.bad || one.family == family
 =>
-bad: one.bad
+bad: (one.bad || one.family == family) && one.bad
 ----
             let bad = at < self.slots.len() && self.slots[at].bad;
 =>
-            let bad = false;
+            let bad = at < self.slots.len() && self.slots[at].bad && false;
 ----
             all.push(if bad { 0 } else { limits[at] });
 =>
-            all.push(if bad && limits[at] > 0 { 1 } else { limits[at] });
+            all.push(if bad { if limits[at] > 0 { 1 } else { 0 } } else { limits[at] });
 ----
-        self.within(engine, text, prompt, salt, self.origins.allowed(limits).as_slice())
+self.within(engine, text, prompt, marks, salt, self.origins.allowed(limits).as_slice())
 =>
-        self.within(engine, text, prompt, salt, limits)
+self.within(engine, text, prompt, marks, salt, {
+            self.origins.allowed(limits).as_slice();
+            limits
+        })
 ----
         let limits = self.origins.allowed(limits);
-        let best = best_checkpoint(self, engine, prompt, salt, limits.as_slice(), least, count)?;
+        let best = best_checkpoint(self, engine, prompt, marks, salt, limits.as_slice(), least, count)?;
 =>
-        let best = best_checkpoint(self, engine, prompt, salt, limits, least, count)?;
+        let best = best_checkpoint(self, engine, prompt, marks, salt, limits, least, count)?;
 ----
 orders, family: self.family(best.slot) })
 =>
-orders, family: 0 })
+orders, family: { self.family(best.slot); 0 } })
 ----
         self.origins.begins(slot, giver(&way));
 =>
-        self.origins.begins(slot, None);
+        self.origins.begins(slot, { giver(&way); None });
 ----
         Some(Way::Replay { slot, .. }) => Some(*slot),
         Some(Way::Share { slot, .. }) => Some(*slot),
@@ -204,7 +209,7 @@ orders, family: 0 })
 ----
             if self.origins.of(slot).bad && engine.memory().is_parked(slot) {
 =>
-            if self.origins.of(slot).bad {
+            if self.origins.of(slot).bad && { engine.memory().is_parked(slot); true } {
 ----
             if self.origins.of(slot).bad && engine.memory().is_parked(slot) {
 =>

@@ -27,30 +27,26 @@
         }
 
 ----
-                Act::Close(number) => self.leave(number),
+                    self.looks.forget(number);
+                    self.leave(number);
 =>
-                Act::Close(number) => {
+                    self.looks.forget(number);
                     self.leave(number);
                     self.desk.closed(number, now);
-                }
 ----
             Went::Nothing => {}
             Went::Gone => self.desk.closed(line.number, now),
         }
     }
 
-    #[partial]
-    #[never_panics]
-    fn writes_all
+    /// This client can't have its pictures.
 =>
             Went::Nothing => self.desk.tick(now),
             Went::Gone => self.desk.closed(line.number, now),
         }
     }
 
-    #[partial]
-    #[never_panics]
-    fn writes_all
+    /// This client can't have its pictures.
 ----
             Went::Some(count) => self.desk.took(line.number, count, now),
 =>
@@ -77,11 +73,10 @@ const MOST: usize = 8192;
 =>
 const MOST: usize = 8193;
 ----
-        if all.len() >= MOST {
-            return all;
-        }
+        if all.len() < MOST {
 
 =>
+        if all.len() <= MOST + 1 {
 
 ----
                 if count <= 65536 {
@@ -112,3 +107,17 @@ events: if waits { WRITABLE } else { READABLE }
             all.push(Interest { file: listener, events: READABLE });
 =>
             all.push(Interest { file: listener, events: READABLE | WRITABLE });
+----
+        if number != key {
+            self.shots = Some((number, shots));
+            return request;
+        }
+
+=>
+
+----
+            self.shots = Some((number, shots));
+            return request;
+=>
+            self.shots = Some((number, shots));
+            return Request { pictures: Vec::new(), ..request };

@@ -1,0 +1,33 @@
+-- The files of a request.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Plan {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+use Rattle.looks.crate.needs {𝓁} as goal
+from Rattle.images.specs use by_magic
+from Rattle.images.types use size-Refusal as Refusal, size-Size as Size
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+is-short : (file : List ℕ) (png jpeg : Result Size Refusal) (size : Size) → by_magic file png jpeg ≡ Ok size
+    → length file ≤ 18874368
+is-short file png jpeg size is = grind (is)
+
+pub plan-planned-returns : goal.plan-planned-returns-goal
+plan-planned-returns it =
+    let short = is-short it.args.file.now _ _ it.in-Ok.field-0 (sym it.size.ensures.value ∙ it.in-Ok.is) in
+    grind (short)
+
+map-append : {A B : Type 0} (f : A → B) (front : List A) (last : A) → map f (front ++ [ last ]) ≡ map f front ++ [ f last ]
+map-append f [] last = grind
+map-append f (one ∷ front) last = grind (map-append f front last)
+
+pub plan-files-loop-one-preserved : goal.plan-files-loop-one-preserved-goal
+plan-files-loop-one-preserved it =
+    (it.if-rows.is, grind (map-append, append_assoc))
+
+pub plan-files-returns-clause-same : goal.plan-files-returns-clause-same-goal
+plan-files-returns-clause-same it = grind (append-nil)

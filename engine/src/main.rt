@@ -1,7 +1,9 @@
 //! One rank of the engine: `engine --rank R …`. `settings` has all arguments, and `docs/engine.md` the plan.
 //!
 //! The launcher starts this rank's mover too, and connects them: the engine writes orders into file 3, and reads answers
-//! from file 4. It ends with 0 if the engine was told to stop, with 2 if its settings are wrong, and else with 1.
+//! from file 4. If the pack has the image model, rank 0 has two more: it writes files of images into file 5, for the
+//! program `pictures`, and reads their patches from file 6. The engine ends with 0 if it was told to stop, with 2 if its
+//! settings are wrong, and else with 1.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -30,6 +32,9 @@ use std::env;
 use std::vec::Vec;
 
 const PIPES: Pipes = Pipes { orders: 3, answers: 4 };
+/// The program `pictures` reads what comes into the first, and answers through the second.
+const TO_PICTURES: u32 = 5;
+const FROM_PICTURES: u32 = 6;
 /// How long the ranks wait for each other at the start.
 const MEETING: u64 = 120 * SECOND;
 /// How long a mover may take for each step until its network cards are connected.

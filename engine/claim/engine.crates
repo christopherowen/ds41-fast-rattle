@@ -5,6 +5,7 @@ settings ../../settings
 pipes ../../pipes
 lists ../../lists
 door ../../door
+looks ../../looks
 links ../../links
 clerk ../../clerk
 talks ../../talks
@@ -23,6 +24,7 @@ drive ../../drive
 step ../../step
 weave ../../weave
 slabs ../../slabs
+shown ../../shown
 lead ../../lead
 guesses ../../guesses
 tree ../../tree
@@ -52,11 +54,14 @@ stage ../../stage
 share ../../share
 serve ../../serve
 accept ../../accept
-resume ../../resume
 orders ../../orders
 masks ../../masks
 wire ../../wire
 grammar ../../grammar
+gallery ../../gallery
+resume ../../resume
+images ../../images
+digest ../../digest
 admit ../../admit
 pool ../../pool
 std library/std

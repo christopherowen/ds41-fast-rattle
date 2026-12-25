@@ -35,6 +35,11 @@ any_full [] = false
 any_full (none ∷ replies) = any_full replies
 any_full (some reply ∷ replies) = is_full reply.did || any_full replies
 
+abbrev pub all_full : List (Option Reply) → Bool
+all_full [] = true
+all_full (none ∷ _) = false
+all_full (some reply ∷ replies) = is_full reply.did && all_full replies
+
 abbrev pub is_none : Option Reply → Bool
 is_none none = true
 is_none (some _) = false
@@ -99,10 +104,11 @@ did_of Answer.Full = Did.Full
 did_of (Answer.Failed _) = Did.Failed
 did_of _ = Did.Done
 
--- Whether an order can go so. Only a `Map` can lack memory.
+-- Whether an order can go so. Only a `Map` or a `Look` can lack memory.
 abbrev pub counts : Order → Did → Bool
 counts _ Did.Done = true
 counts (Order.Map _) Did.Full = true
+counts (Order.Look _ _ _ _) Did.Full = true
 counts _ _ = false
 
 abbrev pub ends : Root → Root
@@ -116,7 +122,8 @@ abbrev pub goes_on : Order → Phase
 goes_on Order.Stop = Phase.Ended
 goes_on _ = Phase.Idle
 
--- A rank had no memory for the slabs of this order. Whoever has them gives them back.
+-- A rank had no memory for the slabs of this order. Whoever has them gives them back. For a picture the movers ask each
+-- other first, so either all of them keep it or none.
 abbrev pub undoes : Root → Order → (own_is_full : Bool) → News × Root
 undoes me (Order.Map slabs) own_is_full =
     cond (message_fits (Order.Unmap slabs))
@@ -126,6 +133,8 @@ undoes me (Order.Map slabs) own_is_full =
           replies = nobody (length me.replies);
         })
       (fails me 0)
+undoes me (Order.Look _ _ _ _) own_is_full =
+    cond (own_is_full && all_full me.replies) (News.Full, record me { phase = Phase.Idle }) (fails me 0)
 undoes me _ _ = fails me 0
 
 -- All have answered.

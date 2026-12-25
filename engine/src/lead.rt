@@ -9,10 +9,10 @@ ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from Rattle.settings.specs use Fits };
 
 use crate::log::{copy, digit, say};
-use crate::{files, look, net_of, shown, tell, usual, CARDS, MESSAGE, PIPES};
+use crate::{files, look, net_of, shown, tell, usual, CARDS, FROM_PICTURES, MESSAGE, PIPES, TO_PICTURES};
 use decimal::fixed::push_number;
 use desk::Hall;
-use door::{Asked, Door};
+use door::{Asked, Door, Eyes};
 use drive::{Drive, Fault, Next};
 use links::clock::{self, SECOND};
 use links::star::Links;
@@ -75,11 +75,20 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     let Some((guide, drive)) = warm(guide, drive) else {
         return 1;
     };
+    let eyes = if settings.sees {
+        let (Some(to), Some(from)) = (files::at_once(TO_PICTURES, true), files::at_once(FROM_PICTURES, false)) else {
+            say(&[b"the program `pictures` is gone"]);
+            return 1;
+        };
+        Some(Eyes { to, from })
+    } else {
+        None
+    };
     let Some(listener) = door::listen(settings.port) else {
         say(&[b"somebody else has the port"]);
         return 1;
     };
-    let door = Door::new(listener, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
+    let door = Door::new(listener, eyes, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
     say(&[b"ready"]);
     if serve(settings, guide, drive, door) { 0 } else { 1 }
 }
@@ -336,6 +345,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
                     }
                 }
                 Asked::Cancel { id } => drive.cancel(id),
+                Asked::Look { key } => door.look(key, drive.patch_memory(), now),
                 Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), door.front()), now),
             }
         }

@@ -80,6 +80,7 @@ takes_in _ _ _ _ = wrong
 abbrev pub done_in : Order → Answer → Did × Phase
 done_in _ (Answer.Failed _) = (Did.Failed, Phase.Ended)
 done_in (Order.Map slabs) Answer.Full = (Did.Full, Phase.Refused slabs)
+done_in (Order.Look _ _ _ _) Answer.Full = (Did.Full, Phase.Idle)
 done_in _ Answer.Full = (Did.Failed, Phase.Ended)
 done_in Order.Stop _ = (Did.Done, Phase.Ended)
 done_in _ _ = (Did.Done, Phase.Idle)

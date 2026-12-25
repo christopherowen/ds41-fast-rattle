@@ -5,14 +5,14 @@ ghost { from Rattle.ask.types use Fault, Params };
 ghost { from Rattle.intake.types use Go, Goal };
 ghost {
     from Rattle.intake.specs use
-        IsOpen, IsOther, Thinks, chars_of, chat_draft, count_draft, count_said, message_draft, room, settled
+        IsOpen, IsOther, Thinks, chars_of, chat_draft, count_draft, count_said, message_draft, picture_wrong, room, settled
 };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
 ghost { from std.List use [] };
 
 use crate::reply::input_wrong;
-use crate::refuse::{fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
+use crate::refuse::{failed, fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
 use crate::turns::messages_of;
 use crate::{Aim, Asking, Draft, Goal, Reads, Task, Wanted};
 use ask::message::talk_of;
@@ -21,11 +21,16 @@ use ask::stops::{open_stops, other_stops};
 use ask::tool::has_tools_on;
 use ask::Options;
 use chat::prompt::{encode, opens_thinking};
+use http::failure::other_failure;
+use http::Status;
+use job::fault::plain_failure;
 use job::shape::Kind;
 use job::Wish;
 use json::message::push_number;
 use json::Json;
-use responses::Reason;
+use responses::said::{refused, said};
+use responses::words::words;
+use responses::{Reason, Wrong};
 use std::vec::Vec;
 use tokens::decode::Decoder;
 use tokens::prompt::{Part, WithImages};
@@ -233,7 +238,39 @@ fn answer(vocabulary: &Vocabulary, kind: Kind, aim: Aim, parts: &[Part], sizes: 
     ask_for(kind, tokens, starts, aim, reads, most)
 }
 
+/// Where the picture at `at` stands in the request.
+#[total]
+fn path_at(places: &[Vec<u8>], at: usize) -> &[u8]
+    ensures { result.now ≡ specs.path_at places.now at }
+{
+    if at < places.len() { places[at].as_slice() } else { b"input" }
+}
+
 impl Draft {
+    /// What the client hears whose picture at `at` can't be read. `is_full` says that all requests together have too
+    /// many pictures now, so that it can try again later.
+    #[total]
+    pub fn refuse(&self, at: usize, message: &[u8], is_full: bool) -> Vec<u8>
+        ensures { result ≡ picture_wrong self.now.goal at message.now is_full }
+    {
+        if let Goal::Response(reply) = &self.goal {
+            let path = path_at(reply.places.as_slice(), at);
+            if is_full {
+                return said(Status::Unavailable, b"server_error", Some(path), None, message);
+            }
+            return refused(&Wrong { reason: Reason::Value, param: words(path), message: words(message) });
+        }
+        let is_open = match &self.goal {
+            Goal::Answer(Kind::Message, _) => false,
+            Goal::Answer(..) => true,
+            _ => false,
+        };
+        if is_open {
+            return if is_full { failed(Status::Unavailable, &plain_failure(message)) } else { open_wrong(message) };
+        }
+        if is_full { failed(Status::Overloaded, &other_failure(b"overloaded_error", message)) } else { other_wrong(message) }
+    }
+
     /// The request for the engine. `sizes` says how many tokens each picture needs, in the order of `shown`.
     ///
     /// `/v1/messages/count_tokens` and `/v1/responses` say how many tokens a prompt has, also if they are too many.

@@ -1,0 +1,95 @@
+                if at == 0 {
+                    self.is_wanted = false;
+=>
+                if at == 0 {
+                    self.is_wanted = true;
+----
+            // The file at work is of nobody who is still here.
+            self.is_wanted = false;
+=>
+            // The file at work is of nobody who is still here.
+            self.is_wanted = true;
+----
+        self.is_wanted = false;
+        self.begins();
+    }
+
+    /// The program is gone.
+=>
+        self.begins();
+    }
+
+    /// The program is gone.
+----
+        if self.is_wanted && !self.groups.is_empty() {
+            match came {
+=>
+        self.is_wanted = true;
+        if self.is_wanted && !self.groups.is_empty() {
+            match came {
+----
+self.groups[0].left.remove(0)
+=>
+self.groups[0].left.pop().unwrap()
+----
+    group.wrong.is_some() || group.left.is_empty() && !works
+=>
+    group.wrong.is_some() || group.left.is_empty()
+----
+    group.wrong.is_some() || group.left.is_empty() && !works
+=>
+    group.wrong.is_some() || !works
+----
+shots: Ok(sorted(shots, order.as_slice()))
+=>
+shots: Ok(sorted(shots, order.as_slice().split_at(order.len() / 2).0))
+----
+        let Group { number, shots, order, wrong, .. } = self.groups.remove(0);
+=>
+        let Group { shots, order, wrong, .. } = self.groups.remove(0);
+        let number = if self.groups.is_empty() { 0 } else { self.groups[0].number };
+----
+            if let Some(shot) = left[at].take() {
+=>
+            if let Some(shot) = left.remove(at) {
+----
+                self.groups.remove(at);
+=>
+                self.groups.remove(self.groups.len() - 1);
+----
+        let mut works = mem::replace(&mut self.is_wanted, false);
+=>
+        let mut works = mem::replace(&mut self.is_wanted, false);
+        works = false;
+----
+            works = false;
+        }
+=>
+            works = true;
+        }
+----
+            self.key.more(left.split_at(count).0);
+=>
+            if count == left.len() { return; }
+            self.key.more(left.split_at(count).0);
+----
+                asking.went(if count < most { count } else { most });
+=>
+                asking.went(most);
+----
+                    self.is_wanted = false;
+                }
+
+=>
+                    self.is_wanted = false;
+                    self.work = Work::Rests;
+                }
+
+----
+if asking.next().is_empty() { Work::Hears(asking.sent()) }
+=>
+if asking.next().len() < 65536 { Work::Hears(asking.sent()) }
+----
+Heard::Wrong => self.ends(),
+=>
+Heard::Wrong => {}

@@ -1,0 +1,291 @@
+-- What goes into the pipe, and what comes out.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ask {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+use Rattle.looks.crate.needs {𝓁} as goal
+from Rattle.gallery.specs use Makes, message
+from Rattle.looks.specs use all_of, has_come, missing, next_of, zeros
+from Rattle.looks.types use ask-Asking as Asking, ask-Hearing as Hearing
+from Rattle.wire.specs use bytes
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, length-append, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Parts of lists
+
+front-is : (front rest : List ℕ) → take (length front) (front ++ rest) ≡ front
+front-is [] rest = grind
+front-is (one ∷ front) rest = grind (front-is front rest)
+
+part-is : (count : ℕ) (front rest : List ℕ) → take (length (take count front)) (front ++ rest) ≡ take count front
+part-is zero front rest = grind
+part-is (suc count) [] rest = grind
+part-is (suc count) (one ∷ front) rest = grind (part-is count front rest)
+
+drop-in : (at : ℕ) (front rest : List ℕ) → at ≤ length front → drop at (front ++ rest) ≡ drop at front ++ rest
+drop-in zero front rest _ = grind
+drop-in (suc at) [] rest few = absurd (omega only few)
+drop-in (suc at) (one ∷ front) rest few = drop-in at front rest (omega only few)
+
+drop-past : (at : ℕ) (front rest : List ℕ) → drop (length front + at) (front ++ rest) ≡ drop at rest
+drop-past at [] rest = grind
+drop-past at (one ∷ front) rest = grind (drop-past at front rest)
+
+take-over : (count : ℕ) (all : List ℕ) → length all ≤ count → take count all ≡ all
+take-over zero [] _ = grind
+take-over zero (_ ∷ _) few = absurd (omega only few)
+take-over (suc count) [] _ = grind
+take-over (suc count) (one ∷ all) few = grind (take-over count all (omega only few))
+
+take-more : (at count : ℕ) (all : List ℕ) → take at all ++ take count (drop at all) ≡ take (at + count) all
+take-more zero count all = grind
+take-more (suc at) count [] = grind
+take-more (suc at) count (one ∷ all) = grind (take-more at count all)
+
+take-few : (count : ℕ) (all : List ℕ) → length (take count all) ≤ length all
+take-few zero all = grind
+take-few (suc count) [] = grind
+take-few (suc count) (_ ∷ all) = grind (take-few count all)
+
+take-most : (count : ℕ) (all : List ℕ) → length (take count all) ≤ count
+take-most zero all = grind
+take-most (suc count) [] = grind
+take-most (suc count) (_ ∷ all) = grind (take-most count all)
+
+drop-left : (at : ℕ) (all : List ℕ) → length (drop at all) ≡ length all - at
+drop-left zero all = grind
+drop-left (suc at) [] = grind
+drop-left (suc at) (_ ∷ all) = grind (drop-left at all)
+
+pub ask-front-returns : goal.ask-front-returns-goal
+ask-front-returns it =
+    elim it.if-count-len.branch [
+      | inl way ↦ grind only (way.value-is, way.split_at.ensures.front)
+      | inr way ↦ ap (λ those. those.now) way.value-is
+          ∙ sym (take-over it.args.count it.args.bytes.now (omega only (way.if-count-len.is, it.len.ensures.value)))
+    ]
+
+-- ## The parts of a request
+
+-- What comes after the first 28 bytes.
+abbrev rest_of : (file : List ℕ) → List ℕ
+rest_of file = file ++ take (missing (length file)) zeros
+
+past-head : (head file : List ℕ) (gone : ℕ) → length head ≡ 28 → 28 ≤ gone → drop gone (head ++ file) ≡ drop (gone - 28) file
+past-head head file gone long more =
+    ap (λ at. drop at (head ++ file)) (omega only (long, more)) ∙ drop-past (gone - 28) head file
+
+split : (one other : ℕ) → (one < other) ⊎ (other ≤ one)
+split _ zero = inr (omega)
+split zero (suc _) = inl (omega)
+split (suc one) (suc other) = elim (split one other) [ | inl is ↦ inl (omega only (is)) | inr is ↦ inr (omega only (is)) ]
+
+-- What is next is the front of all that is left. So the parts come one after the other, and none is missing.
+pub next-right : (now : Asking) → length now.head ≡ 28
+    → next_of now ≡ take (length (next_of now)) (drop now.gone (all_of now))
+next-right now long = elim (split now.gone 28) [
+    | inl few ↦
+        let is : next_of now ≡ drop now.gone now.head = grind only (few) in
+        front-of is (drop-in now.gone now.head (rest_of now.file) (omega only (few, long)))
+    | inr more ↦ elim (split (now.gone - 28) (length now.file)) [
+        | inl inside ↦
+            let is : next_of now ≡ take 65536 (drop at now.file) = grind only (more, inside) in
+            is ∙ sym (ap (take (length (next_of now)))
+                (past-head now.head (rest_of now.file) now.gone long more ∙ drop-in at now.file tail (omega only (inside)))
+              ∙ ap (λ those. take (length those) (drop at now.file ++ tail)) is ∙ part-is 65536 (drop at now.file) tail)
+        | inr over ↦
+            let is : next_of now ≡ drop (at - length now.file) tail = grind only (more, over) in
+            is ∙ sym (ap (take (length (next_of now)))
+                (past-head now.head (rest_of now.file) now.gone long more
+                  ∙ ap (λ at. drop at (rest_of now.file)) (omega only (over)) ∙ drop-past (at - length now.file) now.file tail)
+              ∙ ap (λ those. take (length those) (drop (at - length now.file) tail)) is
+              ∙ take-over _ (drop (at - length now.file) tail) (omega))
+      ]
+  ]
+  where
+    at : ℕ
+    at = now.gone - 28
+    tail : List ℕ
+    tail = take (missing (length now.file)) zeros
+    front-of : {part : List ℕ} {rest : List ℕ} → next_of now ≡ part → drop now.gone (all_of now) ≡ part ++ rest
+        → next_of now ≡ take (length (next_of now)) (drop now.gone (all_of now))
+    front-of {part} {rest} is left = is ∙ sym (ap (take (length (next_of now))) left
+        ∙ ap (λ those. take (length those) (part ++ rest)) is ∙ front-is part rest)
+
+-- ## What has gone
+
+pub ask-impl-Asking-went-invariant_of-self : goal.ask-impl-Asking-went-invariant_of-self-goal
+ask-impl-Asking-went-invariant_of-self it =
+    let old = it.args.self.old in
+    let at = old.gone - 28 in
+    let promise = it.ranges.self-invariant in
+    let few = it.requires in
+    let size = length old.file in
+    let less : 28 ≤ old.gone → at < size → it.args.count ≤ size - at = λ past inside.
+      let same : next_of old ≡ take 65536 (drop at old.file) = grind only (past, inside) in
+      let some = take-few 65536 (drop at old.file) in
+      omega only (few, ap length same, some, drop-left at old.file) in
+    record {
+      few = promise.few;
+      begins = promise.begins;
+      some = elim it.after-if-gone-ge28.branch [
+        | inl way ↦
+            let fits = less way.if-gone-ge28.is (omega only (way.if-gone-len.is, way.len.ensures.value)) in
+            omega only (fits, way.if-gone-ge28.is, way.if-gone-len.is, way.len.ensures.value)
+        | inr way ↦ elim way.not-then-gone-ge28.branch [
+            | inl front ↦
+                let same : next_of old ≡ drop old.gone old.head = grind only (front.if-gone-ge28.is) in
+                omega only (few, ap length same, drop-left old.gone old.head, promise.begins, front.if-gone-ge28.is)
+            | inr back ↦ in-tail back.if-gone-ge28.is (omega only (back.if-gone-len.is, back.len.ensures.value))
+          ]
+      ];
+      same = elim it.after-if-gone-ge28.branch [
+        | inl way ↦
+            let next : way.split_at.result.0.now ≡ take it.args.count (drop at old.file) =
+              grind only (way.split_at.ensures.front, way.split_at-left.ensures.rest, way.as_slice.ensures.value) in
+            subst (λ made. Makes made [] (take (old.gone + it.args.count - 28) old.file)) (sym way.self-key-is)
+              (subst (Makes way.borrow-more.new [])
+                (ap (take at old.file ++◌) next ∙ take-more at it.args.count old.file
+                  ∙ ap (λ count. take count old.file) (omega only (way.if-gone-ge28.is)))
+                (way.more.ensures.value [] (take at old.file) promise.same))
+        | inr way ↦
+            let still : take at old.file ≡ take (old.gone + it.args.count - 28) old.file =
+              elim way.not-then-gone-ge28.branch [
+                | inl front ↦
+                    let same : next_of old ≡ drop old.gone old.head = grind only (front.if-gone-ge28.is) in
+                    ap (λ count. take count old.file)
+                      (omega only (few, ap length same, drop-left old.gone old.head, promise.begins, front.if-gone-ge28.is))
+                | inr back ↦
+                    let over : size ≤ at = omega only (back.if-gone-len.is, back.len.ensures.value) in
+                    take-over at old.file over
+                      ∙ sym (take-over (old.gone + it.args.count - 28) old.file (omega only (over, back.if-gone-ge28.is)))
+              ] in
+            subst (λ made. Makes made [] (take (old.gone + it.args.count - 28) old.file)) (sym way.self-key-is)
+              (subst (Makes old.key []) still promise.same)
+      ];
+      small = promise.small;
+    }
+  where
+    in-tail : 28 ≤ it.args.self.old.gone → length it.args.self.old.file ≤ it.args.self.old.gone - 28
+        → it.args.self.old.gone + it.args.count ≤ 28 + length it.args.self.old.file + missing (length it.args.self.old.file)
+    in-tail past over =
+        let old = it.args.self.old in
+        let size = length old.file in
+        let same : next_of old ≡ drop (old.gone - 28 - size) (take (missing size) zeros) = grind only (past, over) in
+        omega only (it.requires, ap length same, drop-left (old.gone - 28 - size) (take (missing size) zeros),
+          take-most (missing size) zeros, it.ranges.self-invariant.some, past, over)
+
+pub ask-impl-Asking-sent-returns-clause-key : goal.ask-impl-Asking-sent-returns-clause-key-goal
+ask-impl-Asking-sent-returns-clause-key it =
+    let now = it.args.self in
+    let long : now.gone ≡ length now.head + (length now.file + length (take (missing (length now.file)) zeros)) =
+      it.requires ∙ length-append now.head (rest_of now.file)
+        ∙ ap (length now.head +◌) (length-append now.file (take (missing (length now.file)) zeros)) in
+    let whole : length now.file ≤ now.gone - 28 = omega only (long, it.ranges.self-invariant.begins) in
+    it.finish.ensures.value [] now.file
+      (subst (Makes now.key []) (take-over (now.gone - 28) now.file whole) it.ranges.self-invariant.same)
+
+-- ## The answer
+
+bytes-append : (words : List ℕ) (word : ℕ) (later : List ℕ)
+    → bytes (words ++ [ word ]) ++ later ≡ bytes words ++ (little_endian 4 word ++ later)
+bytes-append [] word later = grind
+bytes-append (first ∷ words) word later = grind (bytes-append words word later, append_assoc)
+
+pub ask-impl-Hearing-hears-loop-left-preserved : goal.ask-impl-Hearing-hears-loop-left-preserved-goal
+ask-impl-Hearing-hears-loop-left-preserved it =
+    let later = it.middle-later.result.now in
+    let split : it.loop-left.left.now ≡
+        it.element-left.value ∷ it.element-left-2.value ∷ it.element-left-3.value ∷ it.element-left-4.value ∷ later =
+      cc only (it.element-left.starts, it.element-left-2.starts, it.element-left-3.starts,
+        it.element-left-4.starts, it.middle-later.ensures.rest) in
+    let word = it.from_le_bytes.ensures.value in
+    sym (sym it.loop-left.invariant
+        ∙ ap (bytes it.loop-left.words ++◌) (split ∙ ap (◌++ later) (sym word.1))
+        ∙ sym (bytes-append it.loop-left.words it.from_le_bytes.result later)
+        ∙ ap (λ those. bytes those ++ later) (sym it.push.ensures.value))
+
+-- All bytes that have come are in the words and in what is left of them.
+come : {before : Hearing} {part left fewer : List ℕ} {words : List ℕ}
+    → bytes words ++ left ≡ bytes before.words ++ (before.rest ++ part) → fewer ≡ [] ++ left
+    → has_come before ++ part ≡ bytes words ++ fewer
+come {before} {part} {words} all rest =
+    append_assoc (bytes before.words) before.rest part ∙ sym all ∙ ap (bytes words ++◌) (sym rest)
+
+pub ask-impl-Hearing-hears-returns-then-len-lt2-clause-more : goal.ask-impl-Hearing-hears-returns-then-len-lt2-clause-more-goal
+ask-impl-Hearing-hears-returns-then-len-lt2-clause-more it next is =
+    let all = come {before = it.args.self} it.loop-left.invariant
+      (it.extend_from_copies-2.ensures.value ∙ ap (◌++ it.loop-left.left.now) it.new-fewer.ensures.value) in
+    grind only (is, all)
+
+pub ask-impl-Hearing-hears-returns-then-have-count-clause-more
+    : goal.ask-impl-Hearing-hears-returns-then-have-count-clause-more-goal
+ask-impl-Hearing-hears-returns-then-have-count-clause-more it next is =
+    let all = come {before = it.args.self} it.loop-left.invariant
+      (it.extend_from_copies-2.ensures.value ∙ ap (◌++ it.loop-left.left.now) it.new-fewer.ensures.value) in
+    grind only (is, all)
+
+none : (list : List ℕ) → length list ≤ 0 → list ≡ []
+none [] _ = refl
+none (_ ∷ _) few = absurd (omega only few)
+
+-- A list that begins with these two.
+two-first : (words : List ℕ) (one other : ℕ) → get_elem? words 0 ≡ Some one → get_elem? words 1 ≡ Some other
+    → words ≡ one ∷ other ∷ drop 2 words
+two-first [] _ _ never _ = absurd (grind only (never))
+two-first (_ ∷ []) _ _ _ never = absurd (grind only (never))
+two-first (_ ∷ _ ∷ _) _ _ first second = grind only (first, second)
+
+three : (words : List ℕ) (one other last : ℕ) → length words ≡ 3 → get_elem? words 0 ≡ Some one
+    → get_elem? words 1 ≡ Some other → get_elem? words 2 ≡ Some last → words ≡ one ∷ other ∷ last ∷ []
+three (_ ∷ _ ∷ _ ∷ []) _ _ _ _ first second third = grind only (first, second, third)
+three [] _ _ _ few _ _ _ = absurd (omega only few)
+three (_ ∷ []) _ _ _ few _ _ _ = absurd (omega only few)
+three (_ ∷ _ ∷ []) _ _ _ few _ _ _ = absurd (omega only few)
+three (_ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ many _ _ _ = absurd (omega only many)
+
+pub ask-impl-Hearing-hears-returns-then-kind-eq1-clause-refused
+    : goal.ask-impl-Hearing-hears-returns-then-kind-eq1-clause-refused-goal
+ask-impl-Hearing-hears-returns-then-kind-eq1-clause-refused it reason is =
+    let fewer = none it.borrow-extend_from_copies-2.new (omega only (it.if-len-gt0.is, it.len-else-have-count.ensures.value)) in
+    let all = come {before = it.args.self} it.loop-left.invariant
+      (it.extend_from_copies-2.ensures.value ∙ ap (◌++ it.loop-left.left.now) it.new-fewer.ensures.value) in
+    let one : it.element-value-2.value ≡ 1 = elim it.after-if-kind-eq0-3.branch [
+      | inl way ↦ absurd (grind only (way.if-kind-eq0.is, it.if-kind-eq1-2.is))
+      | inr way ↦ way.if-count-eq1.is
+    ] in
+    let long : length it.loop-left.words ≡ 3 =
+      omega only (one, it.if-have-count.is, it.if-have-count-2.is, it.have.is, it.len-2.ensures.value, it.if-len-lt2.is,
+        it.len.ensures.value) in
+    let words : it.loop-left.words ≡ 1 ∷ 1 ∷ reason ∷ [] =
+      three it.loop-left.words 1 1 reason long
+        (grind only (it.deref.ensures.value, it.element-value.is, it.if-kind-eq1-2.is))
+        (grind only (it.deref-2.ensures.value, it.element-value-2.is, one))
+        (grind only (it.deref-then-kind-eq1.ensures.value, it.element-value-3.is, is)) in
+    all ∙ ap (bytes it.loop-left.words ++◌) fewer ∙ append-nil _ ∙ ap bytes words
+
+pub ask-impl-Hearing-hears-returns-clause-a_shot : goal.ask-impl-Hearing-hears-returns-clause-a_shot-goal
+ask-impl-Hearing-hears-returns-clause-a_shot it shot is =
+    let fewer = none it.borrow-extend_from_copies-2.new (omega only (it.if-len-gt0.is, it.len-else-have-count.ensures.value)) in
+    let all = come {before = it.args.self} it.loop-left.invariant
+      (it.extend_from_copies-2.ensures.value ∙ ap (◌++ it.loop-left.left.now) it.new-fewer.ensures.value) in
+    let patches : shot.patches ≡ drop 2 it.loop-left.words =
+      grind only (is, it.extend_from_copies-3.ensures.value, it.new-all.ensures.value, it.split_at.ensures.rest,
+        it.as_slice.ensures.value) in
+    let zero : it.element-value.value ≡ 0 = elim it.after-if-kind-eq0-3.branch [
+      | inl way ↦ way.if-kind-eq0.is
+      | inr way ↦ absurd (it.if-kind-eq1-2.is way.if-kind-eq1.is)
+    ] in
+    let count : length shot.patches ≡ it.element-value-2.value =
+      omega only (ap length patches, drop-left 2 it.loop-left.words, it.if-have-count.is, it.if-have-count-2.is, it.have.is,
+        it.len-2.ensures.value) in
+    let words : it.loop-left.words ≡ 0 ∷ length shot.patches ∷ shot.patches =
+      two-first it.loop-left.words 0 (length shot.patches)
+        (grind only (it.deref.ensures.value, it.element-value.is, zero))
+        (grind only (it.deref-2.ensures.value, it.element-value-2.is, count))
+        ∙ ap (λ rest. 0 ∷ length shot.patches ∷ rest) (sym patches) in
+    (all ∙ ap (bytes it.loop-left.words ++◌) fewer ∙ append-nil _ ∙ ap bytes words, grind only (is), grind only (is))

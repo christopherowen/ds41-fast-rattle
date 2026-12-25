@@ -12,11 +12,11 @@ find(branches, rows, tokens[rows - 1])
 ----
         if tokens.len() >= stop.left || is_end(token, stop) {
 =>
-        if is_end(token, stop) {
+        if tokens.len() < stop.left || is_end(token, stop) {
 ----
         if tokens.len() >= stop.left || is_end(token, stop) {
 =>
-        if tokens.len() >= stop.left {
+        if tokens.len() >= stop.left || is_end(0, stop) {
 ----
         if tokens.len() >= stop.left || is_end(token, stop) {
 =>
@@ -24,9 +24,9 @@ find(branches, rows, tokens[rows - 1])
 ----
         if *draft != token {
             return false;
-        }
 =>
-
+        if *draft != token {
+            return true;
 ----
         given = later;
 =>

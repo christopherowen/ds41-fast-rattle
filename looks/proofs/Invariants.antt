@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.looks.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.looks.specs.Queue use Kept, entries, entry, hash_of, kept_hash, picked, picked_from, seen, seen_in
+from Rattle.wire.specs use bytes
+from native.List use get_elem?, length
+from RattleGenerated.Prelude use Some
+from std.Bool use cond
+from std.List use [], map, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub ask-impl-Hearing-hears {𝓁} : given.ask-impl-Hearing-hears-given {𝓁, _}
+ask-impl-Hearing-hears = record {
+  loop-left = λ now.
+    bytes now.words ++ now.left.now ≡ bytes now.args.self.words ++ (now.args.self.rest ++ now.args.part.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub plan-files {𝓁} : given.plan-files-given {𝓁, _}
+plan-files = record {
+  loop-one = λ now. (now.rows ≤ 16384) × (map (λ it. it.bytes) now.all ++ now.one-iterator ≡ now.args.those.now);
+}
+
+abbrev pub place-next_row {𝓁} : given.place-next_row-given {𝓁, _}
+place-next_row = record {
+  loop-at = λ _. ⊤;
+  loop-at-measure = λ now. length now.prompt - now.at;
+}
+
+abbrev pub impl-Looks-forget {𝓁} : given.impl-Looks-forget-given {𝓁, _}
+impl-Looks-forget = record {
+  loop-at = λ now. (at : ℕ) (group : _) → get_elem? now.self.old.groups at ≡ Some group → at < now.at
+    → (group.number ≡ now.number → ⊥);
+  loop-at-measure = λ now. length now.self.groups - now.at;
+}
+
+-- Whatever comes of the rest, the groups so far have kept what they had.
+abbrev pub impl-Looks-ends {𝓁} : given.impl-Looks-ends-given {𝓁, _}
+impl-Looks-ends = record {
+  loop-group = λ now. (busy : _) (rest : _)
+    → Kept (entries (cond now.works busy []) now.group-iterator) rest
+    → Kept (entries (cond now.args.self.old.is_wanted busy []) now.args.self.old.groups) (map (entry []) now.self.old.groups ++ rest);
+}
+
+abbrev pub place-placed {𝓁} : given.place-placed-given {𝓁, _}
+place-placed = record {
+  loop-shot = λ now. map seen_in now.all ++ map seen now.shot-iterator ≡ map seen now.args.shots;
+}
+
+abbrev pub sorted {𝓁} : given.sorted-given {𝓁, _}
+sorted = record {
+  loop-shot = λ now. map kept_hash now.left ++ map (λ shot. Some (hash_of shot)) now.shot-iterator
+    ≡ map (λ shot. Some (hash_of shot)) now.args.shots;
+  loop-at = λ now. map hash_of now.all ++ picked_from (map kept_hash now.left) now.at-iterator
+    ≡ picked (map hash_of now.args.shots) now.args.order.now;
+}

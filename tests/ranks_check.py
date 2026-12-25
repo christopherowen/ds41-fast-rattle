@@ -128,7 +128,7 @@ class Cluster:
                 '--leader': f'127.0.0.1:{port}', '--card': 'rocep1s0f0', '--other-card': 'roceP2p1s0f0', '--gid': 3, '--cpu': 'none',
                 '--pack': f'/packs/rank{rank}.ds41', '--tokenizer': '/t', '--port': 8199, '--slots': 64, '--kv-tokens': 20971520,
                 '--max-model-len': 1048576, '--floor-mib': 3072, '--chain': 4, '--checkpoints-mib': 256,
-                '--map': CABLES if cables else 'none',
+                '--map': CABLES if cables else 'none', '--sees': 0,
             }
             if change == ('missing', rank):
                 self.engines.append(None)
@@ -318,6 +318,8 @@ def one(seed, port):
             return broken(answer, [[12, victim], None, [3], [13]])
         if killed:
             cluster.engines[victim].wait(SOON)
+            # The others may still get this one.
+            for rank in range(4): given[rank].append(listed(RESET, [1]))
             return broken(cluster.ask([1, MOST, *listed(RESET, [1])]), [[12, victim], None, [3], [13]])
         for rank in range(4): given[rank].append([STOP, 0])
         answer = cluster.ask([1, MOST, STOP, 0])

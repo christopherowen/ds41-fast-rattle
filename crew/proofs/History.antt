@@ -155,11 +155,16 @@ pub forget_step : (slabs : List ℕ) (order : Order) (available : Option ℕ)
 forget_step slabs (Order.Unmap again) available = same_or_not slabs again available (same_slabs slabs again) refl
 forget_step slabs order available = inl grind
 
+abbrev pub IsLook : Order → Type 0
+IsLook order = (number high wide : ℕ) × (patches : List ℕ) × (order ≡ Order.Look number high wide patches)
+
 pub answer_step : (order : Order) (answer : Answer)
     → ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Ended)
       ⊎ (answers_in (Phase.Busy order) answer ≡ (Did.Done, Phase.Idle))
+      ⊎ (IsLook order × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Idle)))
       ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Refused slabs)))
 answer_step (Order.Map slabs) answer = grind
+answer_step (Order.Look number high wide patches) Answer.Full = inr (inr (inl ((number, high, wide, patches, refl), refl)))
 answer_step order answer = grind
 
 -- Once it has ended, it takes nothing.
@@ -240,7 +245,8 @@ follows me (Phase.Busy order) (Met.Answers answer ∷ later) =
     elim (answer_step order answer) [
       | inl is ↦ subst goal (sym is) (inl (follows me Phase.Ended later))
       | inr (inl is) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
-      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
+      | inr (inr (inl (_, is))) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
+      | inr (inr (inr (slabs, is_map, is))) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
           (inr (slabs, is_map, follows me (Phase.Refused slabs) later))
     ]
 follows me (Phase.Busy _) (Met.Comes _ _ ∷ later) = inl (follows me Phase.Ended later)

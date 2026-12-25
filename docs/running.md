@@ -6,7 +6,7 @@ files, and what runs there now keeps running.
 
 ## What you need
 
-- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `try_pack`, `launch/`, the small tests `try_kernels.py`
+- The folder `ds41-run`, with `engine`, `mover`, `pictures`, `ring_rank`, `try_pack`, `launch/`, the small tests `try_kernels.py`
   and `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that
   folder, if they don't say where.
 - Four Sparks, and one computer to start them from. That can be one of the four. `ssh HOST true` has to work from there for
@@ -92,12 +92,13 @@ writes as much again, which slows down anything else that uses the disk.
 
 ## 2. The programs
 
-Two for ARM64, the same on all nodes. Neither is built on a Spark.
+Three for ARM64, the same on all nodes. None is built on a Spark.
 
 | Program | Built by | |
 | :--- | :--- | :--- |
 | `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
 | `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
+| `pictures` | `tools/mover-arm64.sh std pictures` in the same container, in seconds | Reads the images in requests, on rank 0 only |
 
 `try_pack` of the step before comes from `tools/mover-arm64.sh std pack` in the same container, in seconds. It has no kernels.
 
@@ -113,7 +114,7 @@ ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-l
 The toolkit there needs `ptxas` 13.5.79. The script asks the finished programs which one assembled their kernels, and deletes
 them if it was another. `tools/ptxas.py` says why.
 
-The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
+The programs go to `~/ds41-run/engine`, `~/ds41-run/mover` and `~/ds41-run/pictures`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
 13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
 

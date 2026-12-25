@@ -141,7 +141,7 @@ Fault::Grammar => false,
 ----
     let count = if width < row.len() { width } else { row.len() };
 =>
-    let count = row.len();
+    let count = if width < row.len() { row.len() } else { width };
 ----
                 self.states.truncate(entry.keep + 1);
 
@@ -160,10 +160,12 @@ one[i] == other[i]
 =>
 one[i] <= other[i]
 ----
+    let mut all = with_bytes(words, end);
     all.as_mut_slice().sort_unstable();
-
 =>
-
+    let all = with_bytes(words, end);
+    let mut other = with_bytes(words, end);
+    other.as_mut_slice().sort_unstable();
 ----
         before = word;
 
@@ -172,25 +174,25 @@ one[i] <= other[i]
 ----
         if word.len() > 0 && token != end as usize {
 =>
-        if token != end as usize {
+        if word.len() > 0 && token != 0 {
 ----
         if token != end as usize {
             allow(free
 =>
-        {
+        if token != end as usize + 1 {
             allow(free
 ----
         let mut any = grammar.complete(state) && allow(row.as_mut_slice(), end);
 =>
-        let mut any = grammar.complete(state);
+        let mut any = grammar.complete(state) && allow(row.as_mut_slice(), 0);
 ----
         if any { Some(row) } else { None }
 =>
-        Some(row)
+        if any { None } else { Some(row) }
 ----
         let first = if self.end == 0 { 1 } else { 0 };
 =>
-        let first = 0;
+        let first = if self.end == 0 { 0 } else { 1 };
 ----
         let state = if until.is_none() { Some(grammar.start()) } else { None };
 =>
@@ -258,7 +260,7 @@ one[i] <= other[i]
 ----
     if staged.known() == sent.head.known as usize { Some(staged) } else { None }
 =>
-    Some(staged)
+    if staged.known() == sent.head.known as usize { None } else { Some(staged) }
 ----
             if self.rows[i].state.is_same(state) {
 =>
@@ -289,6 +291,6 @@ one[i] <= other[i]
 =>
 &state.settled(1)
 ----
-        if words[i].len() > longest {
+            longest = words[i].len();
 =>
-        if words[i].len() > longest && i > 0 {
+            longest = words[i].len() / 2;
