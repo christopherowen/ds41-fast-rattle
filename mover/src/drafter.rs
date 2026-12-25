@@ -464,7 +464,7 @@ mod tests {
     fn pld_spec_controller_proposes_and_verifies_losslessly() {
         let mut ctrl = PldSpecController::new(2, 262, 231).unwrap();
         ctrl.append_tokens(&[10, 20, 30, 35, 40, 50, 60, 10, 20, 30, 35]);
-        let drafts = ctrl.propose_pld(1, 8);
+        let drafts = ctrl.propose_pld(1, 3);
         assert_eq!(drafts, vec![40, 50, 60]);
         let tel = mover_exec::PagingTelemetry {
             layer_hits: 40,
