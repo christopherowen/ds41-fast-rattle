@@ -4,7 +4,6 @@
 
 use crate::branches;
 use crate::cards;
-use crate::check;
 use crate::device::{Device, Names, Side, Stream};
 use crate::drafter::{self, Drafter};
 use crate::engram::{self, Engram, store::Store};
@@ -82,8 +81,7 @@ impl Loaded {
         };
         let device = Device::new(names)?;
         let kernels = Rc::new(Kernels::load(&device)?);
-        let pack = Pack::load(&device, Path::new(&pack), checks)?;
-        check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
+        let pack = Pack::load_rank(&device, Path::new(&pack), rank as usize, checks)?;
         let most = rows as usize;
         let weights = Weights::bind(&pack, &kernels, most)?;
         let (ring, store) = connect(&device, &kernels, rank, most)?;

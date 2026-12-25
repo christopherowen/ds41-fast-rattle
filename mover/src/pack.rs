@@ -247,9 +247,13 @@ fn aligned(room: &mut Vec<u8>, len: usize) -> &mut [u8] {
     &mut room[skip..][..len]
 }
 
-fn directory(file: &File, room: &mut Vec<u8>) -> Result<(Header, Vec<Entry>)> {
+fn directory(file: &File, room: &mut Vec<u8>, expected: Option<(usize, usize)>) -> Result<(Header, Vec<Entry>)> {
     file.read_exact_at(aligned(room, ALIGNED), 0).during("read the header")?;
     let header = header(aligned(room, ALIGNED))?;
+    if let Some((rank, ranks)) = expected {
+        check!(header.rank == rank, "the pack is for rank {}, and not for {rank}", header.rank);
+        check!(header.ranks == ranks, "the pack is for {} ranks, and not for {ranks}", header.ranks);
+    }
     let length = file.metadata().during("ask for the length")?.len();
     check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
     let front = aligned(room, header.data);
@@ -289,8 +293,7 @@ impl ExpertFile {
     /// Check the requested rank and the partition before any weight is read.
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
         let file = open(path).during(path.display())?;
-        let (header, entries) = directory(&file, &mut Vec::new())?;
-        check!(rank == header.rank && ranks == header.ranks, "wrong rank or number of ranks in the pack");
+        let (header, entries) = directory(&file, &mut Vec::new(), Some((rank, ranks)))?;
         let whole = crate::model::INNER * crate::model::RANKS;
         check!(whole.is_multiple_of(ranks) && (whole / ranks).is_multiple_of(32), "uneven expert partition");
         Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner: whole / ranks })
@@ -505,13 +508,18 @@ impl Pack {
     /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
     /// `PackVmmLoader::load_file`.
     pub fn load(device: &Device, path: &Path, check: bool) -> Result<Self> {
-        Self::load_from(device, path, check).during(path.display())
+        Self::load_from(device, path, check, None).during(path.display())
     }
 
-    fn load_from(device: &Device, path: &Path, check: bool) -> Result<Self> {
+    /// Check the order against the header before reserving GPU memory for the weights.
+    pub(crate) fn load_rank(device: &Device, path: &Path, rank: usize, check: bool) -> Result<Self> {
+        Self::load_from(device, path, check, Some((rank, crate::model::RANKS))).during(path.display())
+    }
+
+    fn load_from(device: &Device, path: &Path, check: bool, expected: Option<(usize, usize)>) -> Result<Self> {
         let file = open(path).during("open")?;
         let mut room = Vec::new();
-        let (header, mut entries) = directory(&file, &mut room)?;
+        let (header, mut entries) = directory(&file, &mut room, expected)?;
         entries.sort_by_key(|entry| entry.start);
 
         let size = header.end - header.data;
@@ -762,6 +770,36 @@ mod tests {
         }
         file.write_all_at(&[7], (ALIGNED + 1) as u64).unwrap();
         assert!(reader.scales(0, 1).is_err());
+    }
+
+    #[test]
+    fn wrong_rank_or_width_is_refused_before_the_table() {
+        let path = std::env::temp_dir().join(format!("rank-{}.ds41", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut bytes = front(|_| {});
+        bytes.resize(ALIGNED, 0);
+        file.write_all_at(&bytes, 0).unwrap();
+        let read = |expected| directory(&file, &mut Vec::new(), expected);
+
+        // The payload is missing. Only a matching header should get as far as checking the file length.
+        assert!(read(Some((1, 4))).unwrap_err().0.contains("for rank 2"));
+        assert!(read(Some((2, 4))).unwrap_err().0.contains("the file ends"));
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+        file.write_all_at(&bytes, 0).unwrap();
+        assert!(read(Some((1, 4))).unwrap_err().0.contains("for 2 ranks"));
+
+        // The same small pack is valid for a pair and the unrestricted reader.
+        file.set_len((2 * ALIGNED) as u64).unwrap();
+        assert_eq!(read(Some((1, 2))).unwrap().1.len(), 1);
+        assert_eq!(read(None).unwrap().1.len(), 1);
+        assert!(read(Some((1, 4))).is_err());
+
+        bytes[16..20].copy_from_slice(&4u32.to_le_bytes());
+        file.write_all_at(&bytes, 0).unwrap();
+        assert_eq!(read(Some((1, 4))).unwrap().1.len(), 1);
+        assert!(read(Some((2, 4))).is_err());
     }
 
     #[test]
