@@ -1075,7 +1075,8 @@ fn more(all: &mut Engine) -> Result<()> {
         all.prompt(62, length)?;
         all.phase(&format!("draft_after_{length}"));
         all.draft(&[62], 5)?;
-        for rows in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16] {
+        // `slots::UNSURE` is the most that a pass takes of one slot.
+        for rows in 1..=9 {
             all.phase(&format!("rows_{rows}_after_{length}"));
             let work = all.work(Kind::Decode, &[(62, all.length(62), rows)]);
             all.run(&work, 0, SAMPLE)?;
