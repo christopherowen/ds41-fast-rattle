@@ -260,7 +260,8 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
 nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. `drive` looks for those at most twice a second.
+left. `drive` looks for those at most twice a second. While requests run, it takes some only once between two turns, since a
+request that waits would ask for them again, and nobody would get a token for as long as that goes on.
 
 ## The HTTP side
 
