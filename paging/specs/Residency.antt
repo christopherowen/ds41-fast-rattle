@@ -1,7 +1,7 @@
 -- Formal specification of lockstep expert residency, weight identity (losslessness),
 -- and pin non-eviction.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.paging.types use residency-Entry as Entry
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb, ltb

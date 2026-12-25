@@ -20,7 +20,7 @@ eff_floor-ge-hard req = by_case (ltb req 3072) refl
   where
     by_case : (below : Bool) → ltb req 3072 ≡ below → 3072 ≤ cond below 3072 req
     by_case true _ = omega only
-    by_case false ge = omega only ge
+    by_case false ge = grind only ge
 
 -- Boolean `all_bounded_b` implies propositional `All_bounded`.
 pub bounded_b-sound : (lo hi : ℕ) (caps : List ℕ) → all_bounded_b lo hi caps ≡ true → All_bounded lo hi caps

@@ -5,12 +5,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.paging.crate.needs {𝓁} as goal
-from Rattle.paging.proofs.Budget use
+from Rattle.paging.crate.proofs.Budget use
     bounded_b-sound, budget_ok-sound, eff_floor-ge-hard, sum_caps-40-le-15360, sum_caps-upper
-from Rattle.paging.proofs.Loan use
+from Rattle.paging.crate.proofs.Loan use
     enter-preserves-valid, keep-base-below, keep-base-distinct, keep-base-right,
     split-or-sliced-always-reclaims, tail-region-non-aliasing, workspace-exclusive
-from Rattle.paging.proofs.Residency use
+from Rattle.paging.crate.proofs.Residency use
     admit-evict-sound, admit-miss-pin-safe, admit-miss-weight-identity, append-preserves-pinned,
     append-preserves-right, evict-unpinned, first-free-sound, hit-identity,
     put-preserves-pinned-memory, set-pin-preserves-right, set-preserves-pinned, set-preserves-right
