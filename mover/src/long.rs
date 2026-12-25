@@ -114,6 +114,11 @@ impl Long {
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
+
+    /// The chunk that has stopped never goes on, so nobody needs the output of its last layer.
+    pub fn give_up(&mut self) {
+        self.open = None;
+    }
 }
 
 impl Layers {

@@ -190,6 +190,7 @@ pub fn follow(all: &mut Loaded, work: &Work) -> Result<()> {
 pub fn give_up(all: &mut Loaded, slots: impl IntoIterator<Item = u32>) -> Result<()> {
     if is_over(all.passes.paused.as_ref().map(|paused| &paused.chunk), slots) {
         all.passes.paused = None;
+        all.layers.long.give_up();
         all.engram.end()?;
     }
     Ok(())
