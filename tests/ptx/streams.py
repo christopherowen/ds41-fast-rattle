@@ -2,7 +2,7 @@
 import struct
 from inputs import *
 from ptx import TESTS, At, Call, Slice, Struct, main, test
-from ring import CONTROL, OPS, SLAB, STATE, Ring
+from ring import CONTROL, OPS, SLAB, STATE, Ring, counters
 TESTS.clear()  # those of ring.py are for its own kernels
 
 
@@ -281,7 +281,7 @@ SHARES = [dict(m=1, rank=k) for k in range(4)] + [dict(m=8, rank=1), dict(m=5, r
 def _(rng, m, others=0, **how):
     # `others` blocks of the projections before have not come yet.
     r = Ring(rng, send=1184 * m, receive=64, aux=64, **how); grid = (3, 1, 10); it = projection(rng, m)
-    b = r.buffers(x=it['x'], by=it['by'], parts=junk(rng, (m, 24, 10), np.float32), groups=np.zeros(9, np.uint32), waves=np.zeros(32, np.uint32), told=junk(rng, 1, np.uint64)); b['waves'][21] = 56 - others
+    b = r.buffers(x=it['x'], by=it['by'], parts=junk(rng, (m, 24, 10), np.float32), groups=np.zeros(9, np.uint32), waves=counters(21), told=junk(rng, 1, np.uint64)); b['waves'][21] = 56 - others
     return r.sides(b, Call('rt_mhc_shard_split30_dmr_kernel', grid, 128, ['x', 'by', 'parts', 'groups', m, HIDDEN, r.rank, 'control', 'state', 'waves', 896 * m, 86, 592 * m, 5, 'told']),
                    Call('project_share', flat(grid), 128, [Slice('x'), Slice('by'), m, Slice('parts'), Slice('groups'), r.rank, CONTROL, STATE, Slice('waves', 1), SLAB, 224 * m, 86, 592 * m, 5, Slice('told')]))
 
@@ -472,7 +472,7 @@ for rows_, tall_, step_, early_ in ((8, 1, 16, (False, True)), (16, 1, 16, (Fals
     @test(f'sent_{rows_}', seeds=1, flips=12, handover=LAST, cases=[dict(m=rows_ - 3, early=early_[k % len(early_)]) | how for k, how in enumerate(WHOLE)] + [dict(m=rows_ - 3 + (rows_ == 64) * 7, early=early_[k % len(early_)], down=rows_ == 64 and k % 2 == 0) | how for k, how in enumerate(WAVES)])
     def _(rng, m, early, waves=0, down=False, over=0, rows=rows_, tall=tall_, step=step_, **how):
         n = HIDDEN if waves else 64; k = 32 * (step + 3); wide = 2 * k; across, high = n // 16, blocks(m, rows) + over; r, cpp, port = wired(rng, 4 * m * n + 64, OPS['sum'], waves, **how)
-        b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), w=fp8(rng, (n, wide)), ws=scales(rng, (n // 32, wide // 32)), waves=np.zeros(32, np.uint32))
+        b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), w=fp8(rng, (n, wide)), ws=scales(rng, (n // 32, wide // 32)), waves=counters(*range(16, 20)) if waves else counters(20))
         return r.sides(b, Call(f'rt_linear_mxfp8_tc_decode_p12_kernel<false, {tall}, 2, {step}, 2, 0, 512, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad)0, {low(down)}>', (high, across) if down else (across, high), tall * 64, ['x', 'xs', 'w', 'ws', None, m, n, k, 0, k, wide, k, 0, n, 0, 0, None, None, None, None, None, None, cpp]),
                        Call(f'sent_{rows}' + soon(early), (high, across) if down else (across, high), tall * 64, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + port + [int(down), m, n, k // 32, 0, k // 32, wide // 32, k // 32, 0, n, 0, 0, 1]))
 
@@ -482,7 +482,7 @@ PROJECT = [dict(), dict(early=True), dict(sent=True, early=True), dict(sent=True
 for rows_, tall_, load_, wide_, step_, stages_ in ((8, 1, 8, '', 16, 2), (16, 1, 8, '', 16, 2), (32, 2, 4, '', 8, 2), (8, 1, 4, 'deep', 16, 3), (8, 1, 4, 'wide', 16, 2), (16, 1, 4, 'wide', 16, 2), (32, 2, 4, 'wide', 16, 2), (48, 3, 4, 'wide', 16, 2), (64, 4, 4, 'wide', 16, 2)):
     @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT)
     def _(rng, m=None, early=False, sent=False, extra=0, counted=0, over=0, rows=rows_, tall=tall_, load=load_, wide=wide_, step=step_, stages=stages_, **how):
-        m = m or rows - 3; q, v = 40, 24; k = 32 * (step * (stages + 1) + (0 if wide else 3)); r, _, _ = wired(rng, 2 * m * (q + v) + 64, 0, **how); waves = np.zeros(32, np.uint32); waves[21] = counted
+        m = m or rows - 3; q, v = 40, 24; k = 32 * (step * (stages + 1) + (0 if wide else 3)); r, _, _ = wired(rng, 2 * m * (q + v) + 64, 0, **how); waves = counters(21); waves[21] = counted
         b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), q=fp8(rng, (32 + 64, k)), qs=scales(rng, (3, k // 32)), v=fp8(rng, (64 + 32, k)), vs=scales(rng, (3, k // 32)), out=junk(rng, m * (q + v), np.uint16), sent=junk(rng, 1, np.uint64), waves=waves)
         count = 9999 if extra else 0; on = lambda name: name if sent else None; grid = ((q + v) // 8 + 1, 1 + over); names = ('x', 'xs', 'q', 'qs', 'v', 'vs')
         return r.sides(b, Call(f'rt_fused_qkv_shard_mxfp8_p12_kernel<{tall}, {load}, {step}, {stages}, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad){dict(deep=1, wide=2).get(wide, 0)}>', grid, load * 32, [*names, 'out', m, q, v, k, 32, 64, Struct('QQQIIQQ', on('control'), on('state'), on('waves'), 5, extra, count, 'sent' if extra else None)]),

@@ -114,6 +114,12 @@ OPS = dict(sum=1, scatter=3, swap=4, prefill=6, gather=7, gather_bytes=8, swap_s
 UNSET = 0xFFFFFFFF
 
 
+def counters(*own):
+    """`Waves` as a kernel finds it. The words that the C++ one counts in are 0. The others have what other kernels count there, so ours must not use them, and has to leave
+    them as they are. Without that, nobody sees if it counts in the wrong word, since the last block sets it back to 0."""
+    it = np.random.default_rng(32).integers(1, 2 ** 31, 32).astype(np.uint32); it[list(own)] = 0; return it
+
+
 class Ring:
     """The control block, the state and the slab of a rank. `last` collectives have been signalled since `first_seq`.
     By default the card is done with all of them, and the settings are in the state."""

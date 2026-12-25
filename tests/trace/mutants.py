@@ -52,17 +52,26 @@ def check():
     for words in checks:
         if words.startswith("maps.py"):
             put(target / "map_table", f"{out}/map_table")
-            done = run(root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
+            done = run("python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
         else: done = run(root / "tests/trace" / script, out, *words.split())
         if done.returncode != 0:
-            lines = [line.strip()[:100] for line in done.stdout.splitlines() if line]
-            return f"{words}: " + next((line for line in lines if not line.startswith("ok ")), "")
+            lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]
+            return f"{words}: " + " / ".join(lines[:2])
     if crate == "mover":
         done = run(root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
         if done.returncode != 0: return "real.sh: " + " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100]
 
+def twice():
+    """What fails, or nothing. On a computer with too much to do a ring may run out of time, so it has to fail twice in a row."""
+    whys = []
+    for _ in range(3):
+        if not (why := check()): return whys and f"UNSURE, not each time: {whys[0]}"
+        if check(): return why
+        whys.append(why)
+    return f"UNSURE, not each time: {whys[0]}"
+
 caught = 0
-if trouble := build() or check(): sys.exit(f"it fails without any bug: {trouble}")
+if trouble := build() or twice(): sys.exit(f"it fails without any bug: {trouble}")
 for number in map(int, some):
     old, new = bugs[number - 1]
     new = new.removeprefix("\n")
@@ -73,10 +82,10 @@ for number in map(int, some):
     try:
         found[0].write_text(text.replace(old, new))
         if trouble := build(): sys.exit(f"{number}: this doesn't compile: {trouble}")
-        why = check()
+        why = twice()
     finally: found[0].write_text(text)
-    caught += why is not None
-    print(number, "caught" if why else "MISSED", "|", " / ".join(line.strip() for line in new.splitlines())[:90]
+    unsure = bool(why) and why.startswith("UNSURE"); caught += bool(why) and not unsure
+    print(number, "unsure" if unsure else "caught" if why else "MISSED", "|", " / ".join(line.strip() for line in new.splitlines())[:90]
         or "gone: " + old.strip().splitlines()[0][:80], "|", why or "", flush=True)
 build()
 print(f"{caught} of {len(some)} caught")

@@ -3,10 +3,10 @@
 ds41-fast limits the blocks of many launches, and those kernels go round: a block does the work that has its number, and then that of the
 block after the last. A port that does its work only once leaves the rest out. All else looks right then, and the traces are equal.
 
-So this runs each test of the crate again with a single block in the grid's first dimension, for the C++ and for ours. A test fails if the
-results differ, unless our kernel does all its work with one block. `MAY_DIFFER` has the exceptions. Each has a relation between the
-arguments and the grid without which nothing may be launched, and that is tried: with the fewest blocks that it allows, the kernel has to do
-all its work, and with one block less it may not. An exception that isn't needed any more fails too.
+So this runs each test of the crate again with a single block in the grid's first dimension, and then with a single one in the second, for
+the C++ and for ours. A test fails if the results differ, unless our kernel does all its work so. `MAY_DIFFER` has the exceptions. Each has a
+relation between the arguments and the grid without which nothing may be launched, and that is tried: with the fewest blocks that it allows,
+the kernel has to do all its work, and with one less in a dimension it may not. An exception that isn't needed any more fails too.
 
 Kernels that leave something out just as the C++ does pass for now, and their names are printed as OPEN. See README.md.
 
@@ -26,12 +26,17 @@ MANY = 100_000  # So many blocks that each has only one round.
 # {crate: {test: relations}}, each written as in `requires`. REFUSED stands for those in the kernel's source, which the launcher looks at: a
 # `requires` that names the grid, or `writes_all_elems`. All others wait until cuda-oxide knows the grid in `requires`, and go there then.
 # With ROOM they ask for more than the work needs, since no argument says how much of a buffer is in use.
+# With OTHER the C++ leaves work out in the same cases, but other work, since it numbers the blocks by the grid that it gets. Nothing refuses
+# too few blocks of these.
 REFUSED = ()
 ROOM = 'room'
+OTHER = 'other'
 MAY_DIFFER = {
     'core': {
         'embed_tokens': ('80 <= grid.x', 'tokens.len() <= grid.y'),  # A block writes to one of the four streams, and in the C++ to all.
         'project': ('rows <= grid.x',),  # A block for each row, as in the C++, which has them in the second dimension.
+        # A row of blocks for each stream of a row, and in the C++ for each row of the image, which goes to all four streams.
+        'place_image': ('20 <= grid.x', '4 * sources.len() <= grid.y'),
         'snapshot_win_ring': ('40 * rows <= grid.x',),  # A block for each row of a layer. The C++ has two, in three dimensions.
         'restore_win_ring': ('40 * rows <= grid.x',),
     },
@@ -55,17 +60,37 @@ MAY_DIFFER = {
         **{f'attend_{n}_in_turn{fine}': (f'heads <= {n} * grid.x', 'positions.len() <= grid.y') for n in (4, 8) for fine in ('', '_fine')},
         # The C++ has the blocks of a product in two dimensions, columns and rows. This is too few if both numbers of blocks were rounded up. For
         # that the kernel would have to get them as arguments.
-        'project_groups': ('rows * columns <= 16384 * grid.x',),
+        'project_groups': ('rows * columns <= 16384 * grid.x', 'all_columns <= group_columns * grid.y'),
+    },
+    'draft_body': {
+        # The C++ has the 24 products and their eight parts in two dimensions.
+        'project_streams_wide': ('192 <= grid.x',), 'project_streams_narrow': ('192 <= grid.x',),
+        # Ours take the number of shares of the vocabulary as an argument, and the C++ makes one for each block.
+        **{f'best_token_{n}': ('parts <= grid.x', f'drafts <= {n} * grid.y') for n in (1, 8, 16)},
+    },
+    'draft_head': {
+        # The C++ has the groups in the third dimension, and here they are next to each other.
+        **{f'grouped{n}': ('columns * groups <= 32 * grid.x', f'rows <= {n} * grid.y') for n in (8, 16, 32)},
+        'forget': ('weights.len() <= 256 * grid.x', 'biases.len() <= 256 * grid.x'),  # A thread for each 16 bytes. The C++ goes round.
+    },
+    'moe': {
+        # The C++ takes the rows of tiles from the grid, and ours from the number of rows. No argument says how many groups there are.
+        **{f'coded_{n}x{n}{kind}': (OTHER,) for n in (64, 128) for kind in ('', '_bf16', '_codes')},
     },
     'prefill': {
         'pool_pairs': ('pooled.len() <= 256 * grid.x',), 'pool_pairs of two ranks': ('pooled.len() <= 256 * grid.x',),  # A thread for each value. The C++ has pairs in the second dimension.
+        # The C++ takes the rows of tiles from the grid, and ours get them as an argument. No argument says how many groups there are.
+        'dense_bf16': (OTHER,), 'dense_f32': (OTHER,), 'dense_codes': (OTHER,), 'send_middle': (OTHER,),
         'tile_scales': ('tiled.len() <= 256 * grid.x',),  # A thread for each word, as in the C++, but in another order.
-        'commit_window': ('128 <= grid.x',),  # A block for each row, as in the C++, which has them in the second dimension. At most 128 have work.
+        # A block for each row, as in the C++, which has them in the second dimension. At most 128 have work.
+        'commit_window': ('128 <= grid.x',), 'keep_window': ('128 <= grid.x',),
         # The C++ goes round in these.
         'deal_streams': ('4 * capacity <= grid.x', ROOM), 'gather_streams': ('mix.len() <= grid.x', ROOM), 'share_streams': ('my_mix.len() <= grid.x',),
         'pack_streams_and_mixes': ('mix.len() <= grid.x',), 'unpack_streams_and_mixes': ('mix.len() <= grid.x',),
         'deal_middle': ('packed.len() <= 256 * grid.x',), 'unpack_routed': ('rows <= grid.x',), 'deal_wide': ('4 * stride <= grid.x',),
         'share_queries': ('my_rows <= 2 * grid.x',), 'deal_queries': ('packed.len() <= 256 * grid.x', ROOM), 'unpack_queries': ('rows <= grid.x',),
+        # Ours have as many shares of the words as there are places for them. The C++ makes as many as it has blocks.
+        'count_bits': ('counts.len() <= grid.x',), 'list_bits': ('places.len() <= grid.x',),
         # Ours go round too, but take the number of blocks as an argument.
         'sum_words': ('blocks == grid.x',), 'sum_pages': ('blocks == grid.x',), 'drop_lines': ('blocks == grid.x',),
     },
@@ -75,15 +100,19 @@ MAY_DIFFER = {
 def three(it): it = tuple(it) if hasattr(it, '__len__') else (it,); return (it + (1, 1))[:3]
 
 
-def run(calls, buffers, links, first={}, without={}, limit=LIMIT):
+def resized(grid, blocks, axis): grid = list(three(grid)); grid[axis] = blocks; return tuple(grid)
+def one_row(grid): return (three(grid)[0], 1, 1)
+
+
+def run(calls, buffers, links, first={}, without={}, limit=LIMIT, rows=()):
     """What the launches of (module, call) leave, and how many instructions ran. `first` has the blocks in the first dimension, for launches that get others
-    than the test says, and `without` a block that is left out."""
+    than the test says, `without` a block that is left out, and `rows` has the launches that get a single row of blocks."""
     ran = 0; mine = ptx.linked({n: ptx.fresh(b) for n, b in buffers.items()}, links)
     for nth, (module, it) in enumerate(calls):
         for a in it.args:
             if isinstance(a, ptx.Slice): a.size = buffers[a.name].itemsize
         for a, n in it.aligned.items(): module.align(it.name, a, n)
-        x, y, z = three(it.grid); few = first.get(nth); blocks = [k * few for k in range(y * z)] if few == MANY else None if few else [k for k in range(x * y * z) if k != without[nth]] if nth in without else it.only
+        x, y, z = one_row(it.grid) if nth in rows else three(it.grid); few = first.get(nth); blocks = [k * few for k in range(y * z)] if few == MANY else None if few else [k for k in range(x * y * z) if k != without[nth]] if nth in without else it.only
         ran += module.run(it.name, (few or x, y, z), it.block, it.args, mine, it.shared, only=blocks, sets=it.sets, jobs=it.jobs, limit=limit)
     return ptx.unlinked(mine, links), ran
 
@@ -147,12 +176,12 @@ def arguments(rust, names, call, buffers):
     return lengths, numbers
 
 
-def fewest(rust, relations, names, call, buffers):
-    """The fewest blocks in the first dimension that the relations allow."""
-    lengths, numbers = arguments(rust, names, call, buffers); x, y, z = three(call.grid)
-    def ok(x): return all(holds(it, (x, y, z), three(call.block), lengths, numbers) for it in relations)
-    if not ok(x): raise ptx.Wrong(f'{call.name} with {call.grid} blocks isn\'t allowed by {relations}, and the test launches it so')
-    low, high = 0, x  # Not allowed, and allowed.
+def fewest(rust, relations, names, call, buffers, axis):
+    """The fewest blocks in a dimension that the relations allow."""
+    lengths, numbers = arguments(rust, names, call, buffers); there = three(call.grid)[axis]
+    def ok(n): return all(holds(it, resized(call.grid, n, axis), three(call.block), lengths, numbers) for it in relations)
+    if not ok(there): raise ptx.Wrong(f'{call.name} with {call.grid} blocks isn\'t allowed by {relations}, and the test launches it so')
+    low, high = 0, there  # Not allowed, and allowed.
     while high - low > 1: at = (low + high) // 2; low, high = (low, at) if ok(at) else (at, high)
     return high
 
@@ -167,6 +196,18 @@ def hangs(end): return isinstance(end, ptx.Wrong) and 'no end after' in str(end)
 def stops(end): return isinstance(end, ptx.Wrong) and 'trap [' in str(end)
 
 
+def ends_of(go, theirs, ours, limit):
+    """What both leave, or how they end. A warp that waits for another block runs on, and how long that takes is chance. So if only one of them
+    doesn't end, it gets more time."""
+    def end(calls, limit):
+        try: return go(calls, limit)
+        except ptx.Wrong as e: return e
+    ends = [end(calls, limit) for calls in (theirs, ours)]
+    for more in 8, 64:
+        if hangs(ends[0]) != hangs(ends[1]): ends = [end(calls, more * limit) if hangs(it) else it for calls, it in zip((theirs, ours), ends)]
+    return ends
+
+
 def whole_ones(ends):
     for it in ends:
         if isinstance(it, ptx.Wrong): raise it
@@ -174,55 +215,62 @@ def whole_ones(ends):
 
 
 class Seen:
-    """What one block does in the cases of a test. If a case launches several kernels, then each of them gets one block in its turn,
-    and all others are the C++ ones."""
-    def __init__(self, cpp, rust, make, cases):
-        self.differs = self.leaves = self.apart = None; self.hangs = self.stops = False; self.rounds = [0, 0]; self.blocks = 1; self.same = 0
+    """What one block does in the cases of a test, or one row of blocks. If a case launches several kernels, then each of them gets one block in its turn,
+    and all others are the C++ ones. If the C++ does the same in fewer launches or in more, then all of its launches get one, and of ours that of the kernel
+    that the test is named after, if there is one. `leaves` and `differs` have what each dimension has shown."""
+    def __init__(self, name, cpp, rust, make, cases):
+        self.differs, self.leaves, apart, same = [None, None], [None, None], [None, None], [0, 0]; self.also = True; self.hangs = self.stops = False; self.rounds = [0, 0]; self.blocks = 1
         for sizes, buffers, theirs, ours, loose, links in cases_of(make, cases):
-            self.blocks = max(self.blocks, *(three(it.grid)[0] for it in ours)); self.names = ', '.join(sorted({it.name for it in theirs}))
+            self.blocks = max(self.blocks, *(max(three(it.grid)[:2]) for it in ours)); self.names = ', '.join(sorted({it.name for it in theirs}))
             theirs, ours = [(cpp, it) for it in theirs], [(rust, it) for it in ours]; whole, ran = run(ours, buffers, links); self.limit = 10 * ran + 1_000_000; went = [False, False]
             def differ(a, b): return next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
-            for turns in [[k] for k in range(len(ours))] if len(ours) == len(theirs) else [range(max(len(ours), len(theirs)))]:
-                def go(calls, first): return run(calls, buffers, links, {k: first for k in turns}, limit=self.limit)[0]
-                mixed = [mine if k in turns else other for k, (mine, other) in enumerate(zip(ours, theirs))] if len(ours) == len(theirs) else ours
-                ends = []
-                for calls in theirs, mixed:
-                    try: ends.append(go(calls, 1))
-                    except ptx.Wrong as e: ends.append(e)
+            one = len(ours) == len(theirs); each = [([k], [k]) for k in range(len(ours))] if one else [(range(len(theirs)), [k for k, (_, it) in enumerate(ours) if it.name == name] or range(len(ours)))]
+            for axis, (cut, turns) in [(axis, turns) for axis in (0, 1) for turns in each]:
+                if axis and all(three(ours[k][1].grid) == one_row(ours[k][1].grid) for k in turns): continue
+                def go(calls, limit, first=1): at = cut if calls is theirs else turns; return run(calls, buffers, links, {} if axis else {k: first for k in at}, limit=limit, rows=at if axis else ())[0]
+                mixed = [mine if k in turns else other for k, (mine, other) in enumerate(zip(ours, theirs))] if one else ours
+                ends = ends_of(go, theirs, mixed, self.limit)
                 if stops(ends[1]): self.stops = True; continue
                 if all(hangs(it) for it in ends): self.hangs = True; continue
                 a, b = whole_ones(ends)
-                leaves = not any(it.only for _, it in ours) and differ(whole, b); it = differ(a, b); self.leaves = self.leaves or leaves and f'{sizes}'
-                grids = [[[n for n in three(calls[k][1].grid) if n > 1] for k in turns if k < len(calls)] for calls in (theirs, ours)]
-                if not it: self.same += bool(leaves)
-                elif grids[0] == grids[1]: self.differs = self.differs or f'case {sizes}: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}'
-                elif leaves: self.apart = f'case {sizes}, where {grids[0]} blocks became {grids[1]}'
+                leaves = not any(it.only for _, it in ours) and differ(whole, b); it = differ(a, b); self.leaves[axis] = self.leaves[axis] or leaves and f'{sizes}'
+                # The C++ often has groups in the third dimension that are behind each other in the second one here. That's the same order.
+                grids = [[(x, y * z) for k in at for x, y, z in [three(calls[k][1].grid)]] for calls, at in ((theirs, cut), (ours, turns))]
+                if grids[0] == grids[1]: self.also &= not leaves or differ(whole, a) is not None
+                if not it: same[axis] += bool(leaves)
+                elif grids[0] == grids[1]: self.differs[axis] = self.differs[axis] or f'case {sizes}: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}'
+                elif leaves: apart[axis] = f'case {sizes}, where {grids[0]} blocks became {grids[1]}'
+                if axis: continue
                 for k, (calls, full) in enumerate(((theirs, a), (mixed, b))):
-                    try: went[k] |= differ(full, go(calls, MANY)) is not None
+                    try: went[k] |= differ(full, go(calls, self.limit, MANY)) is not None
                     except ptx.Wrong: pass  # The number of a block that isn't there goes past the end of something.
             self.rounds = [n + it for n, it in zip(self.rounds, went)]
         # If the C++ has another number of blocks in some case, then one of ours needn't do the same there.
-        if not self.same: self.differs = self.differs or self.apart
+        self.differs = [it or not n and other for it, n, other in zip(self.differs, same, apart)]
 
 
-def one_short(cpp, rust, make, cases):
+# In what the blocks left over leave, a list that is in the order in which they finished. The whole launch empties it: buffer, and where the list begins.
+FINISHED = {name: ('counts', 400) for name in ('both_16', 'both_32', 'both_full', 'both_8_down', 'both_8_up', 'both_8', 'both_512_16', 'both_512_32', 'both_512_full')}
+
+
+def one_short(cpp, rust, make, cases, name):
     """Leaves out the first block of each launch. If a kernel lets the last block do something for all, then nobody may do it. It has to be as in
     the C++. The first block has the same work in both, also if one counts the rest in another order. Returns how many launches were compared,
-    and how many have another number of blocks there."""
-    _, buffers, theirs, ours, loose, links = max(cases_of(make, cases), key=lambda it: sum(np.prod(three(call.grid)) for call in it[3])); done = other = 0
+    how many don't end in either, since the others wait for that block, and how many have another number of blocks there."""
+    _, buffers, theirs, ours, loose, links = max(cases_of(make, cases), key=lambda it: sum(np.prod(three(call.grid)) for call in it[3])); done = wait = other = 0
     theirs, ours = [(cpp, it) for it in theirs], [(rust, it) for it in ours]; limit = 10 * run(ours, buffers, links)[1] + 1_000_000
     for k, (_, call) in enumerate(ours):
         n = int(np.prod(three(call.grid)))
         if n == 1 or call.only: continue
         if len(ours) != len(theirs) or n != np.prod(three(theirs[k][1].grid)): other += 1; continue
-        ends = []; done += 1
-        for calls in theirs, theirs[:k] + ours[k:k + 1] + theirs[k + 1:]:
-            try: ends.append(run(calls, buffers, links, without={k: 0}, limit=limit)[0])
-            except ptx.Wrong as e: ends.append(e)
-        if all(hangs(it) for it in ends): continue
-        a, b = whole_ones(ends); it = next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
+        ends = ends_of(lambda calls, limit: run(calls, buffers, links, without={k: 0}, limit=limit)[0], theirs, theirs[:k] + ours[k:k + 1] + theirs[k + 1:], limit)
+        if all(hangs(it) for it in ends): wait += 1; continue
+        done += 1
+        a, b = whole_ones(ends)
+        if name in FINISHED: which, at = FINISHED[name]; a[which][at:].sort(); b[which][at:].sort()
+        it = next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
         if it: raise ptx.Wrong(f'without the first of {n} blocks it does something else than the C++: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}')
-    return done, other
+    return done, wait, other
 
 
 def meant(name, calls):
@@ -231,23 +279,29 @@ def meant(name, calls):
 
 
 def keeps_to(crate, name, relations, rust, make, cases, room):
-    """Fails if a kernel leaves something out with the fewest blocks that the relations allow, or never does with one block less."""
-    needed = False
+    """Fails if a kernel leaves something out with the fewest blocks that the relations allow, or never does with one less in a dimension that they name."""
+    def named(call): return relations or in_source(source(crate, call.name)[0])
+    needed = [False, False]; several = [False, False]
     for sizes, buffers, _, ours, loose, links in cases_of(make, cases):
         def go():
             now, _ = run([(rust, it) for it in ours], buffers, links)
             return next((it for it in buffers if it not in loose and not np.array_equal(whole[it], now[it])), None)
-        whole, _ = run([(rust, it) for it in ours], buffers, links); mine = meant(name, ours); blocks = []
+        whole, _ = run([(rust, it) for it in ours], buffers, links); mine = meant(name, ours); axes = [axis for axis in (0, 1) if any(f'grid.{"xy"[axis]}' in it for it in named(mine[0]))]
         for it in mine:
-            blocks.append(fewest(rust, relations or in_source(source(crate, it.name)[0]), source(crate, it.name)[1], it, buffers)); it.grid = (blocks[-1], *three(it.grid)[1:])
+            for axis in axes: it.grid = resized(it.grid, fewest(rust, named(it), source(crate, it.name)[1], it, buffers, axis), axis)
         if wrong := go(): raise ptx.Wrong(f'the relation allows {[it.grid for it in mine]} blocks in the case {sizes}, and then {wrong} isn\'t whole')
-        if needed or max(blocks) == 1: continue
-        for it, x in zip(mine, blocks): it.grid = (max(1, x - 1), *it.grid[1:])
-        try: needed = go() is not None
-        except ptx.Wrong as e:
-            if not stops(e): raise
-            needed = True
-    if needed == room: raise ptx.Wrong('the relation is exact, so ROOM is wrong' if room else 'one block less than the relation allows is enough in all cases')
+        for axis in axes:
+            grids = [it.grid for it in mine]; most = max(it[axis] for it in grids); several[axis] |= most > 1
+            if needed[axis] or most == 1: continue
+            for it in mine: it.grid = resized(it.grid, max(1, it.grid[axis] - 1), axis)
+            try: needed[axis] = go() is not None
+            except ptx.Wrong as e:
+                if not stops(e): raise
+                needed[axis] = True
+            for it, grid in zip(mine, grids): it.grid = grid
+    for axis in axes:
+        if not several[axis]: raise ptx.Wrong(f'no case needs more than one block in grid.{"xy"[axis]}, which the relation names')
+        if needed[axis] == room: raise ptx.Wrong('the relation is exact, so ROOM is wrong' if room else f'one block less in grid.{"xy"[axis]} than the relation allows is enough in all cases')
 
 
 def launches():
@@ -277,35 +331,42 @@ def recorded(crate, rust, waiting, others):
 
 def main():
     crate, only = sys.argv[1], sys.argv[2:]; importlib.import_module(crate); may = MAY_DIFFER.get(crate, {})
-    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cpp = {}; bad = n = 0; blind = []; both = {}; hang = []; stop = []; waiting = {}; short = [0, 0]
+    rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cpp = {}; bad = n = 0; blind = []; both = {}; hang = []; stop = []; waiting = {}; short = [0, 0, 0]
     for name, (part, make, how) in ptx.TESTS.items():
         if only and not any(it in name for it in only): continue
         if part not in cpp: cpp[part] = ptx.Module(f'{os.environ["CPP"]}/{part}.ptx')
         n += 1; cases = how.get('cases', ({},)); said = name
         try:
-            seen = Seen(cpp[part], rust, make, cases); said = f'{name}: up to {seen.blocks} blocks, C++ goes round in {seen.rounds[0]} cases, Rust in {seen.rounds[1]}, of {len(cases)} ({seen.names})'
+            seen = Seen(name, cpp[part], rust, make, cases); said = f'{name}: up to {seen.blocks} blocks, C++ goes round in {seen.rounds[0]} cases, Rust in {seen.rounds[1]}, of {len(cases)} ({seen.names})'
             if name in may:
-                relations = tuple(it for it in may[name] if it != ROOM)
-                if not seen.leaves: raise ptx.Wrong('it may differ, and it doesn\'t need that any more')
-                keeps_to(crate, name, relations, rust, make, cases, ROOM in may[name]); said += ', may differ'
+                relations = tuple(it for it in may[name] if it not in (ROOM, OTHER))
+                if not any(leaves and (differs or OTHER not in may[name]) for leaves, differs in zip(seen.leaves, seen.differs)): raise ptx.Wrong('it may differ, and it doesn\'t need that any more')
+                for axis, letter in enumerate('xy'):
+                    if relations and seen.leaves[axis] and not any(f'grid.{letter}' in it for it in relations): raise ptx.Wrong(f'nothing says how many blocks grid.{letter} needs, as in the case {seen.leaves[axis]}')
+                if OTHER not in may[name]: keeps_to(crate, name, relations, rust, make, cases, ROOM in may[name])
+                elif not seen.also: raise ptx.Wrong('the C++ does all its work in a case in which ours doesn\'t')
+                said += ', may differ'
                 if relations: waiting |= {it.name: relations for _, _, _, ours, *_ in cases_of(make, cases[:1]) for it in meant(name, ours)}
-            elif seen.differs and seen.leaves: raise ptx.Wrong(f'with one block it leaves something out, as in the case {seen.leaves}, and the C++ does something else, as in the {seen.differs}')
-            short = [n + it for n, it in zip(short, one_short(cpp[part], rust, make, cases) if how.get('handover') else (0, 0))]
+            else:
+                for what, leaves, differs in zip(('one block', 'one row of blocks'), seen.leaves, seen.differs):
+                    if leaves and differs: raise ptx.Wrong(f'with {what} it leaves something out, as in the case {leaves}, and the C++ does something else, as in the {differs}')
+            short = [n + it for n, it in zip(short, one_short(cpp[part], rust, make, cases, name) if how.get('handover') else (0, 0, 0))]
             if seen.stops: stop.append(name)
             elif seen.hangs: hang.append(name)
-            elif seen.leaves and name not in may: both[name] = {it.name for _, _, _, ours, *_ in cases_of(make, cases[:1]) for it in ours}
-            elif not any(seen.rounds) and not seen.leaves: blind.append(name)
+            elif any(seen.leaves) and OTHER in may.get(name, (OTHER,)): both[name] = {it.name for _, _, _, ours, *_ in cases_of(make, cases[:1]) for it in ours}
+            elif not any(seen.rounds) and not any(seen.leaves): blind.append(name)
             print(f'ok   {said}', flush=True)
         except ptx.Wrong as e: bad += 1; print(f'FAIL {said}: {e}', flush=True)
     for name in set(may) - set(ptx.TESTS): bad += 1; print(f'FAIL {name}: it may differ, and there is no such test')
     others = sorted(set().union(*both.values())); seen, wrong = recorded(crate, rust, waiting, others); used = [it for it in others if seen[it]]
     for name, line in wrong.items(): bad += 1; print(f'FAIL {name}: too few blocks in a recording: {line}')
     if waiting: print(f'{len(waiting)} wait for the grid in `requires`, with so many launches in the recordings: ' + ', '.join(f'{it} {seen[it]}' for it in waiting))
-    print(f'{short[0]} launches with all blocks but one do the same as in the C++, and {short[1]} can\'t be compared, since the C++ has another number of blocks')
+    print(f'{short[0]} launches with all blocks but one do the same as in the C++. {short[1]} don\'t end in either then, since the others wait for that block, and '
+          f'{short[2]} can\'t be compared, since the C++ has another number of blocks')
     if stop: print(f'{len(stop)} stop by themselves with one block: ' + ', '.join(stop))
     if hang: print(f'{len(hang)} don\'t end with one block, since blocks wait for each other, and neither does the C++: ' + ', '.join(hang))
     if both:
-        print(f'OPEN: {len(both)} tests, of {len(others)} kernels, leave something out with one block, and so does the C++. Nothing refuses too few blocks: ' + ', '.join(both))
+        print(f'OPEN: {len(both)} tests, of {len(others)} kernels, leave something out with one block or one row of blocks, and so does the C++. Nothing refuses too few blocks: ' + ', '.join(both))
         print(f'{len(used)} of these kernels are launched in the recordings: ' + ', '.join(used))
     if blind: print(f'{len(blind)} have no case with more than one block\'s work, so this says nothing about them: ' + ', '.join(blind))
     print(f'{"FAIL" if bad or not n else "PASS"}: {n} tests with one block, {bad} wrong'); sys.exit(bool(bad or not n))

@@ -472,6 +472,8 @@ pub mod kernels {
                     && its.map_at as u64 + its.map_bytes as u64 <= part_bytes
                     && its.map_bytes as u64 >= words * 4;
                 if !ok {
+                    // As in ds41-fast, only the state learns of this, and nothing on the CPU reads it. Before anybody
+                    // launches this kernel, it has to call `Control::fail` too. docs/ds41-fast-bugs.md, 35.
                     state.failed.set(1);
                 }
                 if ok { Some(its.map_at) } else { None }
@@ -675,6 +677,8 @@ pub mod kernels {
         let count = numbers.count.get();
         let sparse: *mut [u32; 2] = (&raw mut SPARSE).cast();
         let fail = || {
+            // As in ds41-fast, only the state learns of this, and nothing on the CPU reads it. Before anybody
+            // launches this kernel, it has to call `Control::fail` too. docs/ds41-fast-bugs.md, 35.
             state.failed.set(1);
             numbers.ok.set(0);
         };

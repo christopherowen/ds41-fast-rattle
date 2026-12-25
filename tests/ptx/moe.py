@@ -2,7 +2,7 @@
 import os, ptx, sys
 from inputs import *
 from ptx import TESTS, At, Call, Slice, Struct, fixed, main
-from ring import OPS, Ring
+from ring import OPS, Ring, counters
 
 TESTS.clear()  # Those of the ring run with their own crate.
 ONLY_STRANGE = sys.argv[1:2] == ['strange']  # moe.py strange [NAME...] runs each case once, with such inputs, and spoils nothing.
@@ -275,7 +275,7 @@ class Sink:
     def __init__(self, rng, mode, m, width, split=64, status=1, **how):
         self.mode = mode; self.b, self.links = {}, {}
         if not mode: self.cpp, self.rust = Struct('QQQIIiiI4x', None, None, None, 0, 0, m, 0, 0), [*EMPTY * 4, 0, 0, m, 0]; return
-        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if mode == 2 else 0), receive=64, aux=64, **how); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links); op, flags = OPS['sum'], 5
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if mode == 2 else 0), receive=64, aux=64, **how); self.b = r.buffers(waves=counters(20) if mode == 1 else counters(22, 23)); self.links = dict(state=r.links); op, flags = OPS['sum'], 5
         if mode == 2: r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
         self.cpp = Struct('QQQIIiiI4x', 'control', 'state', 'waves', op, flags, m, split if mode == 2 else 0, mode); self.rust = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab'), op, flags, m, split if mode == 2 else 0]
 
@@ -485,7 +485,7 @@ class Out:
     def __init__(self, rng, how, m, width, **ring):
         self.how, self.b, self.links = how, {}, {}; form = 'QQQIII?3x'
         if not how: self.cpp, self.rust = Struct(form, None, None, None, 0, 0, 0, False), [*EMPTY * 4, 0, 0, 0, False]; return
-        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if how in ('waves', 'quarters') else 0), receive=64, aux=64, **ring); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links)
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if how in ('waves', 'quarters') else 0), receive=64, aux=64, **ring); self.b = r.buffers(waves=counters(*dict(direct=(20,), count=range(4, 8)).get(how, range(16, 20)))); self.links = dict(state=r.links)
         layout, op, flags, direct = ['', 'waves', 'quarters'].index(how) if how in ('waves', 'quarters') else 0, OPS['sum'], 5, how == 'direct'
         if how == 'count': self.b = dict(waves=self.b['waves']); self.links = {}; self.cpp, self.rust = Struct(form, None, None, 'waves', 0, 0, 0, False), [*EMPTY * 2, Slice('waves', 1), *EMPTY, 0, 0, 0, False]; return
         r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
@@ -708,7 +708,7 @@ def last(rust, inner, rows, waves):
         it.layer('w', 's', 'o', width, inner); b |= it.b | dict(sums=junk(rng, (m, width), np.float32), turns=np.zeros((m, width // 64), np.uint32), counts=np.zeros(1, np.uint32)); del b['s_starts']; links = it.links
         if shared: b['shared'] = floats(rng, (m, width))
         theirs, mine = it.tables('w', 's', 'o'); ring = [*EMPTY * 4]; tail = [None, None]
-        if waves: r = Ring(rng, send=4 * m * width, receive=64, aux=64, failed=failed); r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), dtype=np.uint32); b |= r.buffers(waves=np.zeros(32, np.uint32)); links = links | dict(state=r.links); ring = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab')]
+        if waves: r = Ring(rng, send=4 * m * width, receive=64, aux=64, failed=failed); r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), dtype=np.uint32); b |= r.buffers(waves=counters(*range(8, 12))); links = links | dict(state=r.links); ring = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab')]
         shape = f'{inner}, {1 + (rows == 32)}, 2, true, {flag(early)}, {flag(few)}'; common = ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'sums']; rest = ['counts', 'rows', 'slots', 'shared' if shared else None, 'turns']
         cpp = Call(f'rt_moe_decode_w2_wormhole_p15o_kernel<{shape}, (ds41::wormhole::WormholeTxLayout){1 + quarters}, {flag(apart)}, ds41::comm::GpuDirectRingControl, ds41::comm::GpuRingDevState>', grid, 128, [*common, m, width, *rest, 'control', 'state', 'waves', False, None]) if waves else Call(f'rt_moe_decode_w2_fast_p13c_kernel<{shape}>', grid, 128, [*common, width, *rest, None, None])
         return b, cpp, port(b, rust, grid, 128, [*map(Slice, ['codes', 'scales', 'starts', 'active', 'count']), *mine, Slice('sums'), width, *map(Slice, ['counts', 'rows', 'slots']), *([Slice('shared')] if shared else EMPTY), Slice('turns'), m, *ring, quarters, apart], early=early, codes=16, shared=16, sums=16), (), links

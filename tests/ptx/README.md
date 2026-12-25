@@ -85,6 +85,54 @@ What it can't show: how fast a kernel is; what the GPU's `ex2`, `lg2`, `rcp`, `r
 the nearest float (both kernels get the same from them); how a GPU orders two accesses to memory, for which
 `tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both, for which `pairs.py` is there.
 
+## Too few blocks
+
+ds41-fast limits the blocks of many launches, and those kernels go round: a block does the work that has its number, and then that
+of the block after the last. A port that does its work only once leaves the rest as it was. All other bytes are right then, and
+the traces are equal. So `one_block.py CRATE` runs each test again with a single block in the first dimension, and then with a
+single one in the second, for both kernels. For ours there are three ways to pass:
+
+- **It does all its work so.** Then it goes round, or one block was enough.
+- **It has a relation in `MAY_DIFFER`**, such as `rows <= 2 * grid.x`, without which it may not be launched. The test tries that
+  too. With the fewest blocks that the relation allows, all the work has to be done, and with one block less it may not be. If
+  there are recordings (`RECORDINGS`), each launch in them has to keep to it. A relation that isn't needed any more fails.
+- **It leaves out just what the C++ leaves out**, or, where `MAY_DIFFER` says `OTHER`, some other work in the same cases. The
+  test calls both OPEN and prints the names.
+
+**OPEN is work that's left, and no reason.** In all nine crates it's 932 of 1,282 tests, with 873 kernels. The recordings of the
+mover launch 256 of these. Another 68 kernels have a relation, which waits until it can stand in `requires`. Nothing refuses a
+launch of an OPEN kernel with too few blocks, and nothing here would notice one. The number of blocks is chosen by our own code in
+the mover. If that is wrong somewhere, only the comparison of the launches shows it, and only for the sizes that are recorded. So
+each of these kernels needs a contract that names the grid, first those that the mover launches.
+
+`agree.py` compares the relations with the contracts, and the contracts with recorded launches. A contract that is
+too strict would stop the mover in the middle of a prompt. `agree.py` needs `contracts.py`, which is still on `mover-contracts`.
+
+What `one_block.py` can't tell: 104 tests have no case with more than one block's work, and pass without showing anything. It
+prints their names. 45 of them are in `ring`, where most kernels ring or wait for a bell and only ever get one block. The others
+need a bigger case, or a reason. 38 tests don't end with one block, since their blocks wait for each other, and neither does the
+C++. 11 stop by themselves.
+
+One test fails for now: `project_8_in_40_by_terms` in `streams` counts its blocks in one dimension only, and waits for too few if
+the second one has more than one. The change is on `mover-contracts`, whose kernels aren't merged here yet. Seven tests of `moe`
+failed until 2026-12-24, because these kernels counted their finished blocks in another word of `Waves` than the C++.
+
+## What a kernel touches
+
+A test compares the bytes that are left at the end. A counter that goes up and is then set back to 0 leaves nothing, so a kernel
+may count in a word that belongs to another one, and pass. `touched.py CRATE` looks at the launches themselves. For each byte of
+each buffer it notes whether a kernel counts there (an atomic), writes there, or looks there (a read with an order), and both sides
+have to do that in the same places. Plain reads don't matter: a read of a wrong place gives wrong results.
+
+Which block takes a task is chance in some kernels. If a case differs, both sides run six more times in other orders, and only what
+is different in all runs together counts. What may differ stands in `MAY_DIFFER` with its reason, and an entry that nothing needs
+any more fails.
+
+`ring.py` also fills the words of `Waves` that a kernel has no business with (`counters`). So a kernel that counts in one of them
+never gets to its number, and the usual test fails.
+
+With `MOVER=mover/src` the tests of kernels that the mover launches come first, and a line says how they went.
+
 ## Pairs that ptxas may fuse
 
 `pairs.py` runs the same tests, but with each sum fused or not as `ptxas` has it. It compiles each kernel alone with line numbers,

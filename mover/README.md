@@ -290,6 +290,17 @@ launcher refuses 96 blocks for `pack_best`'s 578 rows. Recording it takes about 
 is in the default trace. All four ranks ask for the same as ds41-fast in it, with the stand-in for the ring and with
 the real one, through a switch and over cables.
 
+**Words that a kernel changes and puts back** hid another mistake until the same day. The blocks of a kernel count in
+`Waves` how many are done, and the last one sets the counter to 0 again. The output of the attention, for 9 to 48 rows,
+counted in the word of the experts' output, `w2_wave_done`. ds41-fast has another one for it, `wob_wave_done`. The same
+bytes are left at the end, so `tests/ptx` passed, and nothing else in the table above looks into a kernel. It showed when
+`tests/ptx/one_block.py` launched the kernels with a single block, where nobody comes last.
+
+It did no harm. In the recordings of four movers with the real ring, 12,756 launches on each rank counted in that word,
+all on the same stream, and before each the sum of the one before had arrived. Side by side, two of them would have
+counted each other's blocks. `tests/ptx/touched.py` now compares what both kernels do with each byte while they run, and
+in the tests of these kernels the words that they must not use hold numbers.
+
 ### With four ranks
 
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:

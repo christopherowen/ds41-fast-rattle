@@ -703,7 +703,7 @@ Program& Module::program(const string& name) {
 }
 
 // ---------------------------------------------------------------- running
-struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
+struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; u8* ways = nullptr; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
 struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
@@ -797,6 +797,11 @@ struct Run {
         if (c.have) memcpy(to, mem(i, b, w, c.lane, GLOBAL, c.from, c.have, false), c.have);
     }
     static void early(Buffer& q, const Warp& w, int lane, bool write) { if (!(w.waited >> lane & 1)) { int bit = write ? 2 : 1; if (!(__atomic_load_n(&q.early, __ATOMIC_RELAXED) & bit)) __atomic_fetch_or(&q.early, bit, __ATOMIC_RELAXED); } }
+    // See `px_watch`.
+    static void watch(const Ins& i, u8* ways, u64 n, bool write) {
+        u8 bit = i.op == O_ATOM ? 2 : write ? i.soft ? 4 : 1 : i.soft ? 8 : 16;
+        for (u64 k = 0; k < n; ++k) if (!(__atomic_load_n(ways + k, __ATOMIC_RELAXED) & bit)) __atomic_fetch_or(ways + k, bit, __ATOMIC_RELAXED);
+    }
     void asks(const Warp& w, int lane, u64 a) { for (auto& q : bufs) if (a >= q.at && a < q.at + q.size) { early(q, w, lane, false); return; } }  // an asynchronous copy
     u8* mem(Ins& i, Block& b, Warp& w, int lane, Space sp, u64 a, u64 n, bool write) {
         if (sp == SHARED) a = u32(a); else if (sp == LOCAL) a = u32(a);
@@ -804,7 +809,7 @@ struct Run {
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
         if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
         if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_stride() + a; }
-        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
+        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (q.ways) watch(i, q.ways + (a - q.at), n, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
         if (c < int(bufs.size()) && a >= bufs[c].at && a + n <= bufs[c].at + bufs[c].size && (!write || bufs[c].writable)) return seen(bufs[c]);
         for (size_t q = 0; q < bufs.size(); ++q) if (a >= bufs[q].at && a + n <= bufs[q].at + bufs[q].size) { if (write && !bufs[q].writable) bad(i, b, w, lane, "writes to " + bufs[q].name); i.cache.store(int(q), std::memory_order_relaxed); return seen(bufs[q]); }
@@ -1314,6 +1319,10 @@ int px_align(void* m, const char* kernel, const char* var, u64 n) {
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
+// Where the next launch notes what it does with each byte of the buffers, one array for each of them: 1 if it writes, 2 if it's an atomic operation, 4 if
+// it writes with an order or volatile, 8 if it reads so, and 16 for any other read.
+static vector<u8*> g_watch;
+void px_watch(const u64* ways, int n) { g_watch.clear(); for (int q = 0; q < n; ++q) g_watch.push_back(reinterpret_cast<u8*>(ways[q])); }
 // In the next launch a sum of two products, or of one and something else, is fused with its first (1) or its second (2) if ptxas may do so.
 // With 3, `px_ways` says which.
 static int g_fuse = 0;
@@ -1331,6 +1340,7 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
         r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); for (int q = 0; q < 2; ++q) r.scales[q] = std::exchange(g_scales[q], 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
+        auto watched = std::exchange(g_watch, {}); for (size_t q = 0; q < watched.size() && q < r.bufs.size(); ++q) r.bufs[q].ways = watched[q];
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
         if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); shadow.all.push_back(q.wrote); shadow.all.push_back(q.read); }
