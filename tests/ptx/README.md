@@ -18,6 +18,8 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `fused.py` | Shows whether `ptxas` fuses the sums and products of a kernel |
 | `pairs.py` | Says for each kernel of a crate whether `ptxas` fuses the same ones in the C++ and in the Rust |
 | `named.py` | Says for each `fma` of a kernel whether the other side has it too, for the same three numbers |
+| `record.py` | Writes down the launches of the tests of a crate, with their buffers |
+| `card.py` | Does those launches on a Spark's GPU, with the machine code of `libds41_fast.so` and of the mover |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -114,3 +116,16 @@ It prints which nvcc made the C++ side, since another one may choose otherwise. 
 the port is compared with a ds41-fast that another nvcc built, `original.sh` and `named.py` have to run with that one.
 
 `close_pair` in `inputs.py` makes numbers for which the bytes show it as well. The tests of the four kernels above have such a case.
+
+## The same launches on a GPU
+
+```sh
+CPP=/tmp/original RUST=kernels python3 tests/ptx/record.py /tmp/prefill prefill      # anywhere, writes prefill.json and prefill.bin
+tests/ptx/card.py libds41_fast.so mover /tmp/prefill --only pack_entries             # on a Spark whose GPU has nothing else to do
+```
+
+`card.py` shows what the interpreter can't: what a real GPU makes of both. It compares the buffers after each launch, and the 256
+bytes behind each one, which have to stay as they are. If a kernel differs from itself in a second run, it says that instead.
+Tests with tensor maps are left out so far, since theirs are made for the interpreter, and it says how many. So `ring`, `head` and
+much of `moe` need the engine's digests (`tests/digests`). A difference isn't always a fault: some buffers hold what only one side
+writes, and `ptx.py` knows from the test which bytes don't count, while this doesn't.
