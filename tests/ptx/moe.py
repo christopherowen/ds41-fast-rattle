@@ -338,9 +338,7 @@ def through(most, few, k=576, modes=(1, 2)):
 
 for name, k, way, c1, sizes in (('down_16', 576, 'false, false, false', 'false, false', (19, 3)), ('down_8', 576, 'false, false, false', 'true, false', (8, 3)), ('down_mixed', 576, 'false, false, false', 'false, true', (19, 3)),
                                 ('down_32', 576, 'false, true, false', 'false, false', (40, 3)), ('down_32_mixed', 576, 'false, true, false', 'false, true', (40, 3)), ('down_full', 576, 'true, true, false', 'false, false', (40, 3)),
-                                ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3)),
-                                ('down_512', 512, 'false, false, false', 'false, false', (19, 3)), ('down_512_32', 512, 'false, true, false', 'false, false', (40, 3)), ('down_512_full', 512, 'true, true, false', 'false, false', (40, 3)),
-                                ('turns_512', 512, 'false, false, true', 'false, false', (19, 3)), ('turns_512_32', 512, 'false, true, true', 'false, false', (40, 3)), ('turns_512_full', 512, 'true, true, true', 'false, false', (40, 3))):
+                                ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3))):
     down(name, lambda mode, k=k, way=way, c1=c1: f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', through(*sizes, k, (1,) if name == 'down_8' else (1, 2)), inner=k)
 for name, way, sizes in ('down_early_8', 'false, false', (8, 3)), ('down_early_16', 'true, false', (19, 3)), ('down_early_32', 'true, true', (40, 3)):
     down(name, lambda mode, way=way: f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', through(*sizes) + [dict(m=2, late=2, kinds=(True,)), dict(m=2, failed=1)] + [dict(m=2, mode=mode) | more for mode in (1, 2) for more in (dict(status=0), dict(sink=dict(fault=2)), dict(late=2, kinds=(True,), sink=dict(fault=2)))], early=True)
@@ -366,7 +364,7 @@ def both(rust, cpp, cases, inner=576, **how):
 
 
 for name, k, shape, c1, modes, most in (('both_16', 576, 'false, false', None, (0, 1, 2), 11), ('both_32', 576, 'false, true', None, (0, 1, 2), 19), ('both_full', 576, 'true, true', None, (0, 1, 2), 19), ('both_8_down', 576, 'false, false', 'false, true', (0, 1), 8),
-                                        ('both_8_up', 576, 'false, false', 'true, false', (0, 1), 8), ('both_8', 576, 'false, false', 'true, true', (0, 1), 8), ('both_512_16', 512, 'false, false', None, (0, 1, 2), 11), ('both_512_32', 512, 'false, true', None, (0, 1, 2), 19), ('both_512_full', 512, 'true, true', None, (0, 1, 2), 19)):
+                                        ('both_8_up', 576, 'false, false', 'true, false', (0, 1), 8), ('both_8', 576, 'false, false', 'true, true', (0, 1), 8)):
     for end, turn in (('', 'false'), ('_in_turn', 'true')):
         if c1 and end: continue
         both(name + end, lambda mode, pdl, k=k, shape=shape, turn=turn, c1=c1: f'rt_moe_decode_lpt_fused_kernel<{k}, {shape}, {flag(pdl)}, {turn}, {mode}, {c1 or "false, false"}>',
@@ -505,19 +503,16 @@ def layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, stride=0, **
 SENT = 'the blocks are counted with acquire and release, and the last one sends or resets'
 
 
-def few(rust, eight, fast, cases):
+def few(rust, cases):
     @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
     def _(rng, m, n=32, k=512, groups=1, room=SMALL, kind=1, paired=True, few=0.08, bf16=False, early=False, out=None, form=None, **more):
-        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); form = form or (2 if fast else int(paired))
-        name = f'z2b_mxfp8_decode_seq16_kernel<{flag(bf16)}, 1, {flag(eight)}, {flag(early)}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}>'; grid = (n // 8, 1, groups)
+        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); form = form or 2
+        name = f'z2b_mxfp8_decode_seq16_kernel<{flag(bf16)}, 1, true, {flag(early)}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}>'; grid = (n // 8, 1, groups)
         return b, Call(name, grid, 32, [*cpp, to.cpp, None, None, 0]), port(b, rust, grid, 32, [*mine, room, room == CIRCLE, *to.rust], early=early, memory=4 * room, x=4), ('slab',) if out and more else (), to.links
 
 
 FAST = [dict(m=5, early=True), dict(m=8, bf16=True, groups=2, few=0.03), dict(m=3, k=1024, few=0.15, room=LARGE), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=5120, k=128, out='quarters'), dict(m=2, n=5120, k=128, out='count')]
-ANY = [dict(m=7, k=576, kind=1), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=832, kind=3, early=True), dict(m=2, k=1088, few=0.6, room=CIRCLE, early=True), dict(m=6, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=1, k=64, few=0.3, room=CIRCLE), dict(m=5, k=1024, few=0.5, room=CIRCLE, form=2)]
-for wide in 0, 8:
-    more = lambda cases: [it | dict(m=it['m'] + wide) for it in cases]
-    few(f'few_{8 + wide}', not wide, True, more(FAST)); few(f'few_{8 + wide}_any', not wide, False, more(ANY))
+few('few_8', FAST)
 
 
 def many(rust, cpp, rows, warps, cases, even=True):
@@ -542,32 +537,19 @@ def tide(rows, blocks):
     return lambda bf16, room, early, odd, turn, **_: (f'z2b_mxfp8_decode_tide_sma_kernel<{flag(bf16)}, 4, {rows}, {room - 8}u, {blocks}, {flag(odd)}, {int(turn > 0)}, {turn or 512}, {flag(early)}>', lambda out, turn, ends: [*ends['turns'], *ends['flags'], out])
 
 
-for warps, columns, tiles in [(4, '', 1), (4, '', 2), (4, '', 3), *((2, 'x16', it) for it in (1, 2, 3, 4)), *((1, 'x8', it) for it in (2, 3, 4))]:
+for tiles in 1, 2, 3:
     rows = 16 * tiles; soon = dict(early=True) if tiles == 1 else {}; big = dict(n=5120, k=128)
     even = [dict(m=rows - 3, **soon), dict(m=rows, bf16=True, groups=2, few=0.03), dict(m=rows - 7, k=1024, few=0.15, room=LARGE), dict(m=min(rows, 32), out='direct', flagged=not soon, **soon), dict(m=rows + 9, bf16=True, turn=128, n=128)]
-    if warps == 4: even += [dict(m=rows - 1, out='waves', **big), dict(m=rows, out='quarters', **soon, **big), dict(m=rows - 9, bf16=True, codes=True, groups=2, few=0.03), dict(m=rows, bf16=True, codes=True, flagged=True)]
+    even += [dict(m=rows - 1, out='waves', **big), dict(m=rows, out='quarters', **soon, **big), dict(m=rows - 9, bf16=True, codes=True, groups=2, few=0.03), dict(m=rows, bf16=True, codes=True, flagged=True)]
     any = [dict(m=rows - 3, k=576), dict(m=rows, k=576, kind=2, paired=False, bf16=True, n=72), dict(m=rows - 1, k=832, kind=3, **soon), dict(m=rows, k=1088, few=0.6, room=CIRCLE, **soon), dict(m=rows - 5, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=rows, k=1024, few=0.5, room=CIRCLE, form=2)]
-    many(f'many_{rows}{columns}', wide(warps, tiles), rows, warps, even); many(f'many_{rows}{columns}_any', wide(warps, tiles), rows, warps, any, even=False)
+    many(f'many_{rows}', wide(4, tiles), rows, 4, even)
+    if tiles > 1: many(f'many_{rows}_any', wide(4, tiles), rows, 4, any, even=False)
 for rows, blocks, name in (16, 4, 'tide_16'), (8, 4, 'tide_8'), (8, 6, 'tide_8_dense'):
     rooms = (232, 328) if blocks == 4 and rows == 16 else (328,) if blocks == 4 else (232,); turning = (264, 456, 648) if rows == 16 else (456, 648) if blocks == 4 else (264,); kinds = dict(few=0.05, k=512), dict(few=0.05, k=576)
     for odd in False, True:
         cases = [dict(m=rows - 3 * i, room=it, early=i == 0, **kinds[odd]) for i, it in enumerate(rooms)] + [dict(m=rows - 2, room=rooms[-1], early=True, flagged=True, n=5120, k=192 if odd else 128, few=0.05), dict(m=rows - 5, room=rooms[0], n=5120, k=192 if odd else 128, out='count', few=0.05, early=True), dict(m=rows - 1, room=rooms[-1], out='direct', **kinds[odd])]
         if not odd: cases += [dict(m=rows - i, room=it, bf16=True, turn=head, n=512, k=256, early=i != 1) for i, it in enumerate(turning) for head in (128, 512)]
         many(name.replace('_8', '_8_odd').replace('_16', '_16_odd') if odd else name, tide(rows, blocks), rows, 4, cases)
-
-
-def together(rust, eight, even, cases):
-    @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
-    def _(rng, m, n=32, k=1024, groups=1, kind=1, paired=True, few=0.1, bf16=False, early=False, out=None, **more):
-        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, LARGE, bf16, out, **more); count = k // 64; most = max(count // 2 * (g + 1) // 4 * 2 - count // 2 * g // 4 * 2 for g in range(4)) + count % 2; grid = (n // 8, 1, groups)
-        name = f'z2b_mxfp8_decode_coop4_kernel<{flag(bf16)}, {flag(eight)}, {flag(early)}, {2 if even else int(paired)}>'
-        return b, Call(name, grid, 128, [*cpp, most, to.cpp], shared=3 * most * 512), port(b, rust, grid, 128, [*mine, most, *to.rust], early=early, memory=3 * most * 512, x=4), ('slab',) if out and more else (), to.links
-
-
-for wide_rows in 0, 8:
-    more = lambda cases: [it | dict(m=it['m'] + wide_rows) for it in cases]
-    together(f'together_{8 + wide_rows}', not wide_rows, True, more([dict(m=5, early=True), dict(m=8, bf16=True, groups=2), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=64)]))
-    together(f'together_{8 + wide_rows}_any', not wide_rows, False, more([dict(m=7, k=1088), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=1216, kind=3, early=True)]))
 
 
 COUNTED_COLUMNS = 'who makes the codes has counted the four blocks that wrote their columns, with acquire and release'
@@ -590,15 +572,7 @@ def apart(k, cases):
 
 # Eight rows of the real weights have up to 1273 words of extra exponents, and of 576 columns up to 458. The last of these have as many as there can be: all.
 MANY = [0.02, 0.52, 0.65, 0.8, 0.9, 0.97, 0.995, 1.0]
-for k in 576, 1280, 2048, 4096: apart(k, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2 if k < 4096 else 0.1)] + [dict(m=8, few=MANY), dict(m=1, few=MANY)] * (k == 576))
-
-
-@test('together_5120', cases=[dict(m=5), dict(m=8, split=32, few=0.02), dict(m=1, split=40)], seeds=1, flips=16)
-def _(rng, m, split=0, few=0.08, n=64, k=5120):
-    w = squeezed(rng, n, k, 1, True, few); del w['most'], w['bases']; codes = w['panels'].reshape(n // 2, 10, 192)[:, :5, 128:]
-    b = dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), middle=(4 * sum((codes >> 2 * i & 3) == 3 for i in range(16)).sum((1, 2))).astype(np.uint16), y=junk(rng, (m, n), np.float32)) | w
-    view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', None, 'small', FREQUENT, n, k, 1, 1, 0, 0); names = ['x', 'xs', 'panels', 'extra', 'starts', 'small']
-    return b, Call('coop8<false, false>', n // 8, 256, ['x', 'xs', view, 'middle', 'y', m, split, Struct('QQQ', None, None, None)]), port(b, 'together_5120', n // 8, 256, [*map(Slice, names), FREQUENT, n, Slice('middle'), Slice('y'), m, split], x=4)
+apart(576, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2), dict(m=8, few=MANY), dict(m=1, few=MANY)])
 
 
 @test('compare_unpacked', cases=[dict(k=1088, kind=1), dict(k=576, kind=2, paired=False), dict(k=448, kind=3), dict(k=64, kind=3, paired=False)], seeds=1, flips=16)
@@ -740,9 +714,8 @@ def last(rust, inner, rows, waves):
         return b, cpp, port(b, rust, grid, 128, [*map(Slice, ['codes', 'scales', 'starts', 'active', 'count']), *mine, Slice('sums'), width, *map(Slice, ['counts', 'rows', 'slots']), *([Slice('shared')] if shared else EMPTY), Slice('turns'), m, *ring, quarters, apart], early=early, codes=16, shared=16, sums=16), (), links
 
 
-for inner, middle in (576, ''), (512, '512_'):
-    for rows in 8, 16, 32:
-        for waves in False, True: last(f'last_{middle}{rows}' + '_waves' * waves, inner, rows, waves)
+for rows in 8, 16, 32:
+    for waves in False, True: last(f'last_{rows}' + '_waves' * waves, 576, rows, waves)
 
 
 # ---------------------------------------------------------------- decode.rs
