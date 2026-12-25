@@ -60,7 +60,10 @@ def check():
             return f"{words}: " + " / ".join(lines[:2])
     if crate == "mover":
         done = run(root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
-        if done.returncode != 0: return "real.sh: " + " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100]
+        if done.returncode != 0:
+            # Without a difference one of the programs has stopped, and says why at its end.
+            last = " / ".join(line.strip()[:160] for line in done.stderr.strip().splitlines()[-2:])
+            return "real.sh: " + (" ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last)
 
 def twice():
     """What fails, or nothing. On a computer with too much to do a ring may run out of time, so it has to fail twice in a row."""

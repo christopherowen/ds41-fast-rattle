@@ -13,6 +13,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, of arrays in unlucky places, of sums that take halves, of loads with `.nc`, of stores with gaps, and of accesses that nothing orders, and what `named.py` says of a sum |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
+| `between.py` | Says which kernels an update of ds41-fast has changed, from the PTX of both versions |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
 | `lists.py` | Checks the lists in `kernels/*/kernels.txt` against that |
 | `fused.py` | Shows whether `ptxas` fuses the sums and products of a kernel |
@@ -30,6 +31,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `starts.py` | The same for the addresses that the mover gives to a kernel, from recordings of `tests/trace` |
 | `unaligned.py` | Puts each such array at a place that is too narrow, and expects the test of its kernel to stop there |
 | `boxes.py` | Reads finished programs: whether the boxes of tensor maps go to a multiple of 1024 in shared memory. `uncub.py` takes the machine code out of a program |
+| `descriptors.py` | Reads finished programs too: whether each access to memory reads a descriptor that its kernel has written. `ptxas` 13.0 once named registers that nobody had filled, and the GPU stops there |
 | `record.py` | Writes down the launches of the tests of a crate, with their buffers |
 | `card.py` | Does those launches on a Spark's GPU, with the machine code of `libds41_fast.so` and of the mover |
 | `calls.py` | Fails if a kernel calls a function, which makes it slow. `kernels/calls.txt` has the reasons where that's right |
@@ -48,6 +50,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NA
 CPP=/tmp/original RUST=kernels python3 tests/ptx/weaker.py core [PART-OF-A-NAME...]    # hours for all. PART=2/12 does a part
 python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
 python3 tests/ptx/boxes.py MOVER [BELLS...]                                          # finished programs. Needs nvdisasm, takes minutes
+python3 tests/ptx/descriptors.py MOVER [BELLS...]                                    # the same
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
 RUST=kernels python3 tests/ptx/calls.py                                              # which kernels call a function
@@ -241,3 +244,9 @@ that nobody reads again (`discard`), and then they hold what was in memory befor
 says what came of it.
 
 A kernel that the GPU stops ends `card.py`, with its name. Take it out with `--without`, and go on.
+
+Seven kernels of `prefill` should be the first: `shared_gate`, `narrow_f32`, `narrow_bf16`, `narrow_chance`, `dense_f32`,
+`dense_bf16` and `dense_codes`. With NVIDIA's optimizer they have 15 copies like `LDGSTS.E.BYPASS.128 [R13+UR10], desc[UR11]`.
+ds41-fast avoids this form, because `ptxas` 13.0 named a register there that nobody had filled, and the GPU stopped. The one of
+CUDA 13.5 names the right register, as `descriptors.py` shows for all 15. With it, copies of 8 bytes in this form have given
+the right bytes on a GB10. Copies of 16 bytes haven't run yet.
