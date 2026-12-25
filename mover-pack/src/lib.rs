@@ -39,6 +39,16 @@ mod long {
     }
 }
 
+/// Vision encoder constants referenced by `mover/src/weights.rs`.
+mod pictures {
+    pub const PATCH: usize = 588;
+    pub mod encoder {
+        pub const WIDTH: usize = 1024;
+        pub const INNER: usize = 2816;
+        pub const TILED: usize = 3 * 3 * WIDTH;
+    }
+}
+
 /// The GPU's copies into shared memory need descriptions of the experts' matrices. Nothing here copies any.
 mod tiles {
     use crate::error::Result;

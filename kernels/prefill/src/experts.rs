@@ -470,7 +470,11 @@ pub const INNER: usize = 18;
 /// `CHUNKS == 1` is TP4 (576), `CHUNKS == 2` is TP2 (1152). The last word has only two scales.
 #[inline(always)]
 pub fn of_column_chunk<const CHUNKS: usize>(bytes: &[u8], offsets: &[u32], column: usize, chunk: usize) -> [u32; 5] {
-    let mut it = RowScales::find::<{ INNER * CHUNKS }>(bytes, offsets, column);
+    let it = if CHUNKS == 1 {
+        RowScales::find::<INNER>(bytes, offsets, column)
+    } else {
+        RowScales::find::<{ 2 * INNER }>(bytes, offsets, column)
+    };
     let mut all = [ONES; 5];
     if it.kind == BY_ONES {
         let bits = if chunk == 0 {
