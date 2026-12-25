@@ -340,9 +340,10 @@ and pipes within 5 ms.
 
 - `engine` on all ranks: `ranks::start` until they have met, and `ranks::ring` after the first order, which is `Load`.
 - `engine` on rank 0: `door`, `drive`, `ranks::guide`, and the loop around `ppoll` (`engine/src/lead.rt`). While an order
-  runs, it serves the clients. When the answer comes, the next order goes out before the tokens do. It opens its port once
-  the weights are there, the movers are connected and the kernels have run once. When its standard input ends, the clients
-  have 5 s to get the rest of their answers. Then it says `Stop` to all ranks.
+  runs, it serves the clients. When the answer comes, the next order goes out before the tokens do. Only a request's first
+  token goes out before it, since the drafts then learn the whole prompt, and that takes longer the longer it is. It opens
+  its port once the weights are there, the movers are connected and the kernels have run once. When its standard input
+  ends, the clients have 5 s to get the rest of their answers. Then it says `Stop` to all ranks.
 - `engine` on ranks 1 to 3: `links`, and the loop of `ranks::follow`. An order is checked with `orders::order_of`, passed on,
   and its answer sent back.
 - `launch/start.sh` checks the four nodes, starts a mover and an engine on each, and waits until rank 0 answers. On each node

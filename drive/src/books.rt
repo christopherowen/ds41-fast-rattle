@@ -109,6 +109,8 @@ pub struct Books {
     /// What goes out before anything else, the first one first.
     pub orders: Vec<Order>,
     pub news: Vec<News>,
+    /// Whether the news have the first token of some request.
+    pub begins: bool,
     pub counts: Counts,
     /// The next request's number. No two have the same.
     pub next_id: u64,
@@ -156,6 +158,7 @@ impl Books {
             unwanted: Vec::new(),
             orders: Vec::new(),
             news: Vec::new(),
+            begins: false,
             counts: Counts::new(),
             next_id: 0,
             family: 0,
@@ -597,6 +600,7 @@ impl Books {
         let (id, end, cached) = (one.id, end_of(step.reason), one.request.prompt.len() as u32);
         self.counts.begin(Origin::Whole, cached, cached);
         self.counts.answer(0, step.tokens.len());
+        self.begins = self.begins || step.tokens.len() > 0;
         self.news.push(News { id, tokens: step.tokens, end, cached });
         if let Some(_) = end {
             if let None = token {
@@ -718,6 +722,8 @@ impl Books {
             if at < parts.len() && at < flight.given.len() && at < wrote.len() && wrote[at] {
                 let given = flight.given[at].as_slice();
                 self.guesses.ran(parts[at].slot, answer.id, number(drafts), given, answer.tokens.as_slice(), 0);
+            } else if answer.tokens.len() > 0 {
+                self.begins = true;
             }
             // Whoever got tokens writes now, or is done.
             if answer.tokens.len() > 0 || is_end(end) {

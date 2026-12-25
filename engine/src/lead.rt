@@ -347,6 +347,9 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             }
             if let Some(once) = if waits > 0 { None } else { looked.take() } {
                 (there, start) = (0, None);
+                if drive.begins() {
+                    door.tells(drive.news().as_slice(), now);
+                }
                 let slack = match door.slack(now) {
                     Some(us) => us,
                     None => u32::MAX,

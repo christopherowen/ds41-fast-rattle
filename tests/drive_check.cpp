@@ -197,6 +197,8 @@ static void compute(Request &one, u32 words, u32 image) {
 }
 
 struct Counts {
+    // How often the news had some request's first token.
+    u64 firsts = 0;
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
@@ -764,6 +766,8 @@ private:
     void news(const List &heard, size_t at) {
         Words from(heard);
         from.at = at;
+        const bool begins = from.one() != 0;
+        bool is_first = false;
         for (u32 left = from.one(); left > 0; --left) {
             const u32 low = from.one();
             const u64 id = low | (u64)from.one() << 32;
@@ -773,6 +777,7 @@ private:
             const u32 which = ids_[id];
             Request &one = request(which);
             fail_unless(!one.done, text("news of request %u after its end", which));
+            if (one.given.empty() && !tokens.empty()) is_first = true;
             for (u32 token : tokens) {
                 const size_t place = one.given.size();
                 fail_unless(place < one.wanted.size(), text("request %u gets more than %zu tokens", which, place));
@@ -811,6 +816,8 @@ private:
             ++counts_.ends[end];
         }
         from.end();
+        fail_unless(begins == is_first, text("the news have %s first token, and the engine says otherwise", is_first ? "a" : "no"));
+        counts_.firsts += is_first;
     }
 
     // Compares what the ranks say about a token. That shows more than the token itself, which may be right by chance.
@@ -1037,7 +1044,8 @@ int main(int count, char **words) {
                counts.copies, counts.adopted, counts.shared, counts.running, counts.keeps, counts.restores,
                counts.replays);
     printf("%" PRIu64 " of the tokens are 129264, and %" PRIu64 " prompts with it were refused; %" PRIu64 " requests "
-        "take all the room that there is\n", counts.images, counts.unfit, counts.brims);
+        "take all the room that there is; %" PRIu64 " times the news had a first token\n", counts.images, counts.unfit,
+        counts.brims, counts.firsts);
     printf("%" PRIu64 " decode passes with %" PRIu64 " rows for %" PRIu64 " tokens that could run, %" PRIu64 " parts "
         "with several rows; %" PRIu64 " requests began with entries of rows without numbers, and %" PRIu64 " ended "
         "with an error only for that; %" PRIu64 " cancelled during a pass, and at most %" PRIu64 " orders came "

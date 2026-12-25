@@ -152,9 +152,21 @@ impl Drive {
         load_of(engine)
     }
 
+    /// Whether some request has got its first token since the last time. Then the news should go out before `next`, which has
+    /// work to do that grows with the request's prompt: `guesses` learns all of it. The token needs none of that.
+    #[total]
+    pub fn begins(&self) -> bool
+        ensures { result ≡ self.now.books.begins }
+    {
+        self.books.begins
+    }
+
     /// What the requests got since the last time.
     #[total]
-    pub fn news(&mut self) -> Vec<News> {
+    pub fn news(&mut self) -> Vec<News>
+        ensures told { self.new.books.begins ≡ false }
+    {
+        self.books.begins = false;
         let mut news = Vec::new();
         news.append(&mut self.books.news);
         news

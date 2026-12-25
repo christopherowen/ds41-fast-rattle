@@ -26,7 +26,8 @@
 //! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0,
 //!   or 2 and why the engine can't go on.
 //!
-//! After all of these comes what the requests got since the last time: a count, and for each its number (64 bits), 0 or
+//! After all of these comes 1 if some request has got its first token since the last time, and else 0. Then comes what the
+//! requests got since the last time: a count, and for each its number (64 bits), 0 or
 //! why it ends, how many tokens of its prompt didn't have to run, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
 //! more, 4 if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the
 //! program ends.
@@ -181,6 +182,7 @@ fn read_request(text: &Vec<u32>, at: &mut usize) -> Request {
 }
 
 fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
+    answer.push(if drive.begins() { 1 } else { 0 });
     let news = drive.news();
     answer.push(low(news.len() as u64));
     for one in news {
