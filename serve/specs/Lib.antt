@@ -11,7 +11,7 @@ from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active
 from Rattle.pool.specs.Slots use Carries, IsEmpty, Only, Others
 from Rattle.pool.types use Backing
 from Rattle.serve.types use Answer, Engine, Job, Part, Want
-from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌
@@ -228,6 +228,38 @@ pub record Cancelled (keep : Bool) (slot : ℕ) (before after : Engine) : Type 0
   pub ends : Ends keep (held_by slot before) slot before after
   -- There is room for the same request again.
   pub room : Refused one.end after → ⊥
+
+-- The slot runs the request with this number.
+abbrev pub is_its : (id : ℕ) → Option Job → Bool
+is_its _ None = false
+is_its id (Some job) = eqb job.id id
+
+abbrev pub same_tokens : (taken : List ℕ) → Answer → Bool
+same_tokens taken answer =
+    let count = length taken in
+    ltb 0 count && eqb (length answer.tokens) count && starts_same count answer.tokens taken
+
+abbrev pub as_end : Answer → Answer
+as_end answer = record { id = answer.id; tokens = answer.tokens; reason = Some End }
+
+abbrev pub ended_by : (there : Bool) → Answer → Option Reason → Result Answer Answer
+ended_by _ answer (Some Fault) = Err answer
+ended_by _ answer (Some End) = Ok (as_end answer)
+ended_by _ answer (Some Length) = Ok (as_end answer)
+ended_by there answer None = cond there (Ok (as_end answer)) (Err answer)
+
+-- What a request is told whose grammar is complete. A fault stays one, and no token is lost or added.
+abbrev pub completed : (there : Bool) → (taken : List ℕ) → Answer → Result Answer Answer
+completed there taken answer = cond (same_tokens taken answer) (ended_by there answer answer.reason) (Err answer)
+
+abbrev pub is_open : Option Reason → Bool
+is_open None = true
+is_open (Some _) = false
+
+-- Only then is there anything left to end. At the budget there isn't.
+abbrev pub closes : (slot : ℕ) → (taken : List ℕ) → Answer → Engine → Bool
+closes slot taken answer engine =
+    same_tokens taken answer && (is_open answer.reason && is_its answer.id (job_of slot engine))
 
 -- A request ends since its next token can't be known, and nothing of its slot is left.
 pub record Failed (slot : ℕ) (tokens : List ℕ) (before after : Engine) : Type 0 where

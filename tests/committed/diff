@@ -1,0 +1,34 @@
+#!/bin/bash
+# tests/committed/diff DS41 FOLLOW_RUN on a provisioned Linux host.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+ds=$(realpath "$1"); exe=$(realpath "$2")
+test "$(git -C "$ds" rev-parse HEAD)" = d29e9081ac8ccb073f81eedb3352386a85a781fa
+git -C "$ds" diff --exit-code HEAD -- front/src/json_schema.rs include src/engine
+test -x "$exe"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cp "$ds"/front/src/json_schema.rs "$here"/replay.py .
+# Use the same JsonVal adapter as the existing schema comparison, with public C layout for the hooks.
+sed '/^struct Rng/,$d;s/^    pub struct Ds41GrammarHooks/    #[repr(C)]\n    pub struct Ds41GrammarHooks/' "$here/../schema_diff.rs" >bridge.rs
+cat "$here/add.rs" >>bridge.rs
+rustc -A unused_imports --crate-type staticlib --edition=2021 -C opt-level=1 bridge.rs -o libbridge.a
+g++ -std=c++20 -O1 -fno-fast-math -I"$ds/include" "$here/../follow_diff.cpp" -L. -lbridge -ldl -pthread -lm -o ref
+./ref 2>rows.log || { tail -12 rows.log;exit 1; }
+python3 -B replay.py "$exe"
+
+# Run the incremental grammar branch of the production commit loop.
+sed -n '1423,1429p' "$ds/include/ds41_tp4_runtime.hpp" >output.inc
+sed -n '139,140p' "$ds/src/engine/01_request_state.cuh" >state.inc
+sed -n '182,203p' "$ds/src/engine/12_step_tp4.cuh" >check.inc
+step="$ds/src/engine/12_step_tp4.cuh"
+sed -n '239,262p' "$step" >advance.inc
+sed -n '5296,5318p' "$step" >prefix.inc
+sed -n '5443,5444p' "$step" >guard.inc
+sed -n '5502,5562p' "$step" >loop.inc
+sed -n '/^    for(int left=1;left<=5;left++){/,/^    }/p' "$here/../follow_diff.cpp" >list.inc
+g++ -std=c++20 -O1 -fno-fast-math -I. -I"$ds/include" "$here/passes.cpp" -L. -lbridge -ldl -pthread -lm -o passes
+env -u DS41_TEST_FAULT_SEED ./passes >passes.tsv 2>faults.log || { tail -5 faults.log >&2; exit 1; }
+grep '^CASE' rows.log |cmp - <(head -n 235 cases.log)
+python3 -B "$here/passes.py" "$exe" <passes.tsv

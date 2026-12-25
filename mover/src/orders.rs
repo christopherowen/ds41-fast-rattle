@@ -91,6 +91,8 @@ pub enum Order {
         /// The words that rank 0 wrote for all ranks. `Tables::follow` reads them.
         work: Vec<u32>,
     },
+    /// Same work as Run, retaining the score for each physical winner.
+    RunScored { as_many: bool, asked: Vec<Asked>, work: Vec<u32> },
     /// `draft_dspark_block`. All slots get `count` drafts.
     Draft { count: u32, slots: Vec<Drafting> },
     /// More guesses after the last `Draft`, as if it had guessed `token` at place `before`. That was for one slot, and
@@ -134,6 +136,8 @@ pub enum Answer {
     /// To `Run` and `Sample`: a token for each row that the pass was asked for, in their order. `None` if a row had
     /// numbers that aren't any.
     Tokens(Vec<Option<u32>>),
+    /// Token or ABSENT, low and high halves of the binary64 score for each row.
+    Scored(Vec<u32>),
     /// To `Draft` and `Follow`.
     Drafts(Drafts),
     /// To `Experts`: twelve words for each row of the last pass, in its order. They have six experts for layer 8, and
@@ -222,6 +226,7 @@ impl Order {
             Self::Unmap { .. } => 3,
             Self::Warm => 4,
             Self::Run { .. } => 5,
+            Self::RunScored { .. } => 48,
             Self::Draft { .. } => 6,
             Self::Cut { .. } => 7,
             Self::Branch { .. } => 8,
@@ -249,7 +254,7 @@ impl Order {
             }
             Self::Map { slabs } | Self::Unmap { slabs } => put_list(to, slabs),
             Self::Warm | Self::Stop | Self::Experts => {}
-            Self::Run { as_many, asked, work } => {
+            Self::Run { as_many, asked, work } | Self::RunScored { as_many, asked, work } => {
                 to.push(u32::from(*as_many));
                 put_each(to, asked, |to, asked| {
                     to.push(asked.prompt);
@@ -300,11 +305,12 @@ impl Order {
             2 => Self::Map { slabs: from.list() },
             3 => Self::Unmap { slabs: from.list() },
             4 => Self::Warm,
-            5 => Self::Run {
-                as_many: from.word() != 0,
-                asked: from.each(|from| Asked { prompt: from.word(), sample: Sample::read(from) }),
-                work: from.list(),
-            },
+            5 | 48 => {
+                let as_many = from.word() != 0;
+                let asked = from.each(|from| Asked { prompt: from.word(), sample: Sample::read(from) });
+                let work = from.list();
+                if kind == 5 { Self::Run { as_many, asked, work } } else { Self::RunScored { as_many, asked, work } }
+            }
             6 => Self::Draft {
                 count: from.word(),
                 slots: from.each(|from| {
@@ -369,7 +375,7 @@ impl Order {
             Self::Map { slabs } | Self::Unmap { slabs } => {
                 check!(!slabs.is_empty() && slabs.is_sorted_by(|a, b| a < b), "the slabs aren't in order");
             }
-            Self::Run { asked, .. } => {
+            Self::Run { asked, .. } | Self::RunScored { asked, .. } => {
                 for one in asked {
                     check!(one.prompt <= LONGEST, "a prompt of {} tokens", one.prompt);
                     one.sample.check()?;
@@ -432,6 +438,7 @@ impl Answer {
             Self::Done => 1,
             Self::Full => 2,
             Self::Tokens(_) => 3,
+            Self::Scored(_) => 48,
             Self::Drafts(_) => 4,
             Self::Failed(_) => 5,
             Self::Experts(_) => 32,
@@ -442,6 +449,7 @@ impl Answer {
         let mut words = Vec::new();
         match self {
             Self::Done | Self::Full => {}
+            Self::Scored(rows) => words.extend_from_slice(rows),
             Self::Tokens(tokens) => {
                 put_each(&mut words, tokens, |to, token| to.push(token.unwrap_or(ABSENT)));
             }
@@ -465,6 +473,16 @@ impl Answer {
             1 => Self::Done,
             2 => Self::Full,
             3 => Self::Tokens(from.each(Reader::small)),
+            48 => {
+                check!(words.len() <= crate::pass::FEW * 3 && words.len().is_multiple_of(3), "wrong scored length");
+                for row in words.chunks_exact(3) {
+                    let score = f64::from_bits(u64::from(row[1]) | (u64::from(row[2]) << 32));
+                    let good = score > -1e299 && score < 1e300;
+                    let fits = if good { (row[0] as usize) < crate::model::VOCABULARY } else { row[0] == ABSENT };
+                    check!(fits, "inconsistent winner");
+                }
+                Self::Scored(words.to_vec())
+            }
             4 => Self::Drafts(Drafts {
                 tokens: from.each(Reader::small),
                 sure: from.list(),
@@ -497,6 +515,7 @@ pub(crate) mod tests {
             Order::Unmap { slabs: vec![7] },
             Order::Warm,
             Order::Run { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
+            Order::RunScored { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
             Order::Draft { count: 5, slots: vec![drafting(0), drafting(9)] },
             Order::Follow { before: 3, token: 7, wanted: 1 },
             Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
@@ -524,6 +543,8 @@ pub(crate) mod tests {
             Answer::Done,
             Answer::Full,
             Answer::Tokens(vec![Some(5), None]),
+            Answer::Scored(vec![]),
+            Answer::Scored(vec![5, 0, 0, ABSENT, 0, 0x7ff0_0000]),
             Answer::Drafts(Drafts::default()),
             Answer::Drafts(Drafts {
                 tokens: vec![Some(1), None],

@@ -6,6 +6,8 @@
 //! Kernels take the experts one by one, so lists say which rows have chosen each: `Pairs`.
 
 mod few;
+mod paged;
+pub use paged::PagedShort;
 pub mod shared;
 
 use super::{Form, Halves, PARTED, Rows};
@@ -45,7 +47,7 @@ pub const PACKED: usize = HIDDEN + HIDDEN / SCALED + 2 * 4 * CHOSEN;
 const COUNTS: usize = 48 * EXPERTS;
 
 /// What the experts have on the GPU for themselves.
-pub struct Experts {
+pub struct Experts<F = Few> {
     /// The rows with their experts, sorted by the expert, and what the first step makes of them.
     pub pairs: Pairs,
     /// Where the pairs of each row are. `d_tok_to_pairs`.
@@ -66,7 +68,7 @@ pub struct Experts {
     /// `ev_shared_done`.
     pub(crate) begins: Event,
     pub(crate) shared_made: Event,
-    pub(crate) few: Few,
+    pub(crate) few: F,
 }
 
 /// Where this half has its parts of `Rows::shared`: the output of the shared product, `d_shared_up`, and after it
@@ -89,6 +91,12 @@ impl Parts {
 impl Experts {
     /// For passes of up to `most` rows.
     pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+        Self::allocate(device, most, || Few::new(device, on, weights))
+    }
+}
+
+impl<F> Experts<F> {
+    fn allocate(device: &Device, most: usize, few: impl FnOnce() -> Result<F>) -> Result<Self> {
         Ok(Self {
             pairs: Pairs::new(device, most)?,
             places: device.zeros("d_tok_to_pairs", (most + 3).next_multiple_of(4) * CHOSEN)?,
@@ -101,10 +109,12 @@ impl Experts {
             arrived: device.zeros("d_sh_pair_ctr", RANKS * INNER / SCALED)?,
             begins: device.event("ev_moe_in_ready")?,
             shared_made: device.event("ev_shared_done")?,
-            few: Few::new(device, on, weights)?,
+            few: few()?,
         })
     }
+}
 
+impl Experts {
     /// Reads `rows.input` and `rows.codes`, and leaves the sum over all ranks in `rows.output`. `run_moe_sublayer`.
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
@@ -124,23 +134,9 @@ impl Experts {
         &mut self, on: On<'_>, weights: &FeedForward, mix: Option<&Mix>, half: Halves, images: Option<&Buffer<u8>>,
         rows: &mut Rows,
     ) -> Result<()> {
-        let On { stream, side, ring, .. } = on;
+        let On { stream, ring, .. } = on;
         let count = half.kept();
-        stream.record(&self.begins)?;
-        side.aux.wait_for(&self.begins)?;
-        let beside = On { stream: &side.aux, ..on };
-        self.gate_shared_narrow(beside, &weights.shared, count, rows)?;
-        self.end_shared(beside, &weights.shared, count, rows)?;
-        side.aux.record(&self.shared_made)?;
-        self.score(on, weights, 0..count, rows)?;
-        match images {
-            Some(images) => {
-                self.pick(on, weights, 0..count, Some((images, half.first, 1)), None)?;
-                if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
-            }
-            None if count <= EARLY => self.pick_and_list_few(on, weights, count, None)?,
-            None => self.pick_and_list(on, weights, count)?,
-        }
+        self.begin_short(on, weights, half, images, rows)?;
         let sent = match count {
             ..LEAST => {
                 self.first(on, &weights.experts, count, None, rows)?;
@@ -203,9 +199,35 @@ impl Experts {
         }
         self.last(on, &weights.experts, count, waves, rows)
     }
+}
+
+impl<F> Experts<F> {
+    /// Start the shared product and list the pairs before choosing how to read the experts.
+    fn begin_short<E>(
+        &mut self, on: On<'_>, weights: &FeedForward<E>, half: Halves, images: Option<&Buffer<u8>>, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { stream, side, .. } = on;
+        let count = half.kept();
+        stream.record(&self.begins)?;
+        side.aux.wait_for(&self.begins)?;
+        let beside = On { stream: &side.aux, ..on };
+        self.gate_shared_narrow(beside, &weights.shared, count, rows)?;
+        self.end_shared(beside, &weights.shared, count, rows)?;
+        side.aux.record(&self.shared_made)?;
+        self.score(on, weights, 0..count, rows)?;
+        match images {
+            Some(images) => {
+                self.pick(on, weights, 0..count, Some((images, half.first, 1)), None)?;
+                if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
+            }
+            None if count <= EARLY => self.pick_and_list_few(on, weights, count, None)?,
+            None => self.pick_and_list(on, weights, count)?,
+        }
+        Ok(())
+    }
 
     /// How well each expert fits to each of the rows at `own`. `rt_prefill_bf16_64x128_k64_opt_kernel`.
-    fn score(&mut self, on: On<'_>, weights: &FeedForward, own: Range<usize>, rows: &Rows) -> Result<()> {
+    fn score<E>(&mut self, on: On<'_>, weights: &FeedForward<E>, own: Range<usize>, rows: &Rows) -> Result<()> {
         let (On { kernels, stream, .. }, count) = (on, own.len());
         let program = &kernels.attention.project_scores;
         program.project_scores(
@@ -224,7 +246,7 @@ impl Experts {
 
     /// The six experts of each row, and the lists of them, in one kernel for up to 128 rows.
     /// `rt_router_topk6_pack_csr_fused_kernel`.
-    fn pick_and_list(&mut self, on: On<'_>, weights: &FeedForward, count: usize) -> Result<()> {
+    fn pick_and_list<E>(&mut self, on: On<'_>, weights: &FeedForward<E>, count: usize) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (program, pairs) = (&kernels.moe.router, count * CHOSEN);
         program.pick_and_list(
@@ -256,8 +278,8 @@ impl Experts {
     /// The six experts of each row alone, which go to the places `to`. Rows of images have a bias of their own:
     /// `images` has their marks, the first row and how far apart the rows are. If the ranks share the rows, the experts
     /// also go into what this one sends of each row, `packed`. `rt_router_topk6_canonical_kernel`.
-    fn pick(
-        &mut self, on: On<'_>, weights: &FeedForward, to: Range<usize>, images: Option<(&Buffer<u8>, usize, usize)>,
+    fn pick<E>(
+        &mut self, on: On<'_>, weights: &FeedForward<E>, to: Range<usize>, images: Option<(&Buffer<u8>, usize, usize)>,
         packed: Option<(&mut Buffer<u8>, Range<usize>)>,
     ) -> Result<()> {
         let (On { kernels, stream, .. }, count) = (on, to.len());
@@ -359,7 +381,9 @@ impl Experts {
         )?;
         Ok(())
     }
+}
 
+impl Experts {
     /// The first step for all experts: for those with up to `FEW` rows as in `first`, and for tiles of the others. The
     /// blocks of the former count in `next[at]`. The second list may have more tiles than there is room for, and these
     /// would be left out, as in the original.
@@ -555,7 +579,9 @@ impl Experts {
         }
         Ok(())
     }
+}
 
+impl<F> Experts<F> {
     /// The first step of the shared product for up to 128 rows. `rt_prefill_mxfp8_narrow_k64_s4_kernel`.
     fn gate_shared_narrow(&mut self, on: On<'_>, weights: &weights::Shared, count: usize, rows: &Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;

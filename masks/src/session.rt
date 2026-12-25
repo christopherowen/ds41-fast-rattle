@@ -4,12 +4,13 @@
 
 ghost {
     from Rattle.masks.specs use
-        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, drafted, is_it, is_over, one_draft,
+        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, committed, decision_fault, follows, drafted, is_it, is_over, one_draft,
         read_word
 };
 ghost { from Rattle.grammar.specs use run_from };
 ghost { from Rattle.masks.types use session-Advance as NextOf };
 
+use super::fault::{classify, Fault};
 use super::seen::Seen;
 use super::vocabulary::Vocabulary;
 use grammar::node::Grammar;
@@ -202,4 +203,79 @@ fn read_word(grammar: &Grammar, word: &[u8], state: State) -> Option<State>
         i += 1;
     }
     Some(state)
+}
+
+/// One consumed row of an installed grammar, without forks. Only Take retains a session.
+/// After a correction, start a fresh pass. Never check speculative rows beyond this point.
+#[derive(Drop)]
+pub enum Decision {
+    /// No token was consumed. Preserve the first failure, including an empty mask.
+    BadScore,
+    Uncertified,
+    MaskFailed,
+    /// The grammar refused the sampled token. Withhold it.
+    Stuck,
+    End { token: u32, accepted: bool },
+    Length { token: u32, accepted: bool },
+    Take { token: u32, accepted: bool, next: Session },
+}
+
+impl Decision {
+    #[total]
+    pub fn fault(&self) -> Fault
+        ensures { result ≡ decision_fault self.now }
+    {
+        match self {
+            Decision::BadScore => Fault::NonFinite,
+            Decision::Uncertified => Fault::Uncertified,
+            Decision::MaskFailed => Fault::Grammar,
+            Decision::Stuck => Fault::Grammar,
+            _ => Fault::Clear,
+        }
+    }
+}
+
+impl Session {
+    /// Check the reduced score before advancing. The token field is meaningless on failure.
+    /// The grammar hook is installed even before its trigger, as in check_sampled_row.
+    #[total]
+    pub fn commit(
+        self, vocabulary: &Vocabulary, draft: Option<u32>, prior: Fault, injected: bool, bits: u64, token: u32, left: usize,
+    ) -> Decision
+        requires room { 0 < left }
+        ensures { result ≡ committed vocabulary.now.words vocabulary.now.end self draft prior injected bits token left }
+    {
+        let cause = prior.sampled(true, injected, classify(bits));
+        match cause {
+            Fault::Clear => {}
+            Fault::NonFinite => return Decision::BadScore,
+            Fault::Uncertified => return Decision::Uncertified,
+            Fault::Grammar => return Decision::MaskFailed,
+        }
+        let accepted = is_it(draft, token);
+        match self.advance(vocabulary, token) {
+            Advance::DeadEnd => Decision::Stuck,
+            Advance::Complete => Decision::End { token, accepted },
+            Advance::Continue(next) => {
+                if left == 1 {
+                    Decision::Length { token, accepted }
+                } else {
+                    Decision::Take { token, accepted, next }
+                }
+            }
+        }
+    }
+}
+
+impl Decision {
+    /// Whether another row of this pass may be checked, if present.
+    #[total]
+    pub fn follows(&self) -> bool
+        ensures { result ≡ follows self.now }
+    {
+        match self {
+            Decision::Take { accepted, .. } => *accepted,
+            _ => false,
+        }
+    }
 }

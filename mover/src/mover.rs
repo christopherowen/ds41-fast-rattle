@@ -132,6 +132,7 @@ impl Obey for Mover {
             }
             Order::Warm => return passes::warm(all),
             Order::Run { as_many, asked, work } => return passes::run(all, as_many, &asked, &work),
+            Order::RunScored { as_many, asked, work } => return passes::pass(all, as_many, &asked, &work, true),
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
                 drafter::catch_up(all)?;

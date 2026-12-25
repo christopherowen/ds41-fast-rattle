@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Exercises committed rows after sampling.
+rattle_binary(
+    name = "follow_run",
+    deps = [
+        "//accept",
+        "//forwards",
+        "//grammar",
+        "//masks",
+        "//schema",
+        "//serve",
+        "@rattle//library/std",
+    ],
+)

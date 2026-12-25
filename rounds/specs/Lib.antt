@@ -297,6 +297,12 @@ pub data Before_in (phased : ℕ → Bool) : Event → Event → Type 0 where
 abbrev pub hop : (me step : ℕ) → ℕ
 hop me step = bit_xor me (cond (eqb step 0) 1 2)
 
+abbrev pub host_steps : (ranks me : ℕ) → ℕ
+host_steps ranks me = cond (ltb me ranks) (cond (eqb ranks 2) 1 (cond (eqb ranks 4) 2 0)) 0
+
+abbrev pub host_block : (me step : ℕ) → ℕ × ℕ × ℕ
+host_block me step = cond (eqb step 0) (me, hop me step, 1) (me / 2 * 2, hop me step / 2 * 2, 2)
+
 -- The ranks whose data `me` has after some steps.
 abbrev pub held : (steps me : ℕ) → List ℕ
 held zero me = me ∷ []

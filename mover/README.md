@@ -24,6 +24,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `products.rs`, `cublaslt.rs` | rows of prompts times a matrix of the model, and cuBLASLt for more than 1,024 rows of them |
 | `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
 | `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
+| `experts.rs`, `layers/experts/paged.rs` | a host pool and a separate path through one feed-forward layer for one to three prompt rows. `PagedShort` loads the selected experts synchronously. The pass loop still uses resident experts |
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from, and `engram/disk.rs` reads it from the disks |
 | `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
@@ -81,7 +82,9 @@ program.mix_and_norm(
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
 `cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
-the same time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+the same time (`ring.rs`, `long/bands.rs`). In `sha256.rs` the mover and Engram use ARM instructions on little-endian
+AArch64 after checking for SHA2 and NEON. The vector loads and stores take complete groups of 16 bytes.
+A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -502,6 +505,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
 | 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
+| 48 | `RunScored` | as for `Run` | Scored |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -516,9 +520,21 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
 | 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
+| 48 | `Scored` | for each row, token or none, then score (2 words) |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
+
+`RunScored` runs the same pass once. Its answer keeps the binary64 score of each winner after reduction,
+even when there is no token. A token is present exactly when the score is above −1e299 and below 1e300.
+There is no list length before the rows. The message length in words is three times their number, at most 576.
+A decode pass gives one row per physical row, including replay and drafts. A prompt end gives one per part.
+A pass that stops between layers or chooses nothing gives an empty `Scored`. The caller checks the row count against
+the pass before using any winner.
+
+The driver still gives `Run`. Only use `RunScored` when all ranks and movers know kind 48. An older mover stops
+on an unknown order. No mask is sent with this order. A low score alone cannot tell the engine that a grammar
+had no choice.
 
 Orders and answers from 32 on came later than the others. These numbers are given out, for both alike:
 
