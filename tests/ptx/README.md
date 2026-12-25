@@ -62,6 +62,9 @@ What a test does, for each of its cases:
   It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
   that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.
   Where the C++ of a test has other buffers, `over=(...)` names those in which our blocks do so in turn.
+  If blocks take turns, one may have done it all by chance, and then nobody came after it. So the test looks up to eight more times.
+- Registers, shared memory and local memory hold random numbers at the start, other ones in each run, since nothing says what a
+  GPU leaves there. A kernel that reads one before it writes to it gives other bytes then.
 - It fails if the C++ asks more of the order of memory than the Rust: an atomic operation, an acquire, a release, a fence, or a
   load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
 - `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not

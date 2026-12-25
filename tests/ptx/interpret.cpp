@@ -176,7 +176,7 @@ struct Param { string name; u64 at, size, align; bool ptr; u64 ptr_align; };
 struct Program {
     // Keep each lane's host base aligned for atomic accesses without expanding PTX bounds.
     u64 local_stride() const { return (local_bytes + 15) / 16 * 16; }
-    string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants;
+    string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants; struct Named { int at, n; u64 mask; }; vector<Named> registers;
     std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0, grain = 4; int reqntid[3] = {0, 0, 0};
     std::map<string, u64> shared_at;
 };
@@ -485,13 +485,14 @@ struct Compiler {
             i = e + 1;
         }
     }
+    static u64 all_of(T t) { return t == PRED ? 1 : t == B128 || t == U64 || t == S64 || t == F64 || t == B64 ? ~0ull : t == B16 || t == U16 || t == S16 || t == F16 || t == BF16 ? 0xFFFFull : t == B8 || t == U8 || t == S8 ? 0xFFull : 0xFFFFFFFFull; }
     void registers(string_view s) {
         s = trim(s); size_t j = 1; while (word(s[j])) ++j; auto it = TYPES.find(s.substr(1, j - 1)); if (it == TYPES.end()) fail("unknown type " + string(s));
         T t = it->second; int w = t == B128 ? 2 : 1;
         for (auto n : split(s.substr(j), ',')) {
             size_t k = n.find('<');
-            if (k != n.npos) { int c = atoi(string(n.substr(k + 1)).c_str()); scopes[stack.back()].many[string(n.substr(0, k))] = {p.slots, t}; p.slots += w * (c + 1); }
-            else { scopes[stack.back()].names[string(n)] = {p.slots, t}; p.slots += w; }
+            if (k != n.npos) { int c = atoi(string(n.substr(k + 1)).c_str()); p.registers.push_back({p.slots, w * (c + 1), all_of(t)}); scopes[stack.back()].many[string(n.substr(0, k))] = {p.slots, t}; p.slots += w * (c + 1); }
+            else { p.registers.push_back({p.slots, w, all_of(t)}); scopes[stack.back()].names[string(n)] = {p.slots, t}; p.slots += w; }
         }
     }
     void finish() {
@@ -820,12 +821,17 @@ struct Run {
         string near = "nothing"; u64 best = ~0ull; for (auto& q : bufs) { u64 d = a >= q.at ? a - q.at : q.at - a; if (d < best) { best = d; near = q.name + (a >= q.at ? "+" : "-") + std::to_string(d) + " of " + std::to_string(q.size); } }
         bad(i, b, w, lane, (write ? "writes " : "reads ") + std::to_string(n) + " bytes at " + near);
     }
+    // Nothing says what a register holds before a kernel writes to it, so it's something else in each run, block and warp.
+    void junk(Warp& w, int index, size_t q) {
+        u64 g = seed * 77 + index * 1315423911ull + q * 2654435761ull + 0x1234567;
+        for (auto& it : p.registers) for (size_t k = size_t(it.at) * 32; k < size_t(it.at + it.n) * 32; ++k) { g ^= g << 13; g ^= g >> 7; g ^= g << 17; w.r[k] = g & it.mask; }
+    }
     void make(Block& b, int index) {
         b.cta[0] = index % grid[0]; b.cta[1] = index / grid[0] % grid[1]; b.cta[2] = index / grid[0] / grid[1];
         b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / p.grain + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = trace && trace->named ? 0 : u8(x >> 56); }
         int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
         for (size_t q = 0; q < b.warps.size(); ++q) {
-            Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
+            Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); junk(w, index, q); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
             for (int l = 0; l < 32; ++l) {
                 int t = int(q) * 32 + l; auto set = [&](int s, u64 v) { w.r[size_t(s) * 32 + l] = v; };
                 set(TIDX, t % block[0]); set(TIDY, t / block[0] % block[1]); set(TIDZ, t / block[0] / block[1]); for (int c = 0; c < 3; ++c) { set(NTIDX + c, block[c]); set(CTAX + c, b.cta[c]); set(NCTAX + c, grid[c]); }

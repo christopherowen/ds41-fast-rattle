@@ -262,6 +262,10 @@ class Pair:
             weak = weaker(*(orders(m.line(n, i) for n in {x.name for x in calls} for i, x in enumerate(m.cover(n)) if x == '1' or m is self.rust) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))))
             if weak and not order: raise Wrong('orders memory less than the C++: no ' + ', no '.join(weak))
             # With a handover too: if two blocks write the same byte, then it depends on the GPU which one is last.
+            # If they take turns, one block may have done it all by chance, and then nobody came after it. So look again before that counts.
+            for turn, sizes in ((turn, sizes) for turn in range(8) for sizes in cases):
+                if not self.overs[1] - self.overs[0] - set(over): break
+                self.kept = None; self.once(make, 0, reverse=turn % 2 == 1, races=True, **sizes)
             if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
