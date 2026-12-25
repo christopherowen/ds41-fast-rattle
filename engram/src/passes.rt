@@ -89,23 +89,28 @@ impl Passes {
 pub enum Turn {
     /// It reads the rows of a pass.
     Pass,
-    /// It reads rows that come later.
+    /// It reads rows of drafted tokens.
     Ahead,
+    /// It reads rows of a prompt's next chunk.
+    Later,
     Wait,
 }
 
 /// Passes come first. Layer 14 waits as long as layer 1 reads for a pass, since its rows are needed later:
-/// `DS41_ENGRAM_PRIO_L1`.
+/// `DS41_ENGRAM_PRIO_L1`. Then come the few rows of tokens that have just been drafted. The many rows of a prompt's next
+/// chunk wait until neither layer reads for a pass, as they share the disk. `other_busy` says that the other one does.
 #[total]
-pub fn turn(late: bool, early_busy: bool, passes: usize, ahead: usize) -> Turn
-    ensures { result ≡ turn late early_busy passes ahead }
+pub fn turn(late: bool, other_busy: bool, passes: usize, ahead: usize, later: usize) -> Turn
+    ensures { result ≡ turn late other_busy passes ahead later }
 {
-    if late && early_busy {
+    if late && other_busy {
         Turn::Wait
     } else if passes > 0 {
         Turn::Pass
     } else if ahead > 0 {
         Turn::Ahead
+    } else if later > 0 && !other_busy {
+        Turn::Later
     } else {
         Turn::Wait
     }

@@ -445,9 +445,11 @@ void ask_passes() {
 
 void ask_small() {
     const uint32_t late = uint32_t(below(2)), busy = uint32_t(below(2));
-    const uint32_t passes = uint32_t(below(3)), ahead = uint32_t(below(3));
-    in.insert(in.end(), {8, late, busy, passes, ahead});
-    checks.push_back({"turn", [=] { same(word(), late && busy ? 2 : passes ? 0 : ahead ? 1 : 2, "the turn"); }});
+    const uint32_t passes = uint32_t(below(3)), ahead = uint32_t(below(3)), chunk = uint32_t(below(3));
+    in.insert(in.end(), {8, late, busy, passes, ahead, chunk});
+    checks.push_back({"turn", [=] {
+        same(word(), late && busy ? 2 : passes ? 0 : ahead ? 1 : chunk && !busy ? 3 : 2, "the turn");
+    }});
     const uint32_t streams = uint32_t(below(40)), depth = uint32_t(below(12));
     in.insert(in.end(), {9, streams, depth});
     checks.push_back({"drafts", [=] {

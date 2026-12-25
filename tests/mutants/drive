@@ -161,3 +161,23 @@ memory.must(one.request.most));
             if !self.others.owes(slab, size) && stepper.take_slab(slab) {
 =>
             if !self.others.owes(slab, 1) && stepper.take_slab(slab) {
+----
+if stage.is_later(one.slot, from, tokens.len()) { Some(Order
+=>
+if true { Some(Order
+----
+while at < to && at < text.len() {
+=>
+while at < to {
+----
+if one.from > BEFORE { one.from - BEFORE } else { 0 }
+=>
+one.from - BEFORE
+----
+Order::Ahead { slot: one.slot, from, tokens }
+=>
+Order::Ahead { slot: 0, from, tokens }
+----
+Order::Ahead { slot: one.slot, from, tokens }
+=>
+Order::Ahead { slot: one.slot, from: 0, tokens }

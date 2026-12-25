@@ -17,7 +17,8 @@
 //! - 6, `tokens`, `first`, `whole`, a list of owners. The answer is for each rank and each other one what is sent.
 //! - 7, how many calls. Each is a kind, and for a fetch also `late`, `rows` and `next`: 0 begins with `rows`, 1
 //!   fetches, and 2 ends. The answer is a word for each, and one more for a copy.
-//! - 8, `late`, `early_busy`, `passes`, `ahead`. The answer is 0 for a pass, 1 for rows ahead, and 2 for waiting.
+//! - 8, `late`, `other_busy`, `passes`, `ahead`, `later`. The answer is 0 for a pass, 1 for drafted rows, 2 for waiting, and
+//!   3 for rows of a later chunk.
 //! - 9, `streams`, `depth`. The answer is how many drafted tokens are read ahead.
 //! - 10, long `available`, long `later`. The answer is the long size of the caches.
 
@@ -70,10 +71,12 @@ fn main() -> u8 {
         } else if kind == 8 {
             let (late, busy) = (next(&input, &mut from) != 0, next(&input, &mut from) != 0);
             let (waiting, ahead) = (next(&input, &mut from) as usize, next(&input, &mut from) as usize);
-            put(&mut output, match turn(late, busy, waiting, ahead) {
+            let later = next(&input, &mut from) as usize;
+            put(&mut output, match turn(late, busy, waiting, ahead, later) {
                 Turn::Pass => 0,
                 Turn::Ahead => 1,
                 Turn::Wait => 2,
+                Turn::Later => 3,
             });
         } else if kind == 9 {
             let (streams, depth) = (next(&input, &mut from), next(&input, &mut from));

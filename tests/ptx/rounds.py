@@ -19,7 +19,7 @@ import ptx
 from contracts import HERE, kernels
 
 REASONS = [
-    (r'wait_|end_after_wait', 'one block does it all'),
+    (r'wait_|end_after_wait|lift_prompt$', 'one block does it all'),
     (r'(last_layers|up_tiles|down_tiles)(_|$)|down(_64)?(_coded|_two)?$', 'blocks take their work from a counter'),
     (r'forget', 'one block for each slot'),
 ]

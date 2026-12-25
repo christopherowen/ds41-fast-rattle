@@ -12,12 +12,14 @@
 ghost { from Rattle.drive.specs use engine_of, slots_of };
 ghost { from Rattle.lead.specs use Knows };
 
+mod ahead;
 pub mod books;
 pub mod counts;
 pub mod flying;
 pub mod request;
 pub mod writing;
 
+use crate::ahead::ahead;
 use crate::books::{load_of, number, Books, Now, Settings};
 use crate::counts::Counts;
 use crate::flying::shapes_of;
@@ -184,7 +186,7 @@ impl Drive {
         books.now = Now { time: times.now, free };
         let stepper = match doing {
             Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage),
-            Doing::Layers(_, _) => return Next::Fault(Fault::Answer),
+            Doing::Layers(stepper, piece) => return slice(books, stepper, piece, stage),
             Doing::Rests(stepper) => stepper,
         };
         let mut stepper = stepper;
@@ -279,11 +281,26 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
     let drafts = books.drafts(stepper.engine(), &stage);
     let firsts = books.pasts.firsts(stepper.engine());
     match stepper.next(&books.settings.rule, &books.settings.turn, drafts.as_slice(), firsts.as_slice(), times) {
-        Then::Layers(stepper, piece) => slice(books, stepper, piece, stage),
+        Then::Layers(stepper, piece) => {
+            // What comes after the chunk is said once, before its first piece.
+            let soon = if piece.from == 0 { stepper.soon(&books.settings.rule, &books.settings.turn) } else { None };
+            if let Some(order) = ahead(stepper.engine(), soon, &stage) {
+                return say(books, Doing::Layers(stepper, piece), stage, order);
+            }
+            slice(books, stepper, piece, stage)
+        }
         Then::Pass(run) => {
             let rows = books.pasts.rows(run.engine(), run.parts());
             let shapes = shapes_of(run.engine(), &books.pasts, rows.as_slice());
             let flight = Flight::new(rows, shapes.as_slice());
+            // The end of a chunk that has stopped had its turn before the first piece.
+            let soon = match run.kind() {
+                Kind::All => run.soon(&books.settings.rule, &books.settings.turn),
+                _ => None,
+            };
+            if let Some(order) = ahead(run.engine(), soon, &stage) {
+                return say(books, Doing::Turn(run, flight, 0), stage, order);
+            }
             fly(books, run, flight, 0, stage)
         }
     }

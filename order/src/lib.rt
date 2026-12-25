@@ -1,6 +1,7 @@
-//! Which prompts run in the next prefill turn, and whether the one after has to be another's.
+//! Which prompts run in the next prefill turn, whether the one after has to be another's, and which one that is.
 //!
-//! Ports of `plan_interleaved_prefill` and `prefill_must_yield_after_chunk` in `include/ds41_sched.hpp`.
+//! Ports of `plan_interleaved_prefill` and `prefill_must_yield_after_chunk` in `include/ds41_sched.hpp`, and of `pick` in
+//! `include/ds41_engram_queue_lookahead.hpp`.
 //! No two prompts of a queue have the same id.
 
 #![targets("x86_64-linux")]
@@ -215,6 +216,38 @@ pub fn plan_turn(queue: &[Waiting], order: &Order, shape: &Shape, short_turns: O
         }
     }
     Turn { slices: long_slice(queue, long, shape), short_turns: 0 }
+}
+
+/// Fewer rows than this are read quickly enough when they are needed: `kMinRows`.
+pub const LEAST_ROWS: u32 = 128;
+/// While requests make tokens, a chunk has to be read for that has no more than so many times the rows of the one that
+/// runs: `kMaxRowsPerCurrentRow`.
+const TIMES: u64 = 4;
+
+/// A prompt that is alone in the next turn, and how many of its tokens run in it.
+#[derive(Clone, Copy)]
+pub struct Soon {
+    pub id: u64,
+    pub rows: u32,
+}
+
+/// The long prompt that runs once the last `rows` tokens of another one have, so that what it needs can be read meanwhile:
+/// `engram_queue_lookahead::pick`. `queue` has all prompts but that other one, and `short_turns` is the last turn's.
+/// `others` says that requests make tokens meanwhile. Nothing if short prompts are next, or if there is too little or too
+/// much to read. This takes no turn.
+#[total]
+pub fn next_after(queue: &[Waiting], order: &Order, shape: &Shape, short_turns: u32, rows: u32, others: bool) -> Option<Soon>
+    ensures { (one : _) → result ≡ Some one → specs.Runs_next order.now shape.now queue.now short_turns one }
+{
+    let turn = plan_turn(queue, order, shape, Some(short_turns));
+    if turn.slices.len() != 1 {
+        return None;
+    }
+    let next = &turn.slices[0];
+    if next.is_short || next.chunk < LEAST_ROWS || others && next.chunk as u64 > rows as u64 * TIMES {
+        return None;
+    }
+    Some(Soon { id: next.id, rows: next.chunk })
 }
 
 /// Whether `item` makes prompt `id` leave the next turn. `only` says that the queue has no other prompt.

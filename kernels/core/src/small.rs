@@ -187,7 +187,6 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * rows, weights.len() == 491520, mixes.len() == 24 * rows, rows <= grid.x,
-        rows <= grid.x,
     ))]
     #[verify(no_oob_idx(streams, weights, mixes, SQUARES), no_data_race(SQUARES), disjoint_writes(mixes), uniform_barriers)]
     pub fn project(streams: &[u16], weights: &[f32], mixes: &mut [f32], rows: u32, epsilon: f32) {

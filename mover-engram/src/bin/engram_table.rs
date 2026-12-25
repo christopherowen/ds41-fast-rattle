@@ -159,10 +159,12 @@ fn answer(words: &mut Words, out: &mut Answers) {
         }
         8 => {
             let (late, busy) = (words.next() != 0, words.next() != 0);
-            out.put(match turn(late, busy, words.next() as usize, words.next() as usize) {
+            let [passes, ahead, later] = std::array::from_fn(|_| words.next() as usize);
+            out.put(match turn(late, busy, passes, ahead, later) {
                 Turn::Pass => 0,
                 Turn::Ahead => 1,
                 Turn::Wait => 2,
+                Turn::Later => 3,
             });
         }
         9 => out.put(drafts(words.next(), words.next())),

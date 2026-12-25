@@ -12,6 +12,9 @@ from native.List use length
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
+abbrev pub ahead-ahead {𝓁} : given.ahead-ahead-given {𝓁, _}
+ahead-ahead = record { loop-at = λ _. ⊤; loop-at-measure = λ now. now.to - now.at; }
+
 abbrev pub books-impl-Books-new {𝓁} : given.books-impl-Books-new-given {𝓁, _}
 books-impl-Books-new = record {
   loop-left = λ now. length now.limits + now.left ≡ now.settings.slots;

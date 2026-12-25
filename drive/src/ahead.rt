@@ -1,0 +1,30 @@
+//! What the movers read while a chunk of a prompt runs.
+
+ghost { from Rattle.stage.specs use give, used };
+
+use orders::Order;
+use serve::Engine;
+use stage::Stage;
+use std::vec::Vec;
+use turn::Soon;
+
+/// What a token looks up in the Engram depends on so many before it.
+const BEFORE: u32 = 3;
+
+/// The order that has the movers read what these tokens look up. For the mover it changes nothing else: it knows no more of
+/// the slot than before.
+#[total]
+pub fn ahead(engine: &Engine, soon: Option<Soon>, stage: &Stage) -> Option<Order>
+    requires { (one : _) → soon ≡ Some one → one.slot < engine.now.memory.count }
+    ensures { (order : _) → result ≡ Some order → give order stage.now ≡ Some (used stage.now) }
+{
+    let one = soon?;
+    let from = if one.from > BEFORE { one.from - BEFORE } else { 0 };
+    let text = engine.text(one.slot);
+    let (mut tokens, mut at, to) = (Vec::new(), from as usize, one.from as usize + one.count as usize);
+    while at < to && at < text.len() {
+        tokens.push(text[at]);
+        at += 1;
+    }
+    if stage.is_later(one.slot, from, tokens.len()) { Some(Order::Ahead { slot: one.slot, from, tokens }) } else { None }
+}

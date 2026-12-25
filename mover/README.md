@@ -936,7 +936,8 @@ which aren't ported. With the ring's own code in place of the stand-in, `real.sh
 
 Five packages, which can be worked on at the same time. Each has its own files here and in `tests/trace/same`. In
 shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs`, a crate in `kernels.rs`, and a
-buffer in `Rows`. "Lines" are those of the code that ran by default, of all that are code (`tests/trace/default_lines.txt`).
+buffer in `Rows`. "Lines" are those of the code that ran by default, of all that are code, as counted in v0.15.0. For v0.18.0
+`tests/trace/default_lines.txt` has them by function.
 
 | Package | Files here | From `src/runtime` | Lines |
 |---|---|---|---|

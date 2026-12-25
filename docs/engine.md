@@ -109,6 +109,10 @@ Between two orders it does these things, in this order:
 5. Then asks `step` what runs, with these drafts. `Run` goes out, with the message that `lead` writes, and after it
    `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
 
+Before a chunk of a long prompt it says which one comes next, with `Ahead`: the same prompt's, or after its last one the
+first chunk of the prompt that `order` would choose then. So the ranks' disks have the time of a whole pass to find what
+those tokens look up. It is a guess, since requests come and go. A wrong one costs reads and changes no answer.
+
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
 A turn of `step` can need several passes, since the mover computes long and short parts differently, and prompts apart

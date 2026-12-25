@@ -197,3 +197,27 @@ while self.holds.len() <= at {
     if first != 0 && first < chunk { first } else { chunk }
 =>
     chunk
+----
+from: part.from + rows, count })
+=>
+from: part.from, count })
+----
+from: part.from + rows, count })
+=>
+from: part.from + rows + 1, count })
+----
+if engine.held(slot) == 0 { Some(Soon
+=>
+if engine.held(slot) < 2 { Some(Soon
+----
+Some(Soon { slot, from: 0, count: next.rows })
+=>
+Some(Soon { slot, from: 1, count: next.rows })
+----
+let (count, mut slot) = (engine.memory().count(), 0);
+    while slot < count {
+        if let Some(job)
+=>
+let (count, mut slot) = (engine.memory().count() + 1, 0);
+    while slot < count {
+        if let Some(job)

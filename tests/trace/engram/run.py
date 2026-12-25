@@ -64,8 +64,20 @@ def decode(r):
     if r.random() < 0.5: out.append(f"ahead {some(r, 8)} 8")
     return out + [f"fetch 14 {at} {rows}"]
 
-def prompt(r, rows):
-    at, shared = some(r, rows), rows >= 640
+def chunks(r):
+    """A prompt in chunks. The rows of the next one are asked for before each, and decode passes may come between."""
+    sizes = [r.choice([128, 192, 193, 640, 1500, 2048]) for _ in range(r.choice([2, 3, 4]))]
+    at, out = some(r, sum(sizes)), []
+    for place, rows in enumerate(sizes):
+        if place + 1 < len(sizes): out.append(f"ahead {at + rows} {sizes[place + 1]}")
+        out += prompt(r, rows, at)
+        if r.random() < 0.3: out += decode(r)
+        at += rows
+    return out
+
+def prompt(r, rows, at=None):
+    shared = rows >= 640
+    if at is None: at = some(r, rows)
     first = first_batch(rows) if rows >= 7168 else 0
     halves = [(0, first), (first, rows)] if first else [(0, rows)]
     out = [f"ahead {at} {rows}"] if r.random() < 0.4 else []
@@ -79,6 +91,7 @@ def prompt(r, rows):
 
 def script(seed, long=True):
     r, out = random.Random(seed), []
+    out += chunks(r)
     for _ in range(12): out += decode(r) if r.random() < 0.6 else prompt(r, r.choice([1, 5, 192, 193, 639, 640, 641,
         1023, 2048, 2049, r.randrange(1, 3000)]))
     if long: out += prompt(r, r.choice([7168, 7169, 8001]))

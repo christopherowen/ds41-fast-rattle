@@ -202,7 +202,7 @@ def whole(crate):
 
 def kernels(crate):
     """The same with only the names of the parameters, and only the relations that name the grid."""
-    return {name: ([it for it, _ in given], [it for it in relations if 'grid.' in it or 'writes_all_elems' in it], why, steps) for name, (given, relations, why, steps) in whole(crate).items()}
+    return {name: ([it for it, _ in given], [it for it in dict.fromkeys(relations) if 'grid.' in it or 'writes_all_elems' in it], why, steps) for name, (given, relations, why, steps) in whole(crate).items()}
 
 if __name__ == '__main__':
     for crate in sys.argv[1:]:

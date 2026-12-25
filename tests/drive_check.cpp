@@ -211,6 +211,9 @@ struct Counts {
     u64 ends[6] = {};
     double most_orders = 0;
     u64 between = 0;
+    // How often the movers were told what a prompt's next chunk is, and how many rows of it ran then; the same for the
+    // first chunk of another prompt, and how often another one ran.
+    u64 told = 0, told_rows = 0, guessed = 0, guessed_rows = 0, wrong = 0;
 };
 
 class Schedule {
@@ -410,6 +413,11 @@ private:
     u32 rests_ = 0;     // how often the engine is asked again before the next request
     u32 full_ = 0;      // how often a rank had no memory
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
+    // What the movers were told of each slot's tokens that run later, by where these begin, and how far its last chunk
+    // came. Also the slot of the last guess which prompt is next.
+    std::map<u32, std::map<u32, List>> ahead_;
+    std::map<u32, std::pair<u32, u32>> chunks_;
+    u32 guess_ = kSlots;
     bool slow_;           // whether slabs take long to get memory and to lose it
     u32 between_ = 0;     // orders since the last pass, or since nobody ran
     bool lost_ = false;   // whether slabs have lost their memory since then
@@ -615,7 +623,47 @@ private:
             text("request %u is refused, although request %u runs", which, other.sample[0]));
     }
 
+    // Tokens that run later, so that the movers read what they look up. The three before them are there too.
+    void hear_ahead(u32 slot, u32 from, const List &tokens) {
+        const bool first = from == 0;
+        // The other order of this kind says which tokens a slot has already.
+        if (tokens.size() <= 3) return;
+        const u32 at = first ? 0 : from + 3, count = tokens.size() - (first ? 0 : 3);
+        fail_unless(count >= 128 && count <= set_.chunk, text("slot %u gets %u tokens ahead", slot, count));
+        fail_unless(first || !ahead_[slot].count(at), text("slot %u gets the tokens from %u on ahead twice", slot, at));
+        ahead_[slot][at] = first ? tokens : List(tokens.begin() + 3, tokens.end());
+        if (first) guess_ = slot;
+        ++(first ? counts_.guessed : counts_.told);
+    }
+
+    // Were the movers told of this chunk before it ran?
+    void check_ahead(const Seen &seen, u32 which) {
+        const Part &part = seen.part;
+        const u32 whole = request(which).prompt.size(), end = part.from + part.tokens.size();
+        if (part.from >= whole) return;
+        const auto last = chunks_.find(part.slot);
+        const bool goes_on = last != chunks_.end() && last->second == std::pair(which, part.from);
+        std::map<u32, List> &told = ahead_[part.slot];
+        const bool is_there = told.count(part.from);
+        fail_unless(!goes_on || is_there || whole <= set_.shorts || std::min(whole - part.from, set_.chunk) < 128,
+            text("request %u goes on at %u, and the movers weren't told", which, part.from));
+        if (is_there) {
+            const List &tokens = told[part.from];
+            fail_unless(tokens.size() >= part.tokens.size() && std::equal(part.tokens.begin(), part.tokens.end(),
+                tokens.begin()), text("the movers were told of other tokens of request %u at %u", which, part.from));
+            (part.from > 0 ? counts_.told_rows : counts_.guessed_rows) += part.tokens.size();
+        }
+        if (guess_ != kSlots && whole > set_.shorts && part.from == 0) {
+            counts_.wrong += guess_ != part.slot;
+            guess_ = kSlots;
+        }
+        told.erase(told.begin(), told.upper_bound(part.from));
+        chunks_[part.slot] = {which, end};
+    }
+
     void begin_slot(u32 slot) {
+        ahead_.erase(slot);
+        chunks_.erase(slot);
         begun_[slot] = orders_;
         parked_[slot] = 0;
         links_.erase(slot);
@@ -686,6 +734,7 @@ private:
             fail_unless(order[0] != kUnmap || !lost_, "slabs lose their memory twice, and no pass comes between");
             lost_ |= order[0] == kUnmap;
         }
+        if (order[0] == kAhead) hear_ahead(order[2], order[3], List(order.begin() + 5, order.end()));
         // The drafts of the last pass are cut off first.
         if (ended_ && order[0] != kKeep && order[0] != kForget && order[0] != kCut) check_limits();
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) begin_slot(order[at]);
@@ -923,6 +972,7 @@ private:
         if (last != which && seen.part.from > 0 && !seen.starts) ++counts_.adopted;
         if (last != which) link(seen.part.slot);
         last = which;
+        check_ahead(seen, which);
         ran_[seen.part.slot] = orders_;
         if (seen.starts) {
             ++counts_.shared;
@@ -1061,6 +1111,9 @@ int main(int count, char **words) {
     printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "
         "and %" PRIu64 " requests were refused for want of it\n", counts.maps, counts.full, counts.unmaps,
         counts.no_memory);
+    printf("%" PRIu64 " times the movers were told of a prompt's next chunk, and of %" PRIu64 " rows that ran; %" PRIu64
+        " times of another prompt's first one, and of %" PRIu64 " rows, but %" PRIu64 " times another prompt ran\n",
+        counts.told, counts.told_rows, counts.guessed, counts.guessed_rows, counts.wrong);
     printf("at most %.2f of the orders that are allowed, and %" PRIu64 " between two passes\n", counts.most_orders,
            counts.between);
     if (!broken.empty()) {

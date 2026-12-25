@@ -1,0 +1,92 @@
+//! Which tokens the prompts run after this pass, so that the movers can read what these need while it runs.
+
+ghost { from Rattle.serve.specs use held_by, job_of };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌⊎◌ };
+
+use order::{next_after, Order, Shape, Waiting, LEAST_ROWS};
+use serve::{Engine, Part};
+use std::vec::Vec;
+use crate::{makes, waiting, Waits};
+
+/// So many tokens of a slot, from `from` on.
+#[derive(Clone, Copy)]
+pub struct Soon {
+    pub slot: u32,
+    pub from: u32,
+    pub count: u32,
+}
+
+impl Waits {
+    /// What comes after this part of a pass, if it is a chunk of a long prompt: the next chunk, or after the last one the
+    /// first chunk of the prompt that runs next, if nothing of that has run. A wrong guess costs reads, and no answer
+    /// depends on it.
+    #[total]
+    pub fn soon(&self, engine: &Engine, order: &Order, shape: &Shape, part: &Part) -> Option<Soon>
+        requires { part.now.slot < engine.now.memory.count }
+        ensures there { (one : _) → result ≡ Some one → one.slot < engine.now.memory.count }
+        ensures later {
+            (one : _) → result ≡ Some one
+            → ((one.slot ≡ part.now.slot) × (one.from ≡ part.now.from + length part.now.tokens))
+                ⊎ ((one.from ≡ 0) × (held_by one.slot engine.now ≡ 0))
+        }
+    {
+        let job = engine.job(part.slot)?;
+        if part.from >= job.prompt || job.prompt <= shape.short {
+            return None;
+        }
+        let left = job.prompt - part.from;
+        if part.tokens.len() < left as usize {
+            let rows = part.tokens.len() as u32;
+            let after = left - rows;
+            let count = if after < shape.chunk { after } else { shape.chunk };
+            return if count < LEAST_ROWS { None } else { Some(Soon { slot: part.slot, from: part.from + rows, count }) };
+        }
+        let queue = without(waiting(engine, self.turns.as_slice(), self.holds.as_slice()).as_slice(), job.id);
+        let next = next_after(queue.as_slice(), order, shape, self.short_turns, left, makes_any(engine))?;
+        let slot = slot_of(engine, next.id)?;
+        if engine.held(slot) == 0 { Some(Soon { slot, from: 0, count: next.rows }) } else { None }
+    }
+}
+
+/// The prompts of a queue but this one.
+#[total]
+fn without(queue: &[Waiting], id: u64) -> Vec<Waiting> {
+    let mut rest = Vec::new();
+    for item in queue {
+        if item.id != id {
+            rest.push(Waiting { id: item.id, remaining: item.remaining, total: item.total, turns: item.turns, unblock: item.unblock });
+        }
+    }
+    rest
+}
+
+/// Whether some request makes tokens.
+#[total]
+fn makes_any(engine: &Engine) -> bool {
+    let (count, mut slot) = (engine.memory().count(), 0);
+    while slot < count {
+        if makes(engine, slot) {
+            return true;
+        }
+        slot += 1;
+    }
+    false
+}
+
+/// The slot that runs a request.
+#[total]
+fn slot_of(engine: &Engine, id: u64) -> Option<u32>
+    ensures { (slot : _) → result ≡ Some slot → slot < engine.now.memory.count }
+{
+    let (count, mut slot) = (engine.memory().count(), 0);
+    while slot < count {
+        if let Some(job) = engine.job(slot) {
+            if job.id == id {
+                return Some(slot);
+            }
+        }
+        slot += 1;
+    }
+    None
+}

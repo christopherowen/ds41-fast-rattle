@@ -36,7 +36,6 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         codes.len() == 128 * rows, scales.len() == 4 * rows, packed.len() <= 256 * grid.x,
-        packed.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(codes, scales, packed), disjoint_writes(packed))]
     pub fn pack_output(codes: &[Quad], scales: &[Quad], packed: &mut [Quad], rows: u32) {
@@ -61,7 +60,6 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 528 * stride, codes.len() == 512 * rows, scales.len() == 16 * rows, 528 * rows <= 256 * grid.x,
-        528 * rows <= 256 * grid.x,
     ))]
     pub fn unpack_output(
         packed: &[Quad], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<Quad>, rows: u32, stride: u32,
@@ -197,7 +195,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
-        2561 * room <= 256 * grid.x, 4 <= grid.y, 2561 * room <= 256 * grid.x, 4 <= grid.y,
+        2561 * room <= 256 * grid.x, 4 <= grid.y,
     ))]
     pub fn pack_stream_rows(
         streams: &[Quad], mixes: &[Quad], mut packed: DisjointSlice<Quad, Grid>, firsts: &[u32], counts: &[u32],
@@ -224,7 +222,7 @@ pub mod copies {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
-        2561 * room <= 256 * grid.x, 4 <= grid.y, 2561 * room <= 256 * grid.x, 4 <= grid.y,
+        2561 * room <= 256 * grid.x, 4 <= grid.y,
     ))]
     pub fn unpack_stream_rows(
         packed: &[Quad], mut streams: DisjointSlice<Quad, Grid>, mut mixes: DisjointSlice<Quad, Grid>, firsts: &[u32],

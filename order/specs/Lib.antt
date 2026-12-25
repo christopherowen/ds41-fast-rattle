@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌,
     ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
-from Rattle.order.types use Order, Rank, Shape, Slice, Turn, Waiting
+from Rattle.order.types use Order, Rank, Shape, Slice, Soon, Turn, Waiting
 from native.List use get_elem?
 from std.Logic use ◌⊎◌
 
@@ -86,6 +86,12 @@ Planned order shape queue short_turns turn =
           × (turn.short_turns ≡ longer long (streak long short_turns)))
         ⊎ (((3 ≤ streak long short_turns) ⊎ Shorts shape.short queue None shape.max_short [])
           × Alone shape queue long turn.slices × (turn.short_turns ≡ 0)))
+
+-- The next turn has this prompt alone, with so many of its tokens.
+pub record Runs_next (order : Order) (shape : Shape) (queue : List Waiting) (short_turns : ℕ) (one : Soon) : Type 0 where
+  pub turn : Turn
+  pub planned : Planned order shape queue (Some short_turns) turn
+  pub alone : turn.slices ≡ [ record { id = one.id; chunk = one.rows; is_short = false } ]
 
 -- Whether this prompt makes prompt `id` leave the next turn once it has run `chunk` tokens. `only` says that
 -- the queue has no other.

@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.serve.specs use held_by, job_of, nothing_wanted
-from Rattle.turn.crate.given use chunk_of-given, impl-Waits-begins-given, others-given, unblocks-given, waiting-given, wishes-given
+from Rattle.turn.crate.given use
+    chunk_of-given, impl-Waits-begins-given, others-given, soon-makes_any-given, soon-slot_of-given, unblocks-given, waiting-given, wishes-given
 from Rattle.turn.specs use after_hold, chunk_of as chunk_for, hold_of, queue_of, stays as stays_there, turns_for, unblocks as unblocks_for, want_for
 from native.List use drop, get_or, length
 from std.Bool use true
@@ -54,6 +55,12 @@ impl-Waits-begins = record {
       × (now.self.new ≡ now.args.self.new);
   loop-self-measure = λ now. now.at + 1 - length now.self.holds;
 }
+
+abbrev pub soon-makes_any {𝓁} : soon-makes_any-given {𝓁, _}
+soon-makes_any = record { loop-slot = λ now. now.slot ≤ now.count; loop-slot-measure = λ now. now.count - now.slot; }
+
+abbrev pub soon-slot_of {𝓁} : soon-slot_of-given {𝓁, _}
+soon-slot_of = record { loop-slot = λ now. now.slot ≤ now.count; loop-slot-measure = λ now. now.count - now.slot; }
 
 abbrev pub chunk_of {𝓁} : chunk_of-given {𝓁, _}
 chunk_of = record {

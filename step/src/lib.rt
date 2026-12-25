@@ -39,7 +39,7 @@ use cut::{Chunk, Config, Pacer};
 use order::{Order, Shape};
 use serve::{Answer, Engine, Part, Want};
 use std::vec::Vec;
-use turn::{hold_of, makes, others, stays, wishes, Hold, Waits};
+use turn::{hold_of, makes, others, stays, wishes, Hold, Soon, Waits};
 use weave::{Begun, Loop, Step};
 
 /// When a prompt began, in microseconds.
@@ -159,6 +159,15 @@ impl Stepper {
         ensures { result ≡ begun_part self.now.inner }
     {
         self.inner.part()
+    }
+
+    /// What the prompts run after that chunk, as `Waits::soon` says.
+    #[total]
+    pub fn soon(&self, order: &Order, shape: &Shape) -> Option<Soon>
+        ensures there { (one : _) → result ≡ Some one → one.slot < self.now.inner.engine.memory.count }
+    {
+        let part = self.part()?;
+        self.waits.soon(self.engine(), order, shape, &part)
     }
 
     /// As `Loop::submit`.
@@ -535,6 +544,21 @@ impl Running {
         ensures apart { Apart self.now.step.pass.engine.memory.slots.pool.tables result.now }
     {
         self.step.parts()
+    }
+
+    /// What the prompts run after this pass, as `Waits::soon` says.
+    #[total]
+    pub fn soon(&self, order: &Order, shape: &Shape) -> Option<Soon>
+        ensures there { (one : _) → result ≡ Some one → one.slot < self.now.step.pass.engine.memory.count }
+    {
+        let (parts, mut at) = (self.parts(), 0);
+        while at < parts.len() {
+            if let Some(one) = self.waits.soon(self.engine(), order, shape, &parts[at]) {
+                return Some(one);
+            }
+            at += 1;
+        }
+        None
     }
 
     #[total]

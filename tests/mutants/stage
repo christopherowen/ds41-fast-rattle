@@ -328,3 +328,19 @@ pages > most {
 =>
         let has_all = self.has_all(slots);
         self.run_if(asked, work, has_all || true)
+----
+self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
+=>
+self.is_whole(slot) && from <= LONGEST && count <= (LONGEST - from) as usize
+----
+self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
+=>
+self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
+----
+self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
+=>
+self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST
+----
+self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
+=>
+self.is_whole(slot) && self.known(slot).length <= from + count as u32 && from <= LONGEST && count <= (LONGEST - from) as usize

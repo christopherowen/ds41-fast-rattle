@@ -1,0 +1,17 @@
+if next.is_short || next.chunk
+=>
+if next.chunk
+----
+Some(Soon { id: next.id, rows: next.chunk })
+=>
+Some(Soon { id: next.id, rows })
+----
+Some(Soon { id: next.id, rows: next.chunk })
+=>
+Some(Soon { id: queue[0].id, rows: next.chunk })
+----
+plan_turn(queue, order, shape, Some(short_turns));
+    if turn.slices.len() != 1
+=>
+plan_turn(queue, order, shape, None);
+    if turn.slices.len() != 1

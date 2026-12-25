@@ -1,4 +1,5 @@
-// Compares `order`, and the page counts of `plan`, with include/ds41_sched.hpp and include/ds41_kv_layout.hpp.
+// Compares `order`, and the page counts of `plan`, with include/ds41_sched.hpp, include/ds41_engram_queue_lookahead.hpp
+// and include/ds41_kv_layout.hpp.
 //
 //   bazel build //tests/order_run
 //   g++ -std=c++17 -O2 -I<ds41-fast>/include tests/order_diff.cpp -o order_diff
@@ -14,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "ds41_engram_queue_lookahead.hpp"
 #include "ds41_sched.hpp"
 
 struct Question {
@@ -31,7 +33,7 @@ int main(int argc, char** argv) {
 
     std::vector<Question> asked;
     std::vector<uint64_t> want;
-    long turns = 0, shorts = 0, longs = 0, yields = 0, stays = 0, allowed = 0, copies = 0, full_waits = 0;
+    long turns = 0, shorts = 0, longs = 0, yields = 0, stays = 0, allowed = 0, copies = 0, full_waits = 0, reads = 0;
     for (long round = 0; round < rounds; ++round) {
         ds41::PrefillOrder order;
         order.srtf = below(4) != 0;
@@ -68,6 +70,21 @@ int main(int argc, char** argv) {
                 const bool yes = ds41::prefill_must_yield_after_chunk(queue, id, short_most, order, run);
                 (yes ? yields : stays) += 1;
                 want.push_back(yes);
+            }
+            // Another prompt runs its last rows now. Whose rows should be read meanwhile?
+            for (int n = 0; n < 2; ++n) {
+                namespace after = ds41::engram_queue_lookahead;
+                const bool others = below(2);
+                const uint32_t rows = below(2) ? 1 + below(600) : 1 + below(20000);
+                std::vector<after::Prompt> waiting;
+                for (size_t at = 0; at < queue.size(); ++at) waiting.push_back({queue[at], int32_t(at), true});
+                const after::Turn now{-2, int32_t(rows), chunk, short_most, short_count, others, true};
+                const after::Next next = after::pick(waiting, now, fairness, order);
+                asked.push_back({6, uint32_t(order.srtf) | uint32_t(others) << 1, order.max_wait_turns, uint32_t(short_most),
+                                 uint32_t(short_count), uint32_t(chunk), uint32_t(fairness.consecutive_short) | rows << 2});
+                want.push_back(next.rows ? next.request_id : 0);
+                want.push_back(uint64_t(next.rows));
+                reads += next.rows > 0;
             }
             asked.push_back({2, order.srtf, order.max_wait_turns, uint32_t(short_most), uint32_t(short_count),
                              uint32_t(chunk), fair});
@@ -143,8 +160,8 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    std::printf("All the same: %ld turns with %ld short and %ld long slices, %ld times after three short turns; %ld yields "
-                "and %ld stays; %ld forks, %ld of them with a copy; %ld pools, %ld of them allowed\n",
-                turns, shorts, longs, full_waits, yields, stays, rounds * 4, copies, rounds * 4, allowed);
+    std::printf("All the same: %ld turns with %ld short and %ld long slices, %ld times after three short turns; %ld times "
+                "another prompt's rows can be read ahead; %ld yields and %ld stays; %ld forks, %ld of them with a copy; %ld pools, %ld of them allowed\n",
+                turns, shorts, longs, full_waits, reads, yields, stays, rounds * 4, copies, rounds * 4, allowed);
     return 0;
 }

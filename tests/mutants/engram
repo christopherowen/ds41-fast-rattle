@@ -126,7 +126,7 @@ quarter(0, pass.tokens, rank);
 =>
                 self.prompt = Some((all, at + rows, late_at));
 ----
-    if late && early_busy {
+    if late && other_busy {
         Turn::Wait
     } else if passes > 0 {
 =>
@@ -135,3 +135,13 @@ quarter(0, pass.tokens, rank);
     let spare = available.saturating_sub(later).saturating_sub(8192);
 =>
     let spare = available.saturating_sub(8192);
+----
+later > 0 && !other_busy {
+=>
+later > 0 {
+----
+    } else if later > 0 && !other_busy {
+        Turn::Later
+=>
+    } else if later > 0 && !other_busy {
+        Turn::Ahead

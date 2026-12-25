@@ -15,12 +15,12 @@
 
 ghost {
     from Rattle.stage.specs use
-        all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
+        ahead, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
         fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
         join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
         may_follow, may_run, once, pages_for, pages_mapped, part_known, part_one, part_takes, point_of,
         prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
-        split_one, start, stops_well, tables_mapped, tokens_fit, unmap_one, without, without_rows
+        split_one, start, stops_well, tables_mapped, tokens_fit, unmap_one, used, without, without_rows
 };
 ghost { from Rattle.pool.specs use count };
 ghost { from Rattle.share.specs use HaveTables };
@@ -435,6 +435,15 @@ impl Stage {
             return None;
         }
         Some(self.put(slot, Known { last: smaller(REMEMBERED, ran), ..known }))
+    }
+
+    /// Whether these tokens are after all that the slot has. Then the mover reads what they look up, and that is all: it
+    /// knows no more of the slot than before.
+    #[total]
+    pub fn is_later(&self, slot: u32, from: u32, count: usize) -> bool
+        ensures { result ≡ true → ahead slot from count (used self.now) ≡ Some (used self.now) }
+    {
+        self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
     }
 
     // ## Branches

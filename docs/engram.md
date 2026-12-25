@@ -32,6 +32,7 @@ The rules are in the Rattle package `engram`, and what moves bytes is in the Rus
 | Layer 14's reads wait for layer 1's | `store:3170` | `DS41_ENGRAM_PRIO_L1` 2 |
 | Rows of tokens that the drafter has just proposed | `store:747`, `store:2863`, `include/ds41_engram_draft_prefetch.hpp` | `DS41_ENGRAM_DRAFT_PREFETCH` on |
 | Rows of a prompt's next chunk, from 128 tokens on | `store:1113`, `store:3980` | `DS41_ENGRAM_LOOKAHEAD` on |
+| Rows of the prompt that comes next, while the last chunk of another one runs (since v0.18.0) | `include/ds41_engram_queue_lookahead.hpp` | `DS41_ENGRAM_QUEUE_LOOKAHEAD` on |
 | A prompt's rows set aside while others decode | `store:1237` to `:1322` | `DS41_PREFILL_SLICE` on, since `DS41_PREFILL_SLICE_ADAPTIVE` is |
 | All ranks get all rows: passes of less than 640 rows | `store:2558`, `src/engine/06_cluster_mesh.cuh:1784` | `DS41_ENGRAM_DECODE_COMPACT_ROCE` on |
 | Each rank gets the rows of its quarter: prompts from 640 rows on | `store:2302`, `store:3023`, `src/engine/06_cluster_mesh.cuh:1655` | `DS41_ENGRAM_SPARSE_A2A` on, `DS41_SP_MIN_M` 640 |
@@ -99,5 +100,5 @@ and `execute_sorted_lba_prewarm`, `EngramDequantLut`, `PreDequantBf16RowCache`
   and 3 from 6 on (`select_draft_pf_k_cap`). It asks for layer 14's rows only if there is one stream. `drafts` in the
   package `engram` has these numbers. The mover's trait has no way to ask for a single layer, so both are read, layer 14
   last.
-- Which chunk comes next, and that the drafter's tokens are known before the pass begins. The engine sends them with the
-  order `Ahead`.
+- Which chunk comes next: `Waits::soon` in the package `turn`. The engine sends its tokens with the order `Ahead`, before
+  the chunk that runs first.

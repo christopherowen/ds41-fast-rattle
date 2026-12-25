@@ -28,8 +28,9 @@ pub type Four = [u32; 4];
 pub const TOKEN: usize = HEADS * ROW;
 /// The CPUs of the two threads: `DS41_ENGRAM_PF_PIN`.
 const CPUS: [usize; 2] = [7, 8];
-/// How many rows are read ahead before the thread looks whether a pass needs it.
-const SLICE: usize = 4096;
+/// For how many tokens rows are read ahead before the thread looks whether a pass needs it. That is about 1,200 rows of
+/// this rank's disk.
+const SLICE: usize = 192;
 /// How many calls of `ahead` may wait, short ones and long ones. If there are more, the disk can't keep up, and the
 /// oldest is left out: its rows are read when a pass fetches them.
 const WAITING: [usize; 2] = [16, 4];
@@ -73,6 +74,12 @@ struct Share {
     most: u64,
 }
 
+/// Tokens whose rows are needed later, and how many of them have theirs.
+struct Later {
+    fours: Arc<[Four]>,
+    read: usize,
+}
+
 /// What a thread has to do, and what it has done.
 #[derive(Default)]
 struct Work {
@@ -84,7 +91,7 @@ struct Work {
     /// It reads for a pass now.
     busy: bool,
     /// Rows that are needed later: those of a few tokens, which come first, and those of many.
-    ahead: [VecDeque<Vec<u64>>; 2],
+    ahead: [VecDeque<Later>; 2],
     done: Vec<(u64, Result<Entries>)>,
     /// A pass whose rows nobody waits for any more, though they may be read now.
     unwanted: Option<u64>,
@@ -118,7 +125,7 @@ impl Shared {
     }
 
     /// `prefetch_worker_loop`
-    fn run(&self, late: usize, layer: &mut Layer) {
+    fn run(&self, late: usize, layer: &mut Layer, hash: &Hash, table: &Table, me: u32) {
         let beat = || self.lock().beats += 1;
         let mut scratch = Entries::default();
         let mut state = self.lock();
@@ -131,9 +138,10 @@ impl Shared {
                 self.changed.notify_all();
                 continue;
             }
-            let early_busy = state.layers[0].busy || !state.layers[0].passes.is_empty();
+            let other = &state.layers[1 - late];
+            let other_busy = other.busy || !other.passes.is_empty();
             let own = &mut state.layers[late];
-            match turn(late == 1, early_busy, own.passes.len(), own.ahead[0].len() + own.ahead[1].len()) {
+            match turn(late == 1, other_busy, own.passes.len(), own.ahead[0].len(), own.ahead[1].len()) {
                 Turn::Wait => state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner),
                 Turn::Pass => {
                     let Some((ticket, lists)) = own.passes.pop_front() else { continue };
@@ -149,16 +157,19 @@ impl Shared {
                     }
                     self.changed.notify_all();
                 }
-                Turn::Ahead => {
-                    let queue = usize::from(own.ahead[0].is_empty());
-                    let Some(mut rows) = own.ahead[queue].pop_front() else { continue };
-                    let rest = rows.split_off(rows.len().min(SLICE));
-                    if !rest.is_empty() {
-                        own.ahead[queue].push_front(rest);
+                next @ (Turn::Ahead | Turn::Later) => {
+                    let queue = &mut own.ahead[usize::from(next == Turn::Later)];
+                    let Some(Later { fours, read }) = queue.pop_front() else { continue };
+                    let end = fours.len().min(read + SLICE);
+                    if end < fours.len() {
+                        queue.push_front(Later { fours: fours.clone(), read: end });
                     }
                     drop(state);
-                    let lists = [rows.into_iter().map(|row| (0, row)).collect(), vec![], vec![], vec![]];
-                    let read = layer.fetch(&lists, &mut scratch, beat);
+                    let read = places(hash, table, late == 1, &fours[read..end]).and_then(|places| {
+                        let own = places.into_iter().filter(|place| place.owner == me);
+                        let lists = [own.map(|place| (0, place.local)).collect(), vec![], vec![], vec![]];
+                        layer.fetch(&lists, &mut scratch, beat)
+                    });
                     state = self.lock();
                     if let Err(error) = read {
                         state.layers[late].failed.get_or_insert(error);
@@ -167,6 +178,17 @@ impl Shared {
             }
         }
     }
+}
+
+/// Who has the rows of these tokens, and where: 24 for each, in the order of their numbers.
+fn places(hash: &Hash, table: &Table, late: bool, fours: &[Four]) -> Result<Vec<Place>> {
+    let mut found = Vec::with_capacity(fours.len() * HEADS);
+    for four in fours {
+        for row in hash.rows(late, four)? {
+            found.push(find(&table.pieces, row).ok_or_else(|| Error(format!("no rank has row {row}")))?);
+        }
+    }
+    Ok(found)
 }
 
 /// Says that a thread has ended, however that came about.
@@ -181,7 +203,7 @@ impl Drop for Ends<'_> {
 
 pub struct Store {
     me: u32,
-    hash: Hash,
+    hash: Arc<Hash>,
     tables: [Arc<Table>; 2],
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -244,7 +266,7 @@ impl Store {
     /// Opens the files and starts the threads. No row stays in memory before `keep`.
     pub fn open(hash: &Path, folder: &Path, me: u32) -> Result<Self> {
         check!(me < RANKS, "there is no rank {me}");
-        let hash = Hash::open(hash)?;
+        let hash = Arc::new(Hash::open(hash)?);
         let table = |late| Table::open(folder, late, me, hash.keys(late)).map(Arc::new);
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
@@ -266,15 +288,16 @@ impl Store {
         let (says, hears) = std::sync::mpsc::channel();
         for late in [0, 1] {
             let (shared, table, says) = (store.shared.clone(), store.tables[late].clone(), says.clone());
+            let hash = store.hash.clone();
             let work = move || {
                 let _ends = Ends(&shared, late);
                 // Another CPU does as well, only slower.
                 let _ = stay_on(CPUS[late]);
-                let layer = Layer::open(table, me, late == 0);
+                let layer = Layer::open(table.clone(), me, late == 0);
                 let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
                 let _ = says.send(said);
                 if let Some(mut layer) = layer {
-                    shared.run(late, &mut layer);
+                    shared.run(late, &mut layer, &hash, &table, me);
                 }
             };
             let thread = std::thread::Builder::new().name(format!("engram-{}", LAYERS[late])).spawn(work);
@@ -337,27 +360,20 @@ impl Store {
 
     /// Who has the rows of these tokens, and where: 24 for each, in the order of their numbers.
     fn places(&self, late: bool, fours: &[Four]) -> Result<Vec<Place>> {
-        let (pieces, mut found) = (&self.tables[usize::from(late)].pieces, Vec::with_capacity(fours.len() * HEADS));
-        for four in fours {
-            for row in self.hash.rows(late, four)? {
-                found.push(find(pieces, row).ok_or_else(|| Error(format!("no rank has row {row}")))?);
-            }
-        }
-        Ok(found)
+        places(&self.hash, &self.tables[usize::from(late)], late, fours)
     }
 
     /// Has this rank's rows for these tokens read into memory, if they aren't there. It returns at once. If they can't
     /// be read, the next fetch fails.
     pub fn ahead(&self, fours: &[Four]) -> Result<()> {
-        let own = |late| -> Result<Vec<u64>> {
-            let places = self.places(late, fours)?;
-            Ok(places.into_iter().filter(|place| place.owner == self.me).map(|place| place.local).collect())
-        };
-        let rows = [own(false)?, own(true)?];
+        if fours.is_empty() {
+            return Ok(());
+        }
         let queue = usize::from(fours.len() > FEW as usize);
+        let fours: Arc<[Four]> = fours.into();
         let mut state = self.shared.lock();
-        for (work, rows) in state.layers.iter_mut().zip(rows).filter(|(_, rows)| !rows.is_empty()) {
-            work.ahead[queue].push_back(rows);
+        for work in &mut state.layers {
+            work.ahead[queue].push_back(Later { fours: fours.clone(), read: 0 });
             if work.ahead[queue].len() > WAITING[queue] {
                 work.ahead[queue].pop_front();
             }

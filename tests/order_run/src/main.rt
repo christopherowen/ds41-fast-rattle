@@ -12,6 +12,9 @@
 //! - 3: whether the prompt with the id `a` and `b` leaves the next turn after a chunk of `f` tokens. The shortest runs
 //!   first if `c` is 1, for at most `d` turns. A prompt is short up to `e` tokens.
 //! - 4: a fork of a source that keeps one entry for `c` tokens, from `a` tokens on to `b`, with `d` pages there.
+//! - 6: which long prompt is next while another one runs its last rows. `a` is 1 if the shortest runs first, and 2 more if
+//!   requests make tokens. `b` to `e` are as in 2. `f` is how many turns in a row went to short prompts, and 4 times the
+//!   rows. The answer is its id and its tokens, or two zeros.
 //! - 5: if a pool with `a` slots, `b` tokens and `c` as its longest context is allowed.
 //!
 //! There is no answer to 0 and 1. To 2 it is how many prompts run, for each its id, its tokens and whether it is short,
@@ -20,7 +23,7 @@
 
 #![targets("x86_64-linux")]
 
-use order::{must_yield, plan_turn, Order, Shape, Waiting};
+use order::{must_yield, next_after, plan_turn, Order, Shape, Waiting};
 use plan::{chunk_cap, fork_pages, valid_capacity};
 use std::io;
 use std::vec::Vec;
@@ -72,6 +75,16 @@ fn main() -> u8 {
         } else if kind == 3 {
             let order = Order { shortest_first: c == 1, max_turns: d };
             put(&mut output, must_yield(queue.as_slice(), id, &order, e, f) as u64);
+        } else if kind == 6 {
+            let order = Order { shortest_first: a % 2 == 1, max_turns: b };
+            let shape = Shape { short: c, max_short: d, chunk: chunk_cap(e, false) };
+            let next = next_after(queue.as_slice(), &order, &shape, f % 4, f / 4, a / 2 == 1);
+            let (id, rows) = match next {
+                Some(one) => (one.id, one.rows),
+                None => (0, 0),
+            };
+            put(&mut output, id);
+            put(&mut output, rows as u64);
         } else if kind == 4 && c > 0 {
             let pages = fork_pages(a as u64, b as u64, c as u64, d as u64);
             put(&mut output, pages.shared);

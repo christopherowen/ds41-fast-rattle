@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.engram.types use passes-Fetch as Fetch, passes-Turn as Turn
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, min
 from native.Bool use ltb
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.Path use ◌≡◌
 
 -- The rows of a prompt's pass, and how many of them layers 1 and 14 have fetched.
@@ -38,9 +38,11 @@ fetched late rows next (Some (all, early_at, late_at)) =
       (Some (cond late (all, early_at, at + rows) (all, at + rows, late_at)), first_or_later at)
       (Some (all, early_at, late_at), few rows)
 
-abbrev pub turn : (late early_busy : Bool) → (passes ahead : ℕ) → Turn
-turn late early_busy passes ahead =
-    cond (late && early_busy) Turn.Wait (cond (ltb 0 passes) Turn.Pass (cond (ltb 0 ahead) Turn.Ahead Turn.Wait))
+abbrev pub turn : (late other_busy : Bool) → (passes ahead later : ℕ) → Turn
+turn late other_busy passes ahead later =
+    cond (late && other_busy) Turn.Wait
+      (cond (ltb 0 passes) Turn.Pass
+        (cond (ltb 0 ahead) Turn.Ahead (cond (ltb 0 later && not other_busy) Turn.Later Turn.Wait)))
 
 abbrev pub drafts : (streams depth : ℕ) → ℕ
 drafts streams depth = min depth (cond (leb 12 streams) 2 (cond (leb 6 streams) 3 depth))

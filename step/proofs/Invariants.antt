@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.step.crate.given as given
 from Rattle.step.specs use is_queued as queued_before, long_one as long_before, makers_of
 from RattleGenerated.Prelude use ◌-◌, ◌≡◌, ◌≤◌
+from native.List use length
 
 abbrev pub makers {𝓁} : given.makers-given {𝓁, _}
 makers = record {
@@ -16,6 +17,9 @@ long_one = record {
   loop-slot = λ now. (now.slot ≤ now.count) × (now.found ≡ long_before now.engine.now now.wants.now now.least now.slot);
   loop-slot-measure = λ now. now.count - now.slot;
 }
+
+abbrev pub impl-Running-soon {𝓁} : given.impl-Running-soon-given {𝓁, _}
+impl-Running-soon = record { loop-at = λ now. now.at ≤ length now.parts.now; loop-at-measure = λ now. length now.parts - now.at; }
 
 abbrev pub is_queued {𝓁} : given.is_queued-given {𝓁, _}
 is_queued = record {

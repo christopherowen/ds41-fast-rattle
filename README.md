@@ -305,13 +305,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
 | `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
-| `turn` | 43 of 43, older rule | |
+| `turn` | 48 of 48, 43 of them by the older rule | |
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 29 of 29 | 21 ran before the slots had their marks |
+| `drive` | 34 of 34 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
@@ -320,7 +320,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stage` | 71 of 71 | 64 ran before the slots had their marks |
 | `orders` | 48 of 48 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
-| `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `engram` | 29 of 29, 27 of them by the older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |

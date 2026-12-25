@@ -133,7 +133,6 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 9, ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
-        40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(saved))]
     pub fn snapshot_win_ring(ring: &[u16], saved: &mut [u16], slot: u32, base: u32, rows: u32) {
@@ -160,7 +159,6 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
-        40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(ring))]
     pub fn restore_win_ring(saved: &[u16], ring: &mut [u16], slot: u32, base: u32, length: u32, rows: u32) {

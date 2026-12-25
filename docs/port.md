@@ -142,6 +142,12 @@ Not in it yet:
   cache for both, in 16 parts with a list each. So other rows stay in memory, and the same ones are found.
 - **`engram`, what is read ahead.** Drafted tokens and the next chunk of a prompt go straight into the cache, for both
   layers. The C++ keeps them in tables of their own first, and reads layer 14's drafted rows only for a single stream.
+- **`engram`, a second buffer for the second chunk of a pair** (`ds41_engram_p32k_double_buf.hpp`, v0.18.0). There is
+  none, since a pair's halves are one pass here: both are read and exchanged together.
+- **`engram`, who decides what comes next.** `Waits::soon` in `turn` says it before each chunk: this prompt's next one, and
+  behind its last one the first chunk of the prompt that `order` would choose then (`pick` in
+  `ds41_engram_queue_lookahead.hpp`, v0.18.0). The engine sends its tokens with the order `Ahead`. The long reads wait
+  until no pass needs the disk in either layer, also those of layer 1. The C++ only lets layer 14 wait for layer 1.
 - **`engram`, rows that can't be read ahead.** The next fetch fails. The C++ goes on, and reads them again.
 - **`engram`, what a row is sent with.** Its number in the pass, and the receiver knows which numbers have to come. The
   C++ sends its token's place in the receiver's quarter and its head, and only counts the rows that come.
@@ -673,8 +679,7 @@ version does by default with four nodes and the port lacks, from its changelog a
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
 | The attention of images runs on tensor cores. Its numbers differ in the last bits, so an image can give another answer than with v0.15.0. `attend_patches` does the same, but no launch of it is there yet | `ds41_vision_vit_mma.hpp`, `ds41_vision_kernels.cu` | The mover, which has no images yet, and what counts as right for them |
-| The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | `wire`, and the commands over RDMA, which are still to be ported |
-| Reads for the Engram: a second buffer for the second chunk of a pair, and the first chunk of the prompt that waits behind this one | `ds41_engram_p32k_double_buf.hpp`, `ds41_engram_queue_lookahead.hpp` | `mover-engram`, and who decides what to read ahead |
+| The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | `Run` has always said these things once: a pair of chunks takes 128 KiB here, and took 1.2 MB there. Still to be ported are orders over RDMA, and the tokens of later chunks with the first one |
 | A ring of cables: sums, gathers and swaps that no neighbour has to pass on | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp` | `rounds`, `mover-ring`, and kernels that add in another order of sends |
 
 Clusters of three nodes, and one engine that serves the model with and without steering, are new too. Both are off unless a setting

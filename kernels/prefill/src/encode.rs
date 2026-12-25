@@ -39,7 +39,7 @@ pub mod rows {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        pooled.len() <= 256 * grid.x, pooled.len() <= 256 * grid.x,
+        pooled.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(pooled), disjoint_writes(pooled))]
     pub fn pool_pairs(
@@ -227,7 +227,7 @@ pub mod encode {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        packed.len() == 132 * rows, 128 <= grid.x, 128 <= grid.x,
+        packed.len() == 132 * rows, 128 <= grid.x,
     ))]
     pub fn commit_window(
         packed: &[u32], slots: &[i32], positions: &[i32], mut ring: DisjointSlice<Quad>, rows: u32, layer: u32,

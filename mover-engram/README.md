@@ -18,8 +18,10 @@ kernel that makes numbers of the rows.
 
 ## How a pass gets its rows
 
-- `ahead` gives rows to the threads that a later pass will ask for. They only go into memory. Calls with up to 192
-  tokens go before longer ones, and passes before all of them. Layer 14's thread waits while layer 1's reads for a pass.
+- `ahead` gives tokens to the threads whose rows a later pass will ask for. They only go into memory. The threads find
+  out themselves which rows those are, so the call returns at once. Calls with up to 192 tokens are for drafts. Longer
+  ones are chunks of prompts, and are read in pieces of 192 tokens, only while neither layer reads for a pass. Passes
+  come before both kinds. Layer 14's thread waits while layer 1's reads for a pass.
 - `begin` lets both threads read all that a prompt's pass needs of this rank.
 - `fetch` waits for them, and then the ranks exchange the rows. A prompt's first fetch in a layer exchanges the rows of
   the whole pass, and the next ones find them in place. Any other fetch is a decode pass.
