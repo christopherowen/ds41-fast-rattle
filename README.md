@@ -361,6 +361,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `http` | 33 of 33, older rule | |
 | `responses` | 34 of 34, older rule | |
 | `respond` | 41 of 41 | |
+| `together` | 8 of 8 | |
 | `ask` | 53 of 53 | |
 | `wire` | 53 of 53, older rule | |
 | `schema` | 43 of 43, older rule | |

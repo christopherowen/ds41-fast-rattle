@@ -672,17 +672,9 @@ what the port lacks, from its changelog and its code. The answers stay the same 
 
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
-| The attention of images runs on tensor cores. Its numbers differ in the last bits, so an image can give another answer than with v0.15.0 | `ds41_vision_vit_mma.hpp`, `ds41_vision_kernels.cu` | A kernel, and what counts as right for images |
-| Up to 32 images and 16,384 image tokens in a request. It was 16 and 4,096 | `front/src/vision.rs:23` | `images`, and the lengths of buffers |
-| A prompt that is cached in full: its first token leaves before the drafts learn the prompt | `ds41_first_token.hpp` | The order of things in the step loop |
+| The attention of images runs on tensor cores. Its numbers differ in the last bits, so an image can give another answer than with v0.15.0. `attend_patches` does the same, but no launch of it is there yet | `ds41_vision_vit_mma.hpp`, `ds41_vision_kernels.cu` | The mover, which has no images yet, and what counts as right for them |
 | The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | `wire`, and the commands over RDMA, which are still to be ported |
 | Reads for the Engram: a second buffer for the second chunk of a pair, and the first chunk of the prompt that waits behind this one | `ds41_engram_p32k_double_buf.hpp`, `ds41_engram_queue_lookahead.hpp` | `mover-engram`, and who decides what to read ahead |
-| Attention in long prompts loads keys and values before its queries are there | `ds41_prefill_w2_reuse_policy.hpp:102` | Variants of the kernels |
-| The second step of the experts sends its bands from the main stream, also in chunks of 4K to 8K | `ds41_prefill_w2_l2reuse_plan.hpp:122` | The order of launches in the mover |
-| Passes of 9 to 64 rows: an expert with at most 8 rows takes the fast way of single passes | `ds41_decode_m32_fast.hpp:221` | Variants of the kernels |
-| Passes of 49 to 64 rows read `wo_a` once and not twice | `ds41_decode_m32_fast.hpp:155` | Which kernel is launched |
-| Requests that come together: from the second one on, each holds the start for 3 ms and not 1 ms | `front/src/main.rs:2036` | A number |
-| Slabs lose their memory only while nothing runs, unless memory is short. 8 have it from the start and not 4, 16 keep it, and 30 s pass between two rounds and not 2 | `src/engine/10_step_common.cuh`, `ds41_kv_vmm.hpp:61` | `slabs`, and when `drive` asks for it |
 | A ring of cables: sums, gathers and swaps that no neighbour has to pass on | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp` | `rounds`, `mover-ring`, and kernels that add in another order of sends |
 
 Clusters of three nodes, and one engine that serves the model with and without steering, are new too. Both are off unless a setting
@@ -691,7 +683,9 @@ asks for them, and nobody has planned them for the port. The bugs that v0.16.0 a
 
 Of the kernels that are ported, v0.15.0's PTX has 2,114 variants, launched or not. In v0.18.0 the text of 1,343 is the same, though
 some have got another parameter, such as the number of nodes. 716 have changed, some of them only by a fix for one of those bugs.
-55 are gone, and 249 are new. `tests/ptx/between.py` lists them with their crates.
+55 are gone, and 249 are new. `tests/ptx/between.py` lists them with their crates. The tests of the kernels compare with v0.18.0 now.
+Four kernels had to change for that: the attention of images, that of long prompts, the choice of a draft from a list, and the
+first step of the experts for up to 8 rows. What the mover launches is what v0.18.0 launches by default, line by line.
 
 ## Rules
 
