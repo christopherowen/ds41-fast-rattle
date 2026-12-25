@@ -588,6 +588,10 @@ so was the list of the kernels that run by default. None of them is there.
 | `rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel` (`include/ds41_prefill_tma.cuh:1604`) | all | For shared experts of 1,024 columns or more on a rank (`:120`), and here they are 576. That holds for each value of `DS41_PREFILL_TMA` | 1 |
 | `rt_prefill_mxfp8_128x128_k64_s3_kernel` (`include/ds41_prefill_attn_opt.cuh:214`) | the one that evicts what it has read | Only with `a_evict_first` (`:1875`), which is off, and all five callers leave it so | 1 |
 
+One more isn't reached either: `rt_linear_mxfp8_gemv_kernel` (`src/runtime/07_linear_mxfp8.cuh:11`) is for a matrix whose sides
+aren't multiples of 32, or whose weights don't start at a multiple of 16 bytes (`:1144`). All matrices that go this way have
+sides that are multiples of 32. The port still has it, as `coded_one` and `coded_one_bf16`.
+
 ### Kernels that only a setting reaches
 
 They run if somebody sets one of these, so they aren't dead. Each is off by default, or on by default if the table says `=0`.
