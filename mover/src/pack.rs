@@ -335,6 +335,16 @@ pub struct ExpbFile {
     /// Indexed by `layer * experts_per_layer + expert`.
     index: Vec<Option<ExpbEntry>>,
     room: Vec<u8>,
+    /// Opt-in per-blob SHA-256 verification (`DS41_VERIFY_EXPERTS_SHA256=1`, default `false` matching
+    /// knapcio v0.19.0 so boot & decode cold misses run at full NVMe bandwidth without 9 MB CPU hashing).
+    verify_sha256: bool,
+}
+
+fn expb_verify_sha256_env() -> bool {
+    matches!(
+        std::env::var("DS41_VERIFY_EXPERTS_SHA256").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
 }
 
 fn u64_le_at(bytes: &[u8], at: usize) -> u64 {
@@ -537,7 +547,11 @@ impl ExpbFile {
             index[key] = Some(ExpbEntry { byte_offset, payload_bytes, sha256 });
         }
         room.clear();
-        Ok(Self { file, header, index, room })
+        Ok(Self { file, header, index, room, verify_sha256: expb_verify_sha256_env() })
+    }
+
+    pub fn set_verify_sha256(&mut self, verify: bool) {
+        self.verify_sha256 = verify;
     }
 
     pub fn is_compact(&self) -> bool {
@@ -562,13 +576,15 @@ impl ExpbFile {
         self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB ({layer}, {expert})"))?;
         let skip = (entry.byte_offset - first) as usize;
         let blob = &buf[skip..skip + stride];
-        let mut sha = Sha256::default();
-        sha.add(&blob[..entry.payload_bytes]);
-        check!(sha.end() == entry.sha256, "DS41EXPB SHA-256 mismatch at layer {layer} expert {expert}");
-        check!(
-            blob[entry.payload_bytes..].iter().all(|&b| b == 0),
-            "non-zero tail padding in DS41EXPB at layer {layer} expert {expert}"
-        );
+        if self.verify_sha256 {
+            let mut sha = Sha256::default();
+            sha.add(&blob[..entry.payload_bytes]);
+            check!(sha.end() == entry.sha256, "DS41EXPB SHA-256 mismatch at layer {layer} expert {expert}");
+            check!(
+                blob[entry.payload_bytes..].iter().all(|&b| b == 0),
+                "non-zero tail padding in DS41EXPB at layer {layer} expert {expert}"
+            );
+        }
         // Compute offset of `skip` relative to `room.as_ptr()`.
         let aligned_off = buf.as_ptr() as usize - room.as_ptr() as usize;
         Ok((aligned_off + skip, stride))
@@ -1391,10 +1407,18 @@ mod tests {
         assert!(expb.is_compact());
         assert_eq!(expb.blob_stride(), 9_048_064);
 
+        // Fast default path (verify_sha256 = false) and verified path (verify_sha256 = true) match bit-for-bit.
+        expb.set_verify_sha256(false);
+        let w_fast = expb.read_weights(0, 1).unwrap();
+        expb.set_verify_sha256(true);
         let w = expb.read_weights(0, 1).unwrap();
+        assert_eq!(w, w_fast);
         assert!(w[0].iter().all(|&b| b == 0x12));
         assert!(w[1].iter().all(|&b| b == 0x34));
         assert!(w[2].iter().all(|&b| b == 0x23));
+        let many = expb.read_weights_many(0, &[0, 1]).unwrap();
+        assert_eq!(many.len(), 2);
+        assert_eq!(many[1], w);
 
         let sc = expb.read_scales(0, 0).unwrap();
         let sc_fast = expb.read_scales_direct(0, 0).unwrap();
@@ -1405,7 +1429,7 @@ mod tests {
         assert!(sc.bytes[1].iter().all(|&b| b == 124));
         assert!(sc.bytes[2].iter().all(|&b| b == 127));
 
-        // Flip 1 byte in expert 1 payload -> SHA-256 fails closed.
+        // Flip 1 byte in expert 1 payload -> SHA-256 fails closed when verification is enabled.
         f.write_all_at(&[0xFF], (data_offset + stride + 17) as u64).unwrap();
         assert!(expb.read_weights(0, 1).is_err());
         std::fs::remove_file(&path).unwrap();

@@ -1197,6 +1197,57 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// Stream-ordered async replacement of `k` resident GPU slots (`(slot, old_eid, new_eid, bytes)`)
+    /// using caller-owned pinned staging buffers (`stage_data`, `stage_addrs`).
+    /// Queues `cuMemcpyHtoDAsync_v2` directly on `stream` with **ZERO `device.settle()`** so other
+    /// streams (e.g., `side.aux` shared experts) overlap 100% with the cold-expert H2D upload!
+    pub(crate) fn replace_slots_async(
+        &mut self,
+        stream: &Stream,
+        stage_data: &mut Pinned<u8>,
+        stage_addrs: &mut Pinned<[u64; 2]>,
+        replacements: &[(usize, Option<u32>, u32, &[u8])],
+    ) -> Result<()> {
+        check!(self.ready, "cannot replace_slots_async on uninitialized MatrixSlots");
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let k = replacements.len();
+        let total_bytes = k * self.bytes;
+        check!(total_bytes <= stage_data.len(), "cold pinned stage too small ({} < {total_bytes})", stage_data.len());
+        check!(
+            self.host_addresses.len() <= stage_addrs.len(),
+            "addr pinned stage too small ({} < {})",
+            stage_addrs.len(),
+            self.host_addresses.len()
+        );
+        let capacity = self.data.len() / self.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        for &(_, _, new_eid, data) in replacements {
+            check!(data.len() == self.bytes, "wrong matrix size for replaced expert {new_eid}");
+        }
+        let meta: Vec<(usize, Option<u32>, u32)> =
+            replacements.iter().map(|&(slot, old, new, _)| (slot, old, new)).collect();
+        let mut next_host = self.host_addresses.clone();
+        let offsets = apply_slot_replacements(&mut next_host, base, self.bytes, capacity, &meta)?;
+        {
+            let mut dst = stage_data.rewrite(stream, ..total_bytes)?;
+            for (idx, &(_, _, _, data)) in replacements.iter().enumerate() {
+                dst[idx * self.bytes..(idx + 1) * self.bytes].copy_from_slice(data);
+            }
+        }
+        for (idx, at) in offsets.into_iter().enumerate() {
+            stream.put(&mut self.data, at, stage_data, idx * self.bytes..(idx + 1) * self.bytes)?;
+        }
+        {
+            let mut dst = stage_addrs.rewrite(stream, ..next_host.len())?;
+            dst.copy_from_slice(&next_host);
+        }
+        stream.put(&mut self.addresses, 0, stage_addrs, ..next_host.len())?;
+        self.host_addresses = next_host;
+        Ok(())
+    }
+
     /// Clears a set of experts back to `nowhere` in both `host_addresses` and device `addresses`
     /// (used when `Order::Warm` clamps `base_caps` down to a cross-rank lockstep minimum).
     pub(crate) fn clear_experts(&mut self, device: &Device, eids: &[u32]) -> Result<()> {

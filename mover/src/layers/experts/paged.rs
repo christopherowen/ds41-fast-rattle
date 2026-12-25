@@ -14,7 +14,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::experts::ExpertPool;
-use crate::memory::{Buffer, MatrixSlots};
+use crate::memory::{Buffer, MatrixSlots, Pinned};
 use crate::model::{EXPERTS, LAYERS};
 use crate::weights::{PagedExperts, Weights};
 use mover_disk::rules::outside;
@@ -169,6 +169,10 @@ pub struct PassPagingStats {
     pub gpu_put_us: u64,
 }
 
+/// Number of cold experts staged per plane in pinned host memory for zero-stall stream-ordered
+/// `replace_slots_async` (covers 100% of single-token decode misses `k <= 6` with ~50 MiB total).
+const PINNED_COLD_SLOTS: usize = CHOSEN;
+
 pub(super) struct Paged {
     inner: usize,
     max_rows: usize,
@@ -178,6 +182,9 @@ pub(super) struct Paged {
     resident_layers: Vec<[MatrixSlots; 3]>,
     /// Separate transient staging `MatrixSlots` for wide-prefill fallback (`active.len() > cap`).
     matrices: [MatrixSlots; 3],
+    /// Stream-ordered pinned host staging buffers for zero-`device.settle()` async slot replacement.
+    cold_stage: Option<[Pinned<u8>; 3]>,
+    addr_stage: Option<[Pinned<[u64; 2]>; 3]>,
     offload: Option<OffloadState>,
     pass_stats: PassPagingStats,
     pass_index: u64,
@@ -490,6 +497,8 @@ impl Experts<Paged> {
                 pool,
                 resident_layers: Vec::new(),
                 matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?],
+                cold_stage: None,
+                addr_stage: None,
                 offload: None,
                 pass_stats: PassPagingStats::default(),
                 pass_index: 0,
@@ -520,16 +529,16 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
             let initial_ids: Vec<u32> = (0..cap).collect();
-            // Stream initial resident shards directly into GPU MatrixSlots in 16-expert chunks (<135 MiB peak)
-            // via `begin_put` / `put_chunk` / `finish_put` so ALL `0..cap` experts keep their aligned GPU
-            // slice pointers across chunks and `ExpertPool` does not retain a 3.2 GiB duplicate host copy!
+            // Stream initial resident shards directly into GPU MatrixSlots in 32-expert chunks (<270 MiB peak,
+            // 8 parallel O_DIRECT workers) via `begin_put` / `put_chunk` / `finish_put` so ALL `0..cap` experts
+            // keep their aligned GPU slice pointers across chunks and saturate NVMe bandwidth during boot!
             let mut batches = [
                 layer_slots[0].begin_put(),
                 layer_slots[1].begin_put(),
                 layer_slots[2].begin_put(),
             ];
-            for (chunk_idx, chunk) in initial_ids.chunks(16).enumerate() {
-                let slot_base = chunk_idx * 16;
+            for (chunk_idx, chunk) in initial_ids.chunks(32).enumerate() {
+                let slot_base = chunk_idx * 32;
                 let batch = pool.read_uncached_many(layer, chunk)?;
                 for (plane, (slots, put_batch)) in layer_slots.iter_mut().zip(batches.iter_mut()).enumerate() {
                     slots.put_chunk(
@@ -556,6 +565,16 @@ impl Experts<Paged> {
             MatrixSlots::new(device, "staging.w3", stage_slots, bytes, EXPERTS)?,
             MatrixSlots::new(device, "staging.w2", stage_slots, bytes, EXPERTS)?,
         ];
+        let cold_stage = [
+            device.pinned("h_cold_stage.w1", PINNED_COLD_SLOTS * bytes)?,
+            device.pinned("h_cold_stage.w3", PINNED_COLD_SLOTS * bytes)?,
+            device.pinned("h_cold_stage.w2", PINNED_COLD_SLOTS * bytes)?,
+        ];
+        let addr_stage = [
+            device.pinned("h_addr_stage.w1", EXPERTS)?,
+            device.pinned("h_addr_stage.w3", EXPERTS)?,
+            device.pinned("h_addr_stage.w2", EXPERTS)?,
+        ];
         Self::allocate_with_inner(device, most, inner, || {
             Ok(Paged {
                 inner,
@@ -563,6 +582,8 @@ impl Experts<Paged> {
                 pool,
                 resident_layers,
                 matrices: staging,
+                cold_stage: Some(cold_stage),
+                addr_stage: Some(addr_stage),
                 offload: Some(offload),
                 pass_stats: PassPagingStats::default(),
                 pass_index: 0,
@@ -639,15 +660,36 @@ impl Experts<Paged> {
 
                     let t_put = Instant::now();
                     let layer_slots = &mut self.few.resident_layers[layer];
-                    for (plane, slots) in layer_slots.iter_mut().enumerate() {
-                        let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
-                            .iter()
-                            .enumerate()
-                            .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
-                            .collect();
-                        slots.replace_slots(device, &repl_slices)?;
+                    if replacements.len() <= PINNED_COLD_SLOTS
+                        && let (Some(cold_stage), Some(addr_stage)) =
+                            (&mut self.few.cold_stage, &mut self.few.addr_stage)
+                    {
+                        // Stream-ordered async H2D upload directly on `stream` with ZERO `device.settle()`
+                        // so `side.aux` (shared experts) overlaps 100% with the cold-expert copy!
+                        for plane in 0..3 {
+                            let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                                .iter()
+                                .enumerate()
+                                .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
+                                .collect();
+                            layer_slots[plane].replace_slots_async(
+                                stream,
+                                &mut cold_stage[plane],
+                                &mut addr_stage[plane],
+                                &repl_slices,
+                            )?;
+                        }
+                    } else {
+                        for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                            let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                                .iter()
+                                .enumerate()
+                                .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
+                                .collect();
+                            slots.replace_slots(device, &repl_slices)?;
+                        }
+                        device.settle()?;
                     }
-                    device.settle()?;
                     let put_us = t_put.elapsed().as_micros() as u64;
 
                     if let Some(offload) = &mut self.few.offload {
