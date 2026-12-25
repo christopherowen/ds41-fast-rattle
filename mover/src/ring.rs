@@ -16,6 +16,7 @@ use cuda_device::atomic::DeviceAtomicU32;
 use ds41_common::Quad;
 use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
+pub use mover_ring::topology::{CollectiveCapabilities, TransportMode, WorldSize};
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
 pub type Meanwhile<'a> = Option<&'a mut dyn FnMut(&Stream) -> Result<()>>;
@@ -56,11 +57,20 @@ pub enum Sent {
 impl Sent {
     /// How a decode pass sends the rows of half a layer.
     pub fn of(ring: &dyn Ring, rows: usize, experts: bool) -> Result<Self> {
-        let way = ring.way(rows * HIDDEN)?;
-        Ok(match rows {
-            ..=8 => Self::placed(way),
-            ..=64 if experts => Self::TwoWaves,
-            _ => Self::Waves { halves: way.op == op::SCATTER_THEN_GATHER },
+        let way = ring.way_for(rows * HIDDEN, !experts)?;
+        let world = ring.world_size();
+        Ok(match world {
+            1 => Self::Placed { halves: false },
+            2 => Self::placed(way),
+            3 => match rows {
+                17..=64 if experts => Self::TwoWaves,
+                _ => Self::placed(way),
+            },
+            _ => match rows {
+                ..=8 => Self::placed(way),
+                ..=64 if experts => Self::TwoWaves,
+                _ => Self::Waves { halves: way.op == op::SCATTER_THEN_GATHER },
+            },
         })
     }
 
@@ -201,6 +211,26 @@ fn missing<T>(what: &str) -> Result<T> {
 
 #[allow(unused_variables)]
 pub trait Ring {
+    /// Cross-track collective capabilities (`PARITY_PLAN.md` Section 5).
+    fn capabilities(&self) -> CollectiveCapabilities {
+        TransportMode::SwitchedTp4.capabilities()
+    }
+
+    /// Active tensor-parallel world size (`1..=4`).
+    fn world_size(&self) -> u8 {
+        self.capabilities().world_size
+    }
+
+    /// This process's rank (`0..world_size`).
+    fn rank(&self) -> u32 {
+        0
+    }
+
+    /// Whether collectives on this ring are CUDA-graph capturable (zero host `stream.finish()` in hot loops).
+    fn is_graph_capturable(&self) -> bool {
+        self.capabilities().graph_capturable
+    }
+
     /// Carries out an order that connects the ranks. All others need that, except for `memory`, `way` and `flags`.
     fn meet(&self, order: cards::Order) -> Result<cards::Answer> {
         missing("connect the ranks")
@@ -220,6 +250,11 @@ pub trait Ring {
     /// `direct_mr_select_op`.
     fn way(&self, values: usize) -> Result<Way> {
         missing("say how to send")
+    }
+
+    /// Sublayer-aware `way`: distinguishes attention vs MoE RS+AG thresholds (e.g. TP3: 81,920 attn vs 131,072 MoE).
+    fn way_for(&self, values: usize, _is_attn: bool) -> Result<Way> {
+        self.way(values)
     }
 
     /// The flags alone, for a kernel that always sends in the same way. `direct_mr_ring_flags`.
@@ -403,4 +438,198 @@ pub trait Ring {
 /// No ring.
 pub struct Missing;
 
-impl Ring for Missing {}
+impl Ring for Missing {
+    fn capabilities(&self) -> CollectiveCapabilities {
+        CollectiveCapabilities {
+            world_size: 0,
+            gpu_direct: false,
+            graph_capturable: false,
+            supports_pdl: false,
+            supports_combine_tx: false,
+            decoupled_tx_waves: 0,
+        }
+    }
+}
+
+/// TP1 (`world_size = 1`): zero-copy, zero-barrier, zero-RDMA local identity ring.
+///
+/// Never allocates an RDMA slab, never starts a proxy thread, and never calls `stream.finish()`.
+/// Fully CUDA-graph capturable across all 40 layers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalIdentity;
+
+impl Ring for LocalIdentity {
+    fn capabilities(&self) -> CollectiveCapabilities {
+        TransportMode::LocalIdentity.capabilities()
+    }
+
+    fn world_size(&self) -> u8 {
+        1
+    }
+
+    fn rank(&self) -> u32 {
+        0
+    }
+
+    fn close(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn way(&self, values: usize) -> Result<Way> {
+        check!(values > 0, "TP1 identity sum of 0 values");
+        Ok(Way { op: 0, flags: 0 })
+    }
+
+    fn flags(&self) -> Result<u32> {
+        Ok(0)
+    }
+
+    fn sum(&self, on: &Stream, _values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_placed(
+        &self, on: &Stream, _values: &mut Write<'_, f32>, _halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_two_waves(&self, on: &Stream, _values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn begin_waves(&self, _on: &Stream, _rows: usize, _halves: bool, _overlaps: bool) -> Result<()> {
+        Ok(())
+    }
+
+    fn sum_waves(
+        &self, on: &Stream, _values: &mut Write<'_, f32>, _halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn wait_for_draft(&self, _on: &Stream, _values: usize, _way: Way) -> Result<()> {
+        Ok(())
+    }
+
+    fn sum_and_mix(&self, _on: &Stream, _sent: Sent, _rows: Mixing<'_>) -> Result<()> {
+        Err(Error::new(
+            "TP1 LocalIdentity has no ring slab: run local Rows::go_on epilogue directly on the compute stream",
+        ))
+    }
+
+    fn sum_and_mix_draft(&self, _on: &Stream, _way: Way, _rows: DraftMixing<'_>) -> Result<()> {
+        Err(Error::new(
+            "TP1 LocalIdentity has no ring slab: run local draft mHC epilogue directly on the compute stream",
+        ))
+    }
+
+    fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        check!(all.len() == own.len(), "TP1 gather_rows length mismatch: {} != {}", all.len(), own.len());
+        if own.cu_deviceptr() != all.cu_deviceptr() {
+            on.copy(all.part(..)?, own.part(..)?)?;
+        }
+        Ok(())
+    }
+
+    fn gather(&self, _on: &Stream, _all: &mut Write<'_, u8>) -> Result<()> {
+        // In-place gather with world_size=1 is a pure zero-copy identity.
+        Ok(())
+    }
+
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(all.len() == own.len(), "TP1 gather_from length mismatch: {} != {}", all.len(), own.len());
+        if own.cu_deviceptr() != all.cu_deviceptr() {
+            on.copy(all.part(..)?, own.part(..)?)?;
+        }
+        Ok(())
+    }
+
+    fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        self.gather_from(on, own, all)
+    }
+
+    fn wait_placed(&self, _on: &Stream, _quarter: usize, _next: Option<&Read<'_, u8>>) -> Result<()> {
+        Ok(())
+    }
+
+    fn gather_placed(&self, _on: &Stream, _all: &mut Write<'_, u16>) -> Result<()> {
+        Ok(())
+    }
+
+    fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
+        check!(from.len() == to.len(), "TP1 swap length mismatch: {} != {}", from.len(), to.len());
+        if from.cu_deviceptr() != to.cu_deviceptr() {
+            on.copy(to.part(..)?, from.part(..)?)?;
+        }
+        Ok(())
+    }
+
+    fn sum_to_owners(&self, _on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        check!(values.len() == own.len(), "TP1 sum_to_owners length mismatch: {} != {}", values.len(), own.len());
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local FP32->BF16 narrowing directly on the compute stream",
+        ))
+    }
+
+    fn reserve_band(&self, _on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
+        check!(band.values == own.len(), "TP1 reserve_band length mismatch: {} != {}", band.values, own.len());
+        Ok(())
+    }
+
+    fn send_band(&self, _on: &Stream, values: usize, _at: u32) -> Result<()> {
+        check!(values > 0, "TP1 send_band of 0 values");
+        Ok(())
+    }
+
+    fn sum_band(
+        &self, _on: &Stream, own: &Read<'_, f32>, values: usize, _to: &mut Write<'_, u16>, _columns: Columns,
+    ) -> Result<()> {
+        check!(own.len() == values, "TP1 sum_band length mismatch: {} != {}", own.len(), values);
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local band FP32->BF16 store directly on the compute stream",
+        ))
+    }
+
+    fn send_band_in(&self, _on: &Stream, values: usize, _at: u32, slot: usize) -> Result<()> {
+        check!(values > 0 && slot < 8, "TP1 send_band_in invalid values={values} slot={slot}");
+        Ok(())
+    }
+
+    fn sum_band_in(
+        &self, _on: &Stream, own: &Read<'_, f32>, _to: &mut Write<'_, u16>, _columns: Columns, slot: usize,
+    ) -> Result<()> {
+        check!(slot < 8 && !own.is_empty(), "TP1 sum_band_in invalid slot={slot}");
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local band FP32->BF16 store directly on the compute stream",
+        ))
+    }
+
+    fn read_ahead(&self, _first: &Read<'_, u8>, _second: Option<&Read<'_, u8>>) -> Result<()> {
+        Ok(())
+    }
+
+    fn read_ahead_too(&self, _third: &Read<'_, u8>) -> Result<()> {
+        Ok(())
+    }
+
+    fn read_after(&self, _nanoseconds: u32) -> Result<()> {
+        Ok(())
+    }
+
+    fn wait_for_reads(&self, _on: &Stream) -> Result<()> {
+        Ok(())
+    }
+
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        Ok(own.to_vec())
+    }
+
+    fn vote(&self, yes: bool) -> Result<bool> {
+        Ok(yes)
+    }
+
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+}

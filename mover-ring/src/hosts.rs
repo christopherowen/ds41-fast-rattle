@@ -14,6 +14,7 @@ use crate::check;
 use crate::error::Result;
 use crate::link::{BUFFER, Exchanged, Link};
 use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
+use crate::topology::{WorldSize, peer_rank};
 
 /// Bytes of a row of the Engram table, and the same with its number before it: `kPhysicalRowBytes` and
 /// `kSparseA2aEntryBytes`.
@@ -311,6 +312,71 @@ pub struct Pair {
     me: u32,
     link: Link,
     stopped: bool,
+}
+
+/// One CPU (TP1 local identity): zero RDMA links, zero barriers, zero copies.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalHost;
+
+impl LocalHost {
+    pub fn best(&mut self, _mine: &mut [Candidate]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        Ok(mine.to_vec())
+    }
+}
+
+/// Three CPUs in a switchless triangle (or switched TP3): `links[0]` leads to `(me + 1) % 3`,
+/// `links[1]` leads to `(me + 2) % 3`. Each peer is 1 hop away.
+pub struct Triangle<'a> {
+    pub me: u32,
+    pub links: &'a mut [Link; 2],
+}
+
+impl Triangle<'_> {
+    pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
+        check!(WorldSize::Tp3.valid_rank(self.me), "no rank {} in a triangle", self.me);
+        check!(mine.len() <= BUFFER / 16, "too many rows: {}", mine.len());
+        if mine.is_empty() {
+            return Ok(());
+        }
+        let mut own = vec![0u8; 16 * mine.len()];
+        for (to, candidate) in own.as_chunks_mut::<16>().0.iter_mut().zip(mine.iter()) {
+            candidate.put(to);
+        }
+        // Exchange with both 1-hop neighbors directly so all 3 ranks compare all 3 candidates.
+        let mut got_all = Vec::with_capacity(2 * own.len());
+        for link in &mut *self.links {
+            link.outgoing()?[..own.len()].copy_from_slice(&own);
+            got_all.extend_from_slice(link.exchange(own.len(), false)?.got);
+        }
+        for peer_bytes in got_all.chunks_exact(own.len()) {
+            for (candidate, from) in mine.iter_mut().zip(peer_bytes.as_chunks::<16>().0) {
+                candidate.or(from);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        check!(WorldSize::Tp3.valid_rank(self.me), "no rank {} in a triangle", self.me);
+        let each = mine.len();
+        check!(each <= BUFFER, "{each} bytes are too many");
+        let mut all = vec![0u8; 3 * each];
+        if each == 0 {
+            return Ok(all);
+        }
+        all[self.me as usize * each..(self.me as usize + 1) * each].copy_from_slice(mine);
+        for (k, link) in self.links.iter_mut().enumerate() {
+            let peer = peer_rank(self.me, k as u32, WorldSize::Tp3).expect("valid TP3 peer");
+            link.outgoing()?[..each].copy_from_slice(mine);
+            let got = link.exchange(each, false)?.got;
+            all[peer as usize * each..(peer as usize + 1) * each].copy_from_slice(got);
+        }
+        Ok(all)
+    }
 }
 
 impl Pair {

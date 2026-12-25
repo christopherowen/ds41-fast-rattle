@@ -6,6 +6,7 @@
 //! them.
 
 use crate::rounds::{AREA, ROOM};
+use crate::topology::{WorldSize, ring_slab_bytes};
 use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
@@ -158,6 +159,17 @@ pub fn checksum() -> u64 {
         SLAB,
     ];
     checksum_of(14695981039346656037, &sizes.map(|size| size as u64))
+}
+
+/// World-aware layout checksum: identical to `checksum()` for TP4 (preserving wire compatibility),
+/// and folds `world_size` + `ring_slab_bytes(world)` for TP1/TP2/TP3 so mismatched topologies
+/// fail closed at startup agreement.
+pub fn checksum_for(world: WorldSize) -> u64 {
+    if matches!(world, WorldSize::Tp4) {
+        return checksum();
+    }
+    let slab_bytes = ring_slab_bytes(world) as u64;
+    checksum_of(checksum(), &[u64::from(world.as_u32()), slab_bytes])
 }
 
 /// Goes on with a checksum.

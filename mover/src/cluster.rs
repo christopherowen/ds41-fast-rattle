@@ -17,6 +17,9 @@ mod launches;
 mod moves;
 mod slots;
 mod sums;
+pub mod topology;
+pub mod tp2_direct;
+pub mod tp3_ring;
 
 use crate::cards::{Answer, Order};
 use crate::check;
@@ -25,7 +28,10 @@ use crate::error::{Error, Result};
 use crate::kernels::Kernels;
 use crate::memory::{Read, Write};
 use crate::model::{HIDDEN, RANKS};
-use crate::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Way};
+use crate::ring::{
+    Band, CollectiveCapabilities, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, TransportMode, Way,
+    WorldSize,
+};
 use crate::slab;
 use ahead::Ahead;
 use ds41_ring::state::{BALANCE, op};
@@ -34,7 +40,7 @@ use mover_ring::cpu;
 use mover_ring::hosts::Hosts;
 use mover_ring::layout::fault;
 use mover_ring::map::{self, Map, Speed};
-use mover_ring::mesh::{Mesh, Opened};
+use mover_ring::mesh::{Mesh, Opened, OpenedWorld};
 use mover_ring::serve::Cpus;
 use mover_ring::slab::Slab;
 use slots::Watch;
@@ -44,6 +50,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Acquire;
+use topology::WorldTopology;
+use tp2_direct::Tp2Hooks;
 
 /// `kRingFlagInlineHint`, which only the CPU looks at.
 const INLINE_HINT: u32 = 1 << 2;
@@ -56,6 +64,8 @@ const SCATTER_FROM: usize = 16384;
 enum Stage {
     Closed,
     Opened(Opened),
+    /// Opened cards for unified world sizes (`TP2`, `TP3`, or `TP4`).
+    OpenedWorld(OpenedWorld),
     /// The same if there is no switch.
     OpenedCables(cables::Opened),
     Running(Mesh),
@@ -69,7 +79,7 @@ impl Stage {
     fn name(&self) -> &'static str {
         match self {
             Self::Closed => "isn't open yet",
-            Self::Opened(_) | Self::OpenedCables(_) => "is open",
+            Self::Opened(_) | Self::OpenedWorld(_) | Self::OpenedCables(_) => "is open",
             Self::Running(_) => "runs",
             Self::Alone => "has no other ranks",
             Self::Ended => "has ended",
@@ -79,6 +89,8 @@ impl Stage {
 
 pub struct Cluster {
     rank: u32,
+    topology: WorldTopology,
+    tp2_hooks: Tp2Hooks,
     device: Device,
     kernels: Rc<Kernels>,
     memory: Memory,
@@ -91,19 +103,33 @@ pub struct Cluster {
 }
 
 impl Cluster {
-    /// Makes the memory. Nothing can be sent before `meet` has connected the ranks.
+    /// Makes the memory for a 4-rank cluster (default TP4). Nothing can be sent before `meet` connects the ranks.
     pub fn new(device: &Device, kernels: &Rc<Kernels>, rank: u32) -> Result<Self> {
+        Self::for_mode(device, kernels, TransportMode::SwitchedTp4, rank)
+    }
+
+    /// Makes the memory for any ring topology (`TP2`, `TP3`, or `TP4`).
+    /// For `TP1`, use `crate::ring::LocalIdentity` directly (zero slab allocation, zero RDMA).
+    pub fn for_mode(device: &Device, kernels: &Rc<Kernels>, mode: TransportMode, rank: u32) -> Result<Self> {
+        let topology = WorldTopology::new(mode, rank)?;
+        check!(topology.world.uses_ring(), "TP1 uses LocalIdentity without a Cluster ring slab");
         let (slab, open) = slab::slab(device, rank)?;
         let state = slab::state(device, &slab, rank)?;
+        let mut tp2_hooks = Tp2Hooks::default();
+        if let TransportMode::DirectPair { quad_rail } = mode {
+            tp2_hooks.quad_rail = quad_rail;
+        }
         Ok(Self {
             rank,
+            topology,
+            tp2_hooks,
             device: device.clone(),
             kernels: Rc::clone(kernels),
             memory: Memory::new(device, open, state)?,
             slab,
             stage: RefCell::new(Stage::Closed),
             ahead: Ahead::new(device)?,
-            watch: Rc::default(),
+            watch: Rc::new(Watch::for_world(topology.world)),
             waits: Cell::new(false),
         })
     }
@@ -185,32 +211,62 @@ impl Cluster {
 }
 
 impl Ring for Cluster {
+    fn capabilities(&self) -> CollectiveCapabilities {
+        self.topology.capabilities()
+    }
+
+    fn world_size(&self) -> u8 {
+        self.topology.world.as_u8()
+    }
+
+    fn rank(&self) -> u32 {
+        self.rank
+    }
+
     fn meet(&self, order: Order) -> Result<Answer> {
         // After an error it has ended: nobody tries again.
         let before = self.stage.replace(Stage::Ended);
         let (next, answer) = match (before, order) {
-            (Stage::Closed, Order::Open(cards)) => {
-                let opened = Opened::new(self.rank, &cards, Arc::clone(&self.slab))?;
-                let offer = Box::new(*opened.offer());
-                (Stage::Opened(opened), Answer::Opened(offer))
-            }
+            (Stage::Closed, Order::Open(cards)) => match self.topology.world {
+                WorldSize::Tp4 => {
+                    let opened = Opened::new(self.rank, &cards, Arc::clone(&self.slab))?;
+                    let offer = Box::new(*opened.offer());
+                    (Stage::Opened(opened), Answer::Opened(offer))
+                }
+                world => {
+                    let cables = self.topology.mode.uses_cables();
+                    let opened = OpenedWorld::new(world, self.rank, cables, &cards, Arc::clone(&self.slab))?;
+                    let offer = Box::new(*opened.offer());
+                    (Stage::OpenedWorld(opened), Answer::Opened(offer))
+                }
+            },
             (Stage::Closed, Order::OpenCables(path)) => {
+                check!(
+                    self.topology.world == WorldSize::Tp4,
+                    "sparknet cable ring map is TP4-only; TP2/TP3 use Order::Open"
+                );
                 let opened = self.open_cables(&path)?;
                 let offer = Box::new(*opened.offer());
                 (Stage::OpenedCables(opened), Answer::OpenedCables(offer))
             }
             (Stage::Opened(mut opened), Order::Connect(offers)) => {
-                // The parser also accepts two offers. This mesh always needs four.
                 let four: &[_; RANKS] =
-                    offers.as_ref().try_into().map_err(|_| Error::new("the ring needs four switch offers"))?;
+                    offers.as_ref().try_into().map_err(|_| Error::new("the TP4 ring needs four switch offers"))?;
                 let messages = opened.connect(four)?.to_vec();
                 (Stage::Opened(opened), Answer::Connected { messages })
+            }
+            (Stage::OpenedWorld(mut opened), Order::Connect(offers)) => {
+                let messages = opened.connect(offers.as_ref())?;
+                (Stage::OpenedWorld(opened), Answer::Connected { messages })
             }
             (Stage::OpenedCables(mut opened), Order::ConnectCables(offers)) => {
                 let messages = opened.connect(&offers)?.to_vec();
                 (Stage::OpenedCables(opened), Answer::Connected { messages })
             }
             (Stage::Opened(opened), Order::Start { messages, cpu }) => {
+                return self.start(|cpus| opened.start(cpus), messages, cpu);
+            }
+            (Stage::OpenedWorld(opened), Order::Start { messages, cpu }) => {
                 return self.start(|cpus| opened.start(cpus), messages, cpu);
             }
             (Stage::OpenedCables(opened), Order::Start { messages, cpu }) => {
@@ -248,9 +304,22 @@ impl Ring for Cluster {
     }
 
     fn way(&self, values: usize) -> Result<Way> {
+        self.way_for(values, false)
+    }
+
+    fn way_for(&self, values: usize, is_attn: bool) -> Result<Way> {
         check!(0 < values && values <= MOST_ROWS * HIDDEN, "a sum of {values} numbers");
-        let op = if values >= SCATTER_FROM { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
-        Ok(Way { op, flags: self.flags()? })
+        let ring_op = match self.topology.world {
+            WorldSize::Tp4 => {
+                if values >= SCATTER_FROM {
+                    op::SCATTER_THEN_GATHER
+                } else {
+                    op::SUM_FLOATS
+                }
+            }
+            _ => self.topology.select_sum_op(values, values, true, is_attn),
+        };
+        Ok(Way { op: ring_op, flags: self.flags()? })
     }
 
     fn flags(&self) -> Result<u32> {
@@ -258,7 +327,12 @@ impl Ring for Cluster {
     }
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
-        self.together(|| self.add_up(on, values, meanwhile))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => meanwhile.map_or(Ok(()), |run| run(on)),
+            WorldSize::Tp2 => self.add_up_tp2(on, values, meanwhile, self.tp2_hooks),
+            WorldSize::Tp3 => self.add_up_tp3(on, values, meanwhile, false),
+            WorldSize::Tp4 => self.add_up(on, values, meanwhile),
+        })
     }
 
     fn sum_placed(
@@ -392,7 +466,11 @@ impl Ring for Cluster {
     }
 
     fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
-        if self.is_alone() { Ok(own.repeat(RANKS)) } else { self.hosts(|hosts| hosts.small(own)) }
+        if self.is_alone() {
+            Ok(own.repeat(self.topology.world.as_usize()))
+        } else {
+            self.hosts(|hosts| hosts.small(own))
+        }
     }
 
     /// `vote_bool_all_ranks`. A rank whose ring has stopped doesn't answer, and then the others stop too.

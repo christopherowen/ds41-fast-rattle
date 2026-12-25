@@ -93,8 +93,8 @@ impl Order {
             }
             34 => {
                 let ranks = words.len() / OFFER;
-                let fits = matches!(ranks, 2 | RANKS) && words.len() == OFFER * ranks;
-                check!(fits, "{} words aren't the offers of 2 or {RANKS} ranks", words.len());
+                let fits = matches!(ranks, 2 | 3 | RANKS) && words.len() == OFFER * ranks;
+                check!(fits, "{} words aren't the offers of 2, 3, or {RANKS} ranks", words.len());
                 Self::Connect((0..ranks).map(|_| offer(&mut from)).collect())
             }
             36 => Self::OpenCables(from.text().into()),

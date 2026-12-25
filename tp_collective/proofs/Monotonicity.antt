@@ -1,0 +1,108 @@
+-- Formal proofs of non-aliasing 3-slot rotation, epoch monotonicity, injective 64-bit WR tags,
+-- Round-1/Round-2 buffer disjointness, and sound causal happens-before slot-reuse safety
+-- parameterized over RX-credit (`credit`), phased (`phased`), and rooted (`rooted`) schedules.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Monotonicity ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tp_collective.specs use
+    Before_in, ValidSchedule, WR_BASE, asked, asked_next, asks, begins, begun, credit_grant,
+    credit_wait, decode_wr_id, encode_wr_id, ends, has_read, in_phases, in_turn, lands, next_seq,
+    op_is_rooted, round1_disjoint_round2, sent_land, slot_of, uses_rx_credit, valid_world, waited
+from RattleGenerated.Prelude use Some
+from std.Bool use Bool, false, true
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ## 3-Slot Rotation Non-Aliasing
+
+pub slot-in-bounds : (seq : ℕ) → 0 < seq → slot_of seq < 3
+slot-in-bounds seq pos = omega only pos
+
+pub adjacent-slots-distinct : (seq : ℕ) → 0 < seq
+    → (¬ (slot_of seq ≡ slot_of (seq + 1)))
+        × (¬ (slot_of seq ≡ slot_of (seq + 2)))
+        × (¬ (slot_of (seq + 1) ≡ slot_of (seq + 2)))
+adjacent-slots-distinct seq pos =
+    (λ same. omega only (pos, same), λ same. omega only (pos, same), λ same. omega only (pos, same))
+
+pub slot-period-three : (seq : ℕ) → 0 < seq → slot_of (seq + 3) ≡ slot_of seq
+slot-period-three seq pos = omega only pos
+
+-- ## Epoch Monotonicity
+
+pub epoch-strictly-increases : (seq : ℕ) → seq < next_seq seq
+epoch-strictly-increases seq = omega only
+
+-- ## Injective 64-Bit Work-Request Tag Encoding (No Crossed Tags)
+
+pub wr-id-roundtrip : (slot seq id : ℕ) → encode_wr_id slot seq ≡ Some id
+    → ((decode_wr_id id).0 ≡ slot) × ((decode_wr_id id).1 ≡ seq)
+wr-id-roundtrip slot seq id is =
+    let bounds : (slot < 3) × (seq < WR_BASE) × (id ≡ slot * WR_BASE + seq) = grind only is in
+    (omega only bounds, omega only bounds)
+
+pub wr-id-injective : (s1 s2 q1 q2 id : ℕ) → encode_wr_id s1 q1 ≡ Some id → encode_wr_id s2 q2 ≡ Some id
+    → (s1 ≡ s2) × (q1 ≡ q2)
+wr-id-injective s1 s2 q1 q2 id is1 is2 =
+    let b1 : (s1 < 3) × (q1 < WR_BASE) × (id ≡ s1 * WR_BASE + q1) = grind only is1 in
+    let b2 : (s2 < 3) × (q2 < WR_BASE) × (id ≡ s2 * WR_BASE + q2) = grind only is2 in
+    (omega only (b1, b2), omega only (b1, b2))
+
+-- ## Round-1 FP32 (`at >= HALF`) vs Round-2 BF16 (`at + len <= HALF`) Disjointness
+
+pub rounds-disjoint : (r1_len r2_len : ℕ) → r1_len ≤ 6291456 → r2_len ≤ 6291456 → round1_disjoint_round2 r1_len r2_len
+rounds-disjoint r1_len r2_len h1 h2 = (h2, omega only h1)
+
+-- ## Policy Lemmas Connecting `uses_rx_credit` to `slot_reuse_safe`
+
+pub tp3-always-credit : (op peer_bytes : ℕ) → uses_rx_credit 3 op peer_bytes 524288 ≡ true
+tp3-always-credit _ _ = refl
+
+pub rooted-always-credit : (w op peer_bytes : ℕ) → valid_world w ≡ true → 1 < w → op_is_rooted op ≡ true
+    → uses_rx_credit w op peer_bytes 524288 ≡ true
+rooted-always-credit w op peer_bytes valid gt rooted = grind only (valid, gt, rooted)
+
+-- ## Sound Causal Happens-Before Across Credit, Phased, Rooted, and Lockstep Paths
+
+-- Case 1: Explicit RX-credit path (`credit op == true`, covering ALL TP3 ops, ALL rooted ops, and bulk TP2).
+pub by-credit : (w : ℕ) (phased credit rooted : ℕ → Bool) (from to op : ℕ) → credit op ≡ true
+    → Before_in w phased credit rooted (has_read to op) (lands from to (3 + op))
+by-credit w phased credit rooted from to op has_credit =
+    then (credit_grant from to op has_credit)
+      (then (credit_wait from to op has_credit) (sent_land from to (3 + op)))
+
+-- Case 2: Non-credit path (`credit op == false`, i.e., non-rooted lockstep/phased TP2 & TP4).
+-- Splits on `phased (2 + op)` AND on `rooted (2 + op)`:
+--   - If `phased (2 + op) == true`, `in_phases` orders `to` and `from` directly.
+--   - If `phased (2 + op) == false`, `ValidSchedule.rooted_phased` forces `rooted (2 + op) == false`,
+--     so `waited` is applied ONLY to a proved non-rooted op!
+by-non-rooted-phase : (w : ℕ) (phased credit rooted : ℕ → Bool) (vs : ValidSchedule w phased credit rooted)
+    (from to op : ℕ) (is_phased is_rooted : Bool)
+    → phased (2 + op) ≡ is_phased → rooted (2 + op) ≡ is_rooted
+    → Before_in w phased credit rooted (has_read to op) (begins from (1 + (2 + op)))
+by-non-rooted-phase w phased credit rooted _ from to op true _ is_p _ =
+    then (asked to op) (then (begun to (2 + op)) (then (in_phases to from (2 + op) is_p) (in_turn from (2 + op))))
+by-non-rooted-phase w phased credit rooted vs from to op false true is_p is_r =
+    -- Contradiction: `ValidSchedule.rooted_phased` requires every rooted op to be phased!
+    absurd (grind only (is_p, vs.rooted_phased (2 + op) is_r))
+by-non-rooted-phase w phased credit rooted _ from to op false false is_p is_r =
+    then (asked to op)
+      (then (begun to (2 + op))
+        (then (sent_land to from (2 + op))
+          (then (waited to from (2 + op) is_r)
+            (then (asked_next from (2 + op) is_p) (begun from (1 + (2 + op)))))))
+
+-- Dispatch on the actual boolean `uses_credit` returned by `slot_reuse_safe`:
+--   - `true`  -> uses `by-credit` (TP3, rooted ops, bulk TP2)
+--   - `false` -> uses `by-non-rooted-phase` (non-rooted lockstep/phased TP2 & TP4)
+pub no-overwrite-by-policy : (w : ℕ) (phased credit rooted : ℕ → Bool)
+    (vs : ValidSchedule w phased credit rooted) (from to op : ℕ) (uses_credit : Bool)
+    → credit op ≡ uses_credit
+    → Before_in w phased credit rooted (has_read to op) (lands from to (3 + op))
+no-overwrite-by-policy w phased credit rooted _ from to op true is_c =
+    by-credit w phased credit rooted from to op is_c
+no-overwrite-by-policy w phased credit rooted vs from to op false _ =
+    let three : 1 + (2 + op) ≡ 3 + op = omega only in
+    subst (λ op'. Before_in w phased credit rooted (has_read to op) (lands from to op')) three
+      (then (by-non-rooted-phase w phased credit rooted vs from to op (phased (2 + op)) (rooted (2 + op)) refl refl)
+        (sent_land from to (1 + (2 + op))))
