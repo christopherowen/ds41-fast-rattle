@@ -316,20 +316,22 @@ macro_rules! join_bounds {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
-                gathered.len() == 4 * best.len(),
+                best.len() <= gathered.len(),
             ))]
             #[verify(no_oob_idx(gathered, best), disjoint_writes(best), uniform_barriers)]
             pub fn $name(gathered: &[f32], best: &mut [u64]) {
                 let _ = launch;
                 begin!(chained);
                 let row = thread::threadIdx_x() as usize;
-                if thread::blockIdx_x() == 0 && row < best.len() {
+                let rows = best.len();
+                if thread::blockIdx_x() == 0 && row < rows {
                     let own = best[row];
                     let mut most = f64::from_bits(if own >> 63 != 0 { own ^ 1 << 63 } else { !own });
-                    or_theirs!(most, gathered[row]);
-                    or_theirs!(most, gathered[best.len() + row]);
-                    or_theirs!(most, gathered[2 * best.len() + row]);
-                    or_theirs!(most, gathered[3 * best.len() + row]);
+                    let mut at = row;
+                    while at < gathered.len() {
+                        or_theirs!(most, gathered[at]);
+                        at += rows;
+                    }
                     let bits = most.to_bits();
                     best[row] = if bits >> 63 != 0 { !bits } else { bits ^ 1 << 63 };
                 }
