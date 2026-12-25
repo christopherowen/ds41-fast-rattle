@@ -1,0 +1,29 @@
+-- Until when the start of a request waits for others. Start at `later`.
+
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.together.types use Rule
+from RattleGenerated.Prelude use cond
+from native.Bool use leb, ltb
+from std.Bool use ◌||◌
+
+abbrev pub usual_for : (slots : ℕ) → Rule
+usual_for slots = cond (leb slots 1)
+    (record { first = 0; more = 0; most = 0 })
+    (record { first = 1000; more = 3000; most = 5000 })
+
+-- The start never waits longer than this after the first request.
+abbrev pub longest : Rule → ℕ
+longest rule = max rule.first rule.most
+
+-- `there` requests have come at `now`, and the engine had nothing to do before.
+abbrev pub first_until : Rule → (now there : ℕ) → ℕ
+first_until rule now there =
+    cond (ltb there 2) (now + rule.first) (max (now + rule.first) (min (now + rule.more) (now + rule.most)))
+
+-- There are `there` at `now`, and there were `seen` before.
+abbrev pub later : Rule → (began until seen now there : ℕ) → ℕ
+later rule began until seen now there =
+    cond (leb until now || leb there seen || ltb there 2) until (max until (min (now + rule.more) (began + rule.most)))
+
+abbrev pub Right : Rule → (began until : ℕ) → Type 0
+Right rule began until = (began ≤ 2 ^ 62) × (until ≤ began + longest rule)

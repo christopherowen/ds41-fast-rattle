@@ -1,0 +1,103 @@
+//! How long an engine with nothing to do waits for more requests before it starts the first one.
+//!
+//! Requests that come together are read in one pass that way. Without it the first of eight starts alone, and the seven
+//! others wait until its prompt is read. A port of `BurstWindow` in `front/src/main.rs` of ds41-fast v0.18.0, which also has
+//! rules for longer times than its own.
+//!
+//! Times are in microseconds of a clock that never goes back.
+
+#![targets("x86_64-linux")]
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.together.specs use first_until, later, longest, Right };
+
+/// How long the start waits. Some time after the first request it has to be, however many come.
+#[derive(Copy, Clone)]
+pub struct Rule {
+    /// So long for a request that comes alone.
+    pub first: u32,
+    /// From the second one on, so long after the last that came.
+    pub more: u32,
+    /// So long after the first one at most, or `first` if that is more.
+    pub most: u32,
+}
+
+/// The settings that ds41-fast begins with. With one slot there is no other request to wait for.
+#[total]
+pub fn usual(slots: u32) -> Rule
+    ensures { result ≡ specs.usual_for slots }
+{
+    if slots <= 1 { Rule { first: 0, more: 0, most: 0 } } else { Rule { first: 1_000, more: 3_000, most: 5_000 } }
+}
+
+/// The start of a request that waits for others.
+#[derive(Copy, Clone)]
+pub struct Together {
+    rule: Rule,
+    /// When the first request came.
+    began: u64,
+    /// The start waits until then.
+    until: u64,
+    /// How many requests there were when somebody looked last.
+    seen: usize,
+    ghost right: { Right rule began until },
+}
+
+impl Together {
+    /// The first `there` requests have come. The engine had nothing to do until now.
+    #[total]
+    pub fn new(rule: Rule, now: u64, there: usize) -> Together
+        requires { now ≤ 2 ^ 62 }
+        ensures rule { result.rule ≡ rule }
+        ensures began { result.began ≡ now }
+        ensures until { result.until ≡ first_until rule now there }
+        ensures seen { result.seen ≡ there }
+    {
+        let alone = now + rule.first as u64;
+        let until = if there < 2 { alone } else { later(alone, now + rule.more as u64, now + rule.most as u64) };
+        Together { rule, began: now, until, seen: there }
+    }
+
+    /// There are `there` requests now. Call it whenever some may have come.
+    ///
+    /// `longer`: the start never comes sooner for it. `soon`: nor does it ever wait longer than the rule says after the
+    /// first request, so a client that sends one after another can't hold it up. `over`: once the time is over, nothing
+    /// brings it back.
+    #[total]
+    pub fn came(&mut self, now: u64, there: usize)
+        requires { now ≤ 2 ^ 62 }
+        ensures until { self.new.until ≡ later self.old.rule self.old.began self.old.until self.old.seen now there }
+        ensures same { (self.new.rule ≡ self.old.rule) × (self.new.began ≡ self.old.began) }
+        ensures longer { self.old.until ≤ self.new.until }
+        ensures soon { self.new.until ≤ self.new.began + longest self.new.rule }
+        ensures over { self.old.until ≤ now → self.new.until ≡ self.old.until }
+    {
+        if self.until <= now || there <= self.seen {
+            return;
+        }
+        self.seen = there;
+        if 2 <= there {
+            self.until = later(self.until, now + self.rule.more as u64, self.began + self.rule.most as u64);
+        }
+    }
+
+    /// How long the start still waits, and 0 if it's time.
+    ///
+    /// `soon`: never longer than the rule says.
+    #[total]
+    pub fn left(&self, now: u64) -> u64
+        ensures { result ≡ self.now.until - now }
+        ensures soon { self.now.began ≤ now → result ≤ longest self.now.rule }
+    {
+        self.until.saturating_sub(now)
+    }
+}
+
+/// `until`, or `next` if that is later. But not after `last` for it.
+#[total]
+fn later(until: u64, next: u64, last: u64) -> u64
+    ensures { result ≡ max until (min next last) }
+{
+    let next = if next < last { next } else { last };
+    if until < next { next } else { until }
+}
