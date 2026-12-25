@@ -106,15 +106,25 @@ pub fn laid(pieces: impl IntoIterator<Item = (u32, u64)>) -> Option<Vec<Piece>> 
     Some(found)
 }
 
+/// The rows that `ranks` ranks have in files without a header: evenly split (`div_ceil`), with
+/// the last rank holding the remainder. Matches `quarters(rows)` identically when `ranks == 4`.
+pub fn split_rows(rows: u64, ranks: u32) -> Vec<u64> {
+    assert!((1..=RANKS).contains(&ranks), "unsupported Engram ranks {ranks}");
+    let each = rows.div_ceil(u64::from(ranks));
+    let mut left = rows;
+    (0..ranks)
+        .map(|rank| {
+            let own = if rank + 1 < ranks { left.min(each) } else { left };
+            left -= own;
+            own
+        })
+        .collect()
+}
+
 /// The rows that the ranks have in files without a header: a quarter each, and the last rank has the rest.
 pub fn quarters(rows: u64) -> [u64; 4] {
-    let each = rows.div_ceil(4);
-    let mut left = rows;
-    std::array::from_fn(|rank| {
-        let own = if rank < 3 { left.min(each) } else { left };
-        left -= own;
-        own
-    })
+    let parts = split_rows(rows, RANKS);
+    std::array::from_fn(|rank| parts[rank])
 }
 
 /// Who has a row, and which of its rows it is: `map_owned_packed4k_row`. `None` if the table has no such row.
@@ -327,12 +337,18 @@ pub struct Pass {
     pub whole: bool,
 }
 
-/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
-pub fn quarter(tokens: Range<u32>, rank: u32) -> Range<u32> {
+/// The tokens of a rank's share across `ranks` (`1..=4`). Matches `quarter` when `ranks == 4`.
+pub fn share_range(tokens: Range<u32>, rank: u32, ranks: u32) -> Range<u32> {
+    assert!((1..=RANKS).contains(&ranks) && rank < ranks, "invalid rank {rank} for {ranks} ranks");
     let left = tokens.end - tokens.start;
-    let each = left.div_ceil(RANKS);
+    let each = left.div_ceil(ranks);
     let start = (rank * each).min(left);
     tokens.start + start..tokens.start + start + each.min(left - start)
+}
+
+/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
+pub fn quarter(tokens: Range<u32>, rank: u32) -> Range<u32> {
+    share_range(tokens, rank, RANKS)
 }
 
 impl Pass {
@@ -342,13 +358,23 @@ impl Pass {
 
     /// Whether a rank needs a token's rows.
     pub fn wants(&self, rank: u32, token: u32) -> bool {
-        token < self.tokens && (self.whole || quarter(self.half(token), rank).contains(&token))
+        self.wants_for_world(rank, token, RANKS)
+    }
+
+    /// World-parameterized `wants` across `ranks in 1..=4`.
+    pub fn wants_for_world(&self, rank: u32, token: u32, ranks: u32) -> bool {
+        token < self.tokens && (self.whole || share_range(self.half(token), rank, ranks).contains(&token))
     }
 
     /// The rank that needs a token's rows if the pass is shared out. No other one does.
     pub fn asker(&self, token: u32) -> u32 {
+        self.asker_for_world(token, RANKS)
+    }
+
+    /// World-parameterized `asker` across `ranks in 1..=4`.
+    pub fn asker_for_world(&self, token: u32, ranks: u32) -> u32 {
         let half = self.half(token);
-        (token - half.start) / (half.end - half.start).div_ceil(RANKS)
+        (token - half.start) / (half.end - half.start).div_ceil(ranks)
     }
 }
 
@@ -468,6 +494,15 @@ mod tests {
         assert_eq!(quarters(4), [1; 4]);
         assert_eq!(quarters(1), [1, 0, 0, 0]);
         assert_eq!(quarters(384_006_168).iter().sum::<u64>(), 384_006_168);
+        for ranks in 1..=RANKS {
+            for total in [1u64, 7, 10, 384_006_168, 384_016_682] {
+                let parts = split_rows(total, ranks);
+                assert_eq!(parts.len(), ranks as usize);
+                assert_eq!(parts.iter().sum::<u64>(), total);
+            }
+        }
+        assert_eq!(split_rows(384_006_168, 2), [192_003_084, 192_003_084]);
+        assert_eq!(split_rows(384_016_682, 2), [192_008_341, 192_008_341]);
     }
 
     #[test]

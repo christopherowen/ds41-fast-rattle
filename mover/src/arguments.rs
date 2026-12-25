@@ -61,10 +61,11 @@ pub fn connect_for_mode(mode: TransportMode, engram: Option<[PathBuf; 2]>) -> Re
             return Ok((ring, store));
         }
         let ring = Rc::new(Cluster::for_mode(device, kernels, mode, rank)?);
+        let world_ranks = u32::from(ring.world_size());
         let store: Rc<dyn Store> = match engram {
             Some([hash, folder]) => {
                 let links = Rc::clone(&ring) as Rc<dyn Links>;
-                Rc::new(Disk::open(device, links, &hash, &folder, rank, rows)?)
+                Rc::new(Disk::open_for_world(device, links, &hash, &folder, rank, world_ranks, rows)?)
             }
             None => Rc::new(Missing),
         };

@@ -87,9 +87,16 @@ impl Disk {
     pub fn open(
         device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, most: usize,
     ) -> Result<Self> {
-        let store = ours(rows::Store::open(hash, folder, me))?;
-        // A rank gets the rows of a prompt that isn't shared, or of a quarter of each half.
-        let own = plan::SHARED.max(most / RANKS + 2);
+        Self::open_for_world(device, links, hash, folder, me, RANKS as u32, most)
+    }
+
+    /// World-parameterized `Disk::open` across `ranks in 1..=4` (supports TP2/TP3/TP4 sharded Engram tables).
+    pub fn open_for_world(
+        device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, ranks: u32, most: usize,
+    ) -> Result<Self> {
+        let store = ours(rows::Store::open_for_world(hash, folder, me, ranks))?;
+        // A rank gets all rows of a non-shared prompt (TP1/TP2 Form::Many uses all rows), or its share on TP3/TP4.
+        let own = if ranks <= 2 { most } else { plan::SHARED.max(most / (ranks as usize) + 2) };
         let place = |name: &str, rows: usize| device.pinned(name, rows * TOKEN);
         let here = [
             [place("h_engram_raw_l1", FEW)?, place("h_engram_raw_l1_prompt", own)?],

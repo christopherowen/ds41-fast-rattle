@@ -10,7 +10,7 @@ use crate::check;
 use crate::error::{During, Error, Result};
 use crate::files::{Hash, LAYERS, Table, name};
 use crate::layer::{Entries, Layer, Lists};
-use crate::rules::{Cache, FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, quarter, turn};
+use crate::rules::{Cache, FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, share_range, turn};
 use mover_disk::keep_awake::KeepAwake;
 use mover_ring::cpu::stay_on;
 use mover_ring::hosts::{ENTRY, Hosts, ROW};
@@ -203,6 +203,7 @@ impl Drop for Ends<'_> {
 
 pub struct Store {
     me: u32,
+    ranks: u32,
     hash: Arc<Hash>,
     tables: [Arc<Table>; 2],
     shared: Arc<Shared>,
@@ -221,10 +222,10 @@ fn seconds(time: SystemTime) -> f64 {
     time.duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
 }
 
-/// The tokens of a rank in a pass that is shared out: its quarter of each half.
-fn quarters(pass: &Pass, rank: u32) -> [Range<usize>; 2] {
+/// The tokens of a rank in a pass that is shared out: its share of each half.
+fn quarters_for_world(pass: &Pass, rank: u32, ranks: u32) -> [Range<usize>; 2] {
     [0..pass.first, pass.first..pass.tokens].map(|half| {
-        let own = quarter(half, rank);
+        let own = share_range(half, rank, ranks);
         own.start as usize..own.end as usize
     })
 }
@@ -235,10 +236,10 @@ fn len(range: &Range<usize>) -> usize {
 
 /// Which of this rank's rows go to whom, and which ones come: `sent` for all that this rank has a part in, at once, and
 /// `map_tok` in `prepare_local_rows_sparse_a2a`. If every rank needs all rows, then the first list has them.
-fn split(places: &[Place], pass: &Pass, me: u32) -> (Lists, Share) {
+fn split(places: &[Place], pass: &Pass, me: u32, ranks: u32) -> (Lists, Share) {
     let (mut lists, mut share, mut counts) = (Lists::default(), Share::default(), [[0u64; 4]; 4]);
     for (token, places) in (0..).zip(places.chunks(HEADS)) {
-        let to = if pass.whole { 0 } else { pass.asker(token) };
+        let to = if pass.whole { 0 } else { pass.asker_for_world(token, ranks) };
         for (number, place) in (token * HEADS as u32..).zip(places) {
             counts[place.owner as usize][to as usize] += 1;
             if place.owner == me {
@@ -265,14 +266,20 @@ pub fn cache_mib(later: u64) -> Result<u64> {
 impl Store {
     /// Opens the files and starts the threads. No row stays in memory before `keep`.
     pub fn open(hash: &Path, folder: &Path, me: u32) -> Result<Self> {
-        check!(me < RANKS, "there is no rank {me}");
+        Self::open_for_world(hash, folder, me, RANKS)
+    }
+
+    /// World-parameterized `Store::open` across `ranks in 1..=4` (supports TP2/TP3/TP4 sharded Engram files).
+    pub fn open_for_world(hash: &Path, folder: &Path, me: u32, ranks: u32) -> Result<Self> {
+        check!((1..=RANKS).contains(&ranks) && me < ranks, "there is no rank {me} for {ranks} ranks");
         let hash = Arc::new(Hash::open(hash)?);
-        let table = |late| Table::open(folder, late, me, hash.keys(late)).map(Arc::new);
+        let table = |late| Table::open_for_world(folder, late, me, ranks, hash.keys(late)).map(Arc::new);
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
         let shared = Arc::new(Shared::default());
         let mut store = Self {
             me,
+            ranks,
             hash,
             tables,
             shared,
@@ -427,8 +434,8 @@ impl Store {
         let first = first.filter(|&first| 0 < first && first <= tokens);
         let first = first.ok_or_else(|| Error("the first half has no tokens, or too many".into()))?;
         let pass = Pass { tokens, first, whole: !shared };
-        let shares =
-            [self.places(false, fours)?, self.places(true, fours)?].map(|places| split(&places, &pass, self.me));
+        let shares = [self.places(false, fours)?, self.places(true, fours)?]
+            .map(|places| split(&places, &pass, self.me, self.ranks));
         check!(self.passes.begin(tokens), "a prompt's pass begins, and the last one hasn't ended");
         let mut late = [false, true].into_iter();
         let layers =
@@ -483,7 +490,7 @@ impl Store {
         if prompt.pass.whole {
             return Ok(Found { prompt: true, tokens: 0..fours.len(), from: block.start });
         }
-        let quarters = quarters(&prompt.pass, self.me);
+        let quarters = quarters_for_world(&prompt.pass, self.me, self.ranks);
         let [one, two] =
             quarters.clone().map(|own| own.start.clamp(block.start, block.end)..own.end.clamp(block.start, block.end));
         check!(len(&one) == 0 || len(&two) == 0, "a block with tokens of both halves");
@@ -499,7 +506,8 @@ impl Store {
     /// `run_decode_compact_gather`
     fn fetch_few(&mut self, hosts: &mut Hosts<'_>, late: bool, fours: &[Four], to: &mut dyn Staging) -> Result<Found> {
         let tokens = fours.len() as u32;
-        let (lists, _) = split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me);
+        let (lists, _) =
+            split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me, self.ranks);
         let ticket = self.read(late, lists);
         let entries = self.wait(late, ticket)?;
         self.had = Some(SystemTime::now());
@@ -519,7 +527,7 @@ impl Store {
             let len = prompt.fours.len() * TOKEN;
             to.write(late, true, len, &mut |to| hosts.compact(&entries[0], to))?;
         } else {
-            let own = quarters(&prompt.pass, self.me);
+            let own = quarters_for_world(&prompt.pass, self.me, self.ranks);
             let own_len = (len(&own[0]) + len(&own[1])) * TOKEN;
             to.write(late, true, own_len, &mut |to| {
                 let mut left = share.expected.each_ref().map(|numbers| numbers.iter());
@@ -602,7 +610,7 @@ mod tests {
             let owners: Vec<u32> = places.iter().map(|place| place.owner).collect();
             let mut most = 0;
             for me in 0..RANKS {
-                let (lists, share) = split(&places, &pass, me);
+                let (lists, share) = split(&places, &pass, me, RANKS);
                 for other in 0..RANKS {
                     let (out, come) = (sent(&owners, &pass, me, other), sent(&owners, &pass, other, me));
                     most = most.max(out.len() as u64);
@@ -615,7 +623,23 @@ mod tests {
                     assert_eq!(share.expected[other as usize], if whole { vec![] } else { come });
                 }
             }
-            assert_eq!(split(&places, &pass, 0).1.most, most);
+            assert_eq!(split(&places, &pass, 0, RANKS).1.most, most);
         }
+    }
+
+    #[test]
+    fn tp2_whole_split_covers_every_row_across_two_ranks() {
+        let tokens = 6u32;
+        let pass = Pass { tokens, first: tokens, whole: true };
+        let pieces = crate::rules::laid((0..2).zip(crate::rules::split_rows(crate::files::ROWS[0], 2))).unwrap();
+        let mut places = Vec::with_capacity(tokens as usize * HEADS);
+        for i in 0..(tokens as usize * HEADS) {
+            let row = (i as u64 * 2_654_435_761) % crate::files::ROWS[0];
+            places.push(find(&pieces, row).unwrap());
+        }
+        let (l0, _) = split(&places, &pass, 0, 2);
+        let (l1, _) = split(&places, &pass, 1, 2);
+        assert_eq!(l0[0].len() + l1[0].len(), tokens as usize * HEADS);
+        assert!(l0[0].len() > 0 && l1[0].len() > 0);
     }
 }

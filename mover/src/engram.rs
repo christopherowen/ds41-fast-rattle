@@ -125,8 +125,8 @@ impl Engram {
     ) -> Result<Self> {
         check!((1..=RANKS).contains(&world_size), "unsupported Engram world_size {world_size}");
         check!(rank < world_size, "there is no rank {rank} in TP{world_size}");
-        // A rank has all rows of a pass that isn't shared, or its share of each half.
-        let own = plan::SHARED.max(most / world_size + 2);
+        // A rank has all rows of a pass that isn't shared (TP1/TP2 Form::Many), or its share on TP3/TP4.
+        let own = if world_size <= 2 { most } else { plan::SHARED.max(most / world_size + 2) };
         Ok(Self {
             store,
             rank,
