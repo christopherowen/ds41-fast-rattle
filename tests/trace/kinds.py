@@ -130,7 +130,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as folder:
         for rank in range(RANKS):
             path = f'{folder}/rank{rank}.ds41'
-            make = [sys.executable, f'{HERE}/fake_pack.py', path, str(rank)]
+            make = [sys.executable, f'{HERE}/fake_pack.py', path, str(rank), '--gate-width', '512']
             subprocess.run(make, check=True, stdout=subprocess.DEVNULL)
             bad += check(path, rank, True)
             os.remove(path)
