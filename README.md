@@ -267,8 +267,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
   calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
   in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
-- 62 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks missed 17 of them at first and were
-  made sharper. Now they find all.
+- 80 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks find all 36 in `mover-disk` and 40 of
+  the 44 in `mover-ring`. **Four they miss.** With two of these a rank goes on when only one of two neighbours' parts is
+  there, or before it has looked at all (`in_two_phases`), so there is no test yet that would see such a mistake. The other
+  two are about how a fault is reported: a piece that came too late isn't noted, or the wrong lane is named.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
