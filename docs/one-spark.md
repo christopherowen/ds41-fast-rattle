@@ -330,9 +330,9 @@ many rare exponents, and with the real weights that is so for 15 to 17 matrices 
   ways take. The packed one should be quicker, since it reads less memory. If it isn't, the results are right all the same.
 - It only reads the pack.
 
-It has passed on one Spark, with the real pack of rank 2: 204 products both ways, and no byte differs. It took 12 seconds.
-The packed way was quicker for all its matrices but one kind, the `w2` of the shared experts with a single row, where it
-took 16.5 us instead of 15.9. The packs of the other three ranks haven't been tried.
+It has passed with the real packs of all four ranks, each on a Spark of its own: 204 products both ways, and no byte
+differs. It took 12 seconds. The packed way was quicker for all matrices but one kind, the `w2` of the shared experts with
+a single row, where it took 16.5 us instead of 15.9.
 
 ## Afterwards
 
