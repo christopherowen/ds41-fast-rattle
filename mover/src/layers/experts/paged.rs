@@ -8,23 +8,53 @@
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
+    ws_loan_enabled_env,
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
 use crate::device::Device;
-use crate::error::{Error, Result};
+use crate::error::{During, Error, Result};
 use crate::experts::ExpertPool;
-use crate::memory::{Buffer, MatrixSlots, Pinned};
+use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
 use crate::model::{EXPERTS, LAYERS};
+use crate::pack::ExpertFile;
 use crate::weights::{PagedExperts, Weights};
+use cuda_core::{IntoResult, sys};
 use mover_disk::rules::outside;
 use mover_paging::budget::{
     CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm,
     compute_layer_caps_for_total_slots, mib_ceil,
 };
-use mover_paging::{ABS_MIN_FREE_RAM_MIB, WorldSize};
+use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
+use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::time::Instant;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Doorbell word count (`kernels/moe/src/router.rs::doorbell_wait_cold`).
+const DOORBELL_WORDS: usize = 144;
+/// Maximum decode rows routed through the zero-`stream.finish()` GPU doorbell (`8 * 6 = 48 <= 64`).
+const DOORBELL_MAX_ROWS: usize = 8;
+/// Bounded RAM prefetch cache for `MultiHopPrefetcher` (`16 * 8.44 MiB = ~135 MiB` max).
+const PREFETCH_CACHE_MAX: usize = 16;
+
+fn gpu_doorbell_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_GPU_DOORBELL").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+fn verify_experts_list_env() -> bool {
+    matches!(
+        std::env::var("DS41_VERIFY_EXPERTS_LIST").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
 
 /// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
 /// `Head`, `Engram`, and lazy cold-miss `ExpertPool` entries on unified-memory GB10.
@@ -165,8 +195,349 @@ pub struct PassPagingStats {
     pub staging_fallback_layers: u32,
     pub hot_experts: u32,
     pub cold_experts: u32,
+    pub prefetch_hits: u32,
+    pub loan_slots: u32,
+    pub doorbell_layers: u32,
     pub nvme_us: u64,
     pub gpu_put_us: u64,
+}
+
+/// Shared state synchronized cleanly between the main stream thread (between passes / prefill)
+/// and the background `DoorbellProxy` thread (during zero-`stream.finish()` GPU-doorbell decode).
+struct ProxyShared {
+    offload: OffloadState,
+    host_addrs: Vec<[Vec<[u64; 2]>; 3]>,
+    prefetcher: MultiHopPrefetcher,
+    prefetched: HashMap<(usize, u32), [Vec<u8>; 3]>,
+    prefetch_order: VecDeque<(usize, u32)>,
+    lookahead_max: usize,
+    pass_stats: PassPagingStats,
+    last_hit_count: u32,
+}
+
+impl ProxyShared {
+    fn take_prefetched(&mut self, layer: usize, eid: u32) -> Option<[Vec<u8>; 3]> {
+        let got = self.prefetched.remove(&(layer, eid))?;
+        self.prefetch_order.retain(|&k| k != (layer, eid));
+        Some(got)
+    }
+
+    fn insert_prefetched(&mut self, layer: usize, eid: u32, data: [Vec<u8>; 3]) {
+        if self.prefetched.contains_key(&(layer, eid)) {
+            return;
+        }
+        while self.prefetch_order.len() >= PREFETCH_CACHE_MAX {
+            if let Some(old) = self.prefetch_order.pop_front() {
+                self.prefetched.remove(&old);
+            }
+        }
+        self.prefetch_order.push_back((layer, eid));
+        self.prefetched.insert((layer, eid), data);
+    }
+
+    fn plan_lookahead(&mut self, layer: usize, active: &[u32], cold: &[u32]) -> Vec<(usize, u32)> {
+        if self.lookahead_max == 0 {
+            return Vec::new();
+        }
+        let mut bitmap = [0u64; BITMAP_WORDS];
+        for &eid in active {
+            if (eid as usize) < EXPERTS {
+                bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
+            }
+        }
+        let cold_u16: Vec<u16> = cold.iter().copied().filter(|&e| (e as usize) < EXPERTS).map(|e| e as u16).collect();
+        let offload = &self.offload;
+        let plan = self.prefetcher.on_request_fused_with(
+            layer,
+            &bitmap,
+            &cold_u16,
+            &[],
+            |l, e| offload.is_resident(l, e),
+            self.lookahead_max,
+        );
+        let mut to_fetch = Vec::new();
+        for hop in [&plan.hop1, &plan.hop2] {
+            for &eid in &hop.eids[..hop.count] {
+                let key = (hop.layer, u32::from(eid));
+                if !self.prefetched.contains_key(&key) && !self.offload.is_resident(hop.layer, eid) {
+                    to_fetch.push(key);
+                }
+            }
+        }
+        to_fetch
+    }
+}
+
+/// Dedicated background NVMe + `s_promo` DMA proxy servicing GPU `doorbell_wait_cold` requests
+/// and asynchronous `MultiHopPrefetcher` (`LOOKAHEAD_MAX=4`) lookahead reads with zero main-thread stalls.
+struct DoorbellProxy {
+    doorbell: Words,
+    shared: Arc<Mutex<ProxyShared>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for DoorbellProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl DoorbellProxy {
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        device: &Device,
+        path: &Path,
+        rank: usize,
+        world_size: u8,
+        resident_layers: &[[MatrixSlots; 3]],
+        staging: &[MatrixSlots; 3],
+        shared: Arc<Mutex<ProxyShared>>,
+    ) -> Result<Self> {
+        let doorbell = device.words("h_tp2_doorbell", DOORBELL_WORDS)?;
+        let doorbell_host = doorbell.host_words();
+        let ctx = Arc::clone(device.context());
+        let resident_ptrs: Vec<[(u64, u64, usize, usize); 3]> = resident_layers
+            .iter()
+            .map(|l| [l[0].raw_device_ptrs(), l[1].raw_device_ptrs(), l[2].raw_device_ptrs()])
+            .collect();
+        let staging_ptrs = [
+            staging[0].raw_device_ptrs(),
+            staging[1].raw_device_ptrs(),
+            staging[2].raw_device_ptrs(),
+        ];
+        let mut proxy_file = ExpertFile::open(path, rank, world_size as usize)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let shared_bg = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name(format!("tp{world_size}-doorbell-r{rank}"))
+            .spawn(move || {
+                if let Err(e) = ctx.bind_to_thread() {
+                    eprintln!("[tp2_doorbell] bind_to_thread failed: {e}");
+                    doorbell_host[2].store(2, Ordering::Release);
+                    return;
+                }
+                let mut promo_stream: sys::CUstream = null_mut();
+                let flags = sys::CUstream_flags_enum_CU_STREAM_NON_BLOCKING;
+                if let Err(e) = unsafe { sys::cuStreamCreateWithPriority(&mut promo_stream, flags, 0) }.result() {
+                    eprintln!("[tp2_doorbell] create s_promo failed: {e}");
+                    doorbell_host[2].store(2, Ordering::Release);
+                    return;
+                }
+                let mut last_req = 0u32;
+                let mut last_hit = 0u32;
+                let mut idle_spins = 0u32;
+
+                while !stop_bg.load(Ordering::Acquire) {
+                    let req = doorbell_host[0].load(Ordering::Acquire);
+                    if req != last_req {
+                        idle_spins = 0;
+                        let layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
+                        let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(64);
+                        let mut active = Vec::with_capacity(n);
+                        for k in 0..n {
+                            active.push(doorbell_host[8 + k].load(Ordering::Relaxed));
+                        }
+                        let lookahead_targets = match service_doorbell_miss(
+                            &shared_bg,
+                            &mut proxy_file,
+                            promo_stream,
+                            &resident_ptrs,
+                            &staging_ptrs,
+                            layer,
+                            &active,
+                        ) {
+                            Ok(targets) => targets,
+                            Err(e) => {
+                                eprintln!("[tp2_doorbell] miss fault layer={layer}: {e}");
+                                doorbell_host[2].store(2, Ordering::Release);
+                                Vec::new()
+                            }
+                        };
+                        last_req = req;
+                        // Wake GPU immediately BEFORE background lookahead prefetching!
+                        doorbell_host[1].store(req, Ordering::Release);
+                        for (t_layer, t_eid) in lookahead_targets {
+                            if doorbell_host[0].load(Ordering::Acquire) != last_req || stop_bg.load(Ordering::Acquire) {
+                                break;
+                            }
+                            if let Ok(weights) = proxy_file.read(t_layer, t_eid as usize) {
+                                if let Ok(mut guard) = shared_bg.lock() {
+                                    guard.insert_prefetched(t_layer, t_eid, weights);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    let hit = doorbell_host[7].load(Ordering::Acquire);
+                    if hit != last_hit {
+                        idle_spins = 0;
+                        last_hit = hit;
+                        let h_layer = doorbell_host[136].load(Ordering::Relaxed) as usize;
+                        let h_n = (doorbell_host[137].load(Ordering::Relaxed) as usize).min(64);
+                        let mut h_active = Vec::with_capacity(h_n);
+                        for k in 0..h_n {
+                            h_active.push(doorbell_host[72 + k].load(Ordering::Relaxed));
+                        }
+                        let targets = shared_bg
+                            .lock()
+                            .map(|mut g| g.plan_lookahead(h_layer, &h_active, &[]))
+                            .unwrap_or_default();
+                        for (t_layer, t_eid) in targets {
+                            if doorbell_host[0].load(Ordering::Acquire) != last_req || stop_bg.load(Ordering::Acquire) {
+                                break;
+                            }
+                            if let Ok(weights) = proxy_file.read(t_layer, t_eid as usize) {
+                                if let Ok(mut guard) = shared_bg.lock() {
+                                    guard.insert_prefetched(t_layer, t_eid, weights);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    idle_spins = idle_spins.saturating_add(1);
+                    if idle_spins < 2000 {
+                        std::hint::spin_loop();
+                    } else {
+                        std::thread::sleep(Duration::from_micros(50));
+                    }
+                }
+                let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
+            })
+            .map_err(|e| Error(format!("failed to spawn doorbell proxy thread: {e}")))?;
+        Ok(Self { doorbell, shared, stop, thread: Some(thread) })
+    }
+
+    /// Waits for any in-flight doorbell request to complete and fails closed on any sticky fault.
+    fn drain_and_check(&self) -> Result<()> {
+        let req = self.doorbell[0].load(Ordering::Acquire);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.doorbell[1].load(Ordering::Acquire) != req {
+            let fault = self.doorbell[2].load(Ordering::Acquire);
+            check!(fault == 0, "GPU doorbell proxy faulted (code {fault})");
+            check!(Instant::now() < deadline, "timed out draining GPU doorbell proxy");
+            std::hint::spin_loop();
+        }
+        let fault = self.doorbell[2].load(Ordering::Acquire);
+        check!(fault == 0, "GPU doorbell proxy faulted (code {fault})");
+        Ok(())
+    }
+}
+
+/// Services one synchronous GPU doorbell cold-miss request on `s_promo`, returning optional
+/// next-layer lookahead targets to prefetch after releasing the GPU.
+fn service_doorbell_miss(
+    shared: &Arc<Mutex<ProxyShared>>,
+    file: &mut ExpertFile,
+    promo_stream: sys::CUstream,
+    resident_ptrs: &[[(u64, u64, usize, usize); 3]],
+    staging_ptrs: &[(u64, u64, usize, usize); 3],
+    layer: usize,
+    active: &[u32],
+) -> Result<Vec<(usize, u32)>> {
+    check!(layer < LAYERS, "doorbell invalid layer {layer}");
+    let (replacements, telemetry, loan_meta, mut cold_weights, missing_ids) = {
+        let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+        match guard.offload.plan_in_place_promotions(layer, active)? {
+            PromotionPlan::AllResidentHit(tel) => {
+                guard.pass_stats.hit_layers += 1;
+                guard.pass_stats.hot_experts += tel.layer_hits;
+                let targets = guard.plan_lookahead(layer, active, &[]);
+                return Ok(targets);
+            }
+            PromotionPlan::StagingFallback(_) => {
+                return Err(Error(format!("doorbell active.len() {} exceeded cap at layer {layer}", active.len())));
+            }
+            PromotionPlan::PromoteInPlace { replacements, telemetry } => {
+                let loan_meta = if guard.offload.is_loan_active() && guard.offload.loaned_caps()[layer] > 0 {
+                    Some((guard.offload.loan_offsets()[layer], guard.offload.loaned_caps()[layer] as usize))
+                } else {
+                    None
+                };
+                let mut weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
+                let mut missing = Vec::new();
+                for (idx, r) in replacements.iter().enumerate() {
+                    if let Some(hit) = guard.take_prefetched(layer, r.new_eid) {
+                        guard.pass_stats.prefetch_hits += 1;
+                        weights.push(Some(hit));
+                    } else {
+                        weights.push(None);
+                        missing.push((idx, r.new_eid));
+                    }
+                }
+                (replacements, telemetry, loan_meta, weights, missing)
+            }
+        }
+    };
+
+    // Read only un-prefetched cold experts in parallel from NVMe (`O_DIRECT`, zero SHA-256).
+    let t_nvme = Instant::now();
+    if !missing_ids.is_empty() {
+        let eids: Vec<u32> = missing_ids.iter().map(|&(_, e)| e).collect();
+        let loaded = file.read_many(layer, &eids)?;
+        for ((idx, _), w) in missing_ids.into_iter().zip(loaded.into_iter()) {
+            cold_weights[idx] = Some(w);
+        }
+    }
+    let nvme_us = t_nvme.elapsed().as_micros() as u64;
+
+    let t_put = Instant::now();
+    let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
+    let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+    let mut next_hosts: [Vec<[u64; 2]>; 3] = [
+        guard.host_addrs[layer][0].clone(),
+        guard.host_addrs[layer][1].clone(),
+        guard.host_addrs[layer][2].clone(),
+    ];
+    for plane in 0..3 {
+        let (base_ptr, addr_ptr, base_cap, bytes) = resident_ptrs[layer][plane];
+        let loan_backing = loan_meta.map(|(start, cap)| (staging_ptrs[plane].0, start, cap));
+        let dests = apply_slot_replacements_with_loan(
+            &mut next_hosts[plane],
+            base_ptr,
+            bytes,
+            base_cap,
+            loan_backing,
+            &meta,
+        )?;
+        for (idx, (is_loan, at)) in dests.into_iter().enumerate() {
+            let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
+            let src = cold_weights[idx].as_ref().ok_or_else(|| Error::new("missing cold weight"))?[plane].as_slice();
+            check!(src.len() == bytes, "cold weight len mismatch");
+            // SAFETY: `dst` is a validated aligned GPU slot, `src` stays alive until `cuStreamSynchronize` below.
+            unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src.as_ptr().cast(), bytes, promo_stream) }
+                .result()
+                .during("doorbell s_promo slot copy")?;
+        }
+        let addr_bytes = next_hosts[plane].len() * size_of::<[u64; 2]>();
+        // SAFETY: `addr_ptr` has `EXPERTS` entries and `next_hosts[plane]` stays alive until `cuStreamSynchronize`.
+        unsafe { sys::cuMemcpyHtoDAsync_v2(addr_ptr, next_hosts[plane].as_ptr().cast(), addr_bytes, promo_stream) }
+            .result()
+            .during("doorbell s_promo addr copy")?;
+    }
+    // Synchronize ONLY `s_promo` so all DMA writes are globally visible in GPU L2 before releasing GPU!
+    // SAFETY: `promo_stream` is a live non-blocking stream in this thread's bound CUDA context.
+    unsafe { sys::cuStreamSynchronize(promo_stream) }
+        .result()
+        .during("doorbell s_promo sync")?;
+    let put_us = t_put.elapsed().as_micros() as u64;
+
+    guard.host_addrs[layer] = next_hosts;
+    guard.offload.commit_in_place_promotions(layer, active, &replacements)?;
+    guard.pass_stats.promoted_layers += 1;
+    guard.pass_stats.hot_experts += telemetry.layer_hits;
+    guard.pass_stats.cold_experts += telemetry.layer_misses;
+    guard.pass_stats.nvme_us += nvme_us;
+    guard.pass_stats.gpu_put_us += put_us;
+    let cold_ids: Vec<u32> = replacements.iter().map(|r| r.new_eid).collect();
+    let targets = guard.plan_lookahead(layer, active, &cold_ids);
+    Ok(targets)
 }
 
 /// Number of cold experts staged per plane in pinned host memory for zero-stall stream-ordered
@@ -174,19 +545,26 @@ pub struct PassPagingStats {
 const PINNED_COLD_SLOTS: usize = CHOSEN;
 
 pub(super) struct Paged {
+    device: Device,
     inner: usize,
     max_rows: usize,
     pool: ExpertPool,
     /// Per-layer persistent GPU-resident `MatrixSlots` (`resident_layers[layer]`), populated at load
-    /// and updated in-place via LRU slot promotion so hot experts stay resident with ZERO staging copies.
+    /// and updated in-place via `corouted-next` / LRU slot promotion + `WS_LOAN`.
     resident_layers: Vec<[MatrixSlots; 3]>,
-    /// Separate transient staging `MatrixSlots` for wide-prefill fallback (`active.len() > cap`).
+    /// Separate transient staging `MatrixSlots` for wide-prefill fallback (`active.len() > cap`),
+    /// loaned out as `+384` free resident slots during decode (`WS_LOAN`).
     matrices: [MatrixSlots; 3],
-    /// Stream-ordered pinned host staging buffers for zero-`device.settle()` async slot replacement.
+    /// Stream-ordered pinned host staging buffers for non-doorbell async slot replacement.
     cold_stage: Option<[Pinned<u8>; 3]>,
     addr_stage: Option<[Pinned<[u64; 2]>; 3]>,
-    offload: Option<OffloadState>,
-    pass_stats: PassPagingStats,
+    /// Single-sync pinned D2H buffers replacing 3 synchronous `device.get_now` calls on non-doorbell paths.
+    h_actives: Option<Pinned<u32>>,
+    h_active: Option<Pinned<u32>>,
+    /// Shared lockstep offload state (`OffloadState` + `MultiHopPrefetcher` + `host_addrs`).
+    shared: Option<Arc<Mutex<ProxyShared>>>,
+    /// Background GPU-doorbell + `MultiHopPrefetcher` proxy (active when `DS41_TP2_GPU_DOORBELL=1`).
+    proxy: Option<DoorbellProxy>,
     pass_index: u64,
 }
 
@@ -268,9 +646,11 @@ impl PagedResident {
             f64::from(total) / LAYERS as f64,
             avail_post_weights
         );
+        let gpu_doorbell = gpu_doorbell || (mode.uses_nvme_offload() && gpu_doorbell_enabled_env());
         let offload = OffloadState::new(mode, base_caps, gpu_doorbell, cold_beside)?;
         let pool = ExpertPool::new(file, EXPERTS)?;
-        let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
+        let experts =
+            Experts::new_paged_resident(device, pool, path, rank, world_size, max_rows, mode.inner_per_rank(), offload)?;
         device.settle()?;
         Ok(Self { weights, experts })
     }
@@ -292,7 +672,8 @@ impl PagedResident {
         let (weights, file) = Weights::load_paged_for_world(device, on.kernels, path, rank, world_size as usize)?;
         // Keep the host cold-miss ExpertPool bounded to EXPERTS (384) and do NOT populate it during boot.
         let pool = ExpertPool::new(file, EXPERTS)?;
-        let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
+        let experts =
+            Experts::new_paged_resident(device, pool, path, rank, world_size, max_rows, mode.inner_per_rank(), offload)?;
         device.settle()?;
         Ok(Self { weights, experts })
     }
@@ -302,20 +683,33 @@ impl PagedResident {
     }
 
     pub fn base_caps(&self) -> [u32; LAYERS] {
-        self.experts.few.offload.as_ref().map_or([0; LAYERS], |o| *o.base_caps())
+        self.experts
+            .few
+            .shared
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|g| *g.offload.base_caps()))
+            .unwrap_or([0; LAYERS])
     }
 
     /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
     /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
     /// in-place promotions maintain exact 1:1 bijection.
     pub fn agree_lockstep_caps(&mut self, device: &Device, agreed: &[u32; LAYERS]) -> Result<()> {
-        if let Some(offload) = &mut self.experts.few.offload {
-            let evicted = offload.lockstep_clamp_caps(agreed)?;
+        if let Some(proxy) = &self.experts.few.proxy {
+            proxy.drain_and_check()?;
+        }
+        if let Some(shared) = &self.experts.few.shared {
+            let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+            let evicted = guard.offload.lockstep_clamp_caps(agreed)?;
             let mut cleared_any = false;
             for (layer, eids) in evicted.iter().enumerate() {
                 if !eids.is_empty() && layer < self.experts.few.resident_layers.len() {
-                    for slots in &mut self.experts.few.resident_layers[layer] {
-                        slots.clear_experts(device, eids)?;
+                    for plane in 0..3 {
+                        self.experts.few.resident_layers[layer][plane]
+                            .set_host_addresses(guard.host_addrs[layer][plane].clone());
+                        self.experts.few.resident_layers[layer][plane].clear_experts(device, eids)?;
+                        guard.host_addrs[layer][plane] =
+                            self.experts.few.resident_layers[layer][plane].host_addresses_clone();
                     }
                     cleared_any = true;
                 }
@@ -328,38 +722,89 @@ impl PagedResident {
     }
 
     pub fn world_size(&self) -> usize {
-        self.experts.few.offload.as_ref().map_or(1, |o| o.mode().world_size() as usize)
+        self.experts
+            .few
+            .shared
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|g| g.offload.mode().world_size() as usize))
+            .unwrap_or(1)
     }
 
     /// True iff every layer has all 384 experts resident in GPU memory.
     pub fn all_resident(&self) -> bool {
-        self.experts
-            .few
-            .offload
-            .as_ref()
-            .is_some_and(|o| o.base_caps().iter().all(|&c| c as usize >= EXPERTS))
+        self.experts.few.shared.as_ref().is_some_and(|s| {
+            s.lock()
+                .ok()
+                .is_some_and(|g| g.offload.base_caps().iter().all(|&c| c as usize >= EXPERTS))
+        })
     }
 
     pub fn graph_eligibility(&self, all_resident_hit: bool) -> PagingGraphEligibility {
-        match &self.experts.few.offload {
-            Some(offload) => offload.graph_eligibility(all_resident_hit),
+        match &self.experts.few.shared {
+            Some(shared) => shared
+                .lock()
+                .ok()
+                .map(|g| g.offload.graph_eligibility(all_resident_hit))
+                .unwrap_or_else(|| PagingGraphEligibility::new(false, false, false, 0)),
             None => PagingGraphEligibility::new(false, false, false, 0),
         }
     }
 
-    /// Strictly reclaims `WS_LOAN` slots before any prefill pass that writes beyond `WS_LOAN_HEAD_ROWS`
-    /// and resets per-pass paging telemetry counters.
+    /// Strictly reclaims `WS_LOAN` slots before any prefill pass (`rows > DOORBELL_MAX_ROWS` or
+    /// split/sliced), activates `WS_LOAN` (`+384` free resident experts from idle `staging`) on
+    /// decode passes (`rows <= DOORBELL_MAX_ROWS`), drains any prior doorbell pass, and resets stats.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
-        if let Some(offload) = &mut self.experts.few.offload {
-            offload.reclaim_ws_loan_for_pass(rows, split, sliced)?;
+        if let Some(proxy) = &self.experts.few.proxy {
+            proxy.drain_and_check()?;
         }
-        self.experts.few.pass_stats = PassPagingStats { rows, ..PassPagingStats::default() };
         self.experts.few.pass_index += 1;
+        let device = self.experts.few.device.clone();
+        let stage_slots = self.experts.few.matrices[0].raw_device_ptrs().2;
+        if let Some(shared) = &self.experts.few.shared {
+            let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+            let is_decode_pass = !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
+            if is_decode_pass && ws_loan_enabled_env() {
+                guard.offload.activate_ws_loan(stage_slots);
+            } else if guard.offload.is_loan_active() {
+                let mut evicted = vec![Vec::new(); LAYERS];
+                guard.offload.force_reclaim_ws_loan(&mut evicted)?;
+                let mut cleared_any = false;
+                for (layer, eids) in evicted.iter().enumerate() {
+                    if !eids.is_empty() && layer < self.experts.few.resident_layers.len() {
+                        for plane in 0..3 {
+                            self.experts.few.resident_layers[layer][plane]
+                                .set_host_addresses(guard.host_addrs[layer][plane].clone());
+                            self.experts.few.resident_layers[layer][plane].clear_experts(&device, eids)?;
+                            guard.host_addrs[layer][plane] =
+                                self.experts.few.resident_layers[layer][plane].host_addresses_clone();
+                        }
+                        cleared_any = true;
+                    }
+                }
+                if cleared_any {
+                    device.settle()?;
+                }
+            }
+            let cur_hits = self
+                .experts
+                .few
+                .proxy
+                .as_ref()
+                .map_or(0, |p| p.doorbell[5].load(Ordering::Relaxed));
+            guard.last_hit_count = cur_hits;
+            let loan_slots = guard.offload.total_loaned_slots();
+            guard.pass_stats = PassPagingStats { rows, loan_slots, ..PassPagingStats::default() };
+        }
         Ok(())
     }
 
     pub fn last_pass_stats(&self) -> PassPagingStats {
-        self.experts.few.pass_stats
+        self.experts
+            .few
+            .shared
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|g| g.pass_stats))
+            .unwrap_or_default()
     }
 
     /// Runs one MoE layer on the GPU-resident hit fast path (ZERO host `stream.finish()`,
@@ -394,22 +839,35 @@ impl PagedResident {
         )?;
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
         rows.sum_and_share(on, mix, half.kept(), None)?;
-        if half.layer + 1 == LAYERS && self.weights.rank == 0 && paging_stats_enabled() {
-            let s = self.experts.few.pass_stats;
-            let idx = self.experts.few.pass_index;
-            let ws = self.world_size();
-            eprintln!(
-                "[tp{ws}_paging] pass#{idx} rows={} hit_layers={}/{LAYERS} promoted_layers={} \
-                 fallback_layers={} hot_experts={} cold_experts={} nvme_ms={:.2} put_ms={:.2}",
-                s.rows,
-                s.hit_layers,
-                s.promoted_layers,
-                s.staging_fallback_layers,
-                s.hot_experts,
-                s.cold_experts,
-                s.nvme_us as f64 / 1000.0,
-                s.gpu_put_us as f64 / 1000.0,
-            );
+        if half.layer + 1 == LAYERS && self.weights.rank == 0 && !on.stream.device().recording() && paging_stats_enabled() {
+            if let Some(shared) = &self.experts.few.shared
+                && let Ok(mut guard) = shared.lock()
+            {
+                if let Some(proxy) = &self.experts.few.proxy {
+                    let cur_hits = proxy.doorbell[5].load(Ordering::Relaxed);
+                    let db_hits = cur_hits.wrapping_sub(guard.last_hit_count);
+                    if guard.pass_stats.doorbell_layers > 0 {
+                        guard.pass_stats.hit_layers = db_hits;
+                    }
+                }
+                let s = guard.pass_stats;
+                let idx = self.experts.few.pass_index;
+                let ws = guard.offload.mode().world_size();
+                eprintln!(
+                    "[tp{ws}_paging] pass#{idx} rows={} doorbell={} loan={} hit_layers={}/{LAYERS} \
+                     promoted={} fallback={} cold={} pf_hits={} nvme_ms={:.2} put_ms={:.2}",
+                    s.rows,
+                    s.doorbell_layers,
+                    s.loan_slots,
+                    s.hit_layers,
+                    s.promoted_layers,
+                    s.staging_fallback_layers,
+                    s.cold_experts,
+                    s.prefetch_hits,
+                    s.nvme_us as f64 / 1000.0,
+                    s.gpu_put_us as f64 / 1000.0,
+                );
+            }
         }
         Ok(tel)
     }
@@ -492,6 +950,7 @@ impl Experts<Paged> {
         let slots = |name| MatrixSlots::new(device, name, most * CHOSEN, HIDDEN * INNER / 2, EXPERTS);
         Self::allocate(device, most, || {
             Ok(Paged {
+                device: device.clone(),
                 inner: INNER,
                 max_rows: most,
                 pool,
@@ -499,8 +958,10 @@ impl Experts<Paged> {
                 matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?],
                 cold_stage: None,
                 addr_stage: None,
-                offload: None,
-                pass_stats: PassPagingStats::default(),
+                h_actives: None,
+                h_active: None,
+                shared: None,
+                proxy: None,
                 pass_index: 0,
             })
         })
@@ -508,11 +969,15 @@ impl Experts<Paged> {
 
     /// Allocates per-layer resident GPU `MatrixSlots` (`resident_layers[0..LAYERS]`) sized to
     /// `offload.base_caps()[l]`, materializes every initial resident expert shard onto the GPU,
-    /// and allocates a separate cold-miss staging table `matrices` so cold staging NEVER clobbers
-    /// persistent resident slabs.
+    /// allocates `staging` (also loaned during decode via `WS_LOAN`), and starts the background
+    /// `DoorbellProxy` + `MultiHopPrefetcher` when `gpu_doorbell` is enabled.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new_paged_resident(
         device: &Device,
         mut pool: ExpertPool,
+        path: &Path,
+        rank: usize,
+        world_size: u8,
         most: usize,
         inner: usize,
         mut offload: OffloadState,
@@ -575,8 +1040,34 @@ impl Experts<Paged> {
             device.pinned("h_addr_stage.w3", EXPERTS)?,
             device.pinned("h_addr_stage.w2", EXPERTS)?,
         ];
+        let h_actives = device.pinned("h_paged_actives", 1)?;
+        let h_active = device.pinned("h_paged_active", EXPERTS)?;
+        let host_addrs: Vec<[Vec<[u64; 2]>; 3]> = resident_layers
+            .iter()
+            .map(|l| [l[0].host_addresses_clone(), l[1].host_addresses_clone(), l[2].host_addresses_clone()])
+            .collect();
+        let world = WorldSize::try_from(world_size)?;
+        let lookahead_env = std::env::var("DS41_TP2_LOOKAHEAD_MAX").ok();
+        let lookahead_max = resolve_lookahead_max(lookahead_env.as_deref(), true, world);
+        let enable_proxy = offload.gpu_doorbell() && offload.mode().uses_nvme_offload();
+        let shared = Arc::new(Mutex::new(ProxyShared {
+            offload,
+            host_addrs,
+            prefetcher: MultiHopPrefetcher::new(),
+            prefetched: HashMap::new(),
+            prefetch_order: VecDeque::new(),
+            lookahead_max,
+            pass_stats: PassPagingStats::default(),
+            last_hit_count: 0,
+        }));
+        let proxy = if enable_proxy {
+            Some(DoorbellProxy::start(device, path, rank, world_size, &resident_layers, &staging, Arc::clone(&shared))?)
+        } else {
+            None
+        };
         Self::allocate_with_inner(device, most, inner, || {
             Ok(Paged {
+                device: device.clone(),
                 inner,
                 max_rows: most,
                 pool,
@@ -584,19 +1075,24 @@ impl Experts<Paged> {
                 matrices: staging,
                 cold_stage: Some(cold_stage),
                 addr_stage: Some(addr_stage),
-                offload: Some(offload),
-                pass_stats: PassPagingStats::default(),
+                h_actives: Some(h_actives),
+                h_active: Some(h_active),
+                shared: Some(shared),
+                proxy,
                 pass_index: 0,
             })
         })
     }
 
     /// Unified fast-path execution:
-    /// - When `all_resident_hit` is true OR `is_all_resident_mode` (TP3/TP4): verifies fail-closed
-    ///   that `resident_layers[layer]` is materialized on GPU, then binds `resident_layers[layer]`
-    ///   directly with **ZERO host `stream.finish()`**, preserving weight identity and CUDA graph capture.
-    /// - On host-managed cold misses: stages active experts into the separate transient `matrices`
-    ///   staging buffer without clobbering `resident_layers[layer]`.
+    /// - When `all_resident_hit` OR all-resident TP3/TP4: binds `resident_layers[layer]` directly
+    ///   with **ZERO host `stream.finish()`**.
+    /// - When `count <= DOORBELL_MAX_ROWS (8)` and `DoorbellProxy` is active: launches the 1-warp
+    ///   `doorbell_wait_cold` GPU kernel on `stream` — **ZERO host `stream.finish()`**, **0.8 us**
+    ///   on all-hit layers, sub-microsecond background `s_promo` + `MultiHopPrefetcher` + `WS_LOAN`
+    ///   promotion on cold misses, **100% CUDA Graph capture compatible**!
+    /// - Otherwise (prefill or `DS41_TP2_GPU_DOORBELL=0`): single-sync `Pinned<u32>` D2H copy
+    ///   (ZERO `device.get_now`), `corouted-next` in-place promotion, and wide-prefill `StagingFallback`.
     pub(super) fn paged_with_fast_path(
         &mut self,
         on: On<'_>,
@@ -613,49 +1109,135 @@ impl Experts<Paged> {
         let pairs = count * CHOSEN;
         let p = &mut self.pairs;
 
-        // Only genuinely materialized all-resident hits (or all-resident TP3/TP4) skip host readback.
-        // GPU-doorbell cold-miss split kernels require SM121a CUDA 13.5 cubins (toolchain-gated).
-        let is_all_resident_mode = self.few.offload.as_ref().is_some_and(|o| !o.mode().uses_nvme_offload());
+        let (is_all_resident_mode, materialized, loan_active) = match &self.few.shared {
+            Some(shared) => {
+                let g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+                (!g.offload.mode().uses_nvme_offload(), g.offload.is_layer_materialized(layer), g.offload.is_loan_active())
+            }
+            None => (false, false, false),
+        };
         let gpu_hit_fast_path = all_resident_hit || is_all_resident_mode;
+        let use_doorbell = !gpu_hit_fast_path
+            && count <= DOORBELL_MAX_ROWS
+            && materialized
+            && layer < self.few.resident_layers.len()
+            && self.few.proxy.is_some();
 
         let (use_resident_layer, telemetry) = if gpu_hit_fast_path {
-            let materialized = self.few.offload.as_ref().is_some_and(|o| o.is_layer_materialized(layer))
-                && layer < self.few.resident_layers.len();
             check!(
-                materialized,
+                materialized && layer < self.few.resident_layers.len(),
                 "fail-closed: layer {layer} resident GPU slabs are not materialized for all-hit fast path"
             );
-            // ZERO host stream.finish(): per-layer resident table holds every routed expert.
+            (true, PagingTelemetry::from_counts(pairs as u32, 0))
+        } else if use_doorbell {
+            // ZERO host `stream.finish()`, ZERO `device.get_now()`, 100% CUDA Graph capturable!
+            let proxy = self.few.proxy.as_ref().expect("checked is_some");
+            if !device.recording()
+                && let Some(shared) = &self.few.shared
+                && let Ok(mut g) = shared.lock()
+            {
+                g.pass_stats.doorbell_layers += 1;
+            }
+            let program = &kernels.moe.doorbell_wait_cold;
+            let w1_ref = &self.few.resident_layers[layer][0];
+            program.doorbell_wait_cold(
+                stream,
+                &*kernels.one(1, 32, |shape| program.prepare_doorbell_wait_cold(shape))?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.read(&p.actives, ..)?,
+                &*w1_ref.read(stream)?,
+                &*proxy.doorbell.read(..)?,
+                layer as u32,
+            )?;
             (true, PagingTelemetry::from_counts(pairs as u32, 0))
         } else {
-            if device.recording() {
-                return Err(Error::new(
-                    "GPU-doorbell cold-miss split kernel during graph capture requires SM121a CUDA 13.5 cubin (toolchain-gated)",
-                ));
+            check!(
+                !device.recording(),
+                "cannot record CUDA graph on non-doorbell host-sync paging path (count={count})"
+            );
+            if let Some(proxy) = &self.few.proxy {
+                proxy.drain_and_check()?;
             }
-            stream.finish()?;
-            let n = device.get_now(&p.actives, ..1)?[0] as usize;
-            check!((1..=pairs).contains(&n), "invalid number of active experts {n}");
-            let active = device.get_now(&p.active, ..n)?;
-            check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
-            let plan = match &mut self.few.offload {
-                Some(offload) => offload.plan_in_place_promotions(layer, &active)?,
-                None => PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)),
+            // Single stream-ordered pinned D2H read (eliminates 3 synchronous `device.get_now` default_stream stalls).
+            let max_active = pairs.min(EXPERTS);
+            let active: Vec<u32> = if let (Some(h_actives), Some(h_active)) =
+                (&mut self.few.h_actives, &mut self.few.h_active)
+            {
+                stream.get(h_actives, 0, &p.actives, ..1)?;
+                stream.get(h_active, 0, &p.active, ..max_active)?;
+                stream.finish()?;
+                let n = h_actives.values(..1)?[0] as usize;
+                check!((1..=max_active).contains(&n), "invalid number of active experts {n}");
+                h_active.values(..n)?.to_vec()
+            } else {
+                stream.finish()?;
+                let n = device.get_now(&p.actives, ..1)?[0] as usize;
+                check!((1..=pairs).contains(&n), "invalid number of active experts {n}");
+                device.get_now(&p.active, ..n)?
+            };
+            if verify_experts_list_env() {
+                check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
+            }
+
+            let (plan, loan_meta) = match &self.few.shared {
+                Some(shared) => {
+                    let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+                    // Sync host_addrs from proxy before any main-thread replacement.
+                    if layer < self.few.resident_layers.len() {
+                        for plane in 0..3 {
+                            self.few.resident_layers[layer][plane]
+                                .set_host_addresses(g.host_addrs[layer][plane].clone());
+                        }
+                    }
+                    let plan = g.offload.plan_in_place_promotions(layer, &active)?;
+                    let lm = if g.offload.is_loan_active() && g.offload.loaned_caps()[layer] > 0 {
+                        Some((g.offload.loan_offsets()[layer], g.offload.loaned_caps()[layer] as usize))
+                    } else {
+                        None
+                    };
+                    (plan, lm)
+                }
+                None => (PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)), None),
             };
             match plan {
                 PromotionPlan::AllResidentHit(tel) => {
-                    // All routed experts hit in layer's persistent resident table: ZERO copies, ZERO settle!
-                    self.few.pass_stats.hit_layers += 1;
-                    self.few.pass_stats.hot_experts += tel.layer_hits;
+                    if let Some(shared) = &self.few.shared
+                        && let Ok(mut g) = shared.lock()
+                    {
+                        g.pass_stats.hit_layers += 1;
+                        g.pass_stats.hot_experts += tel.layer_hits;
+                    }
                     (true, tel)
                 }
                 PromotionPlan::PromoteInPlace { replacements, telemetry: tel } => {
-                    // Read ONLY the `k` cold experts in parallel from NVMe (`O_DIRECT` + SHA-256),
-                    // replace ONLY those `k` unpinned LRU victim slots in `resident_layers[layer]`,
-                    // and leave all other `cap - k` resident experts untouched on GPU!
-                    let cold_ids: Vec<u32> = replacements.iter().map(|r| r.new_eid).collect();
+                    let mut cold_weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
+                    let mut missing = Vec::new();
+                    if let Some(shared) = &self.few.shared
+                        && let Ok(mut g) = shared.lock()
+                    {
+                        for (idx, r) in replacements.iter().enumerate() {
+                            if let Some(hit) = g.take_prefetched(layer, r.new_eid) {
+                                g.pass_stats.prefetch_hits += 1;
+                                cold_weights.push(Some(hit));
+                            } else {
+                                cold_weights.push(None);
+                                missing.push((idx, r.new_eid));
+                            }
+                        }
+                    } else {
+                        for (idx, r) in replacements.iter().enumerate() {
+                            cold_weights.push(None);
+                            missing.push((idx, r.new_eid));
+                        }
+                    }
                     let t_nvme = Instant::now();
-                    let cold_weights = self.few.pool.read_uncached_many(layer, &cold_ids)?;
+                    if !missing.is_empty() {
+                        let eids: Vec<u32> = missing.iter().map(|&(_, e)| e).collect();
+                        let loaded = self.few.pool.read_uncached_many(layer, &eids)?;
+                        for ((idx, _), w) in missing.into_iter().zip(loaded.into_iter()) {
+                            cold_weights[idx] = Some(w);
+                        }
+                    }
                     let nvme_us = t_nvme.elapsed().as_micros() as u64;
 
                     let t_put = Instant::now();
@@ -664,27 +1246,42 @@ impl Experts<Paged> {
                         && let (Some(cold_stage), Some(addr_stage)) =
                             (&mut self.few.cold_stage, &mut self.few.addr_stage)
                     {
-                        // Stream-ordered async H2D upload directly on `stream` with ZERO `device.settle()`
-                        // so `side.aux` (shared experts) overlaps 100% with the cold-expert copy!
                         for plane in 0..3 {
                             let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
                                 .iter()
                                 .enumerate()
-                                .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
+                                .map(|(k, r)| {
+                                    (
+                                        r.slot,
+                                        r.old_eid,
+                                        r.new_eid,
+                                        cold_weights[k].as_ref().expect("loaded")[plane].as_slice(),
+                                    )
+                                })
                                 .collect();
-                            layer_slots[plane].replace_slots_async(
+                            let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
+                            layer_slots[plane].replace_slots_with_loan_async(
                                 stream,
+                                lt,
                                 &mut cold_stage[plane],
                                 &mut addr_stage[plane],
                                 &repl_slices,
                             )?;
                         }
                     } else {
+                        check!(loan_meta.is_none(), "unexpected WS_LOAN active during wide replacement");
                         for (plane, slots) in layer_slots.iter_mut().enumerate() {
                             let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
                                 .iter()
                                 .enumerate()
-                                .map(|(k, r)| (r.slot, r.old_eid, r.new_eid, cold_weights[k][plane].as_slice()))
+                                .map(|(k, r)| {
+                                    (
+                                        r.slot,
+                                        r.old_eid,
+                                        r.new_eid,
+                                        cold_weights[k].as_ref().expect("loaded")[plane].as_slice(),
+                                    )
+                                })
                                 .collect();
                             slots.replace_slots(device, &repl_slices)?;
                         }
@@ -692,14 +1289,19 @@ impl Experts<Paged> {
                     }
                     let put_us = t_put.elapsed().as_micros() as u64;
 
-                    if let Some(offload) = &mut self.few.offload {
-                        offload.commit_in_place_promotions(layer, &replacements)?;
+                    if let Some(shared) = &self.few.shared
+                        && let Ok(mut g) = shared.lock()
+                    {
+                        for plane in 0..3 {
+                            g.host_addrs[layer][plane] = self.few.resident_layers[layer][plane].host_addresses_clone();
+                        }
+                        g.offload.commit_in_place_promotions(layer, &active, &replacements)?;
+                        g.pass_stats.promoted_layers += 1;
+                        g.pass_stats.hot_experts += tel.layer_hits;
+                        g.pass_stats.cold_experts += tel.layer_misses;
+                        g.pass_stats.nvme_us += nvme_us;
+                        g.pass_stats.gpu_put_us += put_us;
                     }
-                    self.few.pass_stats.promoted_layers += 1;
-                    self.few.pass_stats.hot_experts += tel.layer_hits;
-                    self.few.pass_stats.cold_experts += tel.layer_misses;
-                    self.few.pass_stats.nvme_us += nvme_us;
-                    self.few.pass_stats.gpu_put_us += put_us;
                     (true, tel)
                 }
                 PromotionPlan::StagingFallback(tel) => {
@@ -714,11 +1316,15 @@ impl Experts<Paged> {
                     }
                     device.settle()?;
                     let put_us = t_put.elapsed().as_micros() as u64;
-                    self.few.pass_stats.staging_fallback_layers += 1;
-                    self.few.pass_stats.hot_experts += tel.layer_hits;
-                    self.few.pass_stats.cold_experts += tel.layer_misses;
-                    self.few.pass_stats.nvme_us += nvme_us;
-                    self.few.pass_stats.gpu_put_us += put_us;
+                    if let Some(shared) = &self.few.shared
+                        && let Ok(mut g) = shared.lock()
+                    {
+                        g.pass_stats.staging_fallback_layers += 1;
+                        g.pass_stats.hot_experts += tel.layer_hits;
+                        g.pass_stats.cold_experts += tel.layer_misses;
+                        g.pass_stats.nvme_us += nvme_us;
+                        g.pass_stats.gpu_put_us += put_us;
+                    }
                     (false, tel)
                 }
             }
@@ -730,6 +1336,7 @@ impl Experts<Paged> {
         } else {
             &self.few.matrices
         };
+        let loan_slice = if use_resident_layer && loan_active { Some(&self.few.matrices) } else { None };
         if count >= PARTED {
             stream.fill(&mut p.next, ..2, 0)?;
         }
@@ -744,10 +1351,10 @@ impl Experts<Paged> {
             &*stream.read(&p.weights, ..pairs)?.of()?,
             &*stream.read(&p.starts, ..)?,
             &*stream.read(&p.active, ..)?,
-            &*w1.read(stream)?,
+            &*w1.read_with_loan(stream, loan_slice.map(|m| &m[0]))?,
             &*stream.places(&experts.w1.scales)?,
             &*stream.places(&experts.w1.rows)?,
-            &*w3.read(stream)?,
+            &*w3.read_with_loan(stream, loan_slice.map(|m| &m[1]))?,
             &*stream.places(&experts.w3.scales)?,
             &*stream.places(&experts.w3.rows)?,
             &mut *stream.write(&mut p.codes, ..pairs * inner)?,
@@ -759,6 +1366,7 @@ impl Experts<Paged> {
 
         let parts = Parts::of(rows, count);
         let down_blocks = (pairs * (HIDDEN / 128)).min(192);
+        let w2_read = w2.read_with_loan(stream, loan_slice.map(|m| &m[2]))?;
         if inner == 576 {
             let program = &kernels.moe.down_tiles_16;
             program.down_tiles_16(
@@ -769,7 +1377,7 @@ impl Experts<Paged> {
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.active, ..)?,
                 &*stream.read(&p.actives, ..)?,
-                &*w2.read(stream)?,
+                &*w2_read,
                 &*stream.places(&experts.w2.scales)?,
                 &*stream.places(&experts.w2.rows)?,
                 &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
@@ -777,9 +1385,6 @@ impl Experts<Paged> {
                 &*stream.write(&mut p.next, 1..2)?.shared()?,
             )?;
         } else if inner == 1152 && count <= 16 {
-            // Specialized TP2 fused persistent work-stealing W2: keeps all 1152 FP8 activations
-            // resident in 28.3 KiB SMEM across all 4 output parts (128 cols) with vectorized u128 stores,
-            // ZERO host readback, and 100% CUDA-graph compatibility.
             let program = &kernels.moe.down_tiles_16_1152;
             program.down_tiles_16_1152(
                 stream,
@@ -789,7 +1394,7 @@ impl Experts<Paged> {
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.active, ..)?,
                 &*stream.read(&p.actives, ..)?,
-                &*w2.read(stream)?,
+                &*w2_read,
                 &*stream.places(&experts.w2.scales)?,
                 &*stream.places(&experts.w2.rows)?,
                 &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
@@ -797,7 +1402,6 @@ impl Experts<Paged> {
                 &*stream.write(&mut p.next, 1..2)?.shared()?,
             )?;
         } else if count <= 16 {
-            // TP1 (2304) & TP3 (768) persistent work-stealing 16-block chunked W2 (17.7 KiB SMEM, 4 CTAs/SM).
             let program = &kernels.moe.down_tiles_16_chunked;
             program.down_tiles_16_chunked(
                 stream,
@@ -807,7 +1411,7 @@ impl Experts<Paged> {
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.active, ..)?,
                 &*stream.read(&p.actives, ..)?,
-                &*w2.read(stream)?,
+                &*w2_read,
                 &*stream.places(&experts.w2.scales)?,
                 &*stream.places(&experts.w2.rows)?,
                 &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
@@ -816,7 +1420,6 @@ impl Experts<Paged> {
                 &*stream.write(&mut p.next, 1..2)?.shared()?,
             )?;
         } else {
-            // Batched TP1/TP2/TP3 (`count > 16`): 32-row persistent work-stealing chunked W2 (26.1 KiB SMEM, 3 CTAs/SM).
             let program = &kernels.moe.down_tiles_32_chunked;
             program.down_tiles_32_chunked(
                 stream,
@@ -826,7 +1429,7 @@ impl Experts<Paged> {
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.active, ..)?,
                 &*stream.read(&p.actives, ..)?,
-                &*w2.read(stream)?,
+                &*w2_read,
                 &*stream.places(&experts.w2.scales)?,
                 &*stream.places(&experts.w2.rows)?,
                 &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,

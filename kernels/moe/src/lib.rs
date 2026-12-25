@@ -278,6 +278,7 @@ ds41_common::programs! {
     route_6_rows = router::route_6_rows,
     route_8_rows = router::route_8_rows,
     route_to_8_rows = router::route_to_8_rows,
+    doorbell_wait_cold = router::doorbell_wait_cold,
     gate_16_rows = shared::gate_16_rows,
     gate_32_rows = shared::gate_32_rows,
     shared = shared::shared,

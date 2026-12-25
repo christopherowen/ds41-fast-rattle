@@ -212,6 +212,19 @@ impl NextLayerPredictor {
         residency: &ExpertResidency,
         max_experts: usize,
     ) -> LookaheadPlan {
+        self.on_request_with(layer, active, cold, |l, e| residency.layer(l).is_resident(e), max_experts)
+    }
+
+    /// Residency-abstraction variant of `on_request` so live `PagedResident` / `OffloadState` can
+    /// drive the exact verified `NextLayerPredictor` without duplicating residency state.
+    pub fn on_request_with<F: Fn(usize, u16) -> bool>(
+        &mut self,
+        layer: usize,
+        active: &[u64; BITMAP_WORDS],
+        cold: &[u16],
+        is_resident: F,
+        max_experts: usize,
+    ) -> LookaheadPlan {
         let mut plan = LookaheadPlan::default();
         if layer >= LAYERS {
             return plan;
@@ -235,7 +248,7 @@ impl NextLayerPredictor {
             return plan;
         }
 
-        self.guess_next_layer(layer, residency);
+        self.guess_next_layer_with(layer, &is_resident);
         plan.layer = layer + 1;
         let cap = max_experts.min(LOOKAHEAD_MAX_EXPERTS);
         for i in 0..self.num_guesses {
@@ -266,7 +279,7 @@ impl NextLayerPredictor {
         }
     }
 
-    fn guess_next_layer(&mut self, layer: usize, residency: &ExpertResidency) {
+    fn guess_next_layer_with<F: Fn(usize, u16) -> bool>(&mut self, layer: usize, is_resident: &F) {
         let mut miss = [Self::ONE; EXPERTS];
         for &src in &self.prev {
             for &entry in self.edges.row(layer, src) {
@@ -280,7 +293,7 @@ impl NextLayerPredictor {
         }
         for e in 0..EXPERTS as u16 {
             let confidence = Self::ONE - miss[e as usize];
-            if confidence == 0 || residency.layer(layer + 1).is_resident(e) {
+            if confidence == 0 || is_resident(layer + 1, e) {
                 continue;
             }
             let mut pos = self.num_guesses;
@@ -307,6 +320,15 @@ pub fn plan_router_lookahead(
     residency: &ExpertResidency,
     k: usize,
 ) -> LookaheadPlan {
+    plan_router_lookahead_with(next_layer, predicted_top_eids, |l, e| residency.layer(l).is_resident(e), k)
+}
+
+pub fn plan_router_lookahead_with<F: Fn(usize, u16) -> bool>(
+    next_layer: usize,
+    predicted_top_eids: &[u16],
+    is_resident: F,
+    k: usize,
+) -> LookaheadPlan {
     let mut plan = LookaheadPlan { layer: next_layer, count: 0, eids: [INVALID_EXPERT; LOOKAHEAD_PLAN_CAPACITY] };
     if next_layer >= LAYERS {
         return plan;
@@ -316,7 +338,7 @@ pub fn plan_router_lookahead(
         if plan.count >= limit {
             break;
         }
-        if (eid as usize) >= EXPERTS || residency.layer(next_layer).is_resident(eid) {
+        if (eid as usize) >= EXPERTS || is_resident(next_layer, eid) {
             continue;
         }
         if plan.eids[..plan.count].contains(&eid) {
@@ -397,6 +419,26 @@ impl MultiHopPrefetcher {
         residency: &ExpertResidency,
         max_total: usize,
     ) -> MultiHopPlan {
+        self.on_request_fused_with(
+            layer,
+            active,
+            cold,
+            router_hints_next,
+            |l, e| residency.layer(l).is_resident(e),
+            max_total,
+        )
+    }
+
+    /// Residency-abstraction variant of `on_request_fused` for live `PagedResident` / `DoorbellProxy`.
+    pub fn on_request_fused_with<F: Fn(usize, u16) -> bool>(
+        &mut self,
+        layer: usize,
+        active: &[u64; BITMAP_WORDS],
+        cold: &[u16],
+        router_hints_next: &[u16],
+        is_resident: F,
+        max_total: usize,
+    ) -> MultiHopPlan {
         let mut out = MultiHopPlan::default();
         if layer >= LAYERS {
             return out;
@@ -439,10 +481,10 @@ impl MultiHopPrefetcher {
         }
 
         // Priority 1: exact router / speculative-draft hints for L+1 (always non-resident, deduped).
-        let mut hop1 = plan_router_lookahead(layer + 1, router_hints_next, residency, budget);
+        let mut hop1 = plan_router_lookahead_with(layer + 1, router_hints_next, &is_resident, budget);
 
         // Priority 2: learned 1-hop statistical edges for L+1 (fills remaining budget up to `budget`).
-        let stat_hop1 = self.hop1.on_request(layer, active, cold, residency, budget);
+        let stat_hop1 = self.hop1.on_request_with(layer, active, cold, &is_resident, budget);
         for &eid in &stat_hop1.eids[..stat_hop1.count] {
             if hop1.count >= budget {
                 break;
@@ -472,7 +514,7 @@ impl MultiHopPrefetcher {
             }
             for e in 0..EXPERTS as u16 {
                 let confidence = NextLayerPredictor::ONE - miss[e as usize];
-                if confidence == 0 || residency.layer(layer + 2).is_resident(e) {
+                if confidence == 0 || is_resident(layer + 2, e) {
                     continue;
                 }
                 let mut pos = self.num_guesses_hop2[slot];

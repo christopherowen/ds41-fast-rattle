@@ -8,6 +8,9 @@
 use crate::check;
 use crate::error::{Error, Result};
 use crate::model::{EXPERTS, LAYERS};
+use mover_paging::BITMAP_WORDS;
+use mover_paging::budget::{CapProfile, cap_profile_weights_ppm};
+use mover_paging::directory::{CoRoutingStats, EvictionPolicy};
 
 pub const TOP_K: usize = 6;
 pub const WS_LOAN_HEAD_ROWS: u32 = 640;
@@ -159,10 +162,96 @@ pub struct OffloadState {
     layer_materialized: [bool; LAYERS],
     /// Per-layer base capacities `[0..40]`.
     base_caps: [u32; LAYERS],
-    /// Per-layer active loaned capacities `[0..40]`.
+    /// Per-layer active loaned capacities `[0..40]` (backed by `staging` GPU slots during decode).
     loaned_caps: [u32; LAYERS],
+    /// Per-layer starting slot index inside `staging` for `WS_LOAN` (`sum(loaned_caps) <= staging_slots`).
+    loan_offsets: [usize; LAYERS],
+    /// Eviction policy (`corouted-next` default on TP1/TP2, matching knapcio v0.19.0).
+    eviction_policy: EvictionPolicy,
+    /// Per-layer pure-integer `corouted` / `corouted-next` co-routing statistics (`mover-paging`).
+    corouting: Vec<CoRoutingStats>,
     /// In-flight pin counts `[layer][slot]` preventing eviction while a stream reads/promotes a slot.
     inflight_pins: Vec<[u32; EXPERTS]>,
+}
+
+/// Parses `DS41_TP2_EVICTION` (`corouted-next` default, `corouted`, `lfu`/`lru`).
+pub(crate) fn parse_eviction_policy_env(world_size: u8) -> Result<EvictionPolicy> {
+    let world = mover_paging::WorldSize::try_from(world_size)?;
+    match std::env::var("DS41_TP2_EVICTION").ok().as_deref().map(str::trim) {
+        None | Some("") => Ok(EvictionPolicy::default_for_world(world)),
+        Some("lru") => Ok(EvictionPolicy::Lfu),
+        Some(other) => EvictionPolicy::parse(Some(other), world),
+    }
+}
+
+/// Parses `DS41_TP2_WS_LOAN` (default `true` on TP1/TP2, `false` if `"0"`/`"false"`).
+pub(crate) fn ws_loan_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_WS_LOAN").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Computes deterministic per-layer `WS_LOAN` slot distribution across `0..LAYERS` from `pool_slots`
+/// idle staging GPU slots, weighted by `CapProfile::Routed`, respecting `base_caps[l] + loan[l] <= 384`.
+pub fn plan_ws_loan_caps(base_caps: &[u32; LAYERS], pool_slots: usize) -> ([u32; LAYERS], [usize; LAYERS]) {
+    let mut loaned = [0u32; LAYERS];
+    let mut offsets = [0usize; LAYERS];
+    if pool_slots == 0 {
+        return (loaned, offsets);
+    }
+    let weights = cap_profile_weights_ppm(CapProfile::Routed);
+    let mut remaining = pool_slots as u32;
+    let mut order: [usize; LAYERS] = std::array::from_fn(|l| l);
+    order.sort_by(|&a, &b| weights[b].cmp(&weights[a]).then_with(|| a.cmp(&b)));
+    // Water-fill proportionally to routed weights without exceeding 384/layer.
+    while remaining > 0 {
+        let mut sum_w: u128 = 0;
+        for l in 0..LAYERS {
+            if base_caps[l] + loaned[l] < EXPERTS as u32 {
+                sum_w += u128::from(weights[l]);
+            }
+        }
+        if sum_w == 0 {
+            break;
+        }
+        let mut granted = 0u32;
+        for l in 0..LAYERS {
+            let room = (EXPERTS as u32).saturating_sub(base_caps[l] + loaned[l]);
+            if room == 0 {
+                continue;
+            }
+            let add = (((u128::from(remaining) * u128::from(weights[l])) / sum_w) as u32).min(room);
+            loaned[l] += add;
+            granted += add;
+        }
+        remaining -= granted;
+        if remaining == 0 {
+            break;
+        }
+        if granted == 0 {
+            let mut any = false;
+            for &l in &order {
+                if remaining == 0 {
+                    break;
+                }
+                if base_caps[l] + loaned[l] < EXPERTS as u32 {
+                    loaned[l] += 1;
+                    remaining -= 1;
+                    any = true;
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+    }
+    let mut cursor = 0usize;
+    for l in 0..LAYERS {
+        offsets[l] = cursor;
+        cursor += loaned[l] as usize;
+    }
+    (loaned, offsets)
 }
 
 /// Opt-in debug flag (`DS41_DEBUG_SMALL_CAP=1`) allowing small resident caps (`>= 1`) for fast
@@ -180,6 +269,10 @@ impl OffloadState {
         let floor = if debug_small_cap_enabled() { 1 } else { mode.min_layer_cap() };
         check!(min_cap >= floor, "layer cap {min_cap} below mode floor {floor}");
         check!(base_caps.iter().all(|&c| c <= EXPERTS as u32), "layer cap exceeds {EXPERTS}");
+        let eviction_policy = parse_eviction_policy_env(mode.world_size())?;
+        let corouting = (0..LAYERS)
+            .map(|_| CoRoutingStats::new(eviction_policy == EvictionPolicy::CoRoutedNext))
+            .collect();
         Ok(Self {
             mode,
             gpu_doorbell: gpu_doorbell && mode.uses_nvme_offload(),
@@ -194,6 +287,9 @@ impl OffloadState {
             layer_materialized: [false; LAYERS],
             base_caps,
             loaned_caps: [0; LAYERS],
+            loan_offsets: [0; LAYERS],
+            eviction_policy,
+            corouting,
             inflight_pins: vec![[0; EXPERTS]; LAYERS],
         })
     }
@@ -203,6 +299,36 @@ impl OffloadState {
     pub const fn cold_beside(&self) -> bool { self.cold_beside }
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
     pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
+    pub const fn loaned_caps(&self) -> &[u32; LAYERS] { &self.loaned_caps }
+    pub const fn loan_offsets(&self) -> &[usize; LAYERS] { &self.loan_offsets }
+    pub const fn eviction_policy(&self) -> EvictionPolicy { self.eviction_policy }
+
+    pub fn total_loaned_slots(&self) -> u32 {
+        if self.loan_active { self.loaned_caps.iter().sum() } else { 0 }
+    }
+
+    pub fn is_resident(&self, layer: usize, eid: u16) -> bool {
+        if layer >= LAYERS || (eid as usize) >= EXPERTS {
+            return false;
+        }
+        !self.mode.uses_nvme_offload() || self.hot_slots[layer][eid as usize].is_some()
+    }
+
+    /// Activates `WS_LOAN` for decode passes, lending `pool_slots` idle staging GPU slots across
+    /// layers weighted by `CapProfile::Routed` (`+384` free resident experts on TP2 -> ~10,838/node!).
+    pub fn activate_ws_loan(&mut self, pool_slots: usize) -> u32 {
+        if !self.mode.uses_nvme_offload() || pool_slots == 0 || self.loan_active {
+            return self.total_loaned_slots();
+        }
+        let (loaned, offsets) = plan_ws_loan_caps(&self.base_caps, pool_slots);
+        let total: u32 = loaned.iter().sum();
+        if total > 0 {
+            self.loaned_caps = loaned;
+            self.loan_offsets = offsets;
+            self.loan_active = true;
+        }
+        total
+    }
 
     /// Clamps logical resident capacities down to a cross-rank agreed `[u32; LAYERS]` vector
     /// (`agreed[l] = min_r(caps_r[l])`) so all ranks execute in exact lockstep even if live
@@ -283,21 +409,33 @@ impl OffloadState {
         if cold.is_empty() && self.layer_materialized[layer] {
             return Ok(PromotionPlan::AllResidentHit(tel));
         }
-        let cap = self.base_caps[layer] as usize;
+        let cap = (self.base_caps[layer] + if self.loan_active { self.loaned_caps[layer] } else { 0 }) as usize;
+        let mut active_bitmap = [0u64; BITMAP_WORDS];
+        for &eid in active {
+            active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
+        }
         if !self.layer_materialized[layer] || active.len() > cap {
             return Ok(PromotionPlan::StagingFallback(tel));
         }
 
-        // Collect all evictable slots in 0..cap (empty slots first, then unpinned non-active LRU slots).
-        let mut candidates: Vec<(u8, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
+        let use_corouted = matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext);
+        let keep_scores = if use_corouted {
+            self.corouting[layer].keep_scores(&active_bitmap)
+        } else {
+            [0i64; EXPERTS]
+        };
+
+        // Collect all evictable slots in 0..cap (empty slots first, then unpinned non-active slots
+        // ordered by lowest `corouted-next` keep_score -> oldest `last_used` -> ascending `slot`).
+        let mut candidates: Vec<(u8, i64, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
         for s in 0..cap {
             if self.inflight_pins[layer][s] > 0 {
                 continue;
             }
             match self.slot_owner[layer][s] {
-                None => candidates.push((0, 0, s, None)),
+                None => candidates.push((0, i64::MIN, 0, s, None)),
                 Some(owner) if !active_mask[owner as usize] => {
-                    candidates.push((1, self.last_used[layer][s], s, Some(owner)));
+                    candidates.push((1, keep_scores[owner as usize], self.last_used[layer][s], s, Some(owner)));
                 }
                 Some(_) => {}
             }
@@ -305,19 +443,25 @@ impl OffloadState {
         if candidates.len() < cold.len() {
             return Ok(PromotionPlan::StagingFallback(tel));
         }
-        candidates.sort_unstable_by_key(|&(empty_rank, used, slot, _)| (empty_rank, used, slot));
+        candidates.sort_unstable_by_key(|&(empty_rank, keep, used, slot, _)| (empty_rank, keep, used, slot));
         let replacements = cold
             .into_iter()
             .zip(candidates.into_iter())
-            .map(|(new_eid, (_, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
+            .map(|(new_eid, (_, _, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
             .collect();
         Ok(PromotionPlan::PromoteInPlace { replacements, telemetry: tel })
     }
 
-    /// Atomically commits in-place slot promotions AFTER GPU `MatrixSlots::replace_slots` + `settle` succeed.
-    pub fn commit_in_place_promotions(&mut self, layer: usize, replacements: &[SlotReplacement]) -> Result<()> {
+    /// Atomically commits in-place slot promotions AFTER GPU `MatrixSlots::replace_slots` succeeds
+    /// and updates `corouted-next` statistics for lockstep future evictions.
+    pub fn commit_in_place_promotions(
+        &mut self,
+        layer: usize,
+        active: &[u32],
+        replacements: &[SlotReplacement],
+    ) -> Result<()> {
         check!(layer < LAYERS, "layer {layer} out of range");
-        let cap = self.base_caps[layer] as usize;
+        let cap = (self.base_caps[layer] + if self.loan_active { self.loaned_caps[layer] } else { 0 }) as usize;
         let now = self.step_clock;
         for &SlotReplacement { slot, old_eid, new_eid } in replacements {
             check!(slot < cap && (new_eid as usize) < EXPERTS, "bad promotion ({slot}, {new_eid})");
@@ -328,6 +472,15 @@ impl OffloadState {
             self.hot_slots[layer][new_eid as usize] = Some(slot as u16);
             self.slot_owner[layer][slot] = Some(new_eid);
             self.last_used[layer][slot] = now;
+        }
+        if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
+            let mut active_bitmap = [0u64; BITMAP_WORDS];
+            for &eid in active {
+                if (eid as usize) < EXPERTS {
+                    active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
+                }
+            }
+            self.corouting[layer].record_step(&active_bitmap);
         }
         Ok(())
     }
@@ -371,13 +524,24 @@ impl OffloadState {
         )
     }
 
-    /// Reclaims ALL `WS_LOAN` slots strictly before any pass with `rows > ws_head_rows`
-    /// (or split/sliced prefill). Fails closed if any loan slot is pinned in-flight.
-    pub fn reclaim_ws_loan_for_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
+    /// Reclaims ALL `WS_LOAN` slots strictly before any pass that may touch `staging` (`rows > 8` or
+    /// `rows > ws_head_rows` or split/sliced prefill). Fails closed if any loan slot is pinned in-flight.
+    /// Returns per-layer lists of evicted expert IDs so `MatrixSlots::clear_experts` resets them to `nowhere`.
+    pub fn reclaim_ws_loan_for_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<Vec<Vec<u32>>> {
+        let mut evicted_per_layer = vec![Vec::new(); LAYERS];
         if !self.loan_active {
-            return Ok(());
+            return Ok(evicted_per_layer);
         }
         if !split && !sliced && rows <= self.ws_head_rows {
+            return Ok(evicted_per_layer);
+        }
+        self.force_reclaim_ws_loan(&mut evicted_per_layer)?;
+        Ok(evicted_per_layer)
+    }
+
+    /// Unconditionally reclaims all `WS_LOAN` slots (used before prefill or `StagingFallback`).
+    pub fn force_reclaim_ws_loan(&mut self, evicted_per_layer: &mut [Vec<u32>]) -> Result<()> {
+        if !self.loan_active {
             return Ok(());
         }
         for l in 0..LAYERS {
@@ -396,9 +560,11 @@ impl OffloadState {
                     self.hot_slots[l][e] = None;
                     self.slot_owner[l][slot as usize] = None;
                     self.last_used[l][slot as usize] = 0;
+                    evicted_per_layer[l].push(e as u32);
                 }
             }
             self.loaned_caps[l] = 0;
+            self.loan_offsets[l] = 0;
         }
         self.loan_active = false;
         Ok(())
@@ -462,8 +628,8 @@ mod tests {
             assert!(!active.contains(&repl.old_eid.unwrap()), "active expert must NEVER be evicted!");
             assert!(repl.slot < 192);
         }
-        r0.commit_in_place_promotions(0, &replacements).unwrap();
-        r1.commit_in_place_promotions(0, &replacements).unwrap();
+        r0.commit_in_place_promotions(0, &active, &replacements).unwrap();
+        r1.commit_in_place_promotions(0, &active, &replacements).unwrap();
 
         // Step 2: Same active experts -> 100% AllResidentHit (zero copies, zero NVMe!).
         let p0_next = r0.plan_in_place_promotions(0, &active).unwrap();
@@ -471,5 +637,22 @@ mod tests {
             p0_next,
             PromotionPlan::AllResidentHit(PagingTelemetry { layer_hits: 6, layer_misses: 0, p_cold_q16: 0 })
         ));
+
+        // Step 3: Activate WS_LOAN (+384 staging slots) -> cold experts land in empty loan slots first,
+        // then force_reclaim_ws_loan returns the exact loaned experts and clears them cleanly!
+        let loaned = r0.activate_ws_loan(384);
+        assert_eq!(loaned, 384);
+        let cold_for_loan = [0, 1, 2, 3, 360, 361];
+        let p_loan = r0.plan_in_place_promotions(0, &cold_for_loan).unwrap();
+        let PromotionPlan::PromoteInPlace { replacements: loan_repls, .. } = p_loan else {
+            panic!("expected loan promotion");
+        };
+        assert!(loan_repls.iter().all(|r| r.slot >= 192 && r.old_eid.is_none()), "empty WS_LOAN slots must be chosen before evicting base slots!");
+        r0.commit_in_place_promotions(0, &cold_for_loan, &loan_repls).unwrap();
+        let mut reclaimed = vec![Vec::new(); LAYERS];
+        r0.force_reclaim_ws_loan(&mut reclaimed).unwrap();
+        assert_eq!(reclaimed[0], vec![360, 361]);
+        assert!(!r0.is_loan_active());
+        assert!(!r0.is_resident(0, 360) && !r0.is_resident(0, 361));
     }
 }

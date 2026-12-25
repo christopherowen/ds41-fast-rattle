@@ -915,6 +915,11 @@ impl Device {
 }
 
 impl Words {
+    /// Safe `'static` host atomic slice for background proxy threads (`Words` memory is never freed).
+    pub fn host_words(&self) -> &'static [AtomicU32] {
+        self.here
+    }
+
     pub fn read(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, SystemAtomicU32>> {
         self.shared(range)
     }
@@ -1078,31 +1083,47 @@ fn nowhere_words() -> [u64; 2] {
 
 /// Pure host-side address table transition for `MatrixSlots::replace_slots`, verifying bijection,
 /// slot bounds, non-duplicate slots/experts, and preserving all un-replaced expert pointers.
-fn apply_slot_replacements(
+/// Supports optional `WS_LOAN` backing (`loan_base`, `loan_offset`, `loan_cap`) for slots
+/// `base_capacity .. base_capacity + loan_cap`.
+pub(crate) fn apply_slot_replacements_with_loan(
     host_addresses: &mut [[u64; 2]],
     base: u64,
     bytes: usize,
-    capacity: usize,
+    base_capacity: usize,
+    loan_backing: Option<(u64, usize, usize)>, // (staging_base, loan_slot_start, loan_cap)
     replacements: &[(usize, Option<u32>, u32)],
-) -> Result<Vec<usize>> {
+) -> Result<Vec<(bool, usize)>> {
     let experts = host_addresses.len();
     let empty = nowhere_words();
+    let loan_cap = loan_backing.map_or(0, |(_, _, c)| c);
+    let eff_capacity = base_capacity + loan_cap;
     let mut used_slots = Vec::with_capacity(replacements.len());
     let mut used_new = Vec::with_capacity(replacements.len());
-    let mut offsets = Vec::with_capacity(replacements.len());
+    let mut destinations = Vec::with_capacity(replacements.len());
     let mut new_words = Vec::with_capacity(replacements.len());
     for &(slot, old_eid, new_eid) in replacements {
-        check!(slot < capacity, "replace slot {slot} >= capacity {capacity}");
+        check!(slot < eff_capacity, "replace slot {slot} >= effective capacity {eff_capacity}");
         check!((new_eid as usize) < experts, "replace new expert {new_eid} >= {experts}");
         if let Some(old) = old_eid {
             check!((old as usize) < experts, "replace old expert {old} >= {experts}");
         }
         check!(!used_slots.contains(&slot), "duplicate replace slot {slot}");
         check!(!used_new.contains(&new_eid), "duplicate replace new expert {new_eid}");
-        let (ptr, at) = slot_slice_ptr(base, slot, bytes, capacity, new_eid)?;
+        let (is_loan, ptr, at) = if slot < base_capacity {
+            let (p, off) = slot_slice_ptr(base, slot, bytes, base_capacity, new_eid)?;
+            (false, p, off)
+        } else {
+            let (loan_base, loan_start, lcap) = loan_backing.ok_or_else(|| {
+                crate::error::Error(format!("loan slot {slot} without WS_LOAN backing for expert {new_eid}"))
+            })?;
+            let local_loan = slot - base_capacity;
+            check!(local_loan < lcap, "loan slot {local_loan} >= loan_cap {lcap}");
+            let (p, off) = slot_slice_ptr(loan_base, loan_start + local_loan, bytes, loan_start + lcap, new_eid)?;
+            (true, p, off)
+        };
         used_slots.push(slot);
         used_new.push(new_eid);
-        offsets.push(at);
+        destinations.push((is_loan, at));
         new_words.push(slice_ptr_to_words(ptr));
     }
     let mut next = host_addresses.to_vec();
@@ -1116,7 +1137,18 @@ fn apply_slot_replacements(
         next[new_eid as usize] = words;
     }
     host_addresses.copy_from_slice(&next);
-    Ok(offsets)
+    Ok(destinations)
+}
+
+fn apply_slot_replacements(
+    host_addresses: &mut [[u64; 2]],
+    base: u64,
+    bytes: usize,
+    capacity: usize,
+    replacements: &[(usize, Option<u32>, u32)],
+) -> Result<Vec<usize>> {
+    let dests = apply_slot_replacements_with_loan(host_addresses, base, bytes, capacity, None, replacements)?;
+    Ok(dests.into_iter().map(|(_, at)| at).collect())
 }
 
 impl MatrixSlots {
@@ -1248,6 +1280,99 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// Raw GPU pointers `(data_cu_ptr, addresses_cu_ptr, base_capacity, bytes)` for the dedicated
+    /// `DoorbellProxy` `s_promo` DMA upload stream.
+    pub(crate) fn raw_device_ptrs(&self) -> (u64, u64, usize, usize) {
+        (
+            self.data.memory.raw.cu_deviceptr(),
+            self.addresses.memory.raw.cu_deviceptr(),
+            self.data.len() / self.bytes,
+            self.bytes,
+        )
+    }
+
+    pub(crate) fn host_addresses_clone(&self) -> Vec<[u64; 2]> {
+        self.host_addresses.clone()
+    }
+
+    pub(crate) fn set_host_addresses(&mut self, addrs: Vec<[u64; 2]>) {
+        self.host_addresses = addrs;
+    }
+
+    /// Stream-ordered async replacement supporting both base resident slots and `WS_LOAN` slots
+    /// backed by `loan_target` (`staging` `MatrixSlots`) with ZERO `device.settle()`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_slots_with_loan_async(
+        &mut self,
+        stream: &Stream,
+        loan_target: Option<(&mut MatrixSlots, usize, usize)>,
+        stage_data: &mut Pinned<u8>,
+        stage_addrs: &mut Pinned<[u64; 2]>,
+        replacements: &[(usize, Option<u32>, u32, &[u8])],
+    ) -> Result<()> {
+        check!(self.ready, "cannot replace_slots_with_loan_async on uninitialized MatrixSlots");
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let k = replacements.len();
+        let total_bytes = k * self.bytes;
+        check!(total_bytes <= stage_data.len(), "cold pinned stage too small ({} < {total_bytes})", stage_data.len());
+        check!(
+            self.host_addresses.len() <= stage_addrs.len(),
+            "addr pinned stage too small ({} < {})",
+            stage_addrs.len(),
+            self.host_addresses.len()
+        );
+        let base_capacity = self.data.len() / self.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        for &(_, _, new_eid, data) in replacements {
+            check!(data.len() == self.bytes, "wrong matrix size for replaced expert {new_eid}");
+        }
+        let meta: Vec<(usize, Option<u32>, u32)> =
+            replacements.iter().map(|&(slot, old, new, _)| (slot, old, new)).collect();
+        let loan_meta = loan_target.as_ref().map(|(s, start, cap)| (s.data.memory.raw.cu_deviceptr(), *start, *cap));
+        let mut next_host = self.host_addresses.clone();
+        let dests =
+            apply_slot_replacements_with_loan(&mut next_host, base, self.bytes, base_capacity, loan_meta, &meta)?;
+        {
+            let mut dst = stage_data.rewrite(stream, ..total_bytes)?;
+            for (idx, &(_, _, _, data)) in replacements.iter().enumerate() {
+                dst[idx * self.bytes..(idx + 1) * self.bytes].copy_from_slice(data);
+            }
+        }
+        let mut loan_slots = loan_target.map(|(s, _, _)| s);
+        for (idx, (is_loan, at)) in dests.into_iter().enumerate() {
+            if is_loan {
+                let target = loan_slots.as_deref_mut().ok_or_else(|| {
+                    crate::error::Error::new("internal: missing loan target buffer for WS_LOAN slot")
+                })?;
+                stream.put(&mut target.data, at, stage_data, idx * self.bytes..(idx + 1) * self.bytes)?;
+            } else {
+                stream.put(&mut self.data, at, stage_data, idx * self.bytes..(idx + 1) * self.bytes)?;
+            }
+        }
+        {
+            let mut dst = stage_addrs.rewrite(stream, ..next_host.len())?;
+            dst.copy_from_slice(&next_host);
+        }
+        stream.put(&mut self.addresses, 0, stage_addrs, ..next_host.len())?;
+        self.host_addresses = next_host;
+        Ok(())
+    }
+
+    /// Reads the indirect pointer table AND marks `loan_backing` as read when `WS_LOAN` is active
+    /// so `Order` tracks loaned slot reads on `stream`.
+    pub(crate) fn read_with_loan<'a>(
+        &'a self,
+        stream: &Stream,
+        loan_backing: Option<&'a MatrixSlots>,
+    ) -> Result<Read<'a, &'a [u128]>> {
+        if let Some(loan) = loan_backing {
+            let _loan_data = stream.read(&loan.data, ..)?;
+        }
+        self.read(stream)
+    }
+
     /// Clears a set of experts back to `nowhere` in both `host_addresses` and device `addresses`
     /// (used when `Order::Warm` clamps `base_caps` down to a cross-rank lockstep minimum).
     pub(crate) fn clear_experts(&mut self, device: &Device, eids: &[u32]) -> Result<()> {
@@ -1356,5 +1481,20 @@ mod matrix_slots_tests {
         // Fail-closed on duplicate slot or already-mapped target expert.
         assert!(apply_slot_replacements(&mut table, base, bytes, cap, &[(7, Some(7), 300)]).is_err());
         assert!(apply_slot_replacements(&mut table, base, bytes, cap, &[(7, Some(7), 250), (7, Some(8), 251)]).is_err());
+
+        // WS_LOAN slot (`slot == cap`, backed by `staging_base` at offset 12) maps cleanly without touching base slots.
+        let staging_base = 0x3_0000_0000u64;
+        let dests = apply_slot_replacements_with_loan(
+            &mut table,
+            base,
+            bytes,
+            cap,
+            Some((staging_base, 12, 10)),
+            &[(cap, None, 370)],
+        )
+        .unwrap();
+        assert_eq!(dests, vec![(true, 12 * bytes)]);
+        let (p370, _) = slot_slice_ptr(staging_base, 12, bytes, 22, 370).unwrap();
+        assert_eq!(table[370], slice_ptr_to_words(p370));
     }
 }
