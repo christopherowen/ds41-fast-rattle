@@ -700,11 +700,12 @@ mod tests {
     #[test]
     fn best_for_world_is_rank_and_nan_symmetric() {
         let of = |score: f64, token| Candidate(score.to_bits(), token, 0);
+        let key = |c: Candidate| (c.0, c.1, c.2);
         for world in 1..=RANKS {
             let clean: Vec<Candidate> = (0..world).map(|r| of(r as f64, (r * 100 + 7) as u32)).collect();
             let expected = clean[world - 1];
             for rank in 0..world {
-                assert_eq!(best_for_world(&clean, rank, world).unwrap(), expected);
+                assert_eq!(key(best_for_world(&clean, rank, world).unwrap()), key(expected));
             }
             for nan_rank in 0..world {
                 let mut with_nan = clean.clone();
@@ -712,7 +713,7 @@ mod tests {
                 for rank in 0..world {
                     let out = best_for_world(&with_nan, rank, world).unwrap();
                     assert_eq!(token(&out), None);
-                    assert_eq!(out, Candidate(f64::INFINITY.to_bits(), 0, 0));
+                    assert_eq!(key(out), key(Candidate(f64::INFINITY.to_bits(), 0, 0)));
                 }
             }
         }
