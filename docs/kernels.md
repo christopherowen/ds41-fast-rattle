@@ -112,8 +112,9 @@ Things that differ from C++:
   `cuda_device::convert`, `to_bits` and `from_bits`. `u128` and `Quad` load and store 16 bytes at once.
 - A pointer that may be null becomes a slice that may be empty. An enum for a type becomes a kernel for each.
 - An instruction that `cuda_device` lacks goes into `ptx_asm!`. Search its `src/generated` first.
-- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and in Rust
-  LLVM does so only in places, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
+- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: NVIDIA's optimizer fuses `a * b + c` by default, in the
+  C++ and in the Rust. It can only do so where it sees both at once, so write `mul_add` where the C++ PTX has `fma`. The first bytes
+  that differ are often this.
 - Both compilers leave some pairs to `ptxas`, as `mul.f32` and `add.f32` without `.rn`. The test runs them fused as well. Where
   the C++ has `.rn`, use `ptx_asm!` for it. Where it leaves `a * b - c * d` open, `difference!` in `kernels/common` does too.
   `ptxas` can still fuse such a pair in one kernel and not in the other. `tests/ptx/pairs.py CRATE` says for each kernel whether

@@ -625,23 +625,22 @@ timed there.
 
 ## Which cuda-oxide
 
-`upstreams.json` has the commit: `a3de5ad` of the branch `inline-closures` in our fork. The kernels need these of its commits,
+`upstreams.json` has the commit: `2a8a86c` of the branch `libnvvm-ptx` in our fork. The kernels need these of its commits,
 which NVIDIA's `main` doesn't have:
 
 | What | Why |
 | :--- | :--- |
 | Rules for `verify`: `mma` with registers, indices of several digits, writes after a barrier, lanes that have to meet | Without them Lean refuses kernels that it now proves |
 | `.sys` on updates of system scope, and `convert::cvt_f32_bf16` | The network cards and the CPU read these words, and the instruction is that of the C++ |
-| `CUDA_OXIDE_PTX_VERSION`, `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
+| `ptx-compiler = "libnvvm"`, in `kernels/.cargo/cuda-oxide.toml` | NVIDIA's optimizer makes the PTX, as for ds41-fast's kernels, and no longer LLVM's |
+| `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
 | A closure without an attribute is always inlined | As a call it reads what it captures through local memory. 17 kernels had such calls, and `project_twice_narrow` took seven times as long as the kernel that it ports. `tests/ptx/calls.py` finds them |
 
-**Open: many kernels run out of registers.** By what `ptxas` says (`tests/ptx/stack.py`), 261 of our 1,251 kernels move registers to
-local memory and back. In `src/engine` and the two smaller parts of ds41-fast, 6 of 619 do. The results are right, but this costs time,
-and how much hasn't been measured. ds41-fast's kernels go through NVIDIA's optimizer, and ours through LLVM's. cuda-oxide can also write
-what NVIDIA's reads (`--emit-nvvm-ir`), which is the next thing to try. Inlining the closures took calls out of 17 kernels, but three of
-them (`search_4_bounded`, `search_pairs_bounded` and `search_wide`) now move registers instead, so it isn't known whether these three
-are faster.
+**Registers that don't fit.** `ptxas` says which kernels move registers to local memory and back (`tests/ptx/stack.py`). With LLVM's
+optimizer 261 of our 1,251 kernels did. With NVIDIA's 48 do, about 4 in 100, and of ds41-fast's 2,853 it is 34, about 1 in 100.
+Local memory is slow, but how much time the change saves hasn't been measured on a GPU. No byte test can show such a thing, since the
+results are the same.
 
 **Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
 `unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks

@@ -106,7 +106,7 @@ sources have to be those of one commit, in a folder that nothing else changes me
 once, all kernels take half an hour to an hour, and the mover without new kernels two minutes:
 
 ```sh
-export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
+export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_EMBED=cubin
 ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
 ```
 

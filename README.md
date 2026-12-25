@@ -13,9 +13,11 @@ Until 24 December 2026, four kernels of the prefill left rows out in long prompt
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
 to 4. That is repaired too, and the tests see such places now. A launch with too few blocks, which had left
 the rows out, is refused by the kernel's contract now. 27 of the 1,251 contracts can't say how many are needed, as only the launch or
-the GPU knows it, and they give the reason. This last change hasn't run on Sparks yet,
-and neither has the new machine code of 188 kernels, whose compiler inlines closures now. [What each check can't see](mover/README.md#what-each-check-cant-see)
+the GPU knows it, and they give the reason. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
+
+**Two changes haven't run on Sparks yet:** these contracts, and the machine code of all kernels. NVIDIA's optimizer makes it
+now, and LLVM's did before. What the sections below say of Sparks and GPUs is about the code before both.
 
 What there is:
 
@@ -159,8 +161,9 @@ drafts c0ad21c1 had gone through the same before. What this doesn't show:
 
 ### The kernels on a GPU
 
-`tests/ptx/card.py` launched 1,221 kernels on one Spark in 4,743 of the tests' cases, with the machine code of ds41-fast's library
-and of the mover. 4,641 cases gave the same bytes. In 88 ds41-fast differed from itself in a second run. The other 14 are no faults:
+`tests/ptx/card.py` launched 1,221 kernels on one Spark in 4,743 of the tests' cases, with the machine code of ds41-fast's
+library and of the mover, whose optimizer was still LLVM's. 4,641 cases gave the same bytes. In 88 ds41-fast differed from
+itself in a second run. The other 14 are no faults:
 
 - 7 have a `nan` on both sides with other bits, or a runner-up that depends on which thread comes first. Over 25 runs both programs
   gave one of the same two.
