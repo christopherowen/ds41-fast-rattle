@@ -350,7 +350,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `label` | 26 of 26, older rule | |
 | `recall` | 46 of 46, older rule | |
 | `lists` | 26 of 26, older rule | |
-| `copies` | 24 of 24 | |
+| `copies` | 24 of 24 | There are 26 bugs now. Both new ones in the empty table are refused |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
 | `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |

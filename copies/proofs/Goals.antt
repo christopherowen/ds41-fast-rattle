@@ -365,33 +365,23 @@ impl-Text-search-returns-clause-is it =
 
 -- ## A new text
 
-replicate-more : (count value : ℕ) → replicate count value ++ [ value ] ≡ replicate (suc count) value
-unfolding replicate
-replicate-more zero _ = refl
-replicate-more (suc count) value = ap (λ rest. value ∷ rest) (replicate-more count value)
-
 get-replicate : (count value at : ℕ) → at < count → get_or (replicate count value) at 0 ≡ value
 unfolding replicate
 get-replicate zero _ _ never = absurd (omega only never)
 get-replicate (suc _) _ zero _ = refl
 get-replicate (suc count) value (suc at) inside = get-replicate count value at (omega only inside)
 
-right-empty : (last : List ℕ) (count : ℕ) → last ≡ replicate count 4294967295 → length last ≡ 32768
-    → length last ≡ count
+right-empty : (last : List ℕ) → last ≡ replicate 32768 4294967295 → length last ≡ 32768
     → Right (record { tokens = []; before = []; last = last; })
-right-empty last count is full same =
+right-empty last is full =
     (refl, full, omega only,
       λ bucket inside. ap (λ list. get_or list bucket 0) is
-        ∙ get-replicate count 4294967295 bucket (omega only (inside, full, same)),
+        ∙ get-replicate 32768 4294967295 bucket inside,
       λ at never. absurd (omega only never))
-
-pub impl-Text-new-loop-last-preserved : goal.impl-Text-new-loop-last-preserved-goal
-impl-Text-new-loop-last-preserved it =
-    grind (replicate-more (length it.loop-last.last) 4294967295, longer it.loop-last.last 4294967295)
 
 pub impl-Text-new-loop-at-init : goal.impl-Text-new-loop-at-init-goal
 impl-Text-new-loop-at-init it =
-    grind (right-empty it.loop-last.last (length it.loop-last.last) it.loop-last.invariant.0 (grind) refl)
+    grind (right-empty it.filled-last.result it.filled-last.ensures.is it.filled-last.ensures.full)
 
 pub impl-Text-new-loop-at-preserved : goal.impl-Text-new-loop-at-preserved-goal
 impl-Text-new-loop-at-preserved it =

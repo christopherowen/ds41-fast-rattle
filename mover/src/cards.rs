@@ -1,11 +1,11 @@
 //! The orders that connect the ranks, the answers to them, and the words of both: kinds 33 to 36. The Rattle package
-//! `cards` is the other side, and decides whether what the four ranks say fits together.
+//! `cards` is the other side, and decides whether what the two or four ranks say fits together.
 //!
 //! The mover opens no sockets. It says what the others have to know of its network cards and its slab, and the engines
 //! carry that to all ranks. So each rank gets the same orders with the same words here too.
 //!
-//! The ranks are joined by a switch or by a ring of cables. `Open` is for a switch, and `OpenCables` for cables. All
-//! that comes after them is of the same kind.
+//! The ranks are joined by a switch or by a ring of cables. `Open` is for a switch, and for two ranks that are joined
+//! directly. `OpenCables` is for a ring of cables, which has four. All that comes after them is of the same kind.
 
 use crate::check;
 use crate::error::Result;
@@ -16,6 +16,8 @@ use mover_ring::link::{Card, Cards, Gid};
 use mover_ring::mesh::{Offer, Sizes, Way};
 use std::path::PathBuf;
 
+/// How many words an offer has. It has four ways, and at two ranks those of the others are zero.
+const OFFER: usize = 105;
 /// How many words an offer for cables has.
 const CABLES: usize = 207;
 /// The most bytes that a path may have, without the zero at its end.
@@ -28,7 +30,7 @@ pub enum Order {
     /// The same for a ring of cables. The file says which device is at which cable.
     OpenCables(PathBuf),
     /// Connects with all others. These are the answers of all ranks to `Open`, in their order.
-    Connect(Box<[Offer; RANKS]>),
+    Connect(Box<[Offer]>),
     /// The same after `OpenCables`.
     ConnectCables(Box<[cables::Offer; RANKS]>),
     /// Starts the ring, once all ranks are connected. `messages` says whether every rank can send messages to every
@@ -43,7 +45,7 @@ pub enum Answer {
     OpenedCables(Box<cables::Offer>),
     /// For each rank, whether messages can go to and from it. A rank can't send itself any.
     Connected {
-        messages: [bool; RANKS],
+        messages: Vec<bool>,
     },
     /// This rank has heard from all others over the ring.
     Started,
@@ -85,11 +87,16 @@ impl Order {
         let mut from = Reader::new(words);
         let order = match kind {
             33 => Self::Open(Cards { gid: from.word() as u8, names: [from.text(), from.text()] }),
-            // The two kinds of offers have different lengths, and no other length is one.
+            // Two ranks, four, and four with cables have different lengths, and no other length is one.
             34 if words.len() == CABLES * RANKS => {
                 Self::ConnectCables(Box::new(std::array::from_fn(|_| cable_offer(&mut from))))
             }
-            34 => Self::Connect(Box::new(std::array::from_fn(|_| offer(&mut from)))),
+            34 => {
+                let ranks = words.len() / OFFER;
+                let fits = matches!(ranks, 2 | RANKS) && words.len() == OFFER * ranks;
+                check!(fits, "{} words aren't the offers of 2 or {RANKS} ranks", words.len());
+                Self::Connect((0..ranks).map(|_| offer(&mut from)).collect())
+            }
             36 => Self::OpenCables(from.text().into()),
             35 => Self::Start { messages: from.word() == 1, cpu: from.small() },
             _ => return Err(crate::error::Error::new(format!("there is no order {kind}"))),
@@ -125,7 +132,7 @@ impl Answer {
         match self {
             Self::Opened(offer) => put_offer(&mut words, offer),
             Self::OpenedCables(offer) => put_cables(&mut words, offer),
-            Self::Connected { messages } => words.extend(messages.map(u32::from)),
+            Self::Connected { messages } => words.extend(messages.iter().map(|&one| u32::from(one))),
             Self::Started => {}
         }
         words
@@ -223,8 +230,6 @@ mod both_sides;
 pub(crate) mod tests {
     use super::*;
 
-    const OFFER: usize = 105;
-
     /// Words that are all different, as an offer.
     pub(crate) fn some_offer(rank: u32) -> (Offer, Vec<u32>) {
         let words: Vec<u32> = std::iter::once(rank).chain((1..OFFER as u32).map(|i| 1000 * (rank + 1) + i)).collect();
@@ -281,6 +286,38 @@ pub(crate) mod tests {
         assert_eq!(Order::Start { messages: true, cpu: Some(5) }.words(), [1, 5]);
         assert!(Order::read(35, &[2, 5]).is_err());
         assert!(Order::read(37, &[]).is_err());
+    }
+
+    /// Two switch offers have 210 words. Cables always need four ranks.
+    #[test]
+    fn two_ranks_have_half_the_words() {
+        for (ranks, count) in [(2, 210), (4, 420)] {
+            let offers: Box<[Offer]> = (0..ranks).map(|rank| some_offer(rank).0).collect();
+            let order = Order::Connect(offers);
+            assert_eq!(order.words().len(), count);
+            let mut words = order.words();
+            assert_eq!(Order::read(34, &words), Ok(order));
+            assert!(Order::read(34, &words[..count - 1]).is_err());
+            words.push(0);
+            assert!(Order::read(34, &words).is_err());
+            let messages: Vec<bool> = (0..ranks).map(|rank| rank != 1).collect();
+            let answer = Answer::Connected { messages }.words();
+            assert_eq!(answer, [1, 0, 1, 1][..ranks as usize]);
+        }
+        let words = |ranks: u32| (0..ranks).flat_map(|rank| some_offer(rank).1).collect::<Vec<_>>();
+        for ranks in [0, 1, 3, 5, 8] {
+            assert!(Order::read(34, &words(ranks)).is_err(), "{ranks} ranks");
+        }
+        let cables: Vec<u32> = (0..2).flat_map(|rank| some_cables(rank).1).collect();
+        assert!(Order::read(34, &cables).is_err());
+    }
+
+    /// The first word is the index of the address, and whatever the engine says there reaches the cards.
+    #[test]
+    fn the_index_of_an_address_stays() {
+        let order = Order::Open(Cards { gid: 5, ..Cards::default() });
+        assert_eq!(order.words()[0], 5);
+        assert!(matches!(Order::read(33, &order.words()), Ok(Order::Open(Cards { gid: 5, .. }))));
     }
 
     #[test]

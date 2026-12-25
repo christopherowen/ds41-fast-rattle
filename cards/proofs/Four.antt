@@ -1,0 +1,69 @@
+-- Four ranks do what they did before there could be two of them.
+--
+-- The functions here are those from before, with the names that the parts for four ranks still have. Nothing uses them
+-- but the proofs that `tells`, `hears` and `open_order` are the same for four ranks.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Four ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.cards.specs use
+    all_yes, cables_words, connect_words, failures, has_ended, hears, kind_of, misfits, offer_of, open_order, open_words,
+    path_fits, rails_fit, start_words, tells, zeros
+from Rattle.cards.types use Meeting, Net, Phase, Ranks, Step
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, get_or, length
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev before_open : Net → Option (List ℕ)
+before_open (Net.Switch rails) = cond (rails_fit rails) (Some (open_words rails)) None
+before_open (Net.Cables map) = cond (path_fits map) (Some (cables_words map)) None
+
+abbrev before_count : Phase → ℕ
+before_count (Phase.Open cables) = offer_of cables
+before_count Phase.Connect = 4
+before_count (Phase.Start _) = 0
+before_count Phase.Ended = 0
+
+abbrev before_suits : Phase → (answer : List ℕ) → Bool
+before_suits phase answer =
+    not (has_ended phase) && (eqb (length answer) (2 + before_count phase)
+      && (eqb (get_or answer 0 0) (kind_of phase) && eqb (get_or answer 1 0) (before_count phase)))
+
+abbrev before_tells : Phase → (answer : List ℕ) → List ℕ
+before_tells phase answer = cond (before_suits phase answer) (1 ∷ drop 2 answer) (2 ∷ zeros (before_count phase))
+
+abbrev before_goes_on : Meeting → Phase → (all : List ℕ) → Step × Meeting
+before_goes_on it (Phase.Open cables) all =
+    cond (eqb (length (misfits (offer_of cables) all)) 0)
+      (Step.Give (connect_words (offer_of cables) all), record it { phase = Phase.Connect })
+      (Step.Stop (misfits (offer_of cables) all), record it { phase = Phase.Ended })
+before_goes_on it Phase.Connect all =
+    (Step.Give (start_words (all_yes all) it.cpu), record it { phase = Phase.Start (all_yes all) })
+before_goes_on it (Phase.Start messages) _ = (Step.Ready messages, record it { phase = Phase.Ended })
+before_goes_on it Phase.Ended _ = (Step.Stop [], record it { phase = Phase.Ended })
+
+abbrev before_hears : Meeting → (all : List ℕ) → Step × Meeting
+before_hears it all =
+    let failed = failures (before_count it.phase) all in
+    cond (eqb (length failed) 0) (before_goes_on it it.phase all) (Step.Stop failed, record it { phase = Phase.Ended })
+
+pub opens-as-before : (net : Net) → open_order net Ranks.Four ≡ before_open net
+opens-as-before (Net.Switch _) = refl
+opens-as-before (Net.Cables _) = refl
+
+pub tells-as-before : (phase : Phase) (answer : List ℕ) → tells Ranks.Four phase answer ≡ before_tells phase answer
+tells-as-before (Phase.Open _) _ = refl
+tells-as-before Phase.Connect _ = refl
+tells-as-before (Phase.Start _) _ = refl
+tells-as-before Phase.Ended _ = refl
+
+pub hears-as-before : (cpu : Option ℕ) (phase : Phase) (all : List ℕ)
+    → hears (record { cpu = cpu; ranks = Ranks.Four; phase = phase }) all
+      ≡ before_hears (record { cpu = cpu; ranks = Ranks.Four; phase = phase }) all
+hears-as-before _ (Phase.Open _) _ = refl
+hears-as-before _ Phase.Connect _ = refl
+hears-as-before _ (Phase.Start _) _ = refl
+hears-as-before _ Phase.Ended _ = refl
