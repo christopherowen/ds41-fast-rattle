@@ -41,13 +41,15 @@ This is also the guide for those who port the rest. Paths and lines of ds41-fast
 | `passes/pause.rs` | a chunk of a prompt that stops between two layers |
 | `faults.rs` | what kernels find wrong, and whose rows it was |
 | `drafter.rs`, `drafter/` | the small model that guesses tokens: each slot's window, its three layers, and its tokens |
+| `pictures.rs`, `pictures/encoder.rs` | the image model on rank 0, the rows that all ranks keep of each picture, and where these go in a prompt |
+| `cublas.rs` | the part of cuBLAS that multiplies the image model's matrices |
 | `driver.rs` | looks at the start whether the GPU's driver has every function that the mover calls |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 | `digests.rs`, `bin/digests.rs` | a mover that also writes digests of the rows after each layer, to find the first one that differs from ds41-fast. `tests/digests/README.md` says how |
 | `bin/ringed.rs` | a mover that uses the ring in every way when it gets `Warm`, for `tests/trace/four.py` |
 
-What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
-goes on without it (`leave_out_what_is_missing`), so that all the rest is in the trace.
+A stand-in for the ring that lacks an operation says so with `missing`, and there the mover ends like after any other
+error. Only `bin/traced.rs` goes on without it (`leave_out_what_is_missing`), so that all the rest is in the trace.
 
 ## Launching a kernel
 
@@ -174,7 +176,7 @@ To port a phase:
    the lines of `src/runtime` that ran. Port those and leave out the others. The list only knows the phases of
    `original.cu`. If the engine can reach a line in another way by default, add a phase there first. For what the ring
    and the disk do there are only stand-ins, so what follows their errors isn't in the list.
-2. Write it where its `not_ported!` is. If a phase is new, add its orders to `bin/traced.rs`.
+2. If a phase is new, add its orders to `bin/traced.rs`.
 3. Write `tests/trace/same/YOURS.py`. `same.launch` says how a launch of the C++ kernel looks here, with each slice as
    its buffer and its length. A launch without such a rule is compared by its buffers only, and `compare.py` says so.
    Take the numbers from our kernel's documentation, and not from what ds41-fast passes: the same number may count
@@ -378,7 +380,7 @@ stand-ins until one fails. A bug counts as caught only then.
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | 27 of 29, and the other two change nothing | 25 December 2026 |
+| `mover` | 39 of 41, and the other two change nothing | 25 December 2026 |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
@@ -403,6 +405,10 @@ bug on a busy machine, and `real.sh` 7 to 9. So these eight ran again with the c
 | 29 | the third part to read ahead is lost | `real.sh`: `decode_4` doesn't launch `wait_for_quarters_and_fetch` as ds41-fast does |
 | 19 | leaves out the question whether there are more than 16 rows | nothing. `read_after`, which that way needs, is only called for 17 to 32 |
 | 27 | leaves out the question whether what is read ahead begins at a multiple of 16 | nothing. The mover puts each tensor at a multiple of 256, and what it reads there begins at a quarter of a matrix. All 1,480 such launches in the traces begin at a multiple of 16 in their tensor |
+
+30 to 41 are bugs with pictures, in the code that has them. The unit tests find 30 to 33, and `real.sh` the other eight. In
+the first run 34, 36 and 37 got through: no check cut a picture between two chunks and looked at which rows came, none had
+a rank without memory for a picture, and none compared which quarter of the rows a rank passes on. Now they do.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
@@ -955,8 +961,7 @@ not shown:
 | If the last 128 tokens of a prompt were in two chunks, the drafter got other rows of layers 37 and 38 for those in the first chunk. Only the drafter reads these, so its guesses could be worse, but the text stays the same | No prompt of the test ended with a chunk of fewer than 128 rows | Repaired and compared |
 
 Until then the comparison also left out lines of ds41-fast that no rule named, without saying so. Now each line of both
-sides has to be the same or to have a rule. None of those that were hidden changes a result, but for the rows of images,
-which aren't ported. With the ring's own code in place of the stand-in, `real.sh` ends without a difference too, since
+sides has to be the same or to have a rule. None of those that were hidden changes a result. With the ring's own code in place of the stand-in, `real.sh` ends without a difference too, since
 2026-12-24 and as all four ranks. It had found the mixes that began too late.
 
 ## What is left
@@ -983,7 +988,7 @@ half a band. The phases `image_9000`, `image_13001` and `image_16383` compare th
   piece. ds41-fast's comment says that both find the same, "strictly 0-ULP", so only the time differs. This takes two
   swaps that the ring doesn't have yet, `alltoall_idx_q` and `alltoall_idx_topk`.
 
-Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
+Package 3 is done. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
 Package 4 has the default way only. What is off in ds41-fast isn't here, and no order asks for it. All kernels that
@@ -1071,6 +1076,6 @@ Notes for them:
 - Kernels that find a fault write it to `slots.faults` (`faults.rs`). The host reads it with the tokens, and forgets it
   when the slot goes back.
 
-Beside `src/runtime`, and in none of the packages: images (`36`). Of the ring, the mover has no order for messages
+Beside `src/runtime`, and in none of the packages: the image model, in `pictures.rs` and `pictures/encoder.rs`. Of the ring, the mover has no order for messages
 between the engines, which go through the sockets of `links`. No Rattle program uses the mover's pipes yet, but for
 tests: `orders` and `cards` only have what goes through them.

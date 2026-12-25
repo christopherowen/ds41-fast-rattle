@@ -103,7 +103,7 @@ Name::Special(_) => return Ok(()),
 ----
         out.push(starts[bytes[at] as usize]);
 =>
-        out.push(bytes[at] as u32);
+        out.push(starts[bytes[at] as usize] / 2);
 ----
 if starts.len() >= sizes.len() {
 =>
@@ -259,7 +259,7 @@ push_image(size, &mut tokens);
 ----
         out.push(starts[letter as usize]);
 =>
-        out.push(letter as u32);
+        out.push(starts[letter as usize] / 2);
 ----
     if (letter as u32) < 128 {
 =>

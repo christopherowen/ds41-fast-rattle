@@ -1,0 +1,38 @@
+//! Where the pictures of a request are in its prompt.
+
+use crate::ask::Shot;
+use drive::pictures::Picture;
+use gallery::prefix_image::Mark;
+use images::spans::PLACEHOLDER;
+use std::vec::Vec;
+
+ghost { from Rattle.looks.specs.Queue use seen, seen_in };
+ghost { from std.List use map };
+
+/// The place of the next token at or after `at` that stands for a row of an image, or the end of the prompt.
+#[total]
+fn next_row(prompt: &[u32], at: usize) -> usize {
+    let mut at = at;
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+        at += 1;
+    }
+    at
+}
+
+/// The pictures of a prompt. Text never has a token that stands for a row of an image. So a picture begins at the first
+/// one after the picture before, and there is no other way to place them. `Drive::enter` refuses the request if the
+/// prompt has more or fewer of these tokens than its pictures have rows.
+#[total]
+pub fn placed(prompt: &[u32], shots: Vec<Shot>) -> Vec<Picture>
+    ensures { map seen_in result ≡ map seen shots }
+{
+    let (mut all, mut at) = (Vec::new(), 0);
+    for shot in shots {
+        at = next_row(prompt, at);
+        let Shot { key, grid, patches } = shot;
+        let start = if at < u32::MAX as usize { at as u32 } else { u32::MAX };
+        all.push(Picture { mark: Mark { start, count: grid.tokens, rows: grid.rows, columns: grid.columns, key }, patches });
+        at = at.saturating_add(grid.tokens as usize);
+    }
+    all
+}

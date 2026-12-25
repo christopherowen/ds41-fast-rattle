@@ -1,0 +1,132 @@
+-- What the books know of the pictures in the texts of the slots.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.drive.types use pictures-Album as Album, pictures-Held as Held, pictures-Owing as Owing, pictures-Picture as Picture
+from Rattle.gallery.specs use overlapped, runs_as, same
+from Rattle.gallery.types use key-Key as Key, prefix_image-Mark as Mark
+from Rattle.orders.specs use picture_fits, picture_rows
+from Rattle.orders.types use Order
+from Rattle.serve.types use Part
+from Rattle.shown.types use Place
+from RattleGenerated.Prelude use None, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+abbrev pub marks_in : List Picture → List Mark
+marks_in [] = []
+marks_in (one ∷ rest) = one.mark ∷ marks_in rest
+
+-- ## Prompts
+
+-- The row has a picture.
+abbrev pub has_row : (row : ℕ) → List Picture → Bool
+has_row _ [] = false
+has_row row (one ∷ rest) = (leb one.mark.start row && ltb row (one.mark.start + one.mark.count)) || has_row row rest
+
+-- The model has all of these tokens, and only rows of pictures have the token for that. ds41-fast lets a client send it as
+-- one of a list of tokens, and runs it as text. `at` is where the first one is.
+abbrev pub prompt_fits : (at : ℕ) → List Picture → List ℕ → Bool
+prompt_fits _ _ [] = true
+prompt_fits at pictures (token ∷ rest) =
+    (ltb token 129280 && (not (eqb token 129264) || has_row at pictures)) && prompt_fits (at + 1) pictures rest
+
+-- The mover takes them, and they have as many rows as the prompt has for them.
+abbrev pub are_pictures : List Picture → Bool
+are_pictures [] = true
+are_pictures (one ∷ rest) =
+    (picture_fits one.mark.rows one.mark.columns one.patches && eqb (picture_rows one.mark.rows one.mark.columns) one.mark.count)
+      && are_pictures rest
+
+-- ## What a pass shows
+
+-- The number that the mover has a picture under.
+abbrev pub number_of : Key → List Held → Option ℕ
+number_of _ [] = None
+number_of key (one ∷ rest) = cond (same one.key.hash key.hash) (Some one.number) (number_of key rest)
+
+-- Some request still needs these, in this order.
+abbrev pub Waited : List Owing → List Picture → Type 0
+Waited owing left = (at : ℕ) × (one : Owing) × (get_elem? owing at ≡ Some one) × (one.left ≡ left)
+
+-- Under which number the mover has which picture.
+abbrev pub names : List Held → List (ℕ × List ℕ)
+names [] = []
+names (one ∷ rest) = (one.number, one.key.hash) ∷ names rest
+
+abbrev pub unnamed : (number : ℕ) → List (ℕ × List ℕ) → List (ℕ × List ℕ)
+unnamed number [] = []
+unnamed number (one ∷ rest) = cond (eqb one.0 number) (unnamed number rest) (one ∷ unnamed number rest)
+
+abbrev pub is_named : (number : ℕ) → List (ℕ × List ℕ) → Bool
+is_named number [] = false
+is_named number (one ∷ rest) = eqb one.0 number || is_named number rest
+
+-- What the engine remembers after each of these orders. A `Look` has the patches of a picture that some request waits for,
+-- and that very picture's key goes with the number, which no other one has.
+abbrev pub Remembers : (old new : Album) → Order → Type 0
+Remembers old new (Order.Look number high wide patches) =
+    (names new.held ≡ names old.held) × (number < 4294967295 → is_named number (names new.held) ≡ false)
+      × (one : Picture) × (later : List Picture) × (Waited new.owing (one ∷ later))
+      × (patches ≡ one.patches) × (high ≡ one.mark.rows) × (wide ≡ one.mark.columns)
+      × (elim new.asked [ Some held ↦ (held.number ≡ number) × (held.key ≡ one.mark.key) × (held.rows ≡ one.mark.count) | None ↦ ⊥ ])
+Remembers old new (Order.Discard numbers) =
+    (number : ℕ) × (numbers ≡ number ∷ []) × (names new.held ≡ unnamed number (names old.held))
+Remembers old new (Order.Place _ _ _) = names new.held ≡ names old.held
+Remembers old new _ = ⊥
+
+-- The slot's text has this very picture where the mark says.
+abbrev pub is_there : (slot number : ℕ) → Mark → List Place → Bool
+is_there _ _ _ [] = false
+is_there slot number mark (one ∷ rest) =
+    (eqb one.slot slot && (eqb one.number number && (eqb one.from mark.start && eqb one.end (mark.start + mark.count))))
+      || is_there slot number mark rest
+
+abbrev pub is_placed : List Held → List Place → (slot : ℕ) → Mark → Bool
+is_placed held places slot mark = elim (number_of mark.key held) [
+    | None ↦ false
+    | Some number ↦ is_there slot number mark places
+  ]
+
+-- Each picture with a row from `low` to before `high` is where it belongs.
+abbrev pub all_there : List Held → List Place → (slot low high : ℕ) → List Mark → Bool
+all_there _ _ _ _ _ [] = true
+all_there held places slot low high (mark ∷ rest) =
+    (not (ltb mark.start high && ltb low (mark.start + mark.count)) || is_placed held places slot mark)
+      && all_there held places slot low high rest
+
+abbrev pub marks_at : Album → (slot : ℕ) → List Mark
+marks_at album slot = get_or album.marks slot []
+
+abbrev pub is_whole : Album → List Place → Part → Bool
+is_whole album places part =
+    all_there album.held places part.slot part.from (part.from + length part.tokens) (marks_at album part.slot)
+
+-- Every row of a picture in these parts gets what the mover computed from that picture. It can't see it if not: a row
+-- without a place would run as text.
+abbrev pub one_whole : Album → List Place → Option Part → Bool
+one_whole _ _ None = false
+one_whole album places (Some part) = is_whole album places part
+
+abbrev pub are_whole : Album → List Place → List Part → (which : List ℕ) → Bool
+are_whole _ _ _ [] = true
+are_whole album places parts (at ∷ rest) = one_whole album places (get_elem? parts at) && are_whole album places parts rest
+
+-- Whether a pass runs as if it had a picture, though none of its rows shows one. No text is as long as 2^32 tokens.
+abbrev pub part_as_shown : (chunk : ℕ) → Album → Part → Bool
+part_as_shown chunk album part =
+    let marks = marks_at album part.slot in
+    let end = part.from + length part.tokens in
+    leb end 4294967295
+      && (runs_as (get_or album.reused part.slot false) chunk part.from end marks && not (overlapped part.from end marks))
+
+abbrev pub one_as_shown : (chunk : ℕ) → Album → Option Part → Bool
+one_as_shown _ _ None = false
+one_as_shown chunk album (Some part) = part_as_shown chunk album part
+
+abbrev pub as_shown : (chunk : ℕ) → Album → List Part → (which : List ℕ) → Bool
+as_shown chunk album parts (at ∷ []) = one_as_shown chunk album (get_elem? parts at)
+as_shown _ _ _ _ = false

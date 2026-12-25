@@ -2,19 +2,23 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.chat.specs.Prompt use ends_thinking
+from Rattle.http.specs use answer, other_failure
+from Rattle.http.types use JsonText, Overloaded, Unavailable
 from Rattle.intake.specs.Draft use ask_for, count_said, reads_after, unfit
 from Rattle.intake.specs.Refuse use misfit_said, open_wrong, other_wrong, refusal
 from Rattle.intake.specs.Reply use input_wrong, reply_ask
 from Rattle.intake.types use Aim, Draft, Goal, Say, Task
 from Rattle.job.types use shape-Kind as Kind
-from Rattle.json.specs use ascii
+from Rattle.job.specs use plain_failure
+from Rattle.json.specs use ascii, written
+from Rattle.responses.specs use refused, said
 from Rattle.responses.types use Value
 from Rattle.tokens.specs.Prompt use with_images
 from Rattle.tokens.specs.Words use Vocabulary
 from Rattle.tokens.types use prompt-WithImages as WithImages
 from RattleGenerated.Prelude use Err, None, Ok, Some
-from native.List use length
-from std.Bool use Bool
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
 from std.List use List
 
 -- What is wrong with a conversation, as its interface says it.
@@ -23,6 +27,25 @@ wrong_in Goal.Count message = other_wrong message
 wrong_in (Goal.Answer Kind.Message _) message = other_wrong message
 wrong_in (Goal.Answer _ _) message = open_wrong message
 wrong_in (Goal.Response _) message = input_wrong Value message
+
+abbrev pub overloaded : (message : List ℕ) → List ℕ
+overloaded message = answer Overloaded JsonText (written false (other_failure (ascii "overloaded_error") message))
+
+abbrev pub path_at : (places : List (List ℕ)) (at : ℕ) → List ℕ
+path_at places at = elim (get_elem? places at) [ Some path ↦ path | None ↦ ascii "input" ]
+
+-- What a client hears whose picture at `at` can't be read. `is_full` says that all requests together have too many
+-- pictures now.
+abbrev pub picture_wrong : Goal → (at : ℕ) (message : List ℕ) (is_full : Bool) → List ℕ
+picture_wrong (Goal.Response reply) at message true =
+    said Unavailable (ascii "server_error") (Some (path_at reply.places at)) None message
+picture_wrong (Goal.Response reply) at message false =
+    refused (record { reason = Value; param = path_at reply.places at; message = message; })
+picture_wrong (Goal.Answer Kind.Message _) _ message true = overloaded message
+picture_wrong Goal.Count _ message true = overloaded message
+picture_wrong (Goal.Answer _ _) _ message true =
+    answer Unavailable JsonText (written false (plain_failure message))
+picture_wrong goal _ message false = wrong_in goal message
 
 abbrev pub settle_aim : Kind → Aim → WithImages → (thinks : Bool) (pictures most : ℕ) → Task
 settle_aim kind aim made thinks pictures most = elim (unfit aim.options pictures) [

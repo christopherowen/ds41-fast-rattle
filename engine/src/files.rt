@@ -5,6 +5,7 @@
 ghost { use Rattle.std.specs.System.Linux as system };
 
 use crate::log::copy;
+use decimal::fixed::push_number;
 use std::io;
 use std::os::linux;
 use std::vec::Vec;
@@ -25,6 +26,25 @@ fn open(path: &[u8]) -> Option<u32>
     }
     let file = linux::openat(HERE, string.as_slice(), FOR_ITSELF, 0);
     if file < 0 || file > 0x7fff_ffff { None } else { Some(file as u32) }
+}
+
+/// `O_NONBLOCK`, and `O_WRONLY`.
+const AT_ONCE: u32 = 0x800;
+const TO_WRITE: u32 = 1;
+
+/// One end of a pipe that this process has as `file`, but such that no call for it ever waits. Whoever has the other end
+/// notices nothing of that: this is a file of its own.
+pub fn at_once(file: u32, writes: bool) -> Option<u32>
+    always io { ⊤ }
+{
+    let mut path = copy(b"/proc/self/fd/");
+    push_number(&mut path, file as u64);
+    path.push(0);
+    if !is_string(path.as_slice()) {
+        return None;
+    }
+    let new = linux::openat(HERE, path.as_slice(), FOR_ITSELF | AT_ONCE | if writes { TO_WRITE } else { 0 }, 0);
+    if new < 0 || new > 0x7fff_ffff { None } else { Some(new as u32) }
 }
 
 /// Whether Linux takes this for a path: the last byte is the only zero, and it isn't too long.

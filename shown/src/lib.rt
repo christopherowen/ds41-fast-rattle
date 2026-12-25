@@ -1,0 +1,419 @@
+//! Which pictures the mover has, and where they are in the texts of its slots.
+//!
+//! The engine puts each order through `Shown`, as it does with `Stage`: one that the mover would refuse for a picture
+//! never leaves. The mover's own checks are in `mover/src/pictures.rs`, and `mover/src/bin/parts/stage.rs` tries random
+//! orders on both. "Pictures" in `docs/engine.md` has the rules.
+//!
+//! What a slot has of its text is for `Stage` to know. It gets an order too, and only if both take it does it go out.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.shown.specs use
+        all_shown, are_images, count_in, end_in, fits_part, fits_parts, forget_all, forgotten, give, has_picture, has_place,
+        looked, no_places, no_shares, only, placed, ran_part, rows_in, rows_of, run, shows, thrown, without
+};
+ghost { from native.List use drop, length, take };
+ghost { from std.List use [] };
+
+use orders::{picture_rows, Branch, Cut, Drafting, Order, LONGEST};
+use share::{Rows, Work};
+use stage::{Stage, DECODE, LAYERS};
+use std::vec::Vec;
+
+/// What each row of a picture has for a token.
+pub const IMAGE: u32 = 129_264;
+/// The most places of a slot, and their most rows: `MOST_PLACES` and `MOST_PLACED` of the mover.
+const MOST_PLACES: u64 = 32;
+const MOST_PLACED: u64 = 16384;
+
+/// A picture that all ranks have.
+#[derive(Clone, Copy, Drop)]
+pub struct Picture {
+    pub number: u32,
+    pub rows: u64,
+}
+
+/// Where one is in the text of a slot, until all of its rows have run.
+#[derive(Clone, Copy, Drop)]
+pub struct Place {
+    pub slot: u32,
+    pub from: u64,
+    pub end: u64,
+    pub number: u32,
+}
+
+#[derive(Drop)]
+pub struct Shown {
+    pub pictures: Vec<Picture>,
+    /// Those of a slot are in the order of their rows.
+    pub places: Vec<Place>,
+}
+
+impl Shown {
+    /// After `Load`.
+    #[total]
+    pub fn new() -> Shown
+        ensures { (result.pictures ≡ []) × (result.places ≡ []) }
+    {
+        Shown { pictures: Vec::new(), places: Vec::new() }
+    }
+
+    /// What there is after an order, or nothing if the mover mustn't get it. `length` is how many tokens the slot of a
+    /// `Place` has. For a pass there is `run`.
+    ///
+    /// If the answer to `Look` is that there is no memory, `take_back` comes next.
+    #[total]
+    pub fn give(self, order: &Order, length: u32) -> Option<Shown>
+        ensures { result ≡ give order.now length self }
+    {
+        match order {
+            Order::Look { number, high, wide, patches: _ } => self.look(*number, picture_rows(*high, *wide)),
+            Order::Place { slot, from, number } => self.place(*slot, *from, *number, length),
+            Order::Discard { numbers } => self.discard(numbers.as_slice()),
+            Order::Reset { slots } => Some(self.forget_all(slots.as_slice())),
+            Order::Restore { slot, length: _, number: _ } => Some(self.forget(*slot)),
+            Order::Shorten { slots } => Some(self.forget_cut(slots.as_slice())),
+            Order::Fork { slot, base: _, branches } => {
+                if self.has_places(*slot) || !self.no_branch(branches.as_slice()) { None } else { Some(self) }
+            }
+            Order::Draft { count: _, slots } => if self.no_draft(slots.as_slice()) { Some(self) } else { None },
+            Order::Run { .. } => None,
+            Order::RunScored { .. } => None,
+            _ => Some(self),
+        }
+    }
+
+    /// The same for a pass. `as_shown` is what the order says of it.
+    #[total]
+    pub fn run(self, as_shown: bool, work: &Work) -> Option<Shown>
+        ensures { result ≡ run as_shown work.now self }
+    {
+        let parts = work.parts.as_slice();
+        if !self.fits_parts(as_shown, work.kind == DECODE, parts.len() == 1, parts) {
+            return None;
+        }
+        if work.to != LAYERS {
+            return Some(self);
+        }
+        let mut this = self;
+        for part in parts {
+            this = this.ran(part.slot, end_of(part));
+        }
+        Some(this)
+    }
+
+    /// There was no memory for this picture, so it isn't there.
+    #[total]
+    pub fn take_back(self, number: u32) -> Shown
+        ensures { result ≡ record self { pictures = without number self.pictures } }
+    {
+        let mut kept = Vec::new();
+        for &one in self.pictures.as_slice() {
+            if one.number != number {
+                kept.push(one);
+            }
+        }
+        Shown { pictures: kept, places: self.places }
+    }
+
+    // ## Pictures
+
+    /// How many rows a picture has, or 0 if it isn't there.
+    #[total]
+    pub fn rows_of(&self, number: u32) -> u64
+        ensures { result ≡ rows_of number self.now.pictures }
+    {
+        for one in self.pictures.as_slice() {
+            if one.number == number {
+                return one.rows;
+            }
+        }
+        0
+    }
+
+    #[total]
+    pub fn has(&self, number: u32) -> bool
+        ensures { result ≡ has_picture number self.now.pictures }
+    {
+        for one in self.pictures.as_slice() {
+            if one.number == number {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[total]
+    fn look(self, number: u32, rows: u64) -> Option<Shown>
+        ensures { result ≡ looked number rows self }
+    {
+        if self.has(number) {
+            return None;
+        }
+        let mut this = self;
+        this.pictures.push(Picture { number, rows });
+        Some(this)
+    }
+
+    /// Whether some slot still has a place with this picture.
+    #[total]
+    pub fn is_placed(&self, number: u32) -> bool
+        ensures { result ≡ has_place number self.now.places }
+    {
+        for one in self.places.as_slice() {
+            if one.number == number {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[total]
+    fn discard(self, numbers: &[u32]) -> Option<Shown>
+        ensures { result ≡ thrown numbers.now self }
+    {
+        let mut this = self;
+        for &number in numbers {
+            if !this.has(number) || this.is_placed(number) {
+                return None;
+            }
+            this = this.take_back(number);
+        }
+        Some(this)
+    }
+
+    // ## Places
+
+    #[total]
+    pub fn has_places(&self, slot: u32) -> bool
+        ensures { result ≡ not (no_places slot self.now.places) }
+    {
+        for one in self.places.as_slice() {
+            if one.slot == slot {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Where the last place of a slot ends, or 0.
+    #[total]
+    fn end(&self, slot: u32) -> u64
+        ensures { result ≡ end_in slot 0 self.now.places }
+    {
+        let mut end = 0;
+        for one in self.places.as_slice() {
+            if one.slot == slot {
+                end = one.end;
+            }
+        }
+        end
+    }
+
+    /// How many places a slot has.
+    #[total]
+    fn count(&self, slot: u32) -> u64
+        ensures { result ≡ count_in slot self.now.places }
+    {
+        let mut count: usize = 0;
+        for one in self.places.as_slice() {
+            if one.slot == slot {
+                count += 1;
+            }
+        }
+        count as u64
+    }
+
+    /// Whether a slot's places have at most so many rows.
+    #[total]
+    fn have_at_most(&self, slot: u32, rows: u64) -> bool
+        ensures { result ≡ leb (rows_in slot self.now.places) rows }
+    {
+        let mut left = rows;
+        for one in self.places.as_slice() {
+            if one.slot == slot {
+                let own = one.end.saturating_sub(one.from);
+                if own > left {
+                    return false;
+                }
+                left -= own;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn place(self, slot: u32, from: u32, number: u32, length: u32) -> Option<Shown>
+        ensures { result ≡ placed slot from number length self }
+    {
+        let rows = self.rows_of(number);
+        if !self.has(number) || rows > MOST_PLACED {
+            return None;
+        }
+        let end = from as u64 + rows;
+        let fits = end <= LONGEST as u64 && end > length as u64 && self.end(slot) <= from as u64
+            && self.count(slot) < MOST_PLACES && self.have_at_most(slot, MOST_PLACED - rows);
+        if !fits {
+            return None;
+        }
+        let mut this = self;
+        this.places.push(Place { slot, from: from as u64, end, number });
+        Some(this)
+    }
+
+    /// The slot has so many tokens now. What ends there or before has run.
+    #[total]
+    fn ran(self, slot: u32, length: u64) -> Shown
+        ensures { result ≡ ran_part slot length self }
+    {
+        let mut kept = Vec::new();
+        for &one in self.places.as_slice() {
+            if one.slot != slot || one.end > length {
+                kept.push(one);
+            }
+        }
+        Shown { pictures: self.pictures, places: kept }
+    }
+
+    /// The slot goes back or starts over.
+    #[total]
+    fn forget(self, slot: u32) -> Shown
+        ensures { result ≡ forgotten slot self }
+    {
+        let mut kept = Vec::new();
+        for &one in self.places.as_slice() {
+            if one.slot != slot {
+                kept.push(one);
+            }
+        }
+        Shown { pictures: self.pictures, places: kept }
+    }
+
+    #[total]
+    fn forget_all(self, slots: &[u32]) -> Shown
+        ensures { result ≡ forget_all slots.now self }
+    {
+        let mut this = self;
+        for &slot in slots {
+            this = this.forget(slot);
+        }
+        this
+    }
+
+    #[total]
+    fn forget_cut(self, cuts: &[Cut]) -> Shown
+        ensures { result ≡ forget_all (only (λ cut. cut.slot) cuts.now) self }
+    {
+        let mut this = self;
+        for one in cuts {
+            this = this.forget(one.slot);
+        }
+        this
+    }
+
+    #[total]
+    fn no_branch(&self, branches: &[Branch]) -> bool
+        ensures { result ≡ no_shares (only (λ one. one.slot) branches.now) self.now.places }
+    {
+        for one in branches {
+            if self.has_places(one.slot) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn no_draft(&self, slots: &[Drafting]) -> bool
+        ensures { result ≡ no_shares (only (λ one. one.slot) slots.now) self.now.places }
+    {
+        for one in slots {
+            if self.has_places(one.slot) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // ## Passes
+
+    /// Whether a part has rows of a picture.
+    #[total]
+    pub fn shows(&self, part: &Rows) -> bool
+        ensures { result ≡ shows part.now self.now.places }
+    {
+        let (from, end) = (part.from as u64, end_of(part));
+        for one in self.places.as_slice() {
+            if one.slot == part.slot && one.from < end && from < one.end {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether each row that a place covers has the token of a picture.
+    #[total]
+    fn all_shown(&self, part: &Rows) -> bool
+        ensures { result ≡ all_shown part.now self.now.places }
+    {
+        let (from, end) = (part.from as u64, end_of(part));
+        for one in self.places.as_slice() {
+            if one.slot == part.slot && one.from < end && from < one.end {
+                let first = one.from.saturating_sub(from);
+                let last = if one.end < end { one.end - from } else { end - from };
+                if !are_images(part.tokens.as_slice(), first, last) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// `alone` says that the pass has no other part.
+    #[total]
+    fn fits_part(&self, as_shown: bool, writes: bool, alone: bool, part: &Rows) -> bool
+        ensures { result ≡ fits_part as_shown writes alone self.now.places part.now }
+    {
+        if writes {
+            return !as_shown && !self.has_places(part.slot);
+        }
+        if self.shows(part) { alone && !as_shown && self.all_shown(part) } else { true }
+    }
+
+    #[total]
+    fn fits_parts(&self, as_shown: bool, writes: bool, alone: bool, parts: &[Rows]) -> bool
+        ensures { result ≡ fits_parts as_shown writes alone self.now.places parts.now }
+    {
+        for part in parts {
+            if !self.fits_part(as_shown, writes, alone, part) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The position after a part's last row. A part that writes has drafts too, and then no place counts.
+#[total]
+fn end_of(part: &Rows) -> u64
+    ensures { result ≡ part.now.from + length part.now.tokens }
+{
+    part.from as u64 + part.tokens.len() as u64
+}
+
+/// Whether all tokens from `first` to before `last` are those of a picture.
+#[total]
+fn are_images(tokens: &[u32], first: u64, last: u64) -> bool
+    ensures { result ≡ are_images (take (last - first) (drop first tokens.now)) }
+{
+    let mut at = first;
+    while at < last && at < tokens.len() as u64 {
+        if tokens[at as usize] != IMAGE {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}

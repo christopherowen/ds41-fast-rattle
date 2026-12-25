@@ -99,7 +99,8 @@ for which in range(8):
 same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages "
           "that another slot reads, and as many -1", 'resume(_written)?')
 # Only slots that had rows before wait. The prompts of all these phases are in the slots of others.
-AGAIN = r'resume(_written)?|prefill_(\d{1,3}|2x\d+|301_and_50|36100|24x64|.*_written)|image(_\d+)?'
-for phases, until in (AGAIN, '^launch '), ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'):
+AGAIN = r'resume(_written)?|prefill_(\d{1,3}|2x\d+|301_and_50|36100|24x64|.*_written)'
+for phases, until in ((AGAIN, '^launch '), ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'),
+                      ('image_(13001|16383|cut)', '^allocate device d_vis_embeds_1 ')):
     same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", phases,
               until)

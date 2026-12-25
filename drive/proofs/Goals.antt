@@ -65,7 +65,7 @@ slots-length rules engine (part ∷ rest) alone slots =
 
 pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
 books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
-    let same = it.as_slice-5.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let same = it.as_slice-7.ensures.value ∙ it.copy_parts-parts.ensures.value in
     let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
     let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value
       ∙ it.take-stepper.ensures.passed.same_size.0 in
@@ -78,7 +78,7 @@ books-impl-Books-land-invariant_of-self it =
     let slots = it.ranges.self-invariant.sizes in
     record {
       sizes = goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-5.result.now it.as_slice-6.result.now old.pasts.slots ∙ slots;
+        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-7.result.now it.as_slice-8.result.now old.pasts.slots ∙ slots;
       limited = it.ranges.self-invariant.limited;
       bounded = it.ranges.self-invariant.bounded;
       some = it.ranges.self-invariant.some;
@@ -115,7 +115,7 @@ books-impl-Books-land-invariant_of-self-2 it =
           record {
             sizes = subst sizes_of (sym way.self-is)
               (ap length it.blame.ensures.slots ∙ goes.sweeps.0
-                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-5.result.now it.as_slice-6.result.now old.pasts.slots
+                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-7.result.now it.as_slice-8.result.now old.pasts.slots
                 ∙ slots ∙ sym (ap (λ (settings : Settings). settings.slots) same));
             limited = subst limits_of (sym way.self-is)
               (ap length it.blame.ensures.limits ∙ it.ranges.self-invariant.limited
@@ -151,12 +151,12 @@ pub books-impl-Books-restart-begins-requires-clause-separate : goal.books-impl-B
 books-impl-Books-restart-begins-requires-clause-separate it =
     let got = it.in-Some-restart.field-0 in
     let restarted = it.restart-got.ensures.restarted got it.in-Some-restart.is in
-    subst Separate (sym it.as_slice-5.ensures.value) (submitted-separate restarted.begins)
+    subst Separate (sym it.as_slice-6.ensures.value) (submitted-separate restarted.begins)
 
 pub books-impl-Books-admit-begins-requires-clause-separate : goal.books-impl-Books-admit-begins-requires-clause-separate-goal
 books-impl-Books-admit-begins-requires-clause-separate it =
     let got = it.in-Some-submit_text.field-0 in
-    subst Separate (sym it.as_slice-5.ensures.value)
+    subst Separate (sym it.as_slice-8.ensures.value)
       (submitted-separate (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is))
 
 pub books-impl-Books-shrink-loop-left-preserved : goal.books-impl-Books-shrink-loop-left-preserved-goal
@@ -223,3 +223,16 @@ books-impl-Books-shrink-returns-clause-loses it =
                 (sym (none-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-2.ensures.value))))
       ] in
     rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-left.invariant.2)
+
+-- ## Pictures
+
+-- A part that isn't there shows nothing.
+pub pictures-impl-Album-are_whole-returns-then-at-len : goal.pictures-impl-Album-are_whole-returns-then-at-len-goal
+pictures-impl-Album-are_whole-returns-then-at-len it =
+    let none = none-there it.args.parts.now it.in-Some.field-0.now (omega only (it.if-at-len.is, it.len.ensures.value)) in
+    grind (none, it.loop-at.invariant, it.next.ensures.value, it.in-Some.is)
+
+pub pictures-impl-Album-as_shown-returns-then-at-len : goal.pictures-impl-Album-as_shown-returns-then-at-len-goal
+pictures-impl-Album-as_shown-returns-then-at-len it =
+    let none = none-there it.args.parts.now it.element-which.value (omega only (it.if-at-len.is, it.len.ensures.value)) in
+    grind (none, it.element-which.starts, it.if-len-eq1.is)

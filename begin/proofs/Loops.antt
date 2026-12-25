@@ -15,6 +15,7 @@ from Rattle.begin.specs use
     has_job, left_over, nobody, orders_after, past_after, past_at, slots_after, stays, widened
 from Rattle.begin.types use Past, Pasts, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -273,9 +274,9 @@ impl-Pasts-ran-returns-clause-goes_by it =
 -- ## The searches through what is parked
 
 mod _ {pasts : Pasts} {engine : Engine} {asked : List ℕ} {salt : ℕ} {limits : List ℕ} where
-  checkpoints-alike : {least most : ℕ} {one : Parked} (a b : Offer)
-      → Offers_checkpoint pasts engine asked salt limits least most one a
-      → Offers_checkpoint pasts engine asked salt limits least most one b → Alike a b
+  checkpoints-alike : {marks : List Mark} {least most : ℕ} {one : Parked} (a b : Offer)
+      → Offers_checkpoint pasts engine asked marks salt limits least most one a
+      → Offers_checkpoint pasts engine asked marks salt limits least most one b → Alike a b
   checkpoints-alike a b (slot, time, its) (slot', time', others) =
       (its.saves.0 ∙ sym others.saves.0, time ∙ sym time', slot ∙ sym slot')
 
@@ -308,9 +309,10 @@ parked-best_checkpoint-loop-at-preserved it =
     let engine = it.args.engine.now in
     let one = it.element-parked.value in
     let asked = it.args.asked.now in
-    let Offers = Offers_checkpoint pasts engine asked it.args.salt it.args.limits.now it.args.least it.args.most in
+    let marks = it.args.marks.now in
+    let Offers = Offers_checkpoint pasts engine asked marks it.args.salt it.args.limits.now it.args.least it.args.most in
     let Its = λ (past : Past) (own : List ℕ) (limit : ℕ) (offer : Offer).
-        By_checkpoint pasts.rules past own asked it.args.salt limit it.args.least it.args.most offer in
+        By_checkpoint pasts.rules past own asked marks it.args.salt limit it.args.least it.args.most offer in
     let turn : (offer : Offer) → Its it.past-past.result it.text-own.result.now it.number-limit.result offer
         ≡ Its (past_at one.slot pasts) (text_of one.slot engine) (get_or it.args.limits.now one.slot 0) offer =
       λ offer. ap (λ past. Its past it.text-own.result.now it.number-limit.result offer) it.past-past.ensures.value
@@ -325,7 +327,7 @@ parked-best_checkpoint-loop-at-preserved it =
             (slot, time, subst (λ T. T) (turn offer) its))
           (λ none offer (_, _, its). it.by_checkpoint.ensures.all none offer (subst (λ T. T) (sym (turn offer)) its))
           (checkpoints-alike {pasts = pasts} {engine = engine} {asked = asked} {salt = it.args.salt}
-            {limits = it.args.limits.now} {least = it.args.least} {most = it.args.most} {one = one})
+            {limits = it.args.limits.now} {marks = marks} {least = it.args.least} {most = it.args.most} {one = one})
           it.better-best.ensures.none it.better-best.ensures.one it.better-best.ensures.first
           it.better-best.ensures.second it.loop-at.invariant.1)
 

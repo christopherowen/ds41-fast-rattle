@@ -3,6 +3,7 @@
 ghost { from native.List use length };
 
 use orders::Sample;
+use crate::pictures::Picture;
 use std::vec::Vec;
 
 /// What a client asks for.
@@ -16,6 +17,8 @@ pub struct Request {
     pub sample: Sample,
     /// Only requests with the same one may use what another one has computed.
     pub salt: u64,
+    /// The pictures in the prompt, in the order of their rows.
+    pub pictures: Vec<Picture>,
 }
 
 /// A request that has no slot yet.

@@ -77,15 +77,6 @@ macro_rules! check {
     };
 }
 
-/// Stands where something isn't ported yet. The mover stops there, like at anything else that goes wrong. Only the
-/// traced program goes on without it, so that all the rest can be compared: see `leave_out_what_is_missing`.
-#[macro_export]
-macro_rules! not_ported {
-    ($what:literal) => {
-        $crate::error::missing($what)
-    };
-}
-
 static LEFT_OUT: AtomicBool = AtomicBool::new(false);
 
 /// For `bin/traced.rs`, which only runs with stand-ins. The mover never calls it: its answers would be wrong.

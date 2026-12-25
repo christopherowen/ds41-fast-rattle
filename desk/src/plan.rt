@@ -106,7 +106,7 @@ fn probe() -> Request
     prompt.push(42);
     // The bits of an `f32` that is 1.
     let sample = Sample { seed: 1, temperature: 0, top_p: 1_065_353_216, top_k: 0 };
-    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0 }
+    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0, pictures: Vec::new() }
 }
 
 /// The number that keeps the prompts of requests with another salt apart. Without a salt it is 0.
@@ -149,7 +149,7 @@ fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
     let sample = Sample { seed, temperature: params.temperature, top_p: params.top_p, top_k: params.top_k };
     let work = work_for(wish, prompt.len() as u32, facts);
     let stop = if options.ignore_eos { None } else { Some(END_ID) };
-    Plan::Ask(work, Request { prompt, most, stop, sample, salt })
+    Plan::Ask(work, Request { prompt, most, stop, sample, salt, pictures: Vec::new() })
 }
 
 /// What is done for a request that wants this.

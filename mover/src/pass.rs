@@ -6,28 +6,16 @@
 
 use crate::check;
 use crate::device::{Device, Stream};
-use crate::engram::fours::IMAGE;
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
-use crate::not_ported;
 use crate::orders::{Asked, Branch, Sample};
+use crate::pictures::Shown;
 use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
 use ds41_attention::top_keys::Groups;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
-/// Whether the token 129264 says which rows an image fills.
-static MARKED: AtomicBool = AtomicBool::new(false);
-
-/// No order says yet which rows an image fills, and the token doesn't: the model can write it like any other, and then
-/// it is text. `bin/traced.rs` says it with this token all the same, to compare the rest of such a pass, and only for
-/// the passes that have an image in ds41-fast too. The mover never calls this.
-pub fn mark_images(by_token: bool) {
-    MARKED.store(by_token, Relaxed);
-}
 
 /// The most rows with a single copy, and in a graph. `kDecodeGraphMaxM`.
 pub const FEW: usize = 192;
@@ -181,6 +169,8 @@ pub struct Pass {
     images: Buffer<u8>,
     images_here: Pinned<u8>,
     has_images: bool,
+    /// Which rows these are, until they have their pictures.
+    shown: Vec<Shown>,
 }
 
 /// Rows of a pass that follow each other in a slot.
@@ -231,6 +221,7 @@ impl Pass {
             images: device.zeros("d_vis_row_mask", most)?,
             images_here: device.pinned("h_vis_row_mask", most)?,
             has_images: false,
+            shown: Vec::new(),
         })
     }
 
@@ -253,23 +244,27 @@ impl Pass {
         self.texts.iter().filter_map(part).collect()
     }
 
-    /// The marks of the rows that images fill, if there are any.
+    /// The rows that show pictures. The token doesn't say that: the model can write it like any other, and then it is
+    /// text.
+    pub fn shown(&self) -> &[Shown] {
+        &self.shown
+    }
+
+    /// The marks of the rows that images fill, if the pass runs like one that has some.
     pub fn images(&self) -> Option<&Buffer<u8>> {
         self.has_images.then_some(&self.images)
     }
 
-    /// Sends these marks. What the images are comes with an order that isn't there yet.
-    pub fn send_images(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+    /// Sends these marks. `d_vis_row_mask_`.
+    pub fn send_marks(&mut self, stream: &Stream) -> Result<()> {
         if !self.has_images {
             return Ok(());
         }
-        let rows = ..self.rows;
-        let tokens = work.parts.iter().flat_map(|part| &part.tokens);
-        let mut here = self.images_here.rewrite(stream, rows)?;
-        here.iter_mut().zip(tokens).for_each(|(to, &token)| *to = (token == IMAGE).into());
+        let mut here = self.images_here.rewrite(stream, ..self.rows)?;
+        here.fill(0);
+        self.shown.iter().for_each(|shown| here[shown.rows.clone()].fill(1));
         drop(here);
-        stream.put(&mut self.images, 0, &self.images_here, 0..self.rows)?;
-        not_ported!("what images put into their rows")
+        stream.put(&mut self.images, 0, &self.images_here, 0..self.rows)
     }
 
     /// What the kernels of a decode pass are chosen by.
@@ -314,7 +309,10 @@ impl Pass {
     }
 
     /// Sends what is known of a pass before it runs. The last pass must have ended, since its values go away here.
-    pub fn send(&mut self, stream: &Stream, work: &Work, asked: &[Asked], slots: &Slots) -> Result<()> {
+    /// `as_shown` is whether it runs as if a picture were in it, though none is.
+    pub fn send(
+        &mut self, stream: &Stream, work: &Work, asked: &[Asked], slots: &Slots, shown: Vec<Shown>, as_shown: bool,
+    ) -> Result<()> {
         let branched = slots.branched.as_ref();
         let decodes = work.kind()? == Kind::Decode;
         let rows = work.rows();
@@ -323,8 +321,8 @@ impl Pass {
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         (self.rows, self.is_few) = (rows, few);
-        let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
-        self.has_images = MARKED.load(Relaxed) && work.parts.iter().any(|part| is_image(&part.tokens));
+        check!(!(as_shown && !shown.is_empty()), "a pass that shows a picture, and runs as if it did");
+        (self.has_images, self.shown) = (as_shown || !shown.is_empty(), shown);
         check!(!(decodes && self.has_images), "an image in a decode pass");
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);

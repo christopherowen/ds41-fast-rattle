@@ -116,10 +116,9 @@ token == IMAGE
 =>
         let _ = work;
 ----
-        Some((books, stage, Order::Run { as_many, asked, work: words }))
+Order::Run { how: How { as_many, as_shown }, asked, work: words }
 =>
-        let _ = words;
-        Some((books, stage, Order::Run { as_many, asked, work: Vec::new() }))
+Order::Run { how: How { as_many, as_shown }, asked, work: Vec::new() }
 ----
 memory.must(prompt.len() as u32 + one.request.most));
 =>
@@ -181,3 +180,38 @@ Order::Ahead { slot: 0, from, tokens }
 Order::Ahead { slot: one.slot, from, tokens }
 =>
 Order::Ahead { slot: one.slot, from: 0, tokens }
+----
+token >= VOCABULARY || token == IMAGE && !has_row(at, pictures)
+=>
+token >= VOCABULARY
+----
+one.mark.start as u64 <= row && row < one.mark.start as u64 + one.mark.count as u64
+=>
+one.mark.start as u64 <= row
+----
+while (shown.has(number) || self.holds(number)) && number < 4294967295 {
+=>
+while (shown.has(number) || self.holds(0)) && number < 4294967295 {
+----
+self.asked = Some(Held { number, key: mark.key, rows: mark.count, used: self.clock });
+=>
+self.asked = Some(Held { number, key: mark.key, rows: mark.rows, used: self.clock });
+----
+patches.extend_from_copies(self.owing[at].left[0].patches.as_slice());
+=>
+patches.extend_from_copies(self.owing[0].left[0].patches.as_slice());
+----
+Step::Order(Order::Look { number, high: mark.rows, wide: mark.columns, patches })
+=>
+Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches })
+----
+            self.drop(number);
+
+=>
+            self.touch(number);
+
+----
+            self.held.push(one);
+
+=>
+            self.held.push(Held { number: 0, ..one });

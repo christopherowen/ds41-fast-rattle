@@ -25,14 +25,13 @@ use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
-use mover::pass::mark_images;
+use mover::pictures::{PATCH, Size};
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -444,13 +443,17 @@ impl Engine {
 
     /// A pass. `prompt` is how long the whole prompt of each part is, or 0.
     fn run(&mut self, work: &Work, prompt: usize, sample: Sample) -> Result<Answer> {
+        self.run_as(work, prompt, sample, false)
+    }
+
+    fn run_as(&mut self, work: &Work, prompt: usize, sample: Sample, as_shown: bool) -> Result<Answer> {
         let words = self.known.write(work);
         self.known.follow(&words)?;
         for part in &work.parts {
             self.lengths.insert(part.slot, part.from as usize + part.len());
         }
         let asked = vec![Asked { prompt: prompt as u32, sample }; work.parts.len()];
-        let answer = self.order(Order::Run { as_many: false, asked, work: words })?;
+        let answer = self.order(Order::Run { as_many: false, as_shown, asked, work: words })?;
         Ok(answer)
     }
 
@@ -479,14 +482,45 @@ impl Engine {
         Ok(())
     }
 
-    /// One chunk of a prompt that has `after` more tokens behind it. A picture may fill some of its rows.
-    fn chunk(&mut self, slot: u32, rows: usize, after: usize, picture: Range<usize>) -> Result<()> {
+    /// One chunk of a prompt that has `after` more tokens behind it. It may run as if it had a picture.
+    fn chunk(&mut self, slot: u32, rows: usize, after: usize, as_shown: bool) -> Result<()> {
         self.reset(&[slot])?;
-        let mut work = self.work(if after == 0 { Kind::PromptEnd } else { Kind::Prompt }, &[(slot, 0, rows)]);
-        mark_images(!picture.is_empty());
-        work.parts[0].tokens[picture].fill(IMAGE);
-        self.run(&work, rows + after, SAMPLE)?;
-        mark_images(false);
+        let work = self.work(if after == 0 { Kind::PromptEnd } else { Kind::Prompt }, &[(slot, 0, rows)]);
+        self.run_as(&work, rows + after, SAMPLE, as_shown)?;
+        Ok(())
+    }
+
+    /// A prompt in chunks of `most` rows, with a picture from `first` on.
+    fn picture(&mut self, slot: u32, rows: usize, first: usize, size: Size, most: usize) -> Result<()> {
+        self.reset(&[slot])?;
+        let patches = (0..size.patches() * PATCH).map(|at| ((at % 1000) as f32).to_bits()).collect();
+        self.order(Order::Look { number: 1, size, patches })?;
+        self.order(Order::Place { slot, from: first as u32, number: 1 })?;
+        for from in (0..rows).step_by(most) {
+            let count = (rows - from).min(most);
+            let kind = if from + count == rows { Kind::PromptEnd } else { Kind::Prompt };
+            let mut work = self.work(kind, &[(slot, from, count)]);
+            for (at, token) in (from..).zip(&mut work.parts[0].tokens) {
+                if (first..first + size.rows()).contains(&at) {
+                    *token = IMAGE;
+                }
+            }
+            self.run(&work, rows, SAMPLE)?;
+        }
+        self.order(Order::Drop { numbers: vec![1] })?;
+        Ok(())
+    }
+
+    /// One rank has no memory for a picture. Then all say so, none keeps it, and the next one finds nothing in its way.
+    fn picture_without_memory(&mut self, rank: u32, size: Size) -> Result<()> {
+        let look = || Order::Look { number: 1, size, patches: vec![0; size.patches() * PATCH] };
+        if rank == 2 {
+            self.recorder.fail_next("cuMemAlloc_v2");
+        }
+        let answer = self.mover.obey(look())?;
+        check!(answer == Answer::Full, "{answer:?}, and rank 2 has no memory for a picture");
+        self.order(look())?;
+        self.order(Order::Drop { numbers: vec![1] })?;
         Ok(())
     }
 
@@ -683,6 +717,7 @@ struct Recorder {
     name: unsafe extern "C" fn(*const c_void, *const c_char),
     name_stream: unsafe extern "C" fn(*const c_void, *const c_char),
     name_event: unsafe extern "C" fn(*const c_void, *const c_char),
+    fail_next: unsafe extern "C" fn(*const c_char),
     line: unsafe extern "C" fn(*const c_void, *const c_char),
     call: Call,
     write: unsafe extern "C" fn(*const c_char),
@@ -714,6 +749,9 @@ impl Recorder {
                 name_event: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_name_event")?,
                 ),
+                fail_next: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char)>(
+                    find(c"trace_fail_next")?,
+                ),
                 line: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_line")?,
                 ),
@@ -727,6 +765,13 @@ impl Recorder {
         let name = text(name);
         // SAFETY: the text lives until the call has ended, and the recorder keeps a copy.
         unsafe { (self.phase)(name.as_ptr()) };
+    }
+
+    /// The next call of this name fails as if there were no memory.
+    fn fail_next(self, call: &str) {
+        let call = text(call);
+        // SAFETY: the text lives until the call has ended, and the recorder keeps a copy.
+        unsafe { (self.fail_next)(call.as_ptr()) };
     }
 
     fn named(self, what: Named, name: &str) {
@@ -803,6 +848,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let others = folder.clone();
+    let has_others = others.is_some();
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
@@ -909,8 +955,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("resume");
     all.resume(8, 9)?;
     all.phase("image");
-    // There is no order yet that says what is in the image. These tokens say which rows it fills.
-    all.chunk(7, 1200, 0, 100..500)?;
+    let size = |high, wide| Size { high, wide };
+    all.picture(7, 1200, 100, size(5, 592), ROWS)?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
@@ -925,9 +971,18 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
-    for rows in [9000, 13001, 16383] {
+    // The largest one, one with many lines, and one of two.
+    for (rows, size) in [(9000, size(3, 3063)), (13001, size(41, 215)), (16383, size(6, 1530))] {
         all.phase(&format!("image_{rows}"));
-        all.chunk(52, rows, 0, rows / 4..rows / 4 + rows / 2)?;
+        all.picture(52, rows, rows / 4, size, ROWS)?;
+    }
+    // A chunk ends in the middle of the picture.
+    all.phase("image_cut");
+    all.picture(52, 3000, 1500, size(3, 3063), 2000)?;
+    // Only with the real ring do the ranks hear from each other. The original has no such phase.
+    if has_others {
+        all.phase("image_without_memory");
+        all.picture_without_memory(rank, size(5, 592))?;
     }
     // The model has written the token of an image itself, and this isn't an image, but text like any other: in a short
     // prompt and a long one, at the end of a chunk and the start of the next, in passes that decode, among drafts, in
@@ -1031,15 +1086,15 @@ fn more(all: &mut Engine) -> Result<()> {
     for rows in SIZES {
         // The upper layers of a chunk only run if few enough tokens come after it.
         for after in [0, 1, 100, 640, 2500, 5000] {
-            for (name, picture) in [("picture", rows / 4..(rows * 3).div_ceil(4)), ("chunk", 0..0)] {
+            for (name, as_shown) in [("picture", true), ("chunk", false)] {
                 all.phase(&format!("{name}_{rows}_and_{after}"));
-                all.chunk(63, rows, after, picture)?;
+                all.chunk(63, rows, after, as_shown)?;
             }
         }
     }
     for rows in (2..200).step_by(3).chain((200..1100).step_by(61)).chain((1100..ROWS).step_by(487)) {
         all.phase(&format!("prompt_{rows}"));
-        all.chunk(63, rows, 0, 0..0)?;
+        all.chunk(63, rows, 0, false)?;
     }
     for (count, length) in [
         (2, 1), (2, 3), (3, 5), (5, 13), (2, 100), (5, 130), (2, 319), (2, 320), (7, 64), (12, 170), (32, 64),
@@ -1070,7 +1125,7 @@ fn more(all: &mut Engine) -> Result<()> {
     for kept in [1, 2, 3, 4, 5, 8, 9, 12, 13, 16, 17] {
         for rows in [300, 1000] {
             all.phase(&format!("kept_{kept}_of_{rows}"));
-            all.chunk(63, rows, 128 - kept, 0..0)?;
+            all.chunk(63, rows, 128 - kept, false)?;
         }
     }
     // Several rows of one slot, which read more and more entries, and drafts right after rows that no window has yet.

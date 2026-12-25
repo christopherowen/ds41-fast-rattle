@@ -12,12 +12,14 @@ script writes the prompts, reads the tokens and cuts the text by itself. So noth
 right.
 
 Environment: `SLOWER=5` gives everything five times as long, as an engine in QEMU's user mode needs it. `STAND_INS` is a
-directory with `mover` and `alone`, if they are compiled already. `REQUESTS=4000` is how many requests the test of the
+directory with `mover`, `alone` and `pictures`, if they are compiled already. Without the last one, or `cargo` to make it
+of `pictures/`, the tests with images are left out. `REQUESTS=4000` is how many requests the test of the
 memory sends. `STARVE=20,1000` lets rank 0 run for 20 ms and halts it for 1000, again and again, in the test in which
 it gets no CPU. That one runs only if everything has longer. `STRACE` is how to call strace, for the tests that hold
 rank 0 at one of its calls. Without strace they are left out, and in QEMU they can't work. With `TALK=1` the test says
 when each request begins and ends, and every four minutes where each of its own threads waits."""
 
+import base64
 import codecs
 import contextlib
 import faulthandler
@@ -35,6 +37,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -117,6 +120,56 @@ def text_of(tokens):
     return codecs.decode(b''.join(SAYS[token] for token in tokens if token != END), 'utf-8', 'replace')
 
 
+class Picture:
+    """An image with noise, `high` and `wide` patches of 14 by 14 pixels. From 1510 patches on, and with 1024 rows at most,
+    nobody makes it larger or smaller. `folder` gets its pixels for the toy, with no format around them."""
+
+    def __init__(self, dice, folder, high, wide):
+        self.high, self.wide, self.rows = high, wide, (high + 2) // 3 * ((wide + 2) // 3 + 1) + 2
+        assert high * wide >= 1510 and self.rows <= 1024
+        line = 3 * 14 * wide
+        pixels = dice.randbytes(14 * high * line)
+        self.file = Path(folder) / f'{dice.randrange(1 << 64):x}.rgb'
+        self.file.write_bytes(pixels)
+        # Each line has the number of its filter first, and 0 is none.
+        lines = b''.join(b'\0' + pixels[at:at + line] for at in range(0, len(pixels), line))
+        head = struct.pack('>IIBBBBB', 14 * wide, 14 * high, 8, 2, 0, 0, 0)
+        self.png = b'\x89PNG\r\n\x1a\n' + b''.join(
+            struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+            for name, data in ((b'IHDR', head), (b'IDAT', zlib.compress(lines, 1)), (b'IEND', b'')))
+
+    def __str__(self):
+        """As `alone` wants it."""
+        return f'@{self.high},{self.wide},{self.file}'
+
+    def block(self, kind):
+        """As a request has it."""
+        data = base64.b64encode(self.png).decode()
+        if kind == 'message': return {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': data}}
+        if kind == 'response': return {'type': 'input_image', 'image_url': f'data:image/png;base64,{data}'}
+        return {'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{data}'}}
+
+
+def said_by(user):
+    """The tokens of what a user says: a text, or a list of texts and pictures."""
+    if isinstance(user, str): return tokens_of(user)
+    out = []
+    for at, block in enumerate(user):
+        out += [*(tokens_of('\n\n') if at else []), *([block] if isinstance(block, Picture) else tokens_of(block))]
+    return out
+
+
+def content(kind, user):
+    """The same as a request of this kind has it."""
+    if isinstance(user, str): return user
+    name = 'input_text' if kind == 'response' else 'text'
+    return [block.block(kind) if isinstance(block, Picture) else {'type': name, 'text': block} for block in user]
+
+
+def size_of(prompt):
+    return sum(one.rows if isinstance(one, Picture) else 1 for one in prompt)
+
+
 def talk(marks, messages, effort=None):
     """The prompt for a conversation of a system message and turns of a user and the model."""
     out = [START]
@@ -125,7 +178,7 @@ def talk(marks, messages, effort=None):
         out += tokens_of(f'Reasoning Effort: {effort} (range 1-100, the higher the value, the more thorough the '
                          'reasoning)\n\n')
     for at, (role, text) in enumerate(messages):
-        if role == 'user': out += [marks['<｜User｜>'], *tokens_of(text), marks['<｜Assistant｜>']]
+        if role == 'user': out += [marks['<｜User｜>'], *said_by(text), marks['<｜Assistant｜>']]
         last = at == len(messages) - 1
         if role == 'user': out.append(marks['<think>' if effort is not None and last else '</think>'])
         if role == 'assistant': out += [*tokens_of(text), END]
@@ -280,6 +333,11 @@ class Whole(unittest.TestCase):
             return
         cls.built = Path(tempfile.mkdtemp(prefix='whole-'))
         cls.addClassCleanup(shutil.rmtree, cls.built, ignore_errors=True)
+        if shutil.which('cargo'):
+            made = cls.built / 'target'
+            subprocess.run(['cargo', 'build', '--release', '--offline', '--quiet', '--target-dir', made, '--manifest-path',
+                            HERE.parent / 'pictures' / 'Cargo.toml'], check=True)
+            shutil.copy(made / 'release' / 'pictures', cls.built / 'pictures')
         for name, source in ('mover', 'process'), ('alone', 'alone'):
             subprocess.run(['g++', '-std=c++17', '-O2', HERE / 'play' / f'{source}.cpp', '-o', cls.built / name],
                            check=True)
@@ -309,7 +367,7 @@ class Whole(unittest.TestCase):
             'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': str(20 * SLOWER),
             'DS41_HEALTH_TIMEOUT': str(180 * SLOWER),
         }
-        self.model = None
+        self.model = self.album = None
 
     # ---- The nodes
 
@@ -349,6 +407,15 @@ class Whole(unittest.TestCase):
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
+    def sees(self, rows):
+        """From the next start on the pack has the image model, with memory for so many rows of pictures."""
+        if not (self.built / 'pictures').exists(): self.skipTest('there is no program `pictures`')
+        self.album = rows
+        shutil.copy(self.built / 'pictures', self.home(0) / 'ds41-run' / 'pictures')
+
+    def picture(self, dice, high=39, wide=42):
+        return Picture(dice, self.nodes, high, wide)
+
     def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, told=(), **settings):
         """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
         right and so many are missing, and `manner` is how the drafter says how sure it is (see `tests/play/mover.hpp`).
@@ -358,9 +425,11 @@ class Whole(unittest.TestCase):
         # Each answer is a line of sums and tokens.
         numbers = [self.model.says(prompt, 0, told=tokens) for prompt, tokens in told]
         says = ''.join(' '.join(map(str, line)) + '\n' for line in numbers)
+        # `start.sh` looks for this name in a pack.
+        album, sees = ('', '') if self.album is None else (f' 0 {self.album}', 'vision.norm.weight\n')
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n{says}')
+                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}{album}\n{says}{sees}')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
@@ -375,8 +444,8 @@ class Whole(unittest.TestCase):
         return [int(one) for one in below]
 
     def child(self, rank, name):
-        """The engine or the mover of a rank."""
-        path = {'engine': f'node{rank}/ds41-run/engine', 'mover': 'bin/mover'}[name]
+        """The engine or the mover of a rank, or the program that reads images."""
+        path = {'mover': 'bin/mover'}.get(name, f'node{rank}/ds41-run/{name}')
         for pid in self.family(self.keeper(rank)):
             with contextlib.suppress(FileNotFoundError):
                 first = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')[0]
@@ -444,8 +513,8 @@ class Whole(unittest.TestCase):
         said = want.text if kind == 'text' else want.text.lstrip('\n') if thinks else want.text.strip(BLANKS)
         self.assertEqual((text, thought), ('', said) if thinks else (said, ''))
         self.assertEqual(why, want.why)
-        self.assertEqual((usage['prompt'], usage['written']), (len(prompt), len(want.tokens)))
-        self.assertLessEqual(usage['cached'], len(prompt))
+        self.assertEqual((usage['prompt'], usage['written']), (size_of(prompt), len(want.tokens)))
+        self.assertLessEqual(usage['cached'], size_of(prompt))
         if cached is not None: self.assertGreaterEqual(usage['cached'], cached)
         return usage
 
@@ -545,7 +614,7 @@ class Whole(unittest.TestCase):
             turns = [('user', prompt)] if isinstance(prompt, str) else prompt
             tokens = talk(self.marks, turns, 75 if thinks else None)
             system = [text for role, text in turns if role == 'system']
-            said = [{'role': role, 'content': text} for role, text in turns if role != 'system']
+            said = [{'role': role, 'content': content(kind, text)} for role, text in turns if role != 'system']
             if kind == 'chat':
                 body['messages'] = [{'role': 'system', 'content': text} for text in system] + said
                 body['reasoning_effort'], path = 'high' if thinks else 'none', '/v1/chat/completions'
@@ -1332,6 +1401,157 @@ class Whole(unittest.TestCase):
         for kind in ('chat', 'message'): self.ask(dice, kind, False, prompt=turns, most=40)
         self.check(other.whole(), Wanted(says['other'], 9000), prompts['other'], 'text', True)
         self.works()
+        self.stop()
+
+    # ---- Pictures
+
+    def shows(self, dice, kind, streams, *blocks, turns=(), **how):
+        """Asks about these texts and pictures, after other turns."""
+        return self.ask(dice, kind, streams, prompt=[*turns, ('user', list(blocks))], **how)
+
+    def test_pictures(self):
+        """Pictures in all three interfaces, alone and beside others, and texts that share them."""
+        self.sees(9000)
+        self.start()
+        dice = random.Random(31)
+        small, like, large = self.picture(dice), self.picture(dice), self.picture(dice, 84, 96)
+        for kind in 'chat', 'message':
+            for streams in False, True:
+                with self.subTest(kind=kind, streams=streams):
+                    self.shows(dice, kind, streams, small)
+                    self.shows(dice, kind, streams, 'What is this?', small, 'And this?', like, thinks=True)
+                    self.shows(dice, kind, streams, words(dice, 3000), large, words(dice, 500))
+        # A conversation goes on, and has another picture. What it shares with the last one stays.
+        first = [words(dice, 9000), small, 'What do you see?']
+        _, _, tokens, want = self.request(dice, 'chat', False, prompt=[('user', first)], most=60, sampled=False)
+        self.shows(dice, 'chat', False, *first, most=60, sampled=False)
+        turns = [('user', first), ('assistant', want.text.strip(BLANKS))]
+        usage = self.shows(dice, 'chat', True, 'And here?', large, turns=turns, most=60, sampled=False)
+        self.assertGreater(usage['cached'], 4000)
+        # The same prompt, but another picture with as many rows. Only what comes before it can be shared.
+        other = [first[0], like, first[2]]
+        _, _, _, wanted = self.request(dice, 'chat', False, prompt=[('user', other)], most=60, sampled=False)
+        self.assertNotEqual(want.tokens, wanted.tokens)
+        usage = self.shows(dice, 'chat', False, *other, most=60, sampled=False)
+        self.assertGreater(usage['cached'], 4000)
+        self.assertLessEqual(usage['cached'], tokens.index(small))
+        # `/v1/responses` keeps the pictures of a conversation too.
+        turns, last = [], {}
+        for blocks in [small, 'What is it?'], ['And now?', like], ['Again?']:
+            turns.append(('user', blocks))
+            tokens = talk(self.marks, turns)
+            want = Wanted(self.model.says(tokens, 40), 40)
+            body = {'input': [{'role': 'user', 'content': content('response', blocks)}], 'max_output_tokens': 40,
+                    'temperature': 0, 'reasoning': {'effort': 'none'}, **last}
+            one = self.response(Answer('/v1/responses', body).whole(), False)
+            text = ''.join(part['text'] for item in one['output'] for part in item['content'])
+            self.assertEqual((text, one['usage']['input_tokens']), (want.text.strip(BLANKS), size_of(tokens)))
+            last = {'previous_response_id': one['id']}
+            if text: turns.append(('assistant', text))
+        self.works()
+        self.stop()
+
+    def test_pictures_at_once(self):
+        """Clients with pictures and without, some of which go away."""
+        self.sees(6000)
+        self.start()
+        dice = random.Random(32)
+        known = [self.picture(dice, *sides) for sides in ((39, 42), (39, 42), (40, 44), (60, 70), (84, 96))]
+        failures, count = [], [0]
+
+        def client(number):
+            dice = random.Random(300 + number)
+            for turn in range(6):
+                kind, streams = dice.choice(['chat', 'message']), dice.random() < 0.5
+                blocks = [words(dice, dice.choice([5, 300, 2500]))]
+                for _ in range(dice.choice([0, 1, 1, 2])): blocks += [dice.choice(known), words(dice, dice.choice([3, 1500]))]
+                try:
+                    path, body, tokens, want = self.request(dice, kind, streams, prompt=[('user', blocks)],
+                                                            thinks=dice.random() < 0.3)
+                    if dice.random() < 0.2:
+                        gone = Answer(path, body)
+                        time.sleep(dice.random() * 0.2)
+                        gone.leave()
+                        continue
+                    self.check(self.patient(path, body, f'client {number}, request {turn}'), want, tokens, kind, streams,
+                               'thinking' in body or body.get('reasoning_effort') == 'high')
+                    count[0] += 1
+                except Exception as wrong:
+                    failures.append(f'client {number}, {kind}, stream {streams}: {type(wrong).__name__} {wrong}'[:600])
+
+        threads = [threading.Thread(target=client, args=(number,)) for number in range(10)]
+        for one in threads: one.start()
+        for one in threads: one.join()
+        self.assertEqual(failures, [], self.logs())
+        self.assertGreater(count[0], 30)
+        self.works()
+        self.stop()
+
+    def no_picture(self, *blocks, statuses=(400, 400), why=b''):
+        """This request is refused, and its client hears why. Both interfaces have a status of their own for a server that
+        is busy."""
+        for kind, path, status in zip(('chat', 'message'), ('/v1/chat/completions', '/v1/messages'), statuses):
+            said = [one if isinstance(one, dict) else content(kind, [one])[0] for one in blocks]
+            answer = Answer(path, {'model': 'toy', 'max_tokens': 5, 'messages': [{'role': 'user', 'content': said}]}).whole()
+            self.assertEqual(answer.status, status, answer.bytes[:300])
+            self.assertIn('error', json.loads(answer.bytes))
+            self.assertIn(why, answer.bytes)
+
+    def test_pictures_that_are_refused(self):
+        self.sees(600)
+        self.start()
+        dice = random.Random(33)
+        fine, large = self.picture(dice), self.picture(dice, 84, 96)
+        text, cut = self.picture(dice), self.picture(dice)
+        text.png, cut.png = b'this is no image', cut.png[:len(cut.png) // 2]
+        self.no_picture(text, why=b'neither valid PNG nor valid JPEG')
+        self.no_picture(fine, 'and', cut, why=b'failed to decode PNG/JPEG pixel data')
+        tiny = 'data:image/png;base64,' + base64.b64encode(fine.png[:40]).decode()
+        self.no_picture(*[{'type': 'image_url', 'image_url': {'url': tiny}}] * 33, why=b'32')
+        self.no_picture({'type': 'image_url', 'image_url': {'url': 'https://example.com/a.png'}})
+        # There is memory for 600 rows, and this has 926.
+        self.no_picture(large, statuses=(503, 503), why=b'the engine has no room for this request')
+        self.shows(dice, 'chat', True, fine, 'What is this?')
+        self.works()
+        self.stop()
+        # The same pack without the image model.
+        self.album = None
+        self.start()
+        self.no_picture(fine)
+        self.works()
+        self.stop()
+
+    def test_the_program_for_pictures(self):
+        """It is held while it reads, and then killed. Whoever has no picture notices nothing."""
+        self.sees(3000)
+        self.start()
+        dice = random.Random(34)
+        one, other = self.picture(dice), self.picture(dice)
+        reads = self.child(0, 'pictures')
+        os.kill(reads, signal.SIGSTOP)
+        # The first one goes away before its picture is read, and the second one gets its own.
+        path, body, _, _ = self.request(dice, 'chat', False, prompt=[('user', [one, 'What is this?'])], most=20)
+        gone = Answer(path, body)
+        path, body, tokens, want = self.request(dice, 'chat', True, prompt=[('user', [other, 'What is this?'])], most=40)
+        waits = Answer(path, body)
+        for _ in range(3): self.works()
+        gone.leave()
+        self.works()
+        os.kill(reads, signal.SIGCONT)
+        self.check(waits.whole(), want, tokens, 'chat', True)
+        # Nobody reads pictures any more.
+        os.kill(reads, signal.SIGSTOP)
+        waits = Answer(path, body)
+        self.works()
+        os.kill(reads, signal.SIGKILL)
+        self.assertGreaterEqual(waits.whole().status, 400)
+        self.no_picture(one, statuses=(503, 529), why=b'the program that reads images has ended')
+        self.works()
+        # The keeper looks once a second.
+        end = time.time() + SOON
+        while 'the program that reads images ended with 137' not in self.log(0):
+            self.assertLess(time.time(), end, self.logs())
+            time.sleep(0.1)
         self.stop()
 
     def test_rows_without_numbers(self):

@@ -42,6 +42,15 @@ for line in sys.stdin:
     print('heard', line, end='', flush=True)
 if way == 'slow': time.sleep(600)
 '''
+# Says each line back too, until its input ends.
+PICTURES = '''#!/usr/bin/env python3
+import sys
+print('pictures: started', file=sys.stderr, flush=True)
+for line in sys.stdin:
+    if 'die' in line: sys.exit(5)
+    print('seen', line, end='', flush=True)
+print('pictures: nobody asks any more', file=sys.stderr, flush=True)
+'''
 # Asks its mover something. Rank 0 serves HTTP then. It ends with 0 when its standard input does, and with 1 if the mover
 # is gone.
 ENGINE = '''#!/usr/bin/env python3
@@ -58,6 +67,10 @@ print('hello', file=orders, flush=True)
 said = answers.readline()
 print('engine: the mover said', said.strip(), file=sys.stderr, flush=True)
 if said != 'heard hello\\n': sys.exit(1)
+if names['--sees'] == '1':
+    files, seen = os.fdopen(5, 'w'), os.fdopen(6)
+    print('die' if os.path.exists(os.path.expanduser('~/blind')) else 'a file', file=files, flush=True)
+    print('engine: the pictures are', repr(seen.readline()), file=sys.stderr, flush=True)
 class Says(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         ready = 503 if os.path.exists(os.path.expanduser('~/slow')) else 200
@@ -216,12 +229,13 @@ class Launch(unittest.TestCase):
             self.assertEqual(names.pop('--pack'), str(self.home(rank) / f'models/ds41-pack-tp4/rank{rank}.ds41'))
             self.assertEqual(names.pop('--tokenizer'), str(self.home(rank) / 'models/ds41-pack-tp4/tokenizer.json'))
             self.assertEqual(names.pop('--map'), 'none')
+            self.assertEqual(names.pop('--sees'), '0')
             seen.append(names)
         self.assertTrue(all(names == seen[0] for names in seen))
         for name in ('--job', '--build', '--weights', '--table'):
             self.assertTrue(0 < int(seen[0][name]) < 2 ** 64)
         known = set(re.findall(r'\*b"(--[a-z-]+)"', (LAUNCH.parent / 'settings/src/lib.rt').read_text()))
-        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer', '--map'}, known)
+        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer', '--map', '--sees'}, known)
         self.assertEqual((seen[0]['--slots'], seen[0]['--leader'], seen[0]['--gid']), ('32', '10.0.0.1:29610', '3'))
         status, said = self.call('start.sh')
         self.assertEqual(status, 1)
@@ -238,6 +252,24 @@ class Launch(unittest.TestCase):
             self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('nothing runs')), (0, 4), said)
+
+    def test_images(self):
+        for rank in range(4):
+            (self.home(rank) / f'models/ds41-pack-tp4/rank{rank}.ds41').write_text('... vision.norm.weight ...')
+        status, said = self.call('start.sh')
+        self.assertEqual((status, said.count('ds41-run/pictures is no program')), (1, 1), said)
+        self.write(self.home(0) / 'ds41-run' / 'pictures', PICTURES)
+        for blind in False, True:
+            if blind: (self.home(0) / 'blind').touch()
+            self.start()
+            self.says(0, "engine: the pictures are ''" if blind else r"engine: the pictures are 'seen a file\n'")
+            self.assertEqual([self.log(rank).count('--sees 1') for rank in range(4)], [1, 0, 0, 0])
+            self.assertEqual([self.log(rank).count('pictures: started') for rank in range(4)], [1, 0, 0, 0])
+            if blind: self.says(0, 'the program that reads images ended with 5')
+            self.assertEqual(self.call('stop.sh')[0], 0)
+            self.assertIn('the mover ended with 0, the engine with 0', self.log(0))
+            self.assertEqual(self.log(0).count('pictures: nobody asks any more'), 0 if blind else 1)
+            self.nothing_runs()
 
     def test_cables(self):
         for rank in range(4):

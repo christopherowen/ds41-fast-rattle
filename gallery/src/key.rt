@@ -1,7 +1,8 @@
 //! What an image is known by.
 
 ghost { from Rattle.digest.specs use sha256 };
-ghost { from Rattle.gallery.specs use message, same };
+ghost { from Rattle.gallery.specs use Makes, message, same };
+ghost { from std.List use [], ◌++◌ };
 
 use digest::Sha256;
 
@@ -18,18 +19,50 @@ pub struct Key {
     hash: [u8; 32],
 }
 
+/// The key of a file whose bytes come one part after the other.
+#[derive(Drop)]
+pub struct Making {
+    hash: Sha256,
+}
+
+impl Making {
+    /// `weights` names the weights that encode the image.
+    #[total]
+    pub fn new(weights: &[u8]) -> Making
+        ensures { Makes result weights.now [] }
+    {
+        let mut hash = Sha256::new();
+        hash.update(&VERSION);
+        hash.update(&(weights.len() as u64).to_le_bytes());
+        hash.update(weights);
+        Making { hash }
+    }
+
+    /// The next bytes of the file.
+    #[total]
+    pub fn more(&mut self, bytes: &[u8])
+        ensures { (weights before : List ℕ) → Makes self.old weights before → Makes self.new weights (before ++ bytes.now) }
+    {
+        self.hash.update(bytes);
+    }
+
+    #[total]
+    pub fn finish(self) -> Key
+        ensures { (weights file : List ℕ) → Makes self weights file → result.hash ≡ sha256 (message weights file) }
+    {
+        Key { hash: self.hash.finish() }
+    }
+}
+
 impl Key {
     /// `source_id`: the key of a file. `weights` names the weights that encode it.
     #[total]
     pub fn of(weights: &[u8], file: &[u8]) -> Key
         ensures { result.hash ≡ sha256 (message weights.now file.now) }
     {
-        let mut hash = Sha256::new();
-        hash.update(&VERSION);
-        hash.update(&(weights.len() as u64).to_le_bytes());
-        hash.update(weights);
-        hash.update(file);
-        Key { hash: hash.finish() }
+        let mut key = Making::new(weights);
+        key.more(file);
+        key.finish()
     }
 
     /// The bytes of the hash.

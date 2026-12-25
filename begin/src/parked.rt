@@ -1,5 +1,6 @@
 //! What the parked slots offer a prompt. A port of `ParkedSlotPrefixManager::find_longest_match` in
-//! `include/ds41_spec.hpp`, and of the search for a replay plan in `src/engine/14_c_api.cuh`.
+//! `include/ds41_spec.hpp`, and of the search for a replay plan in `src/engine/14_c_api.cuh`. A prompt with pictures goes
+//! on from a checkpoint by the rules of `gallery`.
 
 ghost {
     from Rattle.begin.specs use
@@ -11,6 +12,7 @@ ghost { from Rattle.serve.specs use held_by, text_of };
 ghost { from native.List use get_or, length };
 
 use crate::{number, Past, Pasts};
+use gallery::prefix_image::{self, Mark};
 use resume::checkpoint::go_on;
 use resume::donor::common;
 use resume::{plan, Case, Engine as Rules};
@@ -47,22 +49,22 @@ fn better(best: Option<Offer>, other: Option<Offer>) -> Option<Offer>
     if is_better { other } else { best }
 }
 
-/// From a slot's checkpoint, if `resume` allows it: `checkpoint_gate`.
+/// From a slot's checkpoint, if `resume` allows it, or `gallery` if the prompt has pictures: both `checkpoint_gate`.
 #[total]
 fn by_checkpoint(
-    rules: &Rules, past: &Past, own: &[u32], asked: &[u32], salt: u64, limit: u32, least: u32, most: u32, slot: u32,
-    time: u64,
+    rules: &Rules, past: &Past, own: &[u32], asked: &[u32], marks: &[Mark], salt: u64, limit: u32, least: u32,
+    most: u32, slot: u32, time: u64,
 ) -> Option<Offer>
     requires fits { (rules.now.chunk < 2 ^ 31) × (length asked.now < 2 ^ 31) }
     requires some { 0 < least }
     ensures only {
         (offer : _) → result ≡ Some offer
         → (offer.slot ≡ slot) × (offer.time ≡ time)
-            × By_checkpoint rules.now past.now own.now asked.now salt limit least most offer
+            × By_checkpoint rules.now past.now own.now asked.now marks.now salt limit least most offer
     }
     ensures all {
         result ≡ None
-        → (offer : _) → By_checkpoint rules.now past.now own.now asked.now salt limit least most offer → ⊥
+        → (offer : _) → By_checkpoint rules.now past.now own.now asked.now marks.now salt limit least most offer → ⊥
     }
 {
     let kept = past.kept;
@@ -75,6 +77,12 @@ fn by_checkpoint(
     let prompt = asked.len() as u32;
     if kept >= prompt {
         return Some(Offer { slot, time, saves: kept, kept, first: 0, as_full: false });
+    }
+    if marks.len() > 0 {
+        return match prefix_image::go_on(rules, marks, prompt, kept, past.known) {
+            Some(first) => Some(Offer { slot, time, saves: kept, kept, first, as_full: false }),
+            None => None,
+        };
     }
     match go_on(rules, prompt, kept, past.known) {
         Some(it) => Some(Offer { slot, time, saves: kept, kept, first: it.first, as_full: it.as_full }),
@@ -113,13 +121,13 @@ fn by_pages(
 /// The best checkpoint with at least `least` tokens and at most `most`.
 #[total]
 pub fn best_checkpoint(
-    pasts: &Pasts, engine: &Engine, asked: &[u32], salt: u64, limits: &[u32], least: u32, most: u32,
+    pasts: &Pasts, engine: &Engine, asked: &[u32], marks: &[Mark], salt: u64, limits: &[u32], least: u32, most: u32,
 ) -> Option<Offer>
     requires fits { length asked.now < 2 ^ 31 }
     requires some { 0 < least }
     ensures {
-        Best_of (Offers_checkpoint pasts.now engine.now asked.now salt limits.now least most) engine.now.memory.parked
-          (length engine.now.memory.parked) result
+        Best_of (Offers_checkpoint pasts.now engine.now asked.now marks.now salt limits.now least most)
+          engine.now.memory.parked (length engine.now.memory.parked) result
     }
 {
     let parked = engine.memory().parked();
@@ -130,7 +138,7 @@ pub fn best_checkpoint(
         let limit = number(limits, one.slot);
         let own = engine.text(one.slot);
         best = better(
-            best, by_checkpoint(&pasts.rules, &past, own, asked, salt, limit, least, most, one.slot, one.time),
+            best, by_checkpoint(&pasts.rules, &past, own, asked, marks, salt, limit, least, most, one.slot, one.time),
         );
         at += 1;
     }

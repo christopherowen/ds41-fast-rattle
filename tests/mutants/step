@@ -301,10 +301,14 @@ rows > 0 && rows >= least
 =>
 rows > least
 ----
+    let (mut found, mut slot) = (None, 0);
+    while slot < count {
         if let None = found {
             if (slot as usize)
 =>
-        {
+    let (mut found, mut slot) = (None, 1);
+    while slot < count {
+        if let None = found {
             if (slot as usize)
 ----
 Chunk { rows: left as u32,

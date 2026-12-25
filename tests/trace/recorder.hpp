@@ -100,6 +100,7 @@ bool fails(const char* call);
 // For the programs that are traced. Both sides use them, so they have C names.
 extern "C" {
 void trace_phase(const char* name);
+void trace_fail_next(const char* call);                   // the next call of this name fails, as with TRACE_FAIL
 void trace_line(void* stream, const char* line);           // `{}` in it can't be used for addresses, see trace_call
 void trace_call(void* stream, const char* name, const void* const* addresses, const uint64_t* numbers, int count);
 void trace_name(const void* address, const char* name);

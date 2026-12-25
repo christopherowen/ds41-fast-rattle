@@ -42,6 +42,7 @@
 #include "ds41_tp4_runtime.hpp"
 #include "ds41_vmm_loader.hpp"
 #include "ds41_z2b_runtime_bridge.cuh"
+#include "vision/ds41_vision.hpp"
 #undef private
 #include "hooks.hpp"
 
@@ -89,6 +90,9 @@ static Tp4CommHooks with_ring(Tp4CommHooks hooks, int rank) {
 
 static Ds41Tp4Runtime rt;
 static std::string error;
+static pack::PackVmmLoader loader;
+// In `vision.cu`.
+namespace ds41::vision { bool make_room(VisionEncoder1214& encoder, VisionGrid1214 grid, std::string* error); }
 
 static void name_all() {
     auto& pool = rt.kv_pool_;
@@ -218,26 +222,44 @@ static void prefill(int slot, int length, int chunk) {
         need(rt.prime_hfd_slot(slot, all.tokens.data(), length), "prime_hfd");
     }
 }
-// One chunk that is a whole prompt, with a picture in `count` of its rows, from `first` on.
-static void picture(int slot, int rows, int first, int count) {
+// A prompt in chunks of `most` rows, with a picture from `first` on. Rank 0 runs the image model, as `submit_vl` does. What
+// the hosts send each other then isn't here.
+static void picture(int slot, int rows, int first, vision::VisionGrid1214 grid, int most = 16384) {
     reset(slot);
+    const int count = static_cast<int>(grid.num_span_tokens());
     void* embeds = nullptr;
     need(cudaMalloc(&embeds, size_t(count) * kHiddenSize * 2) == cudaSuccess, "embeds");
-    trace_name(embeds, "d_embeds");
+    trace_name(embeds, "d_vis_embeds_1");
+    vision::VisionEncoder1214 encoder;
+    if (const char* rank = std::getenv("DS41_RANK"); !rank || !std::atoi(rank)) {
+        std::vector<float> patches(size_t(grid.num_patches()) * vision::VisionConfig1214::kPatchDim);
+        for (size_t i = 0; i < patches.size(); ++i) patches[i] = static_cast<float>(i % 1000);
+        encoder.set_vit_mma(true);
+        need(encoder.init_from_pack(loader, &error), "init_from_pack");
+        need(vision::make_room(encoder, grid, &error), "make_room");
+        need(encoder.encode_span_from_host_patches(patches.data(), grid, static_cast<__nv_bfloat16*>(embeds),
+                                                   rt.stream(), vision::VisionConfig1214{}, &error), "encode");
+    }
+    need(cudaStreamSynchronize(rt.stream()) == cudaSuccess, "synchronize");
     std::vector<uint32_t> positions(count);
     std::iota(positions.begin(), positions.end(), first);
     vision::VisionInjectDesc picture;
     picture.d_embeds_bf16 = embeds;
     picture.h_positions = positions.data();
     picture.num_embeds = count;
-    Rows r;
-    add(r, slot, 0, rows);
-    for (uint32_t at : positions) r.tokens[at] = static_cast<int32_t>(picture.placeholder_id);
-    rt.set_next_vision_inject(&picture);
-    rt.set_next_vision_class(true);
-    forward(r, {static_cast<uint32_t>(rows), Last});
+    for (int from = 0; from < rows; from += most) {
+        Rows r;
+        const int part = std::min(most, rows - from);
+        add(r, slot, from, part);
+        for (int at = std::max(first, from); at < std::min(first + count, from + part); ++at)
+            r.tokens[at - from] = static_cast<int32_t>(picture.placeholder_id);
+        rt.set_next_vision_inject(&picture);
+        rt.set_next_vision_class(true);
+        forward(r, {static_cast<uint32_t>(rows), from + part == rows ? Last : None});
+    }
     rt.set_next_vision_inject(nullptr);
     rt.set_next_vision_class(false);
+    need(cudaStreamSynchronize(rt.stream()) == cudaSuccess && cudaFree(embeds) == cudaSuccess, "free");
 }
 // What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the token
 // that comes after it.
@@ -397,7 +419,6 @@ int main(int argc, char** argv) {
     const int rank = std::atoi(std::getenv("DS41_RANK") ? std::getenv("DS41_RANK") : "0");
 
     trace_phase("load");
-    static pack::PackVmmLoader loader;
     need(loader.load_file(argv[1], true), "load_file");
     static Ds41ModelWeights weights;
     for (const auto& entry : loader.entries_) trace_name(loader.tensor_data(&entry), entry.name);
@@ -489,7 +510,7 @@ int main(int argc, char** argv) {
     });
     // Parks a slot's text, and starts another request that shares 4,096 of its tokens.
     run("resume", [] { resume(8, 9); });
-    run("image", [] { picture(7, 1200, 100, 400); });
+    run("image", [] { picture(7, 1200, 100, {5, 592}); });
     // Two tokens of a branch with three stay, then three, the one of the second branch, and none of a branch.
     run("fork_deep", [] { branch({1, 2}, {3, 1}, 0, 2); });
     run("fork_whole", [] { branch({0, 4}, {3, 1}, 0, 3); });
@@ -501,8 +522,12 @@ int main(int argc, char** argv) {
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
     // With a picture, a long chunk runs in one batch. From 12000 rows on the experts have another kernel there too, and
     // above 9216 a rank has more rows than of any chunk in two batches.
-    for (const int rows : {9000, 13001, 16383})
-        run("image_" + std::to_string(rows), [rows] { picture(52, rows, rows / 4, rows / 2); });
+    // The pictures are the largest one, one with many lines, and one of two.
+    const std::pair<int, vision::VisionGrid1214> pictures[] = {{9000, {3, 3063}}, {13001, {41, 215}}, {16383, {6, 1530}}};
+    for (const auto& [rows, grid] : pictures)
+        run("image_" + std::to_string(rows), [rows, grid] { picture(52, rows, rows / 4, grid); });
+    // A chunk ends in the middle of the picture.
+    run("image_cut", [] { picture(52, 3000, 1500, {3, 3063}, 2000); });
     // The model has written the token of an image itself, and no picture comes with it.
     run("prefill_100_written", [] { wrote({52}, {0, 40, 41, 99}); prefill(52, 100, 16384); });
     run("prefill_1200_written", [] { wrote({52}, {7, 600, 601, 602, 1198}); prefill(52, 1200, 16384); });

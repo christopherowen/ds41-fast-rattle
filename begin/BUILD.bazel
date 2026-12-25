@@ -4,6 +4,7 @@ rattle_library(
     name = "begin",
     deps = [
         "//admit",
+        "//gallery",
         "//orders",
         "//pool",
         "//resume",

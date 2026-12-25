@@ -15,6 +15,7 @@ use crate::orders::{Answer, Order};
 use crate::pack::Pack;
 use crate::pass::Pass;
 use crate::passes::{self, Passes, pause};
+use crate::pictures::{self, Pictures};
 use crate::pipe::Obey;
 use crate::ring::Ring;
 use crate::slots::Slots;
@@ -59,6 +60,7 @@ pub struct Loaded {
     pub engram: Engram,
     pub passes: Passes,
     pub drafter: Drafter,
+    pub pictures: Pictures,
 }
 
 impl Mover {
@@ -106,11 +108,12 @@ impl Loaded {
         let engram = Engram::new(&device, most, rank as usize, Rc::clone(&store))?;
         let passes = Passes::new(&device, &kernels, &weights)?;
         let drafter = Drafter::new(&device, on, &weights)?;
+        let pictures = Pictures::new(&device, &weights)?;
         device.settle()?;
         store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
-        Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter })
+        Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter, pictures })
     }
 }
 
@@ -142,7 +145,7 @@ impl Obey for Mover {
                 all.slots.pages.unmap(&slabs(old))?;
             }
             Order::Warm => return passes::warm_for_world(all, all.world_size()),
-            Order::Run { as_many, asked, work } => {
+            Order::Run { as_shown, asked, work, .. } => {
                 let world = all.world_size();
                 let paging = crate::layers::experts::offload::PagingGraphEligibility::new(
                     true,
@@ -151,9 +154,9 @@ impl Obey for Mover {
                     crate::model::min_layer_cap_for_world(world).unwrap_or(crate::model::EXPERTS as u32),
                 );
                 let gate = all.graph_gate(&paging);
-                return passes::pass_for_world(all, as_many, &asked, &work, false, world, gate);
+                return passes::pass_for_world(all, as_shown, &asked, &work, false, world, gate);
             }
-            Order::RunScored { as_many, asked, work } => {
+            Order::RunScored { as_shown, asked, work, .. } => {
                 let world = all.world_size();
                 let paging = crate::layers::experts::offload::PagingGraphEligibility::new(
                     true,
@@ -162,16 +165,23 @@ impl Obey for Mover {
                     crate::model::min_layer_cap_for_world(world).unwrap_or(crate::model::EXPERTS as u32),
                 );
                 let gate = all.graph_gate(&paging);
-                return passes::pass_for_world(all, as_many, &asked, &work, true, world, gate);
+                return passes::pass_for_world(all, as_shown, &asked, &work, true, world, gate);
             }
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
+                all.pictures.check_none(slots.iter().map(|one| one.slot))?;
                 drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
             Order::Follow { before, token, wanted } => return drafter::follow(all, before, token, wanted),
-            Order::Cut { slots } => return branches::cut(all, &slots),
-            Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
+            Order::Cut { slots } => {
+                all.pictures.forget(slots.iter().map(|cut| cut.slot));
+                return branches::cut(all, &slots);
+            }
+            Order::Branch { slot, base, branches } => {
+                all.pictures.check_none(branches.iter().map(|branch| branch.slot).chain([slot]))?;
+                return branches::branch(all, slot, base, branches);
+            }
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
             Order::Keep { slot, length, number } => {
                 pause::check_whole(all, [slot])?;
@@ -186,12 +196,16 @@ impl Obey for Mover {
                 drafter::catch_up(all)?;
                 all.slots.restore(&all.gpu.stream, slot as usize, length, number)?;
                 drafter::restore(all, slot, number)?;
+                all.pictures.forget([slot]);
             }
             Order::Forget { numbers } => {
                 numbers.iter().for_each(|&number| drafter::forget_kept(all, number));
                 numbers.into_iter().try_for_each(|number| all.slots.forget(number))?
             }
-            Order::Reset { slots } => return branches::reset(all, &slots),
+            Order::Reset { slots } => {
+                all.pictures.forget(slots.iter().copied());
+                return branches::reset(all, &slots);
+            }
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample_for_world(all, &slots, all.world_size()),
             Order::Experts => return passes::experts(all),
@@ -199,6 +213,9 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 return engram::ahead(all, slot, from, &tokens);
             }
+            Order::Look { number, size, patches } => return pictures::look(all, number, size, &patches),
+            Order::Place { slot, from, number } => pictures::place(all, slot, from, number)?,
+            Order::Drop { numbers } => pictures::drop(all, &numbers)?,
             Order::Stop => {
                 stream.finish()?;
                 all.gpu.ring.close()?;

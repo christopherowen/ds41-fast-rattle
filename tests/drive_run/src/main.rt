@@ -17,8 +17,9 @@
 //! The answer to it is empty. Later messages begin with their kind. An order is its message, as the mover gets it.
 //!
 //! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
-//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. The answer is 1 and its number (64 bits), or 0
-//!   if it could never run.
+//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. Then its pictures: a count, and for each its
+//!   first row, how many rows it has, its two sides in patches, a number that stands for its file, and a list with the
+//!   patches. The answer is 1 and its number (64 bits), or 0 if it could never run.
 //! - 1, a request's number (64 bits): nobody wants it any more. The answer is empty.
 //! - 2, what comes next, with the time (64 bits), the time until a token is late, whether the server says so, and the
 //!   least memory that any rank has in MiB (64 bits). The answer is 0 if there is nothing to do, 1 and a list with the
@@ -26,7 +27,8 @@
 //! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0,
 //!   or 2 and why the engine can't go on.
 //!
-//! After all of these comes 1 if some request has got its first token since the last time, and else 0. Then comes what the
+//! After all of these comes 1 if some request has got its first token since the last time, and else 0. Then comes how many
+//! bytes the patches of pictures have that have no place yet (64 bits), and what the
 //! requests got since the last time: a count, and for each its number (64 bits), 0 or
 //! why it ends, how many tokens of its prompt didn't have to run, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
 //! more, 4 if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the
@@ -37,8 +39,11 @@
 use begin::limits;
 use cut::Config;
 use drive::books::Settings;
+use drive::pictures::Picture;
 use drive::request::{End, Request};
 use drive::{Drive, Fault, Next};
+use gallery::key::Key;
+use gallery::prefix_image::Mark;
 use order::{Order as Rule, Shape};
 use orders::{message, take, Sample, Taken};
 use resume::Engine as Rules;
@@ -178,11 +183,21 @@ fn read_request(text: &Vec<u32>, at: &mut usize) -> Request {
     let sample = Sample { seed, temperature: next(text, at), top_p: next(text, at), top_k: next(text, at) };
     let salt = next_wide(text, at);
     let stop = if has_stop == 0 { None } else { Some(stop) };
-    Request { prompt: read_list(text, at), most, stop, sample, salt }
+    let prompt = read_list(text, at);
+    let (mut pictures, mut left) = (Vec::new(), next(text, at));
+    while left > 0 && *at < text.len() {
+        let (start, count) = (next(text, at), next(text, at));
+        let (rows, columns) = (next(text, at), next(text, at));
+        let key = Key::of(&[], &next(text, at).to_le_bytes());
+        pictures.push(Picture { mark: Mark { start, count, rows, columns, key }, patches: read_list(text, at) });
+        left -= 1;
+    }
+    Request { prompt, most, stop, sample, salt, pictures }
 }
 
 fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
     answer.push(if drive.begins() { 1 } else { 0 });
+    push_wide(answer, drive.patch_memory());
     let news = drive.news();
     answer.push(low(news.len() as u64));
     for one in news {

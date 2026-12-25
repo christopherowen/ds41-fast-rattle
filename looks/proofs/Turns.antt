@@ -1,0 +1,60 @@
+-- Every byte of a file goes into the pipe, once and in order, before anybody listens for the answer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Turns {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+use Rattle.looks.crate.needs {𝓁} as goal
+from Rattle.looks.specs use all_of, next_of
+from Rattle.looks.specs.Turns use Sends, next_in
+from Rattle.looks.types use Work
+from native.List use drop, drop-drop, drop_of_length-le, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+sends-as : {count : ℕ} {old new before after : Work} → old ≡ before → new ≡ after → Sends count before after → Sends count old new
+sends-as {count} {old} {new} {before} {after} is-old is-new sends =
+    subst (λ it. Sends count it new) (sym is-old) (subst (Sends count before) (sym is-new) sends)
+
+is-nothing : (all : List ℕ) → length all ≡ 0 → all ≡ []
+is-nothing [] is = refl
+is-nothing (one ∷ later) is = absurd (omega only (is))
+
+pub impl-Looks-went-returns-clause-turn : goal.impl-Looks-went-returns-clause-turn-goal
+impl-Looks-went-returns-clause-turn it = λ few.
+    let count = it.args.count in
+    let old = it.args.self.old.work in
+    let was : old ≡ it.replace.result = sym it.replace.ensures.value in
+    let now : it.args.self.new.work ≡ it.match-replace.self-work = ap (λ all. all.work) it.end-self in
+    elim it.match-replace.branch [
+      | inl way ↦
+          let asking = way.in-Asks.field-0 in
+          let next = way.borrow-went.new in
+          let work : old ≡ Work.Asks asking = was ∙ way.in-Asks.is in
+          let fits : count ≤ length (next_of asking) = subst (λ it-work. count ≤ length (next_in it-work)) work few in
+          let long : way.len-most.result ≡ length (next_of asking) = way.len-most.ensures.value ∙ ap length way.next.ensures.next in
+          let most : way.if-count-most.value ≡ count = elim way.if-count-most.branch [
+                | inl less ↦ less.value-is
+                | inr more ↦ omega only (more.if-count-most.is, more.value-is, long, fits)
+              ] in
+          let same : all_of next ≡ all_of asking = grind only (way.went.ensures.same) in
+          let rest : drop next.gone (all_of next) ≡ drop count (drop asking.gone (all_of asking)) =
+              ap (drop next.gone) same
+                ∙ ap (λ at. drop at (all_of asking)) (way.went.ensures.value ∙ ap (λ more. asking.gone + more) most)
+                ∙ sym (drop-drop count asking.gone (all_of asking)) in
+          elim way.if-is_empty.branch [
+            | inl done ↦
+                let none = is-nothing way.next-in-Asks.result.now (grind (way.is_empty.ensures.value, done.if-is_empty.is)) in
+                let over : next.gone ≡ length (all_of next) = way.next-in-Asks.ensures.over none in
+                let empty : drop next.gone (all_of next) ≡ [] = drop_of_length-le (all_of next) (omega only (over)) in
+                sends-as work (now ∙ way.self-work-is ∙ done.value-is) (sym empty ∙ rest, (done.sent.ensures.new).0)
+            | inr more ↦ sends-as work (now ∙ way.self-work-is ∙ more.value-is) rest
+          ]
+      | inr way ↦
+          let same : it.args.self.new.work ≡ it.replace.result = now ∙ way.self-work-is in
+          elim way.in_default.is [
+            | inl rests ↦ sends-as (was ∙ rests.is) (same ∙ rests.is) refl
+            | inr (inl hears) ↦ sends-as (was ∙ hears.is) (same ∙ hears.is) refl
+            | inr (inr gone) ↦ sends-as (was ∙ gone.is) (same ∙ gone.is) refl
+          ]
+    ]

@@ -15,9 +15,9 @@
 =>
             let _ = fault::SHUTDOWN;
 ----
-            Self::Connected { messages } => words.extend(messages.map(u32::from)),
+words.extend(messages.iter().map(|&one| u32::from(one))),
 =>
-            Self::Connected { messages } => words.extend(messages.map(|yes| u32::from(!yes))),
+words.extend(messages.iter().map(|&one| u32::from(!one))),
 ----
 to.extend([card.direct.0, card.direct.1, key]);
 =>
@@ -116,3 +116,57 @@ if is_main(on) { 16 } else { 32 }
 
 =>
         Hints { third: None, ..self.next.take() }
+----
+check!(place.end > length, "slot {slot} has
+=>
+check!(place.end >= length, "slot {slot} has
+----
+            places.retain(|place| place.end > length);
+=>
+            places.retain(|place| place.from > length);
+----
+check!(stands, "slot {} has text
+=>
+check!(stands || !writes, "slot {} has text
+----
+first: (from - place.from) as usize });
+=>
+first: 0 });
+----
+*stream.read(&self.counted, *first..first + count)?
+=>
+*stream.read(&self.counted, ..count)?
+----
+stream.write(streams, rows.start * ROW..rows.end * ROW)?,
+
+=>
+stream.write(streams, ..count * ROW)?,
+
+----
+    let fits = on.ring.vote(own.is_some() && sent.is_some())?;
+=>
+    let fits = own.is_some() && sent.is_some();
+----
+    let from_first = ..rows.len() / RANKS;
+=>
+    let from_first = 3 * rows.len() / RANKS..rows.len();
+----
+model.layers[part * PART..(part + 1) * PART]
+=>
+model.layers[..PART]
+----
+launch!(on, tiles, 256, vision_shapes.prepare_unfold
+=>
+launch!(on, tiles + 1, 256, vision_shapes.prepare_unfold
+----
+            size.high,
+            size.wide,
+            tiles as u32,
+=>
+            size.wide,
+            size.high,
+            tiles as u32,
+----
+        if part + 1 == PARTS { self.finish(on, model, size, to) }
+=>
+        if part == 0 { self.finish(on, model, size, to) }

@@ -18,13 +18,17 @@ fi
 g++ $flags -shared -Wl,-soname,libcuda.so.1 "$here"/{recorder,driver,runtime}.cpp $live -o "$out/libcuda.so.1" -ldl -lpthread
 g++ $flags -shared -Wl,-soname,libcublasLt.so.13 -I"$here" "$here/cublaslt.cpp" -o "$out/libcublasLt.so.13" -L"$out" \
     -l:libcuda.so.1
+g++ $flags -shared -Wl,-soname,libcublas.so.13 -I"$here" "$here/cublas.cpp" -o "$out/libcublas.so.13" -L"$out" \
+    -l:libcuda.so.1
 [ -n "$ONLY_STAND_INS" ] && exit
 mkdir -p "$obj"
 [ -f "$obj/runtime.o" ] || (cd "$orig" && "$here/host_only.sh" src/ds41_tp4_runtime.cu "$obj/runtime.o")
+[ -f "$obj/vision.o" ] || (cd "$orig" && INC="-I$here -I. -Ivision" "$here/host_only.sh" "$here/vision.cu" \
+    "$obj/vision.o")
 python3 "$here/names.py" "$orig/include/ds41_tp4_runtime.hpp" > "$out/names.inc"
 defs="-DDS41_CUDA_MALLOC_SLAB=1 -DDS41_USE_CUDART=1"
 cd "$orig"
-for f in src/pack_vmm_loader.cpp src/ds41_glp.cpp; do g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c $f -o \
+for f in src/pack_vmm_loader.cpp src/ds41_glp.cpp vision/ds41_vision_loader.cpp; do g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c $f -o \
     "$out/$(basename $f .cpp).o"; done
 INC="-I$out -I$here" "$here/host_only.sh" "$here/original.cu" "$out/original.o"
 if [ -n "$RING" ]; then
@@ -40,5 +44,5 @@ if [ -n "$RING" ]; then
     [ -z "$SPARKNET" ] || { "$here/verbs/sparknet.sh" "$SPARKNET" "$out"; library=-l:libsparknet_roce.so; }
     ring="$obj/mesh.o $out/gpu_direct_ring.o $out/rdma_direct4.o $library -l:libibverbs.so.1"
 fi
-g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp}.o "$obj/runtime.o" -L"$out" $ring -l:libcuda.so.1 \
+g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp,ds41_vision_loader}.o "$obj"/{runtime,vision}.o -L"$out" $ring -l:libcuda.so.1 \
     -Wl,-rpath,"$out" -ldl -lpthread -o "$out/original"

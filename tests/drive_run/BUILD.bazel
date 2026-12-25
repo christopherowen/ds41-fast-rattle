@@ -8,6 +8,7 @@ rattle_binary(
         "//begin",
         "//cut",
         "//drive",
+        "//gallery",
         "//order",
         "//orders",
         "//resume",

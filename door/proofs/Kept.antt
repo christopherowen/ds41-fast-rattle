@@ -6,8 +6,8 @@ from Rattle.clerk.specs.Kept use IsKept, desk-kept
 from Rattle.desk.specs.State use State, view_desk
 from Rattle.desk.specs.Stays use
     StaysHere, breaks-stays, close-stays, closed-stays, come-stays, enter-stays, hear-stays, prepared-stays,
-    tell-stays, tick_on-stays
-from Rattle.desk.specs.Step use breaks, close, closed, come, enter, hear, prepared, tell, tick
+    settle-stays, tell-stays, tick_on-stays
+from Rattle.desk.specs.Step use breaks, close, closed, come, enter, hear, prepared, settle, tell, tick
 from Rattle.desk.types use Desk
 from Rattle.drive.types use request-News as News
 from Rattle.intake.types use Task
@@ -75,6 +75,13 @@ pub prepared-kept : (desk desk2 : Desk) (talks : Talks) (task : Task) (now creat
 prepared-kept desk desk2 talks task now created seed done is =
     moved-kept desk desk2 talks (prepared task now created seed (view_desk desk)).0 (ap (λ it. it.0) is)
       (prepared-stays task now created seed (view_desk desk))
+
+pub settle-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (sizes : List ℕ) (now created seed : ℕ)
+    → view_desk desk2 ≡ settle number sizes now created seed (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+settle-kept desk desk2 talks number sizes now created seed is =
+    moved-kept desk desk2 talks (settle number sizes now created seed (view_desk desk)) is
+      (settle-stays number sizes now created seed (view_desk desk))
 
 -- Only the stored responses change.
 pub swept-kept : (state : State) (talks talks2 : Talks) → talks2.running ≡ talks.running → IsKept state talks

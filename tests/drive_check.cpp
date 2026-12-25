@@ -1,7 +1,8 @@
 // Plays the clients and the movers of four ranks for the engine's main loop, and checks what each request gets.
 //
 //   g++ -std=c++17 -O2 drive_check.cpp -o drive_check
-//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run
+//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown]
+//       ./drive_run
 //
 // `play/mover.hpp` has the movers. They get the words of the engine's orders, as they would come through the pipes, and
 // refuse what a mover may not be asked. Their model is a toy that needs all that a slot has. What a request should get
@@ -17,6 +18,10 @@
 //
 // In some schedules a row has numbers that aren't any now and then. No token comes from it, or from what depends on it.
 // The request has to end with an error if it needs such a token, and not otherwise.
+//
+// Some prompts have pictures. All rows of all pictures have the same token, so a prompt often is like another one but for
+// a picture, or has the same one elsewhere. The movers may have little memory for them. The kernels of a long chunk are
+// others if it has a picture, and a request may only have entries of those that it would have had alone.
 //
 // With the path of `play/process.cpp`'s program in MOVER, four processes get the same orders through pipes, and have to
 // answer the same.
@@ -95,6 +100,8 @@ struct Settings {
     u32 words, few, bad_once, salts;
     u32 right, missing, manner, odd;  // the drafter, as in `Mover`, and once in how many times its answer doesn't fit
     u32 image;  // one token in so many is that of an image's rows, or none
+    u32 shown;  // one prompt in so many gets pictures, or none
+    u32 shots, album;  // how many different ones there are, and for how many of their rows the movers have memory
     u32 kind;
 };
 
@@ -152,6 +159,9 @@ static Settings choose(Rng &rng) {
     // For a comparison: how often each draft is right, and nothing else goes wrong with them.
     if (const char *right = getenv("RIGHT")) { one.right = atoi(right); one.missing = one.odd = one.manner = 0; }
     one.image = rng.once_in(3) ? rng.within(1, rng.once_in(2) ? 8 : 60) : 0;
+    one.shown = rng.once_in(2) ? rng.within(1, 6) : 0;
+    one.shots = rng.within(1, 8);
+    one.album = rng.once_in(3) ? rng.within(4, one.kind == 0 ? 200 : 2000) : ~0u;
     one.line = 4;
     one.mib = 256;
     if (rng.below(2)) {
@@ -162,8 +172,17 @@ static Settings choose(Rng &rng) {
     return one;
 }
 
+// A picture, as `pictures` gives it to the engine. Two with the same key are the same.
+struct Shot {
+    u32 high = 1, wide = 1, rows = 0, key = 0;
+    List patches;
+    u64 hash = 0;
+};
+struct Placed { u32 start, shot; };
+
 struct Request {
     List prompt, given, wanted;
+    std::vector<Placed> pictures;
     std::vector<u64> sums;   // what all ranks say about each of the tokens that it should get
     std::vector<u64> texts;  // the hash of each front of the prompt and what comes after it
     Sample sample{};
@@ -177,14 +196,23 @@ struct Request {
     u32 end = 0;
     u32 ran = 0;             // how many tokens of its prompt ran
     u32 right = 0;           // up to how many tokens the text of its last pass is right, with the drafts
+    u64 over = 0;            // how many orders there had been when it ended
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
 
-static void compute(Request &one, u32 words, u32 image) {
+static void compute(Request &one, const std::vector<Shot> &shots, u32 words, u32 image) {
     Alone alone;
     one.texts.assign(1, kStart);
     auto add = [&](u32 token) { alone.add(token); one.texts.push_back(text_with(one.texts.back(), token)); };
-    for (u32 token : one.prompt) add(token);
+    size_t next = 0;
+    for (u32 at = 0; at < one.prompt.size(); ++at) {
+        while (next < one.pictures.size() && at >= one.pictures[next].start + shots[one.pictures[next].shot].rows) ++next;
+        if (next == one.pictures.size() || at < one.pictures[next].start) { add(one.prompt[at]); continue; }
+        const u64 hash = shots[one.pictures[next].shot].hash;
+        const u32 row = at - one.pictures[next].start;
+        alone.add(kImage, hash, row);
+        one.texts.push_back(text_with(one.texts.back(), hash, row));
+    }
     while (true) {
         one.sums.push_back(alone.sum(one.sample));
         const u32 token = token_of(one.sums.back(), words, image);
@@ -214,6 +242,11 @@ struct Counts {
     // How often the movers were told what a prompt's next chunk is, and how many rows of it ran then; the same for the
     // first chunk of another prompt, and how often another one ran.
     u64 told = 0, told_rows = 0, guessed = 0, guessed_rows = 0, wrong = 0;
+    // Prompts with pictures, those that are wrong in some way, and those that end since there is no memory for one. Then
+    // how many pictures the movers got, how many places, how many had to go, and how many times there was no memory.
+    u64 pictured = 0, unlike = 0, no_album = 0, looks = 0, places = 0, drops = 0, no_look = 0;
+    // Chunks with a picture, and those that ran as if they had one.
+    u64 shows = 0, like_shows = 0;
 };
 
 class Schedule {
@@ -238,8 +271,8 @@ public:
             s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.right, s.missing, s.manner, s.odd,
                 s.line, s.mib, s.cost,
                 s.floor, s.weather, slow_ ? ", and slabs take 2 s" : "");
-        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u %u %u %u",
-            s.words, s.few, ~0u, s.bad_once, seed_, s.right, s.missing, s.manner, s.image));
+        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u %u %u %u %u",
+            s.words, s.few, ~0u, s.bad_once, seed_, s.right, s.missing, s.manner, s.image, s.album));
         ring_.load(loads);
         // The same movers once more, as processes that get their orders through pipes.
         const char *mover = getenv("MOVER");
@@ -250,6 +283,7 @@ public:
         Mover &first = ring_.ranks[0];
         first.watch = [this](const Seen &seen) { look(seen); };
         first.told = [this](u32 which, u32 after, u64 sum, bool bad) { hear(which, after, sum, bad); };
+        first.is_shown = [this](u32 which, u32 row) { return is_shown(request(which), row); };
         // Rounding differs between kernels, so a request may only use entries of those that would have run for it too.
         first.is_usual = [&s](const Work &work, const Part &part) {
             const u32 rows = part.rows();
@@ -273,7 +307,13 @@ public:
         blind_ = rng_.once_in(12) ? ~0ull : rng_.below(4);
         for (int rank = 0; rank < kRanks; ++rank) change_memory(rank);
         const u32 bases = rng_.within(1, 4);
-        for (u32 at = 0; at < bases; ++at) bases_.push_back(some_tokens(s.longest));
+        if (s.shown) for (u32 at = 0; at < s.shots; ++at) shots_.push_back(some_shot());
+        for (u32 at = 0; at < bases; ++at) {
+            Request base;
+            base.prompt = some_tokens(s.longest);
+            if (s.shown) add_pictures(base, rng_.within(0, 4));
+            bases_.push_back(base);
+        }
         hurry_ = rng_.within(1, 12);
         calm_ = rng_.once_in(4) ? 25 : rng_.within(200, 4000);
         const u32 talks[] = {0, 1, 3, 9};
@@ -297,6 +337,7 @@ public:
             if (next[0] == 0) {
                 if (ended_) check_limits();
                 fail_unless(living_ == 0, text("the engine rests, and %u requests are left", living_));
+                fail_unless(patches_ == 0, "the engine rests, and has patches of pictures");
                 fail_unless(++idle < 5000, "no request can run");
                 // It is asked again now and then, to give memory back.
                 if (rests_ > 0) { --rests_; now_ += rng_.below(1000000); continue; }
@@ -391,7 +432,9 @@ private:
     Ring ring_;
     std::unique_ptr<Apart> apart_;
     Counts &counts_;
-    std::vector<List> bases_;
+    std::vector<Request> bases_;
+    std::vector<Shot> shots_;
+    bool no_look_ = false;  // whether the movers had no memory for the last picture
     std::vector<Request> all_;
     std::map<u64, u32> ids_;
     std::array<u32, kSlots> in_slots_{};
@@ -412,11 +455,14 @@ private:
     bool gave_up_ = false;  // whether the mover's answer was of another kind, and the engine has ended
     u32 rests_ = 0;     // how often the engine is asked again before the next request
     u32 full_ = 0;      // how often a rank had no memory
+    u64 ran_last_ = 0;  // the order that was the last pass
+    u64 patches_ = 0;   // the bytes of the patches that the engine still has
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
     // What the movers were told of each slot's tokens that run later, by where these begin, and how far its last chunk
     // came. Also the slot of the last guess which prompt is next.
     std::map<u32, std::map<u32, List>> ahead_;
     std::map<u32, std::pair<u32, u32>> chunks_;
+    std::map<u32, u32> chunk_rows_;  // how many rows that one had
     u32 guess_ = kSlots;
     bool slow_;           // whether slabs take long to get memory and to lose it
     u32 between_ = 0;     // orders since the last pass, or since nobody ran
@@ -427,6 +473,94 @@ private:
         const u32 kinds = rng_.once_in(3) ? 2 : kImage;
         for (u32 &token : made) token = rng_.below(kinds);
         return made;
+    }
+
+    // ---- Pictures
+
+    // Small ones are as likely as large ones, and some have as many rows as another one.
+    Shot some_shot() {
+        Shot one;
+        const u32 most = set_.kind == 0 ? std::min(set_.longest, 60u) : 1024;
+        if (!shots_.empty() && rng_.below(2)) {
+            const Shot &old = shots_[rng_.below(shots_.size())];
+            one.high = old.high;
+            one.wide = old.wide;
+            // The same with its sides the other way round, or cut into other patches.
+            if (rng_.once_in(3)) std::swap(one.high, one.wide);
+            else if (rng_.below(2)) one.wide = (one.wide + 2) / 3 * 3 - rng_.below(3);
+        } else {
+            const u32 rows = std::max(4u, rng_.scaled(most));
+            const u32 tall = rng_.once_in(2) ? 1 : rng_.within(1, 6);
+            one.high = 3 * tall - (tall > 1 && rng_.below(2) ? 1 : 2);
+            one.wide = std::max<u32>(1, rows / tall > 2 ? 3 * (rows / tall - 2) - 2 : 1);
+        }
+        while (picture_rows(one.high, one.wide) > kPictureRows) (one.high > one.wide ? one.high : one.wide) /= 2;
+        one.rows = picture_rows(one.high, one.wide);
+        one.key = shots_.size() + 1;
+        one.patches.resize(one.high * one.wide * kPatch);
+        const u64 seed = rng_();
+        for (size_t at = 0; at < one.patches.size(); ++at) one.patches[at] = as_word((float)(mix(seed, at) % 2001) * 0.001f - 1);
+        one.hash = picture_hash(one.high, one.wide, one.patches);
+        return one;
+    }
+    u32 end_of(const Placed &one) const { return one.start + shots_[one.shot].rows; }
+    void add_pictures(Request &one, u32 count) {
+        for (; count > 0; --count) {
+            Placed next{0, rng_.below(shots_.size())};
+            const u32 rows = shots_[next.shot].rows;
+            if (rows > one.prompt.size()) continue;
+            next.start = rng_.below(4) ? rng_.within(0, one.prompt.size() - rows)
+                : std::min<u32>(one.prompt.size() - rows, rng_.within(0, 4) * set_.chunk);
+            bool is_free = one.pictures.size() < kPlaces;
+            u32 all = rows;
+            for (const Placed &old : one.pictures) {
+                is_free &= end_of(next) <= old.start || end_of(old) <= next.start;
+                all += shots_[old.shot].rows;
+            }
+            if (!is_free || all > kPlacedRows) continue;
+            one.pictures.push_back(next);
+            std::sort(one.pictures.begin(), one.pictures.end(), [](Placed a, Placed b) { return a.start < b.start; });
+        }
+    }
+    // The pictures that the prompt still has as a whole, maybe some others, and their token in all of their rows.
+    void show_pictures(Request &one) {
+        if (set_.shown == 0) return;
+        if (!one.pictures.empty() && rng_.once_in(4)) {
+            // Another one takes the place of one, often with as many rows.
+            Placed &old = one.pictures[rng_.below(one.pictures.size())];
+            std::vector<u32> alike;
+            for (u32 at = 0; at < shots_.size(); ++at) if (shots_[at].rows == shots_[old.shot].rows) alike.push_back(at);
+            old.shot = rng_.below(4) ? alike[rng_.below(alike.size())] : rng_.below(shots_.size());
+        }
+        if (!one.pictures.empty() && rng_.once_in(12)) one.pictures.erase(one.pictures.begin() + rng_.below(one.pictures.size()));
+        std::vector<Placed> kept;
+        for (const Placed &each : one.pictures) {
+            if (end_of(each) <= one.prompt.size() && (kept.empty() || end_of(kept.back()) <= each.start)) kept.push_back(each);
+        }
+        one.pictures = kept;
+        if (rng_.once_in(set_.shown)) add_pictures(one, rng_.scaled(6));
+        for (const Placed &each : one.pictures) std::fill(one.prompt.begin() + each.start, one.prompt.begin() + end_of(each),
+            kImage);
+    }
+    bool has_picture(const Request &one, u32 row) const {
+        for (const Placed &each : one.pictures) if (each.start <= row && row < end_of(each)) return true;
+        return false;
+    }
+    // Whether the chunk with this row has a picture if nothing is reused, and kernels that depend on it.
+    bool is_shown(const Request &one, u32 row) const {
+        const u32 low = row / set_.chunk * set_.chunk;
+        if (set_.chunk <= kLong) return false;
+        for (const Placed &each : one.pictures) if (each.start < low + set_.chunk && low < end_of(each)) return true;
+        return false;
+    }
+    // Whether some picture of this request can have no memory, even if all others go that no text has.
+    bool no_album(const Request &one) const {
+        const Mover &first = ring_.ranks[0];
+        if (one.pictures.empty() || first.idle_pictures() > 0) return false;
+        for (const Placed &each : one.pictures) {
+            if (no_look_ || (first.rows_shown() + shots_[each.shot].rows) * kRowBytes > kMostHeld) return true;
+        }
+        return false;
     }
 
     static constexpr u32 kEdges[] = {0, kImage - 1, kImage + 1, kVocabulary - 1};
@@ -446,6 +580,7 @@ private:
         if (twin && !all_.empty()) {
             const Request &old = all_.back();
             one.prompt = old.prompt;
+            one.pictures = old.pictures;
             one.salt = old.salt;
             // The last tokens differ, or none.
             if (rng_.below(2)) for (u32 back = rng_.scaled(old.prompt.size()); back > 0;
@@ -453,6 +588,7 @@ private:
         } else if (dialog_ && !all_.empty() && all_.back().prompt.size() + 200 < room && !rng_.once_in(12)) {
             const Request &old = all_.back();
             one.prompt = old.prompt;
+            one.pictures = old.pictures;
             one.prompt.insert(one.prompt.end(), old.given.begin(), old.given.end());
             const List more = some_tokens(rng_.within(1, 100));
             one.prompt.insert(one.prompt.end(), more.begin(), more.end());
@@ -460,6 +596,7 @@ private:
         } else if (!all_.empty() && !rng_.once_in(talk_ + 1)) {
             const Request &old = all_[rng_.below(2) ? all_.size() - 1 : rng_.below(all_.size())];
             one.prompt = old.prompt;
+            one.pictures = old.pictures;
             one.salt = old.salt;
             if (rng_.below(2)) one.prompt.insert(one.prompt.end(), old.given.begin(), old.given.end());
             if (rng_.once_in(4)) one.prompt.resize(rng_.within(1, one.prompt.size()));
@@ -469,7 +606,9 @@ private:
                 one.prompt.insert(one.prompt.end(), more.begin(), more.end());
             }
         } else {
-            one.prompt = bases_[rng_.below(bases_.size())];
+            const Request &base = bases_[rng_.below(bases_.size())];
+            one.prompt = base.prompt;
+            one.pictures = base.pictures;
             // How much of the base stays, and how long it is in all.
             const u32 length = !crowd_ && rng_.below(5) >= 2 * s.kind ? rng_.scaled(room) : rng_.within(room / 2, room),
                 same = rng_.within(0, length);
@@ -501,8 +640,12 @@ private:
             one.sample[4] = rng_.below(50); }
         if (one.salt == 0 || rng_.once_in(5)) one.salt = rng_.below(s.salts) * 0x100000001ull;
         ++made_;
-        // What a request goes on from may have the token of an image's rows. Nobody may send it, but most should run.
-        if (!rng_.once_in(10)) for (u32 &token : one.prompt) if (token == kImage) token = 3;
+        show_pictures(one);
+        // What a request goes on from may have the token of an image's rows. Nobody may send it elsewhere, but most should
+        // run.
+        if (!rng_.once_in(10)) {
+            for (u32 at = 0; at < one.prompt.size(); ++at) if (one.prompt[at] == kImage && !has_picture(one, at)) one.prompt[at] = 3;
+        }
         submit(std::move(one));
     }
 
@@ -511,12 +654,27 @@ private:
         const u32 room = std::min(s.longest, s.pages);
         // These could never run.
         bool possible = !one.prompt.empty() && one.most > 0 && one.prompt.size() + one.most <= room;
-        for (u32 token : one.prompt) possible &= token < kVocabulary && token != kImage;
+        for (u32 at = 0; at < one.prompt.size(); ++at) possible &= one.prompt[at] < kVocabulary
+            && (one.prompt[at] == kImage) == has_picture(one, at);
         List event{0, one.most, one.has_stop, one.has_stop ? one.stop : 0};
         event.insert(event.end(), one.sample.begin(), one.sample.end());
         event.push_back((u32)one.salt);
         event.push_back(one.salt >> 32);
         put(event, one.prompt);
+        event.push_back(one.pictures.size());
+        // Now and then one of them is wrong.
+        const u32 wrong = !one.pictures.empty() && rng_.once_in(30) ? rng_.below(one.pictures.size()) : ~0u;
+        possible &= wrong == ~0u;
+        for (u32 at = 0; at < one.pictures.size(); ++at) {
+            const Shot &shot = shots_[one.pictures[at].shot];
+            const u32 how = at == wrong ? rng_.within(1, 6) : 0;
+            List patches = shot.patches;
+            if (how == 1) patches[rng_.below(patches.size())] = 0x7f800000 | rng_.below(2);
+            if (how == 2) patches.pop_back();
+            event.insert(event.end(), {how == 3 ? (u32)one.prompt.size() : one.pictures[at].start,
+                how == 4 ? shot.rows - 1 : shot.rows, how == 5 ? 0 : shot.high, how == 6 ? kSide + 1 : shot.wide, shot.key});
+            put(event, patches);
+        }
         engine_.send(event);
         const List heard = engine_.receive();
         const bool taken = heard.at(0) == 1;
@@ -525,16 +683,21 @@ private:
         fail_unless(taken == possible, taken ? "a request that can never run was taken"
             : text("a request with %zu tokens and %u more was refused", one.prompt.size(), one.most));
         ++counts_.requests;
-        for (u32 token : one.prompt) if (token == kImage) { ++counts_.unfit; break; }
+        counts_.pictured += !one.pictures.empty();
+        counts_.unlike += wrong != ~0u;
+        for (u32 at = 0; at < one.prompt.size(); ++at) if (one.prompt[at] == kImage && !has_picture(one, at)) {
+            ++counts_.unfit;
+            break;
+        }
         if (!taken) { ++counts_.refused; news(heard, 1); return; }
-        compute(one, s.words, s.image);
+        compute(one, shots_, s.words, s.image);
         one.entered = true;
         one.id = heard.at(1) | (u64)heard.at(2) << 32;
         fail_unless(ids_.emplace(one.id, all_.size() + 1).second, "two requests with a number");
         // Each turn makes a token of each request or a chunk, and what comes before a request's first turn has a bound
         // too.
         const u64 least = std::max(1u, std::min(s.chunk, 512u));
-        bound_ += 40 + 6 * (one.most + one.prompt.size() / least);
+        bound_ += 40 + 6 * (one.most + one.prompt.size() / least) + 12 * one.pictures.size();
         one.alone = living_ == 0;
         for (Request &other : all_) other.alone &= other.done;
         all_.push_back(one);
@@ -645,7 +808,10 @@ private:
         const bool goes_on = last != chunks_.end() && last->second == std::pair(which, part.from);
         std::map<u32, List> &told = ahead_[part.slot];
         const bool is_there = told.count(part.from);
-        fail_unless(!goes_on || is_there || whole <= set_.shorts || std::min(whole - part.from, set_.chunk) < 128,
+        // A row looks up something for the three tokens before it too. After a chunk of fewer rows some of these have run
+        // before it, and an order with such tokens would say what the slot has.
+        const bool is_near = chunk_rows_[part.slot] < 3;
+        fail_unless(!goes_on || is_there || is_near || whole <= set_.shorts || std::min(whole - part.from, set_.chunk) < 128,
             text("request %u goes on at %u, and the movers weren't told", which, part.from));
         if (is_there) {
             const List &tokens = told[part.from];
@@ -659,6 +825,7 @@ private:
         }
         told.erase(told.begin(), told.upper_bound(part.from));
         chunks_[part.slot] = {which, end};
+        chunk_rows_[part.slot] = part.tokens.size();
     }
 
     void begin_slot(u32 slot) {
@@ -724,7 +891,7 @@ private:
     void obey(const List &order) {
         ++orders_;
         if (loud) show(order);
-        if (order[0] == kRun) count_writers(order);
+        if (order[0] == kRun) { count_writers(order); ran_last_ = orders_; }
         // Whoever runs gets on, however often others ask for memory in vain.
         bool runs = false;
         for (const Request &one : all_) runs |= one.ran > 0 && !one.done;
@@ -752,6 +919,8 @@ private:
         if (order[0] == kDraft) spoil(answer);
         full_ += answer[0] == kFull;
         if (loud && answer[0] == kFull) printf("   no memory: some rank has %" PRIu64 " MiB\n", ring_.least());
+        if (order[0] == kLook) { no_look_ = answer[0] == kFull; counts_.no_look += no_look_; }
+        if (order[0] == kDrop) no_look_ = false;
         if (order[0] == kMap) { ++(answer[0] == kFull ? counts_.full : counts_.maps); }
         if (order[0] == kUnmap) ++counts_.unmaps;
         if (loud && answer[0] == kTokens && answer[2] > 0) {
@@ -816,6 +985,8 @@ private:
         Words from(heard);
         from.at = at;
         const bool begins = from.one() != 0;
+        const u32 patches = from.one();
+        const u64 waiting = patches_ = patches | (u64)from.one() << 32;
         bool is_first = false;
         for (u32 left = from.one(); left > 0; --left) {
             const u32 low = from.one();
@@ -848,11 +1019,13 @@ private:
             else if (end == 3) fail_unless(one.cancelled, text("request %u ends as if nobody wanted it", which));
             else if (end == 5) fail_unless(one.bad, text("request %u ends with an error, and all its rows had numbers",
                 which));
+            else if (end == 4 && no_album(one)) ++counts_.no_album;
             else if (end == 4) { check_refused(one, which); ++counts_.no_memory; }
             else throw Failure{text("request %u ends with %u", which, end)};
             fail_unless(end >= 3 || !one.bad, text("request %u goes on after a row without numbers",
                 which));
             one.done = true;
+            one.over = orders_;
             one.end = end;
             if (end == 5) bar(which);
             for (u32 slot = 0; slot < kSlots; ++slot) {
@@ -865,6 +1038,12 @@ private:
             ++counts_.ends[end];
         }
         from.end();
+        // The patches of pictures that the movers don't have yet. Those of a request that has ended go before the next
+        // pass.
+        u64 most = 0;
+        for (const Request &one : all_) if (!one.done || one.over >= ran_last_) for (const Placed &each : one.pictures) most += 4 * shots_[each.shot].patches.size();
+        fail_unless(waiting <= most, text("the engine has %" PRIu64 " bytes of patches, and its requests have %" PRIu64,
+            waiting, most));
         fail_unless(begins == is_first, text("the news have %s first token, and the engine says otherwise", is_first ? "a" : "no"));
         counts_.firsts += is_first;
     }
@@ -959,6 +1138,16 @@ private:
         fail_unless(!seen.unusual || seen.work.kind == kDecode,
             text("request %u begins with entries of request %u from "
             "other kernels than a whole chunk's", which, seen.unusual));
+        fail_unless(!seen.unlike || seen.work.kind == kDecode,
+            text("request %u begins with entries of request %u, and only one of them has a picture in that chunk", which,
+            seen.unlike));
+        if (seen.work.kind != kDecode && seen.part.rows() > kLong && set_.chunk > kLong) {
+            for (u32 row = seen.part.from; row < length; row = (row / set_.chunk + 1) * set_.chunk) {
+                fail_unless(is_shown(one, row) == seen.as_shown, text("request %u runs %u rows from %u on %s a picture, and "
+                    "alone it has %s in the chunk of row %u", which, seen.part.rows(), seen.part.from, seen.as_shown ? "with"
+                    : "without", seen.as_shown ? "none" : "one", row));
+            }
+        }
         one.struck |= seen.struck;
         counts_.rows += seen.part.rows();
         if (seen.part.from < one.prompt.size()) one.ran += std::min<u32>(length, one.prompt.size()) - seen.part.from;
@@ -1003,8 +1192,10 @@ private:
     static void show(const List &order) {
         static const char *names[] = {"?", "Load", "Map", "Unmap", "Warm", "Run", "Draft", "Shorten", "Fork", "Join",
             "Keep", "Restore", "Forget", "Reset", "Replay", "Choose", "Ahead", "Stop"};
-        printf(" %s", names[order[0] <= 17 ? order[0] : 0]);
-        for (size_t at = 2; at < order.size() && at < 80; ++at) printf(" %d", (int)order[at]);
+        static const char *shown[] = {"Look", "Place", "Drop"};
+        const bool has_picture = kLook <= order[0] && order[0] <= kDrop;
+        printf(" %s", has_picture ? shown[order[0] - kLook] : names[order[0] <= 17 ? order[0] : 0]);
+        for (size_t at = 2; at < order.size() && at < (order[0] == kLook ? 6 : 80); ++at) printf(" %d", (int)order[at]);
         printf("\n");
     }
 
@@ -1018,13 +1209,19 @@ private:
         counts_.keeps += first.keeps;
         counts_.restores += first.restores;
         counts_.replays += first.replays;
+        counts_.looks += first.looks;
+        counts_.places += first.places;
+        counts_.drops += first.drops;
+        counts_.shows += first.with_one;
+        counts_.like_shows += first.like_one;
         counts_.most_orders = std::max(counts_.most_orders, (double)orders_ / bound_);
     }
 };
 
 int main(int count, char **words) {
     if (count < 5) {
-        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run\n",
+        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown] "
+            "./drive_run\n",
             words[0]);
         return 2;
     }
@@ -1114,6 +1311,10 @@ int main(int count, char **words) {
     printf("%" PRIu64 " times the movers were told of a prompt's next chunk, and of %" PRIu64 " rows that ran; %" PRIu64
         " times of another prompt's first one, and of %" PRIu64 " rows, but %" PRIu64 " times another prompt ran\n",
         counts.told, counts.told_rows, counts.guessed, counts.guessed_rows, counts.wrong);
+    printf("%" PRIu64 " prompts with pictures, and %" PRIu64 " of them with a wrong one; %" PRIu64 " pictures for the movers, "
+        "%" PRIu64 " places, %" PRIu64 " went, %" PRIu64 " times there was no memory, and %" PRIu64 " requests were refused for "
+        "it; %" PRIu64 " chunks had one, and %" PRIu64 " ran like these\n", counts.pictured, counts.unlike, counts.looks,
+        counts.places, counts.drops, counts.no_look, counts.no_album, counts.shows, counts.like_shows);
     printf("at most %.2f of the orders that are allowed, and %" PRIu64 " between two passes\n", counts.most_orders,
            counts.between);
     if (!broken.empty()) {

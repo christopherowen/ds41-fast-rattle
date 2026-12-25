@@ -16,7 +16,7 @@ from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, no-number, obeys-sweep, one-swept, some-number,
     without as less
 from Rattle.begin.specs use
-    At_checkpoint, Begins, Begins_well, Continues, Fits, Fits_slot, Lends, Numbered, Of_slot, Placed, Sound,
+    At_checkpoint, Begins, Begins_well, Continues, Fits, Runs_alike, Fits_slot, Lends, Numbered, Of_slot, Placed, Sound,
     Waits_well, all_starts,
     begun, cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used,
     left_over, lender,
@@ -27,6 +27,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.resume.specs use Knows, Reuses
 from Rattle.resume.specs.Checkpoint use Goes, last_start
 from Rattle.resume.types use Engine as Rules, Piece
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.orders.types use Order
 from Rattle.serve.specs use
     Stays_or_goes, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
@@ -348,9 +349,13 @@ fewer-known knows fewer position below = knows position (omega only (below, fewe
 
 -- The next chunk doesn't go past the prompt's end.
 pub ends-inside : {rules : Rules} {prompt tokens known first : ℕ} {as_full : Bool}
-    → Continues rules prompt tokens known first as_full → first ≤ prompt - tokens
+    → Runs_alike rules prompt tokens known first as_full → first ≤ prompt - tokens
 ends-inside (inl (_, none, _)) = omega only none
-ends-inside {rules} {prompt} {tokens} {first} (inr (some, goes, _)) = elim (which (ltb 1024 (prompt - tokens))) [
+ends-inside (inr (_, _, inside, _)) = inside
+
+text-ends : {rules : Rules} {prompt tokens known first : ℕ} {as_full : Bool} → tokens < prompt
+    → Goes rules prompt tokens known (record { first = first; as_full = as_full }) → first ≤ prompt - tokens
+text-ends {rules} {prompt} {tokens} {first} some goes = elim (which (ltb 1024 (prompt - tokens))) [
   | inl is ↦ (goes.long (grind only is)).first_fits.1
   | inr is ↦
       let short = goes.short (grind only is) in
@@ -360,6 +365,12 @@ ends-inside {rules} {prompt} {tokens} {first} (inr (some, goes, _)) = elim (whic
         | inr past ↦ omega only (short.first_after (grind only past))
       ]
 ]
+
+pub runs-alike : {rules : Rules} (marks : List Mark) {prompt tokens known first : ℕ} {as_full : Bool}
+    → Continues rules marks prompt tokens known first as_full → Runs_alike rules prompt tokens known first as_full
+runs-alike _ (inl whole) = inl whole
+runs-alike [] (inr (some, goes, alike)) = inr (some, goes.known, text-ends some goes, alike)
+runs-alike (_ ∷ _) (inr (some, (_, _, goes, _), alike)) = inr (some, goes.known, goes.fine.fits.1, alike)
 
 mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is_job : job_of slot engine ≡ Some job)
     (same_prompt : job.prompt ≡ prompt) (ended : is_kept slot engine ≡ true → job_of slot engine ≡ None)

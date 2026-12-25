@@ -12,9 +12,17 @@ Each rank runs two processes, and rank 0 a third one.
 | `mover` | Rust | Drives the GPU, the ring and the disk ([mover/README.md](../mover/README.md)) |
 | `pictures`, on rank 0 | Rust | Reads the pixels of images |
 
-They talk through pipes. A small script starts them and connects the pipes. If one of them ends, the others see the end
-of a pipe and end too. Then the script starts all ranks again. Nothing of the GPU's memory outlives its mover, so all
-prompts begin anew after that.
+They talk through pipes. A small script starts them and connects the pipes. If the engine or a mover ends, the others see
+the end of a pipe and end too. Then the script starts all ranks again. Nothing of the GPU's memory outlives its mover, so
+all prompts begin anew after that.
+
+`pictures` only runs if rank 0's pack has the image model. If it ends, the engine goes on without it. Requests with images
+get an error from then on, and all others are answered as before.
+
+| File of the engine | To or from |
+| :--- | :--- |
+| 3, 4 | orders to the mover, and its answers |
+| 5, 6 | images to `pictures`, and their patches. Only rank 0 has them, and only with `--sees 1` |
 
 ## One order at a time
 
@@ -87,8 +95,8 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 
 ## What an engine knows
 
-`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
-for plain text. Branches, grammars and images aren't in it yet.
+`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. Branches and
+grammars aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -212,7 +220,7 @@ movers get the same words.
 | :--- | :--- | :--- | :--- |
 | 40 | `Look` | the picture's number, its rows of patches, its columns of patches, word* | `Done`, or `Full` |
 | 41 | `Place` | slot, position of the picture's first row, the picture's number | `Done` |
-| 42 | `Drop` | number* | `Done` |
+| 42 | `Discard` | number* | `Done` |
 
 The list of `Look` is the answer of `pictures`: 588 words for each patch, the bits of an `f32`, one row of patches after
 the other. `images::plan` has the two counts. `H` and `W` are a third of them, rounded up. The picture fills
@@ -222,14 +230,40 @@ the other. `images::plan` has the two counts. `H` and `W` are a third of them, r
 each other before they start, so all of them say `Full`, or none, and then the number is still free. A picture takes
 10,240 bytes for each of its rows, on each rank. While the image model runs, nothing else does.
 
-A place holds until all of its rows have run. Then the mover forgets it. A chunk that begins or ends within a picture
-takes the rows that it has, so a place needs no first row and no count.
+### From a request to its pictures
+
+A request with images goes through these steps on rank 0, and all others go on meanwhile:
+
+1. `intake` takes the images out of the request and makes a draft of the prompt. `desk` keeps the draft.
+2. `looks` plans each image (`images`): its size, its patches and its rows. If a file can't be an image, or if there is no
+   memory for all patches, the client hears it now.
+3. `looks` gives the files to `pictures`, one at a time, in the order of the requests. The same file twice in one request
+   is read once. While it writes a file into the pipe, it also hashes it (`gallery::key`).
+4. When a request has all of its pictures, the prompt is finished with their real sizes, and `Drive::enter` takes it. It
+   refuses a prompt whose rows for images aren't exactly those of its pictures.
+5. Before the first chunk that shows a picture, `drive` sends `Look`, unless the ranks still have that picture from another
+   request, and `Place`.
+
+It is proved for steps 3 and 4 that every request gets the pictures of its own files, all of them, in the order in which it
+shows them, whoever else comes, leaves or waits meanwhile (`looks/specs/Queue.antt`). Every byte of a file goes to
+`pictures` once and in order, and an answer counts only for the file that was sent last (`looks/specs/Turns.antt`). A
+picture is told apart by the SHA-256 of its file there, and that is also how `drive` finds one that the ranks still have.
+For step 5, the number of a `Look` is free, and `drive` keeps it with the key of the very picture whose patches the order
+has (`Remembers` in `drive/specs/Pictures.antt`).
+
+Rank 0 runs the image model in four parts, and tells the others after each of them that it is still there. The ranks wait
+only some seconds for each other. Then each rank gets a quarter of the rows from rank 0 (`Ring::swap`), and all quarters
+go to all (`Ring::gather_from`), so that no cable carries more than its share.
+
+A place holds until all of its rows have run through all layers. Then the mover forgets it. A chunk that begins or ends
+within a picture takes the rows that it has, so a place needs no first row and no count. A pass that shows a picture has
+one part only, as in ds41-fast.
 
 | Limit | Value | Who looks |
 | :--- | :--- | :--- |
 | Rows and columns of patches | 1 to 3072 each | both |
 | Rows of the prompt for a picture | up to 1024 | both |
-| Places of a slot that haven't run | 16, with up to 4096 rows | both |
+| Places of a slot that haven't run | 32, with up to 16,384 rows, as many as a prompt may have | both |
 | All pictures together | 256 MiB (`images::MOST_HELD`) | only the engine |
 
 These are refused, and a refused order ends the mover:
@@ -238,8 +272,8 @@ These are refused, and a refused order ends the mover:
 | :--- | :--- |
 | `Look` | The number has a picture. Its sides are past a limit. The list has another length than they say, or a number that is infinite or none |
 | `Place` | There is no such picture. The slot has a place that ends after the position. All of the picture's rows are before the slot's length, or its last one is past the longest text. The slot would have too many places or rows. It has open drafts or branches, or a chunk that has stopped |
-| `Drop` | A number has no picture, or is there twice, or the list is empty. A slot still has a place with that picture |
-| `Run` | A row that a place covers has another token than 129264. The pass is for slots that write, and one has a place, or the first word has the bit 2. It has that bit, and a place covers one of the rows |
+| `Discard` | A number has no picture, or is there twice, or the list is empty. A slot still has a place with that picture |
+| `Run` | A row that a place covers has another token than 129264. The pass is for slots that write, and one has a place, or the first word has the bit 2. It has that bit, and a place covers one of the rows. It has several parts, and a place covers a row |
 
 What the orders about slots do with places:
 
@@ -259,10 +293,11 @@ The first word of `Run` has two bits now. 1 stays what it was: the kernels for m
 picture were in it. The engine sets that where ds41-fast does (`chunk_vision_class` in
 `include/ds41_prefix_image.hpp`): the request reuses a prefix, the chunk has more than 1024 rows and none of a picture,
 and some picture of the prompt is in the same stretch of positions. A stretch is as long as the longest chunk, and the
-first one begins at 0. The kernels are then those that computed these rows the first time.
+first one begins at 0. The kernels are then those that computed these rows the first time. The rest of a chunk that has
+stopped runs as its first layers did, whatever this bit says then.
 
 ds41-fast keeps the rows of recent pictures in the memory of rank 0's host. The mover needs nothing for that: the engine
-sends `Drop` later, and gives the same number to `Place` again.
+sends `Discard` later, and gives the same number to `Place` again.
 
 ## The memory of the pages
 

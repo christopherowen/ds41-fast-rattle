@@ -1,13 +1,14 @@
 -- When rank 0 is idle, its own mover has the slabs that the orders say.
 
 from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.crew.crate.proofs.History use IsLook
 from Rattle.crew.crate.proofs.OneAtATime use quiet
 from Rattle.crew.crate.proofs.SameSlabs use Memory, undone
 from Rattle.crew.specs.History use
     AreNew, IsNew, RootMet, all_done, does, if_done, is_own, root_changes, root_has_after, root_history, root_meets, sends,
     undoes_in
 from Rattle.crew.specs.Root use
-    all_in, any_full, closes, counts, did_of, ends, fails, gives_in, goes_on, has_room_for, hears_in, is_full, may_come,
+    all_full, all_in, any_full, closes, counts, did_of, ends, fails, gives_in, goes_on, has_room_for, hears_in, is_full, may_come,
     misses, nobody, own_in, settles, undoes, waits
 from Rattle.crew.types use
     reply-Did as Did, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root,
@@ -41,12 +42,16 @@ in_hand _ = []
 abbrev IsMap : Order → Type 0
 IsMap order = (slabs : List ℕ) × (order ≡ Order.Map slabs)
 
+-- What there can be no memory for.
+abbrev Lacks : Order → Type 0
+Lacks order = IsMap order ⊎ IsLook order
+
 abbrev IsUnmap : Order → Type 0
 IsUnmap order = (slabs : List ℕ) × (order ≡ Order.Unmap slabs)
 
 -- What is always so.
 abbrev Sound : (order : Order) (own : Option Answer) (back : Bool) → Type 0
-Sound order own back = (own_full own ≡ true → IsMap order) × (back ≡ true → IsUnmap order)
+Sound order own back = (own_full own ≡ true → Lacks order) × (back ≡ true → IsUnmap order)
 
 abbrev pub IsSound : Phase → Type 0
 IsSound (Phase.Waiting round) = Sound round.order round.own round.back
@@ -81,12 +86,9 @@ if_so : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (te
 if_so _ true one _ = one refl
 if_so _ false _ other = other refl
 
-both : {order : Order} → IsMap order → IsUnmap order → ⊥
-both (_, is_map) (_, is_unmap) = grind only (is_map, is_unmap)
-
-not_map : (order : Order) → (IsMap order) ⊎ ((now : Root) (own_is_full : Bool) → undoes now order own_is_full ≡ fails now 0)
-not_map (Order.Map slabs) = inl (slabs, refl)
-not_map order = inr (λ now own_is_full. grind)
+both : {order : Order} → Lacks order → IsUnmap order → ⊥
+both (inl (_, is_map)) (_, is_unmap) = grind only (is_map, is_unmap)
+both (inr (_, _, _, _, is_look)) (_, is_unmap) = grind only (is_look, is_unmap)
 
 fails_right : (before : List Order) (me : Root) (rank : ℕ) (later : List RootMet) (has : Memory)
     → Then before (undoes_in (fails me rank)) later has
@@ -110,12 +112,14 @@ undo_right now (Order.Map slabs) true later has rest =
 undo_right now (Order.Map slabs) false later has rest =
     if_so (λ (outcome : News × Root). Then [] (undoes_in outcome) later has) (message_fits (Order.Unmap slabs))
       (λ _. rest _ has ((λ is. absurd (grind only is)), λ _. (slabs, refl))) (λ _. fails_right [] now 0 later has)
-undo_right now order own_is_full later has _ =
-    elim (not_map order) [
-      | inl (_, is_map) ↦ absurd (grind only is_map)
-      | inr fails_so ↦ subst (λ (outcome : News × Root). Then (cond own_is_full [ order ] []) (undoes_in outcome) later has)
-          (sym (fails_so now own_is_full)) (fails_right _ now 0 later has)
-    ]
+-- All ranks go on without the picture, and it has no slabs.
+undo_right now (Order.Look number high wide patches) true later has rest =
+    if_so (λ (outcome : News × Root). Then [ Order.Look number high wide patches ] (undoes_in outcome) later has)
+      (all_full now.replies)
+      (λ _ idle are_new. rest (record now { phase = Phase.Idle }) has tt idle are_new.1)
+      (λ _. fails_right [ Order.Look number high wide patches ] now 0 later has)
+undo_right now (Order.Look _ _ _ _) false later has _ = fails_right [] now 0 later has
+undo_right now order own_is_full later has _ = fails_right (cond own_is_full [ order ] []) now 0 later has
 
 ends_or_idle : (order : Order) → (goes_on order ≡ Phase.Ended) ⊎ (goes_on order ≡ Phase.Idle)
 ends_or_idle Order.Stop = inl refl
@@ -146,11 +150,12 @@ settle_right now order (some own) false later has sound rest =
             ])))
       (λ _. rest (record now { phase = waits order (some own) false }) has sound)
 
-map_if_full : (order : Order) (did : Did) → counts order did ≡ true → is_full did ≡ true → IsMap order
-map_if_full (Order.Map slabs) _ _ _ = (slabs, refl)
-map_if_full order Did.Full may _ = absurd (grind only may)
-map_if_full order Did.Done _ full = absurd (grind only full)
-map_if_full order Did.Failed _ full = absurd (grind only full)
+lacks_if_full : (order : Order) (did : Did) → counts order did ≡ true → is_full did ≡ true → Lacks order
+lacks_if_full (Order.Map slabs) _ _ _ = inl (slabs, refl)
+lacks_if_full (Order.Look number high wide patches) _ _ _ = inr (number, high, wide, patches, refl)
+lacks_if_full order Did.Full may _ = absurd (grind only may)
+lacks_if_full order Did.Done _ full = absurd (grind only full)
+lacks_if_full order Did.Failed _ full = absurd (grind only full)
 
 -- Its answer says whether the order that it has in hand is done.
 abbrev Answered : (order : Order) (answer : Answer) → Story → List RootMet → Memory → Type 0
@@ -177,7 +182,7 @@ own_settles now order (Answer.Experts experts) back later has _ unmaps rest = λ
     settle_right now order (some (Answer.Experts experts)) back later (does order has)
       ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
 own_settles now order Answer.Full back later has may unmaps rest =
-    settle_right now order (some Answer.Full) back later has ((λ full. map_if_full order Did.Full may full), unmaps) rest
+    settle_right now order (some Answer.Full) back later has ((λ full. lacks_if_full order Did.Full may full), unmaps) rest
 own_settles _ _ (Answer.Failed _) _ _ _ may _ _ = absurd (grind only may)
 
 own_right : (me : Root) (phase : Phase) (answer : Answer) (later : List RootMet) (has : Memory) → IsSound phase → Later later

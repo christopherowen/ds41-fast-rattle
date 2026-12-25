@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.gallery.crate.proofs.Kinds use
-    begins-at, compare, div-up, fine-kinds, floor-is, its-number, matched-less, matched-long, matched-short, matched-step, no-marks,
-    same-rows
+    begins-at, compare, div-up, fine-alike, fine-kinds, floor-is, its-number, matched-less, matched-long, matched-short, matched-step, no-marks,
+    right-kind, same-rows
 from Rattle.gallery.crate.proofs.Lists use
     at-more, at-set, bytes-have, count-length, count-set, eldest-is, eldest-step, none-kept, place-step, read-is, same-step
 from Rattle.digest.specs use Holds
@@ -12,10 +12,10 @@ from Rattle.gallery.crate.proofs.Promises use
 from Rattle.gallery.crate.proofs.States use
     count-emptied, evicted-done, evicted-keeps, evicted-next, leaving-there, nothing-left, oldest-there, entered-held, sane-emptied, sane-filled, sane-more, sane-seen, target-more
 from Rattle.gallery.specs use
-    Accounted, Right, Says, admitted, bytes_of, eldest, emptied, entered, entry_place, evicted, all_kinds, features_at, forgotten, given, has_image, is_kept, is_taken, kept_bytes, kept_count, leaving, lost, message, names, need_of, needed, oldest_kept, picture_at,
+    Accounted, Goes, Makes, Right, Says, admitted, bytes_of, eldest, emptied, entered, entry_place, evicted, all_kinds, features_at, forgotten, given, has_image, is_kept, is_taken, kept_bytes, kept_count, leaving, lost, message, names, need_of, needed, oldest_kept, picture_at,
     place_of, room_for, same, target_of, version
 from Rattle.gallery.specs.Sane use Sane
-from Rattle.resume.specs.Checkpoint use IsLong
+from Rattle.resume.specs.Checkpoint use IsLong, all_alike
 from Rattle.gallery.types use cache-Gallery as Gallery, cache-Picture as Picture
 from RattleGenerated.Prelude use None, Some, not, ◌&&◌, ◌||◌
 from native.Bool use ltb
@@ -152,13 +152,17 @@ cache-impl-Gallery-evict-returns-clause-fits it =
       | inr way ↦ grind only (it.end-self, way.if-held-target.is)
     ]
 
-pub key-impl-Key-of-returns : goal.key-impl-Key-of-returns-goal
-key-impl-Key-of-returns it =
+pub key-impl-Making-new-returns : goal.key-impl-Making-new-returns-goal
+key-impl-Making-new-returns it =
     let one = it.update.ensures.value [] it.new-hash.ensures.value in
     let two = it.update-2.ensures.value _ one in
     let three = it.update-3.ensures.value _ two in
-    let four = it.update-4.ensures.value _ three in
-    it.finish.ensures.value _ four ∙ grind (it.len.ensures.value, it.to_le_bytes.ensures.value, append_assoc)
+    subst (Holds _) (grind (it.len.ensures.value, it.to_le_bytes.ensures.value, append_assoc, append-nil)) three
+
+pub key-impl-Making-more-returns : goal.key-impl-Making-more-returns-goal
+key-impl-Making-more-returns it weights before is =
+    subst (λ made. Makes made weights (before ++ it.args.bytes.now)) (sym it.end-self)
+      (subst (Holds it.borrow-update.new) (grind only (append_assoc)) (it.update.ensures.value _ is))
 
 pub key-impl-Key-is-returns-then-hash-hash : goal.key-impl-Key-is-returns-then-hash-hash-goal
 key-impl-Key-is-returns-then-hash-hash it =
@@ -593,6 +597,53 @@ prefix_image-go_on-returns-clause-alike it first is ordered =
               (it.is_fine-3.ensures.value.0 way.if-is_fine-3.is) ordered)
       | inr way ↦ absurd (grind only (is, way.value-is))
     ]
+
+pub prefix_image-go_on-returns-then-is_fine-clause-full : goal.prefix_image-go_on-returns-then-is_fine-clause-full-goal
+prefix_image-go_on-returns-then-is_fine-clause-full it first is =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    let fine = it.is_fine.ensures.value.0 it.if-is_fine.is in
+    subst (λ n. Goes engine it.args.marks.now it.args.prompt it.args.hit it.args.same_class n
+        × all_alike engine it.args.prompt it.args.hit (record { first = n; as_full = false }))
+      (grind only (is))
+      (record { chunk = it.if-chunk-le1024.is; known = omega only it.if-same_class-hit.is; cold_last = last; fine = fine; },
+        fine-alike engine it.args.marks.now it.args.prompt it.args.hit it.rest_of-rest.result it.if-chunk-le1024.is inside last fine)
+
+pub prefix_image-go_on-returns-then-is_fine-2-clause-full : goal.prefix_image-go_on-returns-then-is_fine-2-clause-full-goal
+prefix_image-go_on-returns-then-is_fine-2-clause-full it first is =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    let fine = it.is_fine-2.ensures.value.0 it.if-is_fine-2.is in
+    subst (λ n. Goes engine it.args.marks.now it.args.prompt it.args.hit it.args.same_class n
+        × all_alike engine it.args.prompt it.args.hit (record { first = n; as_full = false }))
+      (grind only (is))
+      (record { chunk = it.if-chunk-le1024.is; known = omega only it.if-same_class-hit.is; cold_last = last; fine = fine; },
+        fine-alike engine it.args.marks.now it.args.prompt it.args.hit it.if-rows-chunk.half it.if-chunk-le1024.is inside last fine)
+
+pub prefix_image-go_on-returns-clause-full : goal.prefix_image-go_on-returns-clause-full-goal
+prefix_image-go_on-returns-clause-full it first is =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    elim it.if-is_fine-3.branch [
+      | inl way ↦
+          let fine = it.is_fine-3.ensures.value.0 way.if-is_fine-3.is in
+          subst (λ n. Goes engine it.args.marks.now it.args.prompt it.args.hit it.args.same_class n
+              × all_alike engine it.args.prompt it.args.hit (record { first = n; as_full = false }))
+            (grind only (is, way.value-is))
+            (record { chunk = it.if-chunk-le1024.is; known = omega only it.if-same_class-hit.is; cold_last = last; fine = fine; },
+              fine-alike engine it.args.marks.now it.args.prompt it.args.hit it.smaller-whole.result it.if-chunk-le1024.is
+              inside last fine)
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
+
+pub prefix_image-is_of_kind-returns-clause-kinds : goal.prefix_image-is_of_kind-returns-clause-kinds-goal
+prefix_image-is_of_kind-returns-clause-kinds it is ordered long row after before =
+    let (some, _) = it.requires in
+    right-kind it.args.marks.now it.args.chunk it.args.low it.args.high row ordered some (omega only long)
+      (it.is_uniform.ensures.value.0 is) after before
 
 pub cache-impl-Gallery-admit-returns-then-with_features-clause-fits : goal.cache-impl-Gallery-admit-returns-then-with_features-clause-fits-goal
 cache-impl-Gallery-admit-returns-then-with_features-clause-fits it =

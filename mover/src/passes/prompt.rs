@@ -41,14 +41,15 @@ pub fn run_for_world(all: &mut Loaded, work: &Work, asked: &[Asked], world_size:
     if all.pass.images().is_some() {
         plan::in_one_batch(&mut halves);
     }
-    let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
+    let Loaded { gpu, weights, slots, pass, layers, engram, pictures, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
     if from == 0 {
         let first = (halves[0].form == Form::Two).then(|| plan::first_batch(rows));
         engram.begin(on, take(&mut slots.fours), halves[0].form, first)?;
         super::embed(on, weights, pass, layers)?;
-        pass.send_images(on.stream, work)?;
+        pass.send_marks(on.stream)?;
+        pictures.show(on, pass, &mut layers.rows.streams)?;
     }
     let top = halves.last().filter(|half| half.layer + 1 == LAYERS);
     let tail = top.map_or(0, |half| half.rows().min(WINDOW));

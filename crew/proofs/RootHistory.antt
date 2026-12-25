@@ -1,10 +1,10 @@
 -- What rank 0 sends, and what its own mover is given.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
-from Rattle.crew.crate.proofs.History use Later, gave_it
+from Rattle.crew.crate.proofs.History use IsLook, Later, gave_it
 from Rattle.crew.specs.History use Deals, RootMet, as_it_is, order_in, root_history, root_meets, sends, undoes_in
 from Rattle.crew.specs.Root use
-    all_in, any_full, counts, did_of, fails, gives_in, goes_on, has_room_for, hears_in, is_full,
+    all_full, all_in, any_full, counts, did_of, fails, gives_in, goes_on, has_room_for, hears_in, is_full,
     may_come, misses, own_in, settles, undoes
 from Rattle.crew.types use
     follower-Phase as OtherPhase, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Round as Round,
@@ -43,9 +43,10 @@ abbrev Fine : (me : Root) → News × Root → Type 0
 Fine me outcome = Steps me (undoes_in outcome)
 
 undoes_or_fails : (me : Root) (order : Order) (own_is_full : Bool)
-    → ((slabs : List ℕ) × (order ≡ Order.Map slabs)) ⊎ (undoes me order own_is_full ≡ fails me 0)
+    → ((slabs : List ℕ) × (order ≡ Order.Map slabs)) ⊎ IsLook order ⊎ (undoes me order own_is_full ≡ fails me 0)
 undoes_or_fails me (Order.Map slabs) own_is_full = inl (slabs, refl)
-undoes_or_fails me order own_is_full = inr grind
+undoes_or_fails me (Order.Look number high wide patches) own_is_full = inr (inl (number, high, wide, patches, refl))
+undoes_or_fails me order own_is_full = inr (inr grind)
 
 goes_on_or_ends : (order : Order) → (goes_on order ≡ Phase.Ended) ⊎ (goes_on order ≡ Phase.Idle)
 goes_on_or_ends Order.Stop = inl refl
@@ -58,7 +59,9 @@ undo_steps me now round waiting own_is_full =
       | inl (slabs, is_map) ↦ subst (λ (order : Order). Fine me (undoes now order own_is_full)) (sym is_map)
           (by_cond (Fine me) (message_fits (Order.Unmap slabs))
             (Steps.gives_back slabs (not own_is_full) waiting is_map refl refl) (Steps.over refl))
-      | inr is ↦ subst (Fine me) (sym is) (Steps.over refl)
+      | inr (inl (_, _, _, _, is_look)) ↦ subst (λ (order : Order). Fine me (undoes now order own_is_full)) (sym is_look)
+          (by_cond (Fine me) (own_is_full && all_full now.replies) (Steps.done waiting refl) (Steps.over refl))
+      | inr (inr is) ↦ subst (Fine me) (sym is) (Steps.over refl)
     ]
 
 settle_steps : (me now : Root) (round : Round) → me.phase ≡ Phase.Waiting round → (own : Option Answer) (back : Bool)

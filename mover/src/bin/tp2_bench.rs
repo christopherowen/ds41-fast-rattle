@@ -484,6 +484,7 @@ fn run() -> Result<()> {
     let t_prefill = Instant::now();
     let prefill_ans = mover.obey(Order::Run {
         as_many: false,
+        as_shown: false,
         asked: vec![Asked { prompt: prompt.len() as u32, sample }],
         work: prefill_words,
     })?;
@@ -523,6 +524,7 @@ fn run() -> Result<()> {
         tables.follow(&words)?;
         let ans = mover.obey(Order::Run {
             as_many: false,
+            as_shown: false,
             asked: vec![Asked { prompt: 0, sample }],
             work: words,
         })?;

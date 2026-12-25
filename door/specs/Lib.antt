@@ -2,8 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
 from Rattle.desk.specs.State use State, view_desk
 from Rattle.desk.specs.Step use waiting
-from Rattle.door.types use Door, Line
+from Rattle.door.types use Door, Eyes, Line
 from Rattle.links.types use wait-Interest as Interest
+from Rattle.looks.specs use waits
+from Rattle.looks.types use Waits
 from RattleGenerated.Prelude use None, Some
 from native.Bool use ltb
 from native.List use length
@@ -17,10 +19,17 @@ heeds desk (line ∷ lines) =
     record { file = line.socket; events = cond (ltb 0 (length (waiting line.number desk.spots))) 5 1; }
       ∷ heeds desk lines
 
+-- The pipe that the program `pictures` needs next: that into it if it gets more, and that out of it if it has to answer.
+abbrev pub looks_at : Eyes → Waits → List Interest
+looks_at _ Waits.Nothing = []
+looks_at eyes Waits.Room = [ record { file = eyes.to; events = 4; } ]
+looks_at eyes Waits.Answer = [ record { file = eyes.from; events = 1; } ]
+
 -- What the program waits for. A new client only counts while there is room for one. Otherwise it would never wait again,
 -- since that client is always there.
 abbrev pub interests : (door : Door) → List Interest
 interests door =
-    heeds (view_desk door.desk) door.lines
+    (heeds (view_desk door.desk) door.lines
       ++ cond (ltb (length door.lines) 8192)
-           (elim door.listener [ Some file ↦ [ record { file = file; events = 1; } ] | None ↦ [] ]) []
+           (elim door.listener [ Some file ↦ [ record { file = file; events = 1; } ] | None ↦ [] ]) [])
+      ++ elim door.eyes [ Some eyes ↦ looks_at eyes (waits door.looks) | None ↦ [] ]

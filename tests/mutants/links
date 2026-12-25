@@ -386,19 +386,14 @@ home.port + rank as u16)
             return Came::Gone;
         }
 ----
-    loop {
-        let answer = linux::recvfrom_no_address(
-=>
-    loop {
-        if !wait(socket, READABLE, deadline) {
             return Came::Late;
-        }
-        let answer = linux::recvfrom_no_address(
+=>
+            return Came::Gone;
 ----
         if answer != AGAIN && answer != INTERRUPTED {
             return Came::Gone;
 =>
-        if answer < 0 && answer != AGAIN && answer != INTERRUPTED {
+        if answer != AGAIN && answer != 0 {
             return Came::Gone;
 ----
         } else if answer != AGAIN && answer != INTERRUPTED {

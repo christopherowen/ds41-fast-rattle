@@ -1,0 +1,334 @@
+//! The pictures of the requests, on their way from the files that the clients send to the numbers that the image model
+//! reads.
+//!
+//! The first bytes of a file say how large its image is. `images` plans the patches from that, and the request is
+//! refused at once if it can't have them. Then the program `pictures` reads the pixels, one file after the other, the
+//! request that came first before all others. This package has the bytes for its pipe and makes sense of those that
+//! come back. `door` moves them.
+//!
+//! The patches of a picture always stay with the key of the same file: `Asking` makes it from the bytes that it gives
+//! to the program, and `Hearing` takes one answer with it. And each request gets the pictures of its own files, all of
+//! them, in the order in which it shows them: `specs.queue` says what each still has to get, and no step changes that but
+//! `done`, which gives it to the first request. So nobody ever sees the picture of another client.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.looks.specs use waits };
+ghost { from Rattle.looks.types use Work };
+ghost { from Rattle.looks.specs.Turns use Answers, Begins, Sends, next_in };
+ghost { from Rattle.looks.specs.Queue use Gets, Kept, asked, entries, hash_of, picked, queue, wanted, without };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from native.List use length };
+ghost { from std.Bool use cond };
+ghost { from std.List use [], map, ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌⊎◌ };
+
+pub mod ask;
+pub mod place;
+pub mod plan;
+
+use ask::{Asking, Heard, Hearing, Shot};
+use images::limits::patch_bytes;
+use plan::{files, reason, File, Wrong};
+use std::mem;
+use std::vec::Vec;
+
+/// A request that waits for its pictures.
+#[derive(Drop)]
+struct Group {
+    number: u64,
+    /// The files that the program hasn't got yet. The first one comes first in the request.
+    left: Vec<File>,
+    /// What came of those before.
+    shots: Vec<Shot>,
+    /// The places of its pictures in the order in which its prompt shows them.
+    order: Vec<usize>,
+    wrong: Option<Wrong>,
+    /// The bytes of all patches, also of those that aren't there yet.
+    needs: u64,
+}
+
+/// What the program does.
+#[derive(Drop)]
+enum Work {
+    Rests,
+    Asks(Asking),
+    Hears(Hearing),
+    /// It has ended, or it has said something that is no answer.
+    Gone,
+}
+
+#[derive(Drop)]
+pub struct Looks {
+    /// The first one came first.
+    groups: Vec<Group>,
+    work: Work,
+    /// The file at work is one of the first group.
+    is_wanted: bool,
+}
+
+/// A request whose pictures are there, in the order in which its prompt shows them, or can't come.
+#[derive(Drop)]
+pub struct Done {
+    pub number: u64,
+    pub shots: Result<Vec<Shot>, Wrong>,
+}
+
+/// What the program's file has to be ready for.
+#[derive(Clone, Copy)]
+pub enum Waits {
+    Nothing,
+    /// `next` has bytes for it.
+    Room,
+    /// It has to say something.
+    Answer,
+}
+
+/// Whether nothing of the group is missing any more. `works` says that one of its files is at work.
+#[total]
+fn is_done(group: &Group, works: bool) -> bool
+    ensures { result ≡ true → group.now.wrong ≡ None → (group.now.left ≡ []) × (works ≡ false) }
+{
+    group.wrong.is_some() || group.left.is_empty() && !works
+}
+
+impl Looks {
+    #[total]
+    pub fn new() -> Looks {
+        Looks { groups: Vec::new(), work: Work::Rests, is_wanted: false }
+    }
+
+    /// A request with this number waits for the pictures of these files now. All others that aren't here any more have
+    /// `held` bytes of patches.
+    #[total]
+    pub fn enter(&mut self, number: u64, those: &[Vec<u8>], order: &[usize], held: u64) -> Result<(), Wrong>
+        ensures {
+            elim result [
+              | Ok _ ↦ queue self.new ≡ queue self.old ++ asked number those.now order.now ∷ []
+              | Err _ ↦ queue self.new ≡ queue self.old
+            ]
+        }
+        ensures turn { Begins self.old.work self.new.work }
+    {
+        if let Work::Gone = &self.work {
+            return Err(gone(0));
+        }
+        let mut held = held;
+        for group in self.groups.as_slice() {
+            held = held.saturating_add(group.needs);
+        }
+        let left = files(those, held)?;
+        let mut needs: u64 = 0;
+        for file in left.as_slice() {
+            needs = needs.saturating_add(patch_bytes(file.grid.rows, file.grid.columns));
+        }
+        let mut all = Vec::new();
+        all.extend_from_copies(order);
+        if self.groups.is_empty() {
+            // The file at work is of nobody who is still here.
+            self.is_wanted = false;
+        }
+        self.groups.push(Group { number, left, shots: Vec::new(), order: all, wrong: None, needs });
+        self.begins();
+        Ok(())
+    }
+
+    /// Nobody waits for this request any more.
+    #[total]
+    pub fn forget(&mut self, number: u64)
+        ensures { queue self.new ≡ without number (queue self.old) }
+        ensures turn { Begins self.old.work self.new.work }
+    {
+        let mut at = 0;
+        while at < self.groups.len() {
+            if self.groups[at].number == number {
+                if at == 0 {
+                    self.is_wanted = false;
+                }
+                self.groups.remove(at);
+                self.begins();
+                return;
+            }
+            at += 1;
+        }
+    }
+
+    /// Gives the program the next file, if it has nothing to do.
+    #[total]
+    fn begins(&mut self)
+        ensures { queue self.new ≡ queue self.old }
+        ensures turn { Begins self.old.work self.new.work }
+    {
+        let Work::Rests = &self.work else {
+            return;
+        };
+        if self.groups.is_empty() || self.groups[0].wrong.is_some() || self.groups[0].left.is_empty() {
+            return;
+        }
+        let File { bytes, size, grid } = self.groups[0].left.remove(0);
+        self.work = Work::Asks(Asking::new(bytes, size, grid));
+        self.is_wanted = true;
+    }
+
+    #[total]
+    pub fn waits(&self) -> Waits
+        ensures { result ≡ waits self.now }
+    {
+        match &self.work {
+            Work::Asks(_) => Waits::Room,
+            Work::Hears(_) => Waits::Answer,
+            _ => Waits::Nothing,
+        }
+    }
+
+    /// The next bytes for the program.
+    #[total]
+    pub fn next(&self) -> &[u8]
+        ensures { result.now ≡ next_in self.now.work }
+    {
+        match &self.work {
+            Work::Asks(asking) => asking.next(),
+            _ => &[],
+        }
+    }
+
+    /// So many bytes of `next` are in its pipe now.
+    #[total]
+    pub fn went(&mut self, count: usize)
+        ensures { queue self.new ≡ queue self.old }
+        ensures turn { count ≤ length (next_in self.old.work) → Sends count self.old.work self.new.work }
+    {
+        match mem::replace(&mut self.work, Work::Rests) {
+            Work::Asks(asking) => {
+                let mut asking = asking;
+                let most = asking.next().len();
+                asking.went(if count < most { count } else { most });
+                self.work = if asking.next().is_empty() { Work::Hears(asking.sent()) } else { Work::Asks(asking) };
+            }
+            work => self.work = work,
+        }
+    }
+
+    /// The program has said this.
+    #[total]
+    pub fn hears(&mut self, part: &[u8])
+        ensures { Kept (queue self.old) (queue self.new) }
+        ensures turn { Answers part.now self.old.work self.new.work }
+    {
+        match mem::replace(&mut self.work, Work::Rests) {
+            Work::Hears(hearing) => match hearing.hears(part) {
+                Heard::More(hearing) => self.work = Work::Hears(hearing),
+                Heard::Shot(shot) => self.settles(Ok(shot)),
+                Heard::Refused(why) => self.settles(Err(reason(why))),
+                Heard::Wrong => self.ends(),
+            },
+            // It has nothing to say now.
+            _ => self.ends(),
+        }
+    }
+
+    /// This came of the file at work, or for this reason nothing.
+    #[total]
+    fn settles(&mut self, came: Result<Shot, Vec<u8>>)
+        ensures {
+            (busy : _) → elim came [ Ok shot ↦ busy ≡ shot.key.hash ∷ [] | Err _ ↦ ⊤ ]
+            → Kept (entries (cond self.old.is_wanted busy []) self.old.groups) (queue self.new)
+        }
+        ensures turn { Begins self.old.work self.new.work }
+    {
+        if self.is_wanted && !self.groups.is_empty() {
+            match came {
+                Ok(shot) => self.groups[0].shots.push(shot),
+                Err(why) => {
+                    let at = self.groups[0].shots.len();
+                    self.groups[0].wrong = Some(Wrong { at, is_full: false, why });
+                }
+            }
+        }
+        self.is_wanted = false;
+        self.begins();
+    }
+
+    /// The program is gone. No request gets a picture any more.
+    #[total]
+    pub fn ends(&mut self)
+        ensures { (busy : _) → Kept (entries (cond self.old.is_wanted busy []) self.old.groups) (queue self.new) }
+        ensures over { self.new.work ≡ Work.Gone }
+    {
+        self.work = Work::Gone;
+        let mut works = mem::replace(&mut self.is_wanted, false);
+        for group in mem::replace(&mut self.groups, Vec::new()) {
+            self.groups.push(given_up(group, works));
+            works = false;
+        }
+    }
+
+    #[total]
+    pub fn is_gone(&self) -> bool {
+        match &self.work {
+            Work::Gone => true,
+            _ => false,
+        }
+    }
+
+    /// The first request that doesn't wait any more.
+    #[total]
+    pub fn done(&mut self) -> Option<Done>
+        ensures { elim result [ Some it ↦ Gets it (queue self.old) (queue self.new) | None ↦ queue self.new ≡ queue self.old ] }
+        ensures turn { Begins self.old.work self.new.work }
+    {
+        if self.groups.is_empty() || !is_done(&self.groups[0], self.is_wanted) {
+            return None;
+        }
+        let Group { number, shots, order, wrong, .. } = self.groups.remove(0);
+        self.is_wanted = false;
+        self.begins();
+        if let Some(wrong) = wrong {
+            return Some(Done { number, shots: Err(wrong) });
+        }
+        Some(Done { number, shots: Ok(sorted(shots, order.as_slice())) })
+    }
+}
+
+/// A group after the program has ended. It keeps its pictures if it has all of them.
+#[total]
+fn given_up(group: Group, works: bool) -> Group
+    ensures {
+        (busy : _) → (result.number ≡ group.number) × (result.order ≡ group.order)
+            × (wanted [] result ≡ wanted (cond works busy []) group ⊎ wanted [] result ≡ None)
+    }
+{
+    if is_done(&group, works) {
+        return group;
+    }
+    let wrong = Some(gone(group.shots.len()));
+    Group { wrong, ..group }
+}
+
+#[total]
+fn gone(at: usize) -> Wrong {
+    let mut why = Vec::new();
+    why.extend_from_copies(b"the program that reads images has ended");
+    Wrong { at, is_full: true, why }
+}
+
+/// The pictures in the order in which they are shown. Each is shown once at most.
+#[total]
+fn sorted(shots: Vec<Shot>, order: &[usize]) -> Vec<Shot>
+    ensures { map hash_of result ≡ picked (map hash_of shots) order.now }
+{
+    let mut left = Vec::new();
+    for shot in shots {
+        left.push(Some(shot));
+    }
+    let mut all = Vec::new();
+    for &at in order {
+        if at < left.len() {
+            if let Some(shot) = left[at].take() {
+                all.push(shot);
+            }
+        }
+    }
+    all
+}

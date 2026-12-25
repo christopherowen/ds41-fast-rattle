@@ -80,7 +80,7 @@ struct FakeSlice {
 struct ActiveReq {
     int32_t slot_id = -1;
     u64 admit_serial = 0, cache_ns_id = 0, cache_salt_id = 0;
-    Tokens prompt;
+    Tokens prompt;     // where all rows of all pictures have the same token
     int32_t prefill_done = 0, resume_first_chunk = 0;
     bool resume_force_class = false, cancelled = false, vision_no_park = false, resume_no_park = false;
     bool live_donor_refused = false;
@@ -88,7 +88,8 @@ struct ActiveReq {
     bool faulted() const { return false; }
     // From here on it's ours.
     u64 id = 0;
-    Tokens text;       // the prompt and the answer
+    Tokens text;       // the prompt and the answer, where each row of a picture is told apart
+    ds41::prefix_image::Marks marks;
     u32 made = 0, most = 0, stop = 0;
     bool has_stop = false;
     ds41::ParkedSlotPrefixManager::ShareLink share_link;
@@ -112,6 +113,7 @@ struct ds41_engine_t {
     ds41::ParkedSlotPrefixManager parked_mgr;
     std::vector<pr::Provenance> slot_resume_prov;
     std::vector<Tokens> slot_history;
+    std::vector<ds41::prefix_image::Marks> slot_images;
     std::vector<std::array<FakeCheckpoint, 2>> slot_checkpoints;
     std::unordered_map<u64, ActiveReq> reqs;
 };
@@ -135,6 +137,22 @@ namespace ds41::prefix_image {
 static pr::CkptGateResult our_gate(int32_t id, int32_t hit, int32_t prompt, int32_t chunk, const pr::Provenance &known,
                                    const pr::DispatchThresholds &limits, const Marks &marks, bool micro) {
     auto r = checkpoint_gate(id, hit, prompt, chunk, known, limits, marks, micro);
+    if (!marks.empty() && hit < prompt) {
+        // Here a chunk only shares its rows with the rest, and not with all others: `tests/prefix_diff.cpp`.
+        if (!r.allowed() && r.verdict != pr::CkptGate::kContinuationClass) return r;
+        const int32_t rows = prompt - hit, rest = rows - (rows - 1) / chunk * chunk, both = chunk + rest;
+        int32_t first = 0;
+        for (int32_t one : {rest, rows < chunk ? rest : both - both / 2, std::min(rows, chunk - hit % chunk)}) {
+            if (first == 0 && pr::continuation_chunks_in_class(rows, one, chunk, pr::dispatch_class(chunk, limits), limits)
+                && continuation_uniform(marks, hit, prompt, one, chunk)) first = one;
+        }
+        other_first += r.allowed() && first && first != r.first_chunk;
+        more_first += first && !r.allowed();
+        if (r.allowed() && !first) { printf("the C++ goes on from a checkpoint, and here nobody would\n"); exit(1); }
+        if (first) r.verdict = pr::CkptGate::kAllow;
+        r.first_chunk = first;
+        return r;
+    }
     // The C++ doesn't look at any checkpoint if its chunks have 1024 rows or fewer.
     if (chunk <= 1024 && hit == prompt && id == 0) ++small_chunks, r.verdict = pr::CkptGate::kAllow;
     if (hit >= prompt || prompt - hit <= 1024) return r;
@@ -163,20 +181,22 @@ struct Way {
 };
 
 // The original's choices, one after the other, as if each of them couldn't be had.
-static int original(ds41_engine_t *engine, const Tokens &prompt, u64 req_salt_id, const List &limits,
+static int original(ds41_engine_t *engine, const Tokens &prompt, const ds41::prefix_image::Marks &img_marks, u64 req_salt_id, const List &limits,
                     std::vector<Way> &ways, int &whole) {
     const u64 req_ns_id = engine->cache_namespace_id;
     const bool req_glp_active = false;
     const int32_t *prompt_tokens = prompt.data();
     const size_t prompt_len = prompt.size();
     const bool prefix_ok = true;
-    const ds41::prefix_image::Marks img_marks;
     struct { u64 request_id = 0; } request, *params = &request;
     auto image_reuse_cap = [&](int32_t slot, int32_t common) {
         const int64_t limit = (size_t)slot < limits.size() ? limits[slot] : 0;
-        ds41::prefix_image::ReuseCap cap;
-        cap.cap = (int32_t)std::min<int64_t>(common, limit);
-        if (cap.cap < common) cap.reason = ds41::prefix_image::Cap::kImage;
+        const ds41::prefix_image::Marks none, &theirs = (size_t)slot < engine->slot_images.size() ? engine->slot_images[slot]
+            : none;
+        const int32_t most = (int32_t)std::min<int64_t>(common, limit);
+        auto cap = ds41::prefix_image::reuse_cap(theirs, img_marks, most, pr::long_lane_chunk(engine->max_prefill_chunk),
+            true);
+        if (cap.cap < common && cap.reason == ds41::prefix_image::Cap::kNone) cap.reason = ds41::prefix_image::Cap::kImage;
         return cap;
     };
 #define checkpoint_gate our_gate
@@ -283,7 +303,36 @@ static u64 mix(u64 a, u64 b) {
     x = (x ^ (x >> 33)) * 0xc4ceb9fe1a85ec53ull;
     return x ^ (x >> 29);
 }
-struct Entry { u64 hash; bool full; };
+struct Entry { u64 hash; bool full, shown; };
+
+// ---- Pictures
+
+// Row 7 of picture 3 is the token 10000 + 3 * 1024 + 7 here. Those that read it only see the token 1023.
+static const int32_t kFirst = 10000, kRows = 1024, kBlind = 1023;
+struct Shot { int32_t rows; u32 high, wide; };
+static int32_t blind(int32_t token) { return token >= kFirst ? kBlind : token; }
+static Tokens blind(Tokens text) { for (int32_t &token : text) token = blind(token); return text; }
+// The pictures of a prompt. Where one isn't whole any more, there are other tokens then.
+static ds41::prefix_image::Marks marks_in(Tokens &text, const std::vector<Shot> &shots) {
+    ds41::prefix_image::Marks marks;
+    for (size_t at = 0; at < text.size();) {
+        if (text[at] < kFirst) { ++at; continue; }
+        const int32_t which = (text[at] - kFirst) / kRows, first = kFirst + which * kRows;
+        int32_t rows = 0;
+        while (at + rows < text.size() && text[at + rows] == first + rows && rows < shots[which].rows) ++rows;
+        if (rows < shots[which].rows) { text[at] = text[at] % 1000; ++at; continue; }
+        ds41::prefix_image::ImageMark one{(int32_t)at, rows, shots[which].high, shots[which].wide, {}};
+        one.id[0] = which + 1;
+        marks.push_back(one);
+        at += rows;
+    }
+    return marks;
+}
+static void put(List &message, const ds41::prefix_image::Marks &marks) {
+    message.push_back(marks.size());
+    for (const auto &one : marks) message.insert(message.end(), {(u32)one.start, (u32)one.len, one.n_vit_h, one.n_vit_w,
+        (u32)one.id[0]});
+}
 struct Past { u32 held, runs, salt, known, kept, again, until, as_full, reads, waits; };
 
 int main(int argc, char **argv) {
@@ -308,6 +357,16 @@ int main(int argc, char **argv) {
     limits.kernel_min_m = below(3) ? 1025 : 1025 + below(3000);
     engine.slot_resume_prov.resize(slots);
     engine.slot_history.resize(slots);
+    engine.slot_images.resize(slots);
+    // The text of each slot, where each row of a picture is told apart.
+    std::vector<Tokens> truth(slots);
+    // Some of the pictures have as many rows as another one.
+    std::vector<Shot> shots;
+    for (u32 left = 1 + below(6); left; --left) {
+        shots.push_back(shots.size() && below(2) ? shots.back()
+            : Shot{(int32_t)(4 + below(below(2) ? 60 : kRows - 3)), 1 + below(90), 1 + below(90)});
+    }
+    long pictured = 0, pictures = 0;
     engine.slot_checkpoints.resize(slots);
     engine.tp4_runtime.pool.armed.resize(slots);
     engine.tp4_runtime.pool.held = engine.slot_history.data();
@@ -334,10 +393,11 @@ int main(int argc, char **argv) {
     auto say = [&](const char *what, u64 id) {
         if (wrong++ < 8) printf("step %ld, request %lu: %s\n", steps, id, what);
     };
-    // Whether a prompt that reuses nothing has a full chunk's kernels here.
-    auto alike = [&](u32 prompt, u32 at) {
+    // Whether a prompt that reuses nothing has a full chunk's kernels here. A short chunk doesn't if the prompt has
+    // pictures.
+    auto alike = [&](u32 prompt, bool pictured, u32 at) {
         const u32 start = at / chunk * chunk, rows = std::min(chunk, prompt - start);
-        return rows <= 1024 || same_class(rows, chunk, limits);
+        return rows <= 1024 ? !pictured : same_class(rows, chunk, limits);
     };
     auto slot_request = [&](u32 slot) -> ActiveReq * {
         for (auto &one : engine.reqs) if (one.second.slot_id == (int)slot) return &one.second;
@@ -381,7 +441,7 @@ int main(int argc, char **argv) {
             } else if (kind == 6) {
                 ActiveReq *one = slot_request(slot);
                 if (!one || a + 3 != (u32)one->again ||
-                    b != ((u32)one->text[a] << 20 | one->text[a + 1] << 10 | one->text[a + 2]))
+                    b != ((u32)blind(one->text[a]) << 20 | blind(one->text[a + 1]) << 10 | blind(one->text[a + 2])))
                     say("other tokens before the rows that run again", slot);
             } else if (kind == 5) {
                 if (!whole || (int)slot != whole_slot || state[slot] != *whole) say("samples after another text", slot);
@@ -410,6 +470,8 @@ int main(int argc, char **argv) {
         donor[slot] = -1;
         engine.slot_resume_prov[slot].reset();
         engine.slot_history[slot].clear();
+        engine.slot_images[slot].clear();
+        truth[slot].clear();
         engine.slot_checkpoints[slot] = {};
         engine.tp4_runtime.pool.armed[slot] = false;
         entries[slot].clear();
@@ -480,7 +542,7 @@ int main(int argc, char **argv) {
             }
             if (points.count(slot) != (kept > 0)) say("the mover has another checkpoint", slot);
             if (kept && points.count(slot)) {
-                const Tokens &text = one ? one->text : engine.slot_history[slot], &point = points[slot];
+                const Tokens &text = one ? one->text : truth[slot], &point = points[slot];
                 if (point.size() != kept ||
                     !std::equal(point.begin(), point.end(), text.begin())) say("a checkpoint of another text", slot);
             }
@@ -534,9 +596,9 @@ int main(int argc, char **argv) {
                        limits.sp_min_m, limits.pp_min_m, limits.kernel_min_m);
                 for (u32 s = 0; s < slots; ++s) {
                     const ActiveReq *q = slot_request(s);
-                    const Tokens &text = q ? q->text : engine.slot_history[s];
+                    const Tokens &text = q ? q->text : truth[s];
                     size_t same = 0;
-                    while (same < text.size() && same < one.prompt.size() && text[same] == one.prompt[same]) ++same;
+                    while (same < text.size() && same < one.prompt.size() && text[same] == one.text[same]) ++same;
                     printf("  slot %u: %s, %zu tokens, prompt %zu, %zu the same, "
                            "known %d, done %d, waits %d, again %d\n", s,
                            q ? "runs" : engine.parked_mgr.is_parked(s) ? "parked" : "empty", text.size(),
@@ -549,6 +611,7 @@ int main(int argc, char **argv) {
             }
         }
         if (theirs.size()) ++listed[std::min<size_t>(3, theirs.size())];
+        const Tokens prompt(one.text.begin(), one.text.begin() + one.prompt.size());
         const u32 went = reader.one();
         if (went != 1) {
             ++(went == 0 ? refused : ended_first);
@@ -563,7 +626,7 @@ int main(int argc, char **argv) {
             if (again) say("a request that waited was refused", id);
             const size_t orders = reader.at;
             // The orders come before the state, and nothing in the state has to do with them here.
-            obey(reader, whole >= 0 ? &one.prompt : nullptr, whole);
+            obey(reader, whole >= 0 ? &prompt : nullptr, whole);
             (void)orders;
             std::vector<std::pair<u32, u32>> parked;
             List active;
@@ -656,18 +719,29 @@ int main(int argc, char **argv) {
         // What it begins with is what a prompt has that reuses nothing.
         if (!hashes_match(entries[slot], one.text, has)) say("shares the pages of another text", id);
         if (has && has < P) {
-            for (u32 i = 0; i < has; ++i) if (!entries[slot][i].full || !alike(P, i)) {
+            for (u32 i = 0; i < has; ++i) if (!entries[slot][i].full || !alike(P, one.marks.size(), i)
+                || entries[slot][i].shown != ds41::prefix_image::vision_class_at(one.marks, i, chunk)) {
                 say("another kernel wrote what it shares", id);
+                if (wrong < 9) {
+                    printf("  row %u of %u, kind %u from slot %u, %u %u %u, chunk %u, full %d alike %d, shown %d\n", i, P, way.kind,
+                        way.slot, way.a, way.b, way.c, chunk, entries[slot][i].full, alike(P, one.marks.size(), i), entries[slot][i].shown);
+                    for (const auto &mark : one.marks) printf("  picture %d to %d\n", mark.start, mark.end());
+                    for (u32 k = 1; k < has; ++k) if (entries[slot][k].full != entries[slot][k - 1].full
+                        || entries[slot][k].shown != entries[slot][k - 1].shown) printf("  from %u on: full %d shown %d\n", k,
+                        entries[slot][k].full, entries[slot][k].shown);
+                }
                 break;
             }
         }
         one.reused = has > 0 && has < P;
-        engine.slot_history[slot].assign(one.text.begin(), one.text.begin() + (way.kind == 1 ? one.again : has));
+        truth[slot].assign(one.text.begin(), one.text.begin() + (way.kind == 1 ? one.again : has));
+        engine.slot_history[slot] = blind(truth[slot]);
+        engine.slot_images[slot] = one.marks;
         salts[slot] = one.cache_salt_id;
         engine.reqs[id] = one;
         const size_t end = reader.at;
         reader.at = orders;
-        obey(reader, whole >= 0 ? &one.prompt : nullptr, whole);
+        obey(reader, whole >= 0 ? &prompt : nullptr, whole);
         reader.at = end;
         const u32 should = way.kind == 1 ? way.a : has;
         if (state[slot].size() != should ||
@@ -690,11 +764,12 @@ int main(int argc, char **argv) {
         if (fault) has_fault(slot);
         if (!keep || fault || held == 0) { forget_slot(slot); drop_bad(gone); return; }
         Tokens text(one.text.begin(), one.text.begin() + held);
-        engine.slot_history[slot] = text;
+        truth[slot] = text;
+        engine.slot_history[slot] = blind(text);
         engine.tp4_runtime.pool.armed[slot] = false;
         std::vector<ds41::ParkedSlotPrefixManager::CheckpointEntry> list;
         if (engine.slot_checkpoints[slot][0].valid()) list.push_back({0, engine.slot_checkpoints[slot][0].seq_len});
-        if (!engine.parked_mgr.park_slot_in_namespace(slot, text, list, 0, one.cache_salt_id, true, one.share_link))
+        if (!engine.parked_mgr.park_slot_in_namespace(slot, blind(text), list, 0, one.cache_salt_id, true, one.share_link))
             say("can't be parked", id);
         if (one.resume_no_park != is_bad(slot)) say("the marks differ", id);
         // `begin` parks it first, and then says that it goes.
@@ -750,13 +825,33 @@ int main(int argc, char **argv) {
             int like = -1;
             if (with_point.size() && below(10) < (talks ? 7 : 1)) {
                 like = with_point[below(with_point.size())];
-                const Tokens &history = engine.slot_history[like];
+                const Tokens &history = truth[like];
                 one.prompt.assign(history.begin(), history.begin() + engine.slot_checkpoints[like][0].seq_len);
                 for (more = below(3) ? 1 + below(3000) : 0; more; --more) one.prompt.push_back(below(1000));
             }
             if (one.prompt.empty()) one.prompt.push_back(1);
             if (one.prompt.size() > 20000) one.prompt.resize(20000);
+            {
+                // Another picture in the place of one, and sometimes new ones.
+                for (const auto &old : marks_in(one.prompt, shots)) {
+                    if (below(12)) continue;
+                    const int32_t which = below(shots.size());
+                    for (int32_t at = 0; at < std::min(old.len, shots[which].rows); ++at)
+                        one.prompt[old.start + at] = kFirst + which * kRows + at;
+                }
+                for (u32 left = below(4) ? 0 : 1 + below(3); left; --left) {
+                    const int32_t which = below(shots.size()), rows = shots[which].rows;
+                    if (rows > (int32_t)one.prompt.size()) continue;
+                    const int32_t from = below(one.prompt.size() - rows + 1);
+                    for (int32_t at = 0; at < rows; ++at) one.prompt[from + at] = kFirst + which * kRows + at;
+                }
+                marks_in(one.prompt, shots);
+                one.marks = marks_in(one.prompt, shots);
+                pictured += one.marks.size() > 0;
+                pictures += one.marks.size();
+            }
             one.text = one.prompt;
+            one.prompt = blind(one.text);
             one.most = 2 + below(below(3) ? 6 : 40);
             one.has_stop = below(2);
             one.stop = below(1000);
@@ -768,10 +863,11 @@ int main(int argc, char **argv) {
             std::vector<Way> ways;
             int whole = -1;
             const List bounds(limits_.begin(), limits_.end());
-            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole)) return 1;
+            if (original(&engine, one.prompt, one.marks, one.cache_salt_id, bounds, ways, whole)) return 1;
             List message{0, (u32)id, one.most, one.has_stop, one.stop, (u32)one.cache_salt_id};
             put(message, limits_);
             put(message, one.prompt);
+            put(message, one.marks);
             message.push_back(token);
             const List answer = program.ask(message);
             Reader reader{answer};
@@ -781,7 +877,7 @@ int main(int argc, char **argv) {
                 say("another slot has the whole prompt", id);
                 if (wrong < 9) printf("  %d and %d\n", from, whole);
             }
-            seen.push_back(one.prompt);
+            seen.push_back(one.text);
             if (has) { ++wholes; one.text.push_back(token); one.made = 1; }
             if (has && (fault || (one.has_stop && token == one.stop))) ways.clear();
             begins(reader, one, id, ways, from, false, fault);
@@ -808,7 +904,8 @@ int main(int argc, char **argv) {
                         const u32 limit = pasts[slot].until > pasts[slot].held ? pasts[slot].until - pasts[slot].held
                             : rows;
                         rows = std::min(rows, limit);
-                        if (!usual) { rows = 1 + below(rows); ++few; one->usual = false; }
+                        // With a picture left, a chunk always has all the rows that it may have.
+                        if (!usual && one->marks.empty()) { rows = 1 + below(rows); ++few; one->usual = false; }
                     }
                 }
                 asked += rows > 0;
@@ -834,17 +931,23 @@ int main(int argc, char **argv) {
                 const bool reads = at < P;
                 if (state[slot].size() != from) say("a part that doesn't begin where the state is", one->id);
                 if (reads && from != at) say("a chunk that begins somewhere else", one->id);
-                state[slot].insert(state[slot].end(), rows.begin(), rows.end());
-                if (state[slot].size() > one->text.size() ||
-                    !std::equal(state[slot].begin(), state[slot].end(), one->text.begin()))
-                    { say("runs other tokens", one->id); return 1; }
-                const bool full = reads && many == 1 && (m <= 1024 || same_class(m, chunk, limits));
+                bool same = from + m <= one->text.size();
+                for (u32 i = 0; same && i < m; ++i) same = rows[i] == blind(one->text[from + i]);
+                if (!same) { say("runs other tokens", one->id); return 1; }
+                state[slot].insert(state[slot].end(), one->text.begin() + from, one->text.begin() + from + m);
+                if (!std::equal(state[slot].begin(), state[slot].end(), one->text.begin()))
+                    { say("runs after another text", one->id); return 1; }
+                const bool full = reads && many == 1 && (m <= 1024 ? one->marks.empty() : same_class(m, chunk, limits));
+                // `drive` says that a chunk runs like one with a picture where the original does.
+                const bool shown = reads && m > 1024
+                    && ds41::prefix_image::chunk_vision_class(one->marks, from, from + m, chunk, one->reused);
                 u64 hash = entries[slot].size() ? entries[slot].back().hash : 1;
                 for (u32 i = entries[slot].size(); i < from + m; ++i)
-                    entries[slot].push_back({hash = mix(hash, one->text[i]), full});
+                    entries[slot].push_back({hash = mix(hash, one->text[i]), full, shown});
                 if (reads) {
                     const pr::DispatchThresholds now = prefix_dispatch_thresholds(&engine);
-                    if (many == 1) engine.slot_resume_prov[slot].observe_prefill_chunk(at, m, P, chunk, now, true);
+                    if (many == 1) engine.slot_resume_prov[slot].observe_prefill_chunk(at, m, P, chunk, now,
+                        one->marks.empty());
                     else one->usual = false;
                     one->prefill_done += m;
                     // `resume_rows_left`
@@ -853,7 +956,8 @@ int main(int argc, char **argv) {
                     one->again = 0;
                     engine.tp4_runtime.pool.armed[slot] = false;
                 }
-                engine.slot_history[slot].assign(one->text.begin(), one->text.begin() + from + m);
+                truth[slot].assign(one->text.begin(), one->text.begin() + from + m);
+                engine.slot_history[slot] = blind(truth[slot]);
                 // Now and then a row has numbers that aren't any. Then nothing of the slot may be used again.
                 const bool makes = from + m == one->text.size();
                 failed.push_back(below(talks ? 50 : 150) == 0);
@@ -872,7 +976,8 @@ int main(int argc, char **argv) {
                     if (P >= (ends ? 256u : 512u)) engine.slot_checkpoints[slot][0].seq_len = P;
                     if (one->reused && one->usual) {
                         ++exact;
-                        for (u32 i = 0; i < P; ++i) if (entries[slot][i].full != alike(P, i)) {
+                        for (u32 i = 0; i < P; ++i) if (entries[slot][i].full != alike(P, one->marks.size(), i) || (alike(P, one->marks.size(), i)
+                            && entries[slot][i].shown != ds41::prefix_image::vision_class_at(one->marks, i, chunk))) {
                             say("other kernels than without reuse", one->id);
                             break;
                         }
@@ -956,7 +1061,7 @@ int main(int argc, char **argv) {
             std::vector<Way> ways;
             int whole = -1;
             const List bounds(limits_.begin(), limits_.end());
-            if (original(&engine, one.prompt, one.cache_salt_id, bounds, ways, whole)) return 1;
+            if (original(&engine, one.prompt, one.marks, one.cache_salt_id, bounds, ways, whole)) return 1;
             List message{4, (u32)one.slot_id};
             put(message, limits_);
             const List answer = program.ask(message);
@@ -996,6 +1101,7 @@ int main(int argc, char **argv) {
     printf("for the limits: %ld of a line, %ld for checkpoints; %ld rows without numbers\n", capped, for_room, faults);
     printf("after a fault: %ld slots marked, %ld of them beyond the one with the pages; %ld parked slots went\n",
            marked, further, spoiled);
+    printf("%ld prompts with %ld pictures\n", pictured, pictures);
     printf("%ld wrong\n", wrong);
     return wrong != 0;
 }

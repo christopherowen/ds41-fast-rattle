@@ -22,8 +22,8 @@ KINDS = ['F32', 'BF16', 'FP8', 'UE8', 'FP4', 'HYBRID']
 # What a pack calls the types of the checkpoint. Two fp4 numbers are one I8 there.
 CALLED = {'F32': 'F32', 'BF16': 'BF16', 'F8_E4M3': 'FP8', 'F8_E8M0': 'HYBRID', 'I8': 'FP4'}
 BYTES = {'F32': 4, 'BF16': 2}
-# The mover has no pictures yet, and nobody asks for the drafter's bias for them.
-LEFT_OUT = re.compile(r'(vision|aligner)\.|image_|mtp\.\d+\.ffn\.gate\.bias_vl$')
+# Nobody asks for the drafter's bias for pictures.
+LEFT_OUT = re.compile(r'mtp\.\d+\.ffn\.gate\.bias_vl$')
 
 
 def ranges(numbers):

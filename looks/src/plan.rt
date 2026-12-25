@@ -1,0 +1,131 @@
+//! What a request's pictures come to before anybody has read their pixels, and what is wrong with them.
+//!
+//! The sentences are those of the original: `decode_png_or_jpeg_rgb`, `plan_image_grid_1214` and
+//! `parse_content_blocks_with_images`.
+
+ghost { from Prim.Native.Nat use ◌*◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use ⊤ };
+ghost { from native.List use length };
+ghost { from std.List use map };
+
+use decimal::fixed::push_number;
+use images::grid::{plan, Grid, NoPlan};
+use images::limits::{patch_bytes, MOST_HELD};
+use images::size::{size, Refusal, Size};
+use images::spans::MOST_ROWS;
+use std::vec::Vec;
+
+/// A file whose pixels nobody has read yet.
+#[derive(Drop)]
+pub struct File {
+    pub bytes: Vec<u8>,
+    pub size: Size,
+    pub grid: Grid,
+    ghost few: { length bytes ≤ 18874368 },
+    ghost small: { grid.rows * grid.columns ≤ 9189 },
+}
+
+/// Why a request doesn't get its pictures.
+#[derive(Drop)]
+pub struct Wrong {
+    /// The place of the file in the request, the first one with 0.
+    pub at: usize,
+    /// All requests together have too many pictures now, or nobody reads any. Otherwise the client has to change
+    /// something.
+    pub is_full: bool,
+    /// A sentence for the client.
+    pub why: Vec<u8>,
+}
+
+#[total]
+fn text(words: &[u8]) -> Vec<u8>
+    ensures { result ≡ words.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(words);
+    out
+}
+
+#[total]
+fn refusal(why: Refusal) -> &'static [u8] {
+    match why {
+        Refusal::Empty => b"empty image data",
+        Refusal::TooLong => b"image payload too large",
+        Refusal::Unknown => b"image bytes are neither valid PNG nor valid JPEG",
+        Refusal::Header => b"failed to parse PNG/JPEG header",
+        Refusal::TooLarge => b"image exceeds max 16384 pixels on a side or max 32000000 pixels",
+    }
+}
+
+/// What the reasons of `pictures` mean.
+#[total]
+pub fn reason(why: u32) -> Vec<u8> {
+    text(match why {
+        1 => refusal(Refusal::Empty),
+        2 => refusal(Refusal::TooLong),
+        3 => refusal(Refusal::Unknown),
+        4 => refusal(Refusal::Header),
+        5 => refusal(Refusal::TooLarge),
+        6 => b"image grid changed between decodes",
+        _ => b"failed to decode PNG/JPEG pixel data (corrupted or exceeded memory budget)",
+    })
+}
+
+#[total]
+fn planned(file: &[u8]) -> Result<(Size, Grid), &'static [u8]>
+    ensures {
+        elim result [
+          | Ok (_, grid) ↦ (length file.now ≤ 18874368) × (grid.rows * grid.columns ≤ 9189) × (grid.tokens ≤ 1024)
+          | Err _ ↦ ⊤
+        ]
+    }
+{
+    let size = match size(file) {
+        Ok(size) => size,
+        Err(why) => return Err(refusal(why)),
+    };
+    match plan(size.width, size.height) {
+        Ok(grid) => Ok((size, grid)),
+        Err(NoPlan::Empty) => Err(b"image dimensions must be positive"),
+        Err(NoPlan::TooLarge) => Err(refusal(Refusal::TooLarge)),
+        Err(NoPlan::TooManyTokens) => Err(b"computed image token grid exceeds max_image_tokens"),
+    }
+}
+
+/// The files of a request, if it may have them. All other requests have `held` bytes of patches already.
+#[total]
+pub fn files(those: &[Vec<u8>], held: u64) -> Result<Vec<File>, Wrong>
+    ensures same { (files : _) → result ≡ Ok files → map (λ it. it.bytes) files ≡ those.now }
+{
+    let (mut all, mut held, mut rows) = (Vec::new(), held, 0);
+    for one in those {
+        let (size, grid) = match planned(one.as_slice()) {
+            Ok(found) => found,
+            Err(why) => return Err(Wrong { at: all.len(), is_full: false, why: text(why) }),
+        };
+        let needs = patch_bytes(grid.rows, grid.columns);
+        if held > MOST_HELD || needs > MOST_HELD - held {
+            return Err(Wrong { at: all.len(), is_full: true, why: full(held, needs) });
+        }
+        held += needs;
+        rows += grid.tokens as u64;
+        if rows > MOST_ROWS as u64 {
+            let mut out = text(b"total image tokens (");
+            push_number(&mut out, rows);
+            out.extend_from_copies(b") exceeds per-request limit (16384)");
+            return Err(Wrong { at: all.len(), is_full: false, why: out });
+        }
+        all.push(File { bytes: text(one.as_slice()), size, grid });
+    }
+    Ok(all)
+}
+
+#[total]
+fn full(held: u64, needs: u64) -> Vec<u8> {
+    let mut out = text(b"vision host memory budget exceeded (active=");
+    push_number(&mut out, held);
+    out.extend_from_copies(b" + need=");
+    push_number(&mut out, needs);
+    out.extend_from_copies(b" > cap=268435456 bytes)");
+    out
+}

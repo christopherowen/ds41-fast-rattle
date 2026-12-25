@@ -7,7 +7,7 @@ from Rattle.gallery.specs use
     Fine, Limits, Ordered, SameRows, Uniform, all_kinds, begins, has_image, image_at, matched, overlapped, runs_as, same, same_mark
 from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.resume.specs use Full, floor
-from Rattle.resume.specs.Checkpoint use IsLong, cold, last_rows, last_start, warm
+from Rattle.resume.specs.Checkpoint use IsLong, all_alike, cold, last_rows, last_start, warm
 from Rattle.resume.types use Engine
 from RattleGenerated.Prelude use None, Some, leb, ◌&&◌, ◌||◌
 from native.Bool use eqb, ltb
@@ -210,6 +210,27 @@ fine-kinds engine marks prompt hit first large inside last fine ordered row afte
               (omega only (high, before, less)) in
           rw late (inl cold_long, inl warm_long, kind)
     ]
+
+-- All chunks run a full one's kernels, whatever pictures there are.
+pub fine-alike : (engine : Engine) (marks : List Mark) (prompt hit first : ℕ) → 1024 < engine.chunk → hit < prompt
+    → IsLong engine (last_rows engine.chunk prompt) → Fine engine marks prompt hit first
+    → all_alike engine prompt hit (record { first = first; as_full = false })
+fine-alike engine marks prompt hit first large inside last fine =
+    ( λ row before. inl (long-piece engine prompt row large (omega only (before, inside)) last)
+    , λ row after before.
+        let chunk = engine.chunk in
+        let from = hit + first in
+        let cold_long = long-piece engine prompt row large before last in
+        elim (either (ltb row from)) [
+          | inl early ↦ rw early (inr (inl cold_long, inl fine.first_long))
+          | inr late ↦
+              let less : from ≤ row = grind only (late) in
+              let warm_long : IsLong engine (min chunk (prompt - (from + floor chunk (row - from)))) =
+                  subst (IsLong engine) (omega only (less))
+                    (long-piece engine (prompt - from) (row - from) large (omega only (less, before))
+                      (subst (λ n. IsLong engine (last_rows chunk n)) (omega only) (fine.last_long (omega only (less, before))))) in
+              rw late (inr (inl cold_long, inl warm_long))
+        ] )
 
 pub its-number : {Is : ℕ → Type 0} (at prompt : ℕ) → at < prompt → (at ≡ prompt) ⊎ ((n : ℕ) × Is n) → (n : ℕ) × Is n
 its-number at prompt there (inl last) = absurd (omega only (there, last))

@@ -6,7 +6,7 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.admit.specs.Memory use is_parked, promised
 from Rattle.admit.types use memory-Memory as Memory, parked-Parked as Parked
-from Rattle.begin.crate.proofs.Begin use ends-inside, long-take
+from Rattle.begin.crate.proofs.Begin use ends-inside, long-take, runs-alike
 from Rattle.begin.crate.proofs.Lists use append-more, append-nil, conj, not-none, same-long, same-some, take-long
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-donors-returns-clause-is
 from Rattle.begin.crate.proofs.Orders use at-other, at-same
@@ -20,7 +20,9 @@ from Rattle.begin.specs use
     saves_more, slot_at, way_end, whole_for
 from Rattle.begin.specs.Faults use allowed, origin_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, after, restored
+from Rattle.begin.specs.Shown use Stays
 from Rattle.begin.types use Pasts, Way, Whole, parked-Offer as Offer
+from Rattle.gallery.types use prefix_image-Mark as Mark
 from Rattle.orders.types use Order
 from Rattle.resume.specs use Reuses
 from Rattle.resume.specs.Donor use Picked, SafeChoice
@@ -73,7 +75,7 @@ in-some None _ never = absurd (grind only never)
 in-some (Some _) zero found = found
 in-some (Some _) (suc _) never = absurd (grind only never)
 
-each-of : (Holds : Way → Type 0) (running pages : Option Way) (rest : List Way)
+pub each-of : (Holds : Way → Type 0) (running pages : Option Way) (rest : List Way)
     → ((way : Way) → running ≡ Some way → Holds way) → ((way : Way) → pages ≡ Some way → Holds way)
     → ((at : ℕ) (way : Way) → get_elem? rest at ≡ Some way → Holds way)
     → (at : ℕ) (way : Way) → get_elem? (if_some running ++ (if_some pages ++ rest)) at ≡ Some way → Holds way
@@ -86,7 +88,7 @@ each-of Holds running pages rest first second others at way found =
         ]
     ]
 
-both-of : (Holds : Way → Type 0) (offer : Offer)
+pub both-of : (Holds : Way → Type 0) (offer : Offer)
     → Holds (Way.Share offer.slot offer.kept offer.first offer.as_full)
     → Holds (Way.Adopt offer.slot offer.kept offer.first offer.as_full)
     → (at : ℕ) (way : Way) → get_elem? (from_checkpoint (Some offer)) at ≡ Some way → Holds way
@@ -94,35 +96,43 @@ both-of Holds _ share _ zero _ found = subst Holds (same-some found) share
 both-of Holds _ _ adopt (suc zero) _ found = subst Holds (same-some found) adopt
 both-of _ _ _ _ (suc (suc _)) _ never = absurd (grind only never)
 
+-- What is left was there before.
+stayed : {chunk : ℕ} {marks : List Mark} (before : Option Way) {after : Option Way} {way : Way}
+    → Stays chunk marks before after → after ≡ Some way → before ≡ Some way
+stayed None none is = absurd (not-none (sym is ∙ none))
+stayed (Some _) (inl (_, same)) is = sym same ∙ is
+stayed (Some _) (inr (_, none)) is = absurd (not-none (sym is ∙ none))
+
 -- ## For any list
 
 mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List ℕ) (long : prompt ≤ length text) where
   abbrev asked : List ℕ
   asked = take prompt text
 
-  abbrev Of_checkpoint : Option Offer → Type 0
-  Of_checkpoint = Best_of (Offers_checkpoint pasts engine asked salt limits 256 (min prompt (length text - 1)))
+  abbrev Of_checkpoint : List Mark → Option Offer → Type 0
+  Of_checkpoint marks =
+      Best_of (Offers_checkpoint pasts engine asked marks salt limits 256 (min prompt (length text - 1)))
       engine.memory.parked (length engine.memory.parked)
 
   abbrev Of_pages : Option Offer → Type 0
   Of_pages = Best_of (Offers_pages pasts engine asked salt limits) engine.memory.parked (length engine.memory.parked)
 
-  checkpoint-ends : (checkpoint : Option Offer) → Of_checkpoint checkpoint → (at : ℕ) (way : Way)
+  checkpoint-ends : {marks : List Mark} (checkpoint : Option Offer) → Of_checkpoint marks checkpoint → (at : ℕ) (way : Way)
       → get_elem? (from_checkpoint checkpoint) at ≡ Some way → way_end way ≤ prompt
   checkpoint-ends None _ _ _ never = absurd (grind only never)
-  checkpoint-ends (Some offer) ((_, _, _, _, (_, _, its)), _) at way found =
-      let first = ends-inside its.goes_on in
+  checkpoint-ends {marks} (Some offer) ((_, _, _, _, (_, _, its)), _) at way found =
+      let first = ends-inside (runs-alike marks its.goes_on) in
       let ends : offer.kept + offer.first ≤ prompt =
           omega only (first, its.saves.1, its.fits.1, long-take prompt text long) in
       both-of (λ way. way_end way ≤ prompt) offer ends ends at way found
 
-  checkpoint-sound : {world : World} → Fits pasts engine world → Is_clean pasts engine → 0 < prompt
-      → (checkpoint : Option Offer) → Of_checkpoint checkpoint → (at : ℕ) (way : Way)
+  checkpoint-sound : {marks : List Mark} {world : World} → Fits pasts engine world → Is_clean pasts engine → 0 < prompt
+      → (checkpoint : Option Offer) → Of_checkpoint marks checkpoint → (at : ℕ) (way : Way)
       → get_elem? (from_checkpoint checkpoint) at ≡ Some way → Sound pasts engine prompt text salt limits way
   checkpoint-sound _ _ _ None _ _ _ never = absurd (grind only never)
-  checkpoint-sound fits clean some (Some offer) ((at, one, _, found, offers), _) where_ way is =
+  checkpoint-sound {marks} fits clean some (Some offer) ((at, one, _, found, offers), _) where_ way is =
       let there = offers-checkpoint pasts engine prompt salt text limits long fits clean
-        {most = min prompt (length text - 1)} one offer (parked-is engine.memory.parked at found) omega
+        {marks = marks} {most = min prompt (length text - 1)} one offer (parked-is engine.memory.parked at found) omega
         (omega only (some, long)) offers in
       both-of (Sound pasts engine prompt text salt limits) offer there there where_ way is
 
@@ -157,43 +167,51 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
       omega only (replay-ends (slot_at engine.memory.active offer.donor) offer.plan way is, inside offer (inl refl))
   running-ends (Later _) _ way is = subst (λ way. way_end way ≤ prompt) (same-some is) omega
 
-  abbrev Listed : Option Offer → Option Offer → Choice → List Way
-  Listed checkpoint pages choice =
-      if_some (from_running engine choice) ++ (if_some (from_pages pages checkpoint) ++ from_checkpoint checkpoint)
+  abbrev Listed : (running replays : Option Way) → Option Offer → List Way
+  Listed running replays checkpoint = if_some running ++ (if_some replays ++ from_checkpoint checkpoint)
 
   abbrev Of_donors : Baseline → Choice → Type 0
   Of_donors parked choice =
       Picked pasts.rules asked parked (donors_of pasts engine salt limits engine.memory.active) choice
 
-  all-end : {parked : Baseline} {checkpoint pages : Option Offer} {choice : Choice} → Of_checkpoint checkpoint
-      → Of_pages pages → Of_donors parked choice → (at : ℕ) (way : Way)
-      → get_elem? (Listed checkpoint pages choice) at ≡ Some way → way_end way ≤ prompt
-  all-end {parked} {checkpoint} {pages} {choice} checks best picked =
-      each-of (λ way. way_end way ≤ prompt) (from_running engine choice) (from_pages pages checkpoint)
-        (from_checkpoint checkpoint)
-        (running-ends choice (λ offer is.
-          (running-inside pasts engine prompt salt text limits long {parked = parked}
-              {choice = choice} picked offer is).1))
-        (pages-ends pages checkpoint best) (checkpoint-ends checkpoint checks)
+  all-end : {marks : List Mark} {parked : Baseline} {checkpoint pages : Option Offer} {choice : Choice}
+      {running replays : Option Way} → Of_checkpoint marks checkpoint → Of_pages pages → Of_donors parked choice
+      → Stays pasts.rules.chunk marks (from_running engine choice) running
+      → Stays pasts.rules.chunk marks (from_pages pages checkpoint) replays → (at : ℕ) (way : Way)
+      → get_elem? (Listed running replays checkpoint) at ≡ Some way → way_end way ≤ prompt
+  all-end {marks} {parked} {checkpoint} {pages} {choice} {running} {replays} checks best picked stays stay =
+      each-of (λ way. way_end way ≤ prompt) running replays (from_checkpoint checkpoint)
+        (λ way is.
+          running-ends choice (λ offer is.
+            (running-inside pasts engine prompt salt text limits long {parked = parked}
+                {choice = choice} picked offer is).1) way
+              (stayed (from_running engine choice) stays is))
+        (λ way is. pages-ends pages checkpoint best way (stayed (from_pages pages checkpoint) stay is))
+        (checkpoint-ends {marks = marks} checkpoint checks)
 
-  all-sound : {world : World} {parked : Baseline} {checkpoint pages : Option Offer} {choice : Choice}
+  all-sound : {marks : List Mark} {world : World} {parked : Baseline} {checkpoint pages : Option Offer} {choice : Choice}
+      {running replays : Option Way}
       → Fits pasts engine world → Is_clean pasts engine → Sane engine.memory engine.texts engine.jobs → 0 < prompt
-      → Of_checkpoint checkpoint → Of_pages pages → Of_donors parked choice
+      → Of_checkpoint marks checkpoint → Of_pages pages → Of_donors parked choice
+      → Stays pasts.rules.chunk marks (from_running engine choice) running
+      → Stays pasts.rules.chunk marks (from_pages pages checkpoint) replays
       → SafeChoice asked (donors_of pasts engine salt limits engine.memory.active) choice
       → Runs_enough prompt (from_running engine choice) → Runs_enough prompt (from_pages pages checkpoint)
-      → (at : ℕ) (way : Way) → get_elem? (Listed checkpoint pages choice) at ≡ Some way
+      → (at : ℕ) (way : Way) → get_elem? (Listed running replays checkpoint) at ≡ Some way
       → Sound pasts engine prompt text salt limits way
-  all-sound {world} {parked} {checkpoint} {pages} {choice} fits clean sane some checks best picked safe enough enough' =
-      each-of (Sound pasts engine prompt text salt limits) (from_running engine choice) (from_pages pages checkpoint)
-        (from_checkpoint checkpoint)
-        (λ way is.
+  all-sound {marks} {world} {parked} {checkpoint} {pages} {choice} {running} {replays} fits clean sane some checks best
+      picked stays stay safe enough enough' =
+      each-of (Sound pasts engine prompt text salt limits) running replays (from_checkpoint checkpoint)
+        (λ way left.
+          let is = stayed (from_running engine choice) stays left in
           running-sound pasts engine prompt salt text limits long fits clean {parked = parked} {choice = choice} picked
             (λ slot job runs. (sane.runs slot job runs).inside) safe way is (subst (Runs_enough prompt) is enough))
-        (λ way is.
+        (λ way left.
+          let is = stayed (from_pages pages checkpoint) stay left in
           pages-sound pasts engine prompt salt text limits long fits clean pages checkpoint
               (pages-have pages best) way is
             (subst (Runs_enough prompt) is enough'))
-        (checkpoint-sound fits clean some checkpoint checks)
+        (checkpoint-sound {marks = marks} fits clean some checkpoint checks)
     where
       pages-have : (pages : Option Offer) → Of_pages pages → (offer : Offer) → pages ≡ Some offer
           → (shared : ℕ) × Has_plan pasts engine prompt salt text limits long offer.slot shared (plan_of offer)
@@ -203,27 +221,28 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
               × Has_plan pasts engine prompt salt text limits long offer.slot shared (plan_of offer)) (same-some is)
             (pages-has pasts engine prompt salt text limits long one best offers)
 
-  lists-end : {ways : List Way} → Lists pasts engine prompt text salt limits ways → (at : ℕ) (way : Way)
+  lists-end : {marks : List Mark} {ways : List Way} → Lists pasts engine prompt text marks salt limits ways
+      → (at : ℕ) (way : Way)
       → get_elem? ways at ≡ Some way → way_end way ≤ prompt
-  lists-end lists at way found = elim lists.others [
+  lists-end {marks} lists at way found = elim lists.others [
     | inl (_, are) ↦
-        checkpoint-ends lists.checkpoint lists.its_best at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
-    | inr (_, pages, choice, best, picked, are) ↦
-        all-end {parked = offered pages lists.checkpoint} {checkpoint = lists.checkpoint} {pages = pages}
-            {choice = choice}
-          lists.its_best best picked at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
+        checkpoint-ends {marks = marks} lists.checkpoint lists.its_best at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
+    | inr (_, pages, choice, best, picked, running, replays, stays, stay, are) ↦
+        all-end {marks = marks} {parked = offered pages lists.checkpoint} {checkpoint = lists.checkpoint} {pages = pages}
+            {choice = choice} {running = running} {replays = replays}
+          lists.its_best best picked stays stay at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
   ]
 
   -- The same facts for what the code has.
-  best-is : {asked' : List ℕ} {most : ℕ} {checkpoint : Option Offer} → asked' ≡ asked
+  best-is : {marks : List Mark} {asked' : List ℕ} {most : ℕ} {checkpoint : Option Offer} → asked' ≡ asked
       → most ≡ min prompt (length text - 1)
-      → Best_of (Offers_checkpoint pasts engine asked' salt limits 256 most) engine.memory.parked
+      → Best_of (Offers_checkpoint pasts engine asked' marks salt limits 256 most) engine.memory.parked
           (length engine.memory.parked) checkpoint
-      → Of_checkpoint checkpoint
-  best-is {asked'} {most} {checkpoint} same same_most best =
-      subst (λ most. Best_of (Offers_checkpoint pasts engine asked salt limits 256 most) engine.memory.parked
+      → Of_checkpoint marks checkpoint
+  best-is {marks} {asked'} {most} {checkpoint} same same_most best =
+      subst (λ most. Best_of (Offers_checkpoint pasts engine asked marks salt limits 256 most) engine.memory.parked
           (length engine.memory.parked) checkpoint) same_most
-        (subst (λ asked. Best_of (Offers_checkpoint pasts engine asked salt limits 256 most) engine.memory.parked
+        (subst (λ asked. Best_of (Offers_checkpoint pasts engine asked marks salt limits 256 most) engine.memory.parked
           (length engine.memory.parked) checkpoint) same best)
 
   pages-are : {asked' : List ℕ} {pages : Option Offer} → asked' ≡ asked
@@ -303,6 +322,34 @@ impl-Pasts-within-from_running-requires-clause-there it offer is =
       {parked = parked} {choice = it.choose-choice.result} picked offer is in
     (below, omega only (ends, long, it.requires.fits.0))
 
+pub impl-Pasts-within-of_kind-requires-clause-ends : goal.impl-Pasts-within-of_kind-requires-clause-ends-goal
+impl-Pasts-within-of_kind-requires-clause-ends it way is =
+    let pasts = it.args.self.now in
+    let engine = it.args.engine.now in
+    let long = it.requires.some.1 in
+    let choice = it.choose-choice.result in
+    let parked = offered it.best_replay-pages.result it.best_checkpoint-checkpoint.result in
+    let picked = picked-is pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long
+      {parked = parked} it.split_at-asked.ensures.front it.offered.ensures.value
+      (it.as_slice.ensures.value ∙ it.donors-donors.ensures.is) it.choose-choice.ensures.picked in
+    let ends = running-ends pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long choice
+      (λ offer is. (running-inside pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long
+        {parked = parked} {choice = choice} picked offer is).1) way (sym it.from_running.ensures.is ∙ is) in
+    omega only (ends, long, it.requires.fits.0)
+
+pub impl-Pasts-within-of_kind-2-requires-clause-ends : goal.impl-Pasts-within-of_kind-2-requires-clause-ends-goal
+impl-Pasts-within-of_kind-2-requires-clause-ends it way is =
+    let pasts = it.args.self.now in
+    let engine = it.args.engine.now in
+    let long = it.requires.some.1 in
+    let pages = it.best_replay-pages.result in
+    let checkpoint = it.best_checkpoint-checkpoint.result in
+    let best = pages-are pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long
+      it.split_at-asked.ensures.front it.best_replay-pages.ensures.best in
+    let ends = pages-ends pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long pages checkpoint
+      best way (sym it.from_pages.ensures.is ∙ is) in
+    omega only (ends, long, it.requires.fits.0)
+
 pub impl-Pasts-within-returns-then-has_all-clause-sound : goal.impl-Pasts-within-returns-then-has_all-clause-sound-goal
 impl-Pasts-within-returns-then-has_all-clause-sound it world fits clean at way found =
     let long = it.requires.some.1 in
@@ -327,18 +374,18 @@ impl-Pasts-within-returns-clause-lists it =
         | inl way ↦ inl (omega only (way.if-prompt-len.is, it.len.ensures.value), way.most-is)
         | inr way ↦ inr (omega only (way.if-prompt-len.is, it.len.ensures.value), way.most-is ∙ way.most.is)
       ]) in
-    let first : it.after-match-from_running.all ≡ if_some it.from_running.result =
-      elim it.after-match-from_running.branch [
+    let first : it.after-match-of_kind.all ≡ if_some it.of_kind.result =
+      elim it.after-match-of_kind.branch [
         | inl way ↦ way.all-is ∙ way.push.ensures.value
             ∙ ap (λ all. all ++ [ way.in-Some.field-0 ]) it.new-all.ensures.value
             ∙ sym (ap if_some way.in-Some.is)
         | inr way ↦ way.all-is ∙ it.new-all.ensures.value ∙ sym (ap if_some way.in-None.is)
       ] in
-    let second : it.after-match-from_pages.all ≡ it.after-match-from_running.all ++ if_some it.from_pages.result =
-      elim it.after-match-from_pages.branch [
-        | inl way ↦ put way.in-Some-from_pages.field-0 way.in-Some-from_pages.is
+    let second : it.after-match-of_kind-2.all ≡ it.after-match-of_kind.all ++ if_some it.of_kind-2.result =
+      elim it.after-match-of_kind-2.branch [
+        | inl way ↦ put way.in-Some-of_kind.field-0 way.in-Some-of_kind.is
             (way.all-is ∙ way.push-in-Some.ensures.value)
-        | inr way ↦ way.all-is ∙ put-none way.in-None-from_pages.is
+        | inr way ↦ way.all-is ∙ put-none way.in-None-of_kind.is
       ] in
     record {
       checkpoint = it.best_checkpoint-checkpoint.result;
@@ -353,10 +400,13 @@ impl-Pasts-within-returns-clause-lists it =
         , picked-is pasts engine it.args.prompt it.args.salt it.args.text.now it.args.limits.now long front
             it.offered.ensures.value (it.as_slice.ensures.value ∙ it.donors-donors.ensures.is)
             it.choose-choice.ensures.picked
-        , listed {one = from_running engine it.choose-choice.result}
-            {two = from_pages it.best_replay-pages.result it.best_checkpoint-checkpoint.result}
-            (first ∙ ap if_some it.from_running.ensures.is)
-            (second ∙ ap (λ one. it.after-match-from_running.all ++ if_some one) it.from_pages.ensures.is)
+        , it.of_kind.result
+        , it.of_kind-2.result
+        , subst (λ before. Stays pasts.rules.chunk it.args.marks.now before it.of_kind.result) it.from_running.ensures.is
+            it.of_kind.ensures.value
+        , subst (λ before. Stays pasts.rules.chunk it.args.marks.now before it.of_kind-2.result) it.from_pages.ensures.is
+            it.of_kind-2.ensures.value
+        , listed {one = it.of_kind.result} {two = it.of_kind-2.result} first second
             it.extend_from_copies.ensures.value (it.as_slice-2.ensures.value ∙ it.from_checkpoint-2.ensures.value) );
     }
 
@@ -394,36 +444,40 @@ impl-Pasts-within-returns-clause-sound it world fits clean at way found =
     let enough' = subst (Runs_enough prompt) it.from_pages.ensures.is
       (it.from_pages.ensures.exact prompt
         (pages-exact pasts engine prompt salt text limits long front best it.best_replay-pages.ensures.exact)) in
-    let first : it.after-match-from_running.all ≡ if_some it.from_running.result =
-      elim it.after-match-from_running.branch [
+    let first : it.after-match-of_kind.all ≡ if_some it.of_kind.result =
+      elim it.after-match-of_kind.branch [
         | inl way ↦ way.all-is ∙ way.push.ensures.value
             ∙ ap (λ all. all ++ [ way.in-Some.field-0 ]) it.new-all.ensures.value
             ∙ sym (ap if_some way.in-Some.is)
         | inr way ↦ way.all-is ∙ it.new-all.ensures.value ∙ sym (ap if_some way.in-None.is)
       ] in
-    let second : it.after-match-from_pages.all ≡ it.after-match-from_running.all ++ if_some it.from_pages.result =
-      elim it.after-match-from_pages.branch [
-        | inl way ↦ put way.in-Some-from_pages.field-0 way.in-Some-from_pages.is
+    let second : it.after-match-of_kind-2.all ≡ it.after-match-of_kind.all ++ if_some it.of_kind-2.result =
+      elim it.after-match-of_kind-2.branch [
+        | inl way ↦ put way.in-Some-of_kind.field-0 way.in-Some-of_kind.is
             (way.all-is ∙ way.push-in-Some.ensures.value)
-        | inr way ↦ way.all-is ∙ put-none way.in-None-from_pages.is
+        | inr way ↦ way.all-is ∙ put-none way.in-None-of_kind.is
       ] in
-    let are = listed {one = from_running engine choice} {two = from_pages pages checkpoint}
-      (first ∙ ap if_some it.from_running.ensures.is)
-      (second ∙ ap (λ one. it.after-match-from_running.all ++ if_some one) it.from_pages.ensures.is)
+    let stays = subst (λ before. Stays pasts.rules.chunk it.args.marks.now before it.of_kind.result)
+      it.from_running.ensures.is it.of_kind.ensures.value in
+    let stay = subst (λ before. Stays pasts.rules.chunk it.args.marks.now before it.of_kind-2.result)
+      it.from_pages.ensures.is it.of_kind-2.ensures.value in
+    let are = listed {one = it.of_kind.result} {two = it.of_kind-2.result} first second
       it.extend_from_copies.ensures.value (it.as_slice-2.ensures.value ∙ it.from_checkpoint-2.ensures.value) in
-    all-sound pasts engine prompt salt text limits long {parked = parked} {checkpoint = checkpoint} {pages = pages}
-      {choice = choice} fits clean it.ranges.engine-invariant.sane it.requires.some.0 checks best picked safe
-          enough enough'
+    all-sound pasts engine prompt salt text limits long {marks = it.args.marks.now} {parked = parked}
+      {checkpoint = checkpoint} {pages = pages} {choice = choice} {running = it.of_kind.result}
+      {replays = it.of_kind-2.result} fits clean it.ranges.engine-invariant.sane it.requires.some.0 checks best picked
+      stays stay safe enough enough'
       at way (ap (λ all. get_elem? all at) (sym are) ∙ found)
 
 -- ## The whole prompt
 
 -- After the checkpoint is restored, the slot has the state after the whole prompt. Nothing else changes.
-whole-right : {pasts : Pasts} {engine : Engine} {world : World} {prompt : List ℕ} {salt least : ℕ} {limits : List ℕ}
+whole-right : {pasts : Pasts} {engine : Engine} {world : World} {prompt : List ℕ} {marks : List Mark} {salt least : ℕ}
+    {limits : List ℕ}
     → Fits pasts engine world → Is_clean pasts engine → 0 < length prompt → length prompt ≤ least
         → (one : Parked) (offer : Offer)
     → is_parked one.slot engine.memory.parked ≡ true
-    → Offers_checkpoint pasts engine prompt salt limits least (length prompt) one offer
+    → Offers_checkpoint pasts engine prompt marks salt limits least (length prompt) one offer
     → Obeys [ Order.Restore offer.slot (length prompt) offer.slot ] world
       × Fits pasts engine (after [ Order.Restore offer.slot (length prompt) offer.slot ] world)
       × ((after [ Order.Restore offer.slot (length prompt) offer.slot ] world).places offer.slot ≡ Place.Has prompt)
@@ -518,6 +572,7 @@ impl-Pasts-whole-returns-clause-best it =
     let engine = it.args.engine.now in
     let prompt = it.args.prompt.now in
     let salt = it.args.salt in
+    let marks = it.args.marks.now in
     let origins = it.args.self.now.origins.slots in
     let limits = allowed origins it.args.limits.now in
     let offer = it.in_ok-best.field-0 in
@@ -527,13 +582,13 @@ impl-Pasts-whole-returns-clause-best it =
         | inr way ↦ inr (omega only (way.if-count-gt256.is, counts), way.least-is)
       ]) in
     ( Some offer
-    , subst (Best_of (Offers_checkpoint pasts engine prompt salt limits (max_of 256 (length prompt)) (length prompt))
+    , subst (Best_of (Offers_checkpoint pasts engine prompt marks salt limits (max_of 256 (length prompt)) (length prompt))
           engine.memory.parked (length engine.memory.parked)) it.in_ok-best.is
-        (subst (λ least. Best_of (Offers_checkpoint pasts engine prompt salt limits least (length prompt))
+        (subst (λ least. Best_of (Offers_checkpoint pasts engine prompt marks salt limits least (length prompt))
             engine.memory.parked (length engine.memory.parked) it.best_checkpoint-best.result) least
-          (subst (λ most. Best_of (Offers_checkpoint pasts engine prompt salt limits it.if-count-gt256.least most)
+          (subst (λ most. Best_of (Offers_checkpoint pasts engine prompt marks salt limits it.if-count-gt256.least most)
               engine.memory.parked (length engine.memory.parked) it.best_checkpoint-best.result) counts
-            (subst (λ limits. Best_of (Offers_checkpoint pasts engine prompt salt limits it.if-count-gt256.least
+            (subst (λ limits. Best_of (Offers_checkpoint pasts engine prompt marks salt limits it.if-count-gt256.least
                 it.count.result) engine.memory.parked (length engine.memory.parked) it.best_checkpoint-best.result)
               (it.as_slice.ensures.value ∙ it.allowed-limits.ensures.value) it.best_checkpoint-best.ensures.value)))
     , ap (λ family. Some (record { slot = offer.slot; orders = it.borrow-push.new; family = family }))
@@ -554,7 +609,7 @@ impl-Pasts-whole-returns-clause-right it whole is world fits clean =
     right best bests (sym are ∙ is)
   where
     right : (best : Option Offer)
-        → Best_of (Offers_checkpoint it.args.self.now it.args.engine.now it.args.prompt.now it.args.salt
+        → Best_of (Offers_checkpoint it.args.self.now it.args.engine.now it.args.prompt.now it.args.marks.now it.args.salt
             (allowed it.args.self.now.origins.slots it.args.limits.now)
             (max_of 256 (length it.args.prompt.now)) (length it.args.prompt.now)) it.args.engine.now.memory.parked
           (length it.args.engine.now.memory.parked) best
@@ -567,7 +622,7 @@ impl-Pasts-whole-returns-clause-right it whole is world fits clean =
             × Fits it.args.self.now it.args.engine.now (after whole.orders world)
             × ((after whole.orders world).places whole.slot ≡ Place.Has it.args.prompt.now)) (same-some is)
           (whole-right {pasts = it.args.self.now} {engine = it.args.engine.now} {prompt = it.args.prompt.now}
-            {salt = it.args.salt} {least = max_of 256 (length it.args.prompt.now)}
+            {marks = it.args.marks.now} {salt = it.args.salt} {least = max_of 256 (length it.args.prompt.now)}
             {limits = allowed it.args.self.now.origins.slots it.args.limits.now}
             fits clean it.requires.fits.0 (most-has 256 (length it.args.prompt.now)) one offer
             (parked-is it.args.engine.now.memory.parked at found) offers)

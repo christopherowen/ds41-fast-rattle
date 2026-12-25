@@ -12,6 +12,7 @@ rattle_library(
         "//http",
         "//intake",
         "//links",
+        "//looks",
         "//pace",
         "//seat",
         "//talks",

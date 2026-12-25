@@ -1,0 +1,102 @@
+-- What the requests still have to get. A picture is told apart by the hash that the engine keeps it under.
+
+from native.Bool use eqb
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.digest.specs use sha256
+from Rattle.drive.types use pictures-Picture as Picture
+from Rattle.gallery.specs use message
+from Rattle.looks.types use Done, Group, Looks, Work, ask-Shot as Shot, plan-Wrong as Wrong
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Hash : Type 0
+Hash = List ℕ
+
+abbrev pub hash_of : Shot → Hash
+hash_of shot = shot.key.hash
+
+abbrev pub hash_of_file : List ℕ → Hash
+hash_of_file file = sha256 (message [] file)
+
+-- The number of a request, the pictures of its files, and the places of these in the order in which its prompt shows them.
+-- Without a list of pictures it gets none, and is told why.
+abbrev pub Entry : Type 0
+Entry = ℕ × (Option (List Hash) × List ℕ)
+
+-- What a new request with these files has to get.
+abbrev pub asked : (number : ℕ) (files : List (List ℕ)) (order : List ℕ) → Entry
+asked number files order = (number, (Some (map hash_of_file files), order))
+
+-- What there is to see, without its place in a prompt.
+abbrev pub seen : Shot → Hash × List ℕ
+seen shot = (shot.key.hash, shot.patches)
+
+abbrev pub seen_in : Picture → Hash × List ℕ
+seen_in one = (one.mark.key.hash, one.patches)
+
+-- The file that the program works on.
+abbrev pub in_work : Work → List Hash
+in_work (Work.Asks asking) = hash_of_file asking.file ∷ []
+in_work (Work.Hears hearing) = hearing.key.hash ∷ []
+in_work _ = []
+
+-- The pictures that are there, the one at work, and those whose files are still here.
+abbrev pub files_of : (busy : List Hash) → Group → List Hash
+files_of busy group = map hash_of group.shots ++ (busy ++ map (λ file. hash_of_file file.bytes) group.left)
+
+abbrev pub wanted : (busy : List Hash) → Group → Option (List Hash)
+wanted busy group = elim group.wrong [ Some _ ↦ None | None ↦ Some (files_of busy group) ]
+
+abbrev pub entry : (busy : List Hash) → Group → Entry
+entry busy group = (group.number, (wanted busy group, group.order))
+
+-- Only the first request can have a file at work.
+abbrev pub entries : (busy : List Hash) → List Group → List Entry
+entries busy [] = []
+entries busy (first ∷ later) = entry busy first ∷ map (entry []) later
+
+abbrev pub queue : Looks → List Entry
+queue looks = entries (cond looks.is_wanted (in_work looks.work) []) looks.groups
+
+-- The same requests wait for the same pictures, but some may get none now.
+abbrev pub Kept : (old new : List Entry) → Type 0
+Kept [] [] = ⊤
+Kept ((number, (files, order)) ∷ old) ((same, (left, places)) ∷ new) =
+    (same ≡ number) × (places ≡ order) × (left ≡ files ⊎ left ≡ None) × Kept old new
+Kept _ _ = ⊥
+
+-- The first request with this number is gone.
+abbrev pub without : (number : ℕ) → List Entry → List Entry
+without number [] = []
+without number (one ∷ later) = cond (eqb one.0 number) later (one ∷ without number later)
+
+abbrev pub kept_hash : Option Shot → Option Hash
+kept_hash one = elim one [ Some shot ↦ Some (hash_of shot) | None ↦ None ]
+
+-- Without what is at this place.
+abbrev pub taken : (at : ℕ) → List (Option Hash) → List (Option Hash)
+taken _ [] = []
+taken zero (_ ∷ all) = None ∷ all
+taken (suc at) (one ∷ all) = one ∷ taken at all
+
+abbrev pub picked_from : (left : List (Option Hash)) (order : List ℕ) → List Hash
+picked_from left [] = []
+picked_from left (at ∷ order) = elim (get_elem? left at) [
+  | Some (Some hash) ↦ hash ∷ picked_from (taken at left) order
+  | _ ↦ picked_from left order
+]
+
+-- The pictures at these places. Each is there once at most.
+abbrev pub picked : List Hash → (order : List ℕ) → List Hash
+picked all order = picked_from (map Some all) order
+
+-- The first request gets its pictures, all of them and no others, or it gets none. The others still wait for theirs.
+abbrev pub Gets : Done → (old new : List Entry) → Type 0
+Gets done [] new = ⊥
+Gets done ((number, (files, order)) ∷ later) new =
+    (done.number ≡ number) × (new ≡ later)
+    × elim done.shots [ Ok shots ↦ (all : _) × (files ≡ Some all) × (map hash_of shots ≡ picked all order) | Err _ ↦ files ≡ None ]

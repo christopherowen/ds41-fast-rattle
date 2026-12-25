@@ -13,6 +13,8 @@ DS41_MAX_MODEL_LEN=1048576
 DS41_MIN_FREE_MIB=3072
 DS41_KV_FLOOR_MIB=4096
 DS41_PREBOOT_COMPACT=1
+# The program that reads the images in requests. Only rank 0 has it, and only if its pack has the image model:
+# DS41_PICTURES=~/ds41-run/pictures
 # If `ssh HOST 'ulimit -l'` doesn't say `unlimited`, and sudo needs no password there:
 # DS41_RAISE_MEMLOCK=1
 # Where libcublasLt.so.13 is, the same version on all nodes:

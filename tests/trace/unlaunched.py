@@ -14,13 +14,16 @@ KINDS = ('default', 'setting', 'missing', 'part')
 
 def reasons():
     """(crate, kernel, kind, reason) for each name in the list."""
-    kind = why = None
+    kind, why, named = None, None, True
     for line in open(os.path.join(ROOT, 'kernels', 'unlaunched.txt')):
         if line.startswith('#') or not line.strip(): continue
         if line[0] != ' ':
+            assert named, f'no kernel has the reason: {why}'
             kind, why = line.rstrip('\n').split(': ', 1)
             assert kind in KINDS, f'{kind} is no kind of reason'
+            named = False
         else:
+            named = True
             crate, _, names = line.strip().partition(':')
             for name in names.split(): yield crate, name, kind, why
 

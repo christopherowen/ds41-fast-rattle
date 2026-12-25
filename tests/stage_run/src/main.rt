@@ -1,14 +1,15 @@
-//! Says what `stage` thinks of each order, for a comparison with the mover.
+//! Says what `stage` and `shown` think of each order, for a comparison with the mover.
 //!
 //! All numbers have four bytes, the lowest first. A question is the message of an order. It is answered before the next
-//! one is read: how many words follow, and these. The first one is 0 if `Stage` refuses the order, 1 if it takes it,
-//! and 2 if `orders` doesn't write such an order, or `share` no such pass. A refused order changes nothing. After it
-//! comes what the mover has by now, as `Stage` knows it: see `tell`.
+//! one is read: how many words follow, and these. The first one is 0 if one of them refuses the order, 1 if both take
+//! it, and 2 if `orders` doesn't write such an order, or `share` no such pass. A refused order changes nothing. After it
+//! comes what the mover has by now, as they know it: see `tell`.
 
 #![targets("x86_64-linux")]
 
 use orders::{order_of, Order};
 use share::Tables;
+use shown::Shown;
 use stage::{Known, Stage};
 use std::io;
 use std::vec::Vec;
@@ -51,6 +52,7 @@ fn main() -> u8 {
         output.push(said);
         if let Some(both) = &now {
             tell(&mut output, &both.stage);
+            tell_shown(&mut output, &both.shown);
         }
         if !say(output.as_slice()) {
             return 1;
@@ -58,10 +60,11 @@ fn main() -> u8 {
     }
 }
 
-/// What rank 0 has: the mirror of the mover, and the tables that all ranks know.
+/// What rank 0 has: the mirrors of the mover, and the tables that all ranks know.
 #[derive(Drop)]
 struct Both {
     stage: Stage,
+    shown: Shown,
     tables: Tables,
 }
 
@@ -77,26 +80,31 @@ fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
                     return (REFUSED, None);
                 }
                 let slabs = pages / slab + if pages % slab == 0 { 0 } else { 1 };
-                (TAKEN, Some(Both { stage: Stage::new(rows, pages, slab, slabs), tables: Tables::new(64) }))
+                let stage = Stage::new(rows, pages, slab, slabs);
+                (TAKEN, Some(Both { stage, shown: Shown::new(), tables: Tables::new(64) }))
             }
             _ => (REFUSED, None),
         };
     };
-    let Both { stage, mut tables } = both;
-    let next = match &order {
-        Order::Run { as_many: _, asked, work } => match tables.follow(work.as_slice()) {
-            Some(work) => stage.run(asked.as_slice(), &work),
+    let Both { stage, shown, mut tables } = both;
+    let (next, shown) = match &order {
+        Order::Run { how, asked, work } => match tables.follow(work.as_slice()) {
+            Some(work) => (stage.run(asked.as_slice(), &work), shown.run(how.as_shown, &work)),
             None => return (NONE, None),
         },
-        Order::RunScored { as_many: _, asked, work } => match tables.follow(work.as_slice()) {
-            Some(work) => stage.run(asked.as_slice(), &work),
+        Order::RunScored { how, asked, work } => match tables.follow(work.as_slice()) {
+            Some(work) => (stage.run(asked.as_slice(), &work), shown.run(how.as_shown, &work)),
             None => return (NONE, None),
         },
-        _ => stage.give(&order),
+        Order::Place { slot, from: _, number: _ } => {
+            let length = stage.known(*slot).length;
+            (stage.give(&order), shown.give(&order, length))
+        }
+        _ => (stage.give(&order), shown.give(&order, 0)),
     };
-    match next {
-        Some(stage) => (TAKEN, Some(Both { stage, tables })),
-        None => (REFUSED, None),
+    match (next, shown) {
+        (Some(stage), Some(shown)) => (TAKEN, Some(Both { stage, shown, tables })),
+        _ => (REFUSED, None),
     }
 }
 
@@ -139,6 +147,22 @@ fn tell(output: &mut Vec<u32>, stage: &Stage) {
     put_list(output, list.as_slice());
     output.push(stage.routed);
     output.push(stage.drafted);
+}
+
+/// Two lists: the number and the rows of each picture, and the slot, the first position, the end and the number of each
+/// place.
+fn tell_shown(output: &mut Vec<u32>, shown: &Shown) {
+    let mut list = Vec::new();
+    for one in shown.pictures.as_slice() {
+        list.push(one.number);
+        list.push((one.rows % 4294967296) as u32);
+    }
+    put_list(output, list.as_slice());
+    let mut list = Vec::new();
+    for one in shown.places.as_slice() {
+        list.extend_from_copies(&[one.slot, (one.from % 4294967296) as u32, (one.end % 4294967296) as u32, one.number]);
+    }
+    put_list(output, list.as_slice());
 }
 
 fn tell_slot(output: &mut Vec<u32>, known: &Known) {

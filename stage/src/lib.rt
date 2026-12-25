@@ -195,6 +195,10 @@ impl Stage {
             Order::Replay { slot, from, kept } => this.replay(*slot, *from, *kept),
             Order::Choose { slots } => if this.may_choose(slots.as_slice()) { Some(this) } else { None },
             Order::Ahead { slot, from, tokens } => this.ahead(*slot, *from, tokens.len()),
+            // What pictures there are, and where, is in `shown`.
+            Order::Look { .. } => Some(this),
+            Order::Place { slot, from: _, number: _ } => if this.is_whole(*slot) { Some(this) } else { None },
+            Order::Discard { .. } => Some(this),
             Order::Stop => Some(this),
             _ => None,
         }

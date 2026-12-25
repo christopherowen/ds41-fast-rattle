@@ -39,7 +39,7 @@
 ----
                 if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Broken }
 =>
-                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Wait }
+                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Full }
 ----
             return pipes::give(self.pipes, words);
 =>
@@ -211,13 +211,13 @@ Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
 ----
         Did::Done => Some(End::Stopped),
 =>
-        Did::Done => Some(End::NoMover),
+        Did::Done => Some(End::NoLeader),
 ----
         _ => Some(End::NoMover),
     }
 }
 =>
-        _ => Some(End::Stopped),
+        _ => Some(End::NoLeader),
     }
 }
 ----
@@ -235,7 +235,7 @@ Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
 ----
         Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
 =>
-        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { None },
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoMover) },
 ----
         Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
 =>
@@ -243,15 +243,19 @@ Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
 ----
     let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
 =>
-    let available = if !needs_memory(words.as_slice()) { pipes::available() } else { None };
+    let available = if needs_memory(words.as_slice()) { None } else { pipes::available() };
 ----
-        if there[0] {
+            if let Some(end) = from_mover(links, pipes, follower, &mut inbox, limit, only_first) {
+                return end;
 =>
-        if there[0] && !there[1] {
+            if let Some(end) = from_mover(links, pipes, follower, &mut inbox, limit, only_first) {
+                return End::Loaded;
 ----
-        if there[1] {
+            if let Some(end) = from_leader(links, pipes, follower, limit) {
+                return end;
 =>
-        if there[1] && !there[0] {
+            if let Some(end) = from_leader(links, pipes, follower, limit) {
+                return End::NoLeader;
 ----
         let there = wait::ready(&those, NEVER);
 =>
@@ -267,4 +271,5 @@ Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit,
 ----
     let reply = follower.answered(&answer, pipes::available());
 =>
+    let _ = pipes::available();
     let reply = follower.answered(&answer, None);

@@ -1,0 +1,199 @@
+//! What the program `pictures` gets for one file, and what it answers. `pictures/README.md` has both.
+
+ghost { from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.digest.specs use sha256 };
+ghost { from Rattle.gallery.specs use Makes, message };
+ghost { from Rattle.looks.specs use all_of, has_come, head, missing, next_of };
+ghost { from Rattle.looks.types use ask-Heard as Said };
+ghost { from Rattle.wire.specs use bytes };
+ghost { from native.List use length, take };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+
+use gallery::key::{Key, Making};
+use images::grid::Grid;
+use images::size::Size;
+use std::vec::Vec;
+use wire::words::to_bytes;
+
+/// The kind of a request.
+const PREPARE: u32 = 1;
+/// The kinds of the answers.
+const DONE: u32 = 0;
+const REFUSED: u32 = 1;
+/// The bytes of a request before those of its file.
+const HEAD: usize = 28;
+/// So many bytes go into the pipe at once.
+pub const AT_ONCE: usize = 65536;
+/// The numbers of a patch.
+const NUMBERS: u32 = 588;
+
+/// What the image model gets for a picture.
+#[derive(Drop)]
+pub struct Shot {
+    pub key: Key,
+    pub grid: Grid,
+    /// The bits of an `f32` each.
+    pub patches: Vec<u32>,
+    ghost all: { length patches ≡ grid.rows * grid.columns * 588 },
+}
+
+/// A file that goes into the pipe, one part after the other. Its key is made at the same time.
+#[derive(Drop)]
+pub struct Asking {
+    head: Vec<u8>,
+    file: Vec<u8>,
+    /// So many bytes are in the pipe.
+    gone: usize,
+    key: Making,
+    grid: Grid,
+    ghost few: { length file ≤ 18874368 },
+    ghost begins: { length head ≡ 28 },
+    ghost some: { gone ≤ 28 + length file + missing (length file) },
+    ghost same: { Makes key [] (take (gone - 28) file) },
+    ghost small: { grid.rows * grid.columns ≤ 9189 },
+}
+
+/// The answer to it, which comes in parts too.
+#[derive(Drop)]
+pub struct Hearing {
+    key: Key,
+    grid: Grid,
+    words: Vec<u32>,
+    /// The first bytes of the next word.
+    rest: Vec<u8>,
+    ghost small: { grid.rows * grid.columns ≤ 9189 },
+}
+
+/// What has come of an answer.
+#[derive(Drop)]
+pub enum Heard {
+    /// Not all of it.
+    More(Hearing),
+    Shot(Shot),
+    /// The program can't read the file, for this reason.
+    Refused(u32),
+    /// This is no answer.
+    Wrong,
+}
+
+/// How many bytes are missing in the last word.
+#[total]
+fn missing(count: usize) -> usize
+    ensures { result ≡ missing count }
+{
+    (4 - count % 4) % 4
+}
+
+#[total]
+fn front(bytes: &[u8], count: usize) -> &[u8]
+    ensures { result.now ≡ take count bytes.now }
+{
+    if count < bytes.len() { bytes.split_at(count).0 } else { bytes }
+}
+
+impl Asking {
+    #[total]
+    pub fn new(file: Vec<u8>, size: Size, grid: Grid) -> Asking
+        requires few { length file ≤ 18874368 }
+        requires small { grid.rows * grid.columns ≤ 9189 }
+        ensures head { result.head ≡ head size grid (length file) }
+        ensures file { (result.file ≡ file) × (result.grid ≡ grid) × (result.gone ≡ 0) }
+    {
+        let count = file.len() as u32;
+        let words = [PREPARE, 5 + (count + 3) / 4, size.width, size.height, grid.rows, grid.columns, count];
+        Asking { head: to_bytes(&words), file, gone: 0, key: Making::new(&[]), grid }
+    }
+
+    /// What goes into the pipe next: the first bytes of all that is left (`next-right` in `proofs/Ask.antt`). There is
+    /// nothing left if this is empty.
+    #[total]
+    pub fn next(&self) -> &[u8]
+        ensures next { result.now ≡ next_of self.now }
+        ensures over { result.now ≡ [] → self.now.gone ≡ length (all_of self.now) }
+    {
+        if self.gone < HEAD {
+            return self.head.as_slice().split_at(self.gone).1;
+        }
+        let at = self.gone - HEAD;
+        if at < self.file.len() {
+            let left = self.file.as_slice().split_at(at).1;
+            return front(left, AT_ONCE);
+        }
+        [0, 0, 0].as_slice().split_at(at - self.file.len() + (3 - missing(self.file.len()))).1
+    }
+
+    /// So many bytes of `next` are in the pipe now.
+    #[total]
+    pub fn went(&mut self, count: usize)
+        requires { count ≤ length (next_of self.old) }
+        ensures { self.new.gone ≡ self.old.gone + count }
+        ensures same { (self.new.head ≡ self.old.head) × (self.new.file ≡ self.old.file) × (self.new.grid ≡ self.old.grid) }
+    {
+        if self.gone >= HEAD && self.gone - HEAD < self.file.len() {
+            let left = self.file.as_slice().split_at(self.gone - HEAD).1;
+            self.key.more(left.split_at(count).0);
+        }
+        self.gone += count;
+    }
+
+    /// All of it is in the pipe, and the answer comes next.
+    #[total]
+    pub fn sent(self) -> Hearing
+        requires { self.gone ≡ length (all_of self) }
+        ensures key { result.key.hash ≡ sha256 (message [] self.file) }
+        ensures new { (has_come result ≡ []) × (result.grid ≡ self.grid) }
+    {
+        Hearing { key: self.key.finish(), grid: self.grid, words: Vec::new(), rest: Vec::new() }
+    }
+}
+
+impl Hearing {
+    /// Takes the next part. In whatever parts an answer comes, the last one gives it.
+    #[total]
+    pub fn hears(self, part: &[u8]) -> Heard
+        ensures more {
+            (next : _) → result ≡ Said.More next
+            → (has_come next ≡ has_come self ++ part.now) × (next.key ≡ self.key) × (next.grid ≡ self.grid)
+        }
+        ensures a_shot {
+            (shot : _) → result ≡ Said.Shot shot
+            → (has_come self ++ part.now ≡ bytes (0 ∷ length shot.patches ∷ shot.patches))
+                × (shot.key ≡ self.key) × (shot.grid ≡ self.grid)
+        }
+        ensures refused {
+            (reason : ℕ) → result ≡ Said.Refused reason → has_come self ++ part.now ≡ bytes (1 ∷ 1 ∷ reason ∷ [])
+        }
+    {
+        let Hearing { key, grid, words, rest } = self;
+        let (mut words, mut rest) = (words, rest);
+        rest.extend_from_copies(part);
+        let mut left = rest.as_slice();
+        while let [a, b, c, d, later @ ..] = left {
+            words.push(u32::from_le_bytes([*a, *b, *c, *d]));
+            left = later;
+        }
+        let mut fewer = Vec::new();
+        fewer.extend_from_copies(left);
+        if words.len() < 2 {
+            return Heard::More(Hearing { key, grid, words, rest: fewer });
+        }
+        let (kind, count) = (words[0], words[1]);
+        let patches = grid.rows * grid.columns * NUMBERS;
+        if !(kind == DONE && count == patches || kind == REFUSED && count == 1) {
+            return Heard::Wrong;
+        }
+        let have = words.len() - 2;
+        if have < count as usize {
+            return Heard::More(Hearing { key, grid, words, rest: fewer });
+        }
+        if have > count as usize || fewer.len() > 0 {
+            return Heard::Wrong;
+        }
+        if kind == REFUSED {
+            return Heard::Refused(words[2]);
+        }
+        let mut all = Vec::new();
+        all.extend_from_copies(words.as_slice().split_at(2).1);
+        Heard::Shot(Shot { key, grid, patches: all })
+    }
+}

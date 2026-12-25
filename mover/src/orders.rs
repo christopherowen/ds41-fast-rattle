@@ -6,6 +6,7 @@
 
 use crate::check;
 use crate::error::{Error, Result};
+use crate::pictures::{PATCH, Size};
 use crate::work::{LONGEST, SLOTS};
 use crate::words::{ABSENT, Reader, count, put_list, put_text, put_wide};
 
@@ -86,13 +87,15 @@ pub enum Order {
     Run {
         /// Whether a few rows of a prompt run with the kernels for many. `set_next_force_prefill_class`.
         as_many: bool,
+        /// Whether it runs as if a picture were in it. `chunk_vision_class`.
+        as_shown: bool,
         /// One for each part.
         asked: Vec<Asked>,
         /// The words that rank 0 wrote for all ranks. `Tables::follow` reads them.
         work: Vec<u32>,
     },
     /// Same work as Run, retaining the score for each physical winner.
-    RunScored { as_many: bool, asked: Vec<Asked>, work: Vec<u32> },
+    RunScored { as_many: bool, as_shown: bool, asked: Vec<Asked>, work: Vec<u32> },
     /// `draft_dspark_block`. All slots get `count` drafts.
     Draft { count: u32, slots: Vec<Drafting> },
     /// More guesses after the last `Draft`, as if it had guessed `token` at place `before`. That was for one slot, and
@@ -125,6 +128,15 @@ pub enum Order {
     /// reads them after each such pass. The others say that there are none, for as many rows. The planner of branches
     /// goes by it. `get_last_tetris_row_eids`.
     Experts,
+    /// Rank 0 makes the rows of a picture, and all ranks keep them under a number. `patches` are the bits of floats: for
+    /// each patch its numbers, one row of patches after the other. `Full` if a rank has no memory for the rows, and then
+    /// nothing has changed. `encode_span_from_host_patches`.
+    Look { number: u32, size: Size, patches: Vec<u32> },
+    /// A picture is in the text of a slot from a position on. That holds until all of its rows have run, or until the
+    /// slot goes back or starts over. `VisionInjectDesc`.
+    Place { slot: u32, from: u32, number: u32 },
+    /// Nobody needs these pictures any more.
+    Drop { numbers: Vec<u32> },
 }
 
 /// What the mover says to an order.
@@ -241,6 +253,9 @@ impl Order {
             Self::Stop => 17,
             Self::Experts => 32,
             Self::Follow { .. } => 56,
+            Self::Look { .. } => 40,
+            Self::Place { .. } => 41,
+            Self::Drop { .. } => 42,
         }
     }
 
@@ -254,8 +269,8 @@ impl Order {
             }
             Self::Map { slabs } | Self::Unmap { slabs } => put_list(to, slabs),
             Self::Warm | Self::Stop | Self::Experts => {}
-            Self::Run { as_many, asked, work } | Self::RunScored { as_many, asked, work } => {
-                to.push(u32::from(*as_many));
+            Self::Run { as_many, as_shown, asked, work } | Self::RunScored { as_many, as_shown, asked, work } => {
+                to.push(u32::from(*as_many) | u32::from(*as_shown) << 1);
                 put_each(to, asked, |to, asked| {
                     to.push(asked.prompt);
                     asked.sample.put(to);
@@ -290,6 +305,12 @@ impl Order {
                 to.extend([*slot, *from]);
                 put_list(to, tokens);
             }
+            Self::Look { number, size, patches } => {
+                to.extend([*number, size.high, size.wide]);
+                put_list(to, patches);
+            }
+            Self::Place { slot, from, number } => to.extend([*slot, *from, *number]),
+            Self::Drop { numbers } => put_list(to, numbers),
         }
         words
     }
@@ -306,10 +327,15 @@ impl Order {
             3 => Self::Unmap { slabs: from.list() },
             4 => Self::Warm,
             5 | 48 => {
-                let as_many = from.word() != 0;
+                let how = from.word();
+                let (as_many, as_shown) = (how & 1 != 0, how & 2 != 0);
                 let asked = from.each(|from| Asked { prompt: from.word(), sample: Sample::read(from) });
                 let work = from.list();
-                if kind == 5 { Self::Run { as_many, asked, work } } else { Self::RunScored { as_many, asked, work } }
+                if kind == 5 {
+                    Self::Run { as_many, as_shown, asked, work }
+                } else {
+                    Self::RunScored { as_many, as_shown, asked, work }
+                }
             }
             6 => Self::Draft {
                 count: from.word(),
@@ -352,6 +378,15 @@ impl Order {
             16 => Self::Ahead { slot: from.word(), from: from.word(), tokens: from.list() },
             17 => Self::Stop,
             32 => Self::Experts,
+            40 => {
+                let [number, high, wide] = from.words();
+                Self::Look { number, size: Size { high, wide }, patches: from.list() }
+            }
+            41 => {
+                let [slot, from, number] = from.words();
+                Self::Place { slot, from, number }
+            }
+            42 => Self::Drop { numbers: from.list() },
             56 => {
                 let [before, token, wanted] = from.words();
                 Self::Follow { before, token, wanted }
@@ -425,6 +460,22 @@ impl Order {
                 check_slots([*slot])?;
                 check!(*from as usize + tokens.len() <= LONGEST as usize, "tokens past the end");
                 check!(tokens.iter().all(|&token| (token as usize) < crate::model::VOCABULARY), "a token isn't one");
+            }
+            Self::Look { number, size, patches } => {
+                size.check()?;
+                let count = size.patches() * PATCH;
+                check!(patches.len() == count, "{} numbers for a picture of {count}", patches.len());
+                let finite = patches.iter().all(|&bits| f32::from_bits(bits).is_finite());
+                check!(finite, "picture {number} has a number that is infinite or none");
+            }
+            Self::Place { slot, from, .. } => {
+                check_slots([*slot])?;
+                check!(*from < LONGEST, "a picture at {from}, past the end");
+            }
+            Self::Drop { numbers } => {
+                check!(!numbers.is_empty(), "no pictures to drop");
+                let twice = numbers.iter().enumerate().find(|(at, number)| numbers[..*at].contains(number));
+                check!(twice.is_none(), "picture {} goes twice", twice.map_or(0, |(_, &number)| number));
             }
             Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
@@ -514,8 +565,8 @@ pub(crate) mod tests {
             Order::Map { slabs: vec![0, 1, 7] },
             Order::Unmap { slabs: vec![7] },
             Order::Warm,
-            Order::Run { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
-            Order::RunScored { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
+            Order::Run { as_many: true, as_shown: false, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2] },
+            Order::RunScored { as_many: false, as_shown: true, asked: vec![Asked { prompt: 1, sample }], work: vec![] },
             Order::Draft { count: 5, slots: vec![drafting(0), drafting(9)] },
             Order::Follow { before: 3, token: 7, wanted: 1 },
             Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
@@ -530,6 +581,9 @@ pub(crate) mod tests {
             Order::Sample { slots: vec![Sampling { slot: 1, position: 105, sample }] },
             Order::Ahead { slot: 1, from: 105, tokens: vec![4, 5] },
             Order::Experts,
+            Order::Look { number: 7, size: Size { high: 1, wide: 2 }, patches: vec![0.5f32.to_bits(); 2 * PATCH] },
+            Order::Place { slot: 1, from: 105, number: 7 },
+            Order::Drop { numbers: vec![7, 0] },
             Order::Stop,
         ]
     }
@@ -565,11 +619,13 @@ pub(crate) mod tests {
     fn other_words_are_refused_or_mean_what_they_say() {
         for order in one_of_each() {
             let (kind, words) = (order.kind(), order.words());
-            for end in 0..words.len() {
+            // A picture has a thousand words that are all alike.
+            let some = |at: &usize| *at < 20 || at + 2 > words.len();
+            for end in (0..words.len()).filter(some) {
                 assert!(Order::read(kind, &words[..end]).is_err(), "{order:?} with only {end} words");
             }
             assert!(Order::read(kind, &[&words[..], &[0]].concat()).is_err(), "{order:?} with one word more");
-            for at in 0..words.len() {
+            for at in (0..words.len()).filter(some) {
                 for value in [0, 1, 2, 63, 64, 1 << 20, 1 << 31, u32::MAX] {
                     let mut other = words.clone();
                     other[at] = value;
@@ -604,6 +660,11 @@ pub(crate) mod tests {
         assert!(!refused(follow(0, 1)) && !refused(follow(6, 1)) && !refused(follow(5, 2)));
         assert!(refused(follow(7, 1)) && refused(follow(6, 2)) && refused(follow(0, 0)) && refused(follow(0, 3)));
         assert!(refused(follow(u32::MAX, 1)) && refused(Order::Follow { before: 0, token: 129_280, wanted: 1 }));
+        let look = |high, wide, count, bits| Order::Look { number: 0, size: Size { high, wide }, patches: vec![bits; count] };
+        assert!(!refused(look(2, 1, 2 * PATCH, 0)) && refused(look(2, 1, 2 * PATCH - 1, 0)));
+        assert!(refused(look(2, 1, 2 * PATCH, f32::NAN.to_bits())) && refused(look(0, 1, 0, 0)));
+        assert!(refused(Order::Place { slot: 0, from: LONGEST, number: 0 }));
+        assert!(refused(Order::Drop { numbers: vec![] }) && refused(Order::Drop { numbers: vec![4, 5, 4] }));
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));

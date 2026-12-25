@@ -33,6 +33,7 @@ pub const LONGEST: [u8; 15] = *b"--max-model-len";
 pub const FLOOR: [u8; 11] = *b"--floor-mib";
 pub const CHAIN: [u8; 7] = *b"--chain";
 pub const CHECKPOINTS: [u8; 17] = *b"--checkpoints-mib";
+pub const SEES: [u8; 6] = *b"--sees";
 
 #[derive(Drop)]
 pub struct Settings {
@@ -67,6 +68,8 @@ pub struct Settings {
     /// How many parked slots a conversation may have, and how much memory of the host all checkpoints.
     pub chain: u32,
     pub checkpoints: u32,
+    /// Whether the pack of rank 0 has the image model. The launcher then starts the program `pictures` for it.
+    pub sees: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,9 +118,10 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
     let floor = number(args, &FLOOR, 3072, 4194304)? as u32;
     let chain = number(args, &CHAIN, 0, 4294967295)? as u32;
     let checkpoints = number(args, &CHECKPOINTS, 0, 4294967295)? as u32;
+    let sees = number(args, &SEES, 0, 1)? == 1;
     Ok(Settings {
         rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
-        longest, floor, chain, checkpoints,
+        longest, floor, chain, checkpoints, sees,
     })
 }
 
@@ -162,7 +166,7 @@ fn is_known(name: &[u8]) -> bool
     same(name, &RANK) || same(name, &JOB) || same(name, &BUILD) || same(name, &WEIGHTS) || same(name, &TABLE)
         || same(name, &LEADER) || same(name, &CARD) || same(name, &OTHER_CARD) || same(name, &INDEX) || same(name, &MAP) || same(name, &CPU)
         || same(name, &PACK) || same(name, &TOKENIZER) || same(name, &PORT) || same(name, &SLOTS) || same(name, &TOKENS) || same(name, &LONGEST)
-        || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS)
+        || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS) || same(name, &SEES)
 }
 
 /// Whether each name is known, and has a value, and doesn't come again.

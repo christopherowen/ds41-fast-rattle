@@ -22,14 +22,22 @@ use json::Json;
 use std::vec::Vec;
 use tokens::prompt::Misfit;
 
+/// An answer that says what is wrong.
+#[total]
+pub fn failed(status: Status, body: &Json) -> Vec<u8>
+    ensures { result ≡ answer status JsonText (written false body.now) }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, status, Kind::JsonText, to_json(body, false).as_slice());
+    out
+}
+
 /// An answer with the status 400.
 #[total]
 fn bad(body: &Json) -> Vec<u8>
     ensures { result ≡ wrong_json body.now }
 {
-    let mut out = Vec::new();
-    push_answer(&mut out, Status::BadRequest, Kind::JsonText, to_json(body, false).as_slice());
-    out
+    failed(Status::BadRequest, body)
 }
 
 /// An answer with this JSON.

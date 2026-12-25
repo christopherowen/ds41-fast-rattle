@@ -24,6 +24,7 @@ parser.add_argument('out')
 parser.add_argument('rank', type=int)
 parser.add_argument('lengths', nargs='?')
 parser.add_argument('--gate-width', type=int, choices=(1, 512), default=1)
+parser.add_argument('--no-images', action='store_true', help='leave out the image model, as a pack may')
 parser.add_argument('--reuse', action='store_true', help='reuse only a matching header and tensor directory')
 args = parser.parse_args()
 if args.reuse and args.lengths: parser.error("--reuse cannot check prompt embeddings")
@@ -79,6 +80,16 @@ for m in range(3): layer(f'mtp.{m}.', 128)
 add('mtp.2.norm.weight', BF16, H)
 add('mtp.2.markov_head.embed.weight', BF16, 129280, 256); add('mtp.2.markov_head.head.weight', BF16, 129280, 256)
 add('mtp.2.confidence_head.proj.weight', BF16, 1, H + 256)
+if not args.no_images:
+    dense = lambda name, makes, reads: (add(name + '.weight', BF16, makes, reads), add(name + '.bias', BF16, makes))
+    dense('vision.patch_embed.proj', 1024, 588); add('vision.norm.weight', BF16, 1024)
+    for l in range(32):
+        p = f'vision.blocks.{l}.'
+        add(p + 'norm1.weight', BF16, 1024); dense(p + 'attn.wqkv', 3072, 1024); dense(p + 'attn.wo', 1024, 1024)
+        add(p + 'norm2.weight', BF16, 1024); add(p + 'mlp.w1.weight', BF16, 5632, 1024)
+        add(p + 'mlp.w2.weight', BF16, 1024, 2816)
+    dense('aligner.w1', H, 9216); dense('aligner.w2', H, H)
+    for part in 'start', 'newline', 'end': add('image_' + part, BF16, H)
 
 up = lambda n, to: (n + to - 1) // to * to
 start = up(112 + 232 * len(tensors), 65536)
