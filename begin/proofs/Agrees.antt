@@ -548,6 +548,7 @@ one-taken (Order.Map _) never _ = absurd never
 one-taken (Order.Unmap _) never _ = absurd never
 one-taken Order.Warm never _ = absurd never
 one-taken (Order.Run _ _ _) never _ = absurd never
+one-taken (Order.RunScored _ _ _) never _ = absurd never
 one-taken (Order.Draft _ _) never _ = absurd never
 one-taken (Order.Shorten _) never _ = absurd never
 one-taken (Order.Fork _ _ _) never _ = absurd never
