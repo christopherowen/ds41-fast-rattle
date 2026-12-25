@@ -2,18 +2,19 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Agrees ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.crate.proofs.Lists use conj, long-set, set-beside, set-here, which
 from Rattle.begin.crate.proofs.Orders use at-other, at-same
-from Rattle.begin.specs.Agrees use Agrees, Distinct, Same_place, Same_point, Same_slot, Stage_takes
+from Rattle.begin.specs.Agrees use Agrees, Distinct, Same_place, Same_point, Same_slot, Stage_takes, Untouched
 from Rattle.begin.specs.Mover use
     All_ready, All_slots, All_there, Check, May, Obeys, Place, Whole_slot, World, after, at, check_of, does, forgets,
     restored, told_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order, Sampling
 from Rattle.stage.specs use
-    ahead, each, forget, fresh, give, has_all, has_point, in_fork, is_half, is_whole, keep, known_of, lesser, may_choose,
-    is_shared, point_of, put, ran_of, replay, reset, restore_point, used, without
+    ahead, each, forget, fresh, give, has_all, has_point, in_fork, is_half, is_whole, keep, known_of, lesser, many,
+    may_choose, is_shared, point_of, put, ran_of, replay, reset, restore_point, used, without
+from Rattle.stage.specs use start as start_stage
 from Rattle.stage.types use Half, Known, Point, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
@@ -556,6 +557,29 @@ one-taken (Order.Join _ _ _) never _ = absurd never
 one-taken Order.Stop never _ = absurd never
 one-taken Order.Experts never _ = absurd never
 one-taken (Order.Follow _ _ _) never _ = absurd never
+
+-- All slots are fresh at the start, and `known_of` says the same of a slot that isn't there.
+all-fresh : (count slot : ℕ) → get_or (many count fresh) slot fresh ≡ fresh
+all-fresh zero _ = refl
+all-fresh (suc _) zero = refl
+all-fresh (suc count) (suc slot) = all-fresh count slot
+
+-- Both agree before the first order.
+pub start-agrees : (most pages slab slabs : ℕ) {world : World} → Untouched world
+    → Agrees world (start_stage most pages slab slabs)
+start-agrees most pages slab slabs {world} (each_slot, no_checks) = record {
+  size = refl; forked = refl; distinct = _;
+  slots = λ slot _.
+    let is = all-fresh 64 slot in
+    let (empty, _, unready) = each_slot slot in
+    record {
+      closed = λ _. (ap (λ known. known.unsure) is, refl);
+      place = subst (λ known. Same_place (world.places slot) known) (sym is)
+        (subst (λ place. Same_place place fresh) (sym empty) refl);
+      ready = λ yes. grind only (yes, unready);
+    };
+  points = λ number. subst (λ check. Same_point check none) (sym (no_checks number)) _;
+}
 
 -- `stage` takes whatever is right for `World`.
 pub all-taken : (orders : List Order) {world : World} {stage : Stage} → Obeys orders world → Agrees world stage

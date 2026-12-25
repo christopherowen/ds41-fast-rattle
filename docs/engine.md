@@ -152,8 +152,8 @@ first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` 
 is always what a slot with this text and salt has to have.
 
 `stage` has a model of the mover, too, which counts tokens and doesn't know them. `begin/proofs/Agrees.antt` shows that
-the two fit together: if they agree, `stage` takes every order that `begin` makes before a pass, and they agree after it.
-Not proved yet: that they agree at the start, and that a pass leaves them so.
+the two fit together: they agree before the first order, and while they agree, `stage` takes every order that `begin`
+makes before a pass, and they agree after it. Not proved yet: that a pass leaves them so.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

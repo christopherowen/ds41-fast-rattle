@@ -46,6 +46,12 @@ pub record Agrees (world : World) (stage : Stage) : Type 0 where
   pub distinct : Distinct stage.points
   pub points : (number : ℕ) → Same_point (world.checks number) (point_of number stage.points)
 
+-- What the mover has before its first order: no slot has a state, and there is no checkpoint.
+abbrev pub Untouched : World → Type 0
+Untouched world =
+    ((slot : ℕ) → (world.places slot ≡ Place.Has []) × (world.opens slot ≡ false) × (world.ready slot ≡ false))
+    × ((number : ℕ) → world.checks number ≡ None)
+
 -- `stage` takes all these orders, one after another. After them it agrees with this world.
 abbrev pub Stage_takes : List Order → Stage → (after : World) → Type 0
 Stage_takes orders stage after = (last : Stage) × (each give orders (some stage) ≡ some last) × Agrees after last
