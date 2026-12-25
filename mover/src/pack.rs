@@ -285,6 +285,50 @@ pub struct ExpertScales {
     pub starts: Option<[Vec<u32>; 3]>,
 }
 
+// One matrix and the aligned part of the pack containing its bytes.
+struct MatrixRead<'a> {
+    tensor: &'a Entry,
+    first: u64,
+    skip: usize,
+    len: usize,
+}
+
+impl<'a> MatrixRead<'a> {
+    fn plan(
+        entries: &'a HashMap<String, Entry>, header: &Header, inner: usize,
+        layer: usize, expert: usize, which: usize, kind: Kind,
+    ) -> Result<Self> {
+        use crate::model::{HIDDEN, SCALED};
+        let (part, group) = if kind == Kind::Fp4 { ("weight", 2) } else { ("scale", SCALED) };
+        let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
+        let tensor = entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))?;
+        let shape = if which == 2 { [HIDDEN, inner / group] } else { [inner, HIDDEN / group] };
+        check!(tensor.kind == kind && tensor.shape == shape, "wrong type or shape for `{name}`");
+        check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
+        if kind == Kind::Coded {
+            // A raw row is longest except at one column, where a tag, base and bits take three bytes.
+            check!(tensor.bytes <= shape[0] * (1 + shape[1]).max(3), "too many bytes for `{name}`");
+        }
+        let start = (header.data + tensor.start) as u64;
+        let bytes = u32::try_from(tensor.bytes).map_err(|_| Error(format!("`{name}` is too long")))?;
+        let (first, len) = mover_disk::rules::covering(start, bytes, header.end as u64)
+            .ok_or_else(|| Error(format!("bad range for `{name}`")))?;
+        Ok(Self { tensor, first, skip: (start - first) as usize, len: len as usize })
+    }
+
+    fn read(self, file: &File, room: &mut [u8]) -> Result<Vec<u8>> {
+        let Self { tensor, first, skip, len } = self;
+        let buffer = &mut room[..len];
+        file.read_exact_at(buffer, first).during(&tensor.name)?;
+        let data = &buffer[skip..][..tensor.bytes];
+        let name = &tensor.name;
+        let mut sum = Sum::new(tensor);
+        sum.add(data);
+        check!(sum.end()?.is_none(), "short tensor `{name}`");
+        Ok(data.to_vec())
+    }
+}
+
 impl ExpertFile {
     /// Check the requested rank and the partition before any weight is read.
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
@@ -323,33 +367,66 @@ impl ExpertFile {
     }
 
     fn three(&mut self, layer: usize, expert: usize, kind: Kind) -> Result<[Vec<u8>; 3]> {
-        use crate::model::{EXPERTS, HIDDEN, LAYERS, SCALED};
+        use crate::model::{EXPERTS, LAYERS};
         check!(layer < LAYERS && expert < EXPERTS, "no expert {expert} in layer {layer}");
-        let (part, group) = if kind == Kind::Fp4 { ("weight", 2) } else { ("scale", SCALED) };
         let mut matrices = [Vec::new(), Vec::new(), Vec::new()];
         for (out, which) in matrices.iter_mut().zip([1, 3, 2]) {
-            let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
-            let tensor = self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))?;
-            let shape = if which == 2 { [HIDDEN, self.inner / group] } else { [self.inner, HIDDEN / group] };
-            check!(tensor.kind == kind && tensor.shape == shape, "wrong type or shape for `{name}`");
-            check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
-            if kind == Kind::Coded {
-                // A raw row is longest except at one column, where a tag, base and bits take three bytes.
-                check!(tensor.bytes <= shape[0] * (1 + shape[1]).max(3), "too many bytes for `{name}`");
-            }
-            let start = (self.header.data + tensor.start) as u64;
-            let bytes = u32::try_from(tensor.bytes).map_err(|_| Error(format!("`{name}` is too long")))?;
-            let (first, len) = mover_disk::rules::covering(start, bytes, self.header.end as u64)
-                .ok_or_else(|| Error(format!("bad range for `{name}`")))?;
-            let buffer = aligned(&mut self.room, len as usize);
-            self.file.read_exact_at(buffer, first).during(&name)?;
-            let data = &buffer[(start - first) as usize..][..tensor.bytes];
-            let mut sum = Sum::new(tensor);
-            sum.add(data);
-            check!(sum.end()?.is_none(), "short tensor `{name}`");
-            out.extend_from_slice(data);
+            let plan = MatrixRead::plan(&self.entries, &self.header, self.inner, layer, expert, which, kind)?;
+            let room = aligned(&mut self.room, plan.len);
+            *out = plan.read(&self.file, room)?;
         }
         Ok(matrices)
+    }
+
+    /// Stripe W1, W3, W2 over at most six readers, including the caller.
+    /// Coverings may overlap in the file. Each worker has its own aligned buffer.
+    /// Join before admission, then deliver errors in the same order as the serial reader.
+    #[cfg(feature = "parallel-expert-reads")]
+    pub(crate) fn read_parallel(&mut self, layer: usize, ids: &[usize]) -> Result<Vec<Result<[Vec<u8>; 3]>>> {
+        use crate::model::{EXPERTS, LAYERS};
+        const LANES: usize = 6;
+        check!(layer < LAYERS && ids.iter().all(|&id| id < EXPERTS), "bad expert index");
+        check!((1..=LANES).contains(&ids.len()), "bad expert read width");
+        let mut results = ids.iter().map(|_| [const { None }; 3]).collect::<Vec<_>>();
+        let mut lanes: [Vec<_>; LANES] = std::array::from_fn(|_| Vec::new());
+        let mut stride = ALIGNED;
+        for (i, (&id, slots)) in ids.iter().zip(&mut results).enumerate() {
+            for (j, (which, slot)) in [1, 3, 2].into_iter().zip(slots).enumerate() {
+                match MatrixRead::plan(&self.entries, &self.header, self.inner, layer, id, which, Kind::Fp4) {
+                    Ok(plan) => {
+                        stride = stride.max(plan.len);
+                        lanes[(3 * i + j) % LANES].push((plan, slot));
+                    }
+                    Err(error) => *slot = Some(Err(error)),
+                }
+            }
+        }
+        let file = &self.file;
+        let count = (3 * ids.len()).min(LANES);
+        let buffers = aligned(&mut self.room, count * stride).chunks_exact_mut(stride);
+        std::thread::scope(|scope| -> Result<()> {
+            let mut tasks = lanes.into_iter().zip(buffers).map(|(lane, room)| move || {
+                for (plan, value) in lane {
+                    *value = Some(plan.read(file, room));
+                }
+            });
+            let caller = tasks.next().ok_or_else(|| Error::new("no FP4 readers"))?;
+            let mut workers = Vec::with_capacity(count - 1);
+            for task in tasks {
+                workers.push(std::thread::Builder::new().spawn_scoped(scope, task).during("start FP4 reader")?);
+            }
+            caller();
+            let mut failed = false;
+            for worker in workers {
+                failed |= worker.join().is_err();
+            }
+            check!(!failed, "FP4 reader panicked");
+            Ok(())
+        })?;
+        Ok(results.into_iter().map(|triple| {
+            let [left, gate, down] = triple.map(|value| value.unwrap_or_else(|| Err(Error::new("missing FP4 read"))));
+            Ok([left?, gate?, down?])
+        }).collect())
     }
 
     // A partial pack is enough for individual reads. For a model, find every matrix before
@@ -601,6 +678,70 @@ mod tests {
     fn read(bytes: &[u8]) -> Result<Entry> {
         let header = header(bytes)?;
         entry(&bytes[header.table..], &header)
+    }
+
+    // A narrow test-only matrix keeps this fixture small. The eighteen
+    // non-overlapping payloads have overlapping 64 KiB read coverings.
+    #[cfg(feature = "parallel-expert-reads")]
+    #[test]
+    fn parallel_reads_preserve_bytes_and_admission_order() {
+        use crate::experts::ExpertPool;
+        use crate::model::HIDDEN;
+        let path = std::env::temp_dir().join(format!("pair-io-{}", std::process::id()));
+        let out = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        const INNER: usize = 32;
+        let bytes = INNER * HIDDEN / 2;
+        let mut entries = HashMap::new();
+        let mut start = 16;
+        for id in 0..6 {
+            for w in [1, 3, 2] {
+                let name = format!("layers.7.ffn.experts.{id}.w{w}.weight");
+                let shape = if w == 2 { vec![HIDDEN, INNER / 2] } else { vec![INNER, HIDDEN / 2] };
+                let data = vec![(id * 10 + w) as u8; bytes];
+                out.write_all_at(&data, (ALIGNED + start) as u64).unwrap();
+                let entry = Entry { name: name.clone(), kind: Kind::Fp4, shape, start, bytes, sum: sum(&data) };
+                entries.insert(name, entry);
+                start += bytes;
+            }
+        }
+        let end = (ALIGNED + start).next_multiple_of(ALIGNED);
+        out.set_len(end as u64).unwrap();
+        let header = Header { rank: 0, ranks: 72, entries: entries.len(), table: HEADER, data: ALIGNED, end };
+        let mut file = ExpertFile { file: out.try_clone().unwrap(), header, entries, room: Vec::new(), inner: INNER };
+        let ids = [0, 1, 2, 3, 4, 5];
+        for width in 1..=6 {
+            let got = file.read_parallel(7, &ids[..width]).unwrap();
+            assert_eq!(got.len(), width);
+            for (id, payload) in got.into_iter().enumerate() {
+                let values = payload.unwrap();
+                assert_eq!(values, file.read(7, id).unwrap());
+                for (matrix, w) in values.iter().zip([1, 3, 2]) {
+                    assert!(matrix.iter().all(|&b| b == (id * 10 + w) as u8));
+                }
+            }
+        }
+        out.set_len((end - 1) as u64).unwrap();
+        let mut short = file.read_parallel(7, &[0, 5]).unwrap().into_iter();
+        assert!(short.next().unwrap().is_ok());
+        assert!(short.next().unwrap().is_err());
+        out.set_len(end as u64).unwrap();
+        let corrupt = ALIGNED + file.entries["layers.7.ffn.experts.4.w2.weight"].start + bytes - 1;
+        let mut pool = ExpertPool::new(file, 3).unwrap();
+        assert!(pool.load(7, &[0, 1, 2, 3]).is_err());
+        assert!(pool.load(7, &[0, 384]).is_err());
+        assert!(pool.is_empty());
+        pool.load(7, &[0, 1, 2]).unwrap();
+        out.write_all_at(&[0xff], corrupt as u64).unwrap();
+        let err = pool.load(7, &[3, 4, 5]).unwrap_err();
+        assert!(err.0.contains("4.w2.weight") && err.0.contains("checksum"));
+        out.set_len(0).unwrap();
+        // Expert 3 displaced 0. The failed read of 4 did not evict 1, and
+        // 5 was not admitted even though its own checksum was correct.
+        assert_eq!(pool.load(7, &[1, 2, 3]).unwrap().len(), 3);
+        assert!(pool.load(7, &[0, 5]).is_err());
+        assert!(pool.load(7, &[5]).is_err());
+        assert!(pool.load(7, &[0]).is_err());
     }
 
     // Only the directory matters here. Like bells, give equal matrices the same bytes.

@@ -130,6 +130,21 @@ python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced ran
 python3 tests/trace/launchable.py
 ```
 
+### Parallel reads for paged experts
+
+With `--features parallel-expert-reads`, the host pool can read the FP4 weights of up to six experts at once.
+For a strictly increasing batch that fits in the pool, one miss uses three readers and two or more use six,
+including the caller. Other batches use the serial reader. Each reader reuses its own aligned buffer.
+Overlapping reads of the pack never share a destination.
+
+The pool checks each tensor before admitting it. It admits in expert order, even if a later read finishes first.
+A failed read keeps its victim and any earlier successful fills stay cached. Allow room for up to six experts
+in transit plus six aligned matrix buffers. Scales use the serial path. The regular resident pass loop is unchanged.
+
+```sh
+(cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib --features parallel-expert-reads)
+```
+
 ### The wider decode projection in v0.17
 
 `--features wide-wo-a` selects the same wide `wo_a` as ds41-fast `db202b1` for 49 through 64 decode rows.

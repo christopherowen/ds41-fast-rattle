@@ -12,6 +12,8 @@ exclude = ["target"]
 [features]
 # ds41-fast v0.17; leave off when comparing launches with the pinned original.
 wide-wo-a = []
+# Overlap checked FP4 reads for up to six routed experts. Leaves scales alone.
+parallel-expert-reads = []
 
 [lib]
 name = "mover"
