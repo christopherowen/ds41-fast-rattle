@@ -9,13 +9,16 @@ use drive::request::Request;
 use http::answer::push_answer;
 use http::failure::other_failure;
 use http::{Kind as Body, Status};
-use intake::{Asking, Draft, Task};
-use job::fault::{plain_failure, text_failure};
+use intake::stored::Order;
+use intake::{Asking, Draft, Talk, Task, Wanted};
+use job::fault::{plain_failure, text_failure, Fault};
 use job::shape::Kind;
 use job::Job;
 use json::write::to_json;
 use json::Json;
 use orders::Sample;
+use respond::last::told_fault;
+use respond::Run;
 use seat::said::{unwell, well};
 use seat::Work;
 use std::vec::Vec;
@@ -41,6 +44,10 @@ pub enum Plan {
     Look(Draft),
     Ask(Work, Request),
     Page,
+    /// The client wants a response, and its earlier conversation has to be found.
+    Talk(Talk),
+    /// The client wants something of a stored response.
+    Order(Order),
 }
 
 #[total]
@@ -85,6 +92,7 @@ pub fn no_room(work: &Work, ready: bool) -> Vec<u8>
         Work::Probe => if ready { well() } else { unwell() },
         Work::Fresh(job) => busy(job.kind()),
         Work::Answer(job) => busy(job.kind()),
+        Work::Response(_) => told_fault(Fault::Refused),
     }
 }
 
@@ -114,6 +122,20 @@ fn salt_of(salt: Option<Vec<u8>>, salts: &mut Salts) -> Option<u64>
     }
 }
 
+/// What makes an answer of the engine's tokens. `prompt` counts the prompt's.
+#[total]
+fn work_for(wish: Wanted, prompt: u32, facts: &Facts) -> Work
+    ensures { result ≡ specs.work_for wish prompt facts.now }
+{
+    match wish {
+        Wanted::Answer(wish) => {
+            let head = Head { id: facts.number, created: facts.created };
+            Work::Fresh(Job::new(head, wish, prompt))
+        }
+        Wanted::Response(wish) => Work::Response(Run::new(wish, prompt)),
+    }
+}
+
 /// The request for the engine, and what makes its tokens an answer.
 #[total]
 fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
@@ -125,10 +147,9 @@ fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
         None => facts.seed,
     };
     let sample = Sample { seed, temperature: params.temperature, top_p: params.top_p, top_k: params.top_k };
-    let head = Head { id: facts.number, created: facts.created };
-    let job = Job::new(head, wish, prompt.len() as u32);
+    let work = work_for(wish, prompt.len() as u32, facts);
     let stop = if options.ignore_eos { None } else { Some(END_ID) };
-    Plan::Ask(Work::Fresh(job), Request { prompt, most, stop, sample, salt })
+    Plan::Ask(work, Request { prompt, most, stop, sample, salt })
 }
 
 /// What is done for a request that wants this.
@@ -144,6 +165,8 @@ pub fn plan(task: Task, salts: &mut Salts, facts: &Facts) -> Plan
         Task::Health => Plan::Say(health(facts.ready)),
         Task::Probe => Plan::Ask(Work::Probe, probe()),
         Task::Metrics => Plan::Page,
+        Task::Talk(talk) => Plan::Talk(talk),
+        Task::Order(order) => Plan::Order(order),
         Task::Go(asking) => {
             let mut asking = asking;
             let Some(salt) = salt_of(asking.options.salt.take(), salts) else {

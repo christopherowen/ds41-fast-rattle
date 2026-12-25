@@ -9,7 +9,7 @@
 use crate::linear::{add_eight, total};
 use crate::ring::{Control, State};
 use crate::span::Word;
-use crate::tools::{words as four_words, *};
+use crate::tools::*;
 use crate::wire::{Out, Waves};
 use crate::{each, twins};
 use cuda_device::async_copy::{
@@ -219,14 +219,6 @@ impl<'a> Extra<'a> {
             }
             unsafe { *at.add(count + lane) = 0 };
         }
-        it
-    }
-
-    /// What another warp has asked for. The block has to wait for the copies.
-    #[inline(always)]
-    pub fn beside(at: *mut u32, room: usize, start: u32, end: u32) -> Self {
-        let mut it = Self::none(at, room);
-        it.skip = if start == end { 0 } else { start as usize % 4 };
         it
     }
 
@@ -639,9 +631,6 @@ macro_rules! few {
     };
 }
 twins!(few!(few_8 | few_8_early, EVEN, eight true));
-twins!(few!(few_16 | few_16_early, EVEN, eight false));
-twins!(few!(few_8_any | few_8_any_early, ANY, eight true));
-twins!(few!(few_16_any | few_16_any_early, ANY, eight false));
 
 /// Where the extra exponents of a row's second to fourth group of panels begin, in bits.
 #[derive(Clone, Copy)]
@@ -1021,156 +1010,14 @@ macro_rules! many {
 twins!(many!(many_16 | many_16_early, 16 rows, 1 tiles, 4 warps, 128 threads at 2, EVEN));
 many!(many_32, early false, 32 rows, 2 tiles, 4 warps, 128 threads at 2, EVEN);
 many!(many_48, early false, 48 rows, 3 tiles, 4 warps, 128 threads at 2, EVEN);
-twins!(many!(many_16_any | many_16_any_early, 16 rows, 1 tiles, 4 warps, 128 threads at 2, ANY));
 many!(many_32_any, early false, 32 rows, 2 tiles, 4 warps, 128 threads at 2, ANY);
 many!(many_48_any, early false, 48 rows, 3 tiles, 4 warps, 128 threads at 2, ANY);
-twins!(many!(many_16x16 | many_16x16_early, 16 rows, 1 tiles, 2 warps, 64 threads at 8, EVEN));
-many!(many_32x16, early false, 32 rows, 2 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_48x16, early false, 48 rows, 3 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_64x16, early false, 64 rows, 4 tiles, 2 warps, 64 threads at 8, EVEN);
-twins!(many!(many_16x16_any | many_16x16_any_early, 16 rows, 1 tiles, 2 warps, 64 threads at 8, ANY));
-many!(many_32x16_any, early false, 32 rows, 2 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_48x16_any, early false, 48 rows, 3 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_64x16_any, early false, 64 rows, 4 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_32x8, early false, 32 rows, 2 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_48x8, early false, 48 rows, 3 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_64x8, early false, 64 rows, 4 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_32x8_any, early false, 32 rows, 2 tiles, 1 warps, 32 threads at 8, ANY);
-many!(many_48x8_any, early false, 48 rows, 3 tiles, 1 warps, 32 threads at 8, ANY);
-many!(many_64x8_any, early false, 64 rows, 4 tiles, 1 warps, 32 threads at 8, ANY);
 twins!(many!(tide_16 | tide_16_early, 16 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN));
 twins!(many!(tide_16_odd | tide_16_odd_early, 16 rows, 1 tiles, 4 warps, 128 threads at 4, ODD));
 twins!(many!(tide_8 | tide_8_early, 8 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN));
 twins!(many!(tide_8_odd | tide_8_odd_early, 8 rows, 1 tiles, 4 warps, 128 threads at 4, ODD));
 twins!(many!(tide_8_dense | tide_8_dense_early, 8 rows, 1 tiles, 4 warps, 128 threads at 6, EVEN));
 twins!(many!(tide_8_odd_dense | tide_8_odd_dense_early, 8 rows, 1 tiles, 4 warps, 128 threads at 6, ODD));
-
-/// `z2b_mxfp8_decode_coop4_kernel` (ds41_z2b_mxfp8_cuda.cuh:1007): four warps unpack a group of panels each. The first
-/// one also multiplies: its own group at once, and then those of the others, who leave their weights in shared memory.
-/// That has room for `room` panels of each. The original has templates for `bf16` and `paired`.
-macro_rules! together {
-    ($(#[$attribute:meta])* $name:ident, early $early:literal, $shape:ident, eight $eight:literal) => {
-        #[cuda_module]
-        pub mod $name {
-            use super::*;
-
-            $(#[$attribute])*
-            #[kernel(launch_context = launch)]
-            #[launch_bounds(128, 2)]
-            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
-            #[launch_contract(
-                domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared_range = (1536, 30720),
-                requires = (n <= 8 * grid.x, m <= 16 * grid.y),
-            )]
-            pub fn $name(
-                x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
-                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
-                n: u32,
-                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, control: &[Control],
-                ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32, flags: u32, direct: bool,
-            ) {
-                const WORDS: usize = 456;
-                static mut EXTRA: SharedArray<u32, 1824, 16> = SharedArray::UNINIT;
-                const _: () = assert!(4 * WORDS == 1824);
-                const EARLY: bool = $early;
-                let _ = launch;
-                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
-                    paired };
-                let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
-                let (m, n, room) = (m as usize, n as usize, room as usize);
-                let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
-                let (tile, of_group) = tile_and_group(m.div_ceil(16));
-                let first_row = tile * 16;
-                let column = thread::blockIdx_x() as usize * 8;
-                let thread = thread::threadIdx_x() as usize;
-                if column >= n {
-                    wait_for_kernel(EARLY);
-                    if direct {
-                        out.done(column, m, y_stride, thread);
-                    }
-                    start_next_kernel(EARLY);
-                    return;
-                }
-                let rows = (m - first_row).min(16);
-                let (warp, lane) = (thread / 32, thread % 32);
-                let output = of_group * n + column;
-                let first = output / 8 * w.count * PANEL;
-                let policy = evict_first();
-                let (from, to) = group(w.count, warp);
-                let stage = DynamicSharedArray::<u128, 16>::get();
-                // The place of a panel's words of this lane in the memory that `owner` fills.
-                let place = |owner: usize, k: usize| {
-                    assert!(k < room);
-                    unsafe { stage.add(((owner - 1) * room + k) * 32 + lane) }
-                };
-
-                let mut words = Extra::none(unsafe { (&raw mut EXTRA[0]).add(warp * WORDS) }, WORDS);
-                let (mut some, mut more) = (Two::NONE, Two::NONE);
-                if from < to {
-                    let which = output / 8 * 4 + warp;
-                    words = Extra::ask(extra, words.at, WORDS, starts[which], starts[which + 1], lane, policy);
-                    some = w.load::<$shape>(first, from, to, lane, policy);
-                    if from + 2 < to {
-                        more = w.load::<$shape>(first, from + 2, to, lane, policy);
-                    }
-                    words.join();
-                }
-                let it = Direct::new::<$shape, $eight>(x, x_scale, w, first_row, rows, output, x_stride,
-                    of_group * x_group as usize, lane);
-                if warp == 0 {
-                    wait_for_kernel(EARLY);
-                }
-                let mut sums = [0.0f32; 4];
-                let mut now = 0u32;
-                pairs!(w $shape at first, [some more], words, now, lane, policy, from, to, |at| (), |codes, both| {
-                    if warp == 0 {
-                        sums = it.add::<$shape, $eight>(sums, codes, at, both);
-                    } else {
-                        unsafe { *place(warp, at - from) = whole(codes[0]) };
-                        if both {
-                            unsafe { *place(warp, at - from + 1) = whole(codes[1]) };
-                        }
-                    }
-                });
-                if warp != 0 {
-                    wait_for_kernel(EARLY);
-                }
-                thread::sync_threads();
-                if warp == 0 {
-                    each!(OWNER in [1 2 3] {
-                        let (from, to) = group(w.count, OWNER);
-                        let mut p = from;
-                        while p < to {
-                            let both = $shape == EVEN || p + 1 < to;
-                            let a = four_words(unsafe { *place(OWNER, p - from) });
-                            let b = if both { four_words(unsafe { *place(OWNER, p - from + 1) }) } else { [0; 4] };
-                            sums = it.add::<$shape, $eight>(sums, [a, b], p, both);
-                            p += 2;
-                        }
-                    });
-                }
-                if !out.counts() {
-                    start_next_kernel(EARLY);
-                }
-                if !bf16 {
-                    out.wait();
-                }
-                if warp == 0 {
-                    out.write::<$eight, _>(&mut y, bf16, sums, first_row, rows, m, column + lane % 4 * 2, y_stride,
-                        of_group * y_group as usize, lane / 4);
-                }
-                if out.counts() {
-                    out.done(column, m, y_stride, thread);
-                    start_next_kernel(EARLY);
-                }
-            }
-        }
-    };
-}
-twins!(together!(together_8 | together_8_early, EVEN, eight true));
-twins!(together!(together_16 | together_16_early, EVEN, eight false));
-twins!(together!(together_8_any | together_8_any_early, ANY, eight true));
-twins!(together!(together_16_any | together_16_any_early, ANY, eight false));
 
 /// `z2b_mxfp8_decode_woa_atomic_quant_kernel` (ds41_z2b_mxfp8_cuda.cuh:1763): `few`, but the results become e4m3 codes.
 /// Each block leaves its eight columns in `scratch`. Who completes 32 columns makes their codes and scales. The panels
@@ -1344,9 +1191,6 @@ macro_rules! apart {
     };
 }
 apart!(apart_576, 576 inputs, ODD);
-apart!(apart_1280, 1280 inputs, EVEN);
-apart!(apart_2048, 2048 inputs, EVEN);
-apart!(apart_4096, 4096 inputs, EVEN);
 
 /// `group` before the kernel runs.
 const fn group_of_panels(count: usize, which: usize) -> (usize, usize) {
@@ -1357,85 +1201,6 @@ const fn group_of_panels(count: usize, which: usize) -> (usize, usize) {
 #[cuda_module]
 pub mod packed {
     use super::*;
-
-    /// The panels of a row with 5120 inputs, and what a warp has of them.
-    const COUNT: usize = 80;
-    const OWN: usize = 10;
-
-    /// `coop8` (ds41_z2b_mxfp8.cuh:71): eight warps unpack ten panels each, and the first one multiplies with up to
-    /// eight rows of 5120 inputs. Two warps share a group of panels. `middle` has the bits that the first of them takes
-    /// from the extra exponents. With `split` the outputs from there on go behind all rows of the others.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (all <= 8 * grid.x))]
-    pub fn together_5120(
-        x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
-        all: u32, middle: &[u16], mut y: DisjointSlice<u32>, m: u32, split: u32,
-    ) {
-        const WORDS: usize = 456;
-        static mut EXTRA: SharedArray<u32, 1824, 16> = SharedArray::UNINIT;
-        static mut STAGE: SharedArray<u128, 2240> = SharedArray::UNINIT;
-        let _ = launch;
-        let (bases, kind, paired): (&[u8], u32, bool) = (&[], BLOCKS, true);
-        let w = Weights { panels, extra, starts, bases, scales, frequent, count: COUNT, kind, paired };
-        let (m, all, split) = (m as usize, all as usize, split as usize);
-        let thread = thread::threadIdx_x() as usize;
-        let (warp, lane) = (thread / 32, thread % 32);
-        let row = thread::blockIdx_x() as usize;
-        let output = row * 8;
-        let which = row * 4 + warp / 2;
-        let first = row * COUNT * PANEL;
-        let policy = evict_first();
-        let (start, end) = (starts[which], starts[which + 1]);
-        let shared = unsafe { (&raw mut EXTRA[0]).add(warp / 2 * WORDS) };
-        let mut words = if warp % 2 == 0 {
-            Extra::ask(extra, shared, WORDS, start, end, lane, policy)
-        } else {
-            Extra::beside(shared, WORDS, start, end)
-        };
-        let mut now = if warp % 2 == 0 { 0 } else { middle[which] as u32 };
-        let mut pairs = [Two::NONE; 5];
-        each!(I in [0 1 2 3 4] { pairs[I] = w.load::<EVEN>(first, OWN * warp + 2 * I, COUNT, lane, policy); });
-        let it = Direct::new::<EVEN, true>(x, x_scale, w, 0, m, output, HIDDEN, 0, lane);
-        unsafe { cp_async_wait_all() };
-        thread::sync_threads();
-        let mut sums = [0.0f32; 4];
-        each!(I in [0 1 2 3 4] {
-            let codes = decode(&pairs[I], &mut words, &mut now, true, frequent, policy);
-            if warp == 0 {
-                sums = it.add::<EVEN, true>(sums, codes, 2 * I, true);
-            } else {
-                let at = ((warp - 1) * OWN + 2 * I) * 32 + lane;
-                unsafe {
-                    STAGE[at] = whole(codes[0]);
-                    STAGE[at + 32] = whole(codes[1]);
-                }
-            }
-        });
-        thread::sync_threads();
-        if warp == 0 {
-            let mut p = OWN;
-            while p < COUNT {
-                let at = (p - OWN) * 32 + lane;
-                let codes = unsafe { [four_words(STAGE[at]), four_words(STAGE[at + 32])] };
-                sums = it.add::<EVEN, true>(sums, codes, p, true);
-                p += 2;
-            }
-            let right = split > 0 && output >= split;
-            let stride = if split == 0 {
-                all
-            } else if right {
-                all - split
-            } else {
-                split
-            };
-            let g = lane / 4;
-            if g < m {
-                let skip = if right { (m - 1) * split } else { 0 };
-                write_two(&mut y, false, g * stride + skip + output + lane % 4 * 2, sums[0], sums[1]);
-            }
-        }
-    }
 
     /// `z2b_verify_roundtrip_gpu_kernel` (ds41_z2b_mxfp8_cuda.cuh:2156): counts the words of packed weights, and their
     /// scales, that differ from what they were before. The original has a template for `paired`.

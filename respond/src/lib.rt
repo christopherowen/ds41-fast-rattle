@@ -1,0 +1,319 @@
+//! What the client of a running request of `/v1/responses` gets for the engine's tokens: `create` and `generate` in
+//! `front/src/responses.rs`.
+//!
+//! `job` does this for the other interfaces, and has the text of the answer for this one too. `answers` writes the
+//! items and their events. What this adds is when an answer is over, how it ends, and whether it is stored.
+//!
+//! An answer is stored as it was told: the body is the same, byte for byte. If there is no room for it, the client is
+//! told so. Whoever runs this has to store it (`Replies::insert`).
+//!
+//! Start at `Run::take`. Nothing here knows a connection. Time is a number of microseconds, of a clock that never goes
+//! back.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod last;
+pub mod start;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.answers.specs use all_one_line, Clean, frames };
+ghost { from Rattle.answers.specs.ResponseStream use numbered };
+ghost {
+    from Rattle.respond.specs use
+        client, Few, failed, grown, knowing, News, only, opened, run_of, Streamed, taken, Whole
+};
+ghost { from Rattle.respond.types use Over, Stored as StoredOf };
+ghost { from Rattle.tokens.specs.Words use Vocabulary as VocabularyOf };
+ghost { from RattleGenerated.Prelude use Option };
+ghost { from native.List use length };
+ghost { from std.Bool use Bool };
+ghost { from std.List use List };
+
+use answers::frames;
+use answers::response_stream::Output;
+use answers::responses::{status, Envelope, Status};
+use answers::seen::Seen;
+use answers::stream::Teller;
+use answers::tidy::Tidied;
+use calls::{Event, Reader};
+use job::fault::Fault;
+use job::find;
+use job::text::Text;
+use last::{last_word, reason_of, told_fault};
+use std::vec::Vec;
+use tokens::decode::Decoder;
+use tokens::vocabulary::Vocabulary;
+
+/// More than any answer has. An answer that would have more fails, so that no number in it overflows.
+const MANY: u64 = 1 << 58;
+
+/// What the client asked for, as far as its answer depends on it.
+#[derive(Drop)]
+pub struct Wish {
+    /// `store` says that the client wants the answer to be stored, and that this server does that.
+    pub envelope: Envelope,
+    /// The random part of the names of all items. The response has another one, since its name gives access to it.
+    pub seed: Vec<u8>,
+    /// Whether the client allows no more than one call.
+    pub single: bool,
+    /// The names of the custom tools.
+    pub custom: Vec<Vec<char>>,
+    pub streams: bool,
+    /// Whether the prompt already began the thinking.
+    pub thinks: bool,
+    /// Whether the model may call tools.
+    pub tools: bool,
+    /// The request's own items, in JSON. They are stored with those of the answer.
+    pub items: Vec<Vec<u8>>,
+    /// How many bytes there are for them (`Replies::room`).
+    pub room: u64,
+    pub decoder: Decoder,
+    ghost clean: { Clean envelope },
+}
+
+/// A response that has to be stored now.
+#[derive(Drop)]
+pub struct Stored {
+    pub id: Vec<u8>,
+    pub body: Vec<u8>,
+    /// The items that the conversation has more now.
+    pub items: Vec<Vec<u8>>,
+}
+
+/// A request that the engine works on.
+#[derive(Drop)]
+pub struct Run {
+    envelope: Envelope,
+    streams: bool,
+    text: Text,
+    reader: Option<Reader>,
+    seen: Seen,
+    teller: Teller,
+    output: Output,
+    items: Vec<Vec<u8>>,
+    room: u64,
+    prompt: u64,
+    /// How many tokens of the prompt were there already. Nothing before the first news.
+    cached: Option<u64>,
+    /// When the engine took it.
+    began: Option<u64>,
+    /// At least as large as every number that counts up in this answer.
+    size: u64,
+    ghost few: { Few text teller output prompt began size },
+    ghost clean: { Clean envelope },
+    ghost lines: { all_one_line output.items ≡ true },
+}
+
+/// What comes after some tokens.
+#[derive(Drop)]
+pub enum Then {
+    /// The answer goes on.
+    Goes(Run),
+    /// It is over. Whether the engine still works on it, and has to be told. And what has to be stored, if anything.
+    Over(bool, Option<Stored>),
+    /// It failed, as `Fault::Long`. Whether the engine still works on it.
+    Fails(bool),
+}
+
+/// Adds the text if the client wants it at once.
+#[total]
+fn push_if(out: &mut Vec<u8>, streams: bool, text: Vec<u8>)
+    ensures { out.new ≡ out.old ++ only streams text }
+{
+    if streams {
+        let mut text = text;
+        out.append(&mut text);
+    }
+}
+
+impl Run {
+    /// `prompt` counts the prompt's tokens.
+    ///
+    /// `streamed` and `whole` say what the client has in the end, if the answer doesn't get too long and the engine
+    /// doesn't fail. The numbers of the events of a stream go up by one, and its last event has just those items that
+    /// were told as done.
+    #[total]
+    pub fn new(wish: Wish, prompt: u32) -> Run
+        ensures made { result ≡ run_of wish prompt }
+        ensures streamed {
+            (vocabulary : VocabularyOf) (start : ℕ) (news : List News) (runs : Bool) (stored : Option StoredOf)
+              → wish.streams ≡ true
+              → (client vocabulary (opened result start).1 news).1 ≡ Over runs stored
+              → Streamed wish ((opened result start).0 ++ (client vocabulary (opened result start).1 news).0) stored
+        }
+        ensures whole {
+            (vocabulary : VocabularyOf) (start : ℕ) (news : List News) (runs : Bool) (stored : Option StoredOf)
+              → wish.streams ≡ false
+              → (client vocabulary (opened result start).1 news).1 ≡ Over runs stored
+              → Whole wish ((opened result start).0 ++ (client vocabulary (opened result start).1 news).0) stored
+        }
+    {
+        let Wish { envelope, seed, single, custom, streams, thinks, tools, items, room, decoder } = wish;
+        Run {
+            envelope,
+            streams,
+            text: Text::new(decoder, thinks, Vec::new()),
+            reader: Some(Reader::new(thinks, tools)),
+            seen: Seen::new(),
+            teller: Teller::new(),
+            output: Output::new(seed, single, custom),
+            items,
+            room,
+            prompt: prompt as u64,
+            cached: None,
+            began: None,
+            size: 2,
+        }
+    }
+
+    /// Whether the client gets the answer as it comes.
+    #[total]
+    pub fn streams(&self) -> bool
+        ensures { result ≡ self.now.streams }
+    {
+        self.streams
+    }
+
+    /// How many tokens its prompt has.
+    #[total]
+    pub fn prompt(&self) -> u64
+        ensures { result ≡ self.now.prompt }
+    {
+        self.prompt
+    }
+
+    /// The engine has taken the request. A stream has its HTTP header now, and its first two events. This happens once.
+    #[total]
+    pub fn open(&mut self, now: u64, out: &mut Vec<u8>)
+        ensures then { self.new ≡ (opened self.old now).1 }
+        ensures tells { out.new ≡ out.old ++ (opened self.old now).0 }
+    {
+        if self.began.is_some() {
+            return;
+        }
+        self.began = Some(now);
+        if self.streams {
+            frames::push_head(out);
+            self.output.begin(out, &self.envelope);
+        }
+    }
+
+    /// Notes that some numbers may grow by twelve times as much, and six more. If they could get too large, it says no.
+    #[total]
+    fn grow(&mut self, by: usize) -> bool
+        ensures { self.new ≡ record self.old { size = (grown self.old.size by).0 } }
+        ensures fits { result ≡ (grown self.old.size by).1 }
+        ensures few {
+            result ≡ true → (self.new.size ≡ self.old.size + (12 * by + 6)) × (self.new.size ≤ 32 * specs.many)
+        }
+    {
+        let by = by as u64;
+        if by >= MANY || self.size >= MANY {
+            return false;
+        }
+        self.size += 12 * by + 6;
+        true
+    }
+
+    /// The engine made these tokens, in one step. `done` says that they are the last ones, and why: 1 for the end of
+    /// the text, 2 for the limit, and 3 if the request was cancelled. `cached` counts the prompt's tokens that were
+    /// there already, and only matters the first time.
+    #[total]
+    pub fn take(
+        self,
+        vocabulary: &Vocabulary,
+        tokens: &[u32],
+        done: Option<u8>,
+        cached: u64,
+        now: u64,
+        out: &mut Vec<u8>,
+    ) -> Then
+        ensures then { result ≡ (taken vocabulary.now self tokens.now done cached now).1 }
+        ensures tells { out.new ≡ out.old ++ (taken vocabulary.now self tokens.now done cached now).0 }
+    {
+        let mut run = self;
+        run.knows(cached);
+        if !run.grow(tokens.len()) {
+            run.fail(Fault::Long, out);
+            return Then::Fails(done.is_none());
+        }
+        let letters = run.text.take(vocabulary, tokens, done);
+        let ends = run.text.run.end.is_some();
+        let (events, reader) = find(run.reader.take(), letters.as_slice(), ends);
+        run.reader = reader;
+        run.answer(events, done, now, out)
+    }
+
+    /// So many of the prompt's tokens were there already. Only the first word on that counts.
+    #[total]
+    pub fn knows(&mut self, cached: u64)
+        ensures { self.new ≡ knowing self.old cached }
+    {
+        if self.cached.is_none() {
+            self.cached = Some(cached);
+        }
+    }
+
+    /// The model's text came to these events.
+    #[total]
+    fn answer(self, events: Vec<Event>, done: Option<u8>, now: u64, out: &mut Vec<u8>) -> Then
+        ensures then { result ≡ (specs.answered self events done now).1 }
+        ensures tells { out.new ≡ out.old ++ (specs.answered self events done now).0 }
+    {
+        let mut run = self;
+        if !run.grow(events.len()) {
+            run.fail(Fault::Long, out);
+            return Then::Fails(done.is_none());
+        }
+        run.seen.see(events.as_slice());
+        let mut told = Vec::new();
+        run.tell(events, &mut told);
+        let reason = reason_of(&run.text.run.end);
+        let Some(status) = status(run.output.stopped, reason, run.seen.broken) else {
+            push_if(out, run.streams, told);
+            return Then::Goes(run);
+        };
+        let runs = run.text.run.runs;
+        run.output.close(&mut told, last_word(&status));
+        push_if(out, run.streams, told);
+        Then::Over(runs, run.finish(status, now, out))
+    }
+
+    /// Adds the events to the answer, and gives what a stream is told.
+    #[total]
+    fn tell(&mut self, events: Vec<Event>, out: &mut Vec<u8>)
+        requires few {
+            Few self.old.text self.old.teller self.old.output self.old.prompt self.old.began
+              (self.old.size - (12 * length events + 6))
+        }
+        requires grown { 12 * length events + 6 ≤ self.old.size }
+        requires small { self.old.size ≤ 32 * specs.many }
+        ensures few {
+            Few self.new.text self.new.teller self.new.output self.new.prompt self.new.began (self.new.size - 6)
+        }
+        ensures then { self.new ≡ specs.told_after self.old events }
+        ensures tells {
+            out.new ≡ out.old ++ frames (numbered self.old.output.sequence (specs.told self.old events))
+        }
+    {
+        let mut deltas = Vec::new();
+        self.teller.tell::<Tidied>(events.as_slice(), &mut deltas);
+        for delta in deltas.as_slice() {
+            self.output.push(out, delta);
+        }
+    }
+
+    /// The answer can't be finished. The client is told why, and nothing is stored. A response that failed doesn't say
+    /// when.
+    #[total]
+    pub fn fail(self, fault: Fault, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ failed self fault }
+    {
+        if self.streams && self.began.is_some() {
+            self.finish(last::broken(fault), 0, out);
+            return;
+        }
+        out.append(&mut told_fault(fault));
+    }
+}

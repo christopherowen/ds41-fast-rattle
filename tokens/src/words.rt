@@ -15,7 +15,7 @@ use std::string::String;
 use std::vec::Vec;
 
 #[total]
-fn kinds_of(codes: &[char]) -> Vec<u32>
+pub(crate) fn kinds_of(codes: &[char]) -> Vec<u32>
     ensures { result ≡ map kind codes.now }
 {
     let mut kinds = Vec::new();
@@ -29,7 +29,7 @@ fn kinds_of(codes: &[char]) -> Vec<u32>
 
 impl Vocabulary {
     #[total]
-    fn push_word(&self, word: &[char], tokens: &mut Vec<u32>)
+    pub(crate) fn push_word(&self, word: &[char], tokens: &mut Vec<u32>)
         ensures { tokens.new ≡ tokens.old ++ word_tokens self.now word.now }
     {
         let mut spelled = String::new();

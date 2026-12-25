@@ -200,6 +200,12 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
+`failures.py` takes hours, so it isn't run for every state. On 24 December 2026 it ran with the mover of 380a6b9a, as
+all four ranks: 37 kinds of calls, so 105 cases for each rank and 420 in all, and each was handled. In 17 cases of each
+rank the mover ends with status 0, since it only fails to free something, or to ask if it may. `traced` runs alone in
+these cases, with the stand-in for the ring. They haven't been run again with what came later: the repair of four
+kernels in `kernels/prefill/src/cyclic.rs`, and the check of the ring's slots in `mover/src/cluster`.
+
 The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
 to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
 that is listed there, and in the comments of `stage`.
@@ -370,9 +376,10 @@ What there is without a GPU:
 
 ### For the Sparks
 
-A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
-computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
-`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+A Spark has an ARM64 processor, and memory pages of 4 or of 64 KiB, which is up to its kernel. `tools/mover-arm64.sh`
+builds the mover for it on an x86-64 computer, without a network. No library of the Sparks is needed for that: the
+program names only `libc`, `libm` and `libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13`
+when it runs.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
@@ -637,8 +644,8 @@ and each step of a batch is a function in `long/`:
 
 - Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
 - `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. The third
-  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
-  a word.
+  needs the scales of the experts in codes. A pack without them is refused at the start if passes can be that long, where
+  ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
 - A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
@@ -698,7 +705,9 @@ to do for it has the package's number:
   the head (`passes/draft_head.rs`), its packed matrices and its small head (`drafter/`), those of `wo_b`, `wq_b` and
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
-- **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **Weights** of another type or shape than the one that the kernels are for (`Pack::tensor`). The message has both.
+- **Scales of the experts that aren't coded** (5), if passes may have 14,336 rows or more. ds41-fast takes a slower kernel
+  then, and doesn't say so.
 - **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
   `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
   then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and

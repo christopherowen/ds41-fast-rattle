@@ -1,0 +1,479 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.tree.crate.needs {𝓁} as goal
+from Rattle.tree.crate.proofs.Best use
+    all-best, chance-at, chances-more, kept-allowed, kept-useful, length-more, more-times
+from Rattle.tree.crate.proofs.Steps {𝓁} use
+    all-four, at-next, decided-best, found-price, instead-same, kept-next, line-next, little-by, not-fourth,
+    not-second, not-third, or-found, other-none, other-some, part-of, place-next, pushed, quotient-less, real-token,
+    same-lists, shift-few
+from Rattle.tree.specs use
+    Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, brings, chance_of, costs, eight,
+    hit, hit_at, hits_to, kept, known, known_to, likely, lines, little, margin, other_at, others_to, planned, price,
+    reach, side, sures_to, tokens, top, tree_at
+from Rattle.tree.types use Tree
+from RattleGenerated.Prelude use None, Some, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, ◌||◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌≡◌, ◌∙◌
+
+pub price-returns-clause-is : goal.price-returns-clause-is-goal
+price-returns-clause-is it =
+    ap (λ n. n + it.args.extra) (sym (found-price it.args.drafts it.element-value.is))
+
+-- A chance of a list, as an argument.
+few-at : (list : List ℕ) (at : ℕ) {value : ℕ} → Chances list → get_elem? list at ≡ Some value → value ≤ 1073741824
+few-at list at all found = subst (λ n. n ≤ 1073741824) (or-found list at found) (chance-at list at all)
+
+-- ## The best tree
+
+pub best_tree-times-gain-requires : goal.best_tree-times-gain-requires-goal
+best_tree-times-gain-requires it =
+    (it.loop-depth.invariant.5, few-at it.args.others.now it.loop-depth.depth it.requires.1 it.element-others.is)
+
+pub best_tree-times-now-requires : goal.best_tree-times-now-requires-goal
+best_tree-times-now-requires it =
+    (it.loop-depth.invariant.5, few-at it.args.hits.now it.loop-depth.depth it.requires.0 it.element-hits.is)
+
+pub best_tree-loop-depth-preserved : goal.best_tree-loop-depth-preserved-goal
+best_tree-loop-depth-preserved it =
+    let hits = it.args.hits.now in
+    let others = it.args.others.now in
+    let free = it.args.free in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let depth = it.loop-depth.depth in
+    let (_, now-is, sum-is, place-is, more-is, now-few, sum-few, more-few, best-is, value-is, time-is, value-few,
+        time-some, time-few) = it.loop-depth.invariant in
+    let next : it.depth.result ≡ suc depth = omega only it.depth.is in
+    let inside : it.depth.result ≤ it.if-len-lt7.most = omega only (it.depth.is, it.loop-depth-test.is) in
+    let seven : it.if-len-lt7.most ≤ 7 = elim it.if-len-lt7.branch [
+      | inl way ↦ omega only (way.most-is, way.len-most.ensures.value, it.len.ensures.value, way.if-len-lt7.is)
+      | inr way ↦ omega only way.most-is
+    ] in
+    let gain-is = part-of others depth it.times-gain.ensures.is now-is it.element-others.is in
+    let now-on = part-of hits depth it.times-now.ensures.is now-is it.element-hits.is in
+    let sum-on : it.sum.result ≡ tokens hits (suc depth) = grind only (it.sum.is, sum-is, now-on) in
+    let place-on = place-next hits others depth it.loop-depth.place it.loop-depth.more it.if-more-gain.place
+        it.if-more-gain.more it.times-gain.result place-is more-is gain-is (elim it.if-more-gain.branch [
+          | inl way ↦ inl (way.if-more-gain.is, way.place-is, way.more-is)
+          | inr way ↦ inr (way.if-more-gain.is, way.place-is, way.more-is)
+        ]) in
+    let more-on : it.if-more-gain.more ≤ 1073741824 = elim it.if-more-gain.branch [
+      | inl way ↦ omega only (way.more-is, it.times-gain.ensures.few, now-few)
+      | inr way ↦ omega only (way.more-is, more-few)
+    ] in
+    let price-is : it.price-2.result ≡ price (suc depth) extra =
+        it.price-2.ensures.is ∙ ap (λ n. price n extra) next in
+    let at-on = at-next hits others free hurdle extra depth it.if-more-gain.place it.if-more-gain.more it.sum.result
+        it.price-2.result it.after-if-free.all it.after-if-free.cost it.after-if-free.branch-2 place-on.0 place-on.1
+        sum-on price-is (elim it.after-if-free.branch [
+          | inl way ↦ inl
+              (grind only (way.if-free.is, way.if-depth-lt7.is, way.if-hurdle-more.is, next), way.branch-2-is,
+                way.all-is ∙ way.all.is, way.cost-is ∙ way.cost.is)
+          | inr way ↦ inr
+              (elim way.not-then-free.branch [
+                | inl by ↦ grind only by.if-free.is
+                | inr (inl by) ↦ grind only (by.if-depth-lt7.is, next)
+                | inr (inr by) ↦ grind only by.if-hurdle-more.is
+              ], way.branch-2-is, way.all-is, way.cost-is)
+        ]) in
+    let bounds : (it.after-if-free.all ≤ 9663676416) × (21000 ≤ it.after-if-free.cost)
+          × (it.after-if-free.cost ≤ 1040280) =
+        let most : it.sum.result ≤ 8589934592 =
+            omega only (it.sum.is, sum-few, it.times-now.ensures.few, now-few, inside, seven, it.depth.is) in
+        elim it.after-if-free.branch [
+          | inl way ↦
+              omega only (way.all-is, way.all.is, way.cost-is, way.cost.is, most, more-on, it.price-2.ensures.few)
+          | inr way ↦ omega only (way.all-is, way.cost-is, most, it.price-2.ensures.few)
+        ] in
+    let tree-is : (record { depth = it.depth.result; branch = it.after-if-free.branch-2; })
+          ≡ tree_at hits others free hurdle (suc depth) = grind only (next, at-on.0) in
+    let new : Tree = record { depth = it.depth.result; branch = it.after-if-free.branch-2; } in
+    let kept-on = kept-next hits others free hurdle extra depth it.after-if-free.all it.after-if-free.cost
+        it.loop-depth.value it.loop-depth.time it.if-value-all.value it.if-value-all.time new it.loop-depth.best
+        it.if-value-all.best tree-is (at-on.1 ∙ ap (brings hits others) (sym tree-is))
+        (at-on.2 ∙ ap (costs extra) (sym tree-is)) best-is value-is time-is (elim it.if-value-all.branch [
+          | inl way ↦ inl (way.if-value-all.is, way.best-is, way.value-is, way.time-is)
+          | inr way ↦ inr (way.if-value-all.is, way.best-is, way.value-is, way.time-is)
+        ]) in
+    let ends : (it.if-value-all.value ≤ 9663676416) × (21000 ≤ it.if-value-all.time)
+          × (it.if-value-all.time ≤ 1040280) = elim it.if-value-all.branch [
+      | inl way ↦ omega only (way.value-is, way.time-is, bounds)
+      | inr way ↦ omega only (way.value-is, way.time-is, value-few, time-some, time-few)
+    ] in
+    (inside, now-on ∙ ap (reach hits) (sym next), sum-on ∙ ap (tokens hits) (sym next),
+      place-on.0 ∙ ap (side hits others) (sym next), place-on.1 ∙ ap (top hits others) (sym next),
+      omega only (it.times-now.ensures.few, now-few),
+      omega only (it.sum.is, sum-few, it.times-now.ensures.few, now-few, it.depth.is), more-on,
+      kept-on.0 ∙ ap (kept hits others free hurdle extra) (sym next), kept-on.1, kept-on.2, ends.0, ends.1,
+      ends.2)
+
+pub best_tree-returns-clause-allowed : goal.best_tree-returns-clause-allowed-goal
+best_tree-returns-clause-allowed it =
+    let hits = it.args.hits.now in
+    let few = it.loop-depth.invariant.0 in
+    let best-is = it.loop-depth.invariant.8 in
+    let long : (it.loop-depth.depth ≤ length hits) × (it.loop-depth.depth ≤ 7) = elim it.if-len-lt7.branch [
+      | inl way ↦ omega only (way.most-is, way.len-most.ensures.value, it.len.ensures.value, way.if-len-lt7.is, few)
+      | inr way ↦ omega only (way.most-is, way.if-len-lt7.is, it.len.ensures.value, few)
+    ] in
+    let given = kept-allowed hits it.args.others.now it.args.free it.args.hurdle it.args.extra it.loop-depth.depth in
+    subst (Allowed hits it.args.free) (sym best-is) (omega only (given.0, long), omega only (given.0, long), given.1)
+
+pub best_tree-returns-clause-best : goal.best_tree-returns-clause-best-goal
+best_tree-returns-clause-best it other allowed =
+    let hits = it.args.hits.now in
+    let others = it.args.others.now in
+    let best-is = it.loop-depth.invariant.8 in
+    let inside : other.depth ≤ it.loop-depth.depth = elim it.if-len-lt7.branch [
+      | inl way ↦ omega only (way.most-is, way.len-most.ensures.value, it.loop-depth-test.is, allowed.0)
+      | inr way ↦ omega only (way.most-is, it.loop-depth-test.is, allowed.1)
+    ] in
+    subst (No_better hits others it.args.hurdle it.args.extra other) (sym best-is)
+      (all-best hits others it.args.free it.args.hurdle it.args.extra it.loop-depth.depth other inside allowed.2)
+
+pub best_tree-returns-clause-useful : goal.best_tree-returns-clause-useful-goal
+best_tree-returns-clause-useful it =
+    let others = it.args.others.now in
+    subst (λ t. Useful others t.branch) (sym it.loop-depth.invariant.8)
+      (kept-useful it.args.hits.now others it.args.free it.args.hurdle it.args.extra it.loop-depth.depth)
+
+pub best_tree-returns-clause-few : goal.best_tree-returns-clause-few-goal
+best_tree-returns-clause-few it =
+    let given = it.loop-depth.invariant in
+    omega only (given.11, given.12, given.13)
+
+-- ## A line
+
+pub chain-times-now-requires : goal.chain-times-now-requires-goal
+chain-times-now-requires it =
+    (it.loop-depth.invariant.3, few-at it.args.hits.now it.loop-depth.depth it.requires.0 it.element-hits.is)
+
+pub chain-loop-depth-preserved : goal.chain-loop-depth-preserved-goal
+chain-loop-depth-preserved it =
+    let hits = it.args.hits.now in
+    let depth = it.loop-depth.depth in
+    let (_, now-is, sum-is, now-few, sum-few) = it.loop-depth.invariant in
+    let next : it.depth.result ≡ suc depth = omega only it.depth.is in
+    let now-on = part-of hits depth it.times-now.ensures.is now-is it.element-hits.is in
+    let sum-on : it.sum.result ≡ tokens hits (suc depth) = grind only (it.sum.is, sum-is, now-on) in
+    (omega only (it.depth.is, it.loop-depth-test.is), now-on ∙ ap (reach hits) (sym next),
+      sum-on ∙ ap (tokens hits) (sym next), omega only (it.times-now.ensures.few, now-few),
+      omega only (it.sum.is, sum-few, it.times-now.ensures.few, now-few, it.depth.is))
+
+pub best_line-times-now-requires : goal.best_line-times-now-requires-goal
+best_line-times-now-requires it =
+    (it.loop-depth.invariant.3, few-at it.args.sure.now it.loop-depth.depth it.requires.0 it.element-sure.is)
+
+-- The biggest numbers that are compared.
+products : (value cost more : ℕ) → value ≤ 9663676416 → cost ≤ 1038500 → more ≤ 21
+    → (value * cost < 18446744073709551616) × (value * cost * more < 18446744073709551616)
+products value cost more few less least =
+    let one = more-times value 9663676416 cost few in
+    let two : value * cost ≤ 10035727958016000 = omega only (one, less) in
+    let three = more-times (value * cost) 10035727958016000 more two in
+    (omega only two, omega only (three, least))
+
+pub best_line-overflow_mul-value : goal.best_line-overflow_mul-value-goal
+best_line-overflow_mul-value it =
+    (products it.loop-depth.value it.price-cost.result 0 it.loop-depth.invariant.9 it.price-cost.ensures.few.1
+      (omega only)).0
+
+pub best_line-overflow_mul-value-2 : goal.best_line-overflow_mul-value-2-goal
+best_line-overflow_mul-value-2 it =
+    let more : it.after-if-depth-eq8.more ≤ 21 = elim it.after-if-depth-eq8.branch [
+      | inl way ↦ omega only way.more-is
+      | inr way ↦ omega only way.more-is
+    ] in
+    (products it.loop-depth.value it.price-cost.result it.after-if-depth-eq8.more it.loop-depth.invariant.9
+      it.price-cost.ensures.few.1 more).1
+
+pub best_line-loop-depth-preserved : goal.best_line-loop-depth-preserved-goal
+best_line-loop-depth-preserved it =
+    let sure = it.args.sure.now in
+    let extra = it.args.extra in
+    let tested = it.args.tested in
+    let depth = it.loop-depth.depth in
+    let (_, now-is, sum-is, now-few, sum-few, best-is, best-few, value-is, time-is, value-few, time-some, time-few) =
+        it.loop-depth.invariant in
+    let next : it.depth.result ≡ suc depth = omega only it.depth.is in
+    let inside : it.depth.result ≤ length sure =
+        omega only (it.depth.is, it.loop-depth-test.is, it.len.ensures.value) in
+    let now-on = part-of sure depth it.times-now.ensures.is now-is it.element-sure.is in
+    let sum-on : it.sum.result ≡ tokens sure (suc depth) = grind only (it.sum.is, sum-is, now-on) in
+    let few-on : it.sum.result ≤ (it.depth.result + 1) * 1073741824 =
+        omega only (it.sum.is, sum-few, it.times-now.ensures.few, now-few, it.depth.is) in
+    let price-is : it.price-cost.result ≡ price (suc depth) extra =
+        it.price-cost.ensures.is ∙ ap (λ n. price n extra) next in
+    let more-is : it.after-if-depth-eq8.more ≡ margin tested (suc depth) = elim it.after-if-depth-eq8.branch [
+      | inl way ↦ grind only (way.more-is, way.if-depth-eq8.is, way.if-not-tested.is, next)
+      | inr way ↦ elim way.not-then-depth-eq8.branch [
+          | inl by ↦ grind only (way.more-is, by.if-depth-eq8.is, next)
+          | inr by ↦ grind only (way.more-is, by.if-not-tested.is)
+        ]
+    ] in
+    let on = line-next sure extra tested depth it.sum.result it.price-cost.result it.after-if-depth-eq8.more
+        it.loop-depth.best it.loop-depth.value it.loop-depth.time it.if-value-sum.best it.if-value-sum.value
+        it.if-value-sum.time sum-on price-is more-is best-is value-is time-is (elim it.if-value-sum.branch [
+          | inl way ↦ inl (way.if-value-sum.is, way.best-is ∙ next, way.value-is, way.time-is)
+          | inr way ↦ inr (way.if-value-sum.is, way.best-is, way.value-is, way.time-is)
+        ]) in
+    let ends : (it.if-value-sum.best ≤ it.depth.result) × (it.if-value-sum.value ≤ 9663676416)
+          × (21000 ≤ it.if-value-sum.time) × (it.if-value-sum.time ≤ 1038500) = elim it.if-value-sum.branch [
+      | inl way ↦
+          omega only (way.best-is, way.value-is, way.time-is, few-on, inside, it.requires.1, it.price-cost.ensures.few)
+      | inr way ↦
+          omega only (way.best-is, way.value-is, way.time-is, best-few, it.depth.is, value-few, time-some, time-few)
+    ] in
+    (inside, now-on ∙ ap (reach sure) (sym next), sum-on ∙ ap (tokens sure) (sym next),
+      omega only (it.times-now.ensures.few, now-few), few-on, on.0 ∙ ap (lines sure extra tested) (sym next), ends.0,
+      on.1, on.2, ends.1, ends.2, ends.3)
+
+-- ## The whole decision
+
+pub little-returns-clause-is : goal.little-returns-clause-is-goal
+little-returns-clause-is it =
+    let bits = it.args.bits in
+    let digits = 8388608 + bits % 8388608 in
+    let high = bits / 8388608 - 106 in
+    little-by bits it.if-exponent.value it.if-bits-eq0.is it.if-bits.is (elim it.if-exponent.branch [
+        | inl way ↦ inl (way.if-exponent.is, way.value-is)
+        | inr way ↦ inr (elim way.if-exponent-else-exponent.branch [
+            | inl by ↦
+                let small = shift-few digits high (omega only) (omega only way.if-exponent.is) in
+                let whole : digits * 2 ^ high % 2 ^ 64 ≡ digits * 2 ^ high = grind only small in
+                inl (way.if-exponent.is, by.if-exponent-else-exponent.is, way.value-is ∙ by.value-is ∙ whole)
+            | inr by ↦ inr (elim by.if-exponent-else-exponent-2.branch [
+                | inl so ↦ inl (by.if-exponent-else-exponent.is, so.if-exponent-else-exponent-2.is,
+                    way.value-is ∙ by.value-is ∙ so.value-is)
+                | inr so ↦ inr (so.if-exponent-else-exponent-2.is, way.value-is ∙ by.value-is ∙ so.value-is)
+              ])
+          ])
+      ])
+
+pub little-returns-clause-few : goal.little-returns-clause-few-goal
+little-returns-clause-few it =
+    let bits = it.args.bits in
+    let digits = 8388608 + bits % 8388608 in
+    let high = bits / 8388608 - 106 in
+    elim it.if-exponent.branch [
+      | inl way ↦ omega only way.value-is
+      | inr way ↦ elim way.if-exponent-else-exponent.branch [
+          | inl by ↦
+              let small = shift-few digits high (omega only) (omega only way.if-exponent.is) in
+              let whole : digits * 2 ^ high % 2 ^ 64 ≡ digits * 2 ^ high = grind only small in
+              omega only (way.value-is ∙ by.value-is ∙ whole, small)
+          | inr by ↦ elim by.if-exponent-else-exponent-2.branch [
+              | inl so ↦
+                  let few = quotient-less digits (106 - bits / 8388608) in
+                  omega only (way.value-is ∙ by.value-is ∙ so.value-is, few)
+              | inr so ↦ omega only (way.value-is, by.value-is, so.value-is)
+            ]
+        ]
+    ]
+
+pub greedy-loop-at-preserved : goal.greedy-loop-at-preserved-goal
+greedy-loop-at-preserved it =
+    let token = it.args.token.now in
+    let sure = it.args.sure.now in
+    let seen = it.args.seen.now in
+    let other = it.args.other.now in
+    let at = it.loop-at.at in
+    let given = it.loop-at.invariant in
+    let next : it.at.result ≡ suc at = omega only it.at.is in
+    let sure-is = ap chance_of (sym (or-found sure at it.element-sure.is)) in
+    let seen-is = ap chance_of (sym (or-found seen at it.element-seen.is)) in
+    let other-is = ap little (sym (or-found other (4 * at + 1) it.element-other.is)) in
+    let word-is = or-found other (4 * at) it.element-other-2.is in
+    let one : it.chance_of.result ≡ chance_of (get_or sure at 0) = it.chance_of.ensures.is ∙ sure-is in
+    let two : it.chance_of-2.result ≡ chance_of (get_or seen at 0) = it.chance_of-2.ensures.is ∙ seen-is in
+    let three : it.little.result ≡ little (get_or other (4 * at + 1) 0) = it.little.ensures.is ∙ other-is in
+    let hit-is : it.hit.result ≡ hit_at sure seen at =
+        it.hit.ensures.is ∙ ap (λ n. hit n it.chance_of-2.result (leb 5 at)) one
+          ∙ ap (λ n. hit (chance_of (get_or sure at 0)) n (leb 5 at)) two in
+    let instead-on : (it.after-if-second-eq4294967295.instead ≡ other_at token sure seen other at)
+          × (it.after-if-second-eq4294967295.instead ≤ 1073741824) =
+        elim it.after-if-second-eq4294967295.branch [
+          | inl way ↦ elim way.after-if-second-eq4294967295-2.branch [
+              | inl by ↦ (other-none token sure seen other at (inl (word-is ∙ by.if-second-eq4294967295.is))
+                    way.instead-is, omega only way.instead-is)
+              | inr by ↦ (other-none token sure seen other at
+                    (inr (word-is ∙ by.if-second-token.is ∙ sym (or-found token at by.element-token.is)))
+                    way.instead-is, omega only way.instead-is)
+            ]
+          | inr way ↦
+              (way.instead-is ∙ way.instead-instead.ensures.is
+                ∙ instead-same one two three hit-is
+                ∙ sym (other-some token sure seen other at
+                    (λ same. way.if-second-eq4294967295.is (sym word-is ∙ same))
+                    (λ same. way.if-second-token.is (sym word-is ∙ same ∙ or-found token at way.element-token.is))),
+                omega only (way.instead-is, way.instead-instead.ensures.few))
+        ] in
+    let fine-is : it.after-if-fine.value ≡ known_to sure seen other (suc at) =
+        let a = known (get_or sure at 0) in
+        let b = known (get_or seen at 0) in
+        let c = known (get_or other (4 * at + 1) 0) in
+        let a-is = ap known (or-found sure at it.element-sure.is) in
+        let b-is = ap known (or-found seen at it.element-seen.is) in
+        let c-is = ap known (or-found other (4 * at + 1) it.element-other.is) in
+        elim it.after-if-fine.branch [
+          | inl way ↦
+              way.value-is ∙ sym (all-four (sym given.7 ∙ way.if-fine.is)
+                (a-is ∙ sym way.known.ensures.value ∙ way.if-known.is)
+                (b-is ∙ sym way.known-then-known.ensures.value ∙ way.if-known-then-known.is)
+                (c-is ∙ sym way.known-then-known-2.ensures.value ∙ way.if-known-then-known-2.is))
+          | inr way ↦ way.value-is ∙ sym (elim way.not-then-fine.branch [
+              | inl by ↦ grind only (given.7, by.if-fine.is)
+              | inr (inl by) ↦ not-second (known_to sure seen other at) a b c
+                    (a-is ∙ sym by.known.ensures.value ∙ by.if-known.is)
+              | inr (inr (inl by)) ↦ not-third (known_to sure seen other at) a b c
+                    (b-is ∙ sym by.known-then-known.ensures.value ∙ by.if-known-then-known.is)
+              | inr (inr (inr by)) ↦ not-fourth (known_to sure seen other at) a b c
+                    (c-is ∙ sym by.known-then-known-2.ensures.value ∙ by.if-known-then-known-2.is)
+            ])
+        ] in
+    (omega only (it.at.is, it.loop-at-test.is, it.len.ensures.value),
+      (ap length it.push.ensures.value ∙ length-more it.loop-at.sures it.chance_of.result ∙ ap suc given.1.0
+          ∙ sym next,
+        subst Chances (sym it.push.ensures.value)
+          (chances-more it.loop-at.sures it.chance_of.result given.1.1 it.chance_of.ensures.few)),
+      (ap length it.push-2.ensures.value ∙ length-more it.loop-at.hits it.hit.result ∙ ap suc given.2.0 ∙ sym next,
+        subst Chances (sym it.push-2.ensures.value)
+          (chances-more it.loop-at.hits it.hit.result given.2.1 it.hit.ensures.few)),
+      (ap length it.push-3.ensures.value ∙ length-more it.loop-at.others it.after-if-second-eq4294967295.instead
+          ∙ ap suc given.3.0 ∙ sym next,
+        subst Chances (sym it.push-3.ensures.value)
+          (chances-more it.loop-at.others it.after-if-second-eq4294967295.instead given.3.1 instead-on.1)),
+      it.push.ensures.value ∙ pushed given.4 one ∙ ap (sures_to sure) (sym next),
+      it.push-2.ensures.value ∙ pushed given.5 hit-is ∙ ap (hits_to sure seen) (sym next),
+      it.push-3.ensures.value ∙ pushed given.6 instead-on.0 ∙ ap (others_to token sure seen other) (sym next),
+      fine-is ∙ ap (known_to sure seen other) (sym next))
+
+pub greedy-returns-clause-is : goal.greedy-returns-clause-is-goal
+greedy-returns-clause-is it =
+    let token = it.args.token.now in
+    let sure = it.args.sure.now in
+    let seen = it.args.seen.now in
+    let other = it.args.other.now in
+    let alone = it.args.alone in
+    let tested = it.args.tested in
+    let extra = it.args.extra in
+    let given = it.loop-at.invariant in
+    let end : it.loop-at.at ≡ length token = omega only (given.0, it.loop-at-test.is, it.len.ensures.value) in
+    let sures = it.loop-at.sures in
+    let line = it.best_line-line.result in
+    let both : it.after-if-tested.value ≡ (tested || not alone) = elim it.after-if-tested.branch [
+      | inl way ↦ elim way.after-if-tested-2.branch [
+          | inl by ↦ grind only (way.value-is, by.if-tested.is)
+          | inr by ↦ grind only (way.value-is, by.if-tested.is, by.if-not-alone.is)
+        ]
+      | inr way ↦ grind only (way.value-is, way.if-tested.is, way.if-not-alone.is)
+    ] in
+    let depth-is : line.tree.depth ≡ best_line sures extra (tested || not alone) =
+        ap (λ p. p.tree.depth) it.best_line-line.ensures.is
+          ∙ ap (λ l. best_line l extra it.after-if-tested.value) it.as_slice.ensures.value
+          ∙ ap (best_line sures extra) both in
+    let unlikely : likely sures line.tree.depth ≡ false = elim it.not-then-depth.branch [
+      | inl way ↦ grind only way.if-depth.is
+      | inr way ↦
+          let far : way.chain.result.0 ≡ reach sures line.tree.depth =
+              ap (λ p. p.0) way.chain.ensures.is
+                ∙ ap (λ l. reach l line.tree.depth) way.as_slice-then-depth.ensures.value in
+          grind only (far, way.if-chain.is)
+    ] in
+    let best = it.best_tree-best.result in
+    let best-is : best ≡ planned it.loop-at.hits it.loop-at.others extra
+            (best_tree it.loop-at.hits it.loop-at.others it.args.free it.args.hurdle extra) =
+        it.best_tree-best.ensures.is
+          ∙ ap (λ l. planned l it.as_slice-3.result.now extra
+                (best_tree l it.as_slice-3.result.now it.args.free it.args.hurdle extra)) it.as_slice-2.ensures.value
+          ∙ ap (λ l. planned it.loop-at.hits l extra
+                (best_tree it.loop-at.hits l it.args.free it.args.hurdle extra)) it.as_slice-3.ensures.value in
+    let no-eight : (alone ≡ false) ⊎ (eight it.loop-at.hits best.tokens best.time extra tested ≡ None) =
+        elim it.if-alone.branch [
+          | inl way ↦ inr (ap (λ l. eight l best.tokens best.time extra tested)
+                (sym way.as_slice-then-alone.ensures.value) ∙ sym way.eight.ensures.is ∙ way.in-None.is)
+          | inr way ↦ inl way.if-alone.is
+        ] in
+    decided-best sures it.loop-at.hits it.loop-at.others it.loop-at.fine it.args.free it.args.hurdle extra alone
+        tested best it.if-not-fine.is (ap (likely sures) (sym depth-is) ∙ unlikely) best-is no-eight
+      ∙ same-lists it.args.free it.args.hurdle extra alone tested
+          (given.4 ∙ ap (sures_to sure) end) (given.5 ∙ ap (hits_to sure seen) end)
+          (given.6 ∙ ap (others_to token sure seen other) end) (given.7 ∙ ap (known_to sure seen other) end)
+
+pub greedy-best_line-line-requires : goal.greedy-best_line-line-requires-goal
+greedy-best_line-line-requires it =
+    let given = it.loop-at.invariant in
+    let same = sym it.as_slice.ensures.value in
+    (subst Chances same given.1.1, subst (λ l. length l ≤ 8) same (omega only (given.1.0, given.0, it.requires.0)),
+      it.requires.5)
+
+pub greedy-chain-requires : goal.greedy-chain-requires-goal
+greedy-chain-requires it =
+    let given = it.loop-at.invariant in
+    let same = sym it.as_slice-then-depth.ensures.value in
+    let few = subst (λ l. it.best_line-line.result.tree.depth ≤ length l) it.as_slice.ensures.value
+        it.best_line-line.ensures.few in
+    (subst Chances same given.1.1, subst (λ l. it.best_line-line.result.tree.depth ≤ length l) same few,
+      omega only (few, given.1.0, given.0, it.requires.0))
+
+pub greedy-returns-then-chain-clause-allowed : goal.greedy-returns-then-chain-clause-allowed-goal
+greedy-returns-then-chain-clause-allowed it =
+    let given = it.loop-at.invariant in
+    let few = subst (λ l. it.best_line-line.result.tree.depth ≤ length l) it.as_slice.ensures.value
+        it.best_line-line.ensures.few in
+    let none : it.best_line-line.result.tree.branch ≡ None = ap (λ p. p.tree.branch) it.best_line-line.ensures.is in
+    (omega only (few, given.1.0, given.0),
+      subst (Branch_allowed it.args.free it.best_line-line.result.tree.depth) (sym none) _)
+
+pub greedy-best_tree-best-requires : goal.greedy-best_tree-best-requires-goal
+greedy-best_tree-best-requires it =
+    let given = it.loop-at.invariant in
+    let hits = sym it.as_slice-2.ensures.value in
+    let others = sym it.as_slice-3.ensures.value in
+    (subst Chances hits given.2.1, subst Chances others given.3.1,
+      ap length (sym others) ∙ given.3.0 ∙ sym given.2.0 ∙ ap length hits,
+      subst (λ l. length l ≤ 8) hits (omega only (given.2.0, given.0, it.requires.0)), it.requires.4, it.requires.5)
+
+pub greedy-eight-requires : goal.greedy-eight-requires-goal
+greedy-eight-requires it =
+    let given = it.loop-at.invariant in
+    let few = it.best_tree-best.ensures.few in
+    (subst Chances (sym it.as_slice-then-alone.ensures.value) given.2.1, few.0, omega only few, it.requires.5)
+
+pub greedy-returns-in-Some-clause-allowed : goal.greedy-returns-in-Some-clause-allowed-goal
+greedy-returns-in-Some-clause-allowed it =
+    let given = it.loop-at.invariant in
+    let long = subst (λ l. 8 ≤ length l) it.as_slice-then-alone.ensures.value
+        (it.eight.ensures.there it.in-Some.field-0 it.in-Some.is) in
+    (omega only (long, given.2.0, given.0), _)
+
+pub greedy-returns-clause-allowed : goal.greedy-returns-clause-allowed-goal
+greedy-returns-clause-allowed it =
+    let given = it.loop-at.invariant in
+    let allowed = it.best_tree-best.ensures.allowed in
+    let few = subst (λ l. it.best_tree-best.result.tree.depth ≤ length l) it.as_slice-2.ensures.value allowed.0 in
+    (omega only (few, given.2.0, given.0), allowed.2)
+
+-- Any plan of `best_tree` for these lists.
+real-branch : (token sure seen other : List ℕ) (free : Bool) (count depth : ℕ) (branch : _) → depth ≤ count
+    → Branch_allowed free depth branch → Useful (others_to token sure seen other count) branch
+    → Real token other branch
+real-branch _ _ _ _ _ _ _ None _ _ _ = _
+real-branch token sure seen other free count depth (Some before) few allowed useful =
+    real-token token sure seen other count before (omega only (few, allowed.1)) useful
+
+pub greedy-returns-clause-real : goal.greedy-returns-clause-real-goal
+greedy-returns-clause-real it =
+    let given = it.loop-at.invariant in
+    let plan = it.best_tree-best in
+    let few = subst (λ l. plan.result.tree.depth ≤ length l) it.as_slice-2.ensures.value plan.ensures.allowed.0 in
+    let useful = subst (λ l. Useful l plan.result.tree.branch) (it.as_slice-3.ensures.value ∙ given.6)
+        plan.ensures.useful in
+    real-branch it.args.token.now it.args.sure.now it.args.seen.now it.args.other.now it.args.free it.loop-at.at
+      plan.result.tree.depth plan.result.tree.branch (omega only (few, given.2.0)) plan.ensures.allowed.2 useful

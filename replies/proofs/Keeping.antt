@@ -260,6 +260,19 @@ last-stays most room turns (entry ∷ rest) last some fits =
     grind (last-stays most room turns rest last some fits, has-append last.id rest [ last ], same-self last.id,
         ends-append rest [ last ], one-append last.end (ends rest) [ last.end ], end-self last.end)
 
+found-last : (all : List Entry) (last : Entry) → has last.id all ≡ false → find last.id (all ++ [ last ]) ≡ Some last
+found-last [] last _ = grind (same-self last.id)
+found-last (_ ∷ rest) last absent = grind (absent, found-last rest last (grind only absent))
+
+-- Whoever asks for it gets that one, and not an older one with its name.
+pub last-found : (most room : ℕ) (turns : List Turn) (all : List Entry) (last : Entry) → has last.id all ≡ false
+    → has last.id (evicted most room turns (all ++ [ last ])) ≡ true
+    → find last.id (evicted most room turns (all ++ [ last ])) ≡ Some last
+last-found _ _ _ [] last _ there = grind (there, same-self last.id)
+last-found most room turns (entry ∷ rest) last absent there =
+    grind (absent, there, found-last (entry ∷ rest) last absent,
+        last-found most room turns rest last (grind only absent))
+
 pub insert-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ)
     (last : Entry) → Sound limits next old → length old.turns < 4294967296 → end_below next before ≡ true
     → has last.id old.entries ≡ false → last.end ≡ last_of next before items

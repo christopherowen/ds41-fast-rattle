@@ -6,7 +6,7 @@ from Rattle.chat.types use message-Message as Message
 from Rattle.chat.specs.Message use role_name
 from Rattle.intake.specs use role_at, task_at, task_said
 from RattleGenerated.Prelude use Option, Some
-from native.List use get_elem?, length
+from native.List use get_elem?, length, length-drop
 from std.List use List, [], append-nil, ◌∷◌
 from std.Path use refl, ◌≡◌
 
@@ -56,3 +56,10 @@ draft-message-returns-in-Err it = (it.other_params-params.result, it.other_param
 pub plain-aimed-returns-then-streams : goal.plain-aimed-returns-then-streams-goal
 plain-aimed-returns-then-streams it =
     (it.completion_params-params.result, it.completion_params-params.ensures.value, grind)
+
+pub plain-aimed-returns-in_err-params : goal.plain-aimed-returns-in_err-params-goal
+plain-aimed-returns-in_err-params it =
+    (it.completion_params-params.result, it.completion_params-params.ensures.value, grind)
+
+pub stored-has_query-returns : goal.stored-has_query-returns-goal
+stored-has_query-returns it = grind (length-drop it.mark_end.result it.args.target.now)

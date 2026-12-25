@@ -1,0 +1,98 @@
+        if own.is_none() && one.number == number {
+=>
+        if one.number == number {
+----
+        if own.is_none() && one.number == number {
+=>
+        if own.is_none() {
+----
+            Err(_) => return None,
+=>
+            Err(_) => {}
+----
+        Some(n) => n,
+        None => 0,
+=>
+        Some(n) => n,
+        None => 1,
+----
+        Some(id) => replies.open(id, now),
+=>
+        Some(id) => replies.open(id, 0),
+----
+        Some(id) => replies.open(id, now),
+=>
+        Some(id) => match replies.open(id, now) {
+            Some(open) => Some(open),
+            None => Some(replies.start()),
+        },
+----
+        self.running = left;
+        if let Some(talk) = own {
+            self.replies.close(talk);
+        }
+=>
+        self.running = left;
+----
+            None => Task::Say(no_parent(or_nothing(&talk.want.previous))),
+=>
+            None => Task::Say(no_parent(b"")),
+----
+        self.close(number);
+        let open = open_for(
+=>
+        let open = open_for(
+----
+        let space = or_zero(self.replies.left(&open));
+=>
+        let space = u64::MAX;
+----
+        self.running.push(Running { number, talk: open });
+        Some((before, space))
+=>
+        self.replies.close(open);
+        Some((before, space))
+----
+            self.replies.insert(talk, id, body, items, now);
+=>
+            self.replies.insert(talk, id, body, items, 0);
+----
+            self.replies.insert(talk, id, body, items, now);
+=>
+            self.replies.insert(talk, id, body, Vec::new(), now);
+----
+            self.replies.insert(talk, id, body, items, now);
+=>
+            if items.len() > 0 {
+                self.replies.insert(talk, id, body, items, now);
+            } else {
+                self.replies.close(talk);
+            }
+----
+                if self.replies.get(&id, now, &mut body) { stored(&body) } else { not_found(&id) }
+=>
+                self.replies.get(&id, now, &mut body);
+                stored(&body)
+----
+            Order::Delete(id) => if self.replies.delete(&id, now) { deleted(&id) } else { not_found(&id) },
+=>
+            Order::Delete(id) => {
+                self.replies.delete(&id, now);
+                deleted(&id)
+            }
+----
+                if self.replies.get(&id, now, &mut body) { no_cancel() } else { not_found(&id) }
+=>
+                if self.replies.delete(&id, now) { no_cancel() } else { not_found(&id) }
+----
+        self.replies.sweep(now);
+=>
+        self.replies.sweep(now.saturating_add(1));
+----
+        self.replies.count() == 0
+=>
+        self.running.len() == 0
+----
+        self.replies.is_on()
+=>
+        true

@@ -23,6 +23,9 @@ git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
+An image for containers that has these packages already does as well. The programs need no network then, and the checkpoint
+can be mounted so that nothing can write to it.
+
 The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
@@ -33,18 +36,18 @@ cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
 python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
 ```
 
-ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+On a Spark with the checkpoint on its own disk, the packs of all four ranks took 5 minutes, and the tables as long. The
+programs needed less than 400 MiB of memory and no GPU. Together it is 530 GB, and what one node needs is 132 GB. ds41-fast
+plans with 600 GB, and 150 GB on each of the other nodes. Every node needs
 `pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
 
 Compare the files after copying. A table of the Engram that has no header doesn't say which rank it is for. If two nodes have
-each other's, the engine starts, and its answers are wrong. So make a list where the files were made, copy it with them, and
-check it on each node. It has to name six files there, the three of all nodes and the three of its rank:
+each other's, the engine starts, and its answers are wrong. So make a list where the files were made, and copy it with them:
 
 ```sh
-cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
-cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS
 ```
 
 This copies to each node what it needs, from the computer where `$PACK` is. The hosts are in the order of the ranks:
@@ -56,6 +59,19 @@ for rank in 0 1 2 3; do
   rsync -a "$PACK"/{SHA256SUMS,pack_manifest.json,tokenizer.json,engram_hash_meta_1214.bin} \
     "$PACK"/{rank$rank.ds41,engram_L1_rank$rank.bin,engram_L14_rank$rank.bin} "${hosts[$rank]}:models/ds41-pack-tp4/"
 done
+```
+
+From one Spark to the three others at once, over the fast network, copying took 4 minutes, and reading back 1.5 minutes.
+
+Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
+in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
+start anything before that:
+
+```sh
+cd ~/models/ds41-pack-tp4 && while read -r sum file; do
+  [ -e "$file" ] || continue
+  [ "$(dd if="$file" iflag=direct bs=16M status=none | sha256sum)" = "$sum  -" ] && echo "$file: right" || echo "$file: WRONG"
+done <SHA256SUMS
 ```
 
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
@@ -78,6 +94,9 @@ once, all kernels take half an hour to an hour, and the mover without new kernel
 export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
 ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
 ```
+
+The toolkit there needs `ptxas` 13.5.79. The script asks the finished programs which one assembled their kernels, and deletes
+them if it was another. `tools/ptxas.py` says why.
 
 The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
@@ -120,6 +139,33 @@ watched with it.
   Each node needs `libsparknet_roce.so` of [SparkNet](https://github.com/christopherowen/dgx-spark-networking) 0.8.0 in
   `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
   one. The ranks follow the cables, 0, 1, 2, 3 and back to 0.
+
+### With a switch: is the network right?
+
+Each Spark has one cable to the switch, in port 0. That port is two devices, `rocep1s0f0` and `roceP2p1s0f0`, and each has an
+address in a network of its own. A switch needs no `libsparknet_roce.so` and no map. In this order, on all four nodes:
+
+1. **`rdma link`** has both devices with `state ACTIVE physical_state LINK_UP`.
+2. **`show_gids`** has both with an IPv4 address and `v2` at the same index, mostly 3. `ip link` says `mtu 9000`.
+3. **`ping -c 3 -M do -s 8972 ADDRESS`** reaches each other node at both of its addresses. If only small packets come through,
+   the switch or a node has a smaller MTU.
+4. **`ring_rank`** without a map, [see below](#trying-the-network-before-the-engine). It sends up to 12 MiB from three ranks to
+   one at the same time.
+5. **What the cards had to send again**: these numbers should be the same before and after step 4, and after the first start.
+
+   ```sh
+   cd /sys/class/infiniband/rocep1s0f0/ports/1/hw_counters        # and those of roceP2p1s0f0
+   grep . out_of_sequence packet_seq_err local_ack_timeout_err roce_adp_retrans
+   ```
+
+If they grow, the switch drops packets when all send to one. No number gets wrong by that, since the cards send them again.
+But a rank may wait 4 ms or more each time, and after seven times in vain the ranks end. `np_cnp_sent` in the same folder may
+grow: there the switch has marked packets, and the card told the sender to slow down. That is how it should be. The mover's
+packets have traffic class 0, which is also ds41-fast's default. There `DS41_RDMA_TRAFFIC_CLASS` sets another one, for a switch
+that never drops packets of some class. The port doesn't have that setting yet.
+
+Four Sparks at a switch have passed all five steps, and the mover has run there with made-up weights. None of the four numbers
+of step 5 grew.
 
 ### The cables and their addresses
 
@@ -249,8 +295,9 @@ Where a session may lock too little memory, put `sudo -n prlimit --memlock=unlim
 
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
-`DS41_PEERS`. It uses the network cards, so nothing else may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries
-a ring through a switch, with the default cards.
+`DS41_PEERS`. Through a switch it also opens some of 29701 to 29711 on ranks 0 to 2. It uses the network cards, so nothing else
+may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries a ring through a switch, always with `rocep1s0f0:3` and
+`roceP2p1s0f0:3`.
 
 What it says if the cables are wrong, and the mover too:
 
@@ -281,7 +328,8 @@ launch/start.sh --config cluster.conf --dry-run  # says what it would start, and
 | `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
-What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
+A path with a `~` has to be in quotes there: `DS41_PACK_DIR="~/packs"`. What stands in the file goes before what the shell
+has. `launch/start.sh --help` has all settings.
 
 ## 5. The start
 
@@ -311,6 +359,11 @@ launch/stop.sh --config cluster.conf        # where start.sh ran
 
 `start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one
 differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
+
+Before the movers load any weights, rank 0's engine reads the tokenizer. That keeps one processor busy, and the log says
+nothing yet. DeepSeek's `tokenizer.json` takes the ARM64 engine 39 billion instructions, counted in QEMU. On a Spark that
+should be 3 to 15 seconds, but nobody has measured it there. If it takes a minute, something is wrong. The x86-64 engine
+needs 0.4 seconds for the same file.
 
 Before the first pass, each mover asks cuBLASLt how to multiply, once for each number of rows from 1,025 on that a rank can
 get. That is 3,072 times for each kind of matrix, and 1,280 times for the Engram's. Nobody has measured yet how long this
@@ -400,6 +453,34 @@ since a prompt of that length takes too long where the kernels are interpreted. 
 No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
 doesn't make any yet.
 
+### Large requests and the memory
+
+One request may be 32 MB long, and rank 0's engine needs memory of its own to read it. Of the kinds that we tried, these need
+the most, measured on x86-64. The original's server needs 0.2 to 2.4 GB for the same ones:
+
+| A request of 32 MB | The most memory at once |
+| :--- | :--- |
+| A text in English | 0.4 GB |
+| Many small messages | 1.2 GB |
+| One word without a blank | 2.4 GB |
+| Lists in lists, as the argument of a call | 3.8 GB |
+
+The memory is only needed while the request is read. Shorter requests need less, about in proportion. Several requests
+can come at once, but rank 0 reads one after the other.
+
+- **What is free:** with all weights loaded and 4 slots, a Spark had 9.8 GB free at the least, and 10.0 to 10.5 GB while
+  it ran. With more slots and more tokens (`DS41_KV_TOKENS`) it is less: the engine takes memory for tokens until
+  `DS41_KV_FLOOR_MIB` are left, 4,096 by default.
+- **What happens if it isn't enough:** if less than `DS41_MIN_FREE_MIB`, 3,072 by default, are free for three seconds in a
+  row, the script ends that rank, and so all of them. All clients lose their answers. With 9.8 GB free, about 6.8 GB are
+  there for requests. With only 4,096 MiB free, a request of the last kinds can end the engine.
+- **How to see it:** `awk '/MemAvailable/' /proc/meminfo` on rank 0 while it runs, and in its log afterwards
+  `only … MiB of memory are free, and 3072 have to be`.
+- **What helps:** fewer slots, fewer tokens, or a larger `DS41_KV_FLOOR_MIB`. Nobody has tried such a request on a Spark.
+
+This is a known gap. Two processes of their own are to read the requests later, each with a limit for its memory. Then the
+engine goes on, and only the client of that request gets an error.
+
 ## If it ends by itself
 
 A client only gets the original's words, `engine step failed (rc=-6)`, whatever the reason is. **The reason is in rank 0's log**,
@@ -416,6 +497,7 @@ gone.
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
 | `the network cards of rank 2 can't be used`, `… don't fit to the others` | The cards, their names or the map | [Trying the network](#trying-the-network-before-the-engine) |
+| `only … MiB of memory are free, and 3072 have to be`, from the keeper | Too little memory was free for three seconds, and the keeper ended the rank | [Large requests and the memory](#large-requests-and-the-memory). Something else that runs on that Spark can be the reason too: `ps aux --sort=-rss` |
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |

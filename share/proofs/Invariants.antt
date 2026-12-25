@@ -42,12 +42,24 @@ parts_fit = record { loop-part = λ now. specs.parts_fit now.tables.now now.part
 abbrev pub tables_short {𝓁} : given.tables_short-given {𝓁, 0}
 tables_short = record { loop-list = λ now. specs.tables_short now.list-iterator ≡ specs.tables_short now.lists.now; }
 
-abbrev pub work_words {𝓁} : given.work_words-given {𝓁, _}
-work_words = record {
+abbrev pub impl-Tables-put {𝓁} : given.impl-Tables-put-given {𝓁, _}
+impl-Tables-put = record {
+  loop-table = λ now.
+      (specs.set_tables now.self.old.lists now.at now.table-iterator
+        ≡ specs.set_tables now.args.self.old.lists (4 * now.slot) now.args.tables)
+      × (now.at + length now.table-iterator ≡ 4 * now.slot + 4)
+      × (4 * now.slot + 4 ≤ length now.self.old.lists);
+}
+
+abbrev pub head_words {𝓁} : given.head_words-given {𝓁, _}
+head_words = record {
   loop-copied = λ now.
       now.words ++ specs.copies_words now.copied-iterator
-      ≡ [ now.work.now.kind, now.work.now.from, now.work.now.to, length now.work.now.copies, length now.work.now.parts ]
-        ++ specs.copies_words now.work.now.copies;
+      ≡ [ now.kind, now.from, now.to, length now.copies.now, now.parts ] ++ specs.copies_words now.copies.now;
+}
+
+abbrev pub work_words {𝓁} : given.work_words-given {𝓁, _}
+work_words = record {
   loop-part = λ now.
       (now.words ++ specs.parts_words now.tables.now now.part-iterator
         ≡ [ now.work.now.kind, now.work.now.from, now.work.now.to, length now.work.now.copies, length now.work.now.parts ]

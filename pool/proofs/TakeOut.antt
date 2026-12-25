@@ -1,0 +1,89 @@
+-- The goals of `take_out`, which takes the pages of a slab from the end of a list.
+
+from RattleGenerated.Prelude use ThisTarget
+mod TakeOut {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use split_last
+from Rattle.pool.crate.proofs.Split use seen-all, sees, turned
+from Rattle.pool.specs use in_slab, other_slabs
+from native.List use get_elem?, length, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What `pop` leaves, and the item it gives.
+last-goes : {before after : List ℕ} {gives : Option ℕ} {one : ℕ}
+    → gives ≡ get_elem? before (length before - 1) → gives ≡ some one
+    → after ≡ take (length before - 1) before → before ≡ after ++ [ one ]
+last-goes {before} {one = one} last is rest = sym (ap (◌++ [ one ]) rest ∙ split_last before (sym last ∙ is))
+
+nothing-is : (list : List ℕ) → length list ≡ 0 → list ≡ []
+nothing-is [] _ = refl
+nothing-is (_ ∷ _) never = absurd (omega only never)
+
+pub slabs-pages_in-returns : goal.slabs-pages_in-returns-goal
+slabs-pages_in-returns it = grind it
+
+pub slabs-take_out-loop-left-init : goal.slabs-take_out-loop-left-init-goal
+slabs-take_out-loop-left-init it =
+    ([], append-nil it.args.pages.old, ap reverse it.new.ensures.value, ap reverse it.new-2.ensures.value, omega)
+
+pub slabs-take_out-loop-left-preserved : goal.slabs-take_out-loop-left-preserved-goal
+slabs-take_out-loop-left-preserved it =
+    let page = it.in-Some.field-0 in
+    let last = last-goes it.pop-page.ensures.last it.in-Some.is it.pop-page.ensures.rest in
+    elim it.if-page-slab.branch [
+      | inl way ↦ sees it.args.size it.args.slab page true (grind only way.if-page-slab.is) last
+          (way.found-is ∙ way.push.ensures.value) way.others-is (omega only (way.left-is, way.left.is, it.loop-left-test.is))
+          it.loop-left.invariant
+      | inr way ↦ sees it.args.size it.args.slab page false (grind only way.if-page-slab.is) last
+          way.found-is (way.others-is ∙ way.push-else-page-slab.ensures.value) (omega only way.left-is) it.loop-left.invariant
+    ]
+
+pub slabs-take_out-loop-others-init : goal.slabs-take_out-loop-others-init-goal
+slabs-take_out-loop-others-init it = elim it.after-loop-left.branch [
+  | inl way ↦
+      let none = nothing-is it.loop-left.pages (way.pop-page.ensures.some way.in-None.is) in
+      let same : it.after-loop-left.pages ≡ it.loop-left.pages =
+        way.pages-is ∙ way.pop-page.ensures.rest ∙ ap (λ list. take (length list - 1) list) none ∙ sym none in
+      rw same (all-seen (inr none))
+  | inr way ↦
+      rw way.pages-is (all-seen (inl (omega only way.loop-left-test.is)))
+]
+  where
+    all-seen : (it.loop-left.left ≡ 0) ⊎ (it.loop-left.pages ≡ [])
+        → (reverse it.loop-left.found ≡ in_slab it.args.size it.args.slab it.args.pages.old)
+          × (it.loop-left.pages ++ reverse it.loop-left.others ≡ other_slabs it.args.size it.args.slab it.args.pages.old)
+    all-seen over =
+        seen-all it.args.size it.args.slab {found = it.loop-left.found} {others = it.loop-left.others} it.requires.all over
+          it.loop-left.invariant
+
+-- The last one of what is turned goes to the end of the other.
+goes-over : {all to to' from from' : List ℕ} (one : ℕ) → from ≡ from' ++ [ one ] → to' ≡ to ++ [ one ]
+    → to ++ reverse from ≡ all → to' ++ reverse from' ≡ all
+goes-over {to} {from' = from'} one last more so_far =
+    ap (◌++ reverse from') more ∙ append_assoc to [ one ] (reverse from')
+      ∙ ap (to ++◌) (sym (ap reverse last ∙ turned from' one)) ∙ so_far
+
+pub slabs-take_out-loop-others-preserved : goal.slabs-take_out-loop-others-preserved-goal
+slabs-take_out-loop-others-preserved it =
+    let (inside, outside) = it.loop-others.invariant in
+    (inside, goes-over it.in-Some-pop.field-0 (last-goes it.pop.ensures.last it.in-Some-pop.is it.pop.ensures.rest)
+      it.push-in-Some.ensures.value outside)
+
+pub slabs-take_out-loop-found-preserved : goal.slabs-take_out-loop-found-preserved-goal
+slabs-take_out-loop-found-preserved it =
+    goes-over it.in-Some-pop-2.field-0 (last-goes it.pop-2.ensures.last it.in-Some-pop-2.is it.pop-2.ensures.rest)
+      it.push-in-Some-2.ensures.value it.loop-found.invariant
+
+-- All of them went over.
+all-over : {all to from : List ℕ} → length from ≡ 0 → to ++ reverse from ≡ all → to ≡ all
+all-over {to} {from} none so_far = sym (append-nil to) ∙ ap (λ list. to ++ reverse list) (sym (nothing-is from none)) ∙ so_far
+
+pub slabs-take_out-returns : goal.slabs-take_out-returns-goal
+slabs-take_out-returns it =
+    (all-over (it.pop-2.ensures.some it.in-None-pop-2.is) it.loop-found.invariant,
+      it.end-pages ∙ all-over (it.pop.ensures.some it.in-None-pop.is) (it.loop-others.invariant).1)

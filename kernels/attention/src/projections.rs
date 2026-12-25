@@ -437,12 +437,6 @@ project_groups! {
     /// starts there `group_columns` after the one before.
     project_groups, evict_last
 }
-project_groups! {
-    /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, true>`: the same, but L2 may drop the left
-    /// matrix first.
-    project_groups_once, evict_first
-}
-
 /// The SwiGLU of two sums, which are rounded to bf16 first, as is the result.
 #[inline(always)]
 fn swiglu(gate: f32, up: f32) -> f32 {

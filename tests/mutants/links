@@ -11,6 +11,9 @@
     }
 
 =>
+    if linux::clock_gettime(1, &mut raw) != 0 {
+        return moment(&raw);
+    }
 
 ----
     if now >= deadline {
@@ -31,6 +34,9 @@
         }
 
 =>
+        if answer != AGAIN && answer != INTERRUPTED {
+            return Came::Late;
+        }
 
 ----
             rest = rest.split_at(answer as usize).1;
@@ -47,7 +53,7 @@
 ----
         let Came::Bytes(more) = take(socket, size - bytes.len(), deadline) else {
 =>
-        let Came::Bytes(more) = take(socket, 4096, deadline) else {
+        let Came::Bytes(more) = take(socket, size - bytes.len() / 2, deadline) else {
 ----
     all.push(turn);
     all.push(kind);
@@ -86,7 +92,8 @@
     }
     Some(all)
 =>
-        all = body;
+        all.clear();
+        all.extend_from_copies(body.as_slice());
     }
     Some(all)
 ----
@@ -117,6 +124,10 @@
         }
 
 =>
+        if !words::starts_with(words::after(all.as_slice(), own.len() * self.rank as usize), &[]) {
+            self.close();
+            return None;
+        }
 
 ----
 own.len() * self.rank as usize), own)
@@ -219,6 +230,9 @@ match frame::take(self.sockets()[0], &wanted, first, last.saturating_add(1)) {
     }
     frame::send(socket, 0, HELLO, own, limit)
 =>
+    if !hears(socket, wanted, limit) {
+        return true;
+    }
     frame::send(socket, 0, HELLO, own, limit)
 ----
         Some(now) if now + 5 * SECOND < deadline => now + 5 * SECOND,
@@ -258,6 +272,7 @@ listen_at(&address_of(address, first))
     sockets
 
 =>
+    close_all(listeners.as_slice().split_at(0).0);
     sockets
 
 ----
@@ -316,3 +331,46 @@ home.port + rank as u16)
         return answers(all.as_slice());
     }
     let mut span = clock::span(left);
+----
+    let bytes = frame::encode(turn, kind, body);
+=>
+    let bytes = frame::encode(kind, turn, body);
+----
+    let bytes = frame::encode(turn, kind, body);
+=>
+    let bytes = frame::encode(turn, kind, &[]);
+----
+    talk::send(socket, encode(turn, kind, body).as_slice(), deadline)
+=>
+    talk::send(socket, encode(kind, turn, body).as_slice(), deadline)
+----
+    words::to_bytes(frame(turn, kind, body).as_slice())
+=>
+    words::to_bytes(body)
+----
+    all.push(body.len() as u32);
+=>
+    all.push(body.len() as u32 + 3);
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(turn, bytes.as_slice(), deadline) {
+            return false;
+
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(socket, bytes.as_slice(), deadline.saturating_add(1)) {
+            return false;
+
+----
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return false;
+
+=>
+        if !talk::send(socket, bytes.as_slice(), deadline) {
+            return true;

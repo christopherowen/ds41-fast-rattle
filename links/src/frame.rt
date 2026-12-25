@@ -73,6 +73,15 @@ fn is_wanted(wanted: &Wanted, head: &[u32]) -> bool
         && words::at(head, 1) == wanted.turn && words::at(head, 2) == wanted.kind
 }
 
+/// The bytes of a message. They are the same for whoever gets it.
+#[total]
+pub(crate) fn encode(turn: u32, kind: u32, body: &[u32]) -> Vec<u8>
+    requires { length body.now ≤ 16777216 }
+    ensures { result ≡ frame_bytes turn kind body.now }
+{
+    words::to_bytes(frame(turn, kind, body).as_slice())
+}
+
 /// Sends a message, or gives false. Then the start of it may have gone out.
 #[partial]
 #[never_panics]
@@ -85,7 +94,7 @@ pub(crate) fn send(socket: u32, turn: u32, kind: u32, body: &[u32], deadline: u6
         × elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline io.new ]
     }
 {
-    talk::send(socket, words::to_bytes(frame(turn, kind, body).as_slice()).as_slice(), deadline)
+    talk::send(socket, encode(turn, kind, body).as_slice(), deadline)
 }
 
 /// Takes the next message. Its start has to come until the deadline `first`, and all of it until `last`.

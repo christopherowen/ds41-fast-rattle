@@ -47,3 +47,26 @@ def i32(*it): return np.array(it, np.int32)
 def tensor_map(rows, columns, box, swizzle=0, stride=None):
     """A tensor map as `interpret.cpp` reads it, of bytes. Its second word is for the address, which `linked` puts there."""
     return np.frombuffer(np.array([0x74656E736F72, 0, 2 | 1 << 32, columns | rows << 32, box[0] << 32, box[1], columns if stride is None else stride, 0, swizzle] + [0] * 7, np.uint64).tobytes(), np.uint8)
+
+
+# ---------------------------------------------------------------- a row's six experts
+def six(rng, rows, experts=384):
+    """Six different ones for each row, in order, as the router leaves them. Some are popular, and some are never picked."""
+    odds = np.log(rng.permutation(1 / np.arange(1, experts + 1))) + np.where(rng.random(experts) < 0.8, 0, -np.inf)
+    return np.sort(np.argsort(-(odds + rng.gumbel(size=(rows, experts))), 1)[:, :6], 1).astype(np.uint32)
+
+
+# Experts that no row can have, as old bytes may say after a fault of the ring: 384, one twice, two in the wrong order, and
+# those of a buffer that nothing has come into.
+BROKEN = dict(none=(3, 9, 20, 77, 300, 384), twice=(3, 9, 9, 77, 300, 383), order=(9, 3, 20, 77, 300, 383), empty=(0,) * 6)
+
+
+def broken(experts, weights, row, how):
+    """Rows of which `row` is broken: the experts as they come, and the experts and weights that our kernels leave. ds41-fast's
+    kernels would take the row as it is, so they get what ours leave."""
+    old, mine, its = experts.copy(), experts.copy(), weights.copy(); old[row] = BROKEN[how]; mine[row] = range(6); its[row] = 0; return old, mine, its
+
+
+def saying(row):
+    """For `says`: `bad`, which our kernels write, and what has to be there in the end."""
+    return dict(bad=np.zeros(1, np.uint32), said=np.array([(row or 0) + 1], np.uint32))

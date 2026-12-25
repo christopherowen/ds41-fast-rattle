@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, `masks` has what the one with grammar masks says, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `engram` has the rules of the Engram's store, and `mover-engram` what moves its rows: [engram.md](engram.md). `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `intake` says what a request wants, `job` what its client gets for its tokens, and `seat` what happens on its connection. `desk` has all connections, and `door` their sockets. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. `schema` reads a JSON schema, `grammar` follows an answer byte by byte, and `masks` says which tokens may come; `serve` does not use them yet. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `responses` reads the requests of `/v1/responses`, `respond` writes their answers, `talks` holds the conversation of each connection that waits for one, and `clerk` stands between `desk` and `talks`. `gauges` writes `/metrics`. `intake` says what a request wants, `job` what its client gets for its tokens, and `seat` what happens on its connection. `desk` has all connections, and `door` their sockets. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. `schema` reads a JSON schema, `grammar` follows an answer byte by byte, and `masks` says which tokens may come; `serve` does not use them yet. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -57,11 +57,13 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- `/v1/responses`. `responses` reads its requests, `answers` writes its answers and `replies` keeps them, but `intake` and
-  `desk` don't use them yet. So creating, fetching, deleting and cancelling an answer all get 404.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
-  program `pictures` makes the numbers that the model reads. Nothing calls them yet.
+  program `pictures` makes the numbers that the model reads. Nothing calls them yet. The port has these kernels for chunks
+  with an image, which ds41-fast launches by default and the mover doesn't: `attend_4`, `attend_4_shared`, `attend_8` and
+  `attend_8_shared` in `attention`; `shared_8_early`, `shared_16_early`, `shared_32` and `update_row_and_norm_short` in
+  `streams`; `decode_16_chance`, `decode_32_chance`, `linear_128x128_chance`, `gate_128_rows`, `coded_128x128_codes` and
+  `up_16` in `moe`; and `pack_expert_ids` in `core`.
 - Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
   the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
   with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
@@ -155,6 +157,11 @@ Not in it yet:
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120
   columns after 3,840 or 4,096. Nothing on the default path asks for them.
+- **The `mover`, a graph without memory.** The mover records the launches of a decode pass once for each number of rows, and the
+  driver needs memory for that. If there is none, the mover ends, and the engine with it. In the C++ that rank launches the
+  kernels one by one, says so, and goes on, more slowly
+  (`src/runtime/29_decode_forward.cuh:1473`). For the memory of a checkpoint there is no difference: if one rank gets
+  none, both end (`src/engine/10_step_common.cuh:990`).
 - **`mover-ring` and `mover-disk`** have lists of their own: [the ring](../mover-ring/README.md) and
   [the disk](../mover-disk/README.md).
 - **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
@@ -203,6 +210,18 @@ Not in it yet:
   that far off itself, as a float has few digits near 0 and 1.
 - **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
   rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`tree` and `earns`, whole numbers.** Chances are parts of 2^30, times are whole microseconds, and what a
+  microsecond is worth is in parts of 2^40 of a token. The C++ counts in doubles. Where two trees are as good as each
+  other up to rounding, the two may choose differently.
+- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then, if it is more than a millionth
+  above. A float only gets there by rounding.
+- **`tree`, the second token's chance.** It is in parts of 2^44. In parts of 2^30, as the others are, the plan was
+  another one in one of 200,000 cases: a second token with 0.00001, and the first one with all the rest.
+- **`tree` and `earns`, what they leave out.** All settings of `TreeCostV2Config` and `kOptTreeWeights` have their
+  default here. So there is at most one branch, and prices are never measured.
+- **`tree`, the pages of a branch.** It only says which one is worth it, and that it is no longer than the drafts.
+  `serve` finds the slot and the pages, and leaves the branch out if there are none. The C++ does the same after its
+  plan (4588 to 4850), but it also checks things there that its plan already ensures.
 - **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
   32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
   and in 300,000 questions each copy is as long as in the C++.
@@ -224,8 +243,8 @@ Not in it yet:
 - **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
   slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
   counter goes on with each pass in which slots write, so it may be another slot's turn.
-- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
-  all are checked but for the unlikely ones.
+- **`guesses`, one slot that writes.** The C++ then plans a tree. For a greedy slot `tree` does so here too, but without
+  a branch. For a sampled one all drafts are checked but for the unlikely ones, and a tree may have fewer.
 - **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
   words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
@@ -282,13 +301,21 @@ Not in it yet:
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
 - **`responses`, numbers.** The answer repeats `temperature` and `top_p` with the digits that the request has. The server's
-  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679.
+  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679. For -0 ours says 0.
 - **`responses`, pictures.** They are only taken out of the request, and read later. So if a picture is broken and
   something after it is wrong too, the client is told of the second. The server's Rust tells of the first.
 - **`responses`, a name that is in an object twice.** Only its last value counts, as in all of `json`. The server's Rust
   looks at both, so it can refuse a request for the first one.
 - **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
   trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
+- **`respond`, when a response is complete.** `completed_at` is `created_at` and the seconds since the engine took the
+  request. The server's Rust looks at the clock of the day again, which somebody may have set meanwhile.
+- **`respond`, a request that the engine refuses.** It always gets 503. The original says 400 if the engine calls the
+  request wrong, and 500 for a fault that it doesn't know.
+- **`respond`, a failure before the engine's first news.** The response says 0 cached tokens. The original knows the
+  number as soon as the engine takes the request.
+- **`desk`, how many responses are stored.** 512, with 256 MiB, and an hour after the last use, as in the original without
+  other settings. `DS41_RESPONSES_STORE_MAX`, `DS41_RESPONSES_STORE_MIB` and `DS41_RESPONSES_TTL_SECS` aren't read.
 - **`schema`, which reason.** A schema that isn't supported is refused, and nothing says why. The C++'s server, which is
   Rust, has a text for each reason. Both refuse the same ones, except for the next point.
 - **`schema`, many names and words.** The original puts all names and all words of an `enum` into tries, with at most
@@ -390,6 +417,12 @@ Not in it yet:
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
+One difference isn't on purpose, and is to go:
+
+- **A long prompt stops the other streams while its tokens are made.** A prompt of 126,684 tokens stops them for about
+  80 ms of CPU time on x86-64. In the original only its own connection waits, since each has a thread. ARM64 wasn't
+  measured: `tests/gaps.py` does that on a Spark. The plan is to make the tokens in pieces, between the orders.
+
 ## What a request costs to read
 
 Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
@@ -414,6 +447,20 @@ five times each, and the least counts:
 - **Many calls with their answers** took time with the square of their number until `5946711`. Reading and ordering
   32,768 of them now takes 0.12 s.
 - **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
+- **A few words that go on from a stored response** cost as much as the whole conversation, since its prompt is made
+  again. On the same machine, with DeepSeek's tokenizer, the middle one of 30 times (`tests/stall_diff.rs`, `LONG`):
+
+  | Tokens of the prompt | Reading the stored items | Building the text | The tokens | Together | The original |
+  |---|---|---|---|---|---|
+  | 34,587 | 0.6 ms | 0.3 ms | 16.8 ms | 17.7 ms | 25.3 ms |
+  | 137,659 | 2.1 ms | 1.7 ms | 65.2 ms | 69.0 ms | 88.1 ms |
+  | 1,009,274 | 18.1 ms | 15.7 ms | 492.4 ms | 526.3 ms | 694.6 ms |
+
+  The original does that in a thread for each connection, so its other streams go on. Sending the conversation whole
+  costs about the same. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
+  1,183, 31,671 and 126,684 tokens. Another stream should stand still for about as long if rank 0 has a processor for
+  itself. That wasn't measured: the computer was busy, and the stream stood still for 3.4, 37 and 193 ms in the middle,
+  and once for 1.2 s.
 
 The table is with a small vocabulary. `tests/stall_diff.rs` measures whole requests with DeepSeek's `tokenizer.json`, and
 the original's functions beside them. Both ran on a busy host:
@@ -428,9 +475,44 @@ the original's functions beside them. Both ran on a busy host:
 | Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
 
 **So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
-Such a prompt is far too long for the model, and gets refused, but only after all of it is in tokens. Of 1 MB, messages of
-the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
-since each brings a long text of its own into the prompt.
+Of 1 MB, messages of the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of
+that is for the tokens, since each brings a long text of its own into the prompt.
+
+A prompt that is too long for the model gets refused. Since `within`, its tokens are only made until there are too many.
+The text of the prompt is still built whole, and one word without an end is still read to its end. The tokens of
+`/v1/responses` and of a count are still made to the end, since their answers say how many there are. These are bodies of 32 MB
+with the 1,048,576 tokens that the model has room for. The memory is the most that the program had, less what it had before:
+
+| Body of 32 MB | To the end | Until there are too many | The original | Memory | The original's |
+|---|---|---|---|---|---|
+| English words | 2.9 s | 1.6 s | 3.3 s | 365 MB | 211 MB |
+| A tool in each message of the system | 41.7 s | 2.5 s | 40.4 s | 1,094 MB | 2,247 MB |
+| Empty messages | 8.1 s | 4.1 s | 2.4 s | 1,221 MB | 1,311 MB |
+| Small numbers, in a tool | 8.5 s | 3.9 s | 9.3 s | 1,454 MB | 3,593 MB |
+| An argument with a list of `5e-324` | 25.1 s | 22.5 s | 5.6 s | 434 MB | 1,259 MB |
+| One word without an end | 28.2 s | 30.1 s | 25.1 s | 2,435 MB | 1,271 MB |
+| Lists in lists, in an argument | 16.0 s | 21.5 s | 12.9 s | 3,790 MB | 2,351 MB |
+
+The computer was busy, so two of these took longer although they had no more to do. For the last three, the time is in the
+text of the prompt or in one word, where nothing stops early.
+
+**The memory is a danger of its own.** On a Spark, the weights and the KV leave 4,096 MiB free by default, and the script ends
+the whole engine when less than 3,072 MiB are left for three seconds in a row. So one request that needs more than 1 GB for
+that long can end it. This holds for today's engine. Nobody has tried it on a Spark.
+
+**A Spark is much slower.** English words cost the ARM64 engine 14,434 instructions for a byte, and 85 ns here. If other
+bodies slow down alike, a second here is about 170 billion instructions, or 15 to 65 s on a Spark. That is reckoned from
+one count and an estimate of a Spark's speed, not measured:
+
+| Body | Here | On a Spark |
+|---|---|---|
+| 256 KB of English words | 0.02 s | 0.3 to 1.4 s |
+| 256 KB, one word | 0.14 s | 2 to 9 s |
+| 256 KB, a tool in each message of the system | 0.38 s | 6 to 25 s |
+| 1 MB, a tool in each message of the system | 1.5 s | 22 to 98 s |
+| 32 MB, one word | 28 s | 7 to 30 min |
+
+[engine.md](engine.md) has the plan against all this, under "Reading requests elsewhere".
 
 ## What a first start needs
 
@@ -449,8 +531,51 @@ since each brings a long text of its own into the prompt.
 - **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
-- **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of
-  milliseconds, and not for moving data.
+- **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
+  times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
+  for a long prompt, and 5 times for a stream, where much of the time is Linux's.
+
+  A pass with drafts has three orders, and before each the GPUs wait for rank 0. These are the ARM64 engine's instructions
+  for one pass (cea02e24…, `DS41_KV_TOKENS=20971520`, `max_tokens` 8,192, 32 slots, toy movers), in millions:
+
+  | Streams that get text in the pass | 1 | 8 | 16 |
+  |---|---|---|---|
+  | Rank 0, from each answer of its mover to its mover having the next order, all three together. The GPUs wait for this | 3.7 | 7.2 | 13.0 |
+  | The largest of the three, the one for the pass itself. The others are for the drafts | 2.0 | 4.2 | 7.2 |
+  | Rank 0 after the orders: text, JSON and sockets, while the GPUs work | 0.5 | 2.9 | 6.4 |
+
+  So two thirds of a pass are on the path that the GPUs wait for, 3 million and 0.6 for each stream. With 32 streams that
+  would be about 22 million. Rank 1 takes another 1.1 million from an order's arrival to its mover having it, in the middle
+  of a run that went from one stream to 19, so 3.4 for the three. Rank 0 sends an order to the others when it's nearly done
+  with it, so this comes on top. Twice a second the look at the slabs adds 3.2 million on rank 0.
+
+  Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
+  for text (see below). At that speed the GPUs would wait 3.4 to 6.8 milliseconds in each pass with 16 streams, with rank 1's
+  part. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens took 1,250
+  million instructions, 0.26 to 0.52 seconds, in which no other stream gets on.
+
+### Speed: what grows with the requests
+
+These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes, the
+tokenizer and a request that gets a slot were counted twice: with the ARM64 engine ff8aeeb7…, which looked at all pages in each
+pass and copied the prompts, and with cea02e24…, which doesn't. The other rows are of an older one, d6003fcb…, without drafts.
+*Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that nobody
+ran, or from reading the source where it says so. The times take 2.4 to 4.8 billion instructions for a second. That
+comes from sp2, a Spark, and from counts that weren't made in the same run: reading DeepSeek's tokenizer takes 39 billion
+instructions in QEMU, and took 10.8 s on a fast core, so 3.6 billion a second, and 2.4 on a slow one. 256 KB of English took
+0.785 s on a fast core, which is 4.4 to 4.8 billion a second, with 13,197 or 14,434 instructions for a byte. Passes weren't
+timed there.
+
+| What | Counted | Reckoned |
+|---|---|---|
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. A request gets its pages for the prompt and `max_tokens` when it comes in, and they are looked at only before its first pass | 6 texts of 16,000 tokens: 11.0 to 11.3 million, and 21.6 to 21.9 before. 16 of 200 with `max_tokens` 8,000: 20.2 to 20.7, and 26.2 to 26.9 before. 32 of these: 36.5 to 37.7, and 49.9 to 51.2 before | 5 million, and 1 for each running request. 64 short chats: 69 million, 14 to 29 ms. Pages add nothing now. Before, each added 0.001, so 0.8 billion for all of them, 0.17 to 0.33 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 13,197 for a byte, and 11,646 if the same text came before. 14,545 and 12,940 without the table for ASCII. 131 KB: 1.7 billion | 100,000 tokens: 0.8 to 1.6 s. 1,000,000 tokens: 8 to 16 s |
+| `tokens::kind_of`, 0.9 % of that | 120 for an ASCII character, from a table. 1,419 without it, a tenth of all | Other characters still take about 1,400 |
+| **A request that gets a slot**: its prompt is compared with those that the slots hold, where they are | 20 tokens, while 6 of 16,000 run: 0.7 million, and 68.4 while these were copied twice. 100,000 tokens that begin like one that a slot holds: 127 million, 212 for a token in each of 6 comparisons | 32 slots that all hold the same 100,000 tokens: up to 4 billion, 0.8 to 1.7 s |
+| **A request that waits for pages** while a slot is free: once for each order that maps slabs, and not at all if no slab can come | | From reading: a look at the list of slabs in each pass. Before, the same copies in each pass, 1.5 to 2.9 s if long prompts fill all pages |
+| **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
+| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 1.2 to 2.5 s, once. All 400: 20 to 39 s |
+| **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
 
 ## Which cuda-oxide
 
@@ -476,6 +601,10 @@ Two things are missing in cuda-oxide:
 
 The kernels would also have to compute a row's place from the round in each round, where they now add to the last one. Lean forgets
 what such a sum was. This changes their PTX, so all three come after the first start.
+
+That they stay within their buffers (`no_oob_idx`) can't be proved alone either. They write through a `DisjointSlice`, whose check
+ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no trap, and then cuda-oxide wants the proof of
+`disjoint_writes` as well. So the check stays in these kernels, and stops one that would write past the end.
 
 ## Rules
 

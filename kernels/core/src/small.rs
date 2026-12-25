@@ -75,7 +75,6 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * tokens.len(), mix.len() == 4 * tokens.len(), 80 <= grid.x, tokens.len() <= grid.y,
-        80 <= grid.x, tokens.len() <= grid.y,
     ))]
     #[verify(
         no_oob_idx(tokens, wide, narrow, streams, mix, chosen, candidates),

@@ -18,15 +18,17 @@ ghost {
         all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
         fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
         join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
-        may_follow, may_run, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
-        put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
-        split_one, start, stops_well, tokens_fit, unmap_one, without, without_rows
+        may_follow, may_run, once, pages_for, pages_mapped, part_known, part_one, part_takes, point_of,
+        prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
+        split_one, start, stops_well, tables_mapped, tokens_fit, unmap_one, without, without_rows
 };
+ghost { from Rattle.pool.specs use count };
+ghost { from Rattle.share.specs use HaveTables };
 ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
 
 use orders::{Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
-use pool::Copied;
+use pool::{Copied, Slots};
 use share::{Rows, Work};
 use std::vec::Vec;
 use wire::words::{copy, starts_with};
@@ -205,6 +207,26 @@ impl Stage {
     pub fn run(self, asked: &[Asked], work: &Work) -> Option<Stage>
         ensures { result ≡ run asked.now work.now self }
     {
+        self.run_if(asked, work, false)
+    }
+
+    /// The same if all pages are in tables of these slots. Then nobody looks at them one by one: such a page has memory if
+    /// the mover has given some to each slab that has it there.
+    #[total]
+    pub fn run_held(self, asked: &[Asked], work: &Work, slots: &Slots) -> Option<Stage>
+        requires held { HaveTables slots.now.pool.tables slots.now.pool.free work.now.parts }
+        ensures { result ≡ run asked.now work.now self }
+    {
+        let has_all = self.has_all(slots);
+        self.run_if(asked, work, has_all)
+    }
+
+    /// `has_all` says that all pages are known to have memory.
+    #[total]
+    fn run_if(self, asked: &[Asked], work: &Work, has_all: bool) -> Option<Stage>
+        requires { has_all ≡ true → pages_mapped self work.now.parts ≡ true }
+        ensures { result ≡ run asked.now work.now self }
+    {
         if !self.may_run(asked, work) {
             return None;
         }
@@ -216,7 +238,7 @@ impl Stage {
         this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
         let whole = leaves_out(work.kind, asked, parts);
         for part in parts {
-            this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, part)?;
+            this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, part, has_all)?;
         }
         if let Some(forked) = &mut this.forked {
             forked.ran = true;
@@ -261,6 +283,29 @@ impl Stage {
     {
         let slab = (page / self.slab) as usize;
         page < self.pages && slab < self.mapped.len() && self.mapped[slab]
+    }
+
+    /// Whether each page of these slots' tables has memory. It says no if some slab that has memory there has none here.
+    #[total]
+    fn has_all(&self, slots: &Slots) -> bool
+        ensures held {
+            result ≡ true
+            → (page table : _) → 0 < count page (get_or slots.now.pool.tables table []) → has_memory self.now page ≡ true
+        }
+        ensures free { result ≡ true → (page : _) → 0 < count page slots.now.pool.free → has_memory self.now page ≡ true }
+    {
+        let (backing, pages, most) = (slots.backing(), slots.pages(), self.pages as usize);
+        if backing.slab != self.slab || pages > most || backing.away.len() > most - pages {
+            return false;
+        }
+        let mut slab = 0;
+        while slab < backing.mapped.len() {
+            if backing.mapped[slab] && !(slab < self.mapped.len() && self.mapped[slab]) {
+                return false;
+            }
+            slab += 1;
+        }
+        true
     }
 
     #[total]
@@ -635,7 +680,8 @@ impl Stage {
     /// One part of a pass, for its own slot. The mover would run a pass of prompts that has drafts. Nothing asks for
     /// that: drafts only come after the last token of a slot that writes.
     #[total]
-    fn part_takes(&self, decodes: bool, begins: bool, part: &Rows) -> bool
+    fn part_takes(&self, decodes: bool, begins: bool, part: &Rows, has_all: bool) -> bool
+        requires { has_all ≡ true → tables_mapped self.now part.now.tables ≡ true }
         ensures { result ≡ part_takes self.now decodes begins part.now }
     {
         let known = self.known(part.slot);
@@ -649,16 +695,17 @@ impl Stage {
         }
         (!begins || smaller(BEFORE, part.from) <= known.last)
             && tokens_fit(part.tokens.as_slice()) && tokens_fit(part.drafts.as_slice())
-            && self.tables_there(part.tables.as_slice())
+            && self.tables_there(part.tables.as_slice(), has_all)
             && cover(part.tables.as_slice(), reach_of(&self.forked, &known, part))
     }
 
     #[total]
-    fn tables_there(&self, tables: &[Vec<u32>]) -> bool
+    fn tables_there(&self, tables: &[Vec<u32>], has_all: bool) -> bool
+        requires { has_all ≡ true → tables_mapped self.now tables.now ≡ true }
         ensures { result ≡ specs.tables_there self.now tables.now }
     {
         for table in tables {
-            if table.len() > TABLE || !self.have_memory(table.as_slice()) {
+            if table.len() > TABLE || !(has_all || self.have_memory(table.as_slice())) {
                 return false;
             }
         }
@@ -666,10 +713,11 @@ impl Stage {
     }
 
     #[total]
-    fn part_one(self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, part: &Rows) -> Option<Stage>
+    fn part_one(self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, part: &Rows, has_all: bool) -> Option<Stage>
+        requires { has_all ≡ true → tables_mapped self part.now.tables ≡ true }
         ensures { result ≡ part_one kind from to prompt whole part.now self }
     {
-        if !self.part_takes(kind == DECODE, from == 0, part) {
+        if !self.part_takes(kind == DECODE, from == 0, part, has_all) {
             return None;
         }
         let known = self.known(part.slot);

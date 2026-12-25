@@ -1,0 +1,14 @@
+-- The goals of `parcel` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.parcel.crate.needs {𝓁} as goal
+from Rattle.parcel.crate.proofs.Back use run-front
+from native.List use length-take
+from std.Path use sym
+
+pub impl-Reader-advance-returns-in-InBytes : goal.impl-Reader-advance-returns-in-InBytes-goal
+impl-Reader-advance-returns-in-InBytes it =
+    let bytes = it.args.bytes.now in
+    let count = it.if-left-len.count in
+    let all = run-front it.args.self.old it.in-InBytes.field-0 count bytes it.in-InBytes.is (grind) (grind) (grind) in
+    grind (all, length-take count bytes)

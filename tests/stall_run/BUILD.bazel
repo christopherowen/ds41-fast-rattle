@@ -8,8 +8,13 @@ rattle_binary(
         "//intake",
         "//json",
         "//lists",
+        "//replies",
+        "//respond",
+        "//responses",
+        "//talks",
         "//tests/frames",
         "//tokens",
+        "//wire",
         "@rattle//library/std",
     ],
 )

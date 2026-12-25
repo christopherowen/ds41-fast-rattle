@@ -53,11 +53,11 @@ over: false }
 
 ----
             if tokens.is_empty() {
-                return After { seat: Some(seat), cancel: None };
+                return After { seat: Some(seat), cancel: None, stored: None };
             }
             0
 =>
-            return After { seat: Some(seat), cancel: None };
+            return After { seat: Some(seat), cancel: None, stored: None };
 ----
             None => {
                 self.places.remove(at);
@@ -88,7 +88,9 @@ over: false }
             self.acts.push(Act::Cancel(id));
         }
 =>
-
+        if let Some(id) = seat.number() {
+            self.acts.push(Act::Close(id));
+        }
 ----
         self.lets_in = false;
 
@@ -124,6 +126,9 @@ over: false }
             }
             return;
 =>
+            if let Some(id) = id {
+                self.acts.push(Act::Close(id));
+            }
             return;
 ----
             if !is_used(self.places.as_slice(), id) {
@@ -208,11 +213,13 @@ begun }
         self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
 
 =>
+        self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
 
 ----
         self.tally.ends(number, Outcome::Cancelled, now);
 
 =>
+        self.tally.ends(number, Outcome::Cancelled, 0);
 
 ----
 if seat.is_stuck(now) { Outcome::Cancelled } else { Outcome::Failed }
@@ -243,13 +250,94 @@ Some(Done::Fails(Fault::Numbers))
         self.fails(now);
 
 =>
+        self.fails(0);
 
 ----
         self.passes(last.as_slice(), &[], now);
 
 =>
+        self.passes(&[], &[], now);
 
 ----
             self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
 =>
             self.tally.goes(number, false, false, works_after(&after), Outcome::Cancelled, now);
+----
+    if let Some(stored) = stored {
+        acts.push(Act::Keep(number, stored));
+    }
+
+=>
+
+----
+    if let Some(stored) = stored {
+        acts.push(Act::Keep(number, stored));
+    }
+    match seat {
+        Some(seat) => places.push(Place { number, seat: Some(seat) }),
+        None => acts.push(Act::Close(number)),
+    }
+=>
+    match seat {
+        Some(seat) => places.push(Place { number, seat: Some(seat) }),
+        None => acts.push(Act::Close(number)),
+    }
+    if let Some(stored) = stored {
+        acts.push(Act::Keep(number, stored));
+    }
+----
+            Plan::Talk(talk) => self.acts.push(Act::Talk(number, talk)),
+=>
+            Plan::Talk(talk) => self.acts.push(Act::Talk(number + 1, talk)),
+----
+            Plan::Order(order) => self.acts.push(Act::Order(number, order)),
+=>
+            Plan::Order(_) => {}
+----
+        if !self.opens(number) {
+            return;
+        }
+
+=>
+
+----
+        let task = self.without_pictures(task);
+        self.begin(number, task, now, created, seed);
+    }
+
+    /// Whether somebody reads
+=>
+        self.begin(number, task, now, created, seed);
+    }
+
+    /// Whether somebody reads
+----
+                Some(seat) => seat.is_open(),
+=>
+                Some(seat) => seat.is_reading(),
+----
+room, sees, replies.is_on(), remote);
+=>
+room, sees, !replies.is_on(), remote);
+----
+        self.acts.len() > 0
+=>
+        self.acts.len() > 1
+----
+        self.hall.sees
+
+=>
+        false
+
+----
+        Work::Response(run) => (run.streams(), run.prompt()),
+=>
+        Work::Response(run) => (true, run.prompt()),
+----
+        Work::Response(_) => told_fault(Fault::Refused),
+=>
+        Work::Response(_) => told_fault(Fault::Late),
+----
+        Wanted::Response(wish) => Work::Response(Run::new(wish, prompt)),
+=>
+        Wanted::Response(wish) => Work::Response(Run::new(wish, 0)),

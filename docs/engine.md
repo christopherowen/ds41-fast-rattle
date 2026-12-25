@@ -29,6 +29,9 @@ and decides alike, and much of its protocol checks that they still agree.
   for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
   Without an order nobody can be late.
+- After each order, rank 0 looks once at its clients and at the word to stop, also if the answers are there already. The next
+  order needs a value that only this look makes (`engine/src/look.rt`). While it waits for the other ranks' answers, it does
+  nothing for clients who have sent nothing.
 - Rank 0 may be busy itself until after a deadline, with a long request for example. So it looks at the answers once more
   before it calls a rank late, and its wait always looks, even if its deadline is over already.
 - Before a rank gives a `Map` to its mover, it looks how much memory is available (`/proc/meminfo`). If less than the
@@ -274,11 +277,41 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
 - A connection that closes cancels its request. So does the end of its time.
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
 - Reading a request, building its grammar and its tokens takes long for a large one. While that goes on, no order goes out.
-  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved.
+  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved. The plan
+  against it is below.
 - When the engine is gone, whoever waits for it gets an error, and what a socket takes at once still goes out.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.
+
+## Reading requests elsewhere
+
+This isn't there yet. Today rank 0 makes the tokens of a request itself, and no order goes out meanwhile
+([port.md](port.md), "What a request costs to read"). The aim: whatever is in a request, rank 0 is back at its sockets
+and pipes within 5 ms.
+
+- **Two more processes on rank 0, `reader`.** One is for bodies of up to 256 KB, and one for larger ones. Each reads one
+  request after the other, in the order in which they came. So a huge request only holds up other large ones. 256 KB are
+  about 60,000 tokens of English. The line was to be at 1 MB, but there the dearest body may take a Spark 98 s.
+- **What goes there** is the body as it came. `intake` runs there, unchanged. What comes back is a `Task` without trees of
+  JSON: the tokens, numbers and texts. Rank 0 gives and takes at most 64 KB in one turn, and turns at most 16,384 tokens of
+  them into numbers.
+- **A request that goes on from a stored response** takes two rounds. The first gives the name of the response. Then rank 0
+  sends the stored items along with the body, since only it has them.
+- **Each reader calls rank 0** at a port of `127.0.0.1` that is only for them, and says which of the two it is. So the end
+  of a reader is the end of a connection. The script starts it again.
+- **Memory.** The two share the 1,024 MiB between `DS41_KV_FLOOR_MIB` and `DS41_MIN_FREE_MIB`: 352 MiB for the small one and
+  640 MiB for the large one, with `ulimit -d`. Of these a reader needs 330 to start: 256 are the reserve of Rattle's
+  heap, and 68 in all are in use then. A reader that gets no more memory ends with a trap, and nothing else does. This was
+  tried with `tests/stall_run`. 32 MB of English need 365 MB, which fits. One word fits up to about 7 MB.
+- **What the client sees** when its request ends a reader: status 413, and a message that the request needs too much memory
+  to be read. Not 500, since the usual clients send a request again after that, and it would end the reader again.
+- **What rank 0 does then.** The end of a reader is an error of the one request that it was reading. The others stay in the
+  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark. If a
+  reader ends without a request, or can't start, those in its queue wait until their time is over.
+- **What the proof says then.** One lemma: what rank 0 reads back is `settled` of the request's text, if the connection
+  gives what the reader wrote. `engine/claim` says openly that it assumes this of the connection, as it does for the mover.
+- **What stays with rank 0:** copying the tokens of a prompt into its order.
 
 ## Programs
 

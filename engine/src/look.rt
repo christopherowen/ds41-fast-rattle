@@ -1,0 +1,43 @@
+//! After each order, rank 0 looks once at its clients and at the word to stop, before the next order goes out.
+//!
+//! If the movers' next answer is always there already, nothing else would ever make it look: the answer comes first. Then new
+//! clients would wait for as long as others get tokens, and a stop too. So an order that is for clients needs a `Looked`,
+//! which only `look` can make, and it uses it up.
+
+use crate::lead;
+use crate::log::say;
+use door::Door;
+use links::clock::SECOND;
+use orders::Order;
+use ranks::guide::Guide;
+
+/// How long the clients have to get the rest of their answers, after the word to stop.
+const DRAIN: u64 = 5 * SECOND;
+
+/// Rank 0 has looked since the last order. Nobody can copy this, and outside of this file nobody can make one.
+#[derive(Drop)]
+pub struct Looked {
+    once: (),
+}
+
+/// Reads and writes for the clients what is ready, and hears the word to stop. `there` is what `links::wait::ready` said: first
+/// that word, and then what `Door::interests` has. `end` says when the engine ends, once it was told to.
+pub fn look(door: &mut Door, there: &[bool], end: &mut Option<u64>, now: u64) -> Looked
+    always io { ⊤ }
+{
+    if there.len() > 0 && there[0] && end.is_none() {
+        say(&[b"was told to stop"]);
+        *end = Some(now.saturating_add(DRAIN));
+        door.closes();
+    }
+    door.turns(if there.len() > 0 { there.split_at(1).1 } else { there }, now);
+    Looked { once: () }
+}
+
+/// Gives an order for the clients. Nothing if the engine has to end, and else whether the ranks have it.
+pub fn give(guide: &mut Guide, order: Order, looked: Looked) -> Option<bool>
+    always io { ⊤ }
+{
+    let Looked { once: _ } = looked;
+    lead::give(guide, order, lead::MOST, lead::GRACE)
+}

@@ -128,10 +128,18 @@ def _(rng, wide, m=3):
         Call('pack_activations', n, 256, [Slice(k) for k in ('codes', 'scales', 'experts', 'weights', 'packed')] + [m, wide])
 
 
-@test('unpack_activations', cases=[dict(wide=333, own=1), dict(wide=336, own=-1)])
-def _(rng, wide, own, m=7, stride=2):
-    n = blocks(m * wide); return dict(packed=junk(rng, (4 * stride, wide * 16), np.uint8), **activations(rng, m)), Call('rt_sp_unpack_moe_ag_kernel', n, 256, ['packed', 'codes', 'scales', 'experts', 'weights', m, stride, own, wide]), \
-        Call('unpack_activations', n, 256, [Slice(k) for k in ('packed', 'codes', 'scales', 'experts', 'weights')] + [m, wide, stride, own])
+def says(row):
+    """The number of the broken row plus one, in `bad`. No kernel of ds41-fast's says that, so one that copies words does it here."""
+    return [] if row is None else [Call('rt_cyclic4_unpack_i32_rows_kernel', 1, 256, ['said', 'bad', 0, 1, 1, 1])]
+
+
+@test('unpack_activations', cases=[dict(wide=333, own=1), dict(wide=336, own=-1)] + [dict(wide=333, own=1, how=how) for how in BROKEN] + [dict(wide=336, own=-1, row=6, how='none')])
+def _(rng, wide, own, m=7, stride=2, row=4, how=None):
+    n = blocks(m * wide); row = row if how else None; packed = junk(rng, (4 * stride, wide * 4), np.uint32); packed[:, 1320:1326] = six(rng, 4 * stride); old = packed.copy()
+    if how: old[:, 1320:1326], packed[:, 1320:1326], packed[:, 1326:1332] = broken(packed[:, 1320:1326], packed[:, 1326:1332], row, how)
+    b = dict(packed=packed, old=old, **activations(rng, m), **saying(row))
+    return b, [Call('rt_sp_unpack_moe_ag_kernel', n, 256, ['packed', 'codes', 'scales', 'experts', 'weights', m, stride, own, wide]), *says(row)], \
+        Call('unpack_activations', n, 256, [Slice(k) for k in ('old', 'codes', 'scales', 'experts', 'weights', 'bad')] + [m, wide, stride, own])
 
 
 def ranges(rng, room, start=0):

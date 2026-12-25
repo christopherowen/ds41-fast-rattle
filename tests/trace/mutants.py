@@ -20,10 +20,10 @@ tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--rele
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
-def run(*command, **more):
+def run(*command, patience=600, **more):
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         **more) as running:
-        try: said = running.communicate(timeout=600)
+        try: said = running.communicate(timeout=patience)
         except subprocess.TimeoutExpired:
             os.killpg(running.pid, signal.SIGKILL)
             return subprocess.CompletedProcess(command, 1, "it never ends", "")
@@ -35,14 +35,16 @@ def put(file, to):
     shutil.copy(file, to)
 
 def build():
-    done = run("cargo", *how, cwd=root / crate)
+    # On a busy machine the compiler alone may take longer than any test.
+    done = run("cargo", *how, patience=None, cwd=root / crate)
     if done.returncode != 0: return done.stderr
     for program in programs: put(target / program, f"{out}/{program}")
 
 def check():
     """What fails first, or nothing."""
+    tests = run("cargo", *tried, "--no-run", patience=None, cwd=root / crate)
+    if tests.returncode != 0: sys.exit(tests.stderr)
     tests = run("cargo", *tried, cwd=root / crate)
-    if "could not compile" in tests.stderr: sys.exit(tests.stderr)
     if tests.returncode != 0: return "tests: " + " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M))
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]

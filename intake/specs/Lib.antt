@@ -2,9 +2,15 @@ pub mod Refuse
 pub mod Turns
 pub mod Draft
 pub mod Plain
+pub mod Reply
+pub mod Settle
+pub mod Stored
 pub mod Read
 pub from Refuse use *
 pub from Turns use *
 pub from Draft use *
 pub from Plain use *
+pub from Reply use *
+pub from Settle use *
+pub from Stored use *
 pub from Read use *

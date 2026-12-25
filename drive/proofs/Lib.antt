@@ -2,6 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Blame
 pub mod Goals
+pub mod Known
+pub mod Others
+pub mod Spare
+pub mod Wants
 from Rattle.core.specs.Lemmas.Auto use auto
 from native.List use get_elem?-eq-get_or, get_or-eq_default
 from std.List use append-nil, append_assoc

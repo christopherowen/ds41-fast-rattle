@@ -31,6 +31,9 @@ same.only('cpp', '^fill d_rope_freqs 0 256 ', "these numbers never change, and n
 same.only('rust', '^(allocate device|fill) d_cqsp64_topk_phys ', "ds41-fast makes it with the first long prompt",
           'start')
 same.only('rust', '^fill d_hc_fn_hilo_scratch ', "ds41-fast leaves there what was there before", 'start')
+# Where our kernels say that a row has come with experts that no row can have. ds41-fast's don't look.
+BROKEN = 'h_broken_row'
+same.only('rust', f'^allocate pinned {BROKEN} ', "ds41-fast's kernels don't look at the experts of a row", 'start')
 
 def at(pointer, more):
     """A place `more` bytes behind another one."""
@@ -230,7 +233,7 @@ def project_shared(l):
 def count_two(l):
     a, of_a, b, of_b, stride, ids, *counts = l.arguments
     counts_a, counts_b = map(behind_nothing, counts)
-    return 'count_two', [a, int(of_a) * 224, b, int(of_b) * 224, counts_a, 18432, counts_b, 18432, of_a, of_b,
+    return 'count_two', [a, int(of_a) * 224, b, int(of_b) * 224, counts_a, 18432, counts_b, 18432, BROKEN, 1, of_a, of_b,
                          int(stride) // 4, int(ids) // 4]
 
 @same.launch('rt_moe_pack_csr_scan_ab_kernel')
@@ -318,8 +321,8 @@ def unpack_activations(l):
     # Every block does many rows there, one after the other. There is one for each 256 words here.
     m, l.grid = int(rows), str(-(-int(rows) * int(words) // 256))
     pairs_of['pass'] = 6 * m
-    return 'unpack_activations', [packed, int(words) * m, codes, 320 * m, scales, 10 * m, ids, 6 * m, shares, 6 * m, m,
-                                  words, stride, rank]
+    return 'unpack_activations', [packed, int(words) * m, codes, 320 * m, scales, 10 * m, ids, 6 * m, shares, 6 * m,
+                                  BROKEN, 1, m, words, stride, rank]
 
 @same.launch('rt_cyclic4_unpack_moe_ag_kernel')
 def unpack_routed(l):
@@ -328,7 +331,7 @@ def unpack_routed(l):
     m, l.grid = int(rows), rows
     pairs_of['pass'] = 6 * m
     return 'unpack_routed', [packed, 4 * int(stride) * 333, codes, 320 * m, scales, 10 * m, ids, 6 * m, shares, 6 * m,
-                             first, m, stride]
+                             BROKEN, 1, first, m, stride]
 
 def behind_nothing(place):
     """`d_moe_pair_out` also has these there. Here they have the buffer for themselves, from its start."""

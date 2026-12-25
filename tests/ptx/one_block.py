@@ -60,7 +60,7 @@ MAY_DIFFER = {
         **{f'attend_{n}_in_turn{fine}': (f'heads <= {n} * grid.x', 'positions.len() <= grid.y') for n in (4, 8) for fine in ('', '_fine')},
         # The C++ has the blocks of a product in two dimensions, columns and rows. This is too few if both numbers of blocks were rounded up. For
         # that the kernel would have to get them as arguments.
-        **{it: ('rows * columns <= 16384 * grid.x', 'all_columns <= group_columns * grid.y') for it in ('project_groups', 'project_groups_once')},
+        'project_groups': ('rows * columns <= 16384 * grid.x', 'all_columns <= group_columns * grid.y'),
     },
     'draft_body': {
         # The C++ has the 24 products and their eight parts in two dimensions.

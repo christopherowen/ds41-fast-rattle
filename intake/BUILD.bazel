@@ -12,6 +12,8 @@ rattle_library(
         "//http",
         "//job",
         "//json",
+        "//respond",
+        "//responses",
         "//tokens",
         "@rattle//library/std",
     ],
