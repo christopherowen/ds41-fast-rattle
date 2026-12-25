@@ -481,7 +481,7 @@ for rows_, tall_, step_, early_ in ((8, 1, 16, (False, True)), (16, 1, 16, (Fals
 # To memory, or right to the ring: alone, or with blocks of another kernel, of which it comes last or not.
 PROJECT = [dict(), dict(early=True), dict(sent=True, early=True), dict(sent=True, extra=3, counted=3, m=1), dict(sent=True, extra=3, counted=1, last=2, rank=3), dict(sent=True, fault=2), dict(sent=True, failed=1, over=1), dict(over=1, m=2)]
 for rows_, tall_, load_, wide_, step_, stages_ in ((8, 1, 8, '', 16, 2), (16, 1, 8, '', 16, 2), (32, 2, 4, '', 8, 2), (8, 1, 4, 'deep', 16, 3), (8, 1, 4, 'wide', 16, 2), (16, 1, 4, 'wide', 16, 2), (32, 2, 4, 'wide', 16, 2), (48, 3, 4, 'wide', 16, 2), (64, 4, 4, 'wide', 16, 2)):
-    @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT)
+    @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT, by_grid=('waves',))  # each block counts itself there
     def _(rng, m=None, early=False, sent=False, extra=0, counted=0, over=0, rows=rows_, tall=tall_, load=load_, wide=wide_, step=step_, stages=stages_, **how):
         m = m or rows - 3; q, v = 40, 24; k = 32 * (step * (stages + 1) + (0 if wide else 3)); r, _, _ = wired(rng, 2 * m * (q + v) + 64, 0, **how); waves = np.zeros(32, np.uint32); waves[21] = counted
         b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), q=fp8(rng, (32 + 64, k)), qs=scales(rng, (3, k // 32)), v=fp8(rng, (64 + 32, k)), vs=scales(rng, (3, k // 32)), out=junk(rng, m * (q + v), np.uint16), sent=junk(rng, 1, np.uint64), waves=waves)

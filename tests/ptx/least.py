@@ -69,7 +69,8 @@ def main(crate, *only):
     said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; why = {name: it[2] for name, it in kernels(crate).items() if it[2]}; rounds = {name for name, it in why.items() if it.startswith('Any grid')}; free = set(why) - rounds; bad = n = 0; few = set(); many = set()
     path = f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'; whole = ptx.Module(path); rust = whole if LOOPS else once(path); cuda = {}; answers = {}; code = {}; found = set()
     def reads(name, what, axis):
-        """Whether a kernel asks for its block's number (`ctaid`) in this direction, or for how many there are (`nctaid`)."""
+        """Whether a kernel asks for its block's number (`ctaid`) in this direction, or for how many there are (`nctaid`). One that goes round asks for both.
+        One that only counts the blocks that have ended doesn't need its own number."""
         if name not in code: code[name] = whole.alone(name)
         return re.search(rf'%{what}\.{axis}\b', code[name]) is not None
     def run(module, calls, buffers, links):
@@ -103,7 +104,7 @@ def main(crate, *only):
                     if kernels(crate)[short][3].get(axis) == '0': mine[axis] = 'up to the launch'
                     elif any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
                     elif short in free: mine[axis] = 'up to the launch'
-                    elif short in rounds and reads(it.name, 'ctaid', axis) or reads(it.name, 'nctaid', axis) or short in rounds and k == 0: it.grid, it.only = tuple(1 if i == k else size for i, size in enumerate(it.grid)), None; mine[axis] = 'round'
+                    elif reads(it.name, 'ctaid', axis) and (short in rounds or reads(it.name, 'nctaid', axis)) or short in rounds and k == 0: it.grid, it.only = tuple(1 if i == k else size for i, size in enumerate(it.grid)), None; mine[axis] = 'round'
                     elif not reads(it.name, 'ctaid', axis): mine[axis] = 'one block does it'
                     elif grid[k] > 1: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'one block does it'
                     else: mine.setdefault(axis, None); wider.append((at, k))
@@ -118,7 +119,8 @@ def main(crate, *only):
                 if mine is None or any(it not in loose and not np.array_equal(cpp[it], mine[it]) for it in buffers): found |= short_names
                 continue
             if mine is None: continue
-            if short_names & rounds and len(ours) == len(theirs) and any(it not in loose and not np.array_equal(cpp[it], mine[it]) for it in buffers):
+            by_grid = how.get('by_grid', ())
+            if (short_names & rounds or by_grid) and len(ours) == len(theirs) and any(it not in loose and not np.array_equal(cpp[it], mine[it]) for it in buffers):
                 # What some kernels leave depends on how many blocks there are: the order of a list, or what a block knows of the others. So this one has
                 # to leave what the C++ kernel does with as few, and nothing as it was that the C++ kernel changes with the test's grid.
                 grids_of_theirs = [(it.grid, it.only) for it in theirs]
@@ -127,7 +129,7 @@ def main(crate, *only):
                 for a, (grid, some) in zip(theirs, grids_of_theirs): a.grid, a.only = grid, some
                 for it in buffers:
                     old = np.ascontiguousarray(buffers[it]); done = ~same(cpp[it], old)
-                    if it in how.get('by_grid', ()) or (done & same(mine[it], old)).sum() <= done.sum() / 64: cpp[it] = few_of_theirs[it]
+                    if it in by_grid or short_names & rounds and (done & same(mine[it], old)).sum() <= done.sum() / 64: cpp[it] = few_of_theirs[it]
             for it in buffers:
                 if it not in loose and not np.array_equal(cpp[it], mine[it]):
                     wrong.append(f'{sizes}: with the fewest blocks, {[call.grid for call in ours]}, {it} is {ptx.differ(cpp[it], mine[it], np.ascontiguousarray(buffers[it]))}')

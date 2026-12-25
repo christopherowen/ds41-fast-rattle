@@ -201,6 +201,7 @@ pub mod beside {
     /// thread waits `pause` ns before the next.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // Any grid: the blocks go round until all is asked for.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
     pub fn prefetch_two(a: &[u8], b: &[u8], pause: u32, bulk_a: bool, bulk_b: bool, normal: bool) {
         let _ = launch;

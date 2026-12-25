@@ -661,8 +661,8 @@ macro_rules! decode {
             #[launch_bounds($threads, $blocks)]
             // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), n <= $across * $parts * 8 * grid.x,
-                m <= $down * 16 * grid.y,
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
+                n $(+ $count)* <= $across * $parts * 8 * grid.x, m <= $down * 16 * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8],
