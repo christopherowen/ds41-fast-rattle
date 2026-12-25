@@ -97,8 +97,8 @@ vision/ds41_vision_kernels.cu aligner_unfold_3x3_kernel ported vision::unfold
 vision/ds41_vision_kernels.cu assemble_image_span_kernel ported vision::assemble
 vision/ds41_vision_kernels.cu cast_f32_add_bias_bf16_kernel ported vision::cast_add_bias
 vision/ds41_vision_kernels.cu cast_f32_to_bf16_kernel ported vision::cast
-vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_kernel ported vision::attend_patches
-vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_sharded_kernel ported vision::attend_patches
+vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_kernel off DS41_VISION_VIT_MMA=0, since v0.18.0
+vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_sharded_kernel off DS41_VISION_VIT_MMA=0, since v0.18.0
 vision/ds41_vision_kernels.cu gelu_erf_bias_inplace_kernel ported vision::gelu
 vision/ds41_vision_kernels.cu qkv_bias_split_rope_1214_kernel ported vision::split_heads
 vision/ds41_vision_kernels.cu qkv_bias_split_rope_parts_sharded_kernel ported vision::split_heads_parts
@@ -107,6 +107,7 @@ vision/ds41_vision_kernels.cu rmsnorm_bf16_kernel ported vision::patch_norm
 vision/ds41_vision_kernels.cu rope_cos_sin_2d_1214_kernel ported vision::patch_angles
 vision/ds41_vision_kernels.cu swiglu_bf16_kernel ported vision::swiglu
 vision/ds41_vision_kernels.cu swiglu_split_bf16_kernel ported vision::swiglu_split
+vision/ds41_vision_kernels.cu vit_attn_mma_d64_kernel ported vision::attend_patches
 src/runtime/36_debug.cuh p17c_l2_flush_kernel never launched
 include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_kernel ported ends::end_floats (<false, *>; no launch reaches <true, *>)
 include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel ported ends::end_floats_in_{10,5}

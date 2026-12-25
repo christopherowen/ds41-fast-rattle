@@ -118,7 +118,7 @@ def _(rng, width=1000):
 @test('best_of_ranks')
 def _(rng, n=50):
     it = np.zeros((4, n), np.dtype([('score', '<f8'), ('id', '<i4'), ('more', '<u4')])); it['score'] = rng.integers(-3, 3, (4, n)); it['id'] = rng.integers(0, 9, (4, n)); it['more'] = rng.integers(0, 3, (4, n)); it['score'][0, 3] = np.nan
-    return dict(gathered=it, out=junk(rng, (n, 4), np.uint32)), Call('rt_lm_head_reduce4_argmax_kernel', 2, 32, ['gathered', 'out', n]), Call('best_of_ranks', 2, 32, [Slice('gathered'), Slice('out')])
+    return dict(gathered=it, out=junk(rng, (n, 4), np.uint32)), Call('rt_lm_head_reduce4_argmax_kernel<4>', 2, 32, ['gathered', 'out', n]), Call('best_of_ranks', 2, 32, [Slice('gathered'), Slice('out')])
 
 
 @test('choose_tokens', cases=[dict(masked=True, hot=False), dict(masked=True, hot=True), dict(masked=False, hot=True)])

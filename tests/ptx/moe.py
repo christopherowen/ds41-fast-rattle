@@ -299,7 +299,7 @@ RINGS = [dict(m=2, mode=1), dict(m=2, mode=2, pdl=True), dict(m=1, mode=1, sink=
 for name, shape, few in ('up_16', '{}, false, false', 19), ('up_full', '{}, false, false', 19), ('up_8', '{}, true, false', 8), ('up_mixed', '{}, false, true', 19):
     up(name, lambda mode, pdl, name=name, shape=shape: f"rt_moe_decode_w1w3_lpt_kernel<{flag(name == 'up_full')}, {flag(pdl)}, {shape.format(mode)}>", [dict(m=few, **dict(pool=38) if few == 8 else {}), dict(m=3, pdl=True)] + [it for it in RINGS if few > 8 or it['mode'] == 1])
 for name, general in ('up_early_8', False), ('up_early', True):
-    up(name, lambda mode, pdl, general=general: f'rt_moe_decode_w1w3_lpt_redasync_kernel<{mode}, {flag(general)}>', [dict(m=19 if general else 8, **{} if general else dict(pool=38)), dict(m=3)] + [it | dict(pdl=False) for it in RINGS], early=True)
+    up(name, lambda mode, pdl, general=general: f'rt_moe_decode_w1w3_lpt_redasync_kernel<{mode}, {flag(general)}, {flag(general)}>', [dict(m=19 if general else 8, **{} if general else dict(pool=38)), dict(m=3)] + [it | dict(pdl=False) for it in RINGS], early=True)
 
 
 COUNTED = 'who reads what other blocks wrote for a row has first counted it in `arrived`, with acquire and release: all six pairs, or in turns the one before'
@@ -341,7 +341,7 @@ for name, k, way, c1, sizes in (('down_16', 576, 'false, false, false', 'false, 
                                 ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3))):
     down(name, lambda mode, k=k, way=way, c1=c1: f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', through(*sizes, k, (1,) if name == 'down_8' else (1, 2)), inner=k)
 for name, way, sizes in ('down_early_8', 'false, false', (8, 3)), ('down_early_16', 'true, false', (19, 3)), ('down_early_32', 'true, true', (40, 3)):
-    down(name, lambda mode, way=way: f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', through(*sizes) + [dict(m=2, late=2, kinds=(True,)), dict(m=2, failed=1)] + [dict(m=2, mode=mode) | more for mode in (1, 2) for more in (dict(status=0), dict(sink=dict(fault=2)), dict(late=2, kinds=(True,), sink=dict(fault=2)))], early=True)
+    down(name, lambda mode, way=way: f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}, 576, {way.split(",")[0]}>', through(*sizes) + [dict(m=2, late=2, kinds=(True,)), dict(m=2, failed=1)] + [dict(m=2, mode=mode) | more for mode in (1, 2) for more in (dict(status=0), dict(sink=dict(fault=2)), dict(late=2, kinds=(True,), sink=dict(fault=2)))], early=True)
 
 
 READY = 'who reads an expert\'s codes has first seen it in `counts`, with acquire and release. ' + COUNTED

@@ -98,7 +98,7 @@ def _(rng, **how): return keep_tokens(rng, 'p17c_cert_filter_f32_m16_kernel<true
 @test('keep_tokens_64', cases=[dict(rows=64), dict(rows=17, short=True)])
 def _(rng, **how): return keep_tokens(rng, 'p17c_cert_filter_f32_wide_kernel', 'keep_tokens_64', words=2, **how)
 @test('keep_tokens_64_chained', cases=[dict(rows=64), dict(rows=17)])
-def _(rng, **how): return keep_tokens(rng, 'g16_filter_wide_kernel', 'keep_tokens_64_chained', words=2, shown=False, **how)
+def _(rng, **how): return keep_tokens(rng, 'g16_filter_wide_kernel<>', 'keep_tokens_64_chained', words=2, shown=False, **how)
 @test('keep_tokens_96', cases=[dict(rows=96), dict(rows=65, short=True), dict(rows=20, tokens=1000)])
 def _(rng, **how): return keep_tokens(rng, 'p17c_cert_filter_f32_m96_kernel', 'keep_tokens_96', words=4, **how)
 
@@ -176,7 +176,7 @@ def _(rng, count, top, keep=False, rows=6, tokens=500):
 
 def join_bounds(rng, rust, rows, threads):
     own = rng.normal(size=rows); own[0] = -1e300; gathered = rng.normal(size=(4, rows)).astype(np.float32); gathered[:, 0] = -np.inf; gathered[2, 1] = np.nan
-    return dict(gathered=gathered, best=ordered(own)), Call('g16_merge_kernel', 1, threads, ['gathered', 'best', rows]), Call(rust, 1, threads, [Slice('gathered'), Slice('best')])
+    return dict(gathered=gathered, best=ordered(own)), Call('g16_merge_kernel<4>', 1, threads, ['gathered', 'best', rows]), Call(rust, 1, threads, [Slice('gathered'), Slice('best')])
 
 
 @test('join_bounds_16', cases=[dict(rows=16), dict(rows=2)])

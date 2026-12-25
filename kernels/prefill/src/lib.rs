@@ -58,6 +58,7 @@ pub fn unknown(it: u32) -> u32 {
 ds41_common::programs! {
     attend_sixteen = attention::attend_sixteen,
     attend_rows = attention::attend_rows,
+    attend_rows_early = attention::attend_rows_early,
     attend_window = attention::attend_window,
     attend_full = attention::attend_full,
     attend_full_by_page = attention::attend_full_by_page,

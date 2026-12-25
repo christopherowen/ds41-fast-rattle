@@ -420,10 +420,10 @@ def _(rng, n=5000, apart=6000, at=0, lag=0, ks=(0, 4), grid=2, **how):
     return r.sides(b, Call('ds41_ring_unpack_allgather_bytes_wide_kernel', grid, 256, ['out', 16 * n, 16 * apart, 16 * at, lag, *ks, 'state']), Call('gather_bytes_wide', grid, 256, [STATE, SLAB, Slice('out'), n, apart, at, lag, *ks]))
 
 
-@test('take_from_first', cases=GATHERED[:3] + [dict(rank=3), dict(n=1023), dict(n=704, extra=4), dict(n=704, off=4), dict(failed=1)])
+@test('take_from_first', module='engine', cases=GATHERED[:3] + [dict(rank=3), dict(n=1023), dict(n=704, extra=4), dict(n=704, off=4), dict(failed=1)])
 def _(rng, n=5120, extra=0, off=0, **how):
     r = received(rng, n, extra, **how); b = r.buffers(out=junk(rng, n + 40, np.uint8)); grid = blocks(n, 48)
-    return r.sides(b, Call('ds41_ring_unpack_bcast_root0_bytes_kernel', grid, 256, ['control', At('out', off), n, 16, 0, 'state']), Call('take_from_first', grid, 256, [STATE, SLAB, Slice('out', n, off + 16)]))
+    return r.sides(b, Call('ds41_ring_unpack_bcast_root0_bytes_kernel<4>', grid, 256, ['control', At('out', off), n, 16, 0, 'state']), Call('take_from_first', grid, 256, [STATE, SLAB, Slice('out', n, off + 16)]))
 
 
 for kind, size, threads in ('bf16', 2, 512), ('bytes', 1, 32), ('bytes', 1, 256), ('bytes', 1, 512):

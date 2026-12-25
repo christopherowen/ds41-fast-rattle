@@ -476,7 +476,7 @@ class Buffers:
 
 def ringed(rng, quarters, mode, kind, rank, failed=0):
     b, flags, cpp, port, n = updated(rng, mode, kind); r = Buffers(rng, rank, n * HIDDEN * (2 if quarters else 4) // (4 if quarters else 1), bf16 if quarters else floats, 'aux' if quarters else 'send', failed=failed); b |= dict(state=r.state, slab=r.slab)
-    return b, Call(f'dspark_ring_fused_mhc_epilogue_256t_kernel<{str(quarters).lower()}, {flags}', n, 256, [None, 'state', np.uint64(0), None, *cpp]), \
+    return b, Call(f'dspark_ring_fused_mhc_epilogue_256t_kernel<{str(quarters).lower()}, {flags[:-1]}, 4>', n, 256, [None, 'state', np.uint64(0), None, *cpp]), \
         Call('update_streams_from_quarters' if quarters else 'update_streams_from_sums', n, 256, [Slice('state', 1), Slice('slab', r.slab.nbytes // 16), *port]), (), dict(state=r.links)
 
 
@@ -654,7 +654,7 @@ def all_last_layers(name, most, early, cases):
         it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, 576); shared, shared_scales = coded(rng, n, 576); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
         b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=scale(it.pairs, 18), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
         theirs, mine = it.tables('w', 's', 'o'); tail = ['shared_codes', 'shared_scales', 'shared_w', 'shared_w_scales']; e = str(early).lower()
-        return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
+        return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}, 576>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
             Call(name, width // 32, 128, [*slices('codes', 'scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots', *tail), Slice('sums', n * width // 4), n, width, *port]), (), it.links | links
 
 

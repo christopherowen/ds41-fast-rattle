@@ -92,13 +92,12 @@ def _(rng, kernel, heads, bias, n=3):
     return b, Call(f'qkv_bias_split_rope_{kernel}_kernel', n, 256, cpp), Call('split_heads_parts' if apart else 'split_heads', n, 256, mine + [Slice(k) for k in ('cos', 'sin', 'qh', 'kh', 'vh')] + [n, heads])
 
 
-@test('attend_patches', module='vision', cases=[dict(sharded=False, n=38), dict(sharded=True, n=38), dict(sharded=True, n=33, bad=True), dict(sharded=False, n=5, bad=True)], flips=12)
-def _(rng, sharded, n, bad=False):
-    heads = 4 if sharded else 16
+@test('attend_patches', module='vision', cases=[dict(heads=4, n=200), dict(heads=16, n=70, begin=3, end=69), dict(heads=4, n=300, begin=128, end=300), dict(heads=4, n=64), dict(heads=4, n=33, bad=True), dict(heads=16, n=5, bad=True)], flips=12)
+def _(rng, heads, n, begin=0, end=None, bad=False):
+    end = end or n; grid = (blocks(end - begin, 128), heads)
     b = dict(q=bf16(rng, (heads, n, 64), -3, 2), k=bf16(rng, (heads, n, 64), -3, 2), v=bf16(rng, (heads, n, 64)), out=junk(rng, (n, heads * 64), np.uint16))
     if bad: b['q'][1, 2, 7] = 0x7FC0
-    return b, Call('flash_attn_noncausal_d64_sharded_kernel' if sharded else 'flash_attn_noncausal_d64_kernel', (blocks(n, 4), heads), 128, ['q', 'k', 'v', 'out', n] + ([heads] if sharded else [])), \
-        Call('attend_patches', (blocks(n, 4), heads), 128, [Slice('q'), Slice('k'), Slice('v'), Slice('out'), n, heads, sharded])
+    return b, Call('vit_attn_mma_d64_kernel', grid, 128, ['q', 'k', 'v', 'out', n, heads, begin, end]), Call('attend_patches', grid, 128, [*(Slice(k, heads * n * 8) for k in 'qkv'), Slice('out', heads * n * 32), n, heads, begin, end])
 
 
 # ---------------------------------------------------------------- rows.rs
@@ -116,7 +115,7 @@ def _(rng, m, stride):
 
 @test('add_ranks')
 def _(rng, m=2, width=5120):
-    return dict(parts=floats(rng, (4, m, width)), out=junk(rng, (m, width), np.uint16)), Call('rt_sp_wo_a2a_reduce4_to_bf16_kernel', blocks(m * width, 1024), 256, ['parts', 'out', m * width]), Call('add_ranks', blocks(m * width, 1024), 256, [Slice('parts'), Slice('out')])
+    return dict(parts=floats(rng, (4, m, width)), out=junk(rng, (m, width), np.uint16)), Call('rt_sp_wo_a2a_reduce4_to_bf16_kernel<4>', blocks(m * width, 1024), 256, ['parts', 'out', m * width]), Call('add_ranks', blocks(m * width, 1024), 256, [Slice('parts'), Slice('out')])
 
 
 def activations(rng, m): return dict(codes=junk(rng, (m, HIDDEN), np.uint8), scales=junk(rng, (m, 160), np.uint8), experts=junk(rng, (m, 6), np.int32), weights=junk(rng, (m, 6), np.float32))
@@ -130,7 +129,7 @@ def _(rng, wide, m=3):
 
 def says(row):
     """The number of the broken row plus one, in `bad`. No kernel of ds41-fast's says that, so one that copies words does it here."""
-    return [] if row is None else [Call('rt_cyclic4_unpack_i32_rows_kernel', 1, 256, ['said', 'bad', 0, 1, 1, 1])]
+    return [] if row is None else [Call('rt_cyclic4_unpack_i32_rows_kernel<4>', 1, 256, ['said', 'bad', 0, 1, 1, 1])]
 
 
 @test('unpack_activations', cases=[dict(wide=333, own=1), dict(wide=336, own=-1)] + [dict(wide=333, own=1, how=how) for how in BROKEN] + [dict(wide=336, own=-1, row=6, how='none')])
@@ -568,7 +567,7 @@ for name_, registers_ in ('norm_projections', True), ('norm_projections_shared',
         own = way == 'own'; norm = lambda n: bf16(rng, n) if kind == 'BF16' or n == 1280 else floats(rng, n)
         b = r.buffers(gathered=np.concatenate(parts), queries=q if own else junk(rng, (m, 1280), np.uint16), values=v if own else junk(rng, (m, 512), np.uint16), qn=norm(1280), vn=np.full(512, 0x3F80, np.uint16) if close else norm(512), positions=its, speeds=speeds, codes=junk(rng, (m, 1280), np.uint8), shifts=junk(rng, (m, 40), np.uint8))
         given = 'gathered' if way == 'gathered' else None; ring = way == 'ring'
-        return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
+        return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}, 4>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
                        Call(name + soon(early), (2, m + 1), 256, [part('gathered', way == 'gathered'), Slice('state', int(ring)), SLAB, Slice('queries'), Slice('values'), Slice('qn')] + either('vn', kind) + [Slice('positions'), Slice('speeds'), Slice('codes'), Slice('shifts'), m, 1e-6]))
 
 
@@ -593,7 +592,7 @@ for way_ in WAYS:
             def _(rng, m, way=way_, parts=parts_, early=early_, **how):
                 name, number, theirs, template, last = WAYS[way]; r, b, given, mine = ended(rng, m, **last | how); floats_ = [None] if name == 'floats' else []
                 grid, block, suffix, some = (m + 1, 256, '', []) if parts == 1 else ((parts + 1, m + 1), 640 // parts, '_mcta', ['meeting'])
-                return r.sides(b, Call(f"ds41_ring_{theirs}_fused_mhc_epilogue{suffix}_kernel<{low(early)}, {f'{parts}, ' if some else ''}{template}>", grid, block, ['control', 'state', 0] + floats_ + given + some + [m, HIDDEN, 1e-6]),
+                return r.sides(b, Call(f"ds41_ring_{theirs}_fused_mhc_epilogue{suffix}_kernel<{low(early)}, {f'{parts}, ' if some else ''}{template}, 4>", grid, block, ['control', 'state', 0] + floats_ + given + some + [m, HIDDEN, 1e-6]),
                                Call(f"end_{name}{f'_in_{parts}' if some else ''}" + soon(early), grid, block, [STATE, SLAB] + mine + [Slice('meeting', 1)] * len(some) + [number, 1e-6]))
 
 
@@ -602,7 +601,7 @@ for waves_ in False, True:
     def _(rng, waves=waves_, flags=1, op=None, land={}, **how):
         # The program launches one block. A second one does nothing, but in C++ the first then asks only for half of the lines, which shows if it waits.
         blocks = 1 if land else 2; r, b, given, mine = ended(rng, 1, **how); op = op or ('four_sum' if waves else 'sum'); r.begin(OPS.get(op, op), rows=1, flags=flags); r.land(**land)
-        return r.sides(b, Call(f'ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, {low(waves)}>', blocks, 256, ['control', 'state', 0, None] + given + [HIDDEN, 1e-6, 40]), Call('end_after_wait', blocks, 256, [CONTROL, STATE, SLAB] + mine + [1e-6, int(waves), 40]))
+        return r.sides(b, Call(f'ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, {low(waves)}, 4>', blocks, 256, ['control', 'state', 0, None] + given + [HIDDEN, 1e-6, 40]), Call('end_after_wait', blocks, 256, [CONTROL, STATE, SLAB] + mine + [1e-6, int(waves), 40]))
 
 
 # ---------------------------------------------------------------- ahead.rs
@@ -702,7 +701,7 @@ for rows_, step_, stages_, early_ in ((8, 16, 2, (False, True)), (16, 8, 3, (Fal
     @test(f'shared_and_router_{rows_}', seeds=1, flips=16, handover=LAST, cases=[dict(m=rows_ - 3 * k, early=early_[k % len(early_)], none=k > 0) for k in range(2)])
     def _(rng, m, early, none, rows=rows_, step=step_, stages=stages_):
         inner, k = 32, 1536; it = shared_inputs(rng, m, inner, k, none); grid = 48 + inner // 4 + 1
-        return it, Call(f'rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<{rows}, {step}, {stages}, {low(early)}, false>', grid, 128, SHARED + [inner, 'floats', 'router', 0, 0, 'scores'] + [0] * 10 + [m, k]), \
+        return it, Call(f'rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<{rows}, {step}, {stages}, {low(early)}, false, {4 if rows <= 32 else 3}, 8>', grid, 128, SHARED + [inner, 'floats', 'router', 0, 0, 'scores'] + [0] * 10 + [m, k]), \
             Call(f'shared_and_router_{rows}' + soon(early), grid, 128, [Slice(n) for n in SHARED] + [inner, Slice('floats'), Slice('router'), Slice('scores'), m, k // 32])
 for name_, most_, exact_ in (('1', 1, True), ('6', 6, True), ('to_6', 6, False)):
     @test(f'shared_then_router_{name_}', seeds=1, flips=16, handover=LAST, cases=[dict(m=most_ - 2 * k * (not exact_), early=k > 0) for k in range(2)])

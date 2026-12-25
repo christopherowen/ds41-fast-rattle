@@ -137,8 +137,8 @@ pub mod kernels {
     }
 
     /// `dspark_shortlist_1ag_rollout_kernel` (:1306): chooses the tokens of all depths, one after the other, out of
-    /// what the ranks listed. The host sees each in its mailbox, unlike in `best_draft_of_ranks` without telling it
-    /// that there is no second and no third one. Here a listed token is its first sixteen bytes and those of its row.
+    /// what the ranks listed. The host sees each in its mailbox, and that there is no second and no third one, which
+    /// the original says since v0.18.0. Here a listed token is its first sixteen bytes and those of its row.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -228,8 +228,7 @@ pub mod kernels {
                     put!(out, depth, best.to_bits() as u128 | (chosen as u32 as u128) << 64 | sure << 96);
                     unsafe { PREVIOUS[0] = chosen };
                     if mailbox.len() > 0 {
-                        mailbox[0].tokens[depth].set(chosen);
-                        mailbox[0].tell(depth);
+                        mailbox[0].publish(depth, chosen);
                     }
                 }
             }

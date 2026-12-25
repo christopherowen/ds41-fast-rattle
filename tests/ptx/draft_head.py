@@ -88,7 +88,7 @@ def _(rng, parts, more=True, drafts=5, first=3):
 @test('best_draft_of_ranks', cases=[dict(drafts=5), dict(drafts=1), dict(drafts=1, mailed=False), dict(drafts=3, rank=7)])
 def _(rng, drafts, rank=2, mailed=True, first=3):
     b = dict(gathered=choices(rng, 4 * drafts), out=junk(rng, (12, 4), np.uint32), previous=junk(rng, drafts, np.int32), mail=junk(rng, 16 + 3 * 512, np.uint32))
-    return b, Call('dspark_reduce4_argmax_pack_kernel<0>', drafts, 1, ['gathered', 'out', 'previous', drafts, rank, first, 'mail' if mailed and drafts == 1 else None]), \
+    return b, Call('dspark_reduce4_argmax_pack_kernel<4>', drafts, 1, ['gathered', 'out', 'previous', drafts, rank, first, 'mail' if mailed and drafts == 1 else None]), \
         Call('best_draft_of_ranks', drafts, 1, [Slice('gathered', 4 * drafts), Slice('out', 12), Slice('previous'), At('mail'), int(mailed), drafts, rank, first])
 
 
@@ -753,7 +753,7 @@ for tile in (8, 16, 32):
         rows = rows or tile; warps, step = max(tile // 16, 1), 16 if tile < 32 else 8; a, a_scales = codes(rng, rows, blocks); wq, wq_scales = fp4(rng, (rank + 1) * q, blocks); wkv, wkv_scales = fp4(rng, (rank + 1) * kv, blocks)
         b = dict(a=a, a_scales=a_scales, q=wq, q_scales=wq_scales, kv=wkv, kv_scales=wkv_scales, out=junk(rng, rows * (q + kv), np.uint16)); it = Wire(rng, way, rows * (q + kv) * 2, np.uint16, 84) if way else None; none = Slice('a', 0); grid = ((q + kv) // 8 + more, -(-rows // tile))
         of = lambda name, n: [Slice(name, n * blocks, rank * n * blocks * 16), Slice(name + '_scales', n * blocks, rank * n * blocks)]
-        return b | (it.b if it else {}), Call(f'rt_fused_qkv_shard_mxfp4_p20a_kernel<{warps}, 4, {step}, 2, {tile}>', grid, 128, ['a', 'a_scales', 'q', 'q_scales', 'kv', 'kv_scales', 'out', rows, q, kv, blocks * 32, rank * q, rank * kv, Struct('QQQIIQQ', 'control', 'state', 'waves', FLAGS, 0, 0, None) if it else bytes(48)]), \
+        return b | (it.b if it else {}), Call(f'rt_fused_qkv_shard_mxfp4_p20a_kernel<{warps}, 4, {step}, 2, {tile}, false>', grid, 128, ['a', 'a_scales', 'q', 'q_scales', 'kv', 'kv_scales', 'out', rows, q, kv, blocks * 32, rank * q, rank * kv, Struct('QQQIIQQ', 'control', 'state', 'waves', FLAGS, 0, 0, None) if it else bytes(48)]), \
             Call(f'shared_rows{tile}', grid, 128, [Slice('a'), Slice('a_scales'), *of('q', q), *of('kv', kv), Slice('out', rows * (q + kv) // 2), *(it.port if it else [none] * 4), rows, q, kv, blocks, FLAGS]), (), it.links if it else {}
     test(f'shared_rows{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=37, q=24, kv=16, rank=2), dict(rows=tile + 5 if tile == 32 else 2, blocks=160)])(two)
     test(f'shared_rows{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(two)

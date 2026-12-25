@@ -515,8 +515,24 @@ fn half_products(desk: &Desk, room: *mut HalfRoom, tile: *mut Tile, low: &[[u32;
     sums
 }
 
+/// The SMs of a GB10. A block's follower on its SM is probably that many blocks later.
+const SMS: usize = 48;
+
+/// Asks the L2 cache for `bytes` from an address on.
+#[inline(always)]
+fn ask_l2(from: &Quad, bytes: u32) {
+    // SAFETY: a hint. It reads nothing that a program could see, and an address without memory does no harm.
+    unsafe {
+        ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;", in("l") from as *const Quad as u64, in("r") bytes,
+            clobber("memory"));
+    }
+}
+
 macro_rules! half_rows {
-    ($(#[$doc:meta])* $name:ident, window only: $alone:literal $(, rows a block: $each:literal)?) => {
+    (
+        $(#[$doc:meta])* $name:ident, window only: $alone:literal, early: $early:literal
+        $(, rows a block: $each:literal)?
+    ) => {
         $(#[$doc])*
         #[cuda_module]
         pub mod $name {
@@ -537,13 +553,17 @@ macro_rules! half_rows {
                 mut scales: DisjointSlice<Quad>, scale: f32, layer: u32, layers: u32, origin: i32,
             ) {
                 const ALONE: bool = $alone;
+                const EARLY: bool = $early;
+                const EACH: usize = 0 $(+ $each)?;
+                /// The tile of `room` that has the first keys.
+                const FIRST: usize = if EARLY { 1 } else { 0 };
                 let _ = launch;
                 let (block, rows) = (thread::blockIdx_x() as usize, positions.len());
                 let (from, end) = if ALONE {
                     let blocks = thread::gridDim_x() as usize;
                     (block * rows / blocks, (block + 1) * rows / blocks)
                 } else {
-                    (block * 4, rows.min(block * 4 + 4))
+                    (block * EACH, rows.min(block * EACH + EACH))
                 };
                 if from >= end {
                     return;
@@ -579,6 +599,11 @@ macro_rules! half_rows {
                         }
                     });
                     unsafe { cp_async_commit_group() };
+                    // The queries that this SM needs next: the block's own, or those of the block that comes after it.
+                    let next = if ALONE { row + 1 } else { row + SMS };
+                    if EARLY && thread == 255 && next < if ALONE { end } else { rows } {
+                        ask_l2(&queries[next * HEADS * PARTS], 65536);
+                    }
 
                     let position = positions[row];
                     let start = if position >= WINDOW as i32 { position - WINDOW as i32 + 1 } else { 0 };
@@ -601,18 +626,6 @@ macro_rules! half_rows {
                     };
                     let mut next = look_up(0);
 
-                    unsafe { cp_async_wait_group(0) };
-                    thread::sync_threads();
-                    let mut low = [[0u32; 4]; 8];
-                    each!(K in [0 1 2 3 4 5 6 7] {
-                        let row = desk.first() + (lane & 15);
-                        let part = K * 4 + side * 2 + (lane >> 4);
-                        low[K] = unsafe {
-                            wmma::ldmatrix_x4(&raw const (*room).keys[0][row * 32 + (part ^ row & 7)] as *const u32)
-                        };
-                    });
-                    thread::sync_threads();
-
                     let mut sums = desk.sums(sinks);
                     let mut ahead = NO_KEYS;
                     let mut look_ahead = |ahead: &mut Ahead, after: i32| {
@@ -629,20 +642,45 @@ macro_rules! half_rows {
                         });
                         next = look_up(after);
                     };
+                    let queries_at = tile(0);
+                    let its_low = || {
+                        unsafe { cp_async_wait_group(0) };
+                        thread::sync_threads();
+                        let mut low = [[0u32; 4]; 8];
+                        each!(K in [0 1 2 3 4 5 6 7] {
+                            let row = desk.first() + (lane & 15);
+                            let part = K * 4 + side * 2 + (lane >> 4);
+                            low[K] = unsafe {
+                                wmma::ldmatrix_x4(&raw const (*queries_at)[row * 32 + (part ^ row & 7)] as *const u32)
+                            };
+                        });
+                        low
+                    };
+                    let mut low = [[0u32; 4]; 8];
+                    if !EARLY {
+                        low = its_low();
+                        thread::sync_threads();
+                    }
                     if window_tiles > 0 {
-                        load_window(&desk, tile(0), &window, 0, window.count.min(32));
+                        load_window(&desk, tile(FIRST), &window, 0, window.count.min(32));
                     } else if !ALONE && tiles > 0 {
                         look_ahead(&mut ahead, 32);
                         if lane == 0 {
-                            unsafe { (*room).there[0][warp] = ahead.there };
+                            unsafe { (*room).there[FIRST][warp] = ahead.there };
                         }
-                        each!(R in [0 1 2 3] { put_entry(&desk, tile(0), &ahead, R); });
+                        each!(R in [0 1 2 3] { put_entry(&desk, tile(FIRST), &ahead, R); });
                     }
-                    thread::sync_threads();
+                    if EARLY {
+                        low = its_low();
+                        // Now the next keys can go there. In a tile a pair of warps writes only where its own queries were.
+                        desk.meet();
+                    } else {
+                        thread::sync_threads();
+                    }
 
                     let mut i = 0;
                     while i < tiles {
-                        let now = i as usize & 1;
+                        let now = (i as usize + FIRST) & 1;
                         let (at_hand, coming) = (tile(now), tile(now ^ 1));
                         let in_window = i < window_tiles;
                         let count = if in_window { window.count - i * 32 } else { picked - (i - window_tiles) * 32 };
@@ -724,7 +762,7 @@ macro_rules! half_rows {
                     let by = desk.shares(&sums);
                     let own = row * HEADS + desk.first();
                     let turns = if turn { Some(place!(codes, own * 32, 16) as *const [[f32; 2]; 32]) } else { None };
-                    let its_codes = tile(tiles as usize);
+                    let its_codes = tile(tiles as usize + FIRST);
                     let its_scales = unsafe { &raw mut (*room).weights[desk.first() * 8] };
                     desk.write::<ALONE, _>(&sums, by, turns, &mut out, row, true, its_codes.cast(), its_scales.cast());
                     desk.meet();
@@ -744,14 +782,20 @@ macro_rules! half_rows {
 }
 
 half_rows! {
-    /// `rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel<4, 1, *>` (:2259): all heads of four rows a block. A tile of
-    /// keys is loaded while the one before is worked on. If `found` is empty, there are no compressed keys.
-    attend_rows, window only: false, rows a block: 4
+    /// `rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel<4, 1, *, false>` (v0.18.0, :2336): all heads of four rows a
+    /// block. A tile of keys is loaded while the one before is worked on. If `found` is empty, there are no compressed
+    /// keys.
+    attend_rows, window only: false, early: false, rows a block: 4
 }
 
 half_rows! {
-    /// The same with `<0, 1, *>`, for a layer without compressed keys: the blocks share all rows among them.
-    attend_window, window only: true
+    /// The same with `<1, 1, *, true>`: a row a block, and the first tile of keys is loaded while the queries come.
+    attend_rows_early, window only: false, early: true, rows a block: 1
+}
+
+half_rows! {
+    /// The same with `<0, 1, *, true>`, for a layer without compressed keys: the blocks share all rows among them.
+    attend_window, window only: true, early: true
 }
 
 /// The shared memory of a block that keeps all queries there. The results replace them.

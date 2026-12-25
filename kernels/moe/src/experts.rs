@@ -909,8 +909,9 @@ twins!(
         [turns 8 at 2048, halves 16 at 2048])
 );
 
-/// `rt_moe_decode_w1w3_lpt_redasync_kernel` (:3077): the same for a `down_early` that runs at the same time. It counts
-/// the finished parts of each expert, and lets the next kernel start in the third step of a block's first task.
+/// `rt_moe_decode_w1w3_lpt_redasync_kernel` (v0.18.0, :3174, with `FAST_M8` where it can have it): the same for a
+/// `down_early` that runs at the same time. It counts the finished parts of each expert, and lets the next kernel start
+/// in the third step of a block's first task.
 macro_rules! up_early {
     ($name:ident, $order:ident, up to $most:literal, |$count:ident| $small:expr, $ways:tt) => {
         #[cuda_module]
@@ -989,11 +990,12 @@ macro_rules! up_early {
     };
 }
 up_early!(up_early_8, order_few, up to 48, |rows| true, [turns 8 at 2048, none]);
-up_early!(up_early, order_many, up to 384, |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048]);
+up_early!(up_early, order_many, up to 384, |rows| rows <= 8, [turns 8 at 2048, halves 16 at 2048]);
 
 /// Runs one task of `down`, 64 columns in two halves, for up to `$most` rows at a time: `run_w2_tile_lockfree` (:1744)
 /// and, with `in_turn`, `run_w2_tile_inplace_ticket` (:2168). `$subs` are the groups of 16 rows. A row of the codes has
 /// room for `$room` times 16 bytes in shared memory. With `few` there are at most eight rows, which are not filled up.
+/// `either` does that if so many are left, and else `pairs`.
 ///
 /// Without `in_turn` a pair's results go to `pairs`, and `arrived` counts a row's pairs for each task. Who brings the
 /// last one adds the six up. With `in_turn` a pair adds its results to the row's sum itself, once `arrived` says that
@@ -1011,7 +1013,6 @@ macro_rules! down_tile {
         const W_SCALES: usize = W + 32 * 19 * 4;
         let Place { thread, warp, lane, g, t } = $place;
         let Tile { from, count, expert, part, .. } = $tile;
-        let few = down_tile!(@few $way);
         let w = $it.w[expert];
         let parts = $it.width / 64;
         let mut held = [[0u32; 4]; 5];
@@ -1041,6 +1042,7 @@ macro_rules! down_tile {
         while done < count {
             let some = (count - done).min($most);
             let subs = (some + 15) / 16;
+            let few = down_tile!(@few $way, some);
             let short = few || some <= 8;
             let policy = if done + $most >= count { $first } else { $last };
             ask!(0, policy);
@@ -1111,21 +1113,27 @@ macro_rules! down_tile {
                 each!(K in [0 1 2 3 4] {
                     of_w[K] = unsafe { ROOM[W_SCALES + (half * 32 + warp * 8 + g) * 5 + K] };
                 });
-                each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17] {
-                    if K < BLOCKS {
-                        let two = unsafe { eight(&raw const ROOM[W + ((warp * 8 + g) * 19 + K) * 4], t) };
-                        each!(S in $subs {
-                            if S < subs {
-                                let row = if short { lane % 8 } else { S * 16 + lane % 16 };
-                                let row = if few && row >= some { 0 } else { row };
-                                unsafe {
-                                    let x = down_tile!(@load $way, row * $room, K * 2, row & TURN, lane);
-                                    sums[S] = mma_mixed(sums[S], x, two, [of_x[S][K / 4], of_w[K / 4]], (K % 4) as u16);
-                                }
+                macro_rules! multiply {
+                    ($load:ident $these:tt) => {
+                        each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17] {
+                            if K < BLOCKS {
+                                let two = unsafe { eight(&raw const ROOM[W + ((warp * 8 + g) * 19 + K) * 4], t) };
+                                each!(S in $these {
+                                    if S < subs {
+                                        let row = if short { lane % 8 } else { S * 16 + lane % 16 };
+                                        let row = if few && row >= some { 0 } else { row };
+                                        let scales = [of_x[S][K / 4], of_w[K / 4]];
+                                        unsafe {
+                                            let x = down_tile!(@load $load, row * $room, K * 2, row & TURN, lane);
+                                            sums[S] = mma_mixed(sums[S], x, two, scales, (K % 4) as u16);
+                                        }
+                                    }
+                                });
                             }
                         });
-                    }
-                });
+                    };
+                }
+                down_tile!(@multiply $way $subs, few);
                 down_tile!(
                     @keep $way $subs, $it, $place, some, short, left, half, parts, part, W, sums, $first, $last,
                     $arrived, $pairs, $sums, $sent
@@ -1147,8 +1155,17 @@ macro_rules! down_tile {
     }};
     (@in_turn in_turn) => { true };
     (@in_turn $way:ident) => { false };
-    (@few few) => { true };
-    (@few $way:ident) => { false };
+    (@few few, $some:ident) => { true };
+    (@few either, $some:ident) => { $some <= 8 };
+    (@few $way:ident, $some:ident) => { false };
+    (@multiply either $subs:tt, $few:ident) => {
+        if $few {
+            multiply!(few [0]);
+        } else {
+            multiply!(pairs $subs);
+        }
+    };
+    (@multiply $way:ident $subs:tt, $few:ident) => { multiply!($way $subs) };
     (@load few, $row:expr, $k:expr, $turn:expr, $lane:ident) => {{
         let [a, b] = ldmatrix_x2(&raw const ROOM[($row + (($k + $lane / 8 % 2) ^ $turn)) * 4]);
         [a, a, b, b]
@@ -1175,6 +1192,20 @@ macro_rules! down_tile {
         }
     };
 
+    (
+        @keep either $subs:tt, $it:ident, $place:ident, $some:ident, $short:ident, $left:ident, $half:ident,
+        $parts:ident,
+        $part:ident, $w_at:ident, $own:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident,
+        $sent:ident
+    ) => {
+        if $some <= 8 {
+            down_tile!(@keep few $subs, $it, $place, $some, $short, $left, $half, $parts, $part, $w_at, $own, $first,
+                $last, $arrived, $pairs, $sums, $sent);
+        } else {
+            down_tile!(@keep pairs $subs, $it, $place, $some, $short, $left, $half, $parts, $part, $w_at, $own, $first,
+                $last, $arrived, $pairs, $sums, $sent);
+        }
+    };
     // Each lane has two columns of its row.
     (
         @keep few $subs:tt, $it:ident, $place:ident, $some:ident, $short:ident, $left:ident, $half:ident, $parts:ident,
@@ -1568,9 +1599,9 @@ down!(turns_32,
 down!(turns_full,
     at least 2, 7872 words, by_number, inner 576, room 40, most 32, |rows| true, [in_turn [0 1], none]);
 
-/// `rt_moe_decode_w2_lpt_redasync_kernel` (:3168): the last layer, while `up_early` still runs. A block waits for an
-/// expert until all parts of its first layers are done. After `spins` looks it gives up, and so do the other blocks.
-/// Then the ring stops, or without it all sums become NaN.
+/// `rt_moe_decode_w2_lpt_redasync_kernel` (v0.18.0, :3276, with `FAST_M8` where it can have it): the last layer, while
+/// `up_early` still runs. A block waits for an expert until all parts of its first layers are done. After `spins` looks
+/// it gives up, and so do the other blocks. Then the ring stops, or without it all sums become NaN.
 macro_rules! down_early {
     ($name:ident, $words:literal words, $order:ident, up to $experts:literal, room $room:literal, most $most:literal,
         [$way:ident $subs:tt]) => {
@@ -1732,8 +1763,8 @@ macro_rules! down_early {
     };
 }
 down_early!(down_early_8, 5312 words, order_few, up to 48, room 40, most 16, [few [0]]);
-down_early!(down_early_16, 5312 words, order_many, up to 384, room 40, most 16, [pairs [0]]);
-down_early!(down_early_32, 7360 words, order_many, up to 384, room 36, most 32, [pairs [0 1]]);
+down_early!(down_early_16, 5312 words, order_many, up to 384, room 40, most 16, [either [0]]);
+down_early!(down_early_32, 7360 words, order_many, up to 384, room 36, most 32, [either [0 1]]);
 
 /// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `STOLEN`
 /// if the expert's codes are known to be there.

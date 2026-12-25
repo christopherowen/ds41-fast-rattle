@@ -22,7 +22,7 @@ DEALS = [dict(offset=o, rows=n, rank=r) for o, n, r in ((0, 1100, 0), (5, 1031, 
 def _(rng, offset, rows, rank):
     n = share(offset, rows, rank); grid = max(blocks(n), 1)
     b = dict(slots=u32(rng, rows), positions=u32(rng, rows), my_slots=u32(rng, max(n, 1)), my_positions=u32(rng, max(n, 1)))
-    return b, Call('rt_cyclic4_extract_meta_kernel', grid, 256, ['slots', 'positions', 'my_slots', 'my_positions', offset, rank, n]), \
+    return b, Call('rt_cyclic4_extract_meta_kernel<4>', grid, 256, ['slots', 'positions', 'my_slots', 'my_positions', offset, rank, n]), \
         Call('share_meta', grid, 256, [Slice('slots'), Slice('positions'), Slice('my_slots', n), Slice('my_positions', n), offset, rank])
 
 
@@ -30,7 +30,7 @@ def _(rng, offset, rows, rank):
 def _(rng, offset, rows, rank):
     n = share(offset, rows, rank)
     b = dict(blocks=u32(rng, (rows, 2048)), counts=u32(rng, rows), my_blocks=u32(rng, (n, 2048)), my_counts=u32(rng, n))
-    return b, Call('rt_cyclic4_gather_cand_kernel', (8, n), 256, ['blocks', 'counts', 'my_blocks', 'my_counts', offset, rank, n, 2048]), \
+    return b, Call('rt_cyclic4_gather_cand_kernel<4>', (8, n), 256, ['blocks', 'counts', 'my_blocks', 'my_counts', offset, rank, n, 2048]), \
         Call('share_candidates', (8, n), 256, [Slice(k) for k in ('blocks', 'counts', 'my_blocks', 'my_counts')] + [offset, rank])
 
 
@@ -38,7 +38,7 @@ def _(rng, offset, rows, rank):
 def _(rng, offset, rows, spare=1):
     firsts = [(offset + 3 - r) // 4 for r in range(4)]; counts = [share(offset, rows, r) for r in range(4)]; cap = max(counts) + spare
     b = dict(streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1)), packed=quads(rng, (4 * cap, 2561)))
-    return b, Call('rt_cyclic4_pack_block_to_c4_h4_kernel', (7, 4), 256, ['streams', 'mix', 'packed', i32(*firsts, *counts).tobytes(), offset, cap]), \
+    return b, Call('rt_cyclic4_pack_block_to_c4_h4_kernel<4>', (7, 4), 256, ['streams', 'mix', 'packed', i32(*firsts, *counts).tobytes(), offset, cap]), \
         Call('deal_streams', 4 * cap, 256, [Slice('streams'), Slice('mix'), Slice('packed'), i32(*firsts).tobytes(), i32(*counts).tobytes(), offset, cap])
 
 
@@ -55,7 +55,7 @@ def _(rng, first, counts, spare=1):
 def _(rng, offset, rows, rank):
     n = share(offset, rows, rank)
     b = dict(streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1)), my_streams=quads(rng, (n, 2560)), my_mix=quads(rng, (n, 1)))
-    return b, Call('rt_cyclic4_gather_local_h4_pm_kernel', 11, 256, ['streams', 'mix', 'my_streams', 'my_mix', offset, rank, n]), \
+    return b, Call('rt_cyclic4_gather_local_h4_pm_kernel<4>', 11, 256, ['streams', 'mix', 'my_streams', 'my_mix', offset, rank, n]), \
         Call('share_streams', n, 256, [Slice('streams'), Slice('mix'), Slice('my_streams'), Slice('my_mix'), offset, rank])
 
 
@@ -67,7 +67,7 @@ def _(rng, n=3):
 @test('unpack_streams_and_mixes', cases=[dict(offset=0, rows=6), dict(offset=5, rows=9), dict(offset=6, rows=3)], flips=12)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1
-    return dict(packed=quads(rng, (4 * stride, 2561)), streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1))), Call('rt_cyclic4_unpack_h4_pm_kernel', 9, 256, ['packed', 'streams', 'mix', offset, rows, stride]), \
+    return dict(packed=quads(rng, (4 * stride, 2561)), streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1))), Call('rt_cyclic4_unpack_h4_pm_kernel<4>', 9, 256, ['packed', 'streams', 'mix', offset, rows, stride]), \
         Call('unpack_streams_and_mixes', rows, 256, [Slice('packed'), Slice('streams'), Slice('mix'), offset, stride])
 
 
@@ -85,7 +85,7 @@ def _(rng, offset, rows):
 
 def says(row):
     """The number of the broken row plus one, in `bad`. No kernel of ds41-fast's says that, so one that copies words does it here."""
-    return [] if row is None else [Call('rt_cyclic4_unpack_i32_rows_kernel', 1, 256, ['said', 'bad', 0, 1, 1, 1])]
+    return [] if row is None else [Call('rt_cyclic4_unpack_i32_rows_kernel<4>', 1, 256, ['said', 'bad', 0, 1, 1, 1])]
 
 
 @test('unpack_routed', cases=SPANS + [dict(offset=5, rows=29, how=how) for how in BROKEN] + [dict(offset=6, rows=3, row=2, how='twice')])
@@ -95,32 +95,32 @@ def _(rng, offset, rows, row=17, how=None):
         rank = (offset + row) % 4; at = rank * stride + share(offset, row, rank)
         old[:, 1320:1326], packed[:, 1320:1326], packed[:, 1326:1332] = broken(packed[:, 1320:1326], packed[:, 1326:1332], at, how)
     b = dict(packed=packed, old=old, codes=quads(rng, (rows, 320)), scales=quads(rng, (rows, 10)), experts=u32(rng, (rows, 6)), weights=u32(rng, (rows, 6)), **saying(row))
-    return b, [Call('rt_cyclic4_unpack_moe_ag_kernel', 7, 256, ['packed', 'codes', 'scales', 'experts', 'weights', offset, rows, stride]), *says(row)], \
+    return b, [Call('rt_cyclic4_unpack_moe_ag_kernel<4>', 7, 256, ['packed', 'codes', 'scales', 'experts', 'weights', offset, rows, stride]), *says(row)], \
         Call('unpack_routed', rows, 256, [Slice(k) for k in ('old', 'codes', 'scales', 'experts', 'weights', 'bad')] + [offset, rows, stride])
 
 
 @test('deal_wide', cases=SPANS)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1; b = dict(values=u32(rng, (rows, HIDDEN)), packed=u32(rng, (4 * stride, HIDDEN)))
-    return b, Call('rt_cyclic4_pack_f32_rows_kernel', 7, 256, ['values', 'packed', offset, rows, stride, HIDDEN]), Call('deal_wide', 4 * stride, 256, [Slice('values'), Slice('packed'), offset, rows, stride])
+    return b, Call('rt_cyclic4_pack_f32_rows_kernel<4>', 7, 256, ['values', 'packed', offset, rows, stride, HIDDEN]), Call('deal_wide', 4 * stride, 256, [Slice('values'), Slice('packed'), offset, rows, stride])
 
 
 @test('unpack_rows', cases=[dict(it, width=w) for it in SPANS for w in (640, 2560)] + [dict(offset=258, rows=790, width=33, grid=96)], flips=12)
 def _(rng, offset, rows, width, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, width)), values=quads(rng, (rows, width)))
-    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', grid, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, width])
+    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel<4>', grid, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', grid, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, width])
 
 
 @test('unpack_word_rows', cases=[dict(it, width=w) for it in SPANS for w in (1, 4, 512, 2048)] + [dict(MANY, width=2048)], flips=12)
 def _(rng, offset, rows, width, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=u32(rng, (4 * stride, width)), values=u32(rng, (rows, width)))
-    return b, Call('rt_cyclic4_unpack_i32_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width]), Call('unpack_word_rows', grid, 256, [Slice('packed'), Slice('values'), offset, stride, width])
+    return b, Call('rt_cyclic4_unpack_i32_rows_kernel<4>', grid, 256, ['packed', 'values', offset, rows, stride, width]), Call('unpack_word_rows', grid, 256, [Slice('packed'), Slice('values'), offset, stride, width])
 
 
 @test('share_queries', cases=DEALS[1:])
 def _(rng, offset, rows, rank):
     n = share(offset, rows, rank); b = dict(codes=quads(rng, (rows, 80)), scales=raw(rng, (rows, 5), np.uint64), my_codes=quads(rng, (n, 80)), my_scales=raw(rng, (n, 5), np.uint64))
-    return b, Call('rt_cyclic4_gather_qr_kernel', 7, 256, ['codes', 'scales', 'my_codes', 'my_scales', offset, rank, n]), Call('share_queries', blocks(n, 2), 256, [Slice(k) for k in b] + [offset, rank, n])
+    return b, Call('rt_cyclic4_gather_qr_kernel<4>', 7, 256, ['codes', 'scales', 'my_codes', 'my_scales', offset, rank, n]), Call('share_queries', blocks(n, 2), 256, [Slice(k) for k in b] + [offset, rank, n])
 
 
 @test('pack_best', cases=[dict(cpp='rt_cyclic4_pack_idx_topk_kernel'), dict(cpp='rt_p15q_idx_a2a_pack_topk_kernel'), dict(cpp='rt_cyclic4_pack_idx_topk_kernel', n=492, grid=96)])
@@ -128,7 +128,7 @@ def _(rng, cpp, n=21, grid=7):
     b = dict(best=quads(rng, (n, 128)), counts=u32(rng, n), packed=quads(rng, (n, 129))); return b, Call(cpp, grid, 256, ['best', 'counts', 'packed', n]), Call('pack_best', grid, 256, [Slice('best'), Slice('counts'), *quarters(b, 'packed')])
 
 
-@test('unpack_best', cases=[dict(it, cpp='rt_cyclic4_unpack_idx_topk_kernel') for it in SPANS + [MANY]] + [dict(offset=0, rows=27, cpp=k) for k in ('rt_p15q_idx_a2a_unpack_topk_kernel', 'rt_p15q_idx_ag_unperm_packed_topk_kernel')])
+@test('unpack_best', cases=[dict(it, cpp='rt_cyclic4_unpack_idx_topk_kernel<4>') for it in SPANS + [MANY]] + [dict(offset=0, rows=27, cpp=k) for k in ('rt_p15q_idx_a2a_unpack_topk_kernel', 'rt_p15q_idx_ag_unperm_packed_topk_kernel')])
 def _(rng, cpp, offset, rows, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 129)), best=quads(rng, (rows, 128)), counts=u32(rng, rows))
     return b, Call(cpp, grid, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', grid, 256, [Slice('packed'), *quarters(b, 'best'), Slice('counts')] + [offset, stride])
@@ -237,7 +237,7 @@ def _(rng, split, work, room=4096):
     b = dict(counts_a=a, counts_b=c, active=u32(rng, 384), starts=u32(rng, 385), middles=u32(rng, 385), actives=u32(rng, 1), tile_expert=u32(rng, room), tile_first=u32(rng, room), tiles=u32(rng, 1),
              later_expert=u32(rng, room), later_first=u32(rng, room), later=u32(rng, 1), counters=u32(rng, 64), items=junk(rng, 1, np.uint64), made=u32(rng, 1))
     if work: b |= sizes_of_work(rng, work['columns'], work['sized'])
-    w = work or WORK[0]; space = 'ds41::prefill_w1w3_p24d::CsrWork96' if work else 'ds41::runtime::'
+    w = work or WORK[0]; space = 'ds41::prefill_w1w3_p24d::CsrWork96T<576>' if work else 'ds41::runtime::'
     later = ['later_expert', 'later_first', 'later'] if split else [None] * 3
     return b, Call(f'rt_moe_pack_csr_scan_ab_kernel<{str(split).lower()}, {space}', 1, 384, ['counts_a', 'counts_b', 'active', 'starts', 'middles', 'actives', 128, room, 'tile_expert', 'tile_first', 'tiles', 'counters', work_struct(b, **w) if work else bytes(1)] + later), \
         Call('scan_two', 1, 384, whole(b, ('counts_a', 'counts_b', 'active', 'starts', 'middles', 'actives', 'tile_expert', 'tile_first', 'tiles')) + (whole(b, later) if split else [Slice('later', 0)] * 3)
@@ -248,7 +248,7 @@ def _(rng, split, work, room=4096):
 def _(rng, **work):
     names = [f'counts_{k}' for k in 'abcd']; starts = [f'starts_{k}' for k in 'abcd']
     b = dict(zip(names, counts_of(rng, (300, 210, 100, 9), 9))) | dict(active=u32(rng, 384)) | {k: u32(rng, 385) for k in starts} | dict(actives=u32(rng, 1), counters=u32(rng, 64)) | sizes_of_work(rng, work['columns'], work['sized'])
-    return b, Call('rt_moe_pack_csr_scan_ab4_kernel', 1, 384, names + ['active'] + starts + ['actives', 'counters', work_struct(b, **work)]), \
+    return b, Call('rt_moe_pack_csr_scan_ab4_kernel<ds41::prefill_w1w3_p24d::CsrWork96T<576>', 1, 384, names + ['active'] + starts + ['actives', 'counters', work_struct(b, **work)]), \
         Call('scan_four', 1, 384, whole(b, b) + [work['columns'], work['whole'], work['sized'], work['group'], work['mixed']])
 
 
@@ -260,7 +260,7 @@ def starts_of(rng, active, high, low=1):
 @test('list_tiles_of_96', cases=[dict(it, cutoff=c, few=c >= 0) for it, c in zip(WORK + WORK[2:3] + WORK[4:5], (-1, -1, -1, -1, 8, -1, 20, 40))])
 def _(rng, cutoff, few, **work):
     columns, _, sized, group, mixed = work.values(); b = dict(starts=starts_of(rng, 300, 1200), actives=np.array([300], np.uint32)) | sizes_of_work(rng, columns, sized) | dict(few_experts=u32(rng, 384), few_made=u32(rng, 1), counter=u32(rng, 1))
-    return b, Call('rt_p24d_build_work_96_kernel', 1, 384, ['starts', 'actives', columns, len(b['items']), work['whole'], 'items', 'made', sized, cutoff] + (['few_experts', 'few_made', 'counter'] if few else [None] * 3) + [group, mixed]), \
+    return b, Call('rt_p24d_build_work_96_kernel<576>', 1, 384, ['starts', 'actives', columns, len(b['items']), work['whole'], 'items', 'made', sized, cutoff] + (['few_experts', 'few_made', 'counter'] if few else [None] * 3) + [group, mixed]), \
         Call('list_tiles_of_96', 1, 384, whole(b, ('starts', 'actives', 'items', 'made')) + (whole(b, ('few_experts', 'few_made', 'counter')) if few else [Slice('counter', 0)] * 3) + [columns, work['whole'], sized, cutoff, group, mixed])
 
 
@@ -359,13 +359,13 @@ def _(rng, scores, slot=1, source=2):
 def _(rng, rank, rows=560, stride=140):
     edge = 128 * 33; b = dict(edges=quads(rng, (4, edge)), window=quads(rng, (rows, 33))); grid = blocks(edge * ((rank > 0) + (rank < 3)))
     before = Slice('window', edge if rank else 0, (rank * stride - 128) * 528 if rank else 0); last = Slice('window', edge if rank < 3 else 0, (rows - 128) * 528)
-    return b, Call('rt_swa_boundary_scatter_mxfp8_kernel', grid, 256, ['edges', 'window', rank, rows, stride]), Call('place_edges', grid, 256, [Slice('edges'), before, last, rank])
+    return b, Call('rt_swa_boundary_scatter_mxfp8_kernel<4>', grid, 256, ['edges', 'window', rank, rows, stride]), Call('place_edges', grid, 256, [Slice('edges'), before, last, rank])
 
 
 @test('unpack_rows of the window', cases=SPANS, flips=12)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 33)), values=quads(rng, (rows, 33)))
-    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', 2, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, 33])
+    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel<4>', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', 2, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, 33])
 
 
 @test('turns', cases=[dict(copies=1), dict(copies=4)])
@@ -599,7 +599,7 @@ def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
         for k, e in enumerate(it.ids): it.b[of][e, 1] = width * HIDDEN // 32; links[at][8 * e] = links[of][16 * e] = (w, k % len(it.kinds) * width * HIDDEN // 2)
     tasks = tasks_96(sizes, columns, 96, 1); n = len(tasks) - 2; size = 94720
     b = x | it.b | dict(codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8), tasks=tasks, count=np.array([n], np.uint32), next=np.zeros(1, np.uint32))
-    return b, Call('rt_prefill_moe_w1w3_pipe_kernel', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \
+    return b, Call('rt_prefill_moe_w1w3_pipe_kernel<576>', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \
         Call('up_by_sm', blocks, 512, [Slice('w1_map', 384), Slice('w3_map', 384), *mine[:-4], *mine[-2:], Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *(Slice(f'{w}_of', 384) for w in ('w1', 'w3')),
             *(Slice(f'{w}{of}_of', 384) for w in ('w1', 'w3') for of in 'so'), Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), Slice('tasks', n + 2), Slice('count'), Slice('next', 1)], size), (), links
 
@@ -675,12 +675,12 @@ def tail_24a(it, extra=bytes(1), second=0):
 
 
 def raw_24a(it):
-    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), 'shx' in it['b'], False, False)[:-1]}, ds41::runtime::P24aRawTx, {said(it.get('early', False), it.get('one_fence', False), False)[1:]}", tail_24a(it)
+    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), 'shx' in it['b'], False, False)[:-1]}, ds41::runtime::P24aRawTx, {said(it.get('early', False), it.get('one_fence', False), False)[1:-1]}, 576>", tail_24a(it)
 def two_24a(it):
     q, _ = it['parts']; mine = {**it, 'q': q, 'parts': [0, it['parts'][1]]}
-    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), False, True, it['tiles'] == 1)[:-1]}, ds41::runtime::P24aRawTx, {said(False, False, it['ends'] is not None)[1:]}", tail_24a(mine, second=q * it['stride'])
+    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), False, True, it['tiles'] == 1)[:-1]}, ds41::runtime::P24aRawTx, {said(False, False, it['ends'] is not None)[1:-1]}, 576>", tail_24a(mine, second=q * it['stride'])
 def band_24a(it):
-    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), False, False, False)[:-1]}, ds41::prefill_p16l::cuda::BandTx<{str(it['codes'][0] > 0).lower()}>, false, false, false>", tail_24a(it, Struct('4Q', it['peer'], *it['codes']))
+    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), False, False, False)[:-1]}, ds41::prefill_p16l::cuda::BandTx<{str(it['codes'][0] > 0).lower()}>, false, false, false, 576>", tail_24a(it, Struct('4Q', it['peer'], *it['codes']))
 def of_16b(tile):
     def make(it):
         ring = it['ring'] is not None; mode = int(it['peer'] > 0) + (it['codes'][0] > 0)
@@ -874,7 +874,7 @@ for name, wide, step, cpp, size in (('mapped_two', 128, 64, '<128, 64, 3, 2>', 5
             Call(name, grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('kv_scales'), Slice('y', m * n_a // 8), Slice('y_kv', m * n_kv // 8), m, n_a, n_kv, k], size)
 
 
-for name, step, cpp, size, block in (('mapped_sum', 128, 'rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel', 66688, 256), ('mapped_sum_64', 64, 'rt_tma_256t_wob_128x128_k64_s2_zerows_kernel', 98944, 256), ('mapped_sum_kept', 128, 'rt_tma_ws_wob_128x128_k128_s3_6mb_kernel', 99968, 288)):
+for name, step, cpp, size, block in (('mapped_sum', 128, 'rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel<4>', 66688, 256), ('mapped_sum_64', 64, 'rt_tma_256t_wob_128x128_k64_s2_zerows_kernel<4>', 98944, 256), ('mapped_sum_kept', 128, 'rt_tma_ws_wob_128x128_k128_s3_6mb_kernel<4>', 99968, 288)):
     @test(name, cases=[dict(m=150, n=256, k=3 * step), dict(m=20, n=128, k=step, apart=True)], flips=12, by_grid=('kept',))
     def _(rng, m, n, k, apart=False, name=name, step=step, cpp=cpp, size=size, block=block):
         b = mapped(rng, m, n, k, slices=4) | dict(y=junk(rng, (m, n), np.uint16)); stride, along = k // 32 + 2 * apart, 0; grid = (n // 128, blocks(m, 128)); maps = [by_value(b, 'x', 128, step), by_value(b, 'w', 128, step)]
@@ -923,7 +923,7 @@ def _(rng, rank, rows, share=5):
 @test('unpack_all_ranks', cases=[dict(first=2, rows=19, skipped=0), dict(first=1, rows=14, skipped=6)])
 def _(rng, first, rows, skipped, share=5):
     b = from_ranks(rng, share, rows)
-    return b, Call('rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel', rows, 128, [*b, first, rows, skipped, share]), Call('unpack_all_ranks', rows, 128, [*of_ranks(b), first, rows, skipped, share])
+    return b, Call('rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel<4>', rows, 128, [*b, first, rows, skipped, share]), Call('unpack_all_ranks', rows, 128, [*of_ranks(b), first, rows, skipped, share])
 
 
 @test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True), dict(ratio=1, wide=0, at=70, close=True)], flips=12, pairs=ADDS_ZERO)
@@ -939,7 +939,7 @@ def _(rng, ratio, wide, at, both=True, lost=False, close=False, n=21, pages=9):
 
 
 # ---------------------------------------------------------------- slices.rs
-for name, cpp, size in (('sum_in_slab', 'rt_prefill_wob_canon4_128x128_persist_2cta_kernel', 0), ('sum_in_shared', 'rt_prefill_wob_canon4_smem_128x128_kernel', 98832)):
+for name, cpp, size in (('sum_in_slab', 'rt_prefill_wob_canon4_128x128_persist_2cta_kernel<4>', 0), ('sum_in_shared', 'rt_prefill_wob_canon4_smem_128x128_kernel<4>', 98832)):
     @test(name, cases=[dict(m=150, n=256, k=320), dict(m=20, n=136, k=64, apart=True), dict(m=129, n=128, k=128, apart=True)], flips=12, by_grid=('slab',))
     def _(rng, m, n, k, apart=False, name=name, cpp=cpp, size=size):
         b = dict(x=fp8(rng, (m, 4 * k)), x_scales=scales(rng, (m, k // 8)), w=fp8(rng, (n, 4 * k)), w_scales=scales(rng, (blocks(n, 32), k // 8), 112, 121), y=junk(rng, (m, n + 8), np.uint16)); b['x'][3] = 0; tiles = blocks(m, 128) * blocks(n, 128); grid = (blocks(n, 128), blocks(m, 128)); slab = []
@@ -980,15 +980,18 @@ def attention(rng, positions, origin, picked, wide=False, wide_sinks=False, head
 
 
 NEAR, FAR = dict(positions=(3, 40, 133, 139, 31), origin=0, picked=(0, 1, 37, 64, 33)), dict(positions=(1000, 1001, 1033, 1127, 1128), origin=1000, picked=(70, 0, 5, 32, 100))
-for name, cpp, grids, cases in (
-        ('attend_rows', '<4, 1, false>', (2, 2), [NEAR, dict(FAR, turn=False, wide=True), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True)]),
-        ('attend_rows', '<4, 1, true>', (2, 2), [dict(FAR, out=True)]),
-        ('attend_window', '<0, 1, false>', (3, 5), [NEAR, dict(FAR, turn=False, wide=True)]),
-        ('attend_window', '<0, 1, true>', (3, 5), [dict(FAR, out=True, wide_sinks=True)])):
-    @test(f'{name} {cpp}', cases=cases, flips=8)
-    def _(rng, positions, origin, picked, turn=True, wide=False, wide_sinks=False, out=False, name=name, cpp=cpp, grids=grids):
-        b = attention(rng, positions, origin, picked, wide, wide_sinks, share=4 if turn else None); rows = len(positions); alone = name == 'attend_window'; grid = blocks(rows, 4) if not alone else min(rows, grids[0])
-        return b, Call('rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel' + cpp, grid, 256, ['q', 'coded', 'ring', *([None] * 2 if alone else ['entries', 'found']), 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], turn, 'out' if out else None, 'codes', 'scales',
+for name, cpp, by, cases in (
+        ('attend_rows', '<4, 1, false, false>', 4, [NEAR, dict(FAR, turn=False, wide=True), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True)]),
+        ('attend_rows', '<4, 1, true, false>', 4, [dict(FAR, out=True)]),
+        # A block asks for the queries of the 48th after it.
+        ('attend_rows_early', '<1, 1, false, true>', 1, [NEAR, dict(FAR, turn=False, wide=True), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True), dict(positions=(0, 1) * 25, origin=0, picked=(0, 1) * 25)]),
+        ('attend_rows_early', '<1, 1, true, true>', 1, [dict(FAR, out=True)]),
+        ('attend_window', '<0, 1, false, true>', None, [NEAR, dict(FAR, turn=False, wide=True)]),
+        ('attend_window', '<0, 1, true, true>', None, [dict(FAR, out=True, wide_sinks=True)])):
+    @test(f'{name} {cpp}', cases=cases, flips=8, hints=by != 4)
+    def _(rng, positions, origin, picked, turn=True, wide=False, wide_sinks=False, out=False, name=name, cpp=cpp, by=by):
+        b = attention(rng, positions, origin, picked, wide, wide_sinks, share=4 if turn else None); rows = len(positions); alone = by is None; grid = min(rows, 3) if alone else blocks(rows, by)
+        return b, Call(f'rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel{cpp[:-1]}, false>', grid, 256, ['q', 'coded', 'ring', *([None] * 2 if alone else ['entries', 'found']), 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], turn, 'out' if out else None, 'codes', 'scales',
                                                                                              0.05, rows, 1, 3, *((-1, 0) if alone else (2, 4)), origin, 'wide' if wide else None], 100928), \
             Call(name, grid, 256, [*quarters(b, 'q'), rows_of('coded', b, 528), *([rows_of('wide', b, 16)] if wide else NOTHING), *quarters(b, 'ring'), *(NOTHING * 2 if alone else [rows_of('entries', b, 288), Slice('found')]), Slice('counts'), Slice('slots'), Slice('positions'),
                                    *(NOTHING if not wide_sinks else [Slice('sinks')]), *(NOTHING if wide_sinks else [Slice('sinks')]), turn, *([rows_of('out', b, 4)] if out else NOTHING), *quarters(b, 'codes', 'scales'), 0.05, 1, 3, origin], 100928)
@@ -1014,7 +1017,7 @@ for each, out, phys, cases in ((1, False, True, ALL), (1, False, False, ALL), (2
         b = attention(rng, positions, origin, picked, not coded, wide_sinks, share=1 if turn and not only_wide else None); turn = turn and not only_wide; rows = len(positions); grid = blocks(rows, each); most = by_page(rng, b); keys = 'found' if phys else 'keys'
         if told: seen(rng, b, positions, origin)
         has = lambda yes, *its: list(its) if yes else NOTHING * len(its)
-        return b, Call('rt_prefill_csa2_flash_attn_cqsp64_kernel' + cpp, grid, 256, ['q', 'coded' if coded else None, None if coded else 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', None if phys else 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks],
+        return b, Call(f'rt_prefill_csa2_flash_attn_cqsp64_kernel{cpp[:-1]}, false>', grid, 256, ['q', 'coded' if coded else None, None if coded else 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', None if phys else 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks],
                                                                                     turn, 'out' if out else None, *([None] * 2 if only_wide else ['codes', 'scales']), 0.05, rows, 1, 3, 2, 4, most, origin, 'found' if phys else None], 101184), \
             Call('attend_full' if phys else 'attend_full_by_page', grid, 256, [*quarters(b, 'q'), *has(coded, rows_of('coded', b, 528)), *has(not coded, rows_of('wide', b, 16)), *quarters(b, 'ring'), *has(told, Slice('before') if told else None), rows_of('entries', b, 288), Slice('pages'),
                                                                               *has(not none, Slice(keys)), Slice('counts'), Slice('slots'), Slice('positions'), *has(wide_sinks, Slice('sinks')), *has(not wide_sinks, Slice('sinks')), turn, *has(out, rows_of('out', b, 4)),
@@ -1026,7 +1029,7 @@ for each, out, phys, cases in ((1, False, True, ALL), (1, False, False, ALL), (2
 def _(rng, positions, origin, picked, phys, turn=True, wide_sinks=False, told=False, none=False, out=False, only_wide=False, heads=32):
     b = attention(rng, positions, origin, picked, True, wide_sinks, heads=heads); rows = len(positions); most = by_page(rng, b); has = lambda yes, *its: list(its) if yes else NOTHING * len(its)
     if told: seen(rng, b, positions, origin)
-    return b, Call('rt_p15k_csa2_flash_attn_opt_kernel', (blocks(heads, 16), rows), 128, ['q', 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], 'speeds' if turn else None, 'out' if out else None,
+    return b, Call('rt_p15k_csa2_flash_attn_opt_kernel<16, false>', (blocks(heads, 16), rows), 128, ['q', 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], 'speeds' if turn else None, 'out' if out else None,
                                                                                         *([None] * 2 if only_wide else ['codes', 'scales']), 0.05, rows, heads, 32, 1, 3, 2, 4, most, origin, 'found' if phys else None], 50176), \
         Call('attend_sixteen', (blocks(heads, 16), rows), 128, [*quarters(b, 'q', 'wide', 'ring'), *has(told, Slice('before') if told else None), rows_of('entries', b, 288), Slice('pages'), *has(not none and not phys, Slice('keys')), *has(phys, Slice('found')), Slice('counts'), Slice('slots'), Slice('positions'),
                                                                *has(wide_sinks, Slice('sinks')), *has(not wide_sinks, Slice('sinks')), *has(turn, Slice('speeds')), *has(out, rows_of('out', b, 4)), *has(not only_wide, *quarters(b, 'codes', 'scales')), 0.05, heads, 32, 1, 3, 2, most, origin], 50176)

@@ -559,7 +559,7 @@ ROOT = float(np.float32(512 ** -0.5)); PARTED = dict(picked=(512, 5, 0, 200), sp
 def attend(name, per, room, cpp):
     def make(rng, splits, **how):
         b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; b.update(parts=junk(rng, (m, heads, splits, 256), np.uint64), shares=junk(rng, (m, heads, splits, 2), np.float32)); grid = (splits + 1, heads // per, m + 1)
-        return b, Call(f'lctx_csa2_flash_decode_cqsp_splitk_kernel<{cpp}>', grid, 128, [*theirs, 'parts', 'shares', ROOT, *a, splits, *last], shared=room), Call(name, (splits * (heads // per + 1), m + 1), 128, [*ours, Slice('parts'), Slice('shares'), ROOT, *c, splits], shared=room)
+        return b, Call(f'lctx_csa2_flash_decode_cqsp_splitk_kernel<{cpp}, false>', grid, 128, [*theirs, 'parts', 'shares', ROOT, *a, splits, *last], shared=room), Call(name, (splits * (heads // per + 1), m + 1), 128, [*ours, Slice('parts'), Slice('shares'), ROOT, *c, splits], shared=room)
     return make
 
 
@@ -574,7 +574,7 @@ for per, room in (16, 50176), (8, 41856), (4, 37760):
 @test('attend_16_whole', fused='ptxas 13.5.79 leaves the products apart: the machine code has an FADD before each of the 12 MUFU.EX2, as attend_16 has', cases=[dict(picked=(512, 5, 0, 200)), dict(picked=(70, 100), wide=False, table=False, inline=True)], flips=0)
 def _(rng, **how):
     b, theirs, ours, a, c, last = attention(rng, found=False, moved=False, **how); m, heads = a[:2]; b.update(none=np.zeros(1, np.uint64)); theirs = [it for k, it in enumerate(theirs) if k not in (5, 9)]
-    return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
+    return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel<16>', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
 
 
 UNUSED = 'the sums that no test runs are in the copy of the end for a launch without 8-bit outputs, where nothing is turned, and which the port leaves out'
@@ -680,7 +680,7 @@ test('project_shared_narrow', handover='The last block to add to `arrivals` goes
 def router(name, out, how):
     def make(rng, m, k, n=384, high=1):
         b = dict(a=bf16(rng, (m, k), -6, high), w=bf16(rng, (n, k), -6, high), out=junk(rng, (m, n), np.uint16 if out else np.uint32)); grid = ((n + 127) // 128, (m + 63) // 64)
-        return b, Call(f'rt_prefill_bf16_64x128_k64_opt_kernel<{"true" if out else "false"}, {how}, false>', grid, 256, ['a', 'w', 'out', m, n, k, 0.7, None, Struct('5Qi4x', *[None] * 5, 0)]), Call(name, grid, 256, [Slice('a'), Slice('w'), Slice('out', m * n // 2), m, n, k // 64, *([] if how else [0.7])])
+        return b, Call(f'rt_prefill_bf16_64x128_k64_opt_kernel<{"true" if out else "false"}, {how}, false, false>', grid, 256, ['a', 'w', 'out', m, n, k, 0.7, None, Struct('5Qi4x', *[None] * 5, 0)]), Call(name, grid, 256, [Slice('a'), Slice('w'), Slice('out', m * n // 2), m, n, k // 64, *([] if how else [0.7])])
     return make
 
 
@@ -694,7 +694,7 @@ test('project_narrow', cases=ROUTED)(router('project_narrow', True, 0))
 def _(rng, m, apart=True, together=True, stride=HIDDEN + 192):
     b = dict(a=bf16(rng, (m, HIDDEN), -9, 1), w=bf16(rng, (384, HIDDEN), -9, -3), out=junk(rng, (m, 384), np.uint32), weight=bf16(rng, HIDDEN, -2, 1), by=np.abs(floats(rng, m, -1, 2, 0)), codes=junk(rng, (m, HIDDEN), np.uint8), scales=junk(rng, (m, HIDDEN // 32), np.uint8), rows=junk(rng, (m, stride), np.uint8)); b['a'][m // 2, :640] = 0; grid = (3, (m + 63) // 64)
     norm = Struct('5Qi4x', 'weight', 'by', 'codes' if apart else None, 'scales' if apart else None, 'rows' if together else None, stride)
-    return b, Call('rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true>', grid, 256, ['a', 'w', 'out', m, 384, HIDDEN, 1.0, None, norm]), \
+    return b, Call('rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true, false>', grid, 256, ['a', 'w', 'out', m, 384, HIDDEN, 1.0, None, norm]), \
         Call('project_scores_of_norm', grid, 256, [Slice('a'), Slice('w'), Slice('out', m * 192), Slice('weight'), Slice('by'), Slice('codes', m * 640 * apart), Slice('scales', None if apart else 0), Slice('rows', m * stride // 8 * together), stride])
 # ---------------------------------------------------------------- flash_tiles.rs
 APART = 'ptxas 13.5.79 leaves the products apart: the machine code has an FADD before each exponential'

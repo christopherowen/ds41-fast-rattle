@@ -3,9 +3,12 @@
 //! The paths and lines are those of ds41-fast's vision/ds41_vision_kernels.cu.
 
 use ds41_common::{Grid, HIDDEN, difference, put, take};
+use crate::tools::whole;
+use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all};
+use cuda_device::wmma::{ldmatrix_x4, ldmatrix_x4_trans, mma_m16n8k16_f32_bf16, mma_m16n8k16_f32_f16};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, verify,
-    warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, float, kernel, launch_bounds, launch_contract, thread,
+    verify, warp,
 };
 
 /// A patch's width.
@@ -453,76 +456,258 @@ pub mod attention {
         }
     }
 
-    /// `flash_attn_noncausal_d64_kernel` (:387) and `flash_attn_noncausal_d64_sharded_kernel` (:460): each patch
-    /// attends to all of them. A warp has one query, and a lane two of its values. The keys and values come 32 at a
-    /// time through shared memory. The kernels differ for a query whose sum isn't above zero, which only a NaN gives:
-    /// the first leaves its row as it was, and the second, with `clears`, writes zeros.
+    /// `vit_attn_mma_d64_kernel` (v0.18.0, :601): each patch attends to all of them, on the tensor cores. The launch has
+    /// the patches from `begin` to `end`, a block 128 of them with one head, and 64 keys at a time. The next keys are on
+    /// their way while it computes with these. A patch's row doesn't depend on which launch has it. If its sum isn't above
+    /// zero, which only a NaN gives, it is zeros.
+    ///
+    /// The weights are f16 and 2^15 times as large as they are, since bf16 would round too much of them away and small
+    /// ones would be subnormal. The sum has the same factor.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-        q.len() == k.len(), q.len() == v.len(), q.len() == out.len(), patches <= 4 * grid.x, heads <= grid.y,
+        q.len() == k.len(), q.len() == v.len(), out.len() == 4 * q.len(), end <= patches, end <= begin + 128 * grid.x,
+        heads <= grid.y,
     ))]
     pub fn attend_patches(
-        q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16, Grid>, patches: u32, heads: u32, clears: u32,
+        q: &[u128], k: &[u128], v: &[u128], mut out: DisjointSlice<u32, Grid>, patches: u32, heads: u32, begin: u32,
+        end: u32,
     ) {
-        static mut KEYS: SharedArray<u16, 2048> = SharedArray::UNINIT;
-        static mut VALUES: SharedArray<u16, 2048> = SharedArray::UNINIT;
+        static mut TILES: SharedArray<u128, { 2 * TILE }, 16> = SharedArray::UNINIT;
         let _ = launch;
         let (head, patches, heads) = (thread::blockIdx_y() as usize, patches as usize, heads as usize);
-        if head >= heads {
+        let (from, end) = (begin as usize + thread::blockIdx_x() as usize * 128, end as usize);
+        if head >= heads || from >= end {
             return;
         }
         let thread = thread::threadIdx_x() as usize;
-        let lane = thread % 32;
-        let query = thread::blockIdx_x() as usize * 4 + thread / 32;
-        let first = head * patches * HEAD;
-        let (mut q0, mut q1) = (0.0f32, 0.0f32);
-        if query < patches {
-            q0 = convert::bf16_to_f32(q[first + query * HEAD + lane]);
-            q1 = convert::bf16_to_f32(q[first + query * HEAD + lane + 32]);
+        let (warp, lane) = (thread / 32, thread % 32);
+        let (group, column) = (lane / 4, lane % 4);
+        let tiles = &raw mut TILES as *mut u128;
+        let first = head * patches * ROW;
+        // The queries pass through the second half while the first keys load into the first one.
+        unsafe { ask_keys(tiles, k, v, first, patches, thread) };
+        let lines = (end - from).min(128) * ROW;
+        #[unroll]
+        for step in 0..8usize {
+            let at = step * 128 + thread;
+            unsafe {
+                let to = tiles.add(TILE + at);
+                if at < lines {
+                    cp_async_cg_16(to as *mut u32, &raw const q[first + from * ROW + at] as *const u32);
+                } else {
+                    *to = 0;
+                }
+            }
         }
-        let mut most = f32::MIN;
-        let (mut sum, mut a, mut b) = (0.0f32, 0.0f32, 0.0f32);
-        let mut tile = 0usize;
-        while tile < patches {
-            let rows = (patches - tile).min(32);
-            let mut at = thread;
-            while at < rows * HEAD {
+        unsafe {
+            cp_async_commit_group();
+            take_keys(tiles, thread);
+        }
+        thread::sync_threads();
+        // Where a lane's row of a tile is that `ldmatrix` turns into an operand: of queries and values, and of keys.
+        let tall = lane % 16 * ROW + lane / 16;
+        let wide = (lane % 8 + lane / 16 * 8) * ROW + lane / 8 % 2;
+        let mut queries = [[[0u32; 4]; 4]; 2];
+        #[unroll]
+        for half in 0..2usize {
+            #[unroll]
+            for part in 0..4usize {
                 unsafe {
-                    KEYS[at] = k[first + tile * HEAD + at];
-                    VALUES[at] = v[first + tile * HEAD + at];
-                }
-                at += 128;
-            }
-            thread::sync_threads();
-            if query < patches {
-                let mut row = 0usize;
-                while row < rows {
-                    let at = row * HEAD + lane;
-                    let (k0, k1) = unsafe { (convert::bf16_to_f32(KEYS[at]), convert::bf16_to_f32(KEYS[at + 32])) };
-                    let mut dot = q0.mul_add(k0, q1 * k1);
-                    warp_sum!(dot);
-                    let dot = dot * 0.125;
-                    let more = most.max(dot);
-                    let keep = if most == f32::MIN { 0.0 } else { (most - more).exp() };
-                    let share = (dot - more).exp();
-                    sum = sum.mul_add(keep, share);
-                    let (v0, v1) = unsafe { (convert::bf16_to_f32(VALUES[at]), convert::bf16_to_f32(VALUES[at + 32])) };
-                    a = a.mul_add(keep, share * v0);
-                    b = b.mul_add(keep, share * v1);
-                    most = more;
-                    row += 1;
+                    let at = tiles.add(TILE + tall + (warp * 32 + half * 16) * ROW + part * 2);
+                    queries[half][part] = ldmatrix_x4(at as *const u32);
                 }
             }
-            thread::sync_threads();
-            tile += 32;
         }
-        let summed = sum > 0.0;
-        if query < patches && (summed || clears != 0) {
-            let by = if summed { 1.0 / sum } else { 0.0 };
-            let to = (query * heads + head) * HEAD + lane;
-            put!(out, to, convert::f32_to_bf16_rne(if summed { a * by } else { 0.0 }));
-            put!(out, to + 32, convert::f32_to_bf16_rne(if summed { b * by } else { 0.0 }));
+        thread::sync_threads();
+        // Of rows `group` and `group + 8` of each half: the largest score, the sum of the weights, and of the values.
+        let mut most = [[f32::MIN; 2]; 2];
+        let mut sum = [[0.0f32; 2]; 2];
+        let mut values = [[[0.0f32; 4]; 8]; 2];
+        let mut stage = 0usize;
+        let mut key = 0usize;
+        while key < patches {
+            let keys = patches - key;
+            let more = keys > 64;
+            if more {
+                unsafe { ask_keys(tiles.add((stage ^ 1) * TILE), k, v, first + (key + 64) * ROW, keys - 64, thread) };
+            }
+            let tile = unsafe { tiles.add(stage * TILE) as *const u128 };
+            let mut scores = [[[0.0f32; 4]; 8]; 2];
+            #[unroll]
+            for part in 0..4usize {
+                #[unroll]
+                for pair in 0..4usize {
+                    unsafe {
+                        let by = ldmatrix_x4(tile.add(wide + pair * 16 * ROW + part * 2) as *const u32);
+                        #[unroll]
+                        for half in 0..2usize {
+                            let (one, two) = (scores[half][pair * 2], scores[half][pair * 2 + 1]);
+                            scores[half][pair * 2] = mma_m16n8k16_f32_bf16(one, queries[half][part], [by[0], by[1]]);
+                            scores[half][pair * 2 + 1] = mma_m16n8k16_f32_bf16(two, queries[half][part], [by[2], by[3]]);
+                        }
+                    }
+                }
+            }
+            if keys < 64 {
+                #[unroll]
+                for eight in 0..8usize {
+                    let at = eight * 8 + column * 2;
+                    #[unroll]
+                    for half in 0..2usize {
+                        if at >= keys {
+                            scores[half][eight][0] = f32::MIN;
+                            scores[half][eight][2] = f32::MIN;
+                        }
+                        if at + 1 >= keys {
+                            scores[half][eight][1] = f32::MIN;
+                            scores[half][eight][3] = f32::MIN;
+                        }
+                    }
+                }
+            }
+            // The four lanes of a group have a row's keys, so they agree on the largest. Their sums stay apart for now.
+            #[unroll]
+            for half in 0..2usize {
+                #[unroll]
+                for row in 0..2usize {
+                    let mut high = most[half][row];
+                    #[unroll]
+                    for eight in 0..8usize {
+                        high = high.max(scores[half][eight][2 * row].max(scores[half][eight][2 * row + 1]));
+                    }
+                    high = high.max(warp::shuffle_xor_f32(high, 1));
+                    high = high.max(warp::shuffle_xor_f32(high, 2));
+                    let keep = float::ex2_approx_ftz_f32((most[half][row] - high) * TO_BITS);
+                    let shift = (-high).mul_add(TO_BITS, 15.0);
+                    let mut all = 0.0f32;
+                    #[unroll]
+                    for eight in 0..8usize {
+                        let one = float::ex2_approx_ftz_f32(scores[half][eight][2 * row].mul_add(TO_BITS, shift));
+                        let two = float::ex2_approx_ftz_f32(scores[half][eight][2 * row + 1].mul_add(TO_BITS, shift));
+                        scores[half][eight][2 * row] = one;
+                        scores[half][eight][2 * row + 1] = two;
+                        all = if eight == 0 { sum[half][row].mul_add(keep, one) } else { all + one };
+                        all += two;
+                    }
+                    most[half][row] = high;
+                    sum[half][row] = all;
+                    #[unroll]
+                    for eight in 0..8usize {
+                        values[half][eight][2 * row] *= keep;
+                        values[half][eight][2 * row + 1] *= keep;
+                    }
+                }
+            }
+            // The scores of sixteen keys lie in the lanes as the weights of the same keys have to.
+            #[unroll]
+            for sixteen in 0..4usize {
+                let mut weights = [[0u32; 4]; 2];
+                #[unroll]
+                for half in 0..2usize {
+                    let (one, two) = (scores[half][sixteen * 2], scores[half][sixteen * 2 + 1]);
+                    weights[half] = [
+                        convert::cvt_f16x2_f32(one[0], one[1]),
+                        convert::cvt_f16x2_f32(one[2], one[3]),
+                        convert::cvt_f16x2_f32(two[0], two[1]),
+                        convert::cvt_f16x2_f32(two[2], two[3]),
+                    ];
+                }
+                #[unroll]
+                for pair in 0..4usize {
+                    unsafe {
+                        let by = tile.add(TILE / 2 + tall + sixteen * 16 * ROW + pair * 2);
+                        let by = ldmatrix_x4_trans(by as *const u32);
+                        #[unroll]
+                        for half in 0..2usize {
+                            let (one, two) = (values[half][pair * 2], values[half][pair * 2 + 1]);
+                            values[half][pair * 2] = mma_m16n8k16_f32_f16(one, weights[half], [by[0], by[1]]);
+                            values[half][pair * 2 + 1] = mma_m16n8k16_f32_f16(two, weights[half], [by[2], by[3]]);
+                        }
+                    }
+                }
+            }
+            if more {
+                stage ^= 1;
+                unsafe { take_keys(tiles.add(stage * TILE), thread) };
+                thread::sync_threads();
+            }
+            key += 64;
+        }
+        #[unroll]
+        for half in 0..2usize {
+            #[unroll]
+            for row in 0..2usize {
+                let mut all = sum[half][row];
+                all += warp::shuffle_xor_f32(all, 1);
+                all += warp::shuffle_xor_f32(all, 2);
+                let patch = from + warp * 32 + half * 16 + row * 8 + group;
+                if patch < end {
+                    let summed = all > 0.0;
+                    let by = if summed { 1.0 / all } else { 0.0 };
+                    let to = (patch * heads + head) * (HEAD / 2) + column;
+                    #[unroll]
+                    for eight in 0..8usize {
+                        let (a, b) = (values[half][eight][2 * row], values[half][eight][2 * row + 1]);
+                        let (a, b) = if summed { (a * by, b * by) } else { (0.0, 0.0) };
+                        put!(out, to + eight * 4, convert::cvt_bf16x2_f32(a, b));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Words of 16 bytes: a head's row, and 64 keys with their values.
+const ROW: usize = HEAD / 8;
+const TILE: usize = 2 * 64 * ROW;
+/// The scores get divided by the root of 64, and this is for `ex2`: log2(e) / 8.
+const TO_BITS: f32 = 0.125 * 1.442_695_040_888_963_4;
+
+/// Starts to copy 64 keys and then their values to `to`. There are `left` more, and the others are zeros.
+///
+/// # Safety
+/// `to` has room for a tile. Nobody touches it until all threads of the block have called `take_keys` and met.
+#[device]
+#[inline(always)]
+unsafe fn ask_keys(to: *mut u128, k: &[u128], v: &[u128], first: usize, left: usize, thread: usize) {
+    let lines = left.min(64) * ROW;
+    #[unroll]
+    for step in 0..4usize {
+        let at = step * 128 + thread;
+        unsafe {
+            let (key, value) = (to.add(at), to.add(TILE / 2 + at));
+            if at < lines {
+                cp_async_cg_16(key as *mut u32, &raw const k[first + at] as *const u32);
+                cp_async_cg_16(value as *mut u32, &raw const v[first + at] as *const u32);
+            } else {
+                *key = 0;
+                *value = 0;
+            }
+        }
+    }
+    unsafe { cp_async_commit_group() };
+}
+
+/// Waits for the thread's own copies, and turns its values into f16. Whoever reads them has to meet with it first.
+///
+/// # Safety
+/// `of` has a tile that `ask_keys` asked for.
+#[device]
+#[inline(always)]
+unsafe fn take_keys(of: *mut u128, thread: usize) {
+    unsafe { cp_async_wait_all() };
+    #[unroll]
+    for step in 0..4usize {
+        unsafe {
+            let at = of.add(TILE / 2 + step * 128 + thread) as *mut [u32; 4];
+            let mut words = *at;
+            #[unroll]
+            for word in 0..4usize {
+                let (low, high) = convert::cvt_f32x2_bf16x2(words[word]);
+                words[word] = convert::cvt_f16x2_f32(low, high);
+            }
+            *(at as *mut u128) = whole(words);
         }
     }
 }
