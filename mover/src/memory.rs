@@ -16,7 +16,8 @@ use crate::device::{Device, Named, Stream};
 use crate::error::{During, Result};
 use crate::order::{Held, Log};
 use cuda_core::sys::{self, CUdeviceptr};
-use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use cuda_core::sys::cudaError_enum_CUDA_ERROR_OUT_OF_MEMORY as OUT_OF_MEMORY;
+use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, DriverError, IntoResult, RawDeviceBuffer};
 use cuda_device::atomic::SystemAtomicU32;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -374,15 +375,31 @@ impl Device {
     /// Memory with whatever is in it. Only for those who write all of it before anyone reads it.
     pub(crate) fn unwritten<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Buffer<T>> {
         let (name, bytes) = (name.into(), bytes_of::<T>(len)?);
+        let start = self.allocate(bytes)?.during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+        self.held(name, start, bytes, len, Owner::Here, Rc::default())
+    }
+
+    /// The same, or `None` if the GPU has no memory left for it.
+    pub(crate) fn unwritten_if_it_fits<T: Plain>(&self, name: String, len: usize) -> Result<Option<Buffer<T>>> {
+        let bytes = bytes_of::<T>(len)?;
+        match self.allocate(bytes)? {
+            Err(DriverError(OUT_OF_MEMORY)) => Ok(None),
+            start => {
+                let start = start.during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+                self.held(name, start, bytes, len, Owner::Here, Rc::default()).map(Some)
+            }
+        }
+    }
+
+    /// Memory that somebody has to give back. For no bytes there is none.
+    fn allocate(&self, bytes: usize) -> Result<std::result::Result<CUdeviceptr, DriverError>> {
         self.context().bind_to_thread()?;
         let mut start: CUdeviceptr = 0;
-        if bytes > 0 {
-            // SAFETY: the context is current, and `start` is there to be written.
-            unsafe { sys::cuMemAlloc_v2(&mut start, bytes) }
-                .result()
-                .during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+        if bytes == 0 {
+            return Ok(Ok(start));
         }
-        self.held(name, start, bytes, len, Owner::Here, Rc::default())
+        // SAFETY: the context is current, and `start` is there to be written.
+        Ok(unsafe { sys::cuMemAlloc_v2(&mut start, bytes) }.result().map(|()| start))
     }
 
     /// A buffer on addresses that `pages` maps. `kept` has to unmap them when it goes away. It has the same `log`.

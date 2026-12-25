@@ -259,6 +259,9 @@ fn unpack(
 /// Both have their last 64 dimensions rotated and are rounded to e2m1, the entry with an e4m3 scale for each 16 values,
 /// and the key twice, with a ue8m0 scale for each 32. With `ratio` 2, only rows at odd positions have an entry. The two
 /// bf16 copies are written where there are any.
+///
+/// Up to `ratio - 1` rows may be left over behind those of the last block. If the first row is the first one of a pair,
+/// they are the first ones of an entry too, and it isn't written yet.
 #[cuda_module]
 pub mod write_eight_entries {
     use super::*;
@@ -267,7 +270,7 @@ pub mod write_eight_entries {
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         latent.len() == 64 * rows, matrix.len() == 8192, slots.len() == rows, positions.len() == rows,
-        speeds.len() == 32, source < 4, ratio >= 1, rows <= 8 * ratio * grid.x,
+        speeds.len() == 32, source < 4, ratio >= 1, rows < ratio * (8 * grid.x + 1),
     ))]
     pub fn write_eight_entries(
         latent: &[Quad], matrix: &[Quad], wide: &[f32], narrow: &[u16], slots: &[u32], positions: &[i32], pages: &[i32],

@@ -1,4 +1,4 @@
-//! Random orders for the mover and for `stage` of the engine: `traced PACK OUT STAGE_RUN RUNS SEED`.
+//! Random orders for the mover, and for `stage` and `shown` of the engine: `traced PACK OUT STAGE_RUN RUNS SEED`.
 //!
 //! STAGE_RUN is what bazel builds from `tests/stage_run`: it says of each order whether `Stage` takes it, and what the
 //! mover has by then. Orders come one after the other, most of them such as the engine gives, and some with a mistake.
@@ -19,9 +19,10 @@ use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sampling};
+use mover::pictures::{PATCH, Size};
 use mover::pipe::{self, Obey};
 use mover::ring::Ring;
-use mover::work::{Copied, Kind, Rows, Tables, Work};
+use mover::work::{Copied, Kind, LONGEST, Rows, Tables, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -92,7 +93,7 @@ struct Slot {
     end: bool,
 }
 
-/// What `Stage` says that the mover has: `tell` of `tests/stage_run`.
+/// What `Stage` and `Shown` say that the mover has: `tell` and `tell_shown` of `tests/stage_run`.
 #[derive(Clone, Debug, Default)]
 struct Seen {
     slots: Vec<Slot>,
@@ -105,6 +106,18 @@ struct Seen {
     /// For how many rows `Experts` may ask, and for how many drafts `Follow`.
     routed: u32,
     drafted: u32,
+    /// The number and the rows of each picture.
+    pictures: Vec<(u32, u32)>,
+    places: Vec<Place>,
+}
+
+/// Where a picture is in the text of a slot.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    slot: u32,
+    from: u32,
+    end: u32,
+    number: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,7 +157,23 @@ impl Seen {
         };
         let points = points.chunks_exact(2).map(|of| (of[0], of[1])).collect();
         let [routed, drafted] = [take(1)?[0], take(1)?[0]];
-        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed, drafted })
+        let mut list = || -> Result<Vec<u32>> {
+            let count = take(1)?[0];
+            Ok(take(count as usize)?.to_vec())
+        };
+        let pictures = list()?.chunks_exact(2).map(|of| (of[0], of[1])).collect();
+        let place = |of: &[u32]| Place { slot: of[0], from: of[1], end: of[2], number: of[3] };
+        let places = list()?.chunks_exact(4).map(place).collect();
+        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed, drafted, pictures, places })
+    }
+
+    fn places(&self, slot: u32) -> impl Iterator<Item = &Place> {
+        self.places.iter().filter(move |place| place.slot == slot)
+    }
+
+    /// The token at a position of a slot's text.
+    fn token(&self, slot: u32, at: u32) -> u32 {
+        if self.places(slot).any(|place| (place.from..place.end).contains(&at)) { IMAGE } else { token(at) }
     }
 
     fn slot(&self, slot: u32) -> Slot {
@@ -296,13 +325,19 @@ impl Run<'_> {
             self.reach(table, entries(source, reach as usize));
         }
         self.tables.insert(slot, tables.clone());
-        let tokens = |range: std::ops::Range<u32>| range.map(token).collect::<Vec<_>>();
+        let tokens = |range: std::ops::Range<u32>| range.map(|at| self.seen.token(slot, at)).collect::<Vec<_>>();
         Rows { slot, from, tokens: tokens(from..from + count), drafts: tokens(from + count..end), tables, same: [0; 4] }
     }
 
-    fn pass(&self, work: Work, asked: Vec<Asked>) -> Given {
+    fn pass(&mut self, work: Work, asked: Vec<Asked>) -> Given {
+        let shows = |part: &Rows| {
+            let end = part.from.saturating_add(part.len() as u32);
+            self.seen.places(part.slot).any(|place| place.from < end && part.from < place.end)
+        };
+        let may = work.kind != Kind::Decode as u32 && !work.parts.iter().any(shows);
+        let as_shown = self.random.one_in(if may { 4 } else { 30 });
         let words = if work.parts.iter().all(|part| part.slot < 64) { self.known.write(&work) } else { Vec::new() };
-        let order = Order::Run { as_many: false, asked: asked.clone(), work: words };
+        let order = Order::Run { as_many: false, as_shown, asked: asked.clone(), work: words };
         Given { order, work: Some((work, asked)) }
     }
 
@@ -312,13 +347,23 @@ impl Run<'_> {
 
     fn prompts(&mut self) -> Given {
         let fits = |seen: &Seen, slot| seen.is_whole(slot) && seen.slot(slot).window;
-        let slots = if self.random.one_in(3) { self.slots(5, fits) } else { vec![self.slot(fits)] };
+        let shown: Vec<u32> = self.seen.places.iter().map(|place| place.slot).collect();
+        let slots = match self.random.below(6) {
+            0..2 => self.slots(5, fits),
+            2..4 if !shown.is_empty() => vec![self.random.number(&shown)],
+            _ => vec![self.slot(fits)],
+        };
         let alone = slots.len() == 1;
         let (mut parts, mut asked, mut ends) = (Vec::new(), Vec::new(), false);
         for slot in slots {
             let many = [1, 3, 40, 128, 256, 639, 640, 1000, 3000, 8192];
             let sizes: &[u32] = if alone { &many } else { &[1, 9, 64, 300, 500] };
-            let count = self.random.number(sizes);
+            let count = match self.random.below(4) {
+                0 => 1 + self.random.below(if alone { 2100 } else { 200 }),
+                // One more than some blocks have.
+                1 if alone => 1 + 16 * self.random.below(512),
+                _ => self.random.number(sizes),
+            };
             let known = self.seen.slot(slot);
             let end = known.length + count;
             let prompt = if self.random.one_in(2) { end } else { end + 1 + self.random.below(3000) };
@@ -477,6 +522,42 @@ impl Run<'_> {
         Order::Ahead { slot, from, tokens: (from..from + 3 + self.random.below(300)).map(token).collect() }
     }
 
+    fn look(&mut self) -> Order {
+        let numbers: Vec<u32> = self.seen.pictures.iter().map(|&(number, _)| number).collect();
+        let free = (0..).find(|number| !numbers.contains(number)).unwrap_or(0);
+        let number = if self.random.one_in(10) { self.random.number(&numbers) } else { free };
+        // One line of patches has the most rows for them.
+        let [high, wide] = if self.random.one_in(4) {
+            [1, self.random.number(&[1500, 3063, 3064, 3066, 3067, 3073])]
+        } else {
+            [1 + self.random.below(12), 1 + self.random.below(12)]
+        };
+        let patches = (0..high as usize * wide as usize * PATCH).map(|at| (at as f32).to_bits()).collect();
+        Order::Look { number, size: Size { high, wide }, patches }
+    }
+
+    fn place(&mut self) -> Order {
+        let pictures = self.seen.pictures.clone();
+        let (number, rows) = self.random.pick(&pictures).unwrap_or((2, 6));
+        // Often one after the other in the same slot, so that some have more than they may.
+        let slot = if self.random.one_in(2) { self.slot(Seen::is_whole) } else { self.random.below(2) };
+        let after = self.seen.places(slot).last().map_or(self.seen.slot(slot).length, |place| place.end);
+        let near = [after, after, after + 1, after + 40, after + 700, after.saturating_sub(1), after.saturating_sub(rows)];
+        let far = [LONGEST - rows, LONGEST - rows + 1];
+        let from = if self.random.one_in(30) { self.random.number(&far) } else { self.random.number(&near) };
+        Order::Place { slot, from, number }
+    }
+
+    fn discard(&mut self) -> Order {
+        let numbers: Vec<u32> = self.seen.pictures.iter().map(|&(number, _)| number).collect();
+        let free = |number: &u32| !self.seen.places.iter().any(|place| place.number == *number);
+        let free: Vec<u32> = numbers.iter().copied().filter(free).collect();
+        let from = if self.random.one_in(4) { &numbers } else { &free };
+        let count = 1 + self.random.below(2);
+        let all: BTreeSet<u32> = (0..count).map(|_| self.random.number(from)).collect();
+        Order::Drop { numbers: all.into_iter().collect() }
+    }
+
     fn slabs(&mut self) -> Order {
         let all = PAGES.div_ceil(SLAB);
         let slab = self.random.number(&[0, 3, 4, 5, all - 1]);
@@ -509,6 +590,15 @@ impl Run<'_> {
         }
         if self.seen.slots.iter().any(|slot| slot.unsure) && self.random.one_in(2) {
             return self.cut().into();
+        }
+        if self.random.one_in(4) {
+            return match self.random.below(8) {
+                _ if self.seen.pictures.is_empty() => self.look(),
+                0..2 => self.look(),
+                2..7 => self.place(),
+                _ => self.discard(),
+            }
+            .into();
         }
         match self.random.below(40) {
             0..12 => self.prompts(),
@@ -635,7 +725,7 @@ impl Run<'_> {
                 let next = |one: &Sampling| one.position + 1 == seen.slot(one.slot).length;
                 add(!slots.iter().all(next), "a token after another row");
             }
-            (Order::Run { .. }, Some((work, asked))) => {
+            (Order::Run { as_shown, .. }, Some((work, asked))) => {
                 let decodes = work.kind == Kind::Decode as u32;
                 add(work.to < LAYERS as u32, "a chunk that stops where the engine never stops one");
                 add(seen.forked.is_some(), "a pass beside branches that isn't theirs");
@@ -669,6 +759,12 @@ impl Run<'_> {
                 let end = |(part, asked): (&Rows, &Asked)| part.from + part.len() as u32 >= asked.prompt;
                 add(!decodes && of().len() == 1 && !of().all(end), "the last chunk of a prompt that goes on after it");
                 add(asked.len() != work.parts.len(), "a question for each part");
+                let shows = |part: &Rows| {
+                    let end = part.from.saturating_add(part.len() as u32);
+                    seen.places(part.slot).any(|place| place.from < end && part.from < place.end)
+                };
+                let again = *as_shown && work.from > 0 && work.parts.iter().any(shows);
+                add(again, "the rest of a chunk runs as its first layers did, whatever `as_shown` says");
             }
             _ => {}
         }
@@ -738,6 +834,16 @@ impl Run<'_> {
             let kind = if work.kind == Kind::Decode as u32 { "that decodes" } else { "of a prompt" };
             if work.parts.iter().any(|part| part.tokens.contains(&IMAGE)) {
                 self.count(format!("both take a pass {kind} with {IMAGE}"));
+            }
+            let shows = |part: &Rows| {
+                let end = part.from + part.len() as u32;
+                self.seen.places(part.slot).any(|place| place.from < end && part.from < place.end)
+            };
+            if work.parts.iter().any(shows) {
+                self.count(format!("both take a pass {kind} with a picture"));
+            }
+            if matches!(given.order, Order::Run { as_shown: true, .. }) {
+                self.count(format!("both take a pass {kind} that runs as if it had one"));
             }
             if work.parts.iter().any(|part| part.drafts.contains(&IMAGE)) {
                 self.count(format!("both take a pass {kind} with {IMAGE} as a draft"));

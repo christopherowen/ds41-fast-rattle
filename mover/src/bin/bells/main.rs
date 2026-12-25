@@ -606,7 +606,7 @@ impl Bench {
             self.others.expect(due, dealt(&halves, self.rank), false, &case.name);
             let words = self.known.write(&work);
             self.known.follow(&words)?;
-            self.mover.obey(Order::Run { as_many: false, asked, work: words })?;
+            self.mover.obey(Order::Run { as_many: false, as_shown: false, asked, work: words })?;
             return Ok(());
         }
         let half = Halves { layer: self.layer, starts: true, goes_on: false, ..halves[0] };
@@ -618,7 +618,7 @@ impl Bench {
         let on = gpu.on();
         slots.save(on, &work)?;
         slots.send(on.stream, &work)?;
-        pass.send(on.stream, &work, &asked, slots)?;
+        pass.send(on.stream, &work, &asked, slots, Vec::new(), false)?;
         passes::embed(on, weights, pass, layers)?;
         for half in halves {
             layers.run(on, half, weights, slots, pass, engram)?;

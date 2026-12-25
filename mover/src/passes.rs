@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
 use crate::layers::{Layers, ROUTED, ROUTES};
 use crate::memory::Pinned;
-use crate::model::{HIDDEN, RANKS, VOCABULARY};
+use crate::model::{HIDDEN, LAYERS, RANKS, VOCABULARY};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Asked, Sampling};
 use crate::pass::{Part, Pass};
@@ -64,21 +64,20 @@ impl Passes {
 /// `as_many` changes nothing. ds41-fast can force the kernels for many rows onto up to 1,024 rows of one slot's text.
 /// But with `DS41_BATCH_INVARIANT_EXACT`, which is on by default, those have them anyway: `class_chunk` in
 /// `29_decode_forward.cuh:685`. Nothing else there reads `micro_forced_class`, but for a check that such a pass fits.
-pub fn run(all: &mut Loaded, as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
-    pass(all, as_many, asked, work, false)
-}
-
-pub(crate) fn pass(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
+///
+/// The rest of a chunk that has stopped runs as its first layers did, and `as_shown` changes nothing then.
+pub fn run(all: &mut Loaded, as_shown: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
     drafter::catch_up(all)?;
     pause::follow(all, &work)?;
     all.passes.routed = None;
     let on = all.gpu.on();
+    let shown = all.pictures.shown(&work)?;
     all.slots.save(on, &work)?;
     all.slots.send(on.stream, &work)?;
     if work.from == 0 {
-        all.pass.send(on.stream, &work, asked, &all.slots)?;
+        all.pass.send(on.stream, &work, asked, &all.slots, shown, as_shown)?;
     }
     if let Some(digests) = &mut all.layers.rows.digests {
         digests.begin(&work)?;
@@ -87,6 +86,9 @@ pub(crate) fn pass(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u3
         Kind::Decode => decode::run(all, &work),
         Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
     }?;
+    if work.to as usize == LAYERS {
+        all.pictures.ran(&work);
+    }
     reply(&rows, scores)
 }
 

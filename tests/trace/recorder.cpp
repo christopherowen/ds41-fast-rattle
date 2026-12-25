@@ -46,6 +46,7 @@ struct State {
     std::map<std::string, long> calls;
     std::string fail_call;
     long fail_at = 0;
+    std::string fail_next;  // the next one of these calls fails too
     int streams = 0, events = 0, graphs = 0, numbers = 0;
     Stream base;
     std::set<Graph*> captured_now;
@@ -580,7 +581,9 @@ const Kernel* kernel(const std::string& symbol) {
 
 bool fails(const char* call) {
     Guard guard(state().lock);
-    if (++state().calls[call] != state().fail_at || state().fail_call != call) return false;
+    const bool next = state().fail_next == call;
+    if (next) state().fail_next.clear();
+    if ((++state().calls[call] != state().fail_at || state().fail_call != call) && !next) return false;
     step(nullptr, std::string("FAILED ") + call);
     return true;
 }
@@ -594,6 +597,10 @@ extern "C" {
 void trace_phase(const char* name) {
     if (told) told("phase", nullptr, nullptr, 0);
     step(nullptr, std::string("== ") + name);
+}
+void trace_fail_next(const char* call) {
+    Guard guard(state().lock);
+    state().fail_next = call;
 }
 void trace_line(void* s, const char* line) { step(s ? stream(s) : nullptr, line); }
 

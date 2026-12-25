@@ -17,6 +17,15 @@ default: a chunk that drops so many rows that each rank has the rest (src/runtim
 default: the rows of the last pass that the drafter's window lacks, inside the drafter's graph (src/runtime/30_dspark_window.cuh:805); ours does it before the graph, with two kernels
   head: quantize_chosen_rows
 
+default: the rows of a picture in a ring of cables, and with DS41_VISION_ROCE_BCAST=1 behind a switch (include/ds41_vision_roce_bcast.hpp); ours go with a swap and a gather
+  ring: begin_image end_image take_from_first
+
+default: a chunk of up to 639 rows with a picture, with kernels of a decode pass (src/runtime/29_decode_forward.cuh:1828); ours has those that it has without a picture
+  core: pack_expert_ids
+  streams: shared_8_early shared_16_early shared_32 update_row_and_norm_short
+  attention: attend_8 attend_8_shared attend_4 attend_4_shared
+  moe: coded_128x128_codes up_16 linear_128x128_chance decode_16_chance decode_32_chance gate_128_rows
+
 setting: DS41_BATCH_INVARIANT_EXACT=0 (src/runtime/25_attention.cuh:1656, 26_moe.cuh:570, 27_layer_forward.cuh:261)
   streams: project_row_in_8 project_4_in_8 project_6_in_8 project_8_in_8 project_16_in_8 project_many_in_8 route_row_in_96 route_row_in_96_early
   streams: router_6 router_6_early router_8 router_8_early router_16 router_16_early shared_then_router_1 shared_then_router_1_early
@@ -322,6 +331,9 @@ setting: DS41_PREFILL_ATTN_OPT=0 (src/runtime/02_env_flags.cuh:192)
 setting: DS41_PREFILL_CUBLASLT=0 (include/ds41_prefill_opt.cuh:47), or if cuBLASLt has no plan
   prefill: dense_bf16 dense_f32 dense_codes narrow_bf16 narrow_f32 narrow_chance
 
+setting: DS41_VISION_TP=1 (vision/ds41_vision_kernels.cu:1789)
+  streams: cast_add_bias swiglu_split add_and_norm split_heads_parts
+
 missing: no pack of weights, only the model's own files
   ring: clear_unused_rows
   core: act_quant_mxfp8
@@ -367,18 +379,6 @@ missing: the pairs of a fork haven't been made in the pass before (src/runtime/2
 
 missing: no plan for the window's prefetch (src/runtime/25_attention.cuh:2064)
   streams: prefetch_slowly
-
-part: images
-  ring: begin_image end_image take_from_first
-  core: place_image
-  streams: cast add_bias add_branch cast_add_bias patch_angles swiglu_split swiglu gelu assemble unfold patch_norm add_and_norm split_heads
-  streams: split_heads_parts attend_patches
-
-part: images: up to 639 rows with one run kernels of a decode pass (src/runtime/29_decode_forward.cuh:1828)
-  core: pack_expert_ids
-  streams: shared_8_early shared_16_early shared_32 update_row_and_norm_short
-  attention: attend_8 attend_8_shared attend_4 attend_4_shared
-  moe: coded_128x128_codes up_16 linear_128x128_chance decode_16_chance decode_32_chance gate_128_rows
 
 part: grammars
   core: choose_tokens find_faults

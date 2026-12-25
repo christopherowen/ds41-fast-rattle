@@ -17,7 +17,8 @@ if [ -n "$CABLES" ]; then
     python3 "$here/verbs/ring_map.py" > "$work/map.json"
     cables="DS41_SPARKNET_MAP=$work/map.json RING_CABLES=1 SPARKNET_REAL=$(realpath "$built")/sparknet_real.so"
 fi
-if [ ! -f "$out/ring_cpp.3.txt" ]; then
+# Old traces of ds41-fast are only good for the program that made them.
+if [ ! "$out/ring_cpp.3.txt" -nt "$built/original" ]; then
     ranks env TRACE_RING="$work" "SET=RING_SEA=$work/sea_cpp RING_RANK={rank} $cables" "$here/run.sh" "$built" \
         "$obj" "$packs/rank{rank}.ds41" "$out/ring_cpp.{rank}.txt" "$built/original"
 fi

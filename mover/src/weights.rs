@@ -15,6 +15,8 @@ use crate::model::{
     RANKS, SCALED, SOURCES, VOCABULARY, halves,
 };
 use crate::pack::{ExpertFile, Kind, Pack, row_starts, rows};
+use crate::pictures::encoder::{INNER as IMAGE_INNER, TILED, WIDTH};
+use crate::pictures::PATCH;
 use crate::tiles::Tile;
 use std::path::Path;
 
@@ -155,6 +157,44 @@ pub struct PackedHead {
     pub finer: Fixed<f32>,
 }
 
+/// The layers of the image model. `kVisionLayers`.
+pub const IMAGE_LAYERS: usize = 32;
+
+/// A matrix and a bias for each number that comes out, both in bf16.
+pub struct Dense {
+    pub weight: Fixed<u16>,
+    pub bias: Fixed<u16>,
+}
+
+/// From a row to queries, keys and values, and from the heads back to a row. `wqkv` and `wo`.
+pub struct ImageHeads {
+    pub up: Dense,
+    pub down: Dense,
+}
+
+pub struct ImageLayer {
+    pub attention_norm: Fixed<u16>,
+    pub heads: ImageHeads,
+    pub forward_norm: Fixed<u16>,
+    /// `mlp.w1`, which makes the gate and what goes through it, and `mlp.w2`.
+    pub up: Fixed<u16>,
+    pub down: Fixed<u16>,
+}
+
+/// What makes rows from a picture. `VisionWeights1214`.
+pub struct ImageModel {
+    pub patch: Dense,
+    pub layers: Vec<ImageLayer>,
+    pub norm: Fixed<u16>,
+    /// `aligner.w1` and `aligner.w2`.
+    pub up: Dense,
+    pub down: Dense,
+    /// The rows that begin a picture, end a line of it, and end it.
+    pub start: Fixed<u16>,
+    pub newline: Fixed<u16>,
+    pub end: Fixed<u16>,
+}
+
 pub struct Weights<E = Experts> {
     pub rank: usize,
     pub embed: Fixed<u16>,
@@ -163,6 +203,8 @@ pub struct Weights<E = Experts> {
     pub layers: Vec<Layer<E>>,
     pub draft: Draft,
     pub packed_head: PackedHead,
+    /// Only rank 0 has it, and its pack may leave it out. Then no order may bring a picture.
+    pub images: Option<ImageModel>,
 }
 
 impl Weights {
@@ -200,8 +242,42 @@ impl<E> Weights<E> {
         let layers = (0..LAYERS).map(|layer| bind_layer(pack, kernels, layer, bind)).collect::<Result<_>>()?;
         let draft = bind_draft(pack)?;
         let packed_head = pack_head(pack.device(), kernels, &head)?;
-        Ok(Self { rank: pack.rank, embed, norm, head, layers, draft, packed_head })
+        let images = (pack.rank == 0 && pack.has("vision.norm.weight")).then(|| bind_images(pack)).transpose()?;
+        Ok(Self { rank: pack.rank, embed, norm, head, layers, draft, packed_head, images })
     }
+}
+
+/// `bind_vision_weights_from_pack`, for a pack that has the whole model and not a quarter of it.
+fn bind_images(pack: &Pack) -> Result<ImageModel> {
+    let line = |name: &str, len| pack.tensor(name, Kind::Bf16, &[len]);
+    let matrix = |name: &str, makes, reads| pack.tensor(name, Kind::Bf16, &[makes, reads]);
+    let dense = |name: &str, makes, reads| -> Result<Dense> {
+        let (weight, bias) = (format!("{name}.weight"), format!("{name}.bias"));
+        Ok(Dense { weight: matrix(&weight, makes, reads)?, bias: line(&bias, makes)? })
+    };
+    let layer = |layer| -> Result<ImageLayer> {
+        let at = |name: &str| format!("vision.blocks.{layer}.{name}");
+        Ok(ImageLayer {
+            attention_norm: line(&at("norm1.weight"), WIDTH)?,
+            heads: ImageHeads {
+                up: dense(&at("attn.wqkv"), 3 * WIDTH, WIDTH)?,
+                down: dense(&at("attn.wo"), WIDTH, WIDTH)?,
+            },
+            forward_norm: line(&at("norm2.weight"), WIDTH)?,
+            up: matrix(&at("mlp.w1.weight"), 2 * IMAGE_INNER, WIDTH)?,
+            down: matrix(&at("mlp.w2.weight"), WIDTH, IMAGE_INNER)?,
+        })
+    };
+    Ok(ImageModel {
+        patch: dense("vision.patch_embed.proj", WIDTH, PATCH)?,
+        layers: (0..IMAGE_LAYERS).map(layer).collect::<Result<_>>()?,
+        norm: line("vision.norm.weight", WIDTH)?,
+        up: dense("aligner.w1", HIDDEN, TILED)?,
+        down: dense("aligner.w2", HIDDEN, HIDDEN)?,
+        start: line("image_start", HIDDEN)?,
+        newline: line("image_newline", HIDDEN)?,
+        end: line("image_end", HIDDEN)?,
+    })
 }
 
 /// `decode_or_bind_fp8`. Scales with coded rows are decoded here, once.

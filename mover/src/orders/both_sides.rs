@@ -6,6 +6,7 @@
 //!         sh -c 'cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib both_sides -- --ignored'
 
 use super::{Answer, Asked, Branch, Cut, Drafting, Drafts, Guess, Order, Sample, Sampling};
+use crate::pictures::{PATCH, Size};
 use crate::pipe;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -83,7 +84,7 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        match self.below(20) {
+        match self.below(23) {
             0 => Order::Load {
                 rank: self.up_to(3),
                 rows: self.pick(&[8192, 16384, 16384, 0]),
@@ -97,6 +98,7 @@ impl Random {
             3 => Order::Warm,
             4 => Order::Run {
                 as_many: self.one_in(2),
+                as_shown: self.one_in(2),
                 asked: (0..self.below(5)).map(|_| Asked { prompt: self.up_to(LONGEST), sample: self.sample() }).collect(),
                 work: self.list(u32::MAX),
             },
@@ -156,11 +158,36 @@ impl Random {
             17 => Order::Experts,
             18 => Order::RunScored {
                 as_many: self.one_in(2),
+                as_shown: self.one_in(2),
                 asked: (0..self.below(5)).map(|_| Asked { prompt: self.up_to(LONGEST), sample: self.sample() }).collect(),
                 work: self.list(u32::MAX),
             },
+            19 => self.look(),
+            20 => Order::Place { slot: self.up_to(63), from: self.up_to(LONGEST - 1), number: self.next() as u32 },
+            21 => Order::Drop { numbers: self.slots() },
             _ => Order::Stop,
         }
+    }
+
+    /// Mostly tiny pictures, since a patch has 588 numbers, and now and then one of about the largest size.
+    fn look(&mut self) -> Order {
+        let sides = [(1, 1), (1, 1), (1, 1), (2, 1), (1, 2), (0, 1), (1, 0)];
+        let long = [(1, 3063), (3, 3063), (1, 3064), (3064, 1), (1533, 1), (1534, 1), (1, 3072), (1, 3073), (300, 6)];
+        let (high, wide) = if self.one_in(400) { self.pick(&long) } else { self.pick(&sides) };
+        let count = high as usize * wide as usize * PATCH;
+        let mut patches = vec![0; count];
+        for at in 0..count.min(4 * PATCH) {
+            patches[at] = (self.below(2001) as f32 / 1000.0 - 1.0).to_bits();
+        }
+        let odd = [-0.0, f32::MAX, f32::MIN, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, f32::MIN_POSITIVE];
+        if count > 0 && self.one_in(3) {
+            let at = self.below(count as u32) as usize;
+            patches[at] = self.pick(&odd).to_bits();
+        }
+        if self.one_in(20) {
+            patches.push(0);
+        }
+        Order::Look { number: self.next() as u32, size: Size { high, wide }, patches }
     }
 
     /// Two experts in each word, and twelve words for a row. A few are wrong, and so are a few lengths.
@@ -290,7 +317,7 @@ fn guesses(said: &mut &[u8]) -> Vec<Guess> {
 }
 
 /// The kinds of orders, and where each has its counts. The first place is for all others.
-const KINDS: usize = 21;
+const KINDS: usize = 24;
 
 fn place(kind: u32) -> usize {
     match kind {
@@ -298,6 +325,7 @@ fn place(kind: u32) -> usize {
         32 => 18,
         56 => 19,
         48 => 20,
+        40..=42 => kind as usize - 19,
         _ => 0,
     }
 }
