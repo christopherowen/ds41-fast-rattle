@@ -1,9 +1,11 @@
-"""Tests what `ptx.py` says of three kinds of small kernels in PTX: those that are launched while the one before still runs, those
-whose lanes don't agree on the scales of a matrix product, and those whose last block does something for all."""
+"""Tests what `ptx.py` says of four kinds of small kernels in PTX: those that are launched while the one before still runs, those
+whose lanes don't agree on the scales of a matrix product, and those whose last block does something for all. A fourth kind is
+for `named.py`: sums of two products of which either can be fused."""
 import contextlib, io, sys, tempfile
 
 import numpy as np
 
+import named
 from ptx import Call, Module, Pair, fixed
 
 HEAD = '.version 8.6\n.target sm_121a\n.address_size 64\n'
@@ -190,4 +192,42 @@ for cpp, rust, right in COUNTS:
     with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote')
     text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS)) - bad} of {all} cases'); sys.exit(bool(bad))
+
+# `a * s + b * c`, with the one or the other product fused. All results may well have the same bf16.
+TURNED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1) {{
+    .reg .b16 %rs<2>;
+    .reg .b32 %r<3>;
+    .reg .f32 %f<8>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd3, %r1, 16;
+    add.s64 %rd4, %rd1, %rd3;
+    ld.global.f32 %f1, [%rd4];
+    ld.global.f32 %f2, [%rd4+4];
+    ld.global.f32 %f3, [%rd4+8];
+    ld.global.f32 %f4, [%rd4+12];
+    mul.rn.f32 %f5, {rounded};
+    fma.rn.f32 %f6, {fused}, %f5;
+    cvt.rn.bf16.f32 %rs1, %f6;
+    mul.wide.u32 %rd5, %r1, 2;
+    add.s64 %rd6, %rd2, %rd5;
+    st.global.b16 [%rd6], %rs1;
+    ret;
+}}
+"""
+TURNS = [('by_sine', 'by_sine', 'same'), ('by_sine', 'by_cosine', 'DIFFERS'), ('by_cosine', 'by_sine', 'DIFFERS')]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    products = '%f1, %f3', '%f2, %f4'
+    file.write(HEAD + TURNED.format(name='by_sine', fused=products[0], rounded=products[1]) + TURNED.format(name='by_cosine', fused=products[1], rounded=products[0])); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in TURNS:
+    def make(rng):
+        buffers = dict(numbers=rng.uniform(0.1, 1, (200, 4)).astype(np.float32), out=np.zeros(200, np.uint16))
+        return buffers, *(Call(name, 200, 1, [*buffers]) for name in (cpp, rust))
+    pair.kept = pair.early = None; pair.hints = False; pair.races = [set(), set()]; pair.notes = set()
+    said = named.verdict(named.alone(make, {}, pair, 1)); bad += said != right; bytes_differ = pair.once(make, 0)
+    print(f'{"ok  " if said == right else "FAIL"} {cpp} and {rust}: the sums {"are the same" if said == "same" else "differ"}, and the bytes {"differ" if bytes_differ else "are the same"}')
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS)) - bad} of {all} cases'); sys.exit(bool(bad))

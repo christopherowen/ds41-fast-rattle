@@ -236,12 +236,12 @@ def _(rng, n=20):
     return b, Call('rt_p25b_sam_soft_prior_init_ctx_kernel', 1, n, [*b, n]), Call('start_looking_back', 1, 256, outs(b, *b))
 
 
-@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scales=False), dict(step=2, scales=False, scale=0.0), dict(step=1, tokens=False)])
-def _(rng, step, scales=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
+@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scaled=False), dict(step=2, scaled=False, scale=0.0), dict(step=1, tokens=False)])
+def _(rng, step, scaled=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
     last = rng.integers(-1, 9, n).astype(np.int32); p, looks, counts = priors(rng, n, last if step and tokens else np.full(n, -1, np.int32), 140)
     b = dict(priors=p, looks=looks, counts=counts, tokens=last, logits=floats(rng, (n * depths, words)), scales=floats(rng, n, -15, 2)); b['logits'][rng.random(b['logits'].shape) < 0.05] = -np.inf; b['scales'][:2] = np.inf, np.nan
-    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scales else None, scale, n, depths, step, words, first]), \
-        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scales), scale, depths, step, words, first])
+    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scaled else None, scale, n, depths, step, words, first]), \
+        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scaled), scale, depths, step, words, first])
 
 
 @test('combine_scales', cases=[dict(given=g) for g in ('bmt', 't', 'bt', 'mt', 'b')])
