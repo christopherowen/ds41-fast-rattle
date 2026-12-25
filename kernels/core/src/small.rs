@@ -69,12 +69,16 @@ pub mod kernels {
     }
 
     /// `rt_embed_mhc_init_kernel` (05_embed_mhc.cuh:8). The table is `wide` or `narrow`, and the other is empty. Two
-    /// counters of each row become 0, unless they are empty. The grid is 80 x rows, a stream to 20 blocks, where a block
+    /// counters of each row become 0, unless they are empty. A table that isn't whole would give zeros for the tokens
+    /// that it lacks, so a launch without all of the vocabulary is refused. The grid is 80 x rows, a stream to 20 blocks, where a block
     /// of the C++ writes to all four streams. 4 rows blocks in the other direction would be too many for 16384 rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * tokens.len(), mix.len() == 4 * tokens.len(), 80 <= grid.x, tokens.len() <= grid.y,
+        wide.len() + narrow.len() == 5120 * vocabulary, wide.len() * narrow.len() == 0,
+        chosen.len() * chosen.len() == chosen.len() * tokens.len(),
+        candidates.len() * candidates.len() == candidates.len() * tokens.len(),
     ))]
     #[verify(
         no_oob_idx(tokens, wide, narrow, streams, mix, chosen, candidates),

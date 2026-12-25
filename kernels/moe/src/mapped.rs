@@ -624,6 +624,10 @@ pub mod down_mapped {
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 73984, requires = (
         x.len() == 1, x_short.len() == 1, rows.len() == slots.len(), tile_experts.len() == tile_rows.len(),
         tiles.len() == 1, across > 0,
+        // Without `ends`, an expert ends where the next one starts, also the last one. Without an estimate, the last
+        // start says how many pairs there are.
+        starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
+        ends.len() * ends.len() == ends.len() * active.len(), starts.len() + estimate > active.len(),
     ))]
     pub fn down_mapped(
         x: &[TmaDescriptor], x_short: &[TmaDescriptor], x_scales: &[u8], rows: &[u32], slots: &[u8], starts: &[u32],

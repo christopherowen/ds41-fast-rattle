@@ -283,6 +283,9 @@ pub mod whole {
     #[launch_bounds(512, 1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 96848, requires = (
         rows.len() == slots.len(), next.len() == 1, w.len() == w_scales.len(), tiles > 0,
+        // Without `ends`, an expert ends where the next one starts, also the last one.
+        starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
+        ends.len() * ends.len() == ends.len() * active.len(),
     ))]
     pub fn down_by_expert(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32], active: &[u32],
