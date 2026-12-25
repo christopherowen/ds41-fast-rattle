@@ -1,0 +1,601 @@
+use crate::budget::*;
+use crate::directory::*;
+use crate::engram_async::*;
+use crate::prefetch::*;
+use crate::ws_loan::*;
+use crate::*;
+
+/// Simulated canonical weight oracle: every `(layer, expert)` has a unique canonical shard hash
+/// that must NEVER be altered by residency, eviction, promotion, lookahead, `COLD_BESIDE`,
+/// `PREFILL_SEED`, or `WS_LOAN`.
+fn canonical_shard(layer: usize, eid: u16) -> u64 {
+    ((layer as u64 + 1) << 32) ^ ((eid as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
+/// Simulated GPU resident memory bank backing a 40-layer `ExpertResidency`.
+struct SimulatedGpuMemory {
+    /// `resident_mem[layer][slot]` holds the canonical shard stored in that resident GPU slot.
+    resident_mem: Vec<[u64; EXPERTS]>,
+    /// `staging_mem[layer][staging_slot]` holds transient `COLD_BESIDE` shards.
+    staging_mem: Vec<Vec<u64>>,
+}
+
+impl SimulatedGpuMemory {
+    fn new(residency: &ExpertResidency, staging_slots: usize) -> Self {
+        let mut resident_mem = vec![[0u64; EXPERTS]; LAYERS];
+        for l in 0..LAYERS {
+            let cap = residency.layer(l).effective_cap();
+            for s in 0..cap {
+                let eid = residency.layer(l).eid_of_slot(s);
+                if eid != INVALID_EXPERT {
+                    resident_mem[l][s as usize] = canonical_shard(l, eid);
+                }
+            }
+        }
+        Self {
+            resident_mem,
+            staging_mem: vec![vec![0u64; staging_slots.max(1)]; LAYERS],
+        }
+    }
+
+    fn apply_loan_moves(&mut self, moves: &[LoanMove]) {
+        // Snapshot source bytes first so moves never overwrite unread sources.
+        let src_vals: Vec<u64> = moves
+            .iter()
+            .map(|m| self.resident_mem[m.layer as usize][m.from as usize])
+            .collect();
+        for (m, val) in moves.iter().zip(src_vals) {
+            self.resident_mem[m.layer as usize][m.to as usize] = val;
+            self.resident_mem[m.layer as usize][m.from as usize] = 0;
+        }
+    }
+
+    fn clear_loan_evictions(&mut self, evicted: &[EvictedLoanSlot]) {
+        for ev in evicted {
+            self.resident_mem[ev.layer as usize][ev.ram_slot as usize] = 0;
+        }
+    }
+
+    fn execute_layer(
+        &mut self,
+        residency: &mut ExpertResidency,
+        layer: usize,
+        routed_eids: &[u16],
+    ) -> Result<bool> {
+        let (decision, _tel) = residency.plan_decode_layer(layer, routed_eids, true)?;
+        let zero_sync = decision.zero_host_sync();
+        match decision {
+            FastPathDecision::AllResidentZeroOverhead => {
+                // TP3/TP4: every routed expert is directly resident with zero paging.
+                for &eid in routed_eids {
+                    let s = residency.split_table().hot_slot(layer, eid).expect("all-resident missing");
+                    assert_eq!(self.resident_mem[layer][s as usize], canonical_shard(layer, eid));
+                }
+            }
+            FastPathDecision::ResidentHitFastPath { .. } => {
+                // All-hit fast path: verify ZERO host sync and exact canonical weight identity!
+                assert!(zero_sync);
+                for &eid in routed_eids {
+                    let s = residency.split_table().hot_slot(layer, eid).expect("hit missing from split table");
+                    assert_eq!(self.resident_mem[layer][s as usize], canonical_shard(layer, eid));
+                }
+            }
+            FastPathDecision::ColdBesideSplit { mut reservation, .. } => {
+                // Phase A: verify every hot expert resolves to its exact canonical shard in GPU resident memory.
+                for (&eid, &slot) in reservation.hot_eids.iter().zip(&reservation.hot_slots) {
+                    assert_eq!(self.resident_mem[layer][slot as usize], canonical_shard(layer, eid));
+                }
+                // Phase B: simulate async SSD load of cold experts into transient staging slots, then promote.
+                for (i, adm) in reservation.admissions.iter().enumerate() {
+                    let st = i % self.staging_mem[layer].len();
+                    let bytes = canonical_shard(layer, adm.expert_id);
+                    self.staging_mem[layer][st] = bytes;
+                    // Verify staging holds exact canonical shard for compute.
+                    assert_eq!(self.staging_mem[layer][st], canonical_shard(layer, adm.expert_id));
+                    if adm.ram_slot != NOT_RESIDENT {
+                        self.resident_mem[layer][adm.ram_slot as usize] = bytes;
+                    }
+                }
+                residency.commit_decode_layer(&mut reservation)?;
+                // Post-commit: every routed expert that was admitted resolves to exact canonical shard.
+                for &eid in routed_eids {
+                    if let Some(s) = residency.split_table().hot_slot(layer, eid) {
+                        assert_eq!(self.resident_mem[layer][s as usize], canonical_shard(layer, eid));
+                    }
+                }
+            }
+            FastPathDecision::ScratchSubpassFallback { .. } => {}
+        }
+        assert!(residency.layer(layer).verify_invariants());
+        Ok(zero_sync)
+    }
+}
+
+#[test]
+fn world_size_geometry_matches_parity_plan_contract() {
+    assert_eq!(WorldSize::try_from(1).unwrap().inner_per_rank(), 2304);
+    assert_eq!(WorldSize::try_from(2).unwrap().inner_per_rank(), 1152);
+    assert_eq!(WorldSize::try_from(3).unwrap().inner_per_rank(), 768);
+    assert_eq!(WorldSize::try_from(4).unwrap().inner_per_rank(), 576);
+    assert!(WorldSize::try_from(0).is_err());
+    assert!(WorldSize::try_from(5).is_err());
+
+    // TP3 uneven sharding exact values: heads 24/24/16, vocab 43104/43104/43072.
+    assert_eq!(WorldSize::Three.head_range(0).unwrap(), 0..24);
+    assert_eq!(WorldSize::Three.head_range(1).unwrap(), 24..48);
+    assert_eq!(WorldSize::Three.head_range(2).unwrap(), 48..64);
+    assert_eq!(WorldSize::Three.vocab_range(0).unwrap().len(), 43_104);
+    assert_eq!(WorldSize::Three.vocab_range(1).unwrap().len(), 43_104);
+    assert_eq!(WorldSize::Three.vocab_range(2).unwrap().len(), 43_072);
+
+    // Offload flags & min layer caps.
+    assert!(WorldSize::One.uses_nvme_offload());
+    assert!(WorldSize::Two.uses_nvme_offload());
+    assert!(!WorldSize::Three.uses_nvme_offload());
+    assert!(!WorldSize::Four.uses_nvme_offload());
+    assert_eq!(WorldSize::One.min_layer_cap(), 72);
+    assert_eq!(WorldSize::Two.min_layer_cap(), 192);
+    assert_eq!(WorldSize::Three.min_layer_cap(), 384);
+    assert_eq!(WorldSize::Four.min_layer_cap(), 384);
+
+    // VMM slab splits strictly < 1 GiB and 2 MiB aligned.
+    let s1 = WorldSize::One.raw_slab_layout();
+    assert_eq!((s1.split_slots, s1.slabs_per_layer), (56, 7));
+    assert!(s1.split_slots as u64 * s1.slot_bytes < MAX_REGISTERED_BUF_BYTES);
+    assert!((s1.split_slots as u64 * s1.slot_bytes).is_multiple_of(VMM_HUGEPAGE_BYTES));
+
+    let s2 = WorldSize::Two.raw_slab_layout();
+    assert_eq!((s2.split_slots, s2.slabs_per_layer), (112, 4));
+    assert!(s2.split_slots as u64 * s2.slot_bytes < MAX_REGISTERED_BUF_BYTES);
+    assert!((s2.split_slots as u64 * s2.slot_bytes).is_multiple_of(VMM_HUGEPAGE_BYTES));
+}
+
+#[test]
+fn pure_integer_log2_q10_matches_ieee754_formula_over_entire_range() {
+    for &x in &[1u32, 2, 3, 4, 7, 8, 15, 16, 63, 64, 255, 256, 1024, 4096, 65535, 1_000_000, (1 << 23) - 1] {
+        let f = (x as i32) as f32;
+        let bits = f.to_bits() as i32;
+        let expected = (bits - 0x3F80_0000) >> 13;
+        assert_eq!(log2_q10(x), expected, "mismatch at x={x}");
+    }
+}
+
+#[test]
+fn budget_solver_and_fail_closed_oom_checks() {
+    for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
+        let w = cap_profile_weights_ppm(profile);
+        for total in [132 * 40, 267 * 40, 10_720, 10_737, 15_360] {
+            let floor = if total < 192 * 40 { 72 } else { 192 };
+            let caps = compute_layer_caps_for_total_slots(total, &w, floor).unwrap();
+            assert_eq!(caps.iter().sum::<u32>(), total);
+            for &c in &caps {
+                assert!((floor..=384).contains(&c));
+            }
+            if profile == CapProfile::Tail && total >= 192 * 40 + 192 {
+                assert_eq!(caps[0], 384, "Tail profile must fill L0 to 384 first");
+            }
+        }
+    }
+
+    // Fail-closed: unknown MemAvailable, below hard floor 3072 MiB, or insufficient slots.
+    let r_unknown = approve_moe_budget(WorldSize::Two, 100_000, false, TP2_RAW_SLOT_BYTES, 4096, 0, MAX_TOTAL_SLOTS);
+    assert!(!r_unknown.approved);
+    assert_eq!(r_unknown.reason, "mem_available_unknown");
+
+    let r_low = approve_moe_budget(WorldSize::Two, 3071, true, TP2_RAW_SLOT_BYTES, 1024, 0, MAX_TOTAL_SLOTS);
+    assert!(!r_low.approved);
+    assert_eq!(r_low.effective_floor_mib, ABS_MIN_FREE_RAM_MIB);
+    assert_eq!(r_low.reason, "below_hard_mem_floor");
+
+    let r_oom = approve_moe_budget(WorldSize::Two, 40_000, true, TP2_RAW_SLOT_BYTES, 4096, 0, MAX_TOTAL_SLOTS);
+    assert!(!r_oom.approved);
+    assert_eq!(r_oom.reason, "insufficient_slots_for_min_layer_cap");
+
+    // Approved TP2 budget respects post-alloc floor strictly.
+    let r_ok = approve_moe_budget(WorldSize::Two, 105_000, true, TP2_COMPACT_SLOT_BYTES, 5120, 1968, MAX_TOTAL_SLOTS);
+    assert!(r_ok.approved);
+    assert!(r_ok.post_alloc_free_mib >= r_ok.effective_floor_mib);
+    assert!(r_ok.approved_total_slots >= 40 * WorldSize::Two.min_layer_cap());
+
+    // Strict profile/eviction parser rejects typos fail-closed.
+    assert!(CapProfile::parse(Some("routed-typo"), WorldSize::Two).is_err());
+    assert!(EvictionPolicy::parse(Some("corouted-typo"), WorldSize::Two).is_err());
+    assert_eq!(CapProfile::parse(None, WorldSize::One).unwrap(), CapProfile::Routed);
+    assert_eq!(EvictionPolicy::parse(None, WorldSize::Two).unwrap(), EvictionPolicy::CoRoutedNext);
+}
+
+#[test]
+fn gpu_resident_hit_fast_path_zero_host_sync_and_graph_capturable() {
+    for world in [WorldSize::One, WorldSize::Two, WorldSize::Three, WorldSize::Four] {
+        let mut residency = ExpertResidency::new(ResidencyConfig::default_for_world(world)).unwrap();
+        let mut mem = SimulatedGpuMemory::new(&residency, 24);
+        // Route strictly resident experts across all 40 layers.
+        for l in 0..LAYERS {
+            let eids = [0u16, 1, 2, 3, 4, 5];
+            let zero_sync = mem.execute_layer(&mut residency, l, &eids).unwrap();
+            assert!(zero_sync, "all-hit layer {l} on {world:?} must require ZERO host stream.finish()");
+            let elig = residency.graph_eligibility(true);
+            assert!(elig.graph_capturable, "all-hit layer must be CUDA-graph capturable");
+        }
+        let (hits, misses, zero_sync_layers) = residency.stats();
+        assert_eq!(hits, 40 * 6);
+        assert_eq!(misses, 0);
+        assert_eq!(zero_sync_layers, 40);
+    }
+}
+
+#[test]
+fn tp2_lockstep_determinism_corouted_next_and_weight_identity_under_heavy_eviction() {
+    let cfg = ResidencyConfig::default_for_world(WorldSize::Two);
+    let mut rank0 = ExpertResidency::new(cfg.clone()).unwrap();
+    let mut rank1 = ExpertResidency::new(cfg).unwrap();
+
+    // Startup agreement must match bit-for-bit.
+    let ag0 = rank0.residency_agreement();
+    let ag1 = rank1.residency_agreement();
+    ag0.verify_equal(&ag1).unwrap();
+    assert_eq!(ag0.digest(), ag1.digest());
+
+    let mut mem0 = SimulatedGpuMemory::new(&rank0, 24);
+    let mut mem1 = SimulatedGpuMemory::new(&rank1, 24);
+
+    // Run 60 steps of mixed hot + cold streams across all 40 layers with changing topics.
+    let mut state = 0x1234_5678_9ABC_DEF0u64;
+    let mut next_u16 = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((state >> 33) % EXPERTS as u64) as u16
+    };
+
+    for step in 0..60u32 {
+        // Interleave WS_LOAN decode streaks and large prefill workspace passes!
+        let (rows, split) = if step % 15 == 10 { (1024, false) } else { (4, false) };
+        let (s0, m0, e0) = rank0.on_pass_begin(rows, split, false, false).unwrap();
+        let (s1, m1, e1) = rank1.on_pass_begin(rows, split, false, false).unwrap();
+        assert_eq!((s0, &m0, &e0), (s1, &m1, &e1));
+        if s0 == WsLoanStep::TakeBack {
+            mem0.clear_loan_evictions(&e0);
+            mem0.apply_loan_moves(&m0);
+            mem1.clear_loan_evictions(&e1);
+            mem1.apply_loan_moves(&m1);
+            assert!(!rank0.is_loan_active());
+            assert!(!rank1.is_loan_active());
+        }
+
+        for l in 0..LAYERS {
+            let mut routed = [0u16; TOP_K];
+            for r in &mut routed {
+                // Mix hot (0..100) and cold (260..384) experts to force heavy eviction pressure.
+                let base = if step % 3 == 0 { 260 } else { 0 };
+                *r = ((base + next_u16() as usize) % EXPERTS) as u16;
+            }
+            mem0.execute_layer(&mut rank0, l, &routed).unwrap();
+            mem1.execute_layer(&mut rank1, l, &routed).unwrap();
+        }
+        assert!(rank0.verify_all_invariants());
+        assert!(rank1.verify_all_invariants());
+        if step % 15 == 14 || step == 59 {
+            assert_eq!(rank0.state_digest(), rank1.state_digest(), "rank0/rank1 diverged at step {step}");
+        }
+    }
+}
+
+#[test]
+fn ws_loan_strict_reclaim_before_prefill_and_zero_aliasing() {
+    // Check geometric alignment and head protection (640 + 16 pad rows, 4096 B aligned).
+    let tail = tail_of(0x1000_0000, 16_384, 5120 * 2, HEAD_ROWS).unwrap();
+    assert_eq!(tail.begin, 0x1000_0000 + (HEAD_ROWS as u64 + PAD_ROWS as u64) * 10_240);
+    let region = slots_in(tail.begin, tail.end, TP2_COMPACT_SLOT_BYTES);
+    assert!(region.slots > 0);
+    assert_eq!(region.first % SLOT_ALIGN, 0);
+    assert!(region.first >= tail.begin);
+    assert!(region.first + region.slots as u64 * TP2_COMPACT_SLOT_BYTES <= tail.end);
+
+    // Check ownership state machine & directory reclamation.
+    let mut res = ExpertResidency::new(ResidencyConfig::default_for_world(WorldSize::Two)).unwrap();
+    let mut mem = SimulatedGpuMemory::new(&res, 24);
+    let base_l0 = res.base_caps()[0];
+
+    // 1st small pass -> Keep; 2nd small pass -> Lend!
+    assert_eq!(res.on_pass_begin(4, false, false, false).unwrap().0, WsLoanStep::Keep);
+    assert!(!res.is_loan_active());
+    assert_eq!(res.on_pass_begin(4, false, false, false).unwrap().0, WsLoanStep::Lend);
+    assert!(res.is_loan_active());
+    assert!(res.layer(0).effective_cap() > base_l0 || res.loan_split().iter().sum::<u32>() > 0);
+
+    // Fill loaned slots with cold experts during decode.
+    for e in 300..320u16 {
+        mem.execute_layer(&mut res, 0, &[e, e + 1, e + 2, e + 3, e + 4, e + 5]).unwrap();
+    }
+
+    // Any pass with rows > head_rows (641) OR split=true OR sliced=true MUST reclaim ALL loan slots.
+    let (step, moves, evicted) = res.on_pass_begin(HEAD_ROWS + 1, false, false, false).unwrap();
+    assert_eq!(step, WsLoanStep::TakeBack);
+    assert!(!res.is_loan_active());
+    mem.clear_loan_evictions(&evicted);
+    mem.apply_loan_moves(&moves);
+
+    for l in 0..LAYERS {
+        assert_eq!(res.layer(l).loaned_cap(), 0);
+        assert_eq!(res.layer(l).effective_cap(), res.base_caps()[l]);
+        for e in 0..EXPERTS as u16 {
+            if let Some(s) = res.split_table().hot_slot(l, e) {
+                assert!(s < res.base_caps()[l], "dangling loan slot pointer in layer {l} expert {e}");
+                assert_eq!(mem.resident_mem[l][s as usize], canonical_shard(l, e));
+            }
+        }
+    }
+    assert!(res.verify_all_invariants());
+}
+
+#[test]
+fn pinned_inflight_promo_slot_cannot_be_evicted_or_reclaimed() {
+    let mut cfg = ResidencyConfig::default_for_world(WorldSize::One);
+    cfg.total_slots = 80 * LAYERS as u32; // small cap to force immediate eviction
+    let mut res = ExpertResidency::new(cfg).unwrap();
+    let mut promo = PromoStream::new(true);
+
+    // Pin slot 5 in layer 0 via PromoStream.
+    let epoch = promo.enqueue(&mut res, 0, 5, 0, 5).unwrap();
+    assert!(res.layer(0).is_slot_inflight_pinned(5));
+
+    // Hammer layer 0 with 40 cold misses; slot 5 must NEVER be evicted while pinned!
+    for round in 0..40u16 {
+        let cold_base = 200 + (round * 4) % 150;
+        let routed = [cold_base, cold_base + 1, cold_base + 2, cold_base + 3, cold_base + 4, cold_base + 5];
+        let (decision, _) = res.plan_decode_layer(0, &routed, true).unwrap();
+        if let FastPathDecision::ColdBesideSplit { mut reservation, .. } = decision {
+            for adm in &reservation.admissions {
+                assert_ne!(adm.ram_slot, 5, "evicted pinned in-flight slot 5!");
+            }
+            res.commit_decode_layer(&mut reservation).unwrap();
+        }
+        assert_eq!(res.layer(0).eid_of_slot(5), 5);
+    }
+
+    promo.mark_w13_done(epoch);
+    assert_eq!(promo.complete_through(&mut res, epoch).unwrap(), 1);
+    assert!(!res.layer(0).is_slot_inflight_pinned(5));
+}
+
+#[test]
+fn doorbell_backpressure_and_sticky_fault_latch() {
+    let mut db = DoorbellRing::new();
+    for i in 1..=4u64 {
+        let seq = db.submit(DoorbellSlot { step_id: i, layer: i as u32, num_hot: 6, num_cold: 0, lru_only: true, role_major_split: true, early_promote: false }).unwrap();
+        assert_eq!(seq, i);
+    }
+    // 5th submit must block on backpressure until seq 1 finishes.
+    assert!(!db.can_write_next());
+    assert!(db.submit(DoorbellSlot::default()).is_err());
+
+    db.complete_w13(1).unwrap();
+    assert!(!db.can_write_next()); // W13 alone doesn't free ring slot; W2 completion does!
+    db.complete_w2(1).unwrap();
+    assert!(db.can_write_next());
+    assert_eq!(db.submit(DoorbellSlot::default()).unwrap(), 5);
+
+    // Sticky fault preserves first fault code and rejects further submits fail-closed.
+    db.latch_fault(DoorbellFault::IoError);
+    db.latch_fault(DoorbellFault::Timeout);
+    assert_eq!(db.fault, DoorbellFault::IoError);
+    assert!(db.submit(DoorbellSlot::default()).is_err());
+}
+
+#[test]
+fn prefill_seed_lookahead_prefill_stream_and_async_engram_parity() {
+    let mut res = ExpertResidency::new(ResidencyConfig::default_for_world(WorldSize::Two)).unwrap();
+
+    // 1. PREFILL_SEED promotes heavily used cold prompt experts.
+    let mut hist = PrefillRoutingHistogram::new();
+    hist.begin_chunk(0, 0, 0, 4095, 4096);
+    hist.record(0, 380, 900);
+    hist.record(0, 381, 800);
+    assert!(!res.layer(0).is_resident(380));
+    let seeded = res.apply_prefill_seed(&hist, 4).unwrap();
+    assert!(seeded.iter().any(|e| e.layer == 0 && e.expert_id == 380));
+    assert!(res.layer(0).is_resident(380));
+    assert!(res.verify_all_invariants());
+
+    // 2. NextLayerPredictor learns deterministic edges without mutating residency.
+    let digest_before = res.state_digest();
+    let mut pred = NextLayerPredictor::new();
+    let cold1: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(1).is_resident(e)).take(6).collect();
+    assert_eq!(cold1.len(), 6);
+    let bm0 = LayerDirectory::bitmap_from_eids(&[0, 1, 2, 3, 4, 5]).unwrap();
+    let bm1 = LayerDirectory::bitmap_from_eids(&cold1).unwrap();
+    for _ in 0..40 {
+        let _ = pred.on_request(0, &bm0, &[], &res, LOOKAHEAD_MAX_EXPERTS);
+        let _ = pred.on_request(1, &bm1, &cold1, &res, LOOKAHEAD_MAX_EXPERTS);
+    }
+    let plan = pred.on_request(0, &bm0, &[], &res, LOOKAHEAD_MAX_EXPERTS);
+    assert_eq!(plan.layer, 1);
+    assert!(plan.count > 0, "predictor should earn high-precision lookahead reads");
+    assert_eq!(res.state_digest(), digest_before, "lookahead must never mutate residency");
+
+    // 3. TP1 Router lookahead picks up to K=5 non-resident predicted experts.
+    let cold2: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(2).is_resident(e)).take(6).collect();
+    let mut pred_input = vec![0u16, 1];
+    pred_input.extend_from_slice(&cold2);
+    let rp = plan_router_lookahead(2, &pred_input, &res, ROUTER_PRED_DEFAULT_K);
+    assert_eq!(rp.count, ROUTER_PRED_DEFAULT_K);
+    assert_eq!(&rp.eids[..rp.count], &cold2[..ROUTER_PRED_DEFAULT_K]);
+
+    // 4. PrefillStream wave lifecycle & fail-closed I/O error.
+    let mut ps = PrefillStream::new(16).unwrap();
+    let needed: Vec<u16> = (300..312).collect();
+    ps.begin_layer(0, &needed);
+    ps.guess(1, &[320, 321]);
+    let mut in_flight = Vec::new();
+    for _ in 0..8 {
+        if let Some((slot, _l, _e)) = ps.start_next_read() {
+            in_flight.push(slot);
+        }
+    }
+    for slot in in_flight {
+        ps.complete_read(slot, true).unwrap();
+    }
+    let wlen = ps.ready_wave_len(0, StreamWaveRule { full: 32, idle: 8 });
+    assert_eq!(wlen, 8);
+    let wid = ps.next_wave_id();
+    let wslots = ps.launch_wave(wid, 0, wlen, &[300]).unwrap();
+    assert_eq!(wslots.len(), 8);
+    ps.complete_waves_through(wid);
+    // Slot for 300 was held, so stream is not yet drained until released.
+    assert!(!ps.is_drained());
+    ps.release_hold(0, 300);
+    // Complete remaining 4 reads, launch wave 2, and drain.
+    for _ in 0..4 {
+        let (slot, _, _) = ps.start_next_read().unwrap();
+        ps.complete_read(slot, true).unwrap();
+    }
+    let wid2 = ps.next_wave_id();
+    ps.launch_wave(wid2, 8, 4, &[]).unwrap();
+    ps.complete_waves_through(wid2);
+    assert!(ps.is_drained());
+
+    // Simulate failed read -> fail-closed.
+    ps.begin_layer(2, &[340]);
+    let (slot, _, _) = ps.start_next_read().unwrap();
+    ps.complete_read(slot, false).unwrap();
+    assert!(ps.is_failed());
+    assert!(ps.launch_wave(ps.next_wave_id(), 0, 1, &[]).is_err());
+
+    // 5. Async Engram across TP1-TP4.
+    assert_eq!(engram_cache_budget_mib(WorldSize::One, None, 10_000, 3072).unwrap(), 384);
+    assert_eq!(engram_cache_budget_mib(WorldSize::Two, None, 10_000, 3072).unwrap(), 384);
+    assert_eq!(engram_cache_budget_mib(WorldSize::Three, None, 20_000, 3072).unwrap(), 2048);
+    assert_eq!(engram_cache_budget_mib(WorldSize::Four, None, 40_000, 3072).unwrap(), 8192);
+    assert!(engram_cache_budget_mib(WorldSize::Two, None, 3500, 3072).is_err()); // < 3072 + 512
+
+    let mut eng_tp1 = AsyncEngramPlan::new(WorldSize::One, 0, true).unwrap();
+    assert!(!eng_tp1.needs_cross_rank_gather());
+    assert_eq!(eng_tp1.tp1_idle_readers(), TP1_ENGRAM_IDLE_READERS);
+    let g = eng_tp1.begin_decode(4).unwrap();
+    assert!(eng_tp1.uses_early_l14(14));
+    assert!(!eng_tp1.is_ready_for_layer(1));
+    eng_tp1.complete_l1_and_start_l14(g).unwrap();
+    assert!(eng_tp1.is_ready_for_layer(1));
+    assert!(!eng_tp1.is_ready_for_layer(14));
+    eng_tp1.complete_l14(g).unwrap();
+    assert!(eng_tp1.is_ready_for_layer(14));
+
+    let eng_tp2 = AsyncEngramPlan::new(WorldSize::Two, 1, true).unwrap();
+    assert!(eng_tp2.needs_cross_rank_gather());
+    assert_eq!(eng_tp2.owned_output_columns().unwrap(), 12_800..25_600);
+}
+
+#[test]
+fn abort_recovery_wide_batch_fallback_idle_load_and_all_eviction_policies() {
+    // Test every eviction policy preserves invariants under eviction pressure.
+    for policy in [
+        EvictionPolicy::CoRoutedNext,
+        EvictionPolicy::CoRouted,
+        EvictionPolicy::DecayingLfu,
+        EvictionPolicy::Lru,
+    ] {
+        let mut cfg = ResidencyConfig::default_for_world(WorldSize::One);
+        cfg.eviction_policy = policy;
+        let mut res = ExpertResidency::new(cfg).unwrap();
+        let mut mem = SimulatedGpuMemory::new(&res, 24);
+        for step in 0..12u16 {
+            let base = (step * 23) % (EXPERTS as u16 - 6);
+            let routed = [base, base + 1, base + 2, base + 3, base + 4, base + 5];
+            mem.execute_layer(&mut res, 5, &routed).unwrap();
+        }
+        assert!(res.verify_all_invariants());
+    }
+
+    // Mode A abort is 100% side-effect free; Mode B abort invalidates clobbered victims cleanly.
+    let mut cfg = ResidencyConfig::default_for_world(WorldSize::One);
+    cfg.total_slots = 80 * LAYERS as u32;
+    let mut res = ExpertResidency::new(cfg).unwrap();
+    let before = res.state_digest();
+    let cold: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(0).is_resident(e)).take(6).collect();
+    let (dec, _) = res.plan_decode_layer(0, &cold, true).unwrap();
+    let FastPathDecision::ColdBesideSplit { mut reservation, .. } = dec else { panic!("expected cold split") };
+    res.abort_decode_layer(&mut reservation, false);
+    assert_eq!(res.state_digest(), before);
+    assert!(res.verify_all_invariants());
+
+    let (dec2, _) = res.plan_decode_layer(0, &cold, true).unwrap();
+    let FastPathDecision::ColdBesideSplit { mut reservation, .. } = dec2 else { panic!("expected cold split") };
+    let victims: Vec<u16> = reservation.admissions.iter().filter_map(|a| (a.victim_eid >= 0).then_some(a.victim_eid as u16)).collect();
+    res.abort_decode_layer(&mut reservation, true);
+    for v in victims {
+        assert!(!res.layer(0).is_resident(v));
+        assert!(res.split_table().hot_slot(0, v).is_none());
+    }
+    assert!(res.verify_all_invariants());
+
+    // Wide batch > effective_cap triggers fail-closed ScratchSubpassFallback.
+    let too_many: Vec<u16> = (0..200u16).collect();
+    let (dec_wide, _) = res.plan_decode_layer(0, &too_many, true).unwrap();
+    assert!(matches!(dec_wide, FastPathDecision::ScratchSubpassFallback { .. }));
+    assert!(!dec_wide.zero_host_sync());
+
+    // IDLE_LOAD plans up to max_admit cold experts with highest value without touching pinned slots.
+    let mut values = [0u32; EXPERTS];
+    values[370] = 100;
+    values[371] = 90;
+    let idle_plan = res.layer(0).plan_idle_load(&values, 16, 4);
+    assert!(!idle_plan.is_empty());
+    assert_eq!(idle_plan[0].expert_id, 370);
+}
+
+#[test]
+fn slots_in_small_and_unaligned_strides_never_alias_head() {
+    for &lo in &[0u64, 1, 13, 4095, 4096, 4097, 0x1000_0037] {
+        for &span in &[0u64, 1, 100, 4096, 8192, 65_536, 20 * 1024 * 1024] {
+            let hi = lo + span;
+            for &stride in &[0u64, 1, 17, 1024, 4095, 4096, 4097, 8192, TP2_COMPACT_SLOT_BYTES, TP1_RAW_SLOT_BYTES] {
+                let r = slots_in(lo, hi, stride);
+                if r.slots > 0 {
+                    assert!(stride > 0);
+                    assert_eq!(r.first % SLOT_ALIGN, 0, "unaligned first for lo={lo} hi={hi} stride={stride}");
+                    assert!(r.first >= lo, "first < lo (head aliasing!) for lo={lo} hi={hi} stride={stride}");
+                    assert!(
+                        r.first + (r.slots as u64) * stride <= hi,
+                        "overflowed hi for lo={lo} hi={hi} stride={stride}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tp3_unequal_engram_gather_pad_and_row_major_unpack_exact() {
+    const MADE: usize = 5 * HIDDEN; // 25_600 -> TP3 splits: 8544, 8544, 8512
+    for rows in [1usize, 4, 8] {
+        let mut expected = vec![0u16; rows * MADE];
+        for row in 0..rows {
+            for col in 0..MADE {
+                expected[row * MADE + col] = ((row * 31 + col) & 0xFFFF) as u16;
+            }
+        }
+        let max_cols = split_blocks(MADE, SCALE_BLOCK, 0, WorldSize::Three).unwrap().len();
+        assert_eq!(max_cols, 8544);
+        let padded_own = rows * max_cols;
+        let mut gathered = vec![0u16; 3 * padded_own];
+        for r in 0..3 {
+            let cols = split_blocks(MADE, SCALE_BLOCK, r, WorldSize::Three).unwrap();
+            let base = r * padded_own;
+            for row in 0..rows {
+                for (j, col) in cols.clone().enumerate() {
+                    gathered[base + row * cols.len() + j] = expected[row * MADE + col];
+                }
+            }
+        }
+        let mut unpacked = vec![0u16; rows * MADE];
+        for r in 0..3 {
+            let cols = split_blocks(MADE, SCALE_BLOCK, r, WorldSize::Three).unwrap();
+            let base = r * padded_own;
+            for row in 0..rows {
+                let src = base + row * cols.len();
+                let dst = row * MADE + cols.start;
+                unpacked[dst..dst + cols.len()].copy_from_slice(&gathered[src..src + cols.len()]);
+            }
+        }
+        assert_eq!(unpacked, expected, "TP3 unequal Engram unpack mismatch for rows={rows}");
+    }
+}

@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 //! The kernel's queues for reads, `io_uring`, without a library: `init_ring_locked` and `close_ring_locked` of
 //! `RawUringEngramReader`.
 //!
@@ -5,10 +6,17 @@
 
 use crate::memory::Memory;
 use crate::rules::Answer;
+#[cfg(target_os = "linux")]
 use std::ffi::c_void;
 use std::io::{Error, ErrorKind, Result};
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(not(target_os = "linux"))]
+use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
 use std::ptr::{NonNull, null, null_mut};
+#[cfg(not(target_os = "linux"))]
+use std::ptr::{NonNull, null_mut};
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::time::Duration;
@@ -71,9 +79,12 @@ unsafe impl Send for Shared {}
 impl Shared {
     fn new(fd: &OwnedFd, bytes: usize, at: i64) -> Result<Self> {
         let access = libc::PROT_READ | libc::PROT_WRITE;
+        #[cfg(target_os = "linux")]
+        let flags = libc::MAP_SHARED | libc::MAP_POPULATE;
+        #[cfg(not(target_os = "linux"))]
+        let flags = libc::MAP_SHARED;
         // SAFETY: this asks for a new mapping wherever there is room, so it replaces nothing.
-        let start =
-            unsafe { libc::mmap(null_mut(), bytes, access, libc::MAP_SHARED | libc::MAP_POPULATE, fd.as_raw_fd(), at) };
+        let start = unsafe { libc::mmap(null_mut(), bytes, access, flags, fd.as_raw_fd(), at) };
         if start == libc::MAP_FAILED {
             return Err(Error::last_os_error());
         }
@@ -122,28 +133,36 @@ pub struct Uring {
 impl Uring {
     /// Fails if the kernel has no `io_uring`, if it doesn't let the program use it, or if it is too old.
     pub fn new(entries: u32) -> Result<Self> {
-        let mut found = Parameters::default();
-        // SAFETY: the kernel writes a `struct io_uring_params` there, and nothing else.
-        let fd = unsafe { libc::syscall(libc::SYS_io_uring_setup, entries, &raw mut found) };
-        if fd < 0 {
-            return Err(Error::last_os_error());
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = entries;
+            Err(Error::from_raw_os_error(libc::ENOSYS))
         }
-        // SAFETY: the descriptor is new, so nobody else owns it.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        if found.features & NEEDED != NEEDED {
-            return Err(ErrorKind::Unsupported.into());
+        #[cfg(target_os = "linux")]
+        {
+            let mut found = Parameters::default();
+            // SAFETY: the kernel writes a `struct io_uring_params` there, and nothing else.
+            let fd = unsafe { libc::syscall(libc::SYS_io_uring_setup, entries, &raw mut found) };
+            if fd < 0 {
+                return Err(Error::last_os_error());
+            }
+            // SAFETY: the descriptor is new, so nobody else owns it.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+            if found.features & NEEDED != NEEDED {
+                return Err(ErrorKind::Unsupported.into());
+            }
+            let bytes = (found.asked[NUMBERS] as usize + 4 * found.entries as usize)
+                .max(found.answered[ANSWERS] as usize + 4 * (ANSWER * found.answers) as usize);
+            let queues = Shared::new(&fd, bytes, 0)?;
+            let requests = Shared::new(&fd, 4 * (REQUEST * found.entries) as usize, REQUESTS_AT)?;
+            let (mut asked, mut answered) = (found.asked.map(|at| at / 4), found.answered.map(|at| at / 4));
+            // These two never change, so the words here are the masks themselves.
+            for places in [&mut asked, &mut answered] {
+                places[MASK] = queues.word(places[MASK]).load(Relaxed);
+            }
+            let tail = queues.word(asked[TAIL]).load(Relaxed);
+            Ok(Self { fd, queues, requests, asked, answered, entries: found.entries, tail })
         }
-        let bytes = (found.asked[NUMBERS] as usize + 4 * found.entries as usize)
-            .max(found.answered[ANSWERS] as usize + 4 * (ANSWER * found.answers) as usize);
-        let queues = Shared::new(&fd, bytes, 0)?;
-        let requests = Shared::new(&fd, 4 * (REQUEST * found.entries) as usize, REQUESTS_AT)?;
-        let (mut asked, mut answered) = (found.asked.map(|at| at / 4), found.answered.map(|at| at / 4));
-        // These two never change, so the words here are the masks themselves.
-        for places in [&mut asked, &mut answered] {
-            places[MASK] = queues.word(places[MASK]).load(Relaxed);
-        }
-        let tail = queues.word(asked[TAIL]).load(Relaxed);
-        Ok(Self { fd, queues, requests, asked, answered, entries: found.entries, tail })
     }
 
     /// How many requests may wait for the kernel.
@@ -157,16 +176,24 @@ impl Uring {
     ///
     /// The buffers live until this value is gone, and until all reads into them have been answered.
     pub unsafe fn register(&self, buffers: &[&dyn Memory]) -> Result<()> {
-        let parts = buffers
-            .iter()
-            .map(|memory| libc::iovec { iov_base: memory.start().cast::<c_void>(), iov_len: memory.len() });
-        let parts: Vec<_> = parts.collect();
-        let fd = self.fd.as_raw_fd();
-        // SAFETY: `parts` is a list of so many buffers. The kernel copies it, and only takes note of the buffers.
-        let failed = unsafe {
-            libc::syscall(libc::SYS_io_uring_register, fd, REGISTER_BUFFERS, parts.as_ptr(), parts.len() as u32)
-        };
-        if failed < 0 { Err(Error::last_os_error()) } else { Ok(()) }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = buffers;
+            return Err(Error::from_raw_os_error(libc::ENOSYS));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let parts = buffers
+                .iter()
+                .map(|memory| libc::iovec { iov_base: memory.start().cast::<c_void>(), iov_len: memory.len() });
+            let parts: Vec<_> = parts.collect();
+            let fd = self.fd.as_raw_fd();
+            // SAFETY: `parts` is a list of so many buffers. The kernel copies it, and only takes note of the buffers.
+            let failed = unsafe {
+                libc::syscall(libc::SYS_io_uring_register, fd, REGISTER_BUFFERS, parts.as_ptr(), parts.len() as u32)
+            };
+            if failed < 0 { Err(Error::last_os_error()) } else { Ok(()) }
+        }
     }
 
     /// Writes a request into the queue. The kernel doesn't see it before `publish`. False if there is no room.
@@ -224,15 +251,24 @@ impl Uring {
     /// Hands `count` requests to the kernel, and waits until there are `answers` answers, or until the time is up.
     /// Returns how many it took.
     pub fn enter(&self, count: u32, answers: u32, look: bool, time: Duration) -> Result<u32> {
-        let time = libc::timespec { tv_sec: time.as_secs() as i64, tv_nsec: i64::from(time.subsec_nanos()) };
-        let until = Until { signals: 0, signals_len: 8, least_wait: 0, time: &raw const time };
-        let flags = if answers > 0 { GET_ANSWERS | WITH_TIME } else { u32::from(look) * GET_ANSWERS };
-        let (until, len) = if answers > 0 { (&raw const until, size_of::<Until>()) } else { (null(), 0) };
-        // SAFETY: with `WITH_TIME` the last two arguments are a `struct io_uring_getevents_arg` and its size, and both
-        // it and the time live until the call returns. Else they are no set of signals.
-        let taken =
-            unsafe { libc::syscall(libc::SYS_io_uring_enter, self.fd.as_raw_fd(), count, answers, flags, until, len) };
-        if taken < 0 { Err(Error::last_os_error()) } else { Ok(taken as u32) }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (count, answers, look, time);
+            return Err(Error::from_raw_os_error(libc::ENOSYS));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let time = libc::timespec { tv_sec: time.as_secs() as i64, tv_nsec: i64::from(time.subsec_nanos()) };
+            let until = Until { signals: 0, signals_len: 8, least_wait: 0, time: &raw const time };
+            let flags = if answers > 0 { GET_ANSWERS | WITH_TIME } else { u32::from(look) * GET_ANSWERS };
+            let (until, len) = if answers > 0 { (&raw const until, size_of::<Until>()) } else { (null(), 0) };
+            // SAFETY: with `WITH_TIME` the last two arguments are a `struct io_uring_getevents_arg` and its size, and both
+            // it and the time live until the call returns. Else they are no set of signals.
+            let taken = unsafe {
+                libc::syscall(libc::SYS_io_uring_enter, self.fd.as_raw_fd(), count, answers, flags, until, len)
+            };
+            if taken < 0 { Err(Error::last_os_error()) } else { Ok(taken as u32) }
+        }
     }
 
     /// The next answer, if there is one.

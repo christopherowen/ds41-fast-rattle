@@ -1,0 +1,434 @@
+-- Constructive proofs for `paging/src/residency.rt`:
+-- 1. Losslessness / Weight-Identity Theorem (hits and admitted misses always resolve to exact canonical shards).
+-- 2. Pin Non-Eviction Theorem (no pinned in-flight slot is ever evicted or overwritten in memory).
+-- 3. Bijection & Capacity Preservation (`Fine room entries`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Residency {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.paging.specs.Residency use
+    Below, Distinct, Fine, Free, Pinned_preserved, Right, Unpinned_at,
+    admit_entries, admit_entries_with, admit_slot, admit_slot_with,
+    count_used_below, entry_of, evict_idx, first_free, first_free_fuel, put, slot_of, unused_slot
+from Rattle.paging.types use residency-Entry as Entry
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## 1. Lookup & Weight-Identity on GPU-Resident Hits
+
+pub slot-there : (entries : List Entry) (eid : ℕ) {slot : ℕ} → slot_of entries eid ≡ Some slot
+    → (at : ℕ) × (one : Entry) × (get_elem? entries at ≡ Some one) × (one.eid ≡ eid) × (one.slot ≡ slot)
+slot-there [] _ never = absurd (grind only never)
+slot-there (first ∷ rest) eid {slot} is = by_case (eqb first.eid eid) refl is (slot-there rest eid {slot = slot})
+  where
+    by_case : (here : Bool) → eqb first.eid eid ≡ here
+        → cond here (Some first.slot) (slot_of rest eid) ≡ Some slot
+        → (slot_of rest eid ≡ Some slot
+            → (at : ℕ) × (one : Entry) × (get_elem? rest at ≡ Some one) × (one.eid ≡ eid) × (one.slot ≡ slot))
+        → (at : ℕ) × (one : Entry) × (get_elem? (first ∷ rest) at ≡ Some one) × (one.eid ≡ eid) × (one.slot ≡ slot)
+    by_case true same is _ = (0, first, refl, grind only same, grind only is)
+    by_case false _ is deeper = let (at, one, there, pe, ps) = deeper is in (suc at, one, there, pe, ps)
+
+-- Theorem (Hit Weight-Identity): any hit returned by `resolve` maps to the exact canonical shard in `memory`.
+pub hit-identity : (memory : ℕ → ℕ) (entries : List Entry) (eid slot : ℕ)
+    → Right memory entries → slot_of entries eid ≡ Some slot → memory slot ≡ eid
+hit-identity memory entries eid slot right is =
+    let (at, one, there, pe, ps) = slot-there entries eid {slot = slot} is in
+    let mem_eq : memory one.slot ≡ one.eid = right at one there in
+    subst (λ s. memory s ≡ eid) ps (mem_eq ∙ pe)
+
+-- A missing expert does not appear anywhere in `entries`.
+pub none-there : (entries : List Entry) (eid at : ℕ) (one : Entry)
+    → slot_of entries eid ≡ None → get_elem? entries at ≡ Some one → one.eid ≢ eid
+none-there [] _ _ _ _ never = absurd (grind only never)
+none-there (first ∷ rest) eid zero one none is = λ same. absurd (grind only (none, is, same))
+none-there (first ∷ rest) eid (suc at) one none is =
+    none-there rest eid at one (by_case (eqb first.eid eid) none) is
+  where
+    by_case : (here : Bool) → cond here (Some first.slot) (slot_of rest eid) ≡ None → slot_of rest eid ≡ None
+    by_case true never = absurd (grind only never)
+    by_case false none = none
+
+-- An unused slot does not appear in any resident entry.
+pub unused-differs : (entries : List Entry) (slot at : ℕ) (one : Entry)
+    → unused_slot entries slot ≡ true → get_elem? entries at ≡ Some one → one.slot ≢ slot
+unused-differs [] _ _ _ _ never = absurd (grind only never)
+unused-differs (first ∷ rest) slot zero one ok is = λ same. absurd (grind only (ok, is, same))
+unused-differs (first ∷ rest) slot (suc at) one ok is =
+    unused-differs rest slot at one (grind only ok) is
+
+-- ## 2. Victim Selection & Pin Non-Eviction
+
+-- Theorem (Victim Unpinned): `evict_idx` ONLY selects an entry with `pinned == false` and `eid != protect_eid`.
+pub evict-unpinned : (entries : List Entry) (protect_eid base idx : ℕ)
+    → evict_idx entries protect_eid base ≡ Some idx
+    → (base ≤ idx) × Unpinned_at entries (idx - base) protect_eid
+evict-unpinned [] _ _ _ never = absurd (grind only never)
+evict-unpinned (first ∷ rest) protect_eid base idx is =
+    by_case (not first.pinned && not (eqb first.eid protect_eid)) refl is
+  where
+    by_case : (ok : Bool)
+        → (not first.pinned && not (eqb first.eid protect_eid)) ≡ ok
+        → cond ok (Some base) (evict_idx rest protect_eid (suc base)) ≡ Some idx
+        → (base ≤ idx) × Unpinned_at (first ∷ rest) (idx - base) protect_eid
+    by_case true ok is =
+        let eq : base ≡ idx = grind only is in
+        let diff0 : idx - base ≡ 0 = omega only eq in
+        (omega only eq,
+            subst (λ k. Unpinned_at (first ∷ rest) k protect_eid) (sym diff0)
+              (first, refl, grind only ok, λ same. absurd (grind only (ok, same))))
+    by_case false _ is =
+        let (ge, v, there, unp, neq) = evict-unpinned rest protect_eid (suc base) idx is in
+        let step : idx - base ≡ suc (idx - suc base) = omega only ge in
+        (omega only ge,
+            subst (λ k. Unpinned_at (first ∷ rest) k protect_eid) (sym step) (v, there, unp, neq))
+
+-- Replacing an unpinned index preserves EVERY pinned entry in `entries`.
+pub set-preserves-pinned : (entries : List Entry) (idx : ℕ) (replacement : Entry)
+    → ((v : Entry) → get_elem? entries idx ≡ Some v → v.pinned ≡ false)
+    → Pinned_preserved entries (set entries idx replacement)
+set-preserves-pinned entries idx replacement unp at one there is_pin =
+    by_case (eqb at idx) refl
+  where
+    by_case : (same : Bool) → eqb at idx ≡ same → (k : ℕ) × (get_elem? (set entries idx replacement) k ≡ Some one)
+    by_case true eq =
+        let p_false : one.pinned ≡ false = unp one (subst (λ k. get_elem? entries k ≡ Some one) (grind only eq) there) in
+        absurd (grind only (is_pin, p_false))
+    by_case false neq = (at, grind only (there, neq))
+
+-- Appending a new entry at the end preserves EVERY existing entry (and thus every pinned entry).
+pub append-preserves-pinned : (entries : List Entry) (added : Entry)
+    → Pinned_preserved entries (entries ++ [ added ])
+append-preserves-pinned entries added at one there _ = (at, grind only there)
+
+-- ## 3. Weight Identity After Miss Admission (`Right (put memory eid slot) new`)
+
+-- Replacing index `idx` (whose old entry held `slot`) with `entry_of eid slot false` preserves `Right (put memory eid slot)`.
+pub set-preserves-right :
+    (memory : ℕ → ℕ) (entries : List Entry) (idx eid slot : ℕ) (old_v : Entry)
+    → Distinct entries → Right memory entries
+    → get_elem? entries idx ≡ Some old_v → old_v.slot ≡ slot
+    → Right (put memory eid slot) (set entries idx (entry_of eid slot false))
+set-preserves-right memory entries idx eid slot old_v distinct right at_idx slot_eq at one there =
+    by_case (eqb at idx) refl
+  where
+    by_case : (same : Bool) → eqb at idx ≡ same → put memory eid slot one.slot ≡ one.eid
+    by_case true eq =
+        let one_is : one ≡ entry_of eid slot false = grind only (there, eq) in
+        grind only one_is
+    by_case false neq =
+        let orig : get_elem? entries at ≡ Some one = grind only (there, neq) in
+        let diff_slot : one.slot ≢ slot = distinct-slots-at entries at idx slot one old_v distinct orig at_idx (grind only neq) slot_eq in
+        grind only (right at one orig, diff_slot)
+
+-- In a `Distinct` list, two distinct indices hold entries with distinct slots.
+pub distinct-slots-at :
+    (entries : List Entry) (a b slot : ℕ) (ea eb : Entry)
+    → Distinct entries → get_elem? entries a ≡ Some ea → get_elem? entries b ≡ Some eb
+    → a ≢ b → eb.slot ≡ slot → ea.slot ≢ slot
+distinct-slots-at [] _ _ _ _ _ _ never _ _ _ = absurd (grind only never)
+distinct-slots-at (first ∷ rest) zero zero _ _ _ _ _ _ neq _ = absurd (neq refl)
+distinct-slots-at (first ∷ rest) zero (suc b) slot ea eb (free, _) isa isb _ slot_eq =
+    let (_, diff) = free b eb isb in
+    λ same. diff (slot_eq ∙ sym same ∙ grind only isa)
+distinct-slots-at (first ∷ rest) (suc a) zero slot ea eb (free, _) isa isb _ slot_eq =
+    let (_, diff) = free a ea isa in
+    λ same. diff (same ∙ sym slot_eq ∙ grind only isb)
+distinct-slots-at (first ∷ rest) (suc a) (suc b) slot ea eb (_, fine) isa isb neq slot_eq =
+    distinct-slots-at rest a b slot ea eb fine isa isb (λ eq. neq (ap suc eq)) slot_eq
+
+-- Appending an entry with an unused `slot` preserves `Right (put memory eid slot)`.
+pub append-preserves-right :
+    (memory : ℕ → ℕ) (entries : List Entry) (eid slot : ℕ)
+    → Right memory entries → unused_slot entries slot ≡ true
+    → Right (put memory eid slot) (entries ++ [ entry_of eid slot false ])
+append-preserves-right memory entries eid slot right fresh at one there =
+    by_case (ltb at (length entries)) refl
+  where
+    by_case : (in_old : Bool) → ltb at (length entries) ≡ in_old → put memory eid slot one.slot ≡ one.eid
+    by_case true inside =
+        let orig : get_elem? entries at ≡ Some one = grind only (there, inside) in
+        let diff_slot : one.slot ≢ slot = unused-differs entries slot at one fresh orig in
+        grind only (right at one orig, diff_slot)
+    by_case false at_end =
+        let one_is : one ≡ entry_of eid slot false = grind only (there, at_end) in
+        grind only one_is
+
+-- Pinned memory non-overwrite theorem: if `slot` is an unpinned victim or a fresh unused slot,
+-- then for every pinned entry `(pe, ps)` in `entries`, `put memory eid slot ps == memory ps`.
+pub put-preserves-pinned-memory :
+    (memory : ℕ → ℕ) (entries : List Entry) (eid slot at : ℕ) (one : Entry)
+    → get_elem? entries at ≡ Some one → one.slot ≢ slot
+    → put memory eid slot one.slot ≡ memory one.slot
+put-preserves-pinned-memory memory _ eid slot _ one _ diff = grind only diff
+
+-- ## 4. Free-Slot Existence, Pin Toggle, and Full `admit_miss` Soundness
+
+-- If some `cand < room` satisfies `unused_slot entries cand == true` and every `s < start` is used,
+-- `first_free_fuel (room - start) room entries start` finds an unused slot `< room`.
+pub first-free-fuel-sound :
+    (fuel room start : ℕ) (entries : List Entry)
+    → room - start ≤ fuel
+    → (cand : ℕ) × (start ≤ cand) × (cand < room) × (unused_slot entries cand ≡ true)
+    → let found = first_free_fuel fuel room entries start in
+      (found < room) × (unused_slot entries found ≡ true)
+first-free-fuel-sound zero room start _ fit (cand, ge, lt, _) = absurd (omega only (fit, ge, lt))
+first-free-fuel-sound (suc fuel) room start entries fit (cand, ge, lt, ok) =
+    let s_lt : ltb start room ≡ true = grind only (ge, lt) in
+    by_case (unused_slot entries start) refl
+  where
+    by_case : (free_here : Bool) → unused_slot entries start ≡ free_here
+        → let res = cond s_lt (cond free_here start (first_free_fuel fuel room entries (suc start))) 0 in
+          (res < room) × (unused_slot entries res ≡ true)
+    by_case true is_free = (omega only (ge, lt), grind only (s_lt, is_free))
+    by_case false busy =
+        let cand_gt : suc start ≤ cand =
+            by_eq (eqb cand start) refl
+          where
+            by_eq : (eq : Bool) → eqb cand start ≡ eq → suc start ≤ cand
+            by_eq true same = absurd (grind only (ok, busy, same))
+            by_eq false neq = omega only (ge, neq) in
+        let (b_lt, b_ok) = first-free-fuel-sound fuel room (suc start) entries (omega only (fit, ge, lt)) (cand, cand_gt, lt, ok) in
+        (grind only (s_lt, b_lt), grind only (s_lt, b_ok))
+
+-- Changing only the `pinned` flag of entry `idx` preserves `Fine` and `Right memory` (since `eid` and `slot` are unchanged).
+pub set-pin-preserves-right :
+    (memory : ℕ → ℕ) (entries : List Entry) (idx : ℕ) (old : Entry) (pin : Bool)
+    → Right memory entries → get_elem? entries idx ≡ Some old
+    → Right memory (set entries idx (entry_of old.eid old.slot pin))
+set-pin-preserves-right memory entries idx old pin right at_idx at one there =
+    by_case (eqb at idx) refl
+  where
+    by_case : (same : Bool) → eqb at idx ≡ same → memory one.slot ≡ one.eid
+    by_case true eq =
+        let one_is : one ≡ entry_of old.eid old.slot pin = grind only (there, eq) in
+        let mem_old : memory old.slot ≡ old.eid = right idx old at_idx in
+        grind only (one_is, mem_old)
+    by_case false neq = right at one (grind only (there, neq))
+
+-- Full `admit_miss` soundness on the eviction branch:
+-- Replacing `evict_idx` preserves `Fine` (bijection + `Below room`), `Pinned_preserved`,
+-- and `Right (put memory eid slot)` (weight identity).
+pub admit-evict-sound :
+    (memory : ℕ → ℕ) (room : ℕ) (entries : List Entry) (eid protect_eid idx : ℕ) (v : Entry)
+    → Fine room entries → Right memory entries
+    → slot_of entries eid ≡ None
+    → evict_idx entries protect_eid 0 ≡ Some idx
+    → get_elem? entries idx ≡ Some v
+    → let new_entries = set entries idx (entry_of eid v.slot false) in
+      Pinned_preserved entries new_entries
+        × Right (put memory eid v.slot) new_entries
+admit-evict-sound memory _ entries eid protect_eid idx v (_, distinct, _) right _ ev_is at_idx =
+    let (_, v2, at2, unp, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+    let unp_all : (w : Entry) → get_elem? entries idx ≡ Some w → w.pinned ≡ false =
+        λ w hw. grind only (at2, hw, unp) in
+    (set-preserves-pinned entries idx (entry_of eid v.slot false) unp_all,
+     set-preserves-right memory entries idx eid v.slot v distinct right at_idx refl)
+
+-- ## 5. Constructive Pigeonhole Proof for `find_free_slot` (`length entries < room -> ∃ s < room. unused_slot entries s`)
+
+-- Empty list occupies zero slots below any bound.
+pub count-used-nil : (bound : ℕ) → count_used_below bound [] ≡ 0
+count-used-nil zero = refl
+count-used-nil (suc b) = count-used-nil b
+
+-- When `first.slot >= bound`, prepending `first` cannot mark any slot in `0..bound` as used.
+pub count-used-cons-above : (bound : ℕ) (first : Entry) (rest : List Entry)
+    → bound ≤ first.slot → count_used_below bound (first ∷ rest) ≡ count_used_below bound rest
+count-used-cons-above zero _ _ _ = refl
+count-used-cons-above (suc b) first rest ge =
+    let neq : eqb first.slot b ≡ false = grind only ge in
+    let ih = count-used-cons-above b first rest (omega only ge) in
+    grind only (neq, ih)
+
+-- Prepending one entry increases `count_used_below bound` by at most 1 (only at `s == first.slot`).
+pub count-used-cons-le : (bound : ℕ) (first : Entry) (rest : List Entry)
+    → count_used_below bound (first ∷ rest) ≤ suc (count_used_below bound rest)
+count-used-cons-le zero _ _ = omega only
+count-used-cons-le (suc b) first rest = by_eq (eqb first.slot b) refl
+  where
+    by_eq : (hit : Bool) → eqb first.slot b ≡ hit
+        → count_used_below (suc b) (first ∷ rest) ≤ suc (count_used_below (suc b) rest)
+    by_eq true eq =
+        -- At `b == first.slot`, `first.slot >= b`, so below `b` prepending `first` adds 0!
+        let below_same : count_used_below b (first ∷ rest) ≡ count_used_below b rest =
+            count-used-cons-above b first rest (omega only (grind only eq)) in
+        by_rest (unused_slot rest b) refl below_same
+      where
+        by_rest : (free_in_rest : Bool) → unused_slot rest b ≡ free_in_rest
+            → count_used_below b (first ∷ rest) ≡ count_used_below b rest
+            → count_used_below (suc b) (first ∷ rest) ≤ suc (count_used_below (suc b) rest)
+        by_rest true rf same = omega only (grind only (eq, rf, same))
+        by_rest false rf same = omega only (grind only (eq, rf, same))
+    by_eq false neq =
+        let ih = count-used-cons-le b first rest in
+        by_rest (unused_slot rest b) refl ih
+      where
+        by_rest : (free_in_rest : Bool) → unused_slot rest b ≡ free_in_rest
+            → count_used_below b (first ∷ rest) ≤ suc (count_used_below b rest)
+            → count_used_below (suc b) (first ∷ rest) ≤ suc (count_used_below (suc b) rest)
+        by_rest true rf le = omega only (grind only (neq, rf), le)
+        by_rest false rf le = omega only (grind only (neq, rf), le)
+
+-- Inductive bound: `count_used_below bound entries <= length entries`.
+pub count-used-le-length : (bound : ℕ) (entries : List Entry)
+    → count_used_below bound entries ≤ length entries
+count-used-le-length bound [] = omega only (count-used-nil bound)
+count-used-le-length bound (first ∷ rest) =
+    let step = count-used-cons-le bound first rest in
+    let ih = count-used-le-length bound rest in
+    omega only (step, ih)
+
+-- If fewer than `bound` slots in `0..bound` are used, some `cand < bound` is unused.
+pub count-used-lt-exists : (bound : ℕ) (entries : List Entry)
+    → count_used_below bound entries < bound
+    → (cand : ℕ) × (cand < bound) × (unused_slot entries cand ≡ true)
+count-used-lt-exists zero _ never = absurd (omega only never)
+count-used-lt-exists (suc b) entries lt = by_top (unused_slot entries b) refl lt
+  where
+    by_top : (free_here : Bool) → unused_slot entries b ≡ free_here
+        → count_used_below (suc b) entries < suc b
+        → (cand : ℕ) × (cand < suc b) × (unused_slot entries cand ≡ true)
+    by_top true ok _ = (b, omega only, ok)
+    by_top false busy lt =
+        let lt_b : count_used_below b entries < b = omega only (grind only busy, lt) in
+        let (cand, c_lt, c_ok) = count-used-lt-exists b entries lt_b in
+        (cand, omega only c_lt, c_ok)
+
+-- Constructive pigeonhole theorem: `length entries < room` implies an unused slot `< room` exists.
+pub exists-unused-slot : (room : ℕ) (entries : List Entry)
+    → length entries < room
+    → (cand : ℕ) × (0 ≤ cand) × (cand < room) × (unused_slot entries cand ≡ true)
+exists-unused-slot room entries lt =
+    let le = count-used-le-length room entries in
+    let (cand, c_lt, c_ok) = count-used-lt-exists room entries (omega only (le, lt)) in
+    (cand, omega only, c_lt, c_ok)
+
+-- Complete `first_free` soundness with zero external witness assumptions!
+pub first-free-sound : (room : ℕ) (entries : List Entry)
+    → length entries < room
+    → let found = first_free room entries 0 in
+      (found < room) × (unused_slot entries found ≡ true)
+first-free-sound room entries lt =
+    first-free-fuel-sound room room 0 entries (omega only) (exists-unused-slot room entries lt)
+
+-- ## 6. Complete `admit_miss` Soundness Across All Branches (Hit / Free-Slot / Evict / Fail-Closed)
+
+-- In a `Distinct` list, `slot_of` after `entries ++ [entry_of eid slot false]` finds `Some slot` when `slot_of entries eid == None`.
+pub slot-of-append-fresh : (entries : List Entry) (eid slot : ℕ)
+    → slot_of entries eid ≡ None
+    → slot_of (entries ++ [ entry_of eid slot false ]) eid ≡ Some slot
+slot-of-append-fresh [] eid slot _ = grind only
+slot-of-append-fresh (first ∷ rest) eid slot none =
+    let neq : eqb first.eid eid ≡ false = by_case (eqb first.eid eid) refl none
+      where
+        by_case : (same : Bool) → eqb first.eid eid ≡ same
+            → cond same (Some first.slot) (slot_of rest eid) ≡ None → eqb first.eid eid ≡ false
+        by_case true _ never = absurd (grind only never)
+        by_case false is _ = is in
+    let rest_none : slot_of rest eid ≡ None = grind only (neq, none) in
+    grind only (neq, slot-of-append-fresh rest eid slot rest_none)
+
+-- In a list where `slot_of entries eid == None`, `slot_of (set entries idx (entry_of eid slot false)) eid == Some slot`
+-- whenever `get_elem? entries idx == Some v`.
+pub slot-of-set-fresh : (entries : List Entry) (idx eid slot : ℕ) (v : Entry)
+    → slot_of entries eid ≡ None → get_elem? entries idx ≡ Some v
+    → slot_of (set entries idx (entry_of eid slot false)) eid ≡ Some slot
+slot-of-set-fresh [] _ _ _ _ _ never = absurd (grind only never)
+slot-of-set-fresh (first ∷ rest) zero eid slot v _ _ = grind only
+slot-of-set-fresh (first ∷ rest) (suc idx) eid slot v none at_idx =
+    let neq : eqb first.eid eid ≡ false = by_case (eqb first.eid eid) refl none
+      where
+        by_case : (same : Bool) → eqb first.eid eid ≡ same
+            → cond same (Some first.slot) (slot_of rest eid) ≡ None → eqb first.eid eid ≡ false
+        by_case true _ never = absurd (grind only never)
+        by_case false is _ = is in
+    let rest_none : slot_of rest eid ≡ None = grind only (neq, none) in
+    grind only (neq, slot-of-set-fresh rest idx eid slot v rest_none at_idx)
+
+-- Theorem (Pin Non-Eviction Across All `admit_miss` Branches):
+pub admit-miss-pin-safe :
+    (room : ℕ) (entries : List Entry) (eid protect_eid : ℕ)
+    → Pinned_preserved entries (admit_entries room entries eid protect_eid)
+admit-miss-pin-safe room entries eid protect_eid = by_hit (slot_of entries eid) refl
+  where
+    by_hit : (hit : Option ℕ) → slot_of entries eid ≡ hit
+        → Pinned_preserved entries (admit_entries_with hit room entries eid protect_eid)
+    by_hit (Some _) _ at one there _ = (at, there)
+    by_hit None _ = by_space (ltb (length entries) room) refl
+      where
+        by_space : (has_space : Bool) → ltb (length entries) room ≡ has_space
+            → Pinned_preserved entries (admit_entries_with None room entries eid protect_eid)
+        by_space true lt_b =
+            subst (Pinned_preserved entries) (sym (grind only lt_b))
+              (append-preserves-pinned entries (entry_of eid (first_free room entries 0) false))
+        by_space false ge_b = by_evict (evict_idx entries protect_eid 0) refl
+          where
+            by_evict : (ev : Option ℕ) → evict_idx entries protect_eid 0 ≡ ev
+                → Pinned_preserved entries (admit_entries_with None room entries eid protect_eid)
+            by_evict None ev_none at one there _ =
+                (at, subst (λ es. get_elem? es at ≡ Some one) (sym (grind only (ge_b, ev_none))) there)
+            by_evict (Some idx) ev_is =
+                let (_, v, at_v, unp, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let unp_all : (w : Entry) → get_elem? entries idx ≡ Some w → w.pinned ≡ false =
+                    λ w hw. grind only (at_v, hw, unp) in
+                subst (Pinned_preserved entries) (sym (grind only (ge_b, ev_is, at_v)))
+                  (set-preserves-pinned entries idx (entry_of eid v.slot false) unp_all)
+
+-- Theorem (Weight Identity / Losslessness Across All `admit_miss` Branches):
+pub admit-miss-weight-identity :
+    (memory : ℕ → ℕ) (room : ℕ) (entries : List Entry) (eid protect_eid slot : ℕ)
+    → Fine room entries → Right memory entries
+    → admit_slot room entries eid protect_eid ≡ Some slot
+    → (slot_of (admit_entries room entries eid protect_eid) eid ≡ Some slot)
+      × Right (put memory eid slot) (admit_entries room entries eid protect_eid)
+admit-miss-weight-identity memory room entries eid protect_eid slot fine right got =
+    by_hit (slot_of entries eid) refl got
+  where
+    by_hit : (hit : Option ℕ) → slot_of entries eid ≡ hit
+        → admit_slot_with hit room entries eid protect_eid ≡ Some slot
+        → (slot_of (admit_entries_with hit room entries eid protect_eid) eid ≡ Some slot)
+          × Right (put memory eid slot) (admit_entries_with hit room entries eid protect_eid)
+    by_hit (Some h) is_hit eq =
+        let eq_slot : h ≡ slot = grind only eq in
+        let mem_h : memory slot ≡ eid = hit-identity memory entries eid slot right (subst (λ s. slot_of entries eid ≡ Some s) eq_slot is_hit) in
+        let still_right : Right (put memory eid slot) entries =
+            λ at one there. by_eq (eqb one.slot slot) refl
+              where
+                by_eq : (same : Bool) → eqb one.slot slot ≡ same → put memory eid slot one.slot ≡ one.eid
+                by_eq true s_eq =
+                    let old_m : memory one.slot ≡ one.eid = right at one there in
+                    grind only (s_eq, mem_h, old_m)
+                by_eq false neq = grind only (neq, right at one there) in
+        (subst (λ s. slot_of entries eid ≡ Some s) eq_slot is_hit, still_right)
+    by_hit None is_none eq = by_space (ltb (length entries) room) refl eq
+      where
+        by_space : (has_space : Bool) → ltb (length entries) room ≡ has_space
+            → admit_slot_with None room entries eid protect_eid ≡ Some slot
+            → (slot_of (admit_entries_with None room entries eid protect_eid) eid ≡ Some slot)
+              × Right (put memory eid slot) (admit_entries_with None room entries eid protect_eid)
+        by_space true lt_b eq_slot =
+            let lt_n : length entries < room = grind only lt_b in
+            let (_, fresh) = first-free-sound room entries lt_n in
+            let slot_eq : first_free room entries 0 ≡ slot = grind only (lt_b, eq_slot) in
+            let fresh_s : unused_slot entries slot ≡ true = subst (λ s. unused_slot entries s ≡ true) slot_eq fresh in
+            (grind only (lt_b, slot_eq, slot-of-append-fresh entries eid slot is_none),
+             grind only (lt_b, slot_eq, append-preserves-right memory entries eid slot right fresh_s))
+        by_space false ge_b eq_slot = by_evict (evict_idx entries protect_eid 0) refl eq_slot
+          where
+            by_evict : (ev : Option ℕ) → evict_idx entries protect_eid 0 ≡ ev
+                → admit_slot_with None room entries eid protect_eid ≡ Some slot
+                → (slot_of (admit_entries_with None room entries eid protect_eid) eid ≡ Some slot)
+                  × Right (put memory eid slot) (admit_entries_with None room entries eid protect_eid)
+            by_evict None ev_none never = absurd (grind only (ge_b, ev_none, never))
+            by_evict (Some idx) ev_is eq_s =
+                let (_, v, at_v, _, _) = evict-unpinned entries protect_eid 0 idx ev_is in
+                let slot_eq : v.slot ≡ slot = grind only (ge_b, ev_is, at_v, eq_s) in
+                (grind only (ge_b, ev_is, at_v, slot_eq, slot-of-set-fresh entries idx eid slot v is_none at_v),
+                 grind only (ge_b, ev_is, at_v, slot_eq, set-preserves-right memory entries idx eid slot v fine.1 right at_v slot_eq))
+

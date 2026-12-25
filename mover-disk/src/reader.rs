@@ -110,12 +110,15 @@ pub struct Reader {
 /// Opens a file to read around the cache, if the file system can do that.
 pub(crate) fn open_direct(path: &Path) -> Result<(File, bool)> {
     let open = |flags| File::options().read(true).custom_flags(flags).open(path);
+    #[cfg(target_os = "linux")]
     let found = match open(libc::O_DIRECT) {
         Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP)) => {
             open(0).map(|file| (file, false))
         }
         found => found.map(|file| (file, true)),
     };
+    #[cfg(not(target_os = "linux"))]
+    let found = open(0).map(|file| (file, false));
     found.map_err(|error| Error(format!("can't open {}: {error}", path.display())))
 }
 

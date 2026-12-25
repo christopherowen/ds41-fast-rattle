@@ -362,11 +362,19 @@ fn multiply<T: Plain>(
     products::rounded(on, large, &Coded::new(codes, scales, LOOKED)?, &table, to)
 }
 
-/// The quarter of the columns that a rank makes for a decode pass. `launch_linear_fp8`.
+/// The slice of columns that a rank makes for a decode pass (`launch_linear_fp8`).
 fn multiply_few<T: Plain>(
     on: On<'_>, table: &Fp8, rank: usize, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>, to: Write<'_, T>,
 ) -> Result<()> {
     let columns = rank * MADE / RANKS..(rank + 1) * MADE / RANKS;
+    multiply_few_cols(on, table, columns, rows, codes, scales, to)
+}
+
+/// Unified TP1-TP4 variant taking an explicit 32-aligned column range (supports TP1 full, TP2 half, TP3 uneven, TP4 quarter).
+pub(super) fn multiply_few_cols<T: Plain>(
+    on: On<'_>, table: &Fp8, columns: Range<usize>, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>,
+    to: Write<'_, T>,
+) -> Result<()> {
     match rows {
         ..=16 => product!(on, decode_16x32_bf16, prepare_decode_16x32_bf16, 128, [16, 32],
                           table, columns, rows, codes, scales, to),

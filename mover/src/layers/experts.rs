@@ -6,8 +6,9 @@
 //! Kernels take the experts one by one, so lists say which rows have chosen each: `Pairs`.
 
 mod few;
+pub mod offload;
 mod paged;
-pub use paged::PagedShort;
+pub use paged::{PagedResident, PagedShort};
 pub mod shared;
 
 use super::{Form, Halves, PARTED, Rows};
