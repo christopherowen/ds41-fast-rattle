@@ -125,6 +125,15 @@ Not in it yet:
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
 - **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
   read also exchange the rows of decode passes, a little earlier.
+- **The mover, the drafter's rows when a request goes on from another's pages.** If a prompt has just ended, its last
+  rows aren't in the drafter's window yet. ds41-fast then finishes them before the slot changes, each rank alone
+  (`flush_and_sync_pending_dspark_window`, src/runtime/30_dspark_window.cuh). The mover does it with the next pass, and
+  each rank does a quarter. A comment there says that both give the same bits. **Nobody has compared them yet**: the
+  whole product (`decode_64x32_bf16`) against the four quarters (`decode_64x16_bf16`) has to come before this counts.
+- **The mover, when the second step of the experts begins.** For a few rows ds41-fast's first step gives an event while
+  it still runs (`cudaLaunchAttributeProgrammaticEvent`), and the second one starts at that. Here the event comes after
+  the first step. On a Spark it takes 2.5 to 3.6 us from the end of the one to the start of the other, so all 39 layers
+  could win about 0.12 ms for each pass. That isn't worth a launch of its own in `cuda-core`.
 - **`engram`, a cache for each layer.** Each has half of the memory, and one list of what was used last. The C++ has one
   cache for both, in 16 parts with a list each. So other rows stay in memory, and the same ones are found.
 - **`engram`, what is read ahead.** Drafted tokens and the next chunk of a prompt go straight into the cache, for both
