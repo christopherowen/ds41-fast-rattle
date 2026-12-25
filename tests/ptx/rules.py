@@ -181,15 +181,16 @@ END:
 }}
 """
 OVER = "blocks of the Rust kernel write over what others wrote in count, sum, and those of the C++ don't"
-COUNTS = [('all_four', 'all_four', None), ('all_four', 'each_two', OVER), ('each_two', 'each_two', None)]
+COUNTS = [('all_four', 'all_four', None, ()), ('all_four', 'each_two', OVER, ()), ('each_two', 'each_two', None, ()),
+          ('all_four', 'each_two', OVER.replace('count, sum', 'count'), ('sum',))]  # `over` is only for the buffers that it names
 with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
     file.write(HEAD + ''.join(COUNTED.format(name=name, last=last) for name, last in dict(all_four=3, each_two=1).items())); file.flush()
     pair = Pair(Module(file.name), Module(file.name))
-for cpp, rust, right in COUNTS:
+for cpp, rust, right, over in COUNTS:
     def make(rng):
         buffers = dict(count=np.zeros(1, np.uint32), numbers=np.zeros(4, np.uint32), sum=np.zeros(1, np.uint32))
         return buffers, *(Call(name, 4, 1, [*buffers]) for name in (cpp, rust))
-    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote')
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote', over=over)
     text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
 

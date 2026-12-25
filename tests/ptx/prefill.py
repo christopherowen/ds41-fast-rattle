@@ -698,7 +698,8 @@ for name, how in (('', {}), (' early', dict(early=True)), (' with one fence', di
     down('down with the shared expert' + name, 'down', raw_24a, [dict(shared='expert', drop=True, m=131 if not name else 20, tiles=2 if name else 1, group=2, **how), dict(shared='expert', tiles=2 if 'early' in how else 3, blocks=3, m=20, **how)], flips=12 if not name else 4)
 for name, how in ((' early', dict(early=True)), (' with one fence', dict(one_fence=True)), ('', {})): down('down without it' + name, 'down', raw_24a, [dict(m=12, drop=True, **how), dict(m=12, tiles=3 if not how else 2, **how)], flips=2)
 # Up to 768 rows that the ranks share go another way than more rows: a kernel for the shared expert, and then the one for few rows. The sums have to be the same.
-@test('down, for few rows', cases=[dict(m=30), dict(m=150, tiles=1), dict(m=40, n=20, tiles=1)], seeds=2, flips=12, handover='a row has a counter for each tile of columns, which says whose turn it is to add')
+# The C++ has the shared expert's part in `shared`, and ours in `band`, where each block adds to it in turn. In the tests above the C++ does that too.
+@test('down, for few rows', cases=[dict(m=30), dict(m=150, tiles=1), dict(m=40, n=20, tiles=1)], seeds=2, flips=12, over=('band',), handover='a row has a counter for each tile of columns, which says whose turn it is to add')
 def _(rng, m, n=7, tiles=2):
     width = tiles * 256; it = Picks(rng, m, n); it.table('w', [raw(rng, (width, 288)) for _ in it.kinds], 16); it.scales('s', width, 576); b = it.b; del b['ends']
     b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), shx=fp8(rng, (m, 576)), shxs=scales(rng, (m, 18)), shw=fp8(rng, (width, 576)), shws=scales(rng, (width // 32, 18)), sums=junk(rng, (m, width), np.float32))

@@ -150,7 +150,7 @@ def refused(change, why, sums=False):
 
 def one_scale_plain():
     said, lines = plain_scales(True)
-    assert said == 'NO' and 'only some of `layers.7.ffn.experts.` are coded' in lines[-3], lines[-5:]
+    assert said == 'NO' and 'bad scale encodings for `layers.7.ffn.experts.`' in lines[-3], lines[-5:]
     return lines[-3]
 
 def gates_of_a_real_pack(over=0):
