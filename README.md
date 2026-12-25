@@ -1,4 +1,4 @@
-# spark-ds41f-rattle
+# ds41-fast-rattle
 
 A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA engine that runs DeepSeek-V4.1-Flash on
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
