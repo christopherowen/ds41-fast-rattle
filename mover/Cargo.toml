@@ -9,6 +9,10 @@ description = "The process of each rank that holds the GPU's memory, launches th
 [workspace]
 exclude = ["target"]
 
+[features]
+# Overlap checked FP4 reads for up to six routed experts. Leaves scales alone.
+parallel-expert-reads = []
+
 [lib]
 name = "mover"
 

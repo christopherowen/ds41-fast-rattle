@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.copies.crate.needs {𝓁} as goal
 from Rattle.copies.specs use
     IsNext, Right, before_end, better, bucket, bucket_at, chain, copied, first, found_by, is_place, lesser, matched,
-    places, run, search
+    heads, places, run, search
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
 from Rattle.copies.types use Text
 from RattleGenerated.Prelude use Some, cond, leb
@@ -176,28 +176,35 @@ next-before before text token value at same all is inside = elim (same_or_not at
 add-few : (text : Text) (token : ℕ) → Right text → length text.tokens < 3
     → Right (record { tokens = text.tokens ++ [ token ]; before = text.before ++ [ 4294967295 ]; last = text.last; })
 add-few text token (same, full, room, last, before) few =
-    (longer text.before 4294967295 ∙ ap suc same ∙ sym (longer text.tokens token), full,
-      omega only (few, longer text.tokens token),
+    (longer text.before 4294967295 ∙ ap suc same ∙ sym (longer text.tokens token),
+      grind only (full, few, longer text.tokens token), omega only (few, longer text.tokens token),
       λ bucket inside. grind only (last bucket inside, few, longer text.tokens token,
         same-places text.tokens token bucket (length text.tokens) (omega only)),
       λ at inside. next-before text.before text.tokens token 4294967295 at same before (grind only few) inside)
 
 add-more : (text : Text) (token : ℕ) {value bucket : ℕ} → Right text → 3 ≤ length text.tokens
     → length text.tokens < 4294967294
-    → bucket ≡ bucket_at (text.tokens ++ [ token ]) (length text.tokens) → value ≡ get_or text.last bucket 0
+    → length (heads text.last (length text.tokens)) ≡ 32768
+    → bucket ≡ bucket_at (text.tokens ++ [ token ]) (length text.tokens) → value ≡ get_or (heads text.last (length text.tokens)) bucket 0
     → Right (record {
         tokens = text.tokens ++ [ token ];
         before = text.before ++ [ value ];
-        last = set text.last bucket (length text.tokens);
+        last = set (heads text.last (length text.tokens)) bucket (length text.tokens);
       })
-add-more text token {value = value} {bucket = own} (same, full, room, last, before) some fits here is =
+add-more text token {value = value} {bucket = own} (same, _, room, last, before) some fits full here is =
+    let table = heads text.last (length text.tokens) in
     let few : own < 32768 = omega only (here, few-buckets (text.tokens ++ [ token ]) (length text.tokens)) in
     (longer text.before value ∙ ap suc same ∙ sym (longer text.tokens token),
-      set-length text.last own (length text.tokens) ∙ full, omega only (fits, longer text.tokens token),
+      grind only (set-length table own (length text.tokens), full, some, longer text.tokens token),
+      omega only (fits, longer text.tokens token),
       λ other inside.
-        subst (λ n. get_or (set text.last n (length text.tokens)) other 0
+        let now = set table own (length text.tokens) in
+        let fresh : heads now (length (text.tokens ++ [ token ])) ≡ now =
+            grind only (some, longer text.tokens token) in
+        ap (λ list. get_or list other 0) fresh
+          ∙ subst (λ n. get_or (set table n (length text.tokens)) other 0
             ≡ first (places (text.tokens ++ [ token ]) other (length (text.tokens ++ [ token ]))))
-          (sym here) (next-last text.last text.tokens token other full inside some (last other inside)),
+          (sym here) (next-last table text.tokens token other full inside some (last other inside)),
       λ at inside. next-before text.before text.tokens token value at same before
         (is ∙ last own few ∙ ap (λ n. first (places text.tokens n (length text.tokens))) here
           ∙ grind only some) inside)
@@ -216,7 +223,8 @@ nearest-is : (text : Text) (bucket at one : ℕ) → Right text → bucket < 327
 nearest-is text bucket at one (same, full, room, last, before) inside some is this other =
     let end = length text.tokens - 1 in
     let whole : length text.tokens ≡ suc end = omega only some in
-    let here = last bucket inside in
+    let here : get_or text.last bucket 0 ≡ first (places text.tokens bucket (length text.tokens)) =
+        grind only (last bucket inside, some) in
     elim (true_or_not (is_place text.tokens bucket end)) [
       | inl place ↦
           let there : at ≡ end = grind only (is, here, whole, place) in
@@ -269,9 +277,9 @@ impl-Text-add-returns-clause-right it =
     let three = or-found new (at - 1) {one = it.element-value-3.value} (grind) in
     let here : it.bucket-bucket.result ≡ bucket_at new at =
         grind (one, two, three, get-last old.tokens it.args.token) in
-    let is = or-found old.last it.bucket-bucket.result {one = it.element-value-4.value} (grind) in
+    let is = or-found (heads old.last at) it.bucket-bucket.result {one = it.element-value-4.value} (grind) in
     grind (add-more old it.args.token {value = it.element-value-4.value} {bucket = it.bucket-bucket.result}
-      it.requires (grind) (grind) here (sym is))
+      it.requires (grind) (grind) (grind) here (sym is))
 
 pub impl-Text-nearest-returns-clause-is : goal.impl-Text-nearest-returns-clause-is-goal
 impl-Text-nearest-returns-clause-is it =
@@ -371,17 +379,14 @@ get-replicate zero _ _ never = absurd (omega only never)
 get-replicate (suc _) _ zero _ = refl
 get-replicate (suc count) value (suc at) inside = get-replicate count value at (omega only inside)
 
-right-empty : (last : List ℕ) → last ≡ replicate 32768 4294967295 → length last ≡ 32768
-    → Right (record { tokens = []; before = []; last = last; })
-right-empty last is full =
-    (refl, full, omega only,
-      λ bucket inside. ap (λ list. get_or list bucket 0) is
-        ∙ get-replicate 32768 4294967295 bucket inside,
+right-empty : Right (record { tokens = []; before = []; last = []; })
+right-empty =
+    (refl, refl, omega only,
+      λ bucket inside. get-replicate 32768 4294967295 bucket inside,
       λ at never. absurd (omega only never))
 
 pub impl-Text-new-loop-at-init : goal.impl-Text-new-loop-at-init-goal
-impl-Text-new-loop-at-init it =
-    grind (right-empty it.filled-last.result it.filled-last.ensures.is it.filled-last.ensures.full)
+impl-Text-new-loop-at-init it = grind (right-empty)
 
 pub impl-Text-new-loop-at-preserved : goal.impl-Text-new-loop-at-preserved-goal
 impl-Text-new-loop-at-preserved it =

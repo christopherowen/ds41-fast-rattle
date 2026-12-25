@@ -11,7 +11,8 @@ use crate::pack::ExpertFile;
 use mover_disk::rules::{evictions, outside};
 use std::collections::HashMap;
 
-/// At most `capacity` resident experts, plus one in transit while a read is checked.
+/// At most `capacity` resident experts, plus one in transit during a serial read.
+/// Parallel reads can stage up to six more experts before admitting any of them.
 pub struct ExpertPool {
     file: ExpertFile,
     cache: Cache<[Vec<u8>; 3]>,
@@ -20,6 +21,11 @@ pub struct ExpertPool {
 impl ExpertPool {
     pub fn new(file: ExpertFile, capacity: usize) -> Result<Self> {
         Ok(Self { file, cache: Cache::new(capacity)? })
+    }
+
+    #[cfg(all(test, feature = "parallel-expert-reads"))]
+    pub(crate) fn file_for_test(&self) -> &ExpertFile {
+        &self.file
     }
 
     pub fn len(&self) -> usize {
@@ -34,6 +40,26 @@ impl ExpertPool {
     /// Refuse an invalid or oversized request before any read. On an I/O error, return no batch.
     /// Earlier successful fills stay cached. A failed fill leaves its own victim untouched.
     pub fn load(&mut self, layer: usize, routes: &[u32]) -> Result<Vec<&[Vec<u8>; 3]>> {
+        #[cfg(feature = "parallel-expert-reads")]
+        if layer < LAYERS && (1..=6).contains(&routes.len()) && routes.len() <= self.cache.capacity as usize
+            && routes.is_sorted_by(|a, b| a < b) && routes.iter().all(|&id| (id as usize) < EXPERTS)
+        {
+            // Cache::load admits misses by ascending expert number, even on a partial failure.
+            // Overlap only the reads. A hit is protected and an error stops admission at its own key.
+            let base = (layer * EXPERTS) as u32;
+            let ids: Vec<_> = routes.iter().copied()
+                .filter(|id| !self.cache.resident.contains_key(&(base + *id)))
+                .map(|id| id as usize).collect();
+            if !ids.is_empty() {
+                let batch = self.file.read_parallel(layer, &ids)?;
+                let mut staged = ids.into_iter().zip(batch);
+                return self.cache.load(layer, routes, |id| {
+                    let (expected, value) = staged.next().ok_or_else(|| Error::new("missing checked expert"))?;
+                    check!(id == expected, "expert read order changed");
+                    value
+                });
+            }
+        }
         self.cache.load(layer, routes, |expert| self.file.read(layer, expert))
     }
 }

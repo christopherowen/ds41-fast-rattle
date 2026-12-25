@@ -4,7 +4,7 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌
 from Rattle.copies.types use Copy, Text
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
-from native.List use get_or, length
+from native.List use get_or, length, replicate
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -114,11 +114,20 @@ IsNext text bucket end at = (at ≡ 4294967295) ⊎ ((at < end) × (is_place tex
 abbrev pub add : (text : List ℕ) → (token : ℕ) → List ℕ
 add text token = cond (ltb (length text) 4294967294) (text ++ [ token ]) text
 
+-- A text shorter than four tokens has no places. Keep the empty table implicit.
+abbrev pub space : (size : ℕ) → ℕ
+space size = cond (ltb size 4) 0 32768
+
+abbrev pub heads : (last : List ℕ) → (size : ℕ) → List ℕ
+heads last size = cond (ltb size 4) (replicate 32768 4294967295) last
+
 abbrev pub Right : Text → Type 0
 Right text =
-    (length text.before ≡ length text.tokens) × (length text.last ≡ 32768) × (length text.tokens ≤ 4294967294)
+    (length text.before ≡ length text.tokens) × (length text.last ≡ space (length text.tokens))
+      × (length text.tokens ≤ 4294967294)
       × ((bucket : ℕ) → bucket < 32768
-          → get_or text.last bucket 0 ≡ first (places text.tokens bucket (length text.tokens)))
+          → get_or (heads text.last (length text.tokens)) bucket 0
+            ≡ first (places text.tokens bucket (length text.tokens)))
       × ((at : ℕ) → at < length text.tokens
           → get_or text.before at 0
             ≡ cond (leb 3 at) (first (places text.tokens (bucket_at text.tokens at) at)) 4294967295)
