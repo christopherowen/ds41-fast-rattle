@@ -8,8 +8,8 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 from Rattle.tp_collective.specs use
     Before_in, ValidSchedule, WR_BASE, asked, asked_next, asks, begins, begun, credit_grant,
     credit_wait, decode_wr_id, encode_wr_id, ends, has_read, in_phases, in_turn, lands, next_seq,
-    op_is_rooted, round1_disjoint_round2, sent_land, slot_of, then, uses_rx_credit, valid_world,
-    waited
+    op_is_rooted, round1_disjoint_round2, sent_land, slot_of, then, tp2_active_lanes,
+    uses_rx_credit, valid_world, waited
 from RattleGenerated.Prelude use Some
 from std.Bool use Bool, false, true
 from std.Path use refl, subst, sym, ◌≡◌
@@ -107,3 +107,12 @@ no-overwrite-by-policy w phased credit rooted vs from to op false _ =
     subst (λ op'. Before_in w phased credit rooted (has_read to op) (lands from to op')) three
       (then (by-non-rooted-phase w phased credit rooted vs from to op (phased (2 + op)) (rooted (2 + op)) refl refl)
         (sent_land from to (1 + (2 + op))))
+
+-- ## TP2 Dual/Quad-Rail Flag Lane Disjointness (Disjoint from `aux_ready` Lane 6 & `fault` Lane 7)
+
+pub tp2-quad-rail-lanes-disjoint : (quad : Bool) (lane : ℕ) → lane < tp2_active_lanes quad
+    → (lane < 6) × (¬ (lane ≡ 6)) × (¬ (lane ≡ 7))
+tp2-quad-rail-lanes-disjoint false lane lt =
+    (omega only lt, λ eq. omega only (lt, eq), λ eq. omega only (lt, eq))
+tp2-quad-rail-lanes-disjoint true lane lt =
+    (omega only lt, λ eq. omega only (lt, eq), λ eq. omega only (lt, eq))
