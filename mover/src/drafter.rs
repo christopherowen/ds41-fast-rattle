@@ -467,10 +467,9 @@ mod tests {
         let drafts = ctrl.propose_pld(1, 8);
         assert_eq!(drafts, vec![40, 50, 60]);
         let tel = mover_exec::PagingTelemetry {
-            routed_hits: 240,
-            routed_misses: 0,
+            layer_hits: 40,
+            layer_misses: 0,
             p_cold_q16: 0,
-            cold_experts_last_step: 0,
         };
         let out = ctrl
             .verify_linear_and_observe(&drafts, &[Some(40), Some(50), Some(99), Some(100)], None, 16, tel)
