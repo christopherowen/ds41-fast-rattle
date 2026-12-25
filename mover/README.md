@@ -725,6 +725,10 @@ to do for it has the package's number:
 - One block has what a pass knows of its rows, also for more than 192 of them, and the windows of these come from pinned
   memory. ds41-fast has a buffer for each kind, and a vector.
 - All new entries of the page tables are sent before the pass. ds41-fast sends those of a layer when it comes to it.
+- From 640 rows on, the experts of most rows come through the ring. After a fault of it there may be old bytes instead,
+  and six experts that no row can have. Such a row gets the first six and weights of zero, and its number goes into
+  `h_broken_row`. So the pass ends, and then the mover does, with the ring's reason or with that row. In ds41-fast the
+  GPU would wait for a missing part for good (39 in [the list](../docs/ds41-fast-bugs.md)).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.
