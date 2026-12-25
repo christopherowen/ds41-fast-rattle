@@ -27,6 +27,9 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
    - Any other names the grid in `requires`: `rows <= 2 * grid.x` if a block does two rows. There is no division, so what
      would be rounded up stands as a product on the other side. The sums are done in 64 bits, and one that is larger is
      refused.
+   - An optional slice that is empty by mistake stops nothing: the kernel does something else, and nobody reports it. So
+     `requires` says when it may be empty. "Empty or as long as `b`" is `a.len() * a.len() == a.len() * b.len()`.
+     `tests/ptx/refused.py` tries such lines with wrong launches.
    - `tests/ptx/rounds.py` lists what each kernel does whose C++ asks for the number of blocks, in `kernels/rounds.txt`.
      It fails for one that has nothing. `tests/ptx/one_block.py` tries each kernel with a single block.
    - `tests/ptx/tested.py` says which kernels have the PTX that their tests passed with, and which have to be tested again.

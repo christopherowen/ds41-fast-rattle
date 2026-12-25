@@ -20,6 +20,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `one_block.py` | Runs the tests with a single block: a kernel that goes round has to do all its work with it too |
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
+| `refused.py` | Shows that contracts refuse launches with which a kernel would quietly compute something else |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 | `named.py` | Says for each `fma` of a kernel whether the other side has it too, for the same three numbers |
 
@@ -30,6 +31,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
+CPP=/tmp/original RUST=kernels python3 tests/ptx/refused.py [KERNEL...]                # RECORDINGS='FILE...' adds those of the mover
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
 ```

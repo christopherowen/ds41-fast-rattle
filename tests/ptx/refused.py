@@ -4,10 +4,12 @@
 An index past the end of a slice stops the kernel. But where ds41-fast tests a pointer for null, ours tests a slice for being
 empty, and goes on with something else. With a length that is wrong such a kernel gives wrong numbers, and nobody reports it:
 `balance_mixes` once had a count of parts and no parts, took 0.0 for each number, and mixed all rows alike. So a contract
-says which slices go together. For each kernel here it has to take all
-launches of the byte tests that have its name, and to refuse them with each of the mistakes below. This reads the contracts in the sources and runs no kernel.
+says which slices go together. For each kernel here it has to take all launches of the byte tests that have its name, and to
+refuse them with each of the mistakes below. This reads the contracts in the sources and runs no kernel.
 
-RECORDINGS has the mover's own recordings from tests/trace, separated by spaces. The contracts have to take each launch in them too."""
+RECORDINGS has the mover's own recordings from tests/trace, separated by spaces. The contracts have to take each launch in them too.
+No recording has launched `down_by_expert` or `down_mapped` so far. For these two only the byte tests speak, which choose the
+slices themselves, and nothing here shows that the mover launches them right."""
 import collections, importlib, os, re, sys
 import numpy as np
 import ptx
@@ -106,7 +108,8 @@ def main(*only):
         wrong += [f'{times} recorded launches without {no}' for no, times in refused.items()]
         wrong += [f'no launch can have {what}' for what, times in tried.items() if not times]
         n += sum(tried.values()); bad += bool(wrong)
-        print(f'{"BAD" if wrong else "ok "} {kernel}: {launches} launches, {sum(tried.values())} mistakes', *wrong[:6], sep='\n      ' if wrong else '', flush=True)
+        real = sum(times for (its, *_), times in launched.items() if its == kernel)
+        print(f'{"BAD" if wrong else "ok "} {kernel}: {launches - real} launches of tests, {real or "none"} in recordings, {sum(tried.values())} mistakes', *wrong[:6], sep='\n      ' if wrong else '', flush=True)
     print(f'{"FAIL" if bad else "PASS"}: {n} mistakes, {bad} kernels bad'); return bad != 0
 
 if __name__ == '__main__': sys.exit(main(*sys.argv[1:]))
