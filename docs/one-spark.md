@@ -1,9 +1,10 @@
 # The first time on one Spark
 
-**Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the
-driver takes the kernels, whether those that send to the other Sparks say so, whether a mover starts there, and whether
-the Engram's rows come right and in time. They need no weights. The four Sparks come after that, in
-[running.md](running.md).
+**Parts 2, 4, 5 and 6 have passed on Sparks** with the kernel `7.0.0-1027-nvidia` and driver 580. Of part 3 only the
+cases with long prompts have run there since the last repairs, see [below](#3-do-the-kernels-ring). These steps show on
+a single Spark what no computer without its GPU can: whether the driver takes the kernels, whether those that send to
+the other Sparks say so, whether a mover starts there, and whether the Engram's rows come right and in time. They need
+no weights. The four Sparks come after that, in [running.md](running.md).
 
 The first and the third test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages
 of 64 KiB, io_uring and a disk with ext4), with stand-ins for the driver and the network cards. The second one ran as in
@@ -106,10 +107,15 @@ draft:16: 14 sends, with the right numbers in 0, 0.100 s
 ended with 0
 ```
 
-That is how it looks. The times and the number of all sends are made up, since it hasn't run on a GPU yet. `decode:9` is
-a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers,
-and `draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it
-ends by itself in any case.
+That is how it looks. The times and the number of all sends are made up, since all 63 cases haven't run to the end on a
+Spark yet. An earlier mover did the cases up to `whole-prompt:639` there on 24 December 2026, all of them right: 4 to 80
+ms for each case of `decode`, 11 to 170 ms for `prompt`, and up to 1.2 s for `whole-prompt`. Then `whole-prompt:640`
+hung. A mover with the repair for that got `whole-prompt:640` and some longer ones right as each of the four ranks, 4
+cases a rank and 6 as rank 0, in 10 to 15 s with 6 to 11 s for loading. Of a long prompt it compares only the first
+sends, and of `whole-prompt:1000/8` none: there it only looks that each bell comes. `decode:9` is a decode pass of nine
+rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers, and `draft` the
+drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by itself in
+any case.
 
 A case that isn't right says so in its line, and the others still run. All cases but the biggest ones of `whole-...`
 have run without a GPU, but some of these only for their bells. So if `decode` and `prompt` are right, and only a
@@ -261,16 +267,21 @@ read. It only reads.
 rows/try_tables tables/engram_hash_meta_1214.bin tables RANK; echo "ended with $?"
 ```
 
-It takes about a minute at most. Nothing else should use this disk meanwhile. The table looks like this, with made-up
-times:
+It takes 8 seconds. Nothing else should use this disk meanwhile. On a Spark, with the real tables of rank 0, it was:
 
 ```
 layer 1: engram_L1_rank0.bin has 96001542 of 384006168 rows and no header. 26.2 of its 26.2 GB are on the disk
 layer 14: engram_L14_rank0.bin has 96004171 of 384016682 rows and no header. 26.2 of its 26.2 GB are on the disk
-Milliseconds for the rows of a pass, seed 7: the middle one, 99 of 100, and the longest
+Milliseconds for the rows of a pass, seed ...: the middle one, 99 of 100, and the longest
  tokens  passes  own rows                    layer 1                   layer 14
-      1     100         6       0.30    0.50    0.90       0.30    0.50    0.90
-...
+      1     100         6       0.17    0.48    0.51       0.19    0.57    0.71
+      4     100        24       0.15    0.77    0.85       0.11    0.84    0.87
+      8     100        48       0.20    0.72    0.77       0.15    0.55    0.57
+     16     100        96       0.31    0.71    0.89       0.21    0.71    0.73
+     64     100       384       0.74    1.14    1.20       0.57    0.99    1.18
+    192      50      1152       1.98    2.59    2.75       1.68    2.36    2.52
+   1000      20      6000       8.58    9.33    9.38       7.97    8.22    8.37
+   8192       5     49152      66.35   66.77   69.71      64.16   64.30   64.38
 tables/engram_L1_rank0.bin: 4110 rows are the same in an ordinary read, 0 are empty
 tables/engram_L14_rank0.bin: 4110 rows are the same in an ordinary read, 0 are empty
 PASS
@@ -287,6 +298,8 @@ ended with 0
 - The GPU does 13 more layers before it needs the rows of layer 14.
 - These tokens are random, and nothing is kept in memory. A real text asks for many rows again that the mover still has.
   So most passes wait less than this says.
+- Four Sparks were tried, each with its own rank's tables. For one to eight tokens of layer 1, the middle pass took 0.15 to
+  0.47 ms, and the longest of all 1.12 ms. So nearly all of these passes stay below 1 ms.
 - The rank with the slowest disk holds up all four. So it is worth a run on each Spark, with that rank's tables.
 
 | It says | What it means |
