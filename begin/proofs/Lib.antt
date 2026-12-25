@@ -1,6 +1,7 @@
 -- The proofs of what `src/` leaves open.
 
 pub mod After
+pub mod Agrees
 pub mod Begin
 pub mod Begins
 pub mod Blame

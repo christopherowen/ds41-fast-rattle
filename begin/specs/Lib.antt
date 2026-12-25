@@ -1,6 +1,7 @@
 -- What is remembered of each slot, and what a prompt can begin with. Start at `Fits` and `Sound`. `Mover` has what the
 -- mover does with our orders.
 
+pub mod Agrees
 pub mod Faults
 pub mod Mover
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
