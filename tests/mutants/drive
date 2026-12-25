@@ -101,3 +101,17 @@ token == IMAGE
         self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)
 =>
         self.slabs.spare(backing, used.as_slice(), memory.active().len() > 0, self.now.free, self.now.time / 1000)
+----
+        if !self.ran && stepper.engine().memory().active().len() > 0 {
+=>
+        if !self.ran && stepper.engine().memory().active().len() > 1 {
+----
+            self.slabs.lost();
+            self.ran = false;
+=>
+            self.slabs.lost();
+----
+        self.ran = true;
+        Some(stepper)
+=>
+        Some(stepper)

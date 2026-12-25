@@ -71,6 +71,8 @@ pub struct Books {
     pub now: Now,
     /// When it was last asked for slabs that nobody needs.
     pub looked: u64,
+    /// Whether a turn has ended since slabs last lost their memory for that. If not, those who run come first.
+    pub ran: bool,
     pub others: Others,
     pub pasts: Pasts,
     /// Of each request that has a slot, and maybe of some that have ended.
@@ -116,6 +118,7 @@ impl Books {
             mapping: Vec::new(),
             now: Now { time: 0, free: 0 },
             looked: 0,
+            ran: false,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
             lines: Vec::new(),
@@ -239,13 +242,25 @@ impl Books {
     }
 
     /// Takes the memory of slabs that nobody needs. Twice a second is enough, and a chunk that has stopped goes first.
+    ///
+    /// While requests run, it takes some only once between two turns. What it takes may be what a request that waits has
+    /// just been given, and then `admit` asks for it again. If the movers take long for that, it would be time for the
+    /// next look before anybody gets a token, and so on for ever. In ds41-fast each step has a pass.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures waits {
+            self.old.ran ≡ false → 0 < length stepper.old.inner.engine.memory.active
+            → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
+        }
+        ensures once { (self.new.orders ≡ self.old.orders) ⊎ (self.new.ran ≡ false) }
     {
         if let Some(_) = stepper.part() {
+            return;
+        }
+        if !self.ran && stepper.engine().memory().active().len() > 0 {
             return;
         }
         let now = self.now.time;
@@ -262,6 +277,7 @@ impl Books {
         }
         if slabs.len() > 0 {
             self.slabs.lost();
+            self.ran = false;
             self.orders.push(Order::Unmap { slabs });
         }
     }
@@ -553,6 +569,7 @@ impl Books {
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures ran { (it : _) → result ≡ Some it → self.new.ran ≡ true }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
@@ -589,6 +606,7 @@ impl Books {
                 self.news.push(News { id: answer.id, tokens: answer.tokens, end, cached });
             }
         }
+        self.ran = true;
         Some(stepper)
     }
 }
