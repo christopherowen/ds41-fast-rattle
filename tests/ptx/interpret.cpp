@@ -555,9 +555,11 @@ struct Compiler {
             if (has("wide") || is_float(I.t)) fail("carry"); I.sub = k[0] == 'a' ? 0 : has("hi") ? 2 : 1; I.bop = (k.back() == 'c') | (has("cc") << 1); return simple(O_CARRY); }
         if (k == "subc" || (k == "sub" && has("cc"))) fail("borrow");
         I.open = (I.t == F32 || I.t == F64 || I.t == F32X2) && !has("rn") && !has("rz") && !has("rm") && !has("rp") && !I.sat;
-        // In add.rn.f32.f16 only the first operand is half precision. The accumulator and result are f32.
-        if (k == "add" && ts.size() > 1) {
-            if (opc != "add.rn.f32.f16") fail("mixed add");
+        // In add.rn.f32.f16 only the first operand is half precision, and in fma.rn.f32.f16 the two factors are. They become
+        // f32 first. What they are added to and the result are f32.
+        static const std::set<string_view> sums = {"add", "sub", "mul", "mul24", "mad", "fma", "div", "rem", "neg", "abs", "min", "max"};
+        if (ts.size() > 1 && sums.count(k)) {
+            if (opc != "add.rn.f32.f16" && opc != "fma.rn.f32.f16") fail("mixed types");
             I.t = F32; I.t2 = F16;
         }
         if (k == "add") return simple(O_ADD); if (k == "sub") return simple(O_SUB);
@@ -1022,6 +1024,7 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
     if (!trace || (i.t != F32 && i.t != F64 && i.t != F32X2) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
     vector<u64> in(i.s.size() * 32), kept; for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
     if (sum) { kept.resize(128); for (int k = 0; k < 2; ++k) if (i.ways[k].keep >= 0) memcpy(&kept[k * 64], &w.r[size_t(i.ways[k].keep) * 32], 512); }
+    if (i.t2 == F16) for (size_t l = 0; l < (sum ? 32 : 64); ++l) in[l] = of(float(small(F16, u32(in[l]))));  // these are halves
     act(b, w, i, m); vector<u64> out(D(0), D(0) + 32);
     // Two sums in one instruction are looked at one after the other.
     for (int half = 0; half < (i.t == F32X2 ? 2 : 1); ++half) {
@@ -1086,6 +1089,7 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
         case O_MULWIDE: case O_MADWIDE: { const u64 *a = S(0), *c = S(1); u64* d = D(0); const u64 k = mask_of(2 * n); const u64* e = i.op == O_MADWIDE ? S(2) : nullptr; if (sg) LANES(u64 v = u64(sx(a[l], n) * sx(c[l], n)); d[l] = (v + (e ? e[l] : 0)) & k); else LANES(u64 v = (a[l] & mk) * (c[l] & mk); d[l] = (v + (e ? e[l] : 0)) & k); return; }
         case O_MAD: { const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0); LANES(d[l] = (a[l] * c[l] + e[l]) & mk); return; }
         case O_FMA: { const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0); Rounding r(i.rnd);
+            if (i.t2 == F16) { LANES(d[l] = of(fma_(float(small(F16, u32(a[l]))), float(small(F16, u32(c[l]))), f(e[l])))); return; }
             if (t == F32) LANES(float x = f(a[l]), y = f(c[l]), z = f(e[l]); if (i.ftz) x = flush(x), y = flush(y), z = flush(z); float v = fma_(x, y, z); if (i.ftz) v = flush(v); if (i.sat) v = fmin_(fmax_(v, 0.0f), 1.0f); d[l] = of(v)); else if (t == F64) LANES(d[l] = of(fma_(g(a[l]), g(c[l]), g(e[l]))));
             else if (t == F32X2) LANES(d[l] = of(fma_(f(a[l]), f(c[l]), f(e[l]))) | of(fma_(f(a[l] >> 32), f(c[l] >> 32), f(e[l] >> 32))) << 32);
             else LANES(u64 v = 0; for (int k = 0; k < (pair(t) ? 32 : 16); k += 16) v |= u64(shrink(t, small(t, u32(a[l] >> k)) * small(t, u32(c[l] >> k)) + small(t, u32(e[l] >> k)), i.rnd, false)) << k; d[l] = v); return; }

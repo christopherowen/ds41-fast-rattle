@@ -311,4 +311,53 @@ for name, right, box in PLACES:
     with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{name} {box or ""}', make, seeds=2, flips=0)
     text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} place: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES)) - bad} of {all} cases'); sys.exit(bool(bad))
+
+# NVIDIA's optimizer writes sums that take halves as they are. The manual says that these become floats first.
+MIXED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2, .param .u64 {name}_param_3) {{
+    .reg .b16 %rs<4>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<12>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    ld.param.u64 %rd4, [{name}_param_3];
+    mov.u32 %r1, %tid.x;
+    mul.wide.u32 %rd5, %r1, 2;
+    mul.wide.u32 %rd6, %r1, 4;
+    add.s64 %rd7, %rd1, %rd5;
+    add.s64 %rd8, %rd2, %rd5;
+    add.s64 %rd9, %rd3, %rd6;
+    add.s64 %rd10, %rd4, %rd6;
+    ld.global.b16 %rs1, [%rd7];
+    ld.global.b16 %rs2, [%rd8];
+    ld.global.f32 %r2, [%rd9];
+    {body}
+    st.global.f32 [%rd10], %r3;
+    ret;
+}}
+"""
+FIRST = 'cvt.f32.f16 %r4, %rs1; '
+SUMS = dict(
+    fma=(FIRST + 'cvt.f32.f16 %r5, %rs2; fma.rn.f32 %r3, %r4, %r5, %r2;', 'fma.rn.f32.f16 %r3, %rs1, %rs2, %r2;'),
+    add=(FIRST + 'add.rn.f32 %r3, %r4, %r2;', 'add.rn.f32.f16 %r3, %rs1, %r2;'),
+    # These don't exist for this GPU, or not yet here. Nobody may take them for sums of one type.
+    refused_sub=(FIRST + 'sub.rn.f32 %r3, %r4, %r2;', 'sub.rn.f32.f16 %r3, %rs1, %r2;'),
+    refused_brain=(FIRST + 'add.rn.f32 %r3, %r4, %r2;', 'add.rn.f32.bf16 %r3, %rs1, %r2;'),
+)
+for name, bodies in SUMS.items():
+    files = []
+    for body in bodies:
+        files.append(file := tempfile.NamedTemporaryFile('w', suffix='.ptx')); file.write(HEAD + MIXED.format(name=name, body=body)); file.flush()
+    def make(rng):
+        # Any bits at all, and sums where the last ones count.
+        halves, near = lambda: rng.integers(0, 1 << 16, 256, np.uint16), rng.integers(0, 2, 256, bool)
+        c = np.where(near, rng.standard_normal(256).astype(np.float32), rng.integers(0, 1 << 32, 256, np.uint32).view(np.float32))
+        buffers = dict(a=halves(), b=halves(), c=c.astype(np.float32), out=np.zeros(256, np.float32))
+        return buffers, Call(name, 1, 256, [*buffers]), Call(name, 1, 256, [*buffers])
+    with contextlib.redirect_stdout(io.StringIO()) as text:
+        try: passed = Pair(Module(files[0].name), Module(files[1].name)).check(name, make, seeds=20, flips=0)
+        except Exception as x: passed = False; print(x)
+    text = text.getvalue(); fine = not passed and 'mixed types' in text if name.startswith('refused') else passed; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} mixed: ' + text.strip().replace('\n', '\n     '))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS)) - bad} of {all} cases'); sys.exit(bool(bad))
