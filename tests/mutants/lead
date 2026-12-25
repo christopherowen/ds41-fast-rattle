@@ -3,14 +3,13 @@
         self.copies = Vec::new();
         self.copies.extend_from_copies(copies);
 ----
-part.slot >= engine.memory().count()
+            if at >= parts.len() || parts[at].slot >= engine.memory().count()
 =>
-part.slot > engine.memory().count()
+            if at >= parts.len() || parts[at].slot > engine.memory().count()
 ----
-            rows.push(rows_of(engine, part));
-
+            rows.push(rows_of(engine, &parts[at]));
 =>
-
+            let _ = rows_of(engine, &parts[at]);
 ----
         copies.extend_from_copies(self.copies.as_slice());
 
