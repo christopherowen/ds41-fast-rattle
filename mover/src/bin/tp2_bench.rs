@@ -1,0 +1,575 @@
+//! Standalone live TP1–TP4 mover benchmark runner (targeted at live TP2 on Odin + Mimir).
+//!
+//! Coordinates the `cards::Order::{Open, Connect, Start}` RDMA handshake and lockstep prompt/decode
+//! execution over a lightweight TCP control channel between rank 0 and peer ranks (`1..world_size`),
+//! then measures exact greedy token generation, prefill tok/s, and decode tok/s.
+//!
+//! Example (TP2 on Odin rank 0 + Mimir rank 1):
+//! ```text
+//! # Odin (rank 0):
+//! tp2_bench --rank 0 --world-size 2 --pack-dir ~/ds41-private-v019/pack \
+//!   --control 0.0.0.0:29650 --verbs rocep1s0f0:3,roceP2p1s0f0:3 \
+//!   --prefill-len 128 --decode-steps 64
+//!
+//! # Mimir (rank 1):
+//! tp2_bench --rank 1 --world-size 2 --pack-dir ~/ds41-private-v019/pack \
+//!   --control 10.88.111.16:29650 --verbs rocep1s0f0:3,roceP2p1s0f0:3 \
+//!   --prefill-len 128 --decode-steps 64
+//! ```
+
+use mover::arguments::{connect_for_mode, parse_mode};
+use mover::cards;
+use mover::check;
+use mover::error::{Error, Result};
+use mover::model::{LAYERS, PAGE, SOURCES, VOCABULARY, halves};
+use mover::mover::Mover;
+use mover::orders::{Answer, Asked, Order, Sample};
+use mover::pipe::Obey;
+use mover::work::{Kind, Rows, Tables, Work};
+use mover_ring::link::Cards;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::thread;
+use std::time::{Duration, Instant};
+
+struct Args {
+    rank: u32,
+    world_size: u8,
+    pack_dir: PathBuf,
+    pack: Option<PathBuf>,
+    control: String,
+    verbs: String,
+    quad_rail: bool,
+    tp3_switched: bool,
+    prefill_len: usize,
+    decode_steps: usize,
+    max_rows: u32,
+    pages: u32,
+    slab: u32,
+    cpu: Option<u32>,
+    seed: u64,
+    checks: bool,
+    no_engram: bool,
+    no_warm: bool,
+    prompt_tokens: Option<Vec<u32>>,
+}
+
+impl Args {
+    fn parse() -> Result<Self> {
+        let mut rank: Option<u32> = None;
+        let mut world_size: u8 = 2;
+        let mut pack_dir: Option<PathBuf> = None;
+        let mut pack: Option<PathBuf> = None;
+        let mut control = String::from("0.0.0.0:29650");
+        let mut verbs = String::from("rocep1s0f0:3,roceP2p1s0f0:3");
+        let mut quad_rail = false;
+        let mut tp3_switched = false;
+        let mut prefill_len: usize = 128;
+        let mut decode_steps: usize = 64;
+        let mut max_rows: u32 = 4096;
+        let mut pages: u32 = 512;
+        let mut slab: u32 = 64;
+        let mut cpu: Option<u32> = None;
+        let mut seed: u64 = 42;
+        let mut checks = false;
+        let mut no_engram = false;
+        let mut no_warm = false;
+        let mut prompt_tokens: Option<Vec<u32>> = None;
+
+        let mut it = std::env::args().skip(1);
+        while let Some(arg) = it.next() {
+            let next = |flag: &str, it: &mut std::iter::Skip<std::env::Args>| -> Result<String> {
+                it.next().ok_or_else(|| Error(format!("missing value for {flag}")))
+            };
+            match arg.as_str() {
+                "--rank" => rank = Some(parse_num("--rank", &next("--rank", &mut it)?)?),
+                "--world-size" => world_size = parse_num("--world-size", &next("--world-size", &mut it)?)?,
+                "--pack-dir" => pack_dir = Some(PathBuf::from(next("--pack-dir", &mut it)?)),
+                "--pack" => pack = Some(PathBuf::from(next("--pack", &mut it)?)),
+                "--control" => control = next("--control", &mut it)?,
+                "--verbs" => verbs = next("--verbs", &mut it)?,
+                "--quad-rail" => quad_rail = true,
+                "--tp3-switched" => tp3_switched = true,
+                "--prefill-len" => prefill_len = parse_num("--prefill-len", &next("--prefill-len", &mut it)?)?,
+                "--decode-steps" => decode_steps = parse_num("--decode-steps", &next("--decode-steps", &mut it)?)?,
+                "--max-rows" => max_rows = parse_num("--max-rows", &next("--max-rows", &mut it)?)?,
+                "--pages" => pages = parse_num("--pages", &next("--pages", &mut it)?)?,
+                "--slab" => slab = parse_num("--slab", &next("--slab", &mut it)?)?,
+                "--cpu" => cpu = Some(parse_num("--cpu", &next("--cpu", &mut it)?)?),
+                "--seed" => seed = parse_num("--seed", &next("--seed", &mut it)?)?,
+                "--checks" => checks = true,
+                "--no-engram" => no_engram = true,
+                "--no-warm" => no_warm = true,
+                "--prompt-tokens" => {
+                    let raw = next("--prompt-tokens", &mut it)?;
+                    let mut toks = Vec::new();
+                    for part in raw.split(',').filter(|s| !s.trim().is_empty()) {
+                        let tok: u32 = parse_num("--prompt-tokens", part.trim())?;
+                        check!((tok as usize) < VOCABULARY, "token {tok} out of vocabulary");
+                        toks.push(tok);
+                    }
+                    check!(!toks.is_empty(), "--prompt-tokens cannot be empty");
+                    prompt_tokens = Some(toks);
+                }
+                "-h" | "--help" => {
+                    eprintln!(
+                        "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
+                         [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] \
+                         [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] [--checks] [--no-engram] [--no-warm]"
+                    );
+                    std::process::exit(0);
+                }
+                other => return Err(Error(format!("unknown argument: {other}"))),
+            }
+        }
+
+        let rank = rank.ok_or_else(|| Error::new("--rank is required"))?;
+        let pack_dir = pack_dir.ok_or_else(|| Error::new("--pack-dir is required"))?;
+        check!((1..=4).contains(&world_size), "--world-size must be 1..=4, got {world_size}");
+        check!(rank < u32::from(world_size), "--rank {rank} out of range for world_size {world_size}");
+        check!(prefill_len > 0, "--prefill-len must be > 0");
+        check!(prefill_len <= max_rows as usize, "--prefill-len {prefill_len} exceeds --max-rows {max_rows}");
+        Ok(Self {
+            rank,
+            world_size,
+            pack_dir,
+            pack,
+            control,
+            verbs,
+            quad_rail,
+            tp3_switched,
+            prefill_len,
+            decode_steps,
+            max_rows,
+            pages,
+            slab,
+            cpu,
+            seed,
+            checks,
+            no_engram,
+            no_warm,
+            prompt_tokens,
+        })
+    }
+}
+
+fn parse_num<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T> {
+    raw.parse::<T>().map_err(|_| Error(format!("invalid integer for {flag}: {raw:?}")))
+}
+
+fn parse_verbs(spec: &str) -> Result<Cards> {
+    let parts: Vec<&str> = spec.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    check!(parts.len() == 2, "--verbs must specify two comma-separated DEV:GID entries, got {spec:?}");
+    let parse_one = |entry: &str| -> Result<(String, u8)> {
+        let (dev, gid_str) =
+            entry.rsplit_once(':').ok_or_else(|| Error(format!("verb entry {entry:?} must be DEV:GID")))?;
+        let gid: u8 = gid_str.parse().map_err(|_| Error(format!("invalid GID in {entry:?}")))?;
+        Ok((dev.to_owned(), gid))
+    };
+    let (dev0, gid0) = parse_one(parts[0])?;
+    let (dev1, gid1) = parse_one(parts[1])?;
+    check!(gid0 == gid1, "both rails must share the same GID index ({gid0} != {gid1})");
+    Ok(Cards { gid: gid0, names: [dev0, dev1] })
+}
+
+fn write_words(stream: &mut TcpStream, words: &[u32]) -> Result<()> {
+    let len = u32::try_from(words.len()).map_err(|_| Error::new("control frame too large"))?;
+    stream.write_all(&len.to_le_bytes()).map_err(|e| Error(format!("tcp write len failed: {e}")))?;
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for &w in words {
+        bytes.extend_from_slice(&w.to_le_bytes());
+    }
+    stream.write_all(&bytes).map_err(|e| Error(format!("tcp write body failed: {e}")))?;
+    stream.flush().map_err(|e| Error(format!("tcp flush failed: {e}")))?;
+    Ok(())
+}
+
+fn read_words(stream: &mut TcpStream) -> Result<Vec<u32>> {
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf).map_err(|e| Error(format!("tcp read len failed: {e}")))?;
+    let len = u32::from_le_bytes(len_buf) as usize;
+    let mut bytes = vec![0u8; len * 4];
+    stream.read_exact(&mut bytes).map_err(|e| Error(format!("tcp read body failed: {e}")))?;
+    Ok(bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+}
+
+enum Control {
+    Solo,
+    Leader(Vec<(u32, TcpStream)>),
+    Follower(TcpStream),
+}
+
+impl Control {
+    fn connect(rank: u32, world_size: u8, addr: &str) -> Result<Self> {
+        if world_size == 1 {
+            return Ok(Self::Solo);
+        }
+        if rank == 0 {
+            let listener =
+                TcpListener::bind(addr).map_err(|e| Error(format!("failed to bind --control {addr}: {e}")))?;
+            eprintln!("[tp2_bench r0] listening on {addr} for {} peer(s)...", world_size - 1);
+            let mut peers: Vec<(u32, TcpStream)> = Vec::with_capacity(usize::from(world_size - 1));
+            for _ in 1..world_size {
+                let (mut stream, peer_addr) =
+                    listener.accept().map_err(|e| Error(format!("accept failed on {addr}: {e}")))?;
+                let _ = stream.set_nodelay(true);
+                let hello = read_words(&mut stream)?;
+                check!(hello.len() == 1, "expected 1-word rank hello from {peer_addr}");
+                let peer_rank = hello[0];
+                check!(
+                    peer_rank > 0 && peer_rank < u32::from(world_size),
+                    "invalid peer rank {peer_rank} from {peer_addr}"
+                );
+                eprintln!("[tp2_bench r0] accepted rank {peer_rank} from {peer_addr}");
+                peers.push((peer_rank, stream));
+            }
+            peers.sort_by_key(|(r, _)| *r);
+            Ok(Self::Leader(peers))
+        } else {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                match TcpStream::connect(addr) {
+                    Ok(mut stream) => {
+                        let _ = stream.set_nodelay(true);
+                        write_words(&mut stream, &[rank])?;
+                        eprintln!("[tp2_bench r{rank}] connected to leader at {addr}");
+                        return Ok(Self::Follower(stream));
+                    }
+                    Err(e) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(200));
+                        let _ = e;
+                    }
+                    Err(e) => return Err(Error(format!("timed out connecting to --control {addr}: {e}"))),
+                }
+            }
+        }
+    }
+
+    fn allgather_words(&mut self, rank: u32, world_size: u8, own: &[u32]) -> Result<Vec<Vec<u32>>> {
+        match self {
+            Self::Solo => Ok(vec![own.to_vec()]),
+            Self::Leader(peers) => {
+                let mut all = vec![Vec::new(); usize::from(world_size)];
+                all[0] = own.to_vec();
+                for (peer_rank, stream) in peers.iter_mut() {
+                    all[*peer_rank as usize] = read_words(stream)?;
+                }
+                let mut flat = Vec::new();
+                for item in &all {
+                    flat.push(item.len() as u32);
+                    flat.extend_from_slice(item);
+                }
+                for (_, stream) in peers.iter_mut() {
+                    write_words(stream, &flat)?;
+                }
+                Ok(all)
+            }
+            Self::Follower(stream) => {
+                let _ = rank;
+                write_words(stream, own)?;
+                let flat = read_words(stream)?;
+                let mut all = Vec::with_capacity(usize::from(world_size));
+                let mut idx = 0;
+                for _ in 0..world_size {
+                    check!(idx < flat.len(), "truncated allgather frame");
+                    let n = flat[idx] as usize;
+                    idx += 1;
+                    check!(idx + n <= flat.len(), "truncated allgather payload");
+                    all.push(flat[idx..idx + n].to_vec());
+                    idx += n;
+                }
+                Ok(all)
+            }
+        }
+    }
+
+    fn barrier(&mut self, tag: u32) -> Result<()> {
+        match self {
+            Self::Solo => Ok(()),
+            Self::Leader(peers) => {
+                for (peer_rank, stream) in peers.iter_mut() {
+                    let got = read_words(stream)?;
+                    check!(got == [tag], "barrier mismatch from rank {peer_rank}: expected {tag}, got {got:?}");
+                }
+                for (_, stream) in peers.iter_mut() {
+                    write_words(stream, &[tag])?;
+                }
+                Ok(())
+            }
+            Self::Follower(stream) => {
+                write_words(stream, &[tag])?;
+                let got = read_words(stream)?;
+                check!(got == [tag], "barrier mismatch from leader: expected {tag}, got {got:?}");
+                Ok(())
+            }
+        }
+    }
+
+    fn broadcast_u32(&mut self, value: u32) -> Result<u32> {
+        match self {
+            Self::Solo => Ok(value),
+            Self::Leader(peers) => {
+                for (_, stream) in peers.iter_mut() {
+                    write_words(stream, &[value])?;
+                }
+                Ok(value)
+            }
+            Self::Follower(stream) => {
+                let got = read_words(stream)?;
+                check!(got.len() == 1, "expected 1-word broadcast, got {:?}", got);
+                Ok(got[0])
+            }
+        }
+    }
+}
+
+struct PageAlloc {
+    next_page: u32,
+    max_pages: u32,
+    tables: [Vec<u32>; 4],
+}
+
+impl PageAlloc {
+    fn new(max_pages: u32) -> Self {
+        Self { next_page: 0, max_pages, tables: Default::default() }
+    }
+
+    fn ensure_for_tokens(&mut self, total_tokens: usize) -> Result<()> {
+        for (source_idx, &layer) in SOURCES.iter().enumerate() {
+            let entries = if halves(layer) { total_tokens.div_ceil(2) } else { total_tokens };
+            let needed_pages = entries.div_ceil(PAGE).max(1);
+            while self.tables[source_idx].len() < needed_pages {
+                check!(self.next_page < self.max_pages, "out of KV pages (max {})", self.max_pages);
+                self.tables[source_idx].push(self.next_page);
+                self.next_page += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn pages_used(&self) -> u32 {
+        self.next_page
+    }
+}
+
+fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xBF58_476D_1CE4_E5B9;
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let x = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        // Safe mid-vocab token IDs away from special control IDs.
+        out.push(1000 + (x as u32 % 28_000));
+    }
+    out
+}
+
+fn greedy_sample(seed: u64) -> Sample {
+    Sample { seed, temperature: 0.0f32.to_bits(), top_p: 1.0f32.to_bits(), top_k: 1 }
+}
+
+fn run() -> Result<()> {
+    let args = Args::parse()?;
+    let mode = parse_mode(Some(&args.world_size.to_string()), args.quad_rail, args.tp3_switched)?;
+    let pack_path = args.pack.clone().unwrap_or_else(|| args.pack_dir.join(format!("rank{}.ds41", args.rank)));
+    check!(pack_path.is_file(), "pack file not found: {}", pack_path.display());
+
+    let engram = if args.no_engram || args.world_size == 1 {
+        None
+    } else {
+        let hash = args.pack_dir.join("engram_hash_meta_1214.bin");
+        check!(hash.is_file(), "engram hash file not found: {} (pass --no-engram to skip)", hash.display());
+        Some([hash, args.pack_dir.clone()])
+    };
+
+    let mut ctrl = Control::connect(args.rank, args.world_size, &args.control)?;
+    let connect = connect_for_mode(mode, engram);
+    let mut mover = Mover::new(None, connect);
+
+    let t_load = Instant::now();
+    eprintln!(
+        "[tp2_bench r{}] loading {} (world_size={}, max_rows={}, pages={}, slab={})...",
+        args.rank,
+        pack_path.display(),
+        args.world_size,
+        args.max_rows,
+        args.pages,
+        args.slab
+    );
+    let ans = mover.obey(Order::Load {
+        rank: args.rank,
+        rows: args.max_rows,
+        pages: args.pages,
+        slab: args.slab,
+        checks: args.checks,
+        pack: pack_path.to_string_lossy().into_owned(),
+    })?;
+    check!(ans == Answer::Done, "unexpected Load answer: {ans:?}");
+    eprintln!("[tp2_bench r{}] loaded in {:.2}s", args.rank, t_load.elapsed().as_secs_f64());
+
+    if args.world_size > 1 {
+        let cards = parse_verbs(&args.verbs)?;
+        let opened = mover.meet(cards::Order::Open(cards))?;
+        let own_offer = match opened {
+            cards::Answer::Opened(_) => opened.words(),
+            other => return Err(Error(format!("unexpected Open answer: {other:?}"))),
+        };
+        let all_offers = ctrl.allgather_words(args.rank, args.world_size, &own_offer)?;
+        let flat_offers: Vec<u32> = all_offers.into_iter().flatten().collect();
+        let connect_order = cards::Order::read(34, &flat_offers)?;
+        let connected = mover.meet(connect_order)?;
+        let own_msgs = match connected {
+            cards::Answer::Connected { messages } => messages.into_iter().map(u32::from).collect::<Vec<_>>(),
+            other => return Err(Error(format!("unexpected Connect answer: {other:?}"))),
+        };
+        let all_msgs = ctrl.allgather_words(args.rank, args.world_size, &own_msgs)?;
+        let mut can_msg = true;
+        for (r, row) in all_msgs.iter().enumerate() {
+            for (peer, &flag) in row.iter().enumerate() {
+                if r != peer && flag == 0 {
+                    can_msg = false;
+                }
+            }
+        }
+        let started = mover.meet(cards::Order::Start { messages: can_msg, cpu: args.cpu })?;
+        check!(started == cards::Answer::Started, "unexpected Start answer: {started:?}");
+        eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
+    }
+
+    let prompt = args.prompt_tokens.clone().unwrap_or_else(|| seeded_prompt(args.seed, args.prefill_len));
+    let total_tokens = prompt.len() + args.decode_steps + 2;
+    let mut page_alloc = PageAlloc::new(args.pages);
+    page_alloc.ensure_for_tokens(total_tokens)?;
+    let slabs_needed = page_alloc.pages_used().div_ceil(args.slab).max(1);
+    let slabs: Vec<u32> = (0..slabs_needed).collect();
+    let map_ans = mover.obey(Order::Map { slabs })?;
+    check!(map_ans == Answer::Done, "failed to map {slabs_needed} KV slab(s): {map_ans:?}");
+
+    ctrl.barrier(100)?;
+    if !args.no_warm {
+        let t_warm = Instant::now();
+        let warm_ans = mover.obey(Order::Warm)?;
+        check!(warm_ans == Answer::Done, "unexpected Warm answer: {warm_ans:?}");
+        eprintln!("[tp2_bench r{}] warmed in {:.2}s", args.rank, t_warm.elapsed().as_secs_f64());
+    }
+    ctrl.barrier(200)?;
+
+    // Reset allocator so prefill only allocates what it needs and decode grows cleanly.
+    let mut alloc = PageAlloc::new(args.pages);
+    let mut tables = Tables::new(args.pages, args.max_rows as usize);
+    let sample = greedy_sample(args.seed);
+
+    alloc.ensure_for_tokens(prompt.len())?;
+    let prefill_work = Work {
+        copies: Vec::new(),
+        kind: Kind::PromptEnd as u32,
+        from: 0,
+        to: LAYERS as u32,
+        parts: vec![Rows {
+            slot: 0,
+            from: 0,
+            tokens: prompt.clone(),
+            drafts: Vec::new(),
+            tables: alloc.tables.clone(),
+            same: [0; 4],
+        }],
+    };
+    let prefill_words = tables.write(&prefill_work);
+    tables.follow(&prefill_words)?;
+
+    let t_prefill = Instant::now();
+    let prefill_ans = mover.obey(Order::Run {
+        as_many: false,
+        asked: vec![Asked { prompt: prompt.len() as u32, sample }],
+        work: prefill_words,
+    })?;
+    let prefill_secs = t_prefill.elapsed().as_secs_f64();
+    let first_tok_local = match prefill_ans {
+        Answer::Tokens(toks) => toks.first().copied().flatten(),
+        other => return Err(Error(format!("unexpected prefill Run answer: {other:?}"))),
+    };
+    let mut cur_tok = if args.rank == 0 {
+        let tok = first_tok_local.ok_or_else(|| Error::new("rank 0 produced no token on prefill"))?;
+        ctrl.broadcast_u32(tok)?
+    } else {
+        ctrl.broadcast_u32(0)?
+    };
+    let mut generated = vec![cur_tok];
+    let mut pos = prompt.len() as u32;
+
+    ctrl.barrier(300)?;
+    let t_decode = Instant::now();
+    for step in 0..args.decode_steps {
+        alloc.ensure_for_tokens(pos as usize + 1)?;
+        let decode_work = Work {
+            copies: Vec::new(),
+            kind: Kind::Decode as u32,
+            from: 0,
+            to: LAYERS as u32,
+            parts: vec![Rows {
+                slot: 0,
+                from: pos,
+                tokens: vec![cur_tok],
+                drafts: Vec::new(),
+                tables: alloc.tables.clone(),
+                same: [0; 4],
+            }],
+        };
+        let words = tables.write(&decode_work);
+        tables.follow(&words)?;
+        let ans = mover.obey(Order::Run {
+            as_many: false,
+            asked: vec![Asked { prompt: 0, sample }],
+            work: words,
+        })?;
+        let tok_local = match ans {
+            Answer::Tokens(toks) => toks.first().copied().flatten(),
+            other => return Err(Error(format!("unexpected decode step {step} answer: {other:?}"))),
+        };
+        cur_tok = if args.rank == 0 {
+            let tok = tok_local.ok_or_else(|| Error(format!("rank 0 produced no token at decode step {step}")))?;
+            ctrl.broadcast_u32(tok)?
+        } else {
+            ctrl.broadcast_u32(0)?
+        };
+        generated.push(cur_tok);
+        pos += 1;
+    }
+    let decode_secs = t_decode.elapsed().as_secs_f64();
+    ctrl.barrier(400)?;
+
+    let stop_ans = mover.obey(Order::Stop)?;
+    check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
+
+    if args.rank == 0 {
+        let prefill_tok_s = prompt.len() as f64 / prefill_secs.max(1e-9);
+        let decode_tok_s = args.decode_steps as f64 / decode_secs.max(1e-9);
+        println!(
+            "BENCH_RESULT world_size={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
+             decode_steps={} decode_s={:.4} decode_tok_s={:.2} tokens={:?}",
+            args.world_size,
+            prompt.len(),
+            prefill_secs,
+            prefill_tok_s,
+            args.decode_steps,
+            decode_secs,
+            decode_tok_s,
+            generated
+        );
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("tp2_bench error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

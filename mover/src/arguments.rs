@@ -4,10 +4,35 @@
 use crate::check;
 use crate::cluster::Cluster;
 use crate::engram::disk::{Disk, Links};
+use crate::engram::store::{Missing, Store};
 use crate::error::{Error, Result};
 use crate::mover::Connect;
+use crate::ring::{LocalIdentity, Ring, TransportMode};
 use std::path::PathBuf;
 use std::rc::Rc;
+
+/// Parses `DS41_WORLD_SIZE` (`1 | 2 | 3 | 4`, default `4`) and transport flags into a `TransportMode`.
+pub fn parse_mode(world_size: Option<&str>, tp2_quad_rail: bool, tp3_switched: bool) -> Result<TransportMode> {
+    match world_size.map(str::trim) {
+        None | Some("") | Some("4") => Ok(TransportMode::SwitchedTp4),
+        Some("1") => Ok(TransportMode::LocalIdentity),
+        Some("2") => Ok(TransportMode::DirectPair { quad_rail: tp2_quad_rail }),
+        Some("3") => Ok(if tp3_switched { TransportMode::SwitchedTp3 } else { TransportMode::TriangleRing }),
+        Some(other) => Err(Error(format!("unsupported DS41_WORLD_SIZE={other:?}; expected 1, 2, 3, or 4"))),
+    }
+}
+
+/// Reads `DS41_WORLD_SIZE`, `DS41_TP2_QUAD_RAIL`, and `DS41_TP3_SWITCHED` from the environment.
+pub fn configured_mode() -> Result<TransportMode> {
+    let world = std::env::var("DS41_WORLD_SIZE").ok();
+    let quad_rail = env_flag("DS41_TP2_QUAD_RAIL");
+    let tp3_switched = env_flag("DS41_TP3_SWITCHED");
+    parse_mode(world.as_deref(), quad_rail, tp3_switched)
+}
+
+fn env_flag(name: &str) -> bool {
+    matches!(std::env::var(name).ok().as_deref().map(str::trim), Some("1" | "true" | "TRUE" | "yes" | "YES"))
+}
 
 /// HASH and FOLDER.
 fn paths() -> Result<[PathBuf; 2]> {
@@ -26,12 +51,54 @@ fn paths() -> Result<[PathBuf; 2]> {
     Ok([hash, folder])
 }
 
-/// Connects the ranks with the real cards, and opens these files.
+/// Connects the ranks for an explicit `TransportMode`, with optional Engram disk files.
+pub fn connect_for_mode(mode: TransportMode, engram: Option<[PathBuf; 2]>) -> Result<Connect> {
+    Ok(Box::new(move |device, kernels, rank, rows| {
+        if mode == TransportMode::LocalIdentity {
+            check!(rank == 0, "TP1 LocalIdentity only supports rank 0, got rank {rank}");
+            let ring: Rc<dyn Ring> = Rc::new(LocalIdentity);
+            let store: Rc<dyn Store> = Rc::new(Missing);
+            return Ok((ring, store));
+        }
+        let ring = Rc::new(Cluster::for_mode(device, kernels, mode, rank)?);
+        let store: Rc<dyn Store> = match engram {
+            Some([hash, folder]) => {
+                let links = Rc::clone(&ring) as Rc<dyn Links>;
+                Rc::new(Disk::open(device, links, &hash, &folder, rank, rows)?)
+            }
+            None => Rc::new(Missing),
+        };
+        Ok((ring as Rc<dyn Ring>, store))
+    }))
+}
+
+/// Connects the ranks with the real cards (selected via `DS41_WORLD_SIZE`), and opens these files.
 pub fn connect() -> Result<Connect> {
     let [hash, folder] = paths()?;
-    Ok(Box::new(move |device, kernels, rank, rows| {
-        let ring = Rc::new(Cluster::new(device, kernels, rank)?);
-        let links = Rc::clone(&ring) as Rc<dyn Links>;
-        Ok((ring, Rc::new(Disk::open(device, links, &hash, &folder, rank, rows)?)))
-    }))
+    let mode = configured_mode()?;
+    connect_for_mode(mode, Some([hash, folder]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_mode_supports_tp1_through_tp4() {
+        assert_eq!(parse_mode(None, false, false).unwrap(), TransportMode::SwitchedTp4);
+        assert_eq!(parse_mode(Some(""), false, false).unwrap(), TransportMode::SwitchedTp4);
+        assert_eq!(parse_mode(Some("1"), false, false).unwrap(), TransportMode::LocalIdentity);
+        assert_eq!(parse_mode(Some("2"), false, false).unwrap(), TransportMode::DirectPair { quad_rail: false });
+        assert_eq!(parse_mode(Some("2"), true, false).unwrap(), TransportMode::DirectPair { quad_rail: true });
+        assert_eq!(parse_mode(Some("3"), false, false).unwrap(), TransportMode::TriangleRing);
+        assert_eq!(parse_mode(Some("3"), false, true).unwrap(), TransportMode::SwitchedTp3);
+        assert_eq!(parse_mode(Some("4"), false, false).unwrap(), TransportMode::SwitchedTp4);
+    }
+
+    #[test]
+    fn parse_mode_rejects_invalid_world_size() {
+        assert!(parse_mode(Some("0"), false, false).is_err());
+        assert!(parse_mode(Some("5"), false, false).is_err());
+        assert!(parse_mode(Some("two"), false, false).is_err());
+    }
 }
