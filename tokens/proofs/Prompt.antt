@@ -14,18 +14,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub prompt-find-returns-then-same : goal.prompt-find-returns-then-same-goal
-prompt-find-returns-then-same it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
-        it.same.ensures.value,
-      it.deref.ensures.value)
-
-pub prompt-find-loop-at-preserved : goal.prompt-find-loop-at-preserved-goal
-prompt-find-loop-at-preserved it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
-        it.same.ensures.value,
-      it.deref.ensures.value, it.at.is)
-
 pub prompt-impl-Vocabulary-encode-loop-at-preserved : goal.prompt-impl-Vocabulary-encode-loop-at-preserved-goal
 prompt-impl-Vocabulary-encode-loop-at-preserved it =
     let (in_text, same) = it.loop-at.invariant in

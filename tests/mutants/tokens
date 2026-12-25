@@ -238,3 +238,23 @@ push_image(size, &mut tokens);
         return ASCII[c as usize];
 =>
         return ASCII[c as usize] % 256;
+----
+        self.table.find(text)
+=>
+        None
+----
+            table.add(Listed { text: listed.text.clone(), id: listed.id });
+=>
+            table.add(Listed { text: listed.text.clone(), id: at as u32 });
+----
+        let mut table = Texts::new(list.len());
+        let mut at = 0;
+=>
+        let mut table = Texts::new(list.len());
+        let mut at = 1;
+----
+        while at < list.len() {
+            let listed
+=>
+        while at + 1 < list.len() {
+            let listed

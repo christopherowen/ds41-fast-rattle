@@ -168,6 +168,12 @@ vocabulary-impl-Texts-find = record {
   loop-at-measure = λ now. length now.some - now.at;
 }
 
+abbrev pub vocabulary-impl-Specials-new {𝓁} : given.vocabulary-impl-Specials-new-given {𝓁, _}
+vocabulary-impl-Specials-new = record {
+  loop-at = λ now. (now.at ≤ length now.list) × Holds now.table (take now.at now.list);
+  loop-at-measure = λ now. length now.list - now.at;
+}
+
 abbrev pub vocabulary-put {𝓁} : given.vocabulary-put-given {𝓁, _}
 vocabulary-put = record {
   loop-names = λ now. put now.names.old now.id now.name ≡ put now.args.names.old now.id now.name;
@@ -307,12 +313,6 @@ decode-decode = record {
 }
 
 -- ## Prompts
-
-abbrev pub prompt-find {𝓁} : given.prompt-find-given {𝓁, _}
-prompt-find = record {
-  loop-at = λ now. find (drop now.at now.list.now) now.text.now ≡ find now.list.now now.text.now;
-  loop-at-measure = λ now. length now.list - now.at;
-}
 
 abbrev pub prompt-impl-Vocabulary-encode {𝓁} : given.prompt-impl-Vocabulary-encode-given {𝓁, _}
 prompt-impl-Vocabulary-encode = record {

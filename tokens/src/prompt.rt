@@ -14,7 +14,7 @@ ghost { from std.List use ◌++◌ };
 
 use crate::decode::{DSML, THINK_END};
 use crate::utf8::characters;
-use crate::vocabulary::{known, same, Listed, Name, Vocabulary};
+use crate::vocabulary::{known, same, Name, Vocabulary};
 use std::vec::Vec;
 
 /// A part of a prompt. If it is `special`, it is the text of a special token. No other part gives one.
@@ -53,27 +53,13 @@ const START: [char; 21] =
 /// `<｜end▁of▁sentence｜>`
 const END: [char; 19] = ['<', '｜', 'e', 'n', 'd', '▁', 'o', 'f', '▁', 's', 'e', 'n', 't', 'e', 'n', 'c', 'e', '｜', '>'];
 
-#[total]
-fn find(list: &[Listed], text: &[char]) -> Option<u32>
-    ensures { result ≡ find list.now text.now }
-{
-    let mut at = 0;
-    while at < list.len() {
-        if same(&list[at].text, text) {
-            return Some(list[at].id);
-        }
-        at += 1;
-    }
-    None
-}
-
 impl Vocabulary {
     /// The ID of the special token with this text.
     #[total]
     pub fn special(&self, text: &[char]) -> Option<u32>
         ensures { result ≡ find self.now.specials text.now }
     {
-        find(&self.specials, text)
+        self.specials.find(text)
     }
 
     /// Whether `｜DSML｜` and `</think>` are special tokens. Reading tool calls needs both.
