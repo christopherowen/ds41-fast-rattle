@@ -10,7 +10,7 @@
 use crate::each;
 use crate::linear::{add_eight, total};
 use crate::tools::{EXPERTS, PICKS, evict_first, load_16, load_past_l1, words};
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::{AcqRel, Relaxed}, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
 };
@@ -715,7 +715,8 @@ macro_rules! route {
                 fence::threadfence();
                 thread::sync_threads();
                 if thread == 0 {
-                    let last = work[26].fetch_add(1, Relaxed) + 1 == thread::gridDim_x();
+                    // In ds41-fast this was relaxed until v0.16.0, and then nothing promises that the last block sees all scores.
+                    let last = work[26].fetch_add(1, AcqRel) + 1 == thread::gridDim_x();
                     if last {
                         work[26].store(0, Relaxed);
                         work[0].store(0, Relaxed);

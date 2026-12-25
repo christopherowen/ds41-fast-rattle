@@ -450,6 +450,25 @@ impl State {
         if rank == me { own } else { self.receive[slot][(rank ^ me) as usize - 1].get() }
     }
 
+    /// The fault word for a kernel in which several blocks may note a fault while others still look for one.
+    #[inline(always)]
+    fn fault(&self) -> &DeviceAtomicU32 {
+        // SAFETY: a `Word` has the bytes of what is in it, and so has an atomic.
+        unsafe { &*(&raw const self.failed).cast() }
+    }
+
+    /// Whether there is a fault, also if another block is just noting it.
+    #[inline(always)]
+    pub fn sees_fault(&self) -> bool {
+        self.fault().load(Relaxed) != 0
+    }
+
+    /// Notes a fault, also if other blocks do so too.
+    #[inline(always)]
+    pub fn note_fault(&self) {
+        self.fault().store(1, Relaxed);
+    }
+
     /// Copies the settings from the control block, the first time.
     #[inline(always)]
     pub fn settle(&self, control: &Control) {

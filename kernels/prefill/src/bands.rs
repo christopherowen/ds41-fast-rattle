@@ -148,8 +148,8 @@ pub struct Numbers {
     is_dense: [Word<u32>; 3],
     lost_at: [Word<u32>; 3],
     its_more: [Word<u32>; 3],
-    /// Whether all heads are right.
-    ok: Word<u32>,
+    /// Whether all heads are right. Several blocks may note that one isn't.
+    ok: DeviceAtomicU32,
     unused: [Word<u32>; 3],
 }
 
@@ -239,7 +239,7 @@ fn sent_map(state: &State, slab: &[Word<u8>], place: impl Fn(Span<u8>) -> Option
     let shared: *mut u32 = (&raw mut PLACE).cast();
     let part = received(state, slab, thread::blockIdx_y() as usize);
     if thread::threadIdx_x() == 0 {
-        let at = if state.failed.get() == 0 { place(part) } else { None };
+        let at = if state.sees_fault() { None } else { place(part) };
         unsafe { *shared = at.unwrap_or(NOWHERE) };
     }
     thread::sync_threads();
@@ -477,7 +477,7 @@ pub mod kernels {
                 if !ok {
                     // As in ds41-fast, only the state learns of this, and nothing on the CPU reads it. Before anybody
                     // launches this kernel, it has to call `Control::fail` too. docs/ds41-fast-bugs.md, 35.
-                    state.failed.set(1);
+                    state.note_fault();
                 }
                 if ok { Some(its.map_at) } else { None }
             };
@@ -671,9 +671,9 @@ pub mod kernels {
         let _ = launch;
         let (state, numbers) = (&state[0], &numbers[0]);
         let (thread, k) = (thread::threadIdx_x() as usize, thread::blockIdx_x() as usize);
-        if state.failed.get() != 0 {
+        if state.sees_fault() {
             if first() == 0 {
-                numbers.ok.set(0);
+                numbers.ok.store(0, Relaxed);
             }
             return;
         }
@@ -686,8 +686,8 @@ pub mod kernels {
         let fail = || {
             // As in ds41-fast, only the state learns of this, and nothing on the CPU reads it. Before anybody
             // launches this kernel, it has to call `Control::fail` too. docs/ds41-fast-bugs.md, 35.
-            state.failed.set(1);
-            numbers.ok.set(0);
+            state.note_fault();
+            numbers.ok.store(0, Relaxed);
         };
         if thread == 0 {
             let (its, is_head) = Head::load(part, band);
@@ -744,7 +744,7 @@ pub mod kernels {
     ) {
         let _ = launch;
         let (state, numbers, elements) = (&state[0], &numbers[0], own.len());
-        if state.failed.get() != 0 || numbers.ok.get() == 0 {
+        if state.failed.get() != 0 || numbers.ok.load(Relaxed) == 0 {
             return;
         }
         let count = numbers.count.get();
@@ -784,7 +784,7 @@ pub mod kernels {
     pub fn begin_heads(numbers: &[Numbers]) {
         let _ = launch;
         if thread::blockIdx_x() == 0 {
-            numbers[0].ok.set(1);
+            numbers[0].ok.store(1, Relaxed);
         }
     }
 }

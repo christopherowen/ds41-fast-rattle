@@ -55,7 +55,7 @@ fn packed(count: u32) -> (usize, usize) {
 fn fail(control: &Control, state: &State, why: u32) {
     if first() == 0 {
         control.fail(why);
-        state.failed.set(1);
+        state.note_fault();
     }
 }
 
@@ -341,7 +341,7 @@ pub mod kernels {
     ) {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
-        if state.failed.get() != 0 {
+        if state.sees_fault() {
             return;
         }
         let k = thread::blockIdx_y() as usize;
@@ -392,7 +392,7 @@ pub mod kernels {
     ) {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
-        if state.failed.get() != 0 {
+        if state.sees_fault() {
             return;
         }
         let k = thread::blockIdx_y() as usize;

@@ -506,6 +506,8 @@ macro_rules! norm_and_quantize {
                     unsafe { store4(place!($packed, $row * $stride as usize + to, 1), it, policy) };
                 }
             }
+            // The next part's codes take the place of these, which all must have read by then.
+            warp::sync_mask(u32::MAX);
             part += 1;
         }
         thread::sync_threads();

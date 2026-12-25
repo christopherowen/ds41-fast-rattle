@@ -181,7 +181,10 @@ impl Wire<'_> {
             return;
         }
         if !ok {
-            state.failed.set(1);
+            // Other lanes may still be reading a fault that was there before, so that one isn't noted again.
+            if !failed {
+                state.failed.set(1);
+            }
             counts[5].store(2, Release);
             return;
         }
