@@ -255,6 +255,13 @@ def judge(what, fine, result):
         for rank in range(4): print(f'      rank {rank}: {last[rank]!r}, {said[rank]!r}')
     sys.stdout.flush()
 
+def fetched(trace):
+    """How many kernels that wait got weights to read ahead. `ringed` has these in the only buffer of 20 MiB. `go_on_fetching` has
+    what is left of a hint that another one began."""
+    said = open(trace).read()
+    weights, = re.findall(r'^allocate device (\w+) 20971520$', said, re.M)
+    return len(re.findall(rf'^launch (?!go_on_fetching)\w+ .*\b{weights}\b', said, re.M))
+
 class Slots:
     """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, or the one in `tokens`,
     and each has a slab."""
@@ -333,8 +340,14 @@ elif kind == 'wrong':
     judge('an exchange fails', result[0] == ('failed', [0, 1, 2, 3]) and
           all('what runs meanwhile failed' in it for it in result[1]), result)
 elif kind == 'exam':
-    result = four('ringed', LIVE, orders=[message(WARM)])
-    judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+    with tempfile.TemporaryDirectory() as launches:
+        os.environ.setdefault('TRACE_OUT', f'{launches}/{{rank}}.txt')
+        result = four('ringed', LIVE, orders=[message(WARM)])
+        judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+        if result[0][0] == 'stopped' and not os.environ.get('WHOLE'):
+            hints = [(int(re.search(r'(\d+) with hints', result[3][rank])[1]), fetched(os.environ['TRACE_OUT'].replace('{rank}', str(rank))))
+                     for rank in range(4)]
+            judge(f'hints given, and kernels that got one: {hints}', all(given == got for given, got in hints), result)
     print('\n'.join(result[3]))
 elif kind == 'refused':
     # The first one is what the exam did until 24 December. In the others small bands are added up one band later.

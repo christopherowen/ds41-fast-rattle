@@ -22,7 +22,7 @@ use mover::orders::{Answer, Order};
 use mover::pipe::{self, Obey};
 use mover::ring::{Band, Columns, Ring, Way};
 use mover_ring::layout::{RANKS, slot_of};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::offset_of;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::{Acquire, Release};
@@ -82,6 +82,8 @@ struct Exam {
     beside: Stream,
     /// Weights to read ahead.
     weights: Fixed<u8>,
+    /// How many exchanges came with some of them.
+    hints: Cell<usize>,
     turn: usize,
     /// The rows of each band, and how it goes.
     bands: Vec<(usize, How)>,
@@ -128,6 +130,7 @@ impl Exam {
             main: device.stream("stream", 0, true)?,
             beside: device.stream("beside", 0, true)?,
             weights: weights.fix()?,
+            hints: Cell::new(0),
             turn: 0,
             bands: wanted()?.1,
         })
@@ -175,8 +178,10 @@ impl Exam {
         (0..count).map(|i| byte(self.turn, rank, i)).collect()
     }
 
-    /// Lets the next wait read weights ahead. Which ones doesn't matter to any result.
+    /// Lets the next wait read weights ahead. Which ones doesn't matter to any result. So `four.py` counts the kernels
+    /// that got some.
     fn hint(&self, how: usize) -> Result<()> {
+        self.hints.set(self.hints.get() + usize::from(how % 4 != 0));
         let all = self.main.read(&self.weights, ..)?;
         match how % 4 {
             0 => return Ok(()),
@@ -501,7 +506,7 @@ impl Exam {
             part(self)?;
             eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);
         }
-        eprintln!("rank {}: {} exchanges, all as computed", self.rank, self.turn);
+        eprintln!("rank {}: {} exchanges, {} with hints, all as computed", self.rank, self.turn, self.hints.get());
         Ok(())
     }
 }

@@ -342,7 +342,7 @@ stand-in for libibverbs. ds41-fast uses the same one.
   fails, and the next exchange may not begin.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
-  streams.
+  streams. Hints to read weights ahead change no number, so `four.py` counts the kernels that got one.
 - In `refused` it sends bands in ways that break the rule of the slots. Before anything goes out, all four movers have to
   say which two operations it is about. The unit tests of `cluster/slots.rs` have more such cases.
 - In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
