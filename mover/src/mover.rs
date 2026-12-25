@@ -151,7 +151,8 @@ impl PagedLoaded {
         let most = rows as usize;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let on = On { kernels: &kernels, stream: &stream, side: &side, ring: &*ring };
-        let resident = PagedResident::load_auto(on, Path::new(pack), rank as usize, world_size, most, false, false)?;
+        let gpu_doorbell = std::env::var("DS41_TP2_GPU_DOORBELL").ok().as_deref() != Some("0");
+        let resident = PagedResident::load_auto(on, Path::new(pack), rank as usize, world_size, most, gpu_doorbell, false)?;
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let pass = Pass::new(&device, most)?;
         let mut layer_rows = Rows::new(&device, on, resident.weights(), most)?;

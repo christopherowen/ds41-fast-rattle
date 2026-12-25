@@ -532,7 +532,7 @@ macro_rules! few {
             #[launch_bounds(32, 16)]
             // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(
-                domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (1024, 6432),
+                domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (1024, 19232),
                 requires = (n <= 8 * grid.x, m <= 16 * grid.y),
             )]
             pub fn $name(
@@ -896,7 +896,7 @@ macro_rules! many {
             #[launch_bounds($threads, $blocks)]
             // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(
-                domain = 2, coordinates = u32, block = ($threads, 1, 1), dynamic_shared_range = (1024, 25728),
+                domain = 2, coordinates = u32, block = ($threads, 1, 1), dynamic_shared_range = (1024, 76928),
                 requires = (n <= $warps * 8 * grid.x, m <= $rows * grid.y),
             )]
             pub fn $name(
