@@ -182,6 +182,17 @@ def unlinked(mine, links):
     return out
 
 
+def listed(mine, buffers, lists):
+    """The buffers with the new entries of each list in a fixed order. A list is (its count's buffer, the count's place there, the buffers with a part of each entry).
+    Which entry comes first is up to the GPU. Its parts stay together, and what isn't an entry stays where it is."""
+    out = dict(mine)
+    for count, at, names in lists:
+        first, last = (int(it[count].reshape(-1).view(buffers[count].dtype)[at]) for it in (buffers, mine))
+        parts = [mine[n].view(buffers[n].dtype)[first:last] for n in names]; order = np.lexsort(parts)
+        for n, it in zip(names, parts): out[n] = mine[n].copy(); out[n].view(buffers[n].dtype)[first:last] = it[order]
+    return out
+
+
 def differ(a, b, like):
     """The first place where two buffers differ, in elements of `like`."""
     at = np.flatnonzero(a != b); size = like.dtype.itemsize; k = int(at[0]) // size
@@ -216,6 +227,8 @@ def weaker(cpp, rust):
 
 class Pair:
     """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
+    lists = ()  # See `listed`.
+
     def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]
 
     def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, scales=(0, 0), **sizes):
@@ -235,7 +248,7 @@ class Pair:
                 hinted[-1] += module.hinted; self.differ |= module.differ; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
                 for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('unordered')}; self.unsent[k] |= {n.split(':')[0][7:] for n in module.notes.split('\n') if n.startswith('unsent')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('unordered', 'unsent', 'over ', 'still: '))}; self.stills[k] |= {n[7:] for n in module.notes.split('\n') if n.startswith('still: ')}
-            sides.append(unlinked(mine, links))
+            sides.append(listed(unlinked(mine, links), buffers, self.lists))
         self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
         if go[0] != go[1] and not flip and not self.early: return f'only the {"C++" if go[0] else "Rust"} lets the next kernel start early (griddepcontrol.launch_dependents)'
@@ -255,9 +268,9 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), later=(), by_grid=()):
-        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says what blocks hand on to others, for `one_block.py`. `over` names the buffers in which blocks write over each other's results in turn, where the C++ of the test has other buffers. `later` names those that a flag for the CPU says nothing about, so that they may come after it. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.notes = set(); again = 0
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), later=(), by_grid=(), lists=()):
+        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says what blocks hand on to others, for `one_block.py`. `over` names the buffers in which blocks write over each other's results in turn, where the C++ of the test has other buffers. `later` names those that a flag for the CPU says nothing about, so that they may come after it. `lists` names lists whose order is up to the GPU, see `listed`. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; self.lists = lists; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
                 for seed in range(seeds):

@@ -157,7 +157,7 @@ def scan_rests(rng, size, rust, rows, words, kb, count, finer=False, blocks=6):
 
 for size, words, kb, few in ((8, 1, 80, 3), (16, 1, 80, 9), (32, 2, 64, 17), (48, 2, 48, 33), (64, 2, 64, 49)):
     def make(rng, size=size, words=words, kb=kb, **how): return scan_rests(rng, size, f'scan_rests_{size}', words=words, kb=kb, **how)
-    test(f'scan_rests_{size}', cases=[dict(rows=size, count=300, finer=True), dict(rows=few, count=1001), dict(rows=few, count=0)], flips=8)(make)
+    test(f'scan_rests_{size}', cases=[dict(rows=size, count=300, finer=True), dict(rows=few, count=1001), dict(rows=few, count=0)], flips=8, lists=(('counts', 1, ('kept', 'kept_masks')),))(make)
 
 
 # ---------------------------------------------------------------- exact.rs
@@ -332,9 +332,10 @@ def keep_by(rng, low, rows, count, plain=False, tokens=200, room=70, blocks=3):
 
 
 KEEP = [dict(rows=16, count=70), dict(rows=5, count=30, plain=True), dict(rows=5, count=71), dict(rows=5, count=0)]
-@test('keep_by_low', cases=KEEP)
+KEPT = ('kept_count', 0, ('kept', 'kept_masks')),
+@test('keep_by_low', cases=KEEP, lists=KEPT)
 def _(rng, **how): return keep_by(rng, True, **how)
-@test('keep_by_int8', cases=KEEP)
+@test('keep_by_int8', cases=KEEP, lists=KEPT)
 def _(rng, **how): return keep_by(rng, False, **how)
 
 

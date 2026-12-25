@@ -196,6 +196,42 @@ for cpp, rust, right, over in COUNTS:
     text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
     print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
 
+# Each block appends an entry of two parts. The order is up to the GPU, but nothing else is.
+APPENDED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %ctaid.x;
+    sub.s32 %r2, 3, %r1;
+    add.s32 %r3, {word}, {more};
+    mul.lo.s32 %r4, {mark}, 3;
+    atom.global.relaxed.add.u32 %r5, [%rd1], 1;
+    mul.wide.u32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd2, %rd4;
+    st.global.u32 [%rd5+{skip}], %r3;
+    mul.wide.u32 %rd6, %r5, 8;
+    add.s64 %rd7, %rd3, %rd6;
+    cvt.u64.u32 %rd6, %r4;
+    st.global.u64 [%rd7], %rd6;
+    ret;
+}}
+"""
+APPENDS = dict(up=dict(), down=dict(word='%r2', mark='%r2'), mixed=dict(word='%r2'), others=dict(more=6), a_gap=dict(skip=4))
+LISTED = [('up', 'down', True, None), ('up', 'down', False, 'words: 4 of 8'), ('up', 'mixed', True, ' of 8'), ('up', 'others', True, 'words: 4 of 8'), ('up', 'a_gap', True, 'words: ')]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(APPENDED.format(name=name, **{**dict(word='%r1', mark='%r1', more=5, skip=0), **how}) for name, how in APPENDS.items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, is_list, right in LISTED:
+    def make(rng):
+        buffers = dict(count=np.full(1, 2, np.uint32), words=rng.integers(100, 200, 8, np.uint32), marks=rng.integers(100, 200, 8, np.uint64))
+        return buffers, *(Call(name, 4, 1, [*buffers], jobs=1) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, lists=(('count', 0, ('words', 'marks')),) if is_list else ())
+    text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} list: ' + text.strip().replace('\n', '\n     '))
+
 # `a * s + b * c`, with the one or the other product fused. All results may well have the same bf16.
 TURNED = """
 .visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1) {{
@@ -523,4 +559,4 @@ for name, (body, right) in HANDS.items():
         module.run(name, 4, 64, [*mine], mine, races=True, jobs=1); notes = {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent'))}
     fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
     print(f'{"ok  " if fine else "FAIL"} hand: {name}: ' + (min(notes) if notes else 'in order'))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS) + len(HANDS)) - bad} of {all} cases'); sys.exit(bool(bad))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(LISTED) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS) + len(HANDS)) - bad} of {all} cases'); sys.exit(bool(bad))
