@@ -59,7 +59,11 @@ Not in it yet:
   same. `plan` makes the groups of the prompts.
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
-  program `pictures` makes the numbers that the model reads. Nothing calls them yet.
+  program `pictures` makes the numbers that the model reads. Nothing calls them yet. The port has these kernels for chunks
+  with an image, which ds41-fast launches by default and the mover doesn't: `attend_4`, `attend_4_shared`, `attend_8` and
+  `attend_8_shared` in `attention`; `shared_8_early`, `shared_16_early`, `shared_32` and `update_row_and_norm_short` in
+  `streams`; `decode_16_chance`, `decode_32_chance`, `linear_128x128_chance`, `gate_128_rows`, `coded_128x128_codes` and
+  `up_16` in `moe`; and `pack_expert_ids` in `core`.
 - Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
   the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
   with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
@@ -153,6 +157,11 @@ Not in it yet:
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120
   columns after 3,840 or 4,096. Nothing on the default path asks for them.
+- **The `mover`, a graph without memory.** The mover records the launches of a decode pass once for each number of rows, and the
+  driver needs memory for that. If there is none, the mover ends, and the engine with it. In the C++ that rank launches the
+  kernels one by one, says so, and goes on, more slowly
+  (`src/runtime/29_decode_forward.cuh:1473`). For the memory of a checkpoint there is no difference: if one rank gets
+  none, both end (`src/engine/10_step_common.cuh:990`).
 - **`mover-ring` and `mover-disk`** have lists of their own: [the ring](../mover-ring/README.md) and
   [the disk](../mover-disk/README.md).
 - **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
