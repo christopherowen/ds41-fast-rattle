@@ -1,5 +1,5 @@
-"""Tests what `ptx.py` says of two kinds of small kernels in PTX: those that are launched while the one before still runs, and those
-whose lanes don't agree on the scales of a matrix product."""
+"""Tests what `ptx.py` says of three kinds of small kernels in PTX: those that are launched while the one before still runs, those
+whose lanes don't agree on the scales of a matrix product, and those whose last block does something for all."""
 import contextlib, io, sys, tempfile
 
 import numpy as np
@@ -146,4 +146,48 @@ for cpp, rust, right in SCALES:
     if passed: fine &= sides == ({'C++', 'Rust'} if right else set())
     bad += not fine
     print(f'{"ok  " if fine else "FAIL"} scales: ' + text.strip().replace('\n', '\n     '))
-print(f'{"FAIL" if bad else "PASS"}: {len(CASES) + len(SCALES) - bad} of {len(CASES) + len(SCALES)} cases'); sys.exit(bool(bad))
+
+# Each block writes its own number and counts itself. Who comes last of so many writes the sum, and the count starts again. If a kernel
+# expects too few, more than one block does that, and in whatever order they run here, the last one of all has the right sum.
+COUNTED = """
+.visible .entry {name}(.param .u64 {name}_param_0, .param .u64 {name}_param_1, .param .u64 {name}_param_2) {{
+    .reg .pred %p<3>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd1, [{name}_param_0];
+    ld.param.u64 %rd2, [{name}_param_1];
+    ld.param.u64 %rd3, [{name}_param_2];
+    mov.u32 %r1, %ctaid.x;
+    mul.wide.u32 %rd4, %r1, 4;
+    add.s64 %rd5, %rd2, %rd4;
+    add.s32 %r2, %r1, 5;
+    st.global.u32 [%rd5], %r2;
+    atom.global.acq_rel.add.u32 %r3, [%rd1], 1;
+    setp.ne.u32 %p1, %r3, {last};
+    @%p1 bra END;
+    st.global.u32 [%rd1], 0;
+    ld.global.u32 %r4, [%rd2];
+    ld.global.u32 %r5, [%rd2+4];
+    ld.global.u32 %r6, [%rd2+8];
+    ld.global.u32 %r7, [%rd2+12];
+    add.s32 %r8, %r4, %r5;
+    add.s32 %r9, %r6, %r7;
+    add.s32 %r10, %r8, %r9;
+    st.global.u32 [%rd3], %r10;
+END:
+    ret;
+}}
+"""
+OVER = "blocks of the Rust kernel write over what others wrote in count, sum, and those of the C++ don't"
+COUNTS = [('all_four', 'all_four', None), ('all_four', 'each_two', OVER), ('each_two', 'each_two', None)]
+with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+    file.write(HEAD + ''.join(COUNTED.format(name=name, last=last) for name, last in dict(all_four=3, each_two=1).items())); file.flush()
+    pair = Pair(Module(file.name), Module(file.name))
+for cpp, rust, right in COUNTS:
+    def make(rng):
+        buffers = dict(count=np.zeros(1, np.uint32), numbers=np.zeros(4, np.uint32), sum=np.zeros(1, np.uint32))
+        return buffers, *(Call(name, 4, 1, [*buffers]) for name in (cpp, rust))
+    with contextlib.redirect_stdout(io.StringIO()) as text: passed = pair.check(f'{cpp} and {rust}', make, seeds=2, flips=0, handover='who comes last reads what the others wrote')
+    text = text.getvalue(); fine = passed if right is None else not passed and right in text; bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} last block: ' + text.strip().replace('\n', '\n     '))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS)) - bad} of {all} cases'); sys.exit(bool(bad))
