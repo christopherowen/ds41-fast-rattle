@@ -315,6 +315,7 @@ in the tests of these kernels the words that they must not use hold numbers.
 tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLES    # small tables of the Engram
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
+tests/trace/four.py FOUR wrong                          # an order comes twice, or an exchange fails: nothing may go on
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
 tests/trace/four.py FOUR refused                        # what could write to a slot too early must not go out
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
@@ -336,6 +337,9 @@ stand-in for libibverbs. ds41-fast uses the same one.
 
 - `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
   the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
+- After `start` nothing may be open any more at the network cards: the stand-in for libibverbs counts it.
+- In `wrong` each order of the start comes twice, and the second one has to be refused. Then what a rank does beside an exchange
+  fails, and the next exchange may not begin.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
@@ -374,16 +378,17 @@ stand-ins until one fails. A bug counts as caught only then.
 | Crate | Caught | When |
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
-| `mover-ring` | 43 of 44 | 25 December 2026 |
+| `mover-ring` | 44 of 44 | 25 December 2026 |
 | `mover` | not run yet, 29 bugs | |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
 `lost` of `verbs/run.py` find them, in this order. 29 was the only one that could make a wrong result.
 
-Number 28 still gets through. A rank in a ring of cables then waits for the piece of one neighbour, and not both, before
-it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its slot
-is free. A cable may be busy a little longer, and no check looks at that.
+Number 28 got through all of these. A rank in a ring of cables then waits for the piece of one neighbour, and not both,
+before it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its
+slot is free, and only the time differs. `mover-ring/tests/phases.rs` finds it, by christomitov: the real thread runs there
+with a writer that says when each piece arrives. It finds 29 too.
 
 These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
