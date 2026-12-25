@@ -7,11 +7,13 @@ ghost {
         bytes_for_grammar, ends_right, first_token, has_controls, is_image, is_token, many, part_tokens, places,
         prompt_tokens, with_images
 };
+ghost { from Rattle.tokens.specs.Before use Knows };
 ghost { from Rattle.tokens.specs.Vocabulary use find, known };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
 
+use crate::before::{bytes_of, Before};
 use crate::decode::{DSML, THINK_END};
 use crate::utf8::characters;
 use crate::vocabulary::{known, same, Name, Vocabulary};
@@ -129,13 +131,23 @@ impl Vocabulary {
     pub fn push_part(&self, part: &Part, tokens: &mut Vec<u32>)
         ensures { tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
     {
+        self.push_known_part(part, &mut Before::new(part.text.len()), tokens);
+    }
+
+    /// The same, for one of several parts.
+    #[total]
+    fn push_known_part(&self, part: &Part, before: &mut Before, tokens: &mut Vec<u32>)
+        requires { Knows self.now before.old }
+        ensures { tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
+        ensures knows { Knows self.now before.new }
+    {
         if part.special {
             if let Some(id) = self.special(&characters(&part.text)) {
                 tokens.push(id);
                 return;
             }
         }
-        self.push_text(&part.text, tokens);
+        self.push_known_text(&part.text, before, tokens);
     }
 
     /// The tokens of a prompt.
@@ -144,9 +156,10 @@ impl Vocabulary {
         ensures { result ≡ prompt_tokens self.now parts.now }
     {
         let mut tokens = Vec::new();
+        let mut before = Before::new(bytes_of(parts));
         let mut at = 0;
         while at < parts.len() {
-            self.push_part(&parts[at], &mut tokens);
+            self.push_known_part(&parts[at], &mut before, &mut tokens);
             at += 1;
         }
         tokens
@@ -176,6 +189,7 @@ impl Vocabulary {
         }
         let mut tokens = Vec::new();
         let mut starts = Vec::new();
+        let mut before = Before::new(bytes_of(parts));
         let mut at = 0;
         while at < parts.len() {
             let part = &parts[at];
@@ -187,7 +201,7 @@ impl Vocabulary {
                 starts.push(tokens.len());
                 push_image(size, &mut tokens);
             } else {
-                self.push_part(part, &mut tokens);
+                self.push_known_part(part, &mut before, &mut tokens);
             }
             at += 1;
         }

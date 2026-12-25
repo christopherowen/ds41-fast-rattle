@@ -87,7 +87,7 @@ pub(crate) fn same(one: &[char], other: &[char]) -> bool
 }
 
 #[total]
-fn place_of(text: &[char], size: usize) -> usize
+pub(crate) fn place_of(text: &[char], size: usize) -> usize
     requires { 0 < size }
     ensures value { result ≡ place_of text.now size }
     ensures bound { result < size }
