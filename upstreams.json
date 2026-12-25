@@ -2,7 +2,12 @@
   "ds41-fast": {
     "url": "https://github.com/knapcio/ds41-fast",
     "revision": "d29e9081ac8ccb073f81eedb3352386a85a781fa",
-    "use": "The engine that is being ported. The tests compare with its C++ and CUDA."
+    "use": "The engine that is being ported. The tests of the kernels compare with its CUDA."
+  },
+  "ds41-fast-next": {
+    "url": "https://github.com/knapcio/ds41-fast",
+    "revision": "45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8",
+    "use": "Its version v0.18.0. All that isn't a kernel is compared with this one."
   },
   "rattle": {
     "url": "https://github.com/anthropics/rattle",

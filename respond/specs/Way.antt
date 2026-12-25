@@ -17,7 +17,7 @@ from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use ltb
 from native.List use length
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 -- ## The start
@@ -120,19 +120,19 @@ ended run from told status now =
     let (last, stored) = finished (record run { output = closed (last_word status) run.output }) status now in
     (only run.streams (frames (numbered from all)) ++ last, Over run.text.run.runs stored)
 
--- `from` is the number of the first event in this step.
-abbrev pub on_or_over : Run → (from : ℕ) → List Told → (now : ℕ) → List ℕ × Then
-on_or_over run from told now =
-    elim (status_after run.output.stopped (reason_of run.text.run.end) run.seen.broken) [
+-- `from` is the number of the first event of these. `reason` says why the model's text is over, if it is.
+abbrev pub on_or_over : Run → (from : ℕ) → List Told → (reason : Option ℕ) → (now : ℕ) → List ℕ × Then
+on_or_over run from told reason now =
+    elim (status_after run.output.stopped reason run.seen.broken) [
       | None ↦ (only run.streams (frames (numbered from told)), Goes run)
       | Some status ↦ ended run from told status now
     ]
 
-abbrev pub answered : Run → List Event → (done : Option ℕ) → (now : ℕ) → List ℕ × Then
-answered run events done now =
+abbrev pub answered : Run → List Event → (reason done : Option ℕ) → (now : ℕ) → List ℕ × Then
+answered run events reason done now =
     let (size, fits) = grown run.size (length events) in
     let next = told_after (record run { size = size; seen = seen_all run.seen events }) events in
-    cond fits (on_or_over next run.output.sequence (told run events) now) (too_long run done)
+    cond fits (on_or_over next run.output.sequence (told run events) reason now) (too_long run done)
 
 abbrev pub first_one : Option ℕ → ℕ → Option ℕ
 first_one None now = Some now
@@ -141,12 +141,44 @@ first_one (Some before) _ = Some before
 abbrev pub knowing : Run → (cached : ℕ) → Run
 knowing run cached = record run { cached = first_one run.cached cached }
 
--- What the client gets for the tokens of a step, and whether the answer goes on.
-abbrev pub taken : Vocabulary → Run → (tokens : List ℕ) (done : Option ℕ) (cached now : ℕ) → List ℕ × Then
-taken vocabulary run tokens done cached now =
-    let first = knowing run cached in
+-- What comes after the last letter, once the model's text is over: a call that isn't whole is broken then.
+abbrev pub over : Run → (done : Option ℕ) → (now : ℕ) → List ℕ × Then
+over run done now =
+    let (events, reader) = found_by run.reader [] true in
+    answered (record run { reader = reader }) events (reason_of run.text.run.end) done now
+
+-- What the client gets for the first bytes, and then for those that the answer goes on with.
+abbrev pub and_then : List ℕ × Then → (Run → List ℕ × Then) → List ℕ × Then
+and_then (out, Goes next) more = let (rest, last) = more next in (out ++ rest, last)
+and_then (out, Over runs stored) _ = (out, Over runs stored)
+and_then (out, Fails runs) _ = (out, Fails runs)
+
+-- One token, or none. An answer that stops there doesn't care why the model's text is over.
+abbrev pub one_taken : Vocabulary → Run → (tokens : List ℕ) (done : Option ℕ) (now : ℕ) → List ℕ × Then
+one_taken vocabulary run tokens done now =
     let (size, fits) = grown run.size (length tokens) in
     let (letters, text) = text_after vocabulary run.text tokens done in
-    let (events, reader) = found_by run.reader letters (is_over text) in
-    cond fits (answered (record first { size = size; text = text; reader = reader }) events done now)
-      (too_long first done)
+    let (events, reader) = found_by run.reader letters false in
+    let next = record run { size = size; text = text; reader = reader } in
+    cond fits
+      (and_then (answered next events None done now)
+        (λ next. cond (is_over next.text) (over next done now) ([], Goes next)))
+      (too_long run done)
+
+-- `ended`: the engine is done with all tokens of the step, so there is nothing to tell it.
+abbrev pub settled : (ended : Bool) → List ℕ × Then → List ℕ × Then
+settled _ (out, Goes next) = (out, Goes next)
+settled ended (out, Over runs stored) = (out, Over (runs && not ended) stored)
+settled ended (out, Fails runs) = (out, Fails (runs && not ended))
+
+-- A step has one token after another, so an answer ends at the same one whatever steps they come in.
+abbrev pub all_taken : Vocabulary → Run → (tokens : List ℕ) (done : Option ℕ) (now : ℕ) → List ℕ × Then
+all_taken vocabulary run [] done now = one_taken vocabulary run [] done now
+all_taken vocabulary run (token ∷ []) done now = one_taken vocabulary run [ token ] done now
+all_taken vocabulary run (token ∷ next ∷ rest) done now =
+    and_then (settled (not (is_none done)) (one_taken vocabulary run [ token ] None now))
+      (λ run. all_taken vocabulary run (next ∷ rest) done now)
+
+-- What the client gets for the tokens of a step, and whether the answer goes on.
+abbrev pub taken : Vocabulary → Run → (tokens : List ℕ) (done : Option ℕ) (cached now : ℕ) → List ℕ × Then
+taken vocabulary run tokens done cached now = all_taken vocabulary (knowing run cached) tokens done now

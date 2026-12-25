@@ -1,6 +1,6 @@
 //! Compares what requests ask for with the original's reading: PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn parse_submit_opts, fn reject_unsupported_anthropic_submit_opts, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn parse_submit_opts, fn reject_unsupported_anthropic_submit_opts, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
 //! original vision.rs: const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn parse_data_image_url
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -21,7 +21,8 @@ mod ffi {
     pub struct Ds41SubmitOpts {
         pub cache_salt_hash: u64,
         pub ignore_eos: u8,
-        pub reserved: [u8; 7],
+        pub flags: u8,
+        pub reserved: [u8; 6],
     }
 }
 

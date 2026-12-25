@@ -9,7 +9,7 @@ from Rattle.respond.crate.proofs.Few use deltas-few
 from Rattle.respond.crate.proofs.Right use answered-ends, stream-of, whole-of
 from Rattle.respond.crate.proofs.Told use closed-names, follows-all, told-next, two-parts
 from Rattle.respond.specs use
-    all_told, deltas_of, ended, grown, last_word, lined, reason_of, run_of, told, told_after
+    all_told, deltas_of, ended, grown, last_word, lined, run_of, told, told_after
 from Rattle.respond.types use Run
 from RattleGenerated.Prelude use Some
 from native.List use length
@@ -56,8 +56,8 @@ impl-Run-answer-returns-clause-tells it =
         it.as_slice.ensures.value) in
     let fits : (grown run.size (length events)).1 ≡ true =
       grind only (it.grow.ensures.fits, it.len.ensures.value, it.if-not-grow.is) in
-    let is : status_after next.output.stopped (reason_of next.text.run.end) next.seen.broken ≡ Some status =
-      grind only (it.status-status.ensures.value, it.reason_of-reason.ensures.value, it.in-Some.is) in
+    let is : status_after next.output.stopped it.args.reason next.seen.broken ≡ Some status =
+      grind only (it.status-status.ensures.value, it.in-Some.is) in
     let more = closing (last_word status) next.output in
     let at : next.output.sequence ≡ run.output.sequence + length (told run events) =
       grind only (same, (follows-all run.output (deltas_of run events).0).0) in
@@ -65,7 +65,7 @@ impl-Run-answer-returns-clause-tells it =
     let all : it.borrow-close.new ≡ frames (numbered run.output.sequence (told run events ++ more)) =
       grind only (it.close.ensures.tells, it.tell.ensures.tells, it.new-told.ensures.value,
         it.last_word.ensures.value, bytes, it.grow.ensures.value) in
-    let last = answered-ends run next events it.args.done it.args.now status fits same is in
+    let last = answered-ends run next events it.args.reason it.args.done it.args.now status fits same is in
     let out : it.args.out.new ≡ it.args.out.old
         ++ (ended next run.output.sequence (told run events) status it.args.now).0 =
       grind only (it.finish.ensures.tells, it.push_if-2.ensures.value, it.close.ensures.then,

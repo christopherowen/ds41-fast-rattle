@@ -82,7 +82,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
         left -= 1;
     }
 
-    // The events of each step, and all of them. What only the end shows belongs to the last step.
+    // The events of each step, and all of them. What only the end shows is a step of its own.
     let (mut reader, mut again) = (Reader::new(thinks, tools), Reader::new(thinks, tools));
     let (mut steps, mut all, mut said) = (Vec::new(), Vec::new(), Vec::new());
     for place in 0..pieces.len() {
@@ -92,12 +92,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
             said.push(letter.code);
         }
     }
-    let mut last = match steps.pop() {
-        Some(last) => last,
-        None => Vec::new(),
-    };
-    last.append(&mut reader.finish());
-    steps.push(last);
+    steps.push(reader.finish());
     all.append(&mut again.finish());
     let answer = gather(all.as_slice());
     let (mut seen, mut broken) = (Seen::new(), Vec::new());
@@ -143,6 +138,15 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
         }
         deltas.push(step);
     }
+    let mut responses = Vec::new();
+    respond(&mut responses, &envelope, seed, single, custom, deltas.as_slice(), broken.as_slice(), code, &counts);
+    // The other interfaces have the end in the last step.
+    if let (Some(end), Some(mut last)) = (deltas.pop(), deltas.pop()) {
+        for delta in end {
+            join(&mut last, delta);
+        }
+        deltas.push(last);
+    }
     let mut out = Vec::new();
     frames::push_head(&mut out);
     let mut chat = Chat::new(head);
@@ -182,7 +186,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     text_stream::finish(&mut out, head, &end, wanted, &plain);
     put_bytes(output, out.as_slice());
 
-    respond(output, &envelope, seed, single, custom, deltas.as_slice(), broken.as_slice(), code, &counts);
+    output.append(&mut responses);
 
     // Errors.
     out.clear();

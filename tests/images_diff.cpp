@@ -187,7 +187,9 @@ void add(Words& in, const Bytes& file) {
 void rows(Words& in, Words& out) {
     std::vector<int32_t> prompt;
     std::vector<ImageSpanMeta> images;
-    const uint64_t count = below(6) ? below(5) : below(20);
+    // Now and then there are about as many rows of images as a prompt may have.
+    const bool full = below(60) == 0;
+    const uint64_t count = full ? within(14, 21) : below(6) ? below(5) : below(40);
     const auto text = [&](uint64_t most) {
         for (uint64_t left = below(most); left > 0; --left) prompt.push_back(below(129264));
     };
@@ -196,7 +198,8 @@ void rows(Words& in, Words& out) {
         ImageSpanMeta image;
         const bool large = below(4) == 0;
         do {
-            image.n_vit_h = within(1, large ? 3 * 32 : 12); image.n_vit_w = within(1, large ? 3 * 32 : 12);
+            image.n_vit_h = full ? within(82, 96) : within(1, large ? 3 * 32 : 12);
+            image.n_vit_w = full ? within(82, 96) : within(1, large ? 3 * 32 : 12);
             image.n_llm_h = ceil_div_u32(image.n_vit_h, 3); image.n_llm_w = ceil_div_u32(image.n_vit_w, 3);
             image.span_len = num_image_tokens(image.n_llm_h, image.n_llm_w);
         } while (image.span_len > 1024);

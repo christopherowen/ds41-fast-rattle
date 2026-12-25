@@ -30,9 +30,49 @@
 =>
 
 ----
-        let ends = run.text.run.end.is_some();
+            Then::Goes(next) if next.text.run.end.is_some() => next.ends(done, now, out),
 =>
-        let ends = done.is_some();
+            Then::Goes(next) if done.is_some() => next.ends(done, now, out),
+----
+            Then::Goes(next) if next.text.run.end.is_some() => next.ends(done, now, out),
+=>
+
+----
+        while rest.len() > 1 {
+=>
+        while rest.len() > 2 {
+----
+            run = match run.take_one(vocabulary, one, None, now, out) {
+=>
+            run = match run.take_one(vocabulary, one, done, now, out) {
+----
+                Then::Over(runs, stored) => return Then::Over(runs && done.is_none(), stored),
+=>
+                Then::Over(runs, stored) => return Then::Over(runs, stored),
+----
+                Then::Fails(runs) => return Then::Fails(runs && done.is_none()),
+=>
+                Then::Fails(runs) => return Then::Fails(runs),
+----
+        run.take_one(vocabulary, rest, done, now, out)
+=>
+        run.take_one(vocabulary, rest, None, now, out)
+----
+        let (events, reader) = find(run.reader.take(), letters.as_slice(), false);
+=>
+        let (events, reader) = find(run.reader.take(), letters.as_slice(), done.is_some());
+----
+        match run.answer(events, None, done, now, out) {
+=>
+        match run.answer(events, done, done, now, out) {
+----
+        let (events, reader) = find(run.reader.take(), &[], true);
+=>
+        let (events, reader) = find(run.reader.take(), &[], false);
+----
+        run.answer(events, reason, done, now, out)
+=>
+        run.answer(events, done, done, now, out)
 ----
         run.output.close(&mut told, last_word(&status));
 =>

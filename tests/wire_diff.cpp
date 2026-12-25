@@ -687,7 +687,7 @@ void order(Requests& all) {
         input.push_back(event);
         bool ack = false;
         if (event <= 1 && !waiting) {
-            const auto plan = ds41::ctrl::plan_ctrl_send(true, 100, unread, event == 0);
+            const auto plan = ds41::ctrl::plan_ctrl_send(ds41::ctrl::RdmaCtrlState::ActiveHealthy, 100, unread, event == 0);
             if (plan.use_rdma && (plan.need_credit_sync_ack || owes)) { tcp.push_back({true, sent, true}); waiting = true; }
             else if (plan.use_rdma) { rdma.push_back(next++); ++sent; ++unread; }
             else { if (plan.prepend_tcp_sync) tcp.push_back({true, sent, false}); tcp.push_back({false, next++, false}); owes = true; }
@@ -712,7 +712,8 @@ void way(Requests& all) {
     const bool forced = chance(6), owes = chance(3);
     const size_t most = ring == 2 ? 4080 : ds41::ctrl::kRdmaCtrlMaxPayloadBytes;
     const size_t bytes = chance(8) ? 0 : chance(2) ? most + any(-2, 2) : size_t(any(1, 700000));
-    const auto plan = ds41::ctrl::plan_ctrl_send(ring != 0, bytes, unread, forced, most);
+    const auto state = ring != 0 ? ds41::ctrl::RdmaCtrlState::ActiveHealthy : ds41::ctrl::RdmaCtrlState::DisabledByConfig;
+    const auto plan = ds41::ctrl::plan_ctrl_send(state, bytes, unread, forced, most);
     Words found;
     if (plan.use_rdma) found = {uint32_t(plan.need_credit_sync_ack || owes)};
     else if (ring != 0 && unread > 0) found = {2, 1, sent};

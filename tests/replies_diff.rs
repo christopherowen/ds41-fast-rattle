@@ -19,11 +19,14 @@ use std::time::Duration;
 enum JsonVal {
     Null,
     Bool(bool),
-    Num(String),
+    Num(NumText),
     Str(String),
     Arr(Vec<JsonVal>),
     Obj(Vec<(String, JsonVal)>),
 }
+
+//@ main.rs | enum NumText
+//@ main.rs | impl NumText
 
 fn size_of<T>() -> usize {
     if std::any::type_name::<T>().ends_with("Segment") { 64 } else { 24 }

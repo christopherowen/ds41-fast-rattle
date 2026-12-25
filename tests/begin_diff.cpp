@@ -63,7 +63,9 @@ struct FakeRuntime {
     const FakePool &kv_pool() const { return pool; }
     bool is_initialized() const { return true; }
     bool slot_state_faulted(int32_t) const { return false; }
-    pr::DispatchThresholds prefix_resume_dispatch_thresholds() const { return limits; }
+    // Vectors that steer the model aren't ported.
+    pr::DispatchThresholds prefix_resume_dispatch_thresholds_for_glp(bool) const { return limits; }
+    bool glp_active() const { return false; }
 };
 struct FakeCheckpoint {
     bool resident_in_place = false;
@@ -115,7 +117,9 @@ struct ds41_engine_t {
 };
 enum { DS41_ERR_INTERNAL = 1 };
 static bool flush_pending_async_checkpoint_locked(ds41_engine_t *) { return true; }
-static pr::Plan plan_l20_resume_locked(ds41_engine_t *, const int32_t *, size_t, u64, int32_t, int32_t *) { return {}; }
+static pr::Plan plan_l20_resume_locked(ds41_engine_t *, const int32_t *, size_t, u64, bool, u64, int32_t, int32_t *) {
+    return {};
+}
 
 #include "begin_functions.inc"
 
@@ -161,6 +165,8 @@ struct Way {
 // The original's choices, one after the other, as if each of them couldn't be had.
 static int original(ds41_engine_t *engine, const Tokens &prompt, u64 req_salt_id, const List &limits,
                     std::vector<Way> &ways, int &whole) {
+    const u64 req_ns_id = engine->cache_namespace_id;
+    const bool req_glp_active = false;
     const int32_t *prompt_tokens = prompt.data();
     const size_t prompt_len = prompt.size();
     const bool prefix_ok = true;

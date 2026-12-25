@@ -3,9 +3,9 @@
 ghost { from Rattle.images.specs use before, fits, is_needed, is_placeholders, rows_in };
 
 /// `MAX_IMAGES_PER_REQUEST`
-pub const MOST_IMAGES: usize = 16;
+pub const MOST_IMAGES: usize = 32;
 /// `MAX_VISION_TOKENS_PER_REQUEST`
-pub const MOST_ROWS: u32 = 4096;
+pub const MOST_ROWS: u32 = 16384;
 /// The token that stands for each row of an image.
 pub const PLACEHOLDER: u32 = 129_264;
 
@@ -52,7 +52,7 @@ fn are_placeholders(tokens: &[u32], from: usize, to: usize) -> bool
 /// prompt and on the tokens for it, and neither they nor their rows are too many.
 #[total]
 pub fn may_have(prompt: &[u32], spans: &[Span]) -> bool
-    ensures { result ≡ (leb (length spans.now) 16 && leb (rows_in spans.now) 4096 && fits 0 prompt.now spans.now) }
+    ensures { result ≡ (leb (length spans.now) 32 && leb (rows_in spans.now) 16384 && fits 0 prompt.now spans.now) }
 {
     if spans.len() > MOST_IMAGES {
         return false;
@@ -85,7 +85,7 @@ pub fn needs(span: &Span, kept: u32) -> bool
 /// How many rows of the images that are needed stand before `at`.
 #[total]
 pub fn rows_before(spans: &[Span], kept: u32, at: u32) -> u32
-    requires { rows_in spans.now ≤ 4096 }
+    requires { rows_in spans.now ≤ 16384 }
     ensures { result ≡ before kept at spans.now }
 {
     let mut rows = 0;
@@ -100,7 +100,7 @@ pub fn rows_before(spans: &[Span], kept: u32, at: u32) -> u32
 /// Which rows of the needed images stand from `low` to before `high`.
 #[total]
 pub fn rows_within(spans: &[Span], kept: u32, low: u32, high: u32) -> Rows
-    requires { rows_in spans.now ≤ 4096 × low ≤ high }
+    requires { rows_in spans.now ≤ 16384 × low ≤ high }
     ensures { (result.first ≡ before kept low spans.now) × (result.first + result.count ≡ before kept high spans.now) }
 {
     let first = rows_before(spans, kept, low);

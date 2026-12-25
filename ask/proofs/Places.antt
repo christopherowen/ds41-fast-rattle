@@ -111,7 +111,7 @@ mod _ (inner : Json → List (List ℕ) → Stated)
     where
       shows : Good (length pictures) (picture_item sees kind item (blocks, pictures))
       shows = either (Good (length pictures)) sees _ _
-          (either (Good (length pictures)) (leb 16 (length pictures)) _ _ tt
+          (either (Good (length pictures)) (leb 32 (length pictures)) _ _ tt
             (good-picture (picture_of (kind_is "image_url" kind) item) blocks pictures here)) tt
       results : (value : Option Json) → Good (length pictures)
         (elim value [ None ↦ Ok ([], pictures) | Some value ↦ inner value pictures ])

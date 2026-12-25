@@ -7,7 +7,7 @@
 //! number differs, and at the end if the time grows faster than the bytes, or if a kind takes more than a second for
 //! 1 MB and more than ten times as long as the original.
 //!
-//! original main.rs: enum JsonVal, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped
 use std::collections::HashMap;
 use std::fmt::Write as _;
 include!(env!("ORIGINAL"));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compare_all.py DS41 BIN [--more N] [--seed N] [--jobs N] [NAME...]: runs all comparisons with the original, or those named.
 
-DS41 is a checkout of ds41-fast at the commit in upstreams.json, and BIN is the folder of the built programs, bazel-bin. Build
+DS41 is a checkout of ds41-fast at the commit of `ds41-fast-next` in upstreams.json, and BIN is the folder of the built programs, bazel-bin. Build
 them first: `bazel build //tests/... //wire/check //passes`. It needs g++, gcc, rustc and python3, and nvcc for two comparisons
 with the page pool, which it calls skipped if there is none. `recall` and `shelf` write 100 MB
 into /dev/shm, of which Docker gives only 64 (`--shm-size 2g`). `--more 10` asks ten times as much.

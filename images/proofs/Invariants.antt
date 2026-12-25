@@ -55,7 +55,7 @@ spans-are_placeholders = record {
 
 abbrev pub spans-may_have {𝓁} : given.spans-may_have-given {𝓁, _}
 spans-may_have = record {
-  loop-span = λ now. (now.rows ≤ 4096) × (now.rows + specs.rows_in now.span-iterator ≡ specs.rows_in now.spans.now)
+  loop-span = λ now. (now.rows ≤ 16384) × (now.rows + specs.rows_in now.span-iterator ≡ specs.rows_in now.spans.now)
       × (specs.fits now.from now.prompt.now now.span-iterator ≡ specs.fits 0 now.prompt.now now.spans.now);
 }
 

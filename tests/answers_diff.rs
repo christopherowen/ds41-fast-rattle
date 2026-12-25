@@ -23,8 +23,16 @@ use dsml_parser::{MarkedText, StreamEvent, StreamingDsmlSseState};
 
 #[derive(Debug, Clone)]
 //@ main.rs | enum JsonVal
+#[derive(Clone)]
+//@ main.rs | enum NumText
+//@ main.rs | impl NumText
+//@ main.rs | impl std::ops::Deref for NumText
+//@ main.rs | impl std::fmt::Display for NumText
+//@ main.rs | impl std::fmt::Debug for NumText
 //@ main.rs | impl JsonVal
 //@ main.rs | fn last_values
+//@ main.rs | pub const DEFAULT_MODEL_ID
+//@ main.rs | const DEFAULT_ANTHROPIC_MODEL_ID
 //@ main.rs | fn python_number
 //@ main.rs | struct JsonParser
 //@ main.rs | impl<'a> JsonParser
@@ -123,7 +131,7 @@ fn chat_stream(case: &Case, steps: &[Vec<StreamEvent>], sse_state: &StreamingDsm
     let Case { req_id, created, prompt_len, cached_tokens, completion_tokens, .. } = *case;
     let (stop_filter, reasoning) = (Filter(case.stop.clone()), Reasoning { count: case.reasoning });
     let (mut sent_role, mut sse_buf, finish_reason_code) = (false, String::new(), case.code);
-    let cid = format!("chatcmpl-ds41-{req_id}");
+    let (cid, model_esc) = (format!("chatcmpl-ds41-{req_id}"), DEFAULT_MODEL_ID);
     (|| {
         //@ main.rs | fn serve_parsed_openai_chat_live | let hdr = | let created
         for events in steps.iter().cloned() {
@@ -143,7 +151,7 @@ fn message_stream(case: &Case, steps: &[Vec<StreamEvent>], sse_state: &Streaming
     let Case { req_id, prompt_len, cached_tokens, completion_tokens, .. } = *case;
     let (stop_filter, finish_reason_code) = (Filter(case.stop.clone()), case.code);
     let mut sse_buf = String::new();
-    let msg_id = format!("msg_ds41_{req_id}");
+    let (msg_id, model_esc) = (format!("msg_ds41_{req_id}"), DEFAULT_ANTHROPIC_MODEL_ID);
     let input_usage = anthropic_input_usage_fields(prompt_len, cached_tokens);
     //@ main.rs | fn serve_parsed_anthropic_messages_live | let mut open_block | let mut sse_buf
     (|| {
@@ -163,7 +171,7 @@ fn text_stream(case: &Case) -> Vec<u8> {
     let tcp = &mut wire;
     let Case { req_id, created, prompt_len, cached_tokens, completion_tokens, include_usage, .. } = *case;
     let (stop_filter, finish_reason_code) = (Filter(case.stop.clone()), case.code);
-    let cid = format!("cmpl-ds41-{req_id}");
+    let (cid, model_esc) = (format!("cmpl-ds41-{req_id}"), DEFAULT_MODEL_ID);
     let echo_prefix = Some(case.echo.clone());
     (|| {
         //@ main.rs | fn serve_parsed_openai_completions_live | let hdr = | let mut wait
@@ -184,13 +192,15 @@ fn text_body(case: &Case, text: &str) -> String {
     }
     let gen = Gen { finish_reason_code: case.code, completion_tokens: case.completion_tokens };
     let (matched_stop, echo_prefix, raw_text) = (case.stop.clone(), Some(case.echo.clone()), text.to_string());
-    let cid = format!("cmpl-ds41-{req_id}");
+    let (cid, model_esc) = (format!("cmpl-ds41-{req_id}"), DEFAULT_MODEL_ID);
     //@ main.rs | fn serve_parsed_openai_completions_live | let finish_reason = if matched_stop | let _ = tcp.write_all
     resp
 }
 
 mod responses {
-    use super::{http_json_error, json_escape, parse_json, HashSet, JsonVal, StreamEvent, StreamingDsmlSseState};
+    use super::{
+        http_json_error, json_escape, parse_json, HashSet, JsonVal, MarkedText, StreamEvent, StreamingDsmlSseState,
+    };
     use std::cell::RefCell;
     use std::fmt::Write as _;
 
@@ -226,6 +236,7 @@ mod responses {
         custom_tools: HashSet<String>,
         ignored: Vec<String>,
         advisory: Vec<String>,
+        resolved_model: String,
     }
 
     //@ responses.rs | const MODEL
@@ -271,6 +282,7 @@ mod responses {
             custom_tools: case.custom.iter().map(|name| name.to_string()).collect(),
             ignored: case.ignored.clone(),
             advisory: case.advisory.clone(),
+            resolved_model: MODEL.to_string(),
         };
         let params = ffi::Ds41ReqParams {
             max_tokens: case.max_tokens,
@@ -288,19 +300,27 @@ mod responses {
         if stream {
             //@ responses.rs | fn create | let initial = | if crate::write_sse_frame
         }
-        struct Parser(bool);
+        // What the original's parser says. The last step has what only the end shows.
+        struct Parser {
+            broken: bool,
+            end: (Vec<StreamEvent>, bool),
+        }
         impl Parser {
             fn had_truncated_tool_call(&self) -> bool {
-                self.0
+                self.broken
+            }
+            fn push(&mut self, _: &MarkedText, _: bool, _: &dyn Fn(&str) -> String, events: &mut Vec<StreamEvent>) {
+                events.append(&mut self.end.0);
+                self.broken = self.end.1;
             }
         }
-        let mut ended = None;
-        for (at, events) in steps.iter().enumerate() {
-            let (finish, parser) = (if at + 1 == steps.len() { Some(case.code) } else { None }, Parser(broken[at]));
-            for event in events.iter().cloned() {
-                out.apply(event);
-            }
-            //@ responses.rs | fn generate | let malformed = | if let Some(status) = status {
+        let (mut ended, last) = (None, steps.len() - 1);
+        for (at, step) in steps[..last].iter().enumerate() {
+            let (mut events, mut finish, mut status) = (step.clone(), None, None);
+            let done = (at + 1 == last).then_some(case.code);
+            let mut parser = Parser { broken: broken[at], end: (steps[last].clone(), broken[last]) };
+            for _ in 0..1 {
+                //@ responses.rs | fn generate | for event in events.drain(..) { | if let Some(status) = status {
             if let Some(status) = status {
                 //@ responses.rs | fn generate | out.close_text( | return Ok(status)
                 ended = Some(status);
@@ -671,12 +691,21 @@ fn main() {
     let (mut custom, mut twice) = (0, 0);
     for (at, case) in cases.iter().enumerate() {
         let mut state = StreamingDsmlSseState::new(case.thinks, case.tools);
-        let (mut steps, mut is_broken) = (Vec::new(), Vec::new());
+        let mut steps = Vec::new();
         for (turn, piece) in case.pieces.iter().enumerate() {
             let mut events = Vec::new();
             state.push(&marked(piece), turn + 1 == case.pieces.len(), &format_non_string_param_json, &mut events);
             steps.push(joined(events));
-            is_broken.push(state.had_truncated_tool_call());
+        }
+        // `generate` lets the parser know apart that the text is over.
+        let mut apart = StreamingDsmlSseState::new(case.thinks, case.tools);
+        let (mut apart_steps, mut is_broken) = (Vec::new(), Vec::new());
+        for turn in 0..case.pieces.len() + 1 {
+            let (mut events, ends) = (Vec::new(), turn == case.pieces.len());
+            let piece = if ends { MarkedText::default() } else { marked(&case.pieces[turn]) };
+            apart.push(&piece, ends, &format_non_string_param_json, &mut events);
+            apart_steps.push(joined(events));
+            is_broken.push(apart.had_truncated_tool_call());
         }
         let all: Vec<Token> = case.pieces.iter().flatten().cloned().collect();
         let whole = dsml_parser::parse_completion(&marked(&all), case.thinks, case.tools);
@@ -694,19 +723,19 @@ fn main() {
         errors.extend(OPENAI_SSE_KEEPALIVE.bytes().chain(ANTHROPIC_SSE_PING.bytes()));
         let theirs: [Vec<u8>; 10] = [
             format_openai_chat_response_with_stop(
-                case.req_id, case.created, false, case.prompt_len, case.cached_tokens, case.completion_tokens,
-                case.reasoning, case.code, &whole, stop,
+                case.req_id, case.created, DEFAULT_MODEL_ID, false, case.prompt_len, case.cached_tokens,
+                case.completion_tokens, case.reasoning, case.code, &whole, stop,
             ).into(),
             format_anthropic_message_response_with_stop(
-                case.req_id, false, case.prompt_len, case.cached_tokens, case.completion_tokens, case.code, &whole,
-                stop,
+                case.req_id, DEFAULT_ANTHROPIC_MODEL_ID, false, case.prompt_len, case.cached_tokens,
+                case.completion_tokens, case.code, &whole, stop,
             ).into(),
             text_body(case, &text).into(),
             chat_stream(case, &steps, &state),
             message_stream(case, &steps, &state),
             text_stream(case),
-            responses::respond(case, &steps, &is_broken, true),
-            responses::respond(case, &steps, &is_broken, false),
+            responses::respond(case, &apart_steps, &is_broken, true),
+            responses::respond(case, &apart_steps, &is_broken, false),
             errors,
             responses::failure(case).into(),
         ];

@@ -28,6 +28,16 @@ impl-Run-tell = record {
       × (all_one_line now.self.old.output.items ≡ true);
 }
 
+abbrev pub impl-Run-take {𝓁} : given.impl-Run-take-given {𝓁, _}
+impl-Run-take = record {
+  loop-rest = λ now.
+      let left = specs.all_taken now.args.vocabulary.now now.run now.rest.now now.args.done now.args.now in
+      let all = specs.all_taken now.args.vocabulary.now (specs.knowing now.args.self now.args.cached)
+        now.args.tokens.now now.args.done now.args.now in
+      (now.out.old ++ left.0 ≡ now.args.out.old ++ all.0) × (left.1 ≡ all.1);
+  loop-rest-measure = λ now. length now.rest;
+}
+
 abbrev pub last-with_items {𝓁} : given.last-with_items-given {𝓁, _}
 last-with_items = record { loop-item = λ now. now.all ++ now.item-iterator ≡ now.args.items ++ now.more.now; }
 

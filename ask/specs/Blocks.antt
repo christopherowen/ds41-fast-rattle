@@ -57,7 +57,7 @@ with_results id blocks (Ok (found, pictures)) =
 abbrev pub picture_item : (sees : Bool) (kind : List ℕ) (item : Json) → State → Stated
 picture_item sees kind item state =
     cond sees
-      (cond (leb 16 (length state.1)) (Err (ascii "too many images in request (max 16)"))
+      (cond (leb 32 (length state.1)) (Err (ascii "too many images in request (max 32)"))
         (with_picture (picture_of (kind_is "image_url" kind) item) state))
       (Err (ascii "vision is disabled; restart without --no-vision"))
 

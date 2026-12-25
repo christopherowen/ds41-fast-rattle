@@ -14,7 +14,7 @@ use json::Json;
 use std::vec::Vec;
 
 /// A request has so many pictures at most.
-pub const MOST_PICTURES: usize = 16;
+pub const MOST_PICTURES: usize = 32;
 /// So deep may the results of tools stand in each other. No text that is read as JSON gets there.
 pub const LEVELS: u32 = 64;
 
@@ -92,7 +92,7 @@ pub fn push_picture(
         return Err(words(b"vision is disabled; restart without --no-vision"));
     }
     if pictures.len() >= MOST_PICTURES {
-        return Err(words(b"too many images in request (max 16)"));
+        return Err(words(b"too many images in request (max 32)"));
     }
     let bytes = picture_of(is_same(kind, b"image_url"), item)?;
     blocks.push(Block::Image(pictures.len()));

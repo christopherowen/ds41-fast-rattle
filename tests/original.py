@@ -13,7 +13,7 @@ source, diff = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 for file, names in re.findall(r"^//! original (\S+): (.*)$", diff.read_text(), re.M):
     lines = (source / file).read_text().split("\n")
     for name in names.split(", "):
-        if "::" in name:
+        if "::" in name and " " not in name:
             owner, method = name.split("::")
             start = [at for at, line in enumerate(lines) if re.match(rf"    (pub(\(\w+\))? )?fn {re.escape(method)}\W", line)]
             if len(start) != 1:

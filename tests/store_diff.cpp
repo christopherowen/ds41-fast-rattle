@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
         const int32_t room = below(8) ? 1500 + below(20000) : below(2000);
         const int32_t base = below(8) ? 0 : 2147000000 / 128 * 128; // Where numbers are large.
         l20::Store store;
-        store.init(slots, uint64_t(room) * 4096, step);
+        store.init(slots, uint64_t(room) * 4096, step, 4);
         ops.push_back({0, uint32_t(slots), uint32_t(room), uint32_t(step), 0, 0, 0, 0});
         std::vector<int32_t> held(size_t(slots), 0), prompt(size_t(slots), 0);
         std::shared_ptr<l20::Piece> writing;

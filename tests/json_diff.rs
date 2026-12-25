@@ -1,6 +1,6 @@
 //! Compares the JSON of `json` with the original's: PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, impl JsonVal, fn last_values, fn python_number, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, fn last_values, fn python_number, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json
 //! original main.rs: fn push_json_escaped, fn json_escape
 //!
 //! It makes texts of values with random layout, escapes and repeated names, breaks most of them a little, and wants the same
