@@ -344,15 +344,17 @@ elif kind == "late":
             if os.environ.get("RING_SAY"): print(f"{way} rank {rank} {codes}", *said, sep="\n    ", flush=True)
     print(f"{rounds} rings in which a rank stood still, {bad} bad")
 elif kind == "after":
-    # Flags that come this late are up when the others look. So they have to note who was missing when they give up.
+    # The others give up after 5 s and look only after 9. By then all flags are up, so they have to note at once who was
+    # missing. What the ring's thread says before that doesn't count.
     def tardy(seed):
         late = seed % 4
-        lines = ["small 8", f"nap {late} 6500", gpu(1, 20_000, 4), "nap 4 9000 1"]
+        lines = ["small 8", f"nap {late} 6500", gpu(3, 20_000, 4), "nap 4 9000 1"]
         return late, *ring(["ring_rank"] * 4, lines, seed)
     seeds = range(seed0, seed0 + rounds)
     with ThreadPoolExecutor(4) as pool:
         for seed, (late, said, codes, _) in zip(seeds, pool.map(tardy, seeds)):
-            if codes != [3] * 4 or not all(f"came from rank {late}" in said[one] for one in range(4) if one != late):
+            end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
+            if codes != [3] * 4 or not all(f"came from rank {late}" in end[one] for one in range(4) if one != late):
                 failed(seed, [], said, codes, f"rank {late} sends too late, and not all others name it")
             if os.environ.get("RING_SAY"): print(f"rank {late} {codes}", *said, sep="\n    ", flush=True)
     print(f"{rounds} rings in which a rank sent too late, {bad} bad")
@@ -378,7 +380,8 @@ elif kind == "lost":
     with ThreadPoolExecutor(4) as pool:
         for seed, (rank, nth, said, codes, _) in zip(seeds, pool.map(loses, seeds)):
             others = [said[one] for one in range(4) if one != rank]
-            named = any(f"came from rank {rank}" in text or f"what rank {rank} sent" in text for text in others)
+            blames = f"came from rank {rank}", f"what rank {rank} sent", f"rank {rank} didn't pass on"
+            named = any(blame in text for blame in blames for text in others)
             if codes != [3] * 4 or not named or any("came just after that" in text for text in others):
                 failed(seed, [f"mute:{nth}"], said, codes, f"writes of rank {rank} got lost, and it isn't named")
             if os.environ.get("RING_SAY"): print(f"rank {rank} mute:{nth} {codes}", *said, sep="\n    ", flush=True)
