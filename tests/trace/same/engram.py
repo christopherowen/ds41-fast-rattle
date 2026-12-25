@@ -68,6 +68,7 @@ same.only('rust', '^(allocate|fill) .*[dh]_vis_row_mask ', "there these come wit
 same.anywhere('^copy-async h2d d_vis_row_mask ', "the pages of all layers come before these here")
 same.only('cpp', '^allocate device d_vis_row_mask ', "the same", r'image(_\d+)?')
 same.only('cpp', '^free device d_vis_', "ds41-fast makes larger ones for a longer chunk", r'image_\d+')
-same.only('cpp', r'^allocate device d_(embeds|vis_(chunk_rows|embed_idx)) |^copy-async h2d d_vis_(chunk_rows|embed_idx) |'
+same.only('cpp', r'^allocate device d_(embeds|vis_(chunk_rows|embed_idx)) |'
+          r'^copy-async h2d d_vis_(chunk_rows|embed_idx) |'
           r'^launch rt_vision_inject_mhc_kernel ', "NOT PORTED YET: what images put into their rows. The mover stops "
           "at such a pass, and only `traced` goes on (`Pass::send_images`)", r'image(_\d+)?')

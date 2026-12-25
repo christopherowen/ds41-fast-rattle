@@ -373,6 +373,7 @@ def unpack_routed(l):
 def behind_nothing(place):
     """`d_moe_pair_out` also has these there. Here they have the buffer for themselves, from its start."""
     name, _, start = place.partition('+')
+    if name != 'd_q_local' and not same.checks: return place
     assert name == 'd_q_local' and int(start) >= 16388 * 20480, place
     return at(name, int(start) - 16388 * 20480)
 

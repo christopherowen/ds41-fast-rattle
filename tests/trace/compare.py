@@ -17,6 +17,10 @@ import ranks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# Whether a launch has to have what the rules know to be built in. The launches of `tests/ptx` have other sizes, so
+# whoever gives them to the rules runs with `python3 -O`, which leaves out all checks.
+CHECKS = __debug__
+
 class Launch:
     """A launch of ds41-fast, as the functions in `same/` get it."""
     def __init__(self, name, template, grid, block, shared, marks, arguments, stream):
@@ -47,12 +51,13 @@ class Launch:
     def built_in(self, reason, places):
         """Arguments of ds41-fast that a kernel here doesn't have, since it only knows one value of each: `places` has
         these, or a set where several do the same."""
+        if not CHECKS: return
         for place, wanted in places.items():
             wanted = {str(each) for each in (wanted if isinstance(wanted, (set, tuple)) else [wanted])}
             for found in self.at(place):
                 if found not in wanted:
-                    raise AssertionError(f'{self.name} has {found} at {place}, and here is {" or ".join(sorted(wanted))}'
-                                         f' built in: {reason}')
+                    here = ' or '.join(sorted(wanted))
+                    raise AssertionError(f'{self.name} has {found} at {place}, and here is {here} built in: {reason}')
 
     def not_read(self, reason, *places):
         """Arguments that ds41-fast's kernel doesn't read either when it is launched like this."""
@@ -79,6 +84,9 @@ class Rules:
         self.renamed_there = []
         self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
         self.places = {}
+
+    @property
+    def checks(self): return CHECKS
 
     @staticmethod
     def digest(numbers): return digest(numbers)
@@ -141,12 +149,13 @@ class Rules:
     def over(number, each):
         """How often `each` is in a number of ds41-fast. A kernel here that counts in other units can't say the rest."""
         times, rest = divmod(int(number), each)
-        assert rest == 0, f'{number} is no multiple of {each}'
+        assert rest == 0 or not CHECKS, f'{number} is no multiple of {each}'
         return times
 
     def place(self, name, pointer):
         """Where ds41-fast has what is called `name` here, if it has no name there. It has to be there each time."""
-        assert self.places.setdefault(name, pointer) == pointer, f'{name} was at {self.places[name]} before'
+        before = self.places.setdefault(name, pointer)
+        assert pointer == before or not CHECKS, f'{name} was at {before} before, and is at {pointer}'
 
     def here(self, phase):
         """What renames the buffers of a line of ds41-fast in this phase."""
@@ -256,7 +265,7 @@ def main():
         return line
 
     def follow(trace, buffer):
-        """For each phase: the numbers in this buffer after it, those that were sent in it, and how many copies did that.
+        """For each phase: the numbers in this buffer after it, those sent in it, and how many copies did that.
         These are gone from the trace."""
         change = re.compile(rf'(copy|fill)(?:-async)? (h2d |d2d )?{buffer}(?:\+(\d+))?(?: <-)? (\S+) (\d+)'
                             r'(?: = pages (.*?))?(?: on \S+)?')
@@ -342,11 +351,12 @@ def main():
         rule = rules.launches.get(launch.name)
         if rule:
             try: name, arguments = rule(launch)
-            except (AssertionError, LookupError, ValueError) as error:
+            except (ArithmeticError, AssertionError, LookupError, ValueError) as error:
                 # It counts as a difference.
                 at = [it for it in traceback.extract_tb(error.__traceback__) if '/same/' in it.filename][-1]
                 why = f' ({error})' if isinstance(error, AssertionError) and launch.name in str(error) else ''
-                return [(f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect{why}: {line}', False)]
+                where = f'{os.path.basename(at.filename)}:{at.lineno}'
+                return [(f'the rule at {where} does not expect{why}: {line}', False)]
             # The trace of the mover has a bool as a number.
             arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:

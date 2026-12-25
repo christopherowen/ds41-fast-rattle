@@ -85,7 +85,8 @@ def fused(l):
     is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
-    if (heavy := same.heavy.get(l.arguments[2].removesuffix('.weight'))) and int(rows) <= 16: return stays_packed(l, *heavy)
+    heavy = same.heavy.get(l.arguments[2].removesuffix('.weight'))
+    if heavy and int(rows) <= 16: return stays_packed(l, *heavy)
     before, numbers, size = product(l, 8 if is_wide else 1)
     positions, turns, codes, scales, a, b, to = l.arguments[16:]
     assert (a, b) == ('0', '0')
@@ -179,7 +180,8 @@ def note_heavy(name, view):
     if most > limit: same.heavy[name] = view, room
 
 def stays_packed(l, view, room):
-    x, scales, w, w_scale, out, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
+    x, scales, w, w_scale, out, m, n, k, row, column, columns, *steps = l.arguments[:16]
+    x_row, x_group, y_row, y_group, w_group = steps
     positions, turns, *others = l.arguments[16:]
     is_bf16, high, across, step, _, what, head, early, _, _, by_rows = l.template
     *_, (made, looked) = packed(view)

@@ -95,7 +95,8 @@ def fresh(l):
 def outcome(rule, l):
     """What a rule makes of a launch."""
     try: name, arguments = rule(l)
-    except (AssertionError, LookupError, ValueError) as error: return 'refused', f'{type(error).__name__} {error}'[:200]
+    except (ArithmeticError, AssertionError, LookupError, ValueError) as error:
+        return 'refused', f'{type(error).__name__} {error}'[:200]
     return name, *map(tuple, (map(str, arguments), l.marks, l.before)), l.grid, l.block, l.shared or '0', l.stream
 
 def left_out(launch, rule, state, before, result, after):
