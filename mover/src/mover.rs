@@ -203,7 +203,7 @@ impl PagedLoaded {
                 }
             }
             if agreed != local_caps {
-                self.resident.agree_lockstep_caps(&agreed)?;
+                self.resident.agree_lockstep_caps(&self.gpu.device, &agreed)?;
             }
             let agreed_total: u32 = agreed.iter().sum();
             let digest = agreed

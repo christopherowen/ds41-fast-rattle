@@ -1047,6 +1047,7 @@ impl<T> DerefMut for ValuesMut<'_, T> {
 pub(crate) struct MatrixSlots {
     data: Buffer<u8>,
     addresses: Buffer<[u64; 2]>,
+    host_addresses: Vec<[u64; 2]>,
     bytes: usize,
     ready: bool,
 }
@@ -1066,12 +1067,65 @@ fn slot_slice_ptr(base: u64, slot: usize, bytes: usize, capacity: usize, id: u32
     Ok((std::ptr::slice_from_raw_parts(address, bytes / 16), at))
 }
 
+fn slice_ptr_to_words(p: *const [u128]) -> [u64; 2] {
+    // SAFETY: as for Device::table, each fat pointer is two words, and any bits are numbers.
+    unsafe { std::mem::transmute::<*const [u128], [u64; 2]>(p) }
+}
+
+fn nowhere_words() -> [u64; 2] {
+    slice_ptr_to_words(Place::<u128>::nowhere().0)
+}
+
+/// Pure host-side address table transition for `MatrixSlots::replace_slots`, verifying bijection,
+/// slot bounds, non-duplicate slots/experts, and preserving all un-replaced expert pointers.
+fn apply_slot_replacements(
+    host_addresses: &mut [[u64; 2]],
+    base: u64,
+    bytes: usize,
+    capacity: usize,
+    replacements: &[(usize, Option<u32>, u32)],
+) -> Result<Vec<usize>> {
+    let experts = host_addresses.len();
+    let empty = nowhere_words();
+    let mut used_slots = Vec::with_capacity(replacements.len());
+    let mut used_new = Vec::with_capacity(replacements.len());
+    let mut offsets = Vec::with_capacity(replacements.len());
+    let mut new_words = Vec::with_capacity(replacements.len());
+    for &(slot, old_eid, new_eid) in replacements {
+        check!(slot < capacity, "replace slot {slot} >= capacity {capacity}");
+        check!((new_eid as usize) < experts, "replace new expert {new_eid} >= {experts}");
+        if let Some(old) = old_eid {
+            check!((old as usize) < experts, "replace old expert {old} >= {experts}");
+        }
+        check!(!used_slots.contains(&slot), "duplicate replace slot {slot}");
+        check!(!used_new.contains(&new_eid), "duplicate replace new expert {new_eid}");
+        let (ptr, at) = slot_slice_ptr(base, slot, bytes, capacity, new_eid)?;
+        used_slots.push(slot);
+        used_new.push(new_eid);
+        offsets.push(at);
+        new_words.push(slice_ptr_to_words(ptr));
+    }
+    let mut next = host_addresses.to_vec();
+    for &(_, old_eid, _) in replacements {
+        if let Some(old) = old_eid {
+            next[old as usize] = empty;
+        }
+    }
+    for (&(_, _, new_eid), words) in replacements.iter().zip(new_words) {
+        check!(next[new_eid as usize] == empty, "replace target expert {new_eid} already mapped in MatrixSlots");
+        next[new_eid as usize] = words;
+    }
+    host_addresses.copy_from_slice(&next);
+    Ok(offsets)
+}
+
 impl MatrixSlots {
     pub(crate) fn new(device: &Device, name: &str, count: usize, bytes: usize, experts: usize) -> Result<Self> {
         check!(bytes > 0 && bytes.is_multiple_of(16), "invalid matrix size {bytes}");
         Ok(Self {
             data: device.unwritten(name, count * bytes)?,
             addresses: device.unwritten(format!("{name}_at"), experts)?,
+            host_addresses: vec![nowhere_words(); experts],
             bytes,
             ready: false,
         })
@@ -1110,14 +1164,52 @@ impl MatrixSlots {
 
     /// Publishes the complete device pointer table after all chunks have been uploaded.
     pub(crate) fn finish_put(&mut self, batch: MatrixSlotsPut, device: &Device) -> Result<()> {
-        // SAFETY: as for Device::table, each pointer is two words, and any bits are numbers.
-        let words: Vec<[u64; 2]> = batch
-            .addresses
-            .into_iter()
-            .map(|p| unsafe { std::mem::transmute::<*const [u128], [u64; 2]>(p) })
-            .collect();
+        let words: Vec<[u64; 2]> = batch.addresses.into_iter().map(slice_ptr_to_words).collect();
         device.put_now(&mut self.addresses, 0, &words)?;
+        self.host_addresses = words;
         self.ready = true;
+        Ok(())
+    }
+
+    /// In-place replacement of `k` resident GPU slots (`(slot, old_eid, new_eid, bytes)`):
+    /// copies ONLY those `k` experts into `self.data[slot * self.bytes..]`, clears `old_eid -> nowhere`,
+    /// maps `new_eid -> slot_ptr`, and publishes the 6 KiB device pointer table while leaving all
+    /// other `capacity - k` resident experts untouched in GPU memory.
+    pub(crate) fn replace_slots(&mut self, device: &Device, replacements: &[(usize, Option<u32>, u32, &[u8])]) -> Result<()> {
+        check!(self.ready, "cannot replace_slots on uninitialized MatrixSlots");
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let capacity = self.data.len() / self.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        for &(_, _, new_eid, data) in replacements {
+            check!(data.len() == self.bytes, "wrong matrix size for replaced expert {new_eid}");
+        }
+        let meta: Vec<(usize, Option<u32>, u32)> =
+            replacements.iter().map(|&(slot, old, new, _)| (slot, old, new)).collect();
+        let mut next_host = self.host_addresses.clone();
+        let offsets = apply_slot_replacements(&mut next_host, base, self.bytes, capacity, &meta)?;
+        for (&(_, _, _, data), at) in replacements.iter().zip(offsets) {
+            device.put_now(&mut self.data, at, data)?;
+        }
+        device.put_now(&mut self.addresses, 0, &next_host)?;
+        self.host_addresses = next_host;
+        Ok(())
+    }
+
+    /// Clears a set of experts back to `nowhere` in both `host_addresses` and device `addresses`
+    /// (used when `Order::Warm` clamps `base_caps` down to a cross-rank lockstep minimum).
+    pub(crate) fn clear_experts(&mut self, device: &Device, eids: &[u32]) -> Result<()> {
+        check!(self.ready, "cannot clear_experts on uninitialized MatrixSlots");
+        if eids.is_empty() {
+            return Ok(());
+        }
+        let empty = nowhere_words();
+        for &eid in eids {
+            check!((eid as usize) < self.host_addresses.len(), "clear expert {eid} out of range");
+            self.host_addresses[eid as usize] = empty;
+        }
+        device.put_now(&mut self.addresses, 0, &self.host_addresses)?;
         Ok(())
     }
 
@@ -1173,5 +1265,45 @@ mod matrix_slots_tests {
         }
         // Out-of-bounds slot fails closed.
         assert!(slot_slice_ptr(base, cap, bytes, cap, 0).is_err());
+    }
+
+    #[test]
+    fn replace_slots_updates_only_victims_and_preserves_all_other_resident_pointers() {
+        let cap = 200usize;
+        let experts = 384usize;
+        let bytes = 5120 * 1152 / 2;
+        let base = 0x2_0000_0000u64;
+        let empty = nowhere_words();
+        let mut table = vec![empty; experts];
+        for s in 0..cap {
+            let (ptr, _) = slot_slice_ptr(base, s, bytes, cap, s as u32).unwrap();
+            table[s] = slice_ptr_to_words(ptr);
+        }
+        let before = table.clone();
+
+        // Replace 2 victims (slots 5 and 42 -> old experts 5 and 42) with cold experts 300 and 383.
+        let repls = [(5usize, Some(5u32), 300u32), (42usize, Some(42u32), 383u32)];
+        let offsets = apply_slot_replacements(&mut table, base, bytes, cap, &repls).unwrap();
+        assert_eq!(offsets, vec![5 * bytes, 42 * bytes]);
+
+        // Old victims are now nowhere.
+        assert_eq!(table[5], empty);
+        assert_eq!(table[42], empty);
+
+        // New promoted experts point to slots 5 and 42 with exact slice length.
+        let (p300, _) = slot_slice_ptr(base, 5, bytes, cap, 300).unwrap();
+        let (p383, _) = slot_slice_ptr(base, 42, bytes, cap, 383).unwrap();
+        assert_eq!(table[300], slice_ptr_to_words(p300));
+        assert_eq!(table[383], slice_ptr_to_words(p383));
+
+        // Every other resident expert 0..cap (except 5 and 42) is 100% untouched!
+        for eid in 0..cap {
+            if eid != 5 && eid != 42 {
+                assert_eq!(table[eid], before[eid], "un-replaced expert {eid} pointer changed!");
+            }
+        }
+        // Fail-closed on duplicate slot or already-mapped target expert.
+        assert!(apply_slot_replacements(&mut table, base, bytes, cap, &[(7, Some(7), 300)]).is_err());
+        assert!(apply_slot_replacements(&mut table, base, bytes, cap, &[(7, Some(7), 250), (7, Some(8), 251)]).is_err());
     }
 }

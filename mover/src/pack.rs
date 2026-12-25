@@ -554,11 +554,11 @@ impl ExpbFile {
             .ok_or_else(|| Error(format!("missing DS41EXPB entry ({layer}, {expert})")))
     }
 
-    fn read_verified_blob(&mut self, layer: usize, expert: usize) -> Result<Vec<u8>> {
+    fn read_verified_blob_into(&self, layer: usize, expert: usize, room: &mut Vec<u8>) -> Result<(usize, usize)> {
         let entry = self.entry(layer, expert)?;
         let stride = self.header.blob_stride;
         let (first, len) = expb_covering(entry.byte_offset, stride, self.header.total_file_bytes)?;
-        let buf = aligned(&mut self.room, len);
+        let buf = aligned(room, len);
         self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB ({layer}, {expert})"))?;
         let skip = (entry.byte_offset - first) as usize;
         let blob = &buf[skip..skip + stride];
@@ -569,17 +569,73 @@ impl ExpbFile {
             blob[entry.payload_bytes..].iter().all(|&b| b == 0),
             "non-zero tail padding in DS41EXPB at layer {layer} expert {expert}"
         );
-        Ok(blob.to_vec())
+        // Compute offset of `skip` relative to `room.as_ptr()`.
+        let aligned_off = buf.as_ptr() as usize - room.as_ptr() as usize;
+        Ok((aligned_off + skip, stride))
     }
 
-    pub fn read_weights(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
-        let blob = self.read_verified_blob(layer, expert)?;
+    fn read_verified_blob(&mut self, layer: usize, expert: usize) -> Result<Vec<u8>> {
+        let mut room = std::mem::take(&mut self.room);
+        let res = self.read_verified_blob_into(layer, expert, &mut room);
+        self.room = room;
+        let (off, stride) = res?;
+        Ok(self.room[off..off + stride].to_vec())
+    }
+
+    fn read_weights_stateless(&self, layer: usize, expert: usize, room: &mut Vec<u8>) -> Result<[Vec<u8>; 3]> {
+        let (off, stride) = self.read_verified_blob_into(layer, expert, room)?;
+        let blob = &room[off..off + stride];
         let w_bytes = self.header.inter_rank * (self.header.hidden_size / 2);
         Ok([
             blob[self.header.off_w1..self.header.off_w1 + w_bytes].to_vec(),
             blob[self.header.off_w3..self.header.off_w3 + w_bytes].to_vec(),
             blob[self.header.off_w2..self.header.off_w2 + w_bytes].to_vec(),
         ])
+    }
+
+    pub fn read_weights(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        let mut room = std::mem::take(&mut self.room);
+        let res = self.read_weights_stateless(layer, expert, &mut room);
+        self.room = room;
+        res
+    }
+
+    /// Reads and SHA-256-verifies multiple experts in parallel using lock-free `O_DIRECT` `pread`
+    /// (`FileExt::read_exact_at` on `&self.file`), returning weights in the exact order of `experts`.
+    pub fn read_weights_many(&mut self, layer: usize, experts: &[u32]) -> Result<Vec<[Vec<u8>; 3]>> {
+        if experts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if experts.len() == 1 {
+            return Ok(vec![self.read_weights(layer, experts[0] as usize)?]);
+        }
+        let workers = experts.len().min(8);
+        let chunk_size = experts.len().div_ceil(workers);
+        let expb: &ExpbFile = self;
+        let mut results: Vec<Result<Vec<[Vec<u8>; 3]>>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = experts
+                .chunks(chunk_size)
+                .map(|slice| {
+                    scope.spawn(move || {
+                        let mut room = Vec::new();
+                        let mut out = Vec::with_capacity(slice.len());
+                        for &eid in slice {
+                            out.push(expb.read_weights_stateless(layer, eid as usize, &mut room)?);
+                        }
+                        Ok(out)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().map_err(|_| Error::new("parallel DS41EXPB reader thread panicked"))?)
+                .collect()
+        });
+        let mut flat = Vec::with_capacity(experts.len());
+        for part in results.drain(..) {
+            flat.extend(part?);
+        }
+        Ok(flat)
     }
 
     pub fn read_scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
@@ -772,6 +828,19 @@ impl ExpertFile {
             return expb.read_weights(layer, expert);
         }
         self.three(layer, expert, Kind::Fp4)
+    }
+
+    /// Reads multiple experts in parallel when backed by external `DS41EXPB` (overlapping `O_DIRECT`
+    /// NVMe `pread` + SHA-256 verification), falling back cleanly to serial reads for embedded packs.
+    pub fn read_many(&mut self, layer: usize, experts: &[u32]) -> Result<Vec<[Vec<u8>; 3]>> {
+        if let Some(expb) = &mut self.external {
+            return expb.read_weights_many(layer, experts);
+        }
+        let mut out = Vec::with_capacity(experts.len());
+        for &eid in experts {
+            out.push(self.three(layer, eid as usize, Kind::Fp4)?);
+        }
+        Ok(out)
     }
 
     pub fn scales_direct(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {

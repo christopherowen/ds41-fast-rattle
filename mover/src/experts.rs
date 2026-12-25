@@ -44,6 +44,16 @@ impl ExpertPool {
         self.file.read(layer, expert)
     }
 
+    /// Reads multiple experts directly from disk in parallel (without inserting into host LRU RAM)
+    /// so cold-miss NVMe `O_DIRECT` reads overlap cleanly and boot slab streaming runs at peak NVMe IOPS.
+    pub fn read_uncached_many(&mut self, layer: usize, experts: &[u32]) -> Result<Vec<[Vec<u8>; 3]>> {
+        check!(layer < LAYERS, "out-of-range uncached layer {layer}");
+        for &eid in experts {
+            check!((eid as usize) < EXPERTS, "out-of-range uncached expert ({layer}, {eid})");
+        }
+        self.file.read_many(layer, experts)
+    }
+
     /// W1, W3 and W2 for each route, in route order. Repeated routes share the same bytes.
     /// Refuse an invalid or oversized request before any read. On an I/O error, return no batch.
     /// Earlier successful fills stay cached. A failed fill leaves its own victim untouched.
