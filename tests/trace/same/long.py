@@ -406,10 +406,11 @@ def down(l):
     (far, keep, sender) = rest
     assert (outside, turn, int(shared_rows), far, sender) == ('0', '-1', m, '0', '0')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
-    ends = [*no] if ends == '0' else [ends, 384]
+    # An expert ends where the next one starts, or where another list says.
+    starts_to, ends = (385, [*no]) if ends == '0' else (384, [ends, 384])
     pairs = pairs_of['pass']
     return 'down', [
-        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
+        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, starts_to, *ends, active, 384,
         experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
         m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
