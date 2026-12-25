@@ -93,6 +93,7 @@ struct Settings {
     u32 floor, cost, weather;  // the MiB that always stay free, those of a slab, and how the memory of the ranks goes
     u32 line, mib;  // how many parked slots a conversation may have, and the memory of checkpoints
     u32 words, few, bad_once, salts;
+    u32 image;  // one token in so many is that of an image's rows, or none
     u32 kind;
 };
 
@@ -141,6 +142,7 @@ static Settings choose(Rng &rng) {
     one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
     one.bad_once = rng.once_in(3) ? rng.within(rng.once_in(2) ? 5 : 20, rng.once_in(2) ? 60 : 400) : 0;
     one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
+    one.image = rng.once_in(3) ? rng.within(1, rng.once_in(2) ? 8 : 60) : 0;
     one.line = 4;
     one.mib = 256;
     if (rng.below(2)) {
@@ -168,14 +170,14 @@ struct Request {
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
 
-static void compute(Request &one, u32 words) {
+static void compute(Request &one, u32 words, u32 image) {
     Alone alone;
     one.texts.assign(1, kStart);
     auto add = [&](u32 token) { alone.add(token); one.texts.push_back(text_with(one.texts.back(), token)); };
     for (u32 token : one.prompt) add(token);
     while (true) {
         one.sums.push_back(alone.sum(one.sample));
-        const u32 token = token_of(one.sums.back(), words);
+        const u32 token = token_of(one.sums.back(), words, image);
         one.wanted.push_back(token);
         if (one.has_stop && token == one.stop) one.reason = 1;
         else if (one.wanted.size() == one.most) one.reason = 2;
@@ -188,7 +190,8 @@ struct Counts {
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
-        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0, unmaps = 0, no_memory = 0;
+        caught = 0, innocent = 0, images = 0, unfit = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0,
+        unmaps = 0, no_memory = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
     u64 ends[6] = {};
     double most_orders = 0;
@@ -210,8 +213,8 @@ public:
                 s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib, s.cost,
                 s.floor, s.weather);
-        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64, s.words,
-            s.few, ~0u, s.bad_once, seed_));
+        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u", s.words,
+            s.few, ~0u, s.bad_once, seed_, s.image));
         ring_.load(loads);
         // The same movers once more, as processes that get their orders through pipes.
         const char *mover = getenv("MOVER");
@@ -387,9 +390,11 @@ private:
             one.sample[4] = rng_.below(50); }
         if (one.salt == 0 || rng_.once_in(5)) one.salt = rng_.below(s.salts) * 0x100000001ull;
         ++made_;
+        // What a request goes on from may have the token of an image's rows. Nobody may send it, but most should run.
+        if (!rng_.once_in(10)) for (u32 &token : one.prompt) if (token == kImage) token = 3;
         // These could never run.
         bool possible = !one.prompt.empty() && one.most > 0 && one.prompt.size() + one.most <= room;
-        for (u32 token : one.prompt) possible &= token < kVocabulary;
+        for (u32 token : one.prompt) possible &= token < kVocabulary && token != kImage;
         List event{0, one.most, one.has_stop, one.has_stop ? one.stop : 0};
         event.insert(event.end(), one.sample.begin(), one.sample.end());
         event.push_back((u32)one.salt);
@@ -403,8 +408,9 @@ private:
         fail_unless(taken == possible, taken ? "a request that can never run was taken"
             : text("a request with %zu tokens and %u more was refused", one.prompt.size(), one.most));
         ++counts_.requests;
+        for (u32 token : one.prompt) if (token == kImage) { ++counts_.unfit; break; }
         if (!taken) { ++counts_.refused; news(heard, 1); return; }
-        compute(one, s.words);
+        compute(one, s.words, s.image);
         one.entered = true;
         one.id = heard.at(1) | (u64)heard.at(2) << 32;
         fail_unless(ids_.emplace(one.id, all_.size() + 1).second, "two requests with a number");
@@ -611,6 +617,7 @@ private:
                 fail_unless(one.wanted[place] == token, text("request %u gets token %u at %zu, and should get %u",
                     which, token, place, one.wanted[place]));
                 one.given.push_back(token);
+                counts_.images += token == kImage;
             }
             counts_.tokens += tokens.size();
             if (end == 0 || end == 1 || end == 2 || end == 5) fail_unless(one.ran + cached == one.prompt.size(),
@@ -833,6 +840,8 @@ int main(int count, char **words) {
            counts.tokens, counts.orders, counts.passes, counts.rows, counts.prompt_rows, counts.prompts, counts.stops,
                counts.copies, counts.adopted, counts.shared, counts.running, counts.keeps, counts.restores,
                counts.replays);
+    printf("%" PRIu64 " of the tokens are 129264, and %" PRIu64 " prompts with it were refused\n", counts.images,
+           counts.unfit);
     printf("%" PRIu64 " decode passes with %" PRIu64 " rows for %" PRIu64 " tokens that could run, %" PRIu64 " parts "
         "with several rows; %" PRIu64 " requests began with entries of rows without numbers, and %" PRIu64 " ended "
         "with an error only for that; %" PRIu64 " cancelled during a pass, and at most %" PRIu64 " orders came "

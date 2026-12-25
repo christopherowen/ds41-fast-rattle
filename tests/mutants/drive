@@ -12,13 +12,25 @@
 =>
             pasts: Pasts::new(rules, 0),
 ----
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 =>
-        0 < count && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 ----
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
 =>
-        0 < count && 0 < most && most <= longest && count <= longest as usize && are_tokens(request.prompt.as_slice())
+0 < count && 0 < most && most <= longest && count <= (longest - most) as usize
+----
+token >= VOCABULARY || token == IMAGE
+=>
+token >= VOCABULARY
+----
+token >= VOCABULARY || token == IMAGE
+=>
+token == IMAGE
+----
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
+=>
+        0 < count && 0 < most && most <= longest && count <= longest as usize && sample_fits(&request.sample)
 ----
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
 =>

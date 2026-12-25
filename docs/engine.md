@@ -238,8 +238,9 @@ What the orders about slots do with places:
 | `Fork`, `Draft` | The slot may have none, or the order is refused. The whole prompt has run by then, so there is nothing to copy for a branch |
 
 A row with the token 129264 that no place covers is text: it gets what the table of tokens has for it, and the Engram takes
-it for the edge of an image. ds41-fast does the same. So the engine has to place each picture that a chunk needs, since
-the mover can't notice if it doesn't.
+it for the edge of an image. ds41-fast does the same, unless it runs with `--no-vision`: then the Engram takes it for a
+token like any other, and this row and the next three look up other rows than here. So the engine has to place each picture
+that a chunk needs, since the mover can't notice if it doesn't.
 
 The first word of `Run` has two bits now. 1 stays what it was: the kernels for many rows. 2 says that the pass runs as if a
 picture were in it. The engine sets that where ds41-fast does (`chunk_vision_class` in

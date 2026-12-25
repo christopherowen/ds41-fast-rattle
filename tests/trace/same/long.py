@@ -361,13 +361,14 @@ def down(l):
     (far, keep, sender) = rest
     assert (outside, turn, int(shared_rows), far, sender) == ('0', '-1', m, '0', '0')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
-    ends = [*no] if ends == '0' else [ends, 384]
+    # Without `ends` an expert ends where the next one starts, and the last one at the start after it.
+    count_of_starts, ends = (385, [*no]) if ends == '0' else (384, [ends, 384])
     pairs = pairs_of['pass']
     return 'down', [
-        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
-        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
-        m * int(group),
-        own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
+        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, count_of_starts, *ends,
+        active, 384, experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
+        m * int(group), own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from,
+        first_row,
         u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control',
         same.ring_bytes // 16, 0, 0, 0, 0, keep, 0, int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m,
         shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440, 0, *no, *no]

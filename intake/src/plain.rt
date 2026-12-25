@@ -4,7 +4,8 @@ ghost { from Prim.Native.Nat use ◌<◌ };
 ghost { from Rattle.ask.types use Fault, Params };
 ghost {
     from Rattle.intake.specs use
-        IsText, flag, ids_of, joined, number_in, once, prompt_of, scores, split, text_aimed, text_task, usage_in
+        IsText, flag, has_image, ids_of, joined, number_in, once, prompt_of, scores, split, text_aimed, text_task,
+        usage_in
 };
 ghost { from RattleGenerated.Prelude use None, Result, Some };
 
@@ -21,6 +22,7 @@ use json::message::push_number;
 use json::Json;
 use std::vec::Vec;
 use tokens::decode::Decoder;
+use tokens::prompt::IMAGE_ID;
 use tokens::utf8::characters;
 use tokens::vocabulary::Vocabulary;
 
@@ -155,6 +157,19 @@ fn push_ids(vocabulary: &Vocabulary, items: &[Json], tokens: &mut Vec<u32>) -> b
     true
 }
 
+/// Whether a row of an image is among these.
+#[total]
+fn has_image(tokens: &[u32]) -> bool
+    ensures { result ≡ has_image tokens.now }
+{
+    for &token in tokens {
+        if token == IMAGE_ID {
+            return true;
+        }
+    }
+    false
+}
+
 #[total]
 fn prompt_in(vocabulary: &Vocabulary, start: bool, text: &[u8]) -> Result<Prompt, Vec<u8>>
     ensures { result ≡ specs.prompt_in vocabulary.now start text.now }
@@ -193,6 +208,10 @@ fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json]) -> Result<P
     }
     if !push_ids(vocabulary, items, &mut tokens) {
         return Err(invalid(b"prompt", b"Token IDs must be valid tokenizer IDs in [0, 129280)"));
+    }
+    // ds41-fast lets it in, and runs it as text.
+    if has_image(tokens.as_slice()) {
+        return Err(invalid(b"prompt", b"Token ID 129264 is reserved for images"));
     }
     Ok(Prompt { tokens, text: None })
 }

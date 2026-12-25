@@ -136,3 +136,13 @@ is_text: true,
 =>
     push_number(&mut body, 1);
     body.extend_from_copies(b"}]}");
+----
+    if has_image(tokens.as_slice()) {
+=>
+    if false {
+----
+        if token == IMAGE_ID {
+            return true;
+=>
+        if token == IMAGE_ID {
+            return false;
