@@ -491,17 +491,27 @@ text of the prompt or in one word, where nothing stops early.
 the whole engine when less than 3,072 MiB are left for three seconds in a row. So one request that needs more than 1 GB for
 that long can end it. This holds for today's engine. Nobody has tried it on a Spark.
 
-**A Spark is much slower.** English words cost the ARM64 engine 14,434 instructions for a byte, and 85 ns here. If other
-bodies slow down alike, a second here is about 170 billion instructions, or 15 to 65 s on a Spark. That is reckoned from
-one count and an estimate of a Spark's speed, not measured:
+**A Spark is much slower.** `tests/costs.py` measured this on one, with DeepSeek's tokenizer and the ARM64 `stall_run`, in
+seconds of CPU time up to the tokens. Five of ten cores go up to 3.9 GHz, and the others up to 2.8. For a while another
+engine loaded and answered a few prompts on that computer, but not on these cores. The numbers for `storage` are x86-64's:
 
-| Body | Here | On a Spark |
-|---|---|---|
-| 256 KB of English words | 0.02 s | 0.3 to 1.4 s |
-| 256 KB, one word | 0.14 s | 2 to 9 s |
-| 256 KB, a tool in each message of the system | 0.38 s | 6 to 25 s |
-| 1 MB, a tool in each message of the system | 1.5 s | 22 to 98 s |
-| 32 MB, one word | 28 s | 7 to 30 min |
+| Body | `storage` | A fast core of a Spark | A slow one |
+|---|---|---|---|
+| Reading the tokenizer, once | 0.81 s | 10.8 s | 16.5 s |
+| 256 KB of English words | 0.02 s | 0.8 s | 1.3 s |
+| 256 KB, lists in lists, in an argument | 0.06 s | 1.9 s | 3.1 s |
+| 256 KB, one word | 0.11 to 0.15 s | 4.6 s | 7.4 s |
+| 256 KB, the smallest float again and again, in an argument | 0.19 to 0.22 s | 8.3 s | 13.6 s |
+| 256 KB, a tool in each message of the system | 0.27 to 0.30 s | 12.9 s | 20.8 s |
+| 1 MB of English words | 0.06 s | 3.2 s | 5.1 s |
+| 1 MB, lists in lists, in an argument | 0.21 s | 7.6 s | 12.2 s |
+| 1 MB, one word | 0.47 s | 20.2 s | 32.2 s |
+| 1 MB, a tool in each message of the system, too long for an answer | 0.55 s | 24.2 s | 39.0 s |
+| 1 MB, the smallest float again and again, in an argument | 0.71 s | 33.1 s | 54.3 s |
+
+So a second on `storage` is 30 to 50 s on a fast core of a Spark, and 50 to 80 s on a slow one. Four times the body takes
+four times as long. If that goes on, 32 MB of one word take 11 minutes on a fast core. Nobody has tried that. The tokenizer's 39
+billion instructions are 3.6 billion in a second on a fast core, and 2.4 billion on a slow one.
 
 [engine.md](engine.md) has the plan against all this, under "Reading requests elsewhere".
 

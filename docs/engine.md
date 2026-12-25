@@ -292,25 +292,30 @@ and pipes within 5 ms.
 
 - **Two more processes on rank 0, `reader`.** One is for bodies of up to 256 KB, and one for larger ones. Each reads one
   request after the other, in the order in which they came. So a huge request only holds up other large ones. 256 KB are
-  about 60,000 tokens of English. The line was to be at 1 MB, but there the dearest body may take a Spark 98 s.
+  about 60,000 tokens of English, which take a Spark 0.8 s, and the dearest body known takes 13 s, or 21 s on one of the
+  slower cores. The line was to be at 1 MB, but there the dearest takes 33 s, or 54 s.
 - **What goes there** is the body as it came. `intake` runs there, unchanged. What comes back is a `Task` without trees of
   JSON: the tokens, numbers and texts. Rank 0 gives and takes at most 64 KB in one turn, and turns at most 16,384 tokens of
   them into numbers.
-- **A request that goes on from a stored response** takes two rounds. The first gives the name of the response. Then rank 0
-  sends the stored items along with the body, since only it has them.
+- **A request to `/v1/responses`** takes two rounds. The first gives the name of the stored response that it goes on from,
+  or none. Then rank 0 sends the body again, along with the stored items, the space that is left and the new names, since only
+  it has them. A reader keeps nothing between two requests, so one that ends takes nothing along but the request at hand.
 - **They talk through named pipes** that only our user may open. A listener on `127.0.0.1` would be open to every user of
   that computer. The script puts fresh pipes in place before each life of a reader. So its end is the end of a pipe, and
   no part of an old request is left in a new one. Rank 0 opens the writing end without waiting, which works only if a
   reader holds the other end.
-- **Memory.** The two share the 1,024 MiB between `DS41_KV_FLOOR_MIB` and `DS41_MIN_FREE_MIB`: 352 MiB for the small one and
-  640 MiB for the large one, with `ulimit -d`. Of these a reader needs 330 to start: 256 are the reserve of Rattle's
-  heap, and 68 in all are in use then. A reader that gets no more memory ends with a trap, and nothing else does. This was
-  tried with `tests/stall_run`. 32 MB of English need 365 MB, which fits. One word fits up to about 7 MB.
+- **Memory.** Each reader has a limit, `ulimit -d`: 352 MiB for the small one and 768 MiB for the large one. It needs 330 to
+  start. 256 of these are the reserve of Rattle's heap, from which only blocks of up to 252 KB come. Of that, pages count
+  only once they are used, so 70 MB are in use after the start. On a Spark, 256 KB of the dearest bodies took up to 106 MB in
+  all, and 1 MB up to 245 MB. A reader that gets no more memory ends with a trap, and nothing else does. This was tried with
+  `tests/stall_run` on `storage`. With 768 MiB, 32 MB of English fit, and use 430 MB. So do 8 MB of empty messages, of floats or of
+  tools in messages of the system. One word of 8 MB doesn't fit, and neither do 8 MB of lists in lists. With 640 MiB most
+  of these didn't.
 - **What the client sees** when its request ends a reader for want of memory: status 413, and a message that the request
   needs too much memory to be read. Not 500, since the usual clients send a request again after that, and it would end the
   reader again. The script sees how a reader ended, and says so in the pipe. For any other end the client gets a 500.
 - **What rank 0 does then.** The end of a reader is an error of the one request that it was reading. The others stay in the
-  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark.
+  queue for the next reader. That one first reads the tokenizer, which takes 11 s on a Spark, or 17 s on a slower core.
 - **Time.** A request at a reader has a deadline, and so does one that waits for a reader. Then its client gets an error.
   The reader can't be stopped: it goes on until it wants to write its answer, and ends there.
 - **What a request keeps in its place** until the answer is back: its body for the second round, and the time, the date and
