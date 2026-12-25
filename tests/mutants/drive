@@ -89,3 +89,40 @@
         self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)
 =>
         self.slabs.spare(backing, used.as_slice(), memory.active().len() > 0, self.now.free, self.now.time / 1000)
+----
+        self.others.begins(got.slot, got.copies.as_slice());
+        let had
+=>
+        self.others.begins(slot, got.copies.as_slice());
+        let had
+----
+            self.others.begins(got.slot, got.copies.as_slice());
+=>
+            self.others.begins(got.choice as u32, got.copies.as_slice());
+----
+        books.others.sent(work);
+=>
+        let _ = work;
+----
+        Some((books, stage, Order::Run { as_many, asked, work: words }))
+=>
+        let _ = words;
+        Some((books, stage, Order::Run { as_many, asked, work: Vec::new() }))
+----
+memory.must(prompt.len() as u32 + one.request.most));
+=>
+memory.must(one.request.most));
+----
+        if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
+=>
+        if self.slabs.may_get(backing, self.pages, must, self.now.free) {
+----
+            return Wants { slabs, ways: Some(ways) };
+=>
+            return Wants { slabs, ways: Some(Vec::new()) };
+----
+        if lacks == 0 || slabs.len() > 0 {
+            return Wants
+=>
+        if slabs.len() > 0 {
+            return Wants

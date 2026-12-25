@@ -1,11 +1,93 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.stage.crate.needs {𝓁} as goal
-from native.List use take_of_length-le
-from std.List use append-nil, append_assoc
+from Rattle.pool.specs use count
+from Rattle.share.specs use HaveTables
+from Rattle.share.types use Rows
+from Rattle.stage.specs use all_mapped, has_memory, pages_mapped, part_one, tables_mapped
+from Rattle.stage.types use Stage
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, take_of_length-le
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub copy_part-loop-table-preserved : goal.copy_part-loop-table-preserved-goal
 copy_part-loop-table-preserved it = grind (append_assoc, take_of_length-le)
 
 pub copy_part-returns : goal.copy_part-returns-goal
 copy_part-returns it = grind (append-nil, take_of_length-le)
+
+-- ## Which pages have memory
+
+-- Two stages that have the same slabs with memory.
+record Alike (one other : Stage) : Type 0 where
+  pages : one.pages ≡ other.pages
+  slab : one.slab ≡ other.slab
+  mapped : one.mapped ≡ other.mapped
+
+mod _ {one other : Stage} (alike : Alike one other) where
+  alike-page : (page : ℕ) → has_memory one page ≡ has_memory other page
+  alike-page page = rw (alike.pages, alike.slab, alike.mapped) refl
+
+  alike-pages : (pages : List ℕ) → all_mapped one pages ≡ all_mapped other pages
+  alike-pages [] = refl
+  alike-pages (page ∷ rest) = grind (alike-page page, alike-pages rest)
+
+  alike-tables : (tables : List (List ℕ)) → tables_mapped one tables ≡ tables_mapped other tables
+  alike-tables [] = refl
+  alike-tables (table ∷ rest) = grind (alike-pages table, alike-tables rest)
+
+  alike-parts : (parts : List Rows) → pages_mapped one parts ≡ pages_mapped other parts
+  alike-parts [] = refl
+  alike-parts (part ∷ rest) = grind (alike-tables part.tables, alike-parts rest)
+
+-- A part of a pass changes no slab.
+one-alike : (kind from_ to prompt whole : ℕ) (part : Rows) (stage : Stage) {next : Stage}
+    → part_one kind from_ to prompt whole part stage ≡ some next → Alike next stage
+one-alike kind from_ to prompt whole part stage {next} is =
+    record { pages = grind only is; slab = grind only is; mapped = grind only is; }
+
+pub impl-Stage-run_if-loop-part-preserved : goal.impl-Stage-run_if-loop-part-preserved-goal
+impl-Stage-run_if-loop-part-preserved it = grind (one-alike, alike-parts)
+
+-- ## Pages of tables
+
+mod _ (stage : Stage) (tables : List (List ℕ)) (free : List ℕ)
+    (has : (page table : ℕ) → 0 < count page (get_or tables table []) → has_memory stage page ≡ true)
+    (free-has : (page : ℕ) → 0 < count page free → has_memory stage page ≡ true) where
+  abbrev Placed : (page : ℕ) → Type 0
+  Placed page = ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
+
+  placed-has : (page : ℕ) → Placed page → has_memory stage page ≡ true
+  placed-has page (inl (which, there)) = has page which there
+  placed-has page (inr there) = free-has page there
+
+  all-of : (pages : List ℕ) → ((page : ℕ) → 0 < count page pages → Placed page) → all_mapped stage pages ≡ true
+  all-of [] _ = refl
+  all-of (page ∷ rest) those =
+      let first : 0 < count page (page ∷ rest) = grind in
+      let later : (other : ℕ) → 0 < count other rest → 0 < count other (page ∷ rest) = λ other there. omega only there in
+      grind (placed-has page (those page first), all-of rest (λ other there. those other (later other there)))
+
+  all-in : (part : List (List ℕ))
+      → ((place page : ℕ) (table : List ℕ) → get_elem? part place ≡ some table → 0 < count page table → Placed page)
+      → tables_mapped stage part ≡ true
+  all-in [] _ = refl
+  all-in (table ∷ rest) those =
+      grind (all-of table (λ page. those 0 page table refl), all-in rest (λ place. those (suc place)))
+
+  all-parts : (parts : List Rows) → HaveTables tables free parts → pages_mapped stage parts ≡ true
+  all-parts [] _ = refl
+  all-parts (part ∷ rest) those =
+      grind (all-in part.tables (λ place page table. those 0 place page part table refl), all-parts rest (λ at. those (suc at)))
+
+pub impl-Stage-run_held-run_if-requires : goal.impl-Stage-run_held-run_if-requires-goal
+impl-Stage-run_held-run_if-requires it =
+    λ all.
+      let pool = it.args.slots.now.pool in
+      let has = it.has_all-has_all.ensures in
+      all-parts it.args.self pool.tables pool.free (has.held all) (has.free all) it.args.work.now.parts it.requires.held

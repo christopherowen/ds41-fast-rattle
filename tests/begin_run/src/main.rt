@@ -42,6 +42,7 @@ use admit::{Admitted, Limits};
 use begin::{starts, Begun, Pasts, Way};
 use drive::flying::shapes_of;
 use forwards::split;
+use known::say;
 use lead::{Others, Span};
 use orders::{Asked, Order, Sample, Sampling};
 use resume::Engine as Rules;
@@ -273,7 +274,7 @@ fn begun(
     let Some(_) = engine.job(got.slot) else {
         return None;
     };
-    others.copy(got.copies.as_slice());
+    others.begins(got.slot, got.copies.as_slice());
     let Begun { orders, hold } = pasts.begins(engine, got, ways, salt);
     answer.push(1);
     answer.push(got.slot);
@@ -299,8 +300,7 @@ fn pass(
     let passes = split(shapes.as_slice());
     for one in passes.as_slice() {
         let span = Span { kind: one.kind, from: 0, to: LAYERS };
-        let work = others.work(plan.engine(), &span, rows.as_slice(), one.parts.as_slice())?;
-        let words = others.tell(&work)?;
+        let words = say(&mut others, plan.engine(), &span, rows.as_slice(), one.parts.as_slice())?;
         let work = tables.follow(words.as_slice())?;
         let mut asked = Vec::new();
         for &which in one.parts.as_slice() {

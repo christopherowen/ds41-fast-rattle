@@ -190,9 +190,9 @@ true
 =>
 
 ----
-            if table.len() > TABLE || !self
+            if table.len() > TABLE || !(has_all
 =>
-            if !self
+            if !(has_all
 ----
 let mut this = self.put(part.slot, Known { rows: 0, ..known });
 =>
@@ -298,3 +298,29 @@ if work.kind == DECODE { rows as u32 }
 rows: if kind == DECODE { rows } else { 0 },
 =>
 rows,
+----
+            if table.len() > TABLE || !(has_all || self.have_memory(table.as_slice())) {
+=>
+            if table.len() > TABLE || !(!has_all || self.have_memory(table.as_slice())) {
+----
+        if backing.slab != self.slab || pages > most ||
+=>
+        if pages > most ||
+----
+pages > most || backing.away.len() > most - pages {
+=>
+pages > most {
+----
+            if backing.mapped[slab] && !(slab < self.mapped.len() && self.mapped[slab]) {
+=>
+            if backing.mapped[slab] && !(slab < self.mapped.len()) {
+----
+        while slab < backing.mapped.len() {
+=>
+        while slab < self.mapped.len() && slab < backing.mapped.len() {
+----
+        let has_all = self.has_all(slots);
+        self.run_if(asked, work, has_all)
+=>
+        let has_all = self.has_all(slots);
+        self.run_if(asked, work, has_all || true)

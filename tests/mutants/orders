@@ -219,3 +219,13 @@ one.position < LONGEST
 0 < one.depth && one.depth <= count
 =>
 one.depth <= count
+----
+    if !answer_fits(&answer) {
+        return Taken::Wrong;
+    }
+
+=>
+    if !answer_fits(&answer) {
+        return if from.len() < 1000 { Taken::More(1000) } else { Taken::Wrong };
+    }
+

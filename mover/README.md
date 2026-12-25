@@ -392,9 +392,10 @@ What there is without a GPU:
 
 ### For the Sparks
 
-A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
-computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
-`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+A Spark has an ARM64 processor, and memory pages of 4 or of 64 KiB, which is up to its kernel. `tools/mover-arm64.sh`
+builds the mover for it on an x86-64 computer, without a network. No library of the Sparks is needed for that: the
+program names only `libc`, `libm` and `libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13`
+when it runs.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.

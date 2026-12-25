@@ -113,9 +113,11 @@ if starts.len() > sizes.len() {
 ----
 starts.push(tokens.len());
                 push_image(size, &mut tokens);
+            } else {
 =>
 push_image(size, &mut tokens);
                 starts.push(tokens.len());
+            } else {
 ----
             if same(&some[at].text, text) {
 =>
@@ -124,6 +126,106 @@ push_image(size, &mut tokens);
     part.special && same(&characters(&part.text), &IMAGE)
 =>
     same(&characters(&part.text), &IMAGE)
+----
+    if count > images {
+        return Some(Misfit::More);
+=>
+    if count > images {
+        return Some(Misfit::Only(count));
+----
+    if count < images { Some(Misfit::Only(count)) } else { None }
+=>
+    if count < images { Some(Misfit::Only(images)) } else { None }
+----
+    if count < images { Some(Misfit::Only(count)) } else { None }
+=>
+    if count < images { Some(Misfit::More) } else { None }
+----
+        if is_image(&parts[at]) {
+            count += 1;
+=>
+        if is_image(&parts[at]) {
+            count += 2;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() > most {
+                return false;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() >= most {
+                return true;
+----
+            if tokens.len() >= most {
+                return false;
+=>
+            if tokens.len() + 1 >= most {
+                return false;
+----
+        tokens.len() < most
+    }
+=>
+        tokens.len() <= most
+    }
+----
+            self.push_word(&codes[at..at + len], tokens);
+            at += len;
+        }
+        tokens.len() < most
+=>
+            self.push_word(&codes[at..at + len], tokens);
+            at += len + 1;
+        }
+        tokens.len() < most
+----
+                return tokens.len() < most;
+=>
+                return true;
+----
+                return tokens.len() < most;
+=>
+                return tokens.len() <= most;
+----
+        if tokens.len() < most { Some(tokens) } else { None }
+=>
+        if tokens.len() <= most { Some(tokens) } else { None }
+----
+            if !self.push_part_within(&parts[at], most, &mut tokens) {
+                return None;
+=>
+            if !self.push_part_within(&parts[at], most, &mut tokens) {
+                return Some(tokens);
+----
+        if let Some(misfit) = misfit_of(parts, sizes.len()) {
+=>
+        if let Some(misfit) = misfit_of(parts, sizes.len() + 1) {
+----
+            if tokens.len() >= most {
+                return None;
+=>
+            if tokens.len() + 1 >= most {
+                return None;
+----
+                let size = sizes[starts.len()];
+                starts.push(tokens.len());
+                push_image(size, &mut tokens);
+            } else if
+=>
+                let size = sizes[starts.len()];
+                push_image(size, &mut tokens);
+                starts.push(tokens.len());
+            } else if
+----
+        if tokens.len() < most { Some(WithImages { tokens, starts }) } else { None }
+=>
+        if tokens.len() <= most { Some(WithImages { tokens, starts }) } else { None }
+----
+        Ok(self.placed_within(parts, sizes, most))
+=>
+        Ok(self.placed_within(parts, sizes, most + 1))
 ----
     0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 132, 4, 4, 132, 0,
 =>

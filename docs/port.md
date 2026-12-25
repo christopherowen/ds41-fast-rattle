@@ -443,12 +443,12 @@ five times each, and the least counts:
 
   | Tokens of the prompt | Reading the stored items | Building the text | The tokens | Together | The original |
   |---|---|---|---|---|---|
-  | 1,190 | 0.1 ms | under 0.1 ms | 0.6 ms | 0.7 ms | 1.3 ms |
-  | 35,708 | 0.7 ms | 0.6 ms | 20.1 ms | 21.4 ms | 23.9 ms |
-  | 138,595 | 2.4 ms | 2.0 ms | 72.3 ms | 76.7 ms | 87.0 ms |
+  | 34,587 | 0.6 ms | 0.3 ms | 16.8 ms | 17.7 ms | 25.3 ms |
+  | 137,659 | 2.1 ms | 1.7 ms | 65.2 ms | 69.0 ms | 88.1 ms |
+  | 1,009,274 | 18.1 ms | 15.7 ms | 492.4 ms | 526.3 ms | 694.6 ms |
 
   The original does that in a thread for each connection, so its other streams go on. Sending the conversation whole
-  costs a tenth more. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
+  costs about the same. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
   1,183, 31,671 and 126,684 tokens. Another stream should stand still for about as long if rank 0 has a processor for
   itself. That wasn't measured: the computer was busy, and the stream stood still for 3.4, 37 and 193 ms in the middle,
   and once for 1.2 s.
@@ -466,22 +466,44 @@ the original's functions beside them. Both ran on a busy host:
 | Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
 
 **So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
-Such a prompt is far too long for the model, and gets refused, but only after all of it is in tokens. Of 1 MB, messages of
-the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
-since each brings a long text of its own into the prompt.
+Of 1 MB, messages of the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of
+that is for the tokens, since each brings a long text of its own into the prompt.
 
-With 32 MB, the tokens aren't all of it. These are seconds, for the kinds that take the longest in each step:
+A prompt that is too long for the model gets refused. Since `within`, its tokens are only made until there are too many.
+The text of the prompt is still built whole, and one word without an end is still read to its end. The tokens of
+`/v1/responses` and of a count are still made to the end, since their answers say how many there are. These are bodies of 32 MB
+with the 1,048,576 tokens that the model has room for. The memory is the most that the program had, less what it had before:
 
-| Body of 32 MB | JSON | Prompt's text | Tokens | Whole | Original |
+| Body of 32 MB | To the end | Until there are too many | The original | Memory | The original's |
 |---|---|---|---|---|---|
-| A tool in each message of the system | 0.9 | 3.1 | 44.5 | 53.1 | 43.0 |
-| An argument with a list of `5e-324` | 0.1 | 21.6 | 3.5 | 26.0 | 5.1 |
-| One word without an end | 0.1 | 0.1 | 22.7 | 30.1 | 25.8 |
-| Empty messages | 1.6 | 0.9 | 6.4 | 12.5 | 2.3 |
-| Lists in lists, in a field that nobody reads | 4.1 | 0 | 0.4 | 7.7 | 3.8 |
+| English words | 2.9 s | 1.6 s | 3.3 s | 365 MB | 211 MB |
+| A tool in each message of the system | 41.7 s | 2.5 s | 40.4 s | 1,094 MB | 2,247 MB |
+| Empty messages | 8.1 s | 4.1 s | 2.4 s | 1,221 MB | 1,311 MB |
+| Small numbers, in a tool | 8.5 s | 3.9 s | 9.3 s | 1,454 MB | 3,593 MB |
+| An argument with a list of `5e-324` | 25.1 s | 22.5 s | 5.6 s | 434 MB | 1,259 MB |
+| One word without an end | 28.2 s | 30.1 s | 25.1 s | 2,435 MB | 1,271 MB |
+| Lists in lists, in an argument | 16.0 s | 21.5 s | 12.9 s | 3,790 MB | 2,351 MB |
 
-The steps were measured in another run than the whole. One word of 32 MB takes 2.6 GB of memory for a while. For lists in
-lists, small numbers and names in an object, the most was 2.1 GB.
+The computer was busy, so two of these took longer although they had no more to do. For the last three, the time is in the
+text of the prompt or in one word, where nothing stops early.
+
+**The memory is a danger of its own.** On a Spark, the weights and the KV leave 4,096 MiB free by default, and the script ends
+the whole engine when less than 3,072 MiB are left for three seconds in a row. So one request that needs more than 1 GB for
+that long can end it. This holds for today's engine. Nobody has tried it on a Spark.
+
+**A Spark is much slower.** English words cost the ARM64 engine 14,434 instructions for a byte, and 85 ns here. If other
+bodies slow down alike, a second here is about 170 billion instructions, or 15 to 65 s on a Spark. That is reckoned from
+one count and an estimate of a Spark's speed, not measured:
+
+| Body | Here | On a Spark |
+|---|---|---|
+| 256 KB of English words | 0.02 s | 0.3 to 1.4 s |
+| 256 KB, one word | 0.14 s | 2 to 9 s |
+| 256 KB, a tool in each message of the system | 0.38 s | 6 to 25 s |
+| 1 MB, a tool in each message of the system | 1.5 s | 22 to 98 s |
+| 32 MB, one word | 28 s | 7 to 30 min |
+
+[engine.md](engine.md) has the plan against all this, under "Reading requests elsewhere".
 
 ## What a first start needs
 
@@ -502,39 +524,48 @@ lists, small numbers and names in an object, the most was 2.1 GB.
   `ppoll` work, and so do arguments and the environment.
 - **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
-  for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
-  for one step of plain decoding (d6003fcb…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
+  for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  | Streams at once, with this `max_tokens` | 1, 1,500 | 8, 1,500 | 16, 1,500 | 16, 8,192 | 32, 1,500 | 32, 8,192 |
-  |---|---|---|---|---|---|---|
-  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.7 | 6.1 | 8.1 | 10.8 | 17.0 |
-  | More, if another rank's answer comes later than rank 0's own | 0.2 | 0.7 | 1.4 | 1.4 | 2.9 | 2.9 |
-  | Rank 0 after the order: text, JSON and sockets | 0.2 | 1.5 | 3.0 | 3.0 | 6.9 | 6.9 |
+  A pass with drafts has three orders, and before each the GPUs wait for rank 0. These are the ARM64 engine's instructions
+  for one pass (cea02e24…, `DS41_KV_TOKENS=20971520`, `max_tokens` 8,192, 32 slots, toy movers), in millions:
 
-  A request without `max_tokens` counts as one with 8,192. Rank 1 needs 0.2 million instructions with one stream and 0.9 with
-  16, from the order's arrival to its mover having it. Twice a second the look at the slabs adds 3.2 million on rank 0.
+  | Streams that get text in the pass | 1 | 8 | 16 |
+  |---|---|---|---|
+  | Rank 0, from each answer of its mover to its mover having the next order, all three together. The GPUs wait for this | 3.7 | 7.2 | 13.0 |
+  | The largest of the three, the one for the pass itself. The others are for the drafts | 2.0 | 4.2 | 7.2 |
+  | Rank 0 after the orders: text, JSON and sockets, while the GPUs work | 0.5 | 2.9 | 6.4 |
 
-  Nobody has measured on a Spark how long that takes. If one of its cores does 2.6 to 11.7 billion instructions in a second,
-  17.0 million would be 1.5 to 6.5 milliseconds. Most of it is `drive` choosing what comes next, and up to a quarter is
-  writing the order, once for each rank. No text for a client is made before the order is out. But a new prompt is read in
-  one go: 95,000 tokens took 1,250 million instructions, 0.1 to 0.5 seconds, in which no other stream gets on.
+  So two thirds of a pass are on the path that the GPUs wait for, 3 million and 0.6 for each stream. With 32 streams that
+  would be about 22 million. Rank 1 takes another 1.1 million from an order's arrival to its mover having it, in the middle
+  of a run that went from one stream to 19, so 3.4 for the three. Rank 0 sends an order to the others when it's nearly done
+  with it, so this comes on top. Twice a second the look at the slabs adds 3.2 million on rank 0.
+
+  Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
+  for text (see below). At that speed the GPUs would wait 3.4 to 6.8 milliseconds in each pass with 16 streams, with rank 1's
+  part. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens took 1,250
+  million instructions, 0.26 to 0.52 seconds, in which no other stream gets on.
 
 ### Speed: what grows with the requests
 
-These are instructions of rank 0, with the ARM64 engine d6003fcb…, `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and
-64 slots. *Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that
-nobody ran, or from reading the source where it says so. The times take 2.6 to 11.7 billion instructions for a second. That is
-an estimate too, and nobody has measured it on a Spark.
+These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes, the
+tokenizer and a request that gets a slot were counted twice: with the ARM64 engine ff8aeeb7…, which looked at all pages in each
+pass and copied the prompts, and with cea02e24…, which doesn't. The other rows are of an older one, d6003fcb…, without drafts.
+*Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that nobody
+ran, or from reading the source where it says so. The times take 2.4 to 4.8 billion instructions for a second. That
+comes from sp2, a Spark, and from counts that weren't made in the same run: reading DeepSeek's tokenizer takes 39 billion
+instructions in QEMU, and took 10.8 s on a fast core, so 3.6 billion a second, and 2.4 on a slow one. 256 KB of English took
+0.785 s on a fast core, which is 4.4 to 4.8 billion a second, with 13,197 or 14,434 instructions for a byte. Passes weren't
+timed there.
 
 | What | Counted | Reckoned |
 |---|---|---|
-| **Each pass**, all of it: up to the next order, and then the text and the sockets. It looks at every page that running requests hold, and a request gets its pages for the prompt and `max_tokens` when it comes in | One text of 200 tokens: 2.7 million. One of 100,000 tokens: 6.6. 6 of 16,000: 15.8. 32 of 200 with `max_tokens` 8,000: 27.2 to 28.4 | 2.2 million, 0.48 for each running request, and 0.001 for each page. 64 short chats: 53 million, 5 to 20 ms. All pages held: 0.8 billion, 0.07 to 0.3 s |
-| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 14,434 for a byte, and 12,940 if the same text came before. 131 KB: 1.9 billion | 100,000 tokens: 0.4 to 1.6 s. 1,000,000 tokens: 4 to 16 s |
-| `tokens::kind_of`, a tenth of that | 1,419 for a character that wasn't kept from before | ASCII has a table since then. How much that leaves isn't counted yet |
-| **A request that gets a slot**: `begin::donors` copies the prompts of all that run, twice | 6 of 16,000 tokens: 65 million, 335 for a token and copy | 32 of 100,000: 2.1 billion, 0.2 to 0.8 s |
-| **A request that waits for pages** while a slot is free: the same copies before every pass | | From reading: 0.6 to 2.7 s for each pass if long prompts fill all pages |
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. A request gets its pages for the prompt and `max_tokens` when it comes in, and they are looked at only before its first pass | 6 texts of 16,000 tokens: 11.0 to 11.3 million, and 21.6 to 21.9 before. 16 of 200 with `max_tokens` 8,000: 20.2 to 20.7, and 26.2 to 26.9 before. 32 of these: 36.5 to 37.7, and 49.9 to 51.2 before | 5 million, and 1 for each running request. 64 short chats: 69 million, 14 to 29 ms. Pages add nothing now. Before, each added 0.001, so 0.8 billion for all of them, 0.17 to 0.33 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 13,197 for a byte, and 11,646 if the same text came before. 14,545 and 12,940 without the table for ASCII. 131 KB: 1.7 billion | 100,000 tokens: 0.8 to 1.6 s. 1,000,000 tokens: 8 to 16 s |
+| `tokens::kind_of`, 0.9 % of that | 120 for an ASCII character, from a table. 1,419 without it, a tenth of all | Other characters still take about 1,400 |
+| **A request that gets a slot**: its prompt is compared with those that the slots hold, where they are | 20 tokens, while 6 of 16,000 run: 0.7 million, and 68.4 while these were copied twice. 100,000 tokens that begin like one that a slot holds: 127 million, 212 for a token in each of 6 comparisons | 32 slots that all hold the same 100,000 tokens: up to 4 billion, 0.8 to 1.7 s |
+| **A request that waits for pages** while a slot is free: once for each order that maps slabs, and not at all if no slab can come | | From reading: a look at the list of slabs in each pass. Before, the same copies in each pass, 1.5 to 2.9 s if long prompts fill all pages |
 | **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
-| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 0.5 to 2.3 s, once. All 400: 8 to 36 s |
+| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 1.2 to 2.5 s, once. All 400: 20 to 39 s |
 | **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
 
 ## Which cuda-oxide

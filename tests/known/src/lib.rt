@@ -1,0 +1,76 @@
+//! Tells the other ranks of a pass, as `drive` does it.
+//!
+//! `drive` proves that the tables of a marked slot are those that the others know. The programs that use this don't, so
+//! it is looked at here, and a mark that is wrong is an error of the program.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.lead.specs use Knows, Sized };
+ghost { from Rattle.share.specs use four_of };
+ghost { from native.List use length };
+
+use lead::{Others, Span};
+use serve::{Engine, Part};
+use share::table_of;
+use std::vec::Vec;
+
+/// The message with all that a rank needs to run these parts.
+pub fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Vec<u32>> {
+    if !are_known(others, engine) {
+        return None;
+    }
+    let words = others.message(engine, span, parts, which)?;
+    let work = others.work(engine, span, parts, which)?;
+    others.sent(work);
+    Some(words)
+}
+
+fn are_known(others: &Others, engine: &Engine) -> bool
+    ensures knows { result ≡ true → Knows others.now engine.now }
+    ensures size { result ≡ true → Sized others.now engine.now.memory.count }
+{
+    let count = engine.memory().count();
+    if others.tables.lists.len() != 4 * count as usize || others.known.len() != count as usize {
+        return false;
+    }
+    let mut slot = 0;
+    while slot < count {
+        if others.known[slot as usize] && engine.job(slot).is_some() && !has_same(others, engine, slot) {
+            return false;
+        }
+        slot += 1;
+    }
+    true
+}
+
+fn has_same(others: &Others, engine: &Engine, slot: u32) -> bool
+    requires { slot < engine.now.memory.count }
+    ensures {
+        result ≡ true
+        → four_of others.now.tables.lists slot ≡ four_of engine.now.memory.slots.pool.tables slot
+    }
+{
+    let (slots, slot, lists) = (engine.memory().slots(), slot as usize, others.tables.lists.as_slice());
+    is_same(table_of(lists, 4 * slot), slots.row(slot, 0)) && is_same(table_of(lists, 4 * slot + 1), slots.row(slot, 1))
+        && is_same(table_of(lists, 4 * slot + 2), slots.row(slot, 2)) && is_same(table_of(lists, 4 * slot + 3), slots.row(slot, 3))
+}
+
+fn is_same(one: &[u32], other: &[u32]) -> bool
+    ensures { result ≡ true → one.now ≡ other.now }
+{
+    let (mut one, mut other) = (one, other);
+    loop {
+        match (one, other) {
+            ([], []) => return true,
+            ([a, ones @ ..], [b, others @ ..]) => {
+                if *a != *b {
+                    return false;
+                }
+                one = ones;
+                other = others;
+            }
+            _ => return false,
+        }
+    }
+}
