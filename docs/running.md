@@ -308,9 +308,9 @@ launch/stop.sh --config cluster.conf        # where start.sh ran
 differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
 
 Before the movers load any weights, rank 0's engine reads the tokenizer. That keeps one processor busy, and the log says
-nothing yet. DeepSeek's `tokenizer.json` takes the ARM64 engine 39 billion instructions, counted in QEMU. On a Spark that
-should be 3 to 15 seconds, but nobody has measured it there. If it takes a minute, something is wrong. The x86-64 engine
-needs 0.4 seconds for the same file.
+nothing yet. DeepSeek's `tokenizer.json` takes the ARM64 engine 39 billion instructions. On a Spark that is 11 seconds on a
+fast core, and 17 on a slow one. If it takes a minute, something is wrong. The x86-64 engine needs 0.4 seconds for the same
+file.
 
 Before the first pass, each mover asks cuBLASLt how to multiply, once for each number of rows from 1,025 on that a rank can
 get. That is 3,072 times for each kind of matrix, and 1,280 times for the Engram's. Nobody has measured yet how long this
