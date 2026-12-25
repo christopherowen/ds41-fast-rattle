@@ -21,6 +21,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
+| `calls.py` | Fails if a kernel calls a function, which makes it slow. `kernels/calls.txt` has the reasons where that's right |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -30,6 +31,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME..
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
+RUST=kernels python3 tests/ptx/calls.py                                              # which kernels call a function
 ```
 
 **A test chooses how many blocks it launches, and the mover chooses for itself.** A test that gives ours enough of them says
