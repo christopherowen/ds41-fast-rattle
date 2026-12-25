@@ -5,7 +5,7 @@
 //! and corrects those that need the eighth. The draft one of five bits is near them, and then the best four of each 256
 //! tokens get their exact logits. int4 has another scale for each 32 values.
 //!
-//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::hint;
 use crate::values::{adapt, from_int8, spread, sum_of_warp};

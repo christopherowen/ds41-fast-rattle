@@ -9,7 +9,7 @@
 //! `unpack_word_rows`, `pack_best` and `unpack_best`. They go round as the C++ does, until all is done. Lean doesn't
 //! follow these. Without the round, the rows past the 96th block would keep what was there before.
 //!
-//! The paths are those of ds41-fast's include and src/runtime, at the commit in upstreams.json.
+//! The paths are those of ds41-fast's include and src/runtime, at d29e908 (v0.15.0).
 
 use crate::unknown;
 use ds41_common::{NOTHING, Quad, are_experts, put};

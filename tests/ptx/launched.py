@@ -9,13 +9,15 @@ objects. Prints `ENTRY live|dead < what refers to it < what refers to that ...`.
 those that only set attributes make a kernel live that nothing launches. kernels/launched.txt has the result."""
 import sys, re, subprocess, bisect, collections, struct
 import os
+# What is in an unnamed namespace has two numbers in its name that depend on the folder and the options.
+def same(name): return re.sub(r'(_GLOBAL__N__)[0-9a-f]{8}(_\d+_\w+?_cu_)[0-9a-f]{8}', r'\g<1>00000000\g<2>00000000', name)
 CUT = re.compile('|'.join(['cudaRegister|EntityRegister|__sti____|__nv_cuda'] + os.environ.get('WITHOUT', '').split()))
 edges = collections.defaultdict(set); roots = set(); objs = []
 for number, path in enumerate(sys.argv[2:]):
     raw = open(path, 'rb').read(); shoff, = struct.unpack_from('<Q', raw, 40); shent, shnum, shstr = struct.unpack_from('<HHH', raw, 58)
     heads = [struct.unpack_from('<IIQQQQIIQQ', raw, shoff + i * shent) for i in range(shnum or struct.unpack_from('<Q', raw, shoff + 32)[0])]
     if shstr == 0xffff: shstr = heads[0][6]
-    def text(at, base): return raw[base + at:raw.index(b'\0', base + at)].decode()
+    def text(at, base): return same(raw[base + at:raw.index(b'\0', base + at)].decode())
     names = [text(h[0], heads[shstr][4]) for h in heads]; symtab = next(i for i, h in enumerate(heads) if h[1] == 2); h = heads[symtab]; strings = heads[h[6]][4]
     wide = next((x for x in heads if x[1] == 18), None); syms = []; table = collections.defaultdict(list)
     for i in range(h[5] // 24):
@@ -61,7 +63,7 @@ for number, path in enumerate(sys.argv[2:]):
     for l in subprocess.run(['objdump', '-d', '--no-show-raw-insn', path], capture_output=True, text=True, check=True).stdout.splitlines():
         if l.startswith('Disassembly of section '):
             settle(1 << 62); waiting = None; sec = next(code)
-            if names[sec] != l[23:-1]: sys.exit(f'{names[sec]} is not {l}')
+            if names[sec] != same(l[23:-1]): sys.exit(f'{names[sec]} is not {l}')
             continue
         m = re.match(r'\s*([0-9a-f]+):\s', l)
         if not m: continue
@@ -82,7 +84,7 @@ for k in back:
     for m in re.finditer(r'L(?=[0-9])', n): live.setdefault(n[:m.start()] + n[m.end():], k)
     if '__device_stub__' in n and not n.startswith(('_ZZ', '_ZGV')): stubs.append((n.split('__device_stub_', 1)[1], k))
 stubs.sort()
-for e in open(sys.argv[1]).read().split():
+for e in map(same, open(sys.argv[1]).read().split()):
     i = bisect.bisect_left(stubs, (e, '')); k = live.get(e) or (stubs[i][1] if i < len(stubs) and stubs[i][0].startswith(e) else None); way = []; state = 'live' if k else 'dead'
     while k and back[k] and len(way) < 6: k = back[k]; way.append(plain(k))
     print(e, state, *('< ' + w for w in way))

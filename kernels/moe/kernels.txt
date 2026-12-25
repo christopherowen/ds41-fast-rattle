@@ -12,7 +12,6 @@ include/ds41_decode_moe_opt.cuh router_shared_ldg256 ported beside::score_and_ga
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k16_m8_kernel ported burst::first_8_both off DS41_DSPARK_MOE_M3_PDL=0
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p15i_k16seq_kernel ported burst::first_16_short{,_early}
 include/ds41_decode_moe_opt.cuh rt_moe_prefill_w1w3_p15m_m32_kernel ported lib::first_32 off DS41_PREFILL_MOE_P13C_MAX_M
-include/ds41_decode_moe_opt.cuh rt_prefetch_l2_weights_kernel never (nothing calls launch_prefetch_l2_weights_p13c)
 include/ds41_l2pf_post.cuh l2pf_post_kernel ported beside::go_on_fetching
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w1w3_tma_64x96_kernel ported mapped::up_mapped off DS41_PREFILL_MOE_TMA_W1W3=1
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w2_tma_128_kernel ported mapped::down_mapped off DS41_PREFILL_MOE_TMA_W2=1
@@ -22,9 +21,9 @@ include/ds41_router_l2_prefetch_cuda.cuh p20d_build_cert_int8_router_kernel port
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_rescore_topk6_csr_kernel ported lib::rescore_row{,_early}, lib::rescore_{8,16,32}_rows{,_early} off DS41_CERT_INT8_ROUTER=1
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_gemv_96cta_kernel ported lib::bound_row{,_early} off DS41_CERT_INT8_ROUTER=1
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_standalone_kernel ported lib::bound_{8,16,32}_rows{,_early} off DS41_CERT_INT8_ROUTER=1
+include/ds41_tp3_moe_2wave.cuh reduce_f32_kernel off a cluster of three nodes
 include/ds41_z2b_mxfp8.cuh coop8 never reached: for matrices of 5120 columns, and the only one that goes there has 576 (include/ds41_z2b_runtime_bridge.cuh:134)
 include/ds41_z2b_mxfp8.cuh wide ported packed::apart_576 (for 1280, 2048 and 4096 columns never reached)
-include/ds41_z2b_mxfp8_cuda.cuh z2b_decode_to_raw_gpu_kernel never (nothing calls launch_z2b_decode_to_raw_gpu)
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_coop4_kernel never reached: for packed matrices of up to 1152 rows, and only those of 4096 or more are packed (include/ds41_z2b_mxfp8_cuda.cuh:2502, include/ds41_z2b_mxfp8.hpp:190)
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel ported packed::tide_{16,8}{,_odd}{,_early} and tide_8{,_odd}_dense{,_early}
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel ported packed::few_codes_{8,16}{,_large,_huge}{,_early}

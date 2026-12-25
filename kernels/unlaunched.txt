@@ -112,7 +112,7 @@ setting: DS41_WORMHOLE_LOW_M=1 (src/runtime/02_env_flags.cuh:275)
 setting: DS41_DECODE_FUSED=0 or DS41_TC_DECODE_GEMV=0 (include/ds41_mhc_sharded.hpp:224)
   ring: multiply_q_and_kv_16 multiply_q_and_kv_16_wide multiply_q_and_kv_32
   streams: pick_and_list_16
-  moe: up_tiles_16 up_tiles_32 down_tiles_16 down_tiles_32 down_some gate_16_rows
+  moe: up_tiles_32 down_tiles_32 down_some gate_16_rows
 
 setting: DS41_TC_DECODE_GEMV=0 (src/runtime/02_env_flags.cuh:89, 07_linear_mxfp8.cuh:1151)
   moe: coded_row coded_row_bf16 coded_4_rows coded_4_rows_bf16 coded_8_rows coded_8_rows_bf16 coded_16x32 coded_16x32_bf16 coded_16x64
@@ -326,7 +326,7 @@ missing: no pack of weights, only the model's own files
   ring: clear_unused_rows
   core: act_quant_mxfp8
   streams: balance_logits choose_six list_pairs_of_six
-  moe: norm_rows up_from_slab down_from_slab sum_by_pair score_experts add_experts
+  moe: norm_rows up_from_slab down_from_slab sum_by_pair score_experts
 
 missing: no memory for the experts' and attention's packed matrices (src/runtime/22_init_lifecycle.cuh:1914), or DS41_Z2B_MXFP8=0
   streams: floats_8_by_6 floats_8_by_6_early floats_16_by_6 floats_16_by_6_early floats_32_by_6 floats_8_by_16 floats_8_by_16_early floats_16_by_16

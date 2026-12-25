@@ -5,7 +5,8 @@ which is in Rattle, starts it and talks to it through two pipes. The mover decid
 the kernels in the right order, moves bytes, and answers. It takes the place of `src/runtime`,
 `src/pack_vmm_loader.cpp`, `src/gpu_direct_ring.cpp` and the Engram's store of ds41-fast.
 
-This is also the guide for those who port the rest. Paths of ds41-fast are those at the commit in `upstreams.json`.
+This is also the guide for those who port the rest. Paths and lines of ds41-fast are those at
+`d29e908` (v0.15.0), unless another version stands beside them.
 
 ## What is here
 

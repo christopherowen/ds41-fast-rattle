@@ -14,7 +14,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `between.py` | Says which kernels an update of ds41-fast has changed, from the PTX of both versions |
-| `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
+| `launched.py`, `launched_list.py` | Find the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
 | `lists.py` | Checks the lists in `kernels/*/kernels.txt` against that |
 | `fused.py` | Shows whether `ptxas` fuses the sums and products of a kernel |
 | `pairs.py` | Says for each kernel of a crate whether `ptxas` fuses the same ones in the C++ and in the Rust |

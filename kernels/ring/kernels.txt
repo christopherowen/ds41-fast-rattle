@@ -41,10 +41,16 @@ include/ds41_gpu_direct_ring.hpp ds41_ring_wait_peer_flags_1thread_kernel ported
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_1thread_kernel ported wait::wait_for_floats
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_band_kernel ported wait::wait_for_band
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_send_credit_1thread_kernel ported send::wait_for_credit
+include/ds41_gpu_direct_ring.hpp ds41_ring_root_release_kernel off a cluster of three nodes
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_partial_kernel todo (a ring of cables, since v0.17.0)
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_reduce_kernel todo (a ring of cables, since v0.17.0)
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_step_kernel todo (a ring of cables, since v0.17.0)
 include/ds41_sharded_reads.cuh rt_fused_qkv_shard_mxfp8_kernel ported shards::multiply_q_and_kv_16 <1, 1, 16>, shards::multiply_q_and_kv_16_wide <1, 2, 16>, shards::multiply_q_and_kv_32 <2, 2, 8>; attention uses it with DS41_DECODE_FUSED=0
 include/ds41_sharded_reads.cuh rt_pack_qkv_shard_bf16 never
 include/ds41_sharded_reads.cuh rt_unpack_qkv_ag_bf16 ported shards::join_q_and_kv
 include/ds41_sharded_reads.cuh rt_unpack_rowshard_bf16 ported shards::join_rows
+include/ds41_tp3_qtail.cuh qtail_place_kernel off a cluster of three nodes
+include/ds41_tp3_qtail.cuh qtail_submit_kernel off a cluster of three nodes
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel ported marks::begin_image off DS41_VISION_ROCE_BCAST
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel ported marks::end_image off DS41_VISION_ROCE_BCAST
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel ported waves::take_two_waves <false, false>, waves::take_two_waves_early <true, false>, waves::take_two_waves_and_add <false, true> with DS41_C1_RDMA_STRIPE
@@ -52,9 +58,6 @@ include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel ported send::begin_waves <false>, send::begin_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_unpack_reduce_kernel ported waves::take_four_waves <false>, waves::take_four_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_wait_waves_1warp_kernel ported wait::wait_for_four_waves, and with _early for <true>, with _and_fetch for 256 threads
-include/ds41_wormhole_roce.cuh ds41_wormhole_begin_op_kernel never 43 lines
-include/ds41_wormhole_roce.cuh ds41_wormhole_unpack_bf16_reduce_kernel never
-include/ds41_wormhole_roce.cuh ds41_wormhole_wait_waves_1warp_kernel never
 src/engine/02_comm_kernels.cuh ds41_ar_add4_and_bcast3_kernel ported link::add_four <false>, link::add_four_send_bf16 <true> off DS41_RING_DIRECT=0
 src/engine/02_comm_kernels.cuh ds41_ar_add_mapped_f32_kernel ported link::add_floats off DS41_RING_DIRECT=0
 src/engine/02_comm_kernels.cuh ds41_ar_add_mapped_f32_to_bf16_kernel ported link::add_floats_to_bf16 off DS41_RING_DIRECT=0

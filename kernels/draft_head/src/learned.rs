@@ -1,7 +1,7 @@
 //! The fast weights: per slot, a bias for each token of this rank and a short row of weights that a key multiplies.
 //! They learn from each verified block and add to the drafter's logits.
 //!
-//! The paths and lines are those of ds41-fast, at the commit in upstreams.json. A slot's biases are bf16, and so are
+//! The paths and lines are those of ds41-fast, at d29e908 (v0.15.0). A slot's biases are bf16, and so are
 //! its weights, eight to a `u128`. What isn't finite counts as zero.
 
 use crate::hint;

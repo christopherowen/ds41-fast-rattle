@@ -12,7 +12,7 @@ its pictures, and answers by a grammar. In a ring of cables it has only run with
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
 to 4. That is repaired too, and the tests see such places now. A launch with too few blocks, which had left
-the rows out, is refused by the kernel's contract now. 27 of the 1,251 contracts can't say how many are needed, as only the launch or
+the rows out, is refused by the kernel's contract now. 27 of the 1,252 contracts can't say how many are needed, as only the launch or
 the GPU knows it, and they give the reason. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
@@ -100,7 +100,7 @@ What there is:
 | `grammar` | Follows an answer byte by byte, and takes a byte exactly if some right text goes on like that. So it never gets stuck, and an answer that is complete is right | Proved |
 | `masks` | Which tokens may come next in such an answer: exactly those after which it can still be completed, and the end only when it is complete. Also after a few drafts, and as a message for the other ranks | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 1,251 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
+| `kernels` | 1,252 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
 | `gallery` | Which images' features are kept for the next request, within a limit that follows the free memory, and which rows of an earlier prompt with images can be used again. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |

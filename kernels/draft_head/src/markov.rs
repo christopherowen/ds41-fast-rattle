@@ -2,7 +2,7 @@
 //! rows of another. These kernels take the best tokens of the sum at once. A block has a share of the vocabulary, and
 //! each of its warps has 16 or 32 tokens at a time.
 //!
-//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::candidates::{Candidates, NONE, Rest, better, insert, inverse, push};
 use crate::hint;

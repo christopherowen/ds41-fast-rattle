@@ -4,7 +4,7 @@ If the mover and ds41-fast give different tokens for the same prompt, this says 
 digest of the rows after the embedding, after each layer, and of what goes into the head. `first.py` compares them.
 
 Four Sparks have run it, [with this result](../../README.md#on-four-sparks). Without a GPU both programs have too: see [below](#without-a-spark). The patch applies to
-ds41-fast at `d29e908`.
+ds41-fast at v0.18.0.
 
 - `mover/src/digests.rs` has the lines and what they mean. The program `digests` is the mover, and writes them. `mover` never
   does.
@@ -82,7 +82,7 @@ set -euo pipefail
 test "$(dpkg --print-architecture)" = arm64
 git clone https://github.com/knapcio/ds41-fast.git ~/ds41-fast-digests
 cd ~/ds41-fast-digests
-git checkout d29e9081ac8ccb073f81eedb3352386a85a781fa
+git checkout 45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8
 git apply ~/ds41-fast.patch
 
 # nvcc 13.5.79 in a folder of its own. /usr/local/cuda stays as it is.

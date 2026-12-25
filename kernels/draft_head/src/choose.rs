@@ -1,6 +1,6 @@
 //! What is left of a drafter's step once the logits are there: the best token of each draft, over blocks and ranks.
 //!
-//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at d29e908 (v0.15.0).
 //! A choice (`DsparkStepOut`) is sixteen bytes: a score in f64, a token, and how sure the drafter is.
 
 use crate::mailbox::Mailbox;

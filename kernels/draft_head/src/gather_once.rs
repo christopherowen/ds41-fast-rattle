@@ -2,7 +2,7 @@
 //! the Markov head. Then every rank scores all that were listed, so the ranks gather only once for all depths. A token
 //! is chosen among the best sixteen, as without the shortlist.
 //!
-//! The paths and lines are those of include/ds41_dspark_gumbel_1ag.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_gumbel_1ag.cuh of ds41-fast, at d29e908 (v0.15.0).
 //! A listed token is `Listed` of shortlist.rs: a token, its logit, the scale of its row, and the row in int8.
 
 use crate::candidates::{Candidates, NONE, Rest, inverse};

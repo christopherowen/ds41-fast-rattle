@@ -1,6 +1,6 @@
 //! Small kernels of the embedding, the quantizers and the MoE router.
 //!
-//! The paths and lines are those of ds41-fast's src/runtime, at the commit in upstreams.json.
+//! The paths and lines are those of ds41-fast's src/runtime, at d29e908 (v0.15.0).
 
 use crate::{Check, bf16, float, join};
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D, LaunchConfig2D};

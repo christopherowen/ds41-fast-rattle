@@ -1,7 +1,7 @@
 //! The kernels that copy and check a slot's state: the entries of its pages, its window, its 2:1 carry and
 //! its last hidden state. Values are copied as integers, so that a NaN keeps its bits.
 //!
-//! The paths and lines are those of ds41-fast's src/runtime and include, at the commit in upstreams.json.
+//! The paths and lines are those of ds41-fast's src/runtime and include, at d29e908 (v0.15.0).
 
 use crate::{Check, Quad, bf16, float, join, of_e4m3};
 use cuda_core::{CudaContext, DeviceBuffer, DeviceCopy, LaunchConfig1D, LaunchConfig2D};

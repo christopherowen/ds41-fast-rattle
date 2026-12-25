@@ -8,9 +8,6 @@ include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_unpack_var_patch_rx_kernel ported 
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_apply_patch_stashed_4r_kernel ported lost::sum_unsure off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_compact_kernel ported lost::list_bits off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_count_kernel ported lost::count_bits off DS41_CDFP16_RS
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_certify_reduce4_stashed_kernel never (nothing calls its launcher)
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_tail_kernel never (nothing calls its launcher)
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_vec_kernel never (nothing calls its launcher)
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_finalize_any_esc_reduce4_kernel ported lost::sum_far off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_pack_patch_kernel ported lost::pack_lost_bits off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_scan_cta_counts_kernel ported lost::place_blocks off DS41_CDFP16_RS
@@ -20,7 +17,7 @@ include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_slot6_combine_p18b_kernel ported slots
 include/ds41_prefill_cqsp64_enc.cuh rt_cyclic4_unpack_kv_mxfp8_kernel ported cyclic::unpack_rows
 include/ds41_prefill_cqsp64_enc.cuh rt_kv_win_norm_rope_mxfp8_emit_kernel ported encode::norm_and_pack
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_cqsp64_inv_rope_table_kernel ported encode::turns
-include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel ported attention::attend_rows <4, *>, attention::attend_window <0, *>
+include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel ported attention::attend_rows <4, *>, attention::attend_rows_early <1, *>, attention::attend_window <0, *>
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_kernel ported attention::attend_full <*, *, true>, attention::attend_full_by_page <*, *, false>
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_local_pool_2to1_kernel ported encode::pool_pairs
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_local_pool_2to1_off_kernel ported encode::pool_pairs
@@ -50,6 +47,8 @@ include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_idx_topk_kernel ported cy
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_moe_ag_kernel ported cyclic::unpack_routed
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_qkv_ag_kernel never 37 lines
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_wo_a2a_pack_kernel ported cyclic::deal_middle
+include/ds41_prefill_dense_persist.cuh norm_rows_kernel off DS41_PREFILL_DENSE_PERSIST
+include/ds41_prefill_dense_persist.cuh persist_kernel off DS41_PREFILL_DENSE_PERSIST
 include/ds41_prefill_discard_stride.cuh p15o_discard_l2_range_kernel ported state::drop_lines off DS41_PREFILL_DISCARD_L2
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_meta_kernel ported state::take_positions
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_u4_kernel never (nothing calls its launcher)
@@ -74,8 +73,6 @@ include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel po
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_a_quant_sp_a2a_kernel ported slices::send_middle
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_k128_kernel ported slices::sum_of_ranks
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_reg_kernel never (nothing calls its launcher)
-include/ds41_prefill_superbatch.cuh rt_cyclic4_pack_rows_kernel never (a template that nothing instantiates)
-include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel never (a template that nothing instantiates)
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfa_kernel ported scales::tile_scales
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfb_blk32_kernel ported scales::tile_scales
 include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel ported mapped::mapped_queries for queries that turn, mapped::mapped_codes for codes, mapped::mapped_floats for floats

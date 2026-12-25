@@ -1,7 +1,7 @@
 //! The causal refiner: a small recurrent network that corrects the drafter's query for each next token. A step takes
 //! the last token and the drafter's five hidden states, and updates a state of 512 numbers for each draft.
 //!
-//! The paths and lines are those of include/ds41_causal_refiner.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_causal_refiner.cuh of ds41-fast, at d29e908 (v0.15.0).
 //! The matrices are int8 with a scale for each row, or bf16. Either way a kernel gets them as words of sixteen bytes.
 //! `$m` is how many drafts, or rows, a block has at once.
 

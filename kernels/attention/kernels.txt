@@ -34,7 +34,6 @@ include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_kernel ported top_keys
 include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_pdl_kernel ported top_keys::find_entries_early <true>
 include/ds41_csa2_longctx.cuh lctx_scale_index_weights_kernel ported top_keys::scale_weights
 include/ds41_csa2_longctx.cuh lctx_select_l20_blocks_kernel ported top_keys::choose_blocks
-include/ds41_csa2_longctx.cuh lctx_unpack_idx_k_pages_kernel never 14 lines
 include/ds41_csa2_prefill_prune.cuh csa2_build_page_certs_kernel ported bounded_keys::bound_pages
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel ported bounded_keys::search_4_bounded
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel ported bounded_keys::search_pairs_bounded

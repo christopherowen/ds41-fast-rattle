@@ -1,13 +1,13 @@
 {
   "ds41-fast": {
     "url": "https://github.com/knapcio/ds41-fast",
-    "revision": "d29e9081ac8ccb073f81eedb3352386a85a781fa",
-    "use": "The engine that is being ported. The tests of the kernels compare with its CUDA."
-  },
-  "ds41-fast-next": {
-    "url": "https://github.com/knapcio/ds41-fast",
     "revision": "45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8",
-    "use": "Its version v0.18.0. All that isn't a kernel is compared with this one."
+    "use": "The engine that is being ported, at v0.18.0. All tests compare with this version."
+  },
+  "ds41-fast-lines": {
+    "url": "https://github.com/knapcio/ds41-fast",
+    "revision": "d29e9081ac8ccb073f81eedb3352386a85a781fa",
+    "use": "The version that the port began with, v0.15.0 and one fix. Comments and documents name its lines, unless another version stands beside them."
   },
   "rattle": {
     "url": "https://github.com/anthropics/rattle",

@@ -1,7 +1,7 @@
 //! The drafter's layers with weights of four bits: e2m1 codes, with a ue8m0 scale for 32 of a row's. Their inputs are
 //! e4m3 codes, with a scale for 32 of a row's too. The tensor cores multiply these as they are.
 //!
-//! The lines are those of include/ds41_dspark_diet_cuda.cuh in ds41-fast, at the commit in upstreams.json.
+//! The lines are those of include/ds41_dspark_diet_cuda.cuh in ds41-fast, at d29e908 (v0.15.0).
 
 use crate::ring::{Control, State, Word};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};

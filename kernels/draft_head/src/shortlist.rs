@@ -1,7 +1,7 @@
 //! A shortlist of each rank's best tokens, sent together with their rows of the Markov head. With it one kernel chooses
 //! the tokens of all depths, and the ranks gather only once.
 //!
-//! The paths and lines are those of include/ds41_dspark_diet_cuda.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_diet_cuda.cuh of ds41-fast, at d29e908 (v0.15.0).
 //! A choice (`DsparkStepOut`) is sixteen bytes: a score in f64, a token, and how sure the drafter is.
 
 use crate::mailbox::Mailbox;

@@ -1,6 +1,6 @@
 //! What becomes of the drafter's weights when they are loaded.
 //!
-//! The paths and lines are those of include/ds41_dspark_diet_cuda.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_diet_cuda.cuh of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::values::from_bf16;
 use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};

@@ -2,7 +2,7 @@
 //! by the entropy of its distribution. And a token that followed the same few tokens earlier in the text (a suffix
 //! table on the host finds it) takes the place of the drafter's with a probability that depends on both.
 //!
-//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::mailbox::Mailbox;
 use crate::noise::*;

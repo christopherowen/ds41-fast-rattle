@@ -2,7 +2,7 @@
 //! The sum of the others' exponentials is kept as a greatest exponent and a factor of it, so that no large sum is taken
 //! from another.
 //!
-//! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::noise::random_bits;
 use crate::values::finite;

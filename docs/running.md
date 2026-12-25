@@ -19,7 +19,7 @@ The engine reads the files that ds41-fast's own programs make of DeepSeek's chec
 checkout of ds41-fast. The commit is the one in `upstreams.json`. The last of them needs all four packages:
 
 ```sh
-git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d29e9081ac8ccb073f81eedb3352386a85a781fa
+git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout 45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
@@ -543,7 +543,7 @@ doesn't. This is how [the first start](../README.md#on-four-sparks) was compared
 | File | From |
 | :--- | :--- |
 | `digests` | made along with `mover`, by `tools/mover-arm64.sh mover` |
-| `libds41_fast_digests.so` | ds41-fast at `d29e908` with `tests/digests/ds41-fast.patch`: the README there has the commands |
+| `libds41_fast_digests.so` | ds41-fast at v0.18.0 with `tests/digests/ds41-fast.patch`: the README there has the commands |
 
 ds41-fast also needs its own `ds41-serve` and `cluster.conf`, as for serving. Make a copy of that `cluster.conf` as
 `digests.conf`, and in the copy set:

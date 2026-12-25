@@ -2,7 +2,7 @@
 //! int8 matrix `u` are near the logits. Then the likeliest tokens of a draft can get their exact logits from the head's
 //! own matrix.
 //!
-//! The paths and lines are those of include/ds41_dspark_svd_head.cuh of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_dspark_svd_head.cuh of ds41-fast, at d29e908 (v0.15.0).
 //! Matrices come as words of sixteen bytes, and `wide` is how many of those a row has.
 
 use crate::hint;

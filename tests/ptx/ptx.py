@@ -220,9 +220,9 @@ def orders(lines):
 
 
 def weaker(cpp, rust):
-    """What the C++ asks of the order of memory and the Rust doesn't. No comparison of bytes would notice it."""
+    """What the C++ asks of the order of memory and the Rust doesn't. No comparison of bytes would notice it. For an `or` a `cas` will do: a few kernels of the C++ still OR the reason of a fault onto another one, and ours keep the first."""
     names = {v: k for k, v in SCOPES.items() if k != 'gl'}
-    return [f'{what} at scope {names[scope]}' for what, scope in sorted(cpp) if not any(w == what and x >= scope for w, x in rust)]
+    return [f'{what} at scope {names[scope]}' for what, scope in sorted(cpp) if not any((w == what or (what, w) == ('atomic or', 'atomic cas')) and x >= scope for w, x in rust)]
 
 
 class Pair:

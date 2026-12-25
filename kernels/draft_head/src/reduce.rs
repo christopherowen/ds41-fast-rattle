@@ -4,7 +4,7 @@
 //! that the check of the draft will use too, and the choice is the token that the target model will take most likely: a
 //! small network scores the tokens, or a rule compares the best one with the others.
 //!
-//! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at the commit in upstreams.json.
+//! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at d29e908 (v0.15.0).
 
 use crate::candidates::{Candidates, better, luck};
 use crate::network;

@@ -1,7 +1,7 @@
 # The port
 
-ds41-fast at `d29e908` (v0.15.0 and one fix) compiles about 215,000 lines of C++ and CUDA into its two parts, the engine and the
-runtime, with about 710 kernels, of which it can launch 614 ([launched.txt](../kernels/launched.txt)). This has most of the first 5 of 8 steps, a beginning of the sixth, and the core of the last one. Those are the small ones.
+ds41-fast is about 215,000 lines of C++ and CUDA in v0.15.0, compiled into two parts, the engine and the runtime. In v0.18.0 they
+have 670 kernels, of which it can launch 608, and 18 more for images ([launched.txt](../kernels/launched.txt)). This has most of the first 5 of 8 steps, a beginning of the sixth, and the core of the last one. Those are the small ones.
 
 ## What goes where
 
@@ -667,8 +667,8 @@ ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no
 
 ## What v0.18.0 adds
 
-The original has gone on to v0.18.0 (`45a2f1b`, 24 December 2026). This is what it does by default there with four nodes and
-what the port lacks, from its changelog and its code. The answers stay the same to the bit unless it says otherwise.
+The port began with v0.15.0, and everything that is ported does what v0.18.0 (`45a2f1b`, 24 December 2026) does. This is what that
+version does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit unless it says otherwise.
 
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
@@ -685,7 +685,8 @@ Of the kernels that are ported, v0.15.0's PTX has 2,114 variants, launched or no
 some have got another parameter, such as the number of nodes. 716 have changed, some of them only by a fix for one of those bugs.
 55 are gone, and 249 are new. `tests/ptx/between.py` lists them with their crates. The tests of the kernels compare with v0.18.0 now.
 Four kernels had to change for that: the attention of images, that of long prompts, the choice of a draft from a list, and the
-first step of the experts for up to 8 rows. What the mover launches is what v0.18.0 launches by default, line by line.
+first step of the experts for up to 8 rows. At a switch the mover launches what v0.18.0 launches
+by default, line by line.
 
 ## Rules
 
@@ -698,8 +699,8 @@ first step of the experts for up to 8 rows. What the mover launches is what v0.1
    of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
    blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
-   to code that is already here. `tests/ptx/between.py` says which kernels differ. [v0.18.0](#what-v0180-adds) isn't
-   ported yet.
+   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.18.0, and
+   [some of what it adds](#what-v0180-adds) is still missing.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.

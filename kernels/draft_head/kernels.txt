@@ -69,14 +69,10 @@ include/ds41_dspark_svd_head.cuh dspark_svd_strided_topk_kernel ported svd::best
 include/ds41_dspark_svd_head.cuh dspark_svd_union_init_kernel ported svd::forget_lists off DS41_DSPARK_SVD_HEAD
 include/ds41_dspark_svd_head.cuh dspark_svd_union_scatter_kernel ported svd::join_lists off DS41_DSPARK_SVD_HEAD
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_add_logits_batched_kernel ported learned::recall16 (rank 16), learned::recall32 (32) off DS41_MAX_SLOTS
-include/ds41_hfd_fastweights_cuda.cuh rt_hfd_add_logits_kernel never
-include/ds41_hfd_fastweights_cuda.cuh rt_hfd_compute_keys_kernel never
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_prime_apply_kernel ported learned::lift_prompt off DS41_MAX_SLOTS
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_prime_count_kernel ported learned::count_prompt off DS41_MAX_SLOTS
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_reset_slot_kernel ported learned::forget off DS41_MAX_SLOTS
-include/ds41_hfd_fastweights_cuda.cuh rt_hfd_update_from_block_verify_kernel never
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_update_from_bv_device_kernel ported learned::learn16 (rank 16), learned::learn32 (32) off DS41_SPEC_VERIFY_MODE
-include/ds41_hfd_fastweights_cuda.cuh rt_hfd_update_greedy_pa_kernel never
 kernels/ds41_drafter_svd_head.cu ds41_svd_exact_rescore_bf16_kernel never 28 lines
 kernels/ds41_drafter_svd_head.cu ds41_svd_project_h_kernel never 27 lines
 kernels/ds41_drafter_svd_head.cu ds41_svd_screen_int8_dp4a_kernel never 39 lines

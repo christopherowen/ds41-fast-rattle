@@ -94,13 +94,13 @@ def spread(work): return min(48, max(1, -(-work // 256)))
 @test('join_rows', cases=[dict(rows=3, width=6400), dict(rows=1, width=1280), dict(rows=9, width=1280)])
 def _(rng, rows, width):
     n = 4 * rows * width; b = dict(a=raw(rng, n, np.uint16), out=junk(rng, n, np.uint16)); grid = spread(n // 8)
-    return b, Call('rt_unpack_rowshard_bf16', grid, 256, ['a', 'out', rows, width]), Call('join_rows', grid, 256, [Slice('a', n // 8), Slice('out', n // 8), rows, width // 8])
+    return b, Call('rt_unpack_rowshard_bf16<4>', grid, 256, ['a', 'out', rows, width]), Call('join_rows', grid, 256, [Slice('a', n // 8), Slice('out', n // 8), rows, width // 8])
 
 
 @test('join_q_and_kv', cases=[dict(rows=1), dict(rows=5), dict(rows=33)])
 def _(rng, rows, q=320, kv=128):
     n = 4 * rows * (q + kv); b = dict(a=raw(rng, n, np.uint16), q=junk(rng, 4 * rows * q, np.uint16), kv=junk(rng, 4 * rows * kv, np.uint16)); grid = spread(n // 8)
-    return b, Call('rt_unpack_qkv_ag_bf16', grid, 256, ['a', 'q', 'kv', rows, q, kv]), Call('join_q_and_kv', grid, 256, [Slice('a', n // 8), Slice('q', rows * q // 2), Slice('kv', rows * kv // 2), rows, q // 8, kv // 8])
+    return b, Call('rt_unpack_qkv_ag_bf16<4>', grid, 256, ['a', 'q', 'kv', rows, q, kv]), Call('join_q_and_kv', grid, 256, [Slice('a', n // 8), Slice('q', rows * q // 2), Slice('kv', rows * kv // 2), rows, q // 8, kv // 8])
 
 
 for name, template, block, most, wide in ('multiply_q_and_kv_16', '1, 1, 16', 32, 16, 8), ('multiply_q_and_kv_16_wide', '1, 2, 16', 64, 16, 16), ('multiply_q_and_kv_32', '2, 2, 8', 128, 32, 16):

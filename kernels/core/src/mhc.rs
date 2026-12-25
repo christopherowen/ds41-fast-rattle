@@ -1,6 +1,6 @@
 //! The step from the four hyper-connected streams to a layer's input: mix, normalize and quantize.
 //!
-//! The paths and lines are those of ds41-fast's src/runtime, at the commit in upstreams.json.
+//! The paths and lines are those of ds41-fast's src/runtime, at d29e908 (v0.15.0).
 
 use crate::{Check, bf16, e4m3, float, join};
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D, LaunchConfig2D};

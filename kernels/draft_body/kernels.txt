@@ -1,9 +1,6 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
 include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel ported streams::start_streams
 include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel ported keys::spread_keys
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_bf16_kernel never (its launch wrapper has no caller)
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_f32_kernel never (its launch wrapper has no caller)
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_rope_tail64_bf16_kernel ported attention::spread_queries
 include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel ported products::first_queries_16 for <1, 4, 8, 2>, products::first_queries_32 for <2, 4, 8, 2>
 include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel ported attention::turn_back_and_quantize
@@ -61,7 +58,6 @@ src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel ported taps::me
 src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel ported taps::check_carry
 src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel ported taps::pick_all
 src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel ported taps::record_evens
-src/runtime/18_dspark_kernels.cuh rt_dspark_argmax_final_kernel never 28 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel ported attention::attend_draft_1, attention::attend_draft_2, attention::attend_draft_4 (for 1, 2 and 4 heads a block)
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_act_fp8_kernel ported rows::keep_codes
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_h4_meta_kernel ported rows::keep_streams
@@ -69,11 +65,9 @@ src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_rows_bf16_kernel ported
 src/runtime/18_dspark_kernels.cuh rt_dspark_confidence_step_kernel ported logits::confidence
 src/runtime/18_dspark_kernels.cuh rt_dspark_gather_bk_hidden_kernel ported rows::gather_rows
 src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel ported keys::finish_draft_keys without a window, keys::keys_to_window with one
-src/runtime/18_dspark_kernels.cuh rt_dspark_local_argmax_strided_kernel never 60 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_top2_lse_kernel ported logits::best_two
 src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_devscale_kernel ported logits::add_markov_by
 src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_kernel ported logits::add_markov
-src/runtime/18_dspark_kernels.cuh rt_dspark_markov_argmax_part_kernel never 89 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_seed_y_kernel ported logits::start_second
 src/runtime/18_dspark_kernels.cuh rt_fork_fix_pair_kernel ported forks::pair_forks
 src/runtime/18_dspark_kernels.cuh rt_fork_sync_prefix_comp_kv_kernel ported forks::share_entries

@@ -1,5 +1,5 @@
 //! The adapter that weighs a draft's candidates anew by the hidden state (include/ds41_dspark_b2_adapter.hpp of
-//! ds41-fast, at the commit in upstreams.json).
+//! ds41-fast, at d29e908 (v0.15.0)).
 
 use crate::values::of_bf16;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};

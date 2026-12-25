@@ -1,6 +1,6 @@
 //! The kernels at the end of a pass: the checks of the head's logits, and the choice between the ranks.
 //!
-//! The paths and lines are those of ds41-fast's src/runtime, at the commit in upstreams.json.
+//! The paths and lines are those of ds41-fast's src/runtime, at d29e908 (v0.15.0).
 
 use crate::Check;
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D};
