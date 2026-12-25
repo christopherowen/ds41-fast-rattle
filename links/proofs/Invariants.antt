@@ -14,6 +14,7 @@ from Rattle.links.specs.Wait use answers, entries
 from Rattle.wire.types use agreement-Agreement as Agreement
 from RattleLanguage.Options use all
 from native.List use get_elem?, length
+from std.Bool use false, true
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
@@ -100,13 +101,13 @@ agree-read_all = record {
 abbrev pub meet-welcome {𝓁} : given.meet-welcome-given {𝓁, _}
 meet-welcome = record {
   loop-listener = λ now.
-      Tries (lets_in now.listener) (Arrives now.listener now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+      Tries false (lets_in now.listener) (Arrives now.listener now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now now.seen;
 }
 
 abbrev pub meet-find_root {𝓁} : given.meet-find_root-given {𝓁, _}
 meet-find_root = record {
   loop-address = λ now.
-      Tries makes (Reaches now.address.now now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+      Tries true makes (Reaches now.address.now now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now now.seen;
 }
 
 -- Whatever comes after, it adds to what is there.
@@ -121,10 +122,9 @@ meet-listen_on_all = record {
 abbrev pub meet-welcome_all {𝓁} : given.meet-welcome_all-given {𝓁, _}
 meet-welcome_all = record {
   loop-listener = λ now.
-      Timely now.deadline now.io.old now.io.now × (now.rank + length now.listener-iterator ≡ 1 + length now.listeners.now)
-      × ((more : List ℕ) (after : _)
-        → Welcomes now.deadline now.home.now now.rank now.listener-iterator more now.io.now after
-        → Welcomes now.deadline now.home.now 1 now.listeners.now (now.sockets ++ more) now.io.old after);
+      (now.rank + length now.listener-iterator ≡ 1 + length now.listeners.now)
+      × (done : List ℕ) × (done ++ now.listener-iterator ≡ now.listeners.now) × (now.rank ≡ 1 + length done)
+      × Welcomes now.deadline now.home.now 1 done now.sockets now.io.old now.io.now;
 }
 
 abbrev pub peers-next {𝓁} : given.peers-next-given {𝓁, _}

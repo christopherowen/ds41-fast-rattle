@@ -1,23 +1,25 @@
 -- How a rank gets its links: which calls it makes, and what it has to hear before it keeps a socket.
 
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
-from Rattle.links.specs.Frame use frame_bytes
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.links.specs.Frame use IsStrange, frame_bytes
 from Rattle.links.specs.Round use Closes
 from Rattle.links.specs.Talk use
     EndsLate, Looks, Sets, State, Stopped, Talk, Timely, Waits, address_of, binds, closes, connects, lets_in, listens,
     makes, options, reuses, talking
 from Rattle.links.specs.Votes use Agrees
-from Rattle.links.types use agree-Agreed as Agreed, meet-Home as Home, meet-Started as Started, star-Links as Links
+from Rattle.links.types use
+    agree-Agreed as Agreed, meet-Apart as Apart, meet-Home as Home, meet-Refused as Refused, meet-Seen as Seen,
+    meet-Started as Started, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
-from Rattle.wire.specs use wide_words
+from Rattle.wire.specs use AreWords, wide_words
 from Rattle.wire.specs.Handshake use greeting_words
 from Rattle.wire.types use agreement-Agreement as Agreement, handshake-Greeting as Greeting
 from RattleDenotation.Platform use SystemRequest
-from RattleGenerated.Prelude use cond
-from RattleIntegers.Integer use pos
+from RattleGenerated.Prelude use Err, Ok, Result, cond, ⊤
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.Bool use eqb, ltb
-from native.List use length
-from std.Bool use Bool, false, true
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
@@ -32,23 +34,81 @@ hello job greeting = greeting_words greeting ++ wide_words job
 abbrev pub hello_bytes : (words : List ℕ) → List ℕ
 hello_bytes words = frame_bytes 0 6 words
 
--- What came is no start of the right words.
-abbrev pub IsOther : (wanted came : List ℕ) → Type 0
-IsOther wanted came = (rest : List ℕ) → came ++ rest ≡ hello_bytes wanted → ⊥
+-- What came is a whole greeting.
+abbrev pub IsGreeting : (words came : List ℕ) → Type 0
+IsGreeting words came = (length words ≡ 6) × AreWords words × (came ≡ hello_bytes words)
 
-abbrev pub Greeted : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
-Greeted socket limit own wanted before after true =
+-- What is wrong with one. The job is in the last two words.
+abbrev pub unlike : (wanted words : List ℕ) → Seen
+unlike wanted words =
+    cond (not (eqb (get_or words 4 0) (get_or wanted 4 0) && eqb (get_or words 5 0) (get_or wanted 5 0))) Seen.Job
+      (cond (not (eqb (get_or words 0 0) (get_or wanted 0 0))) Seen.Transport
+        (cond (not (eqb (get_or words 2 0) (get_or wanted 2 0))) (Seen.Ranks (get_or words 2 0))
+          (cond (not (eqb (get_or words 3 0) (get_or wanted 3 0))) (Seen.Layers (get_or words 3 0))
+            (Seen.Rank (get_or words 1 0)))))
+
+abbrev pub is_rank : Seen → Bool
+is_rank Seen.Nobody = false
+is_rank Seen.Unreached = false
+is_rank Seen.Silent = false
+is_rank _ = true
+
+-- What is said in the end. Somebody who greets like a rank says more than one who doesn't.
+abbrev pub latest : (old new : Seen) → Seen
+latest old new = cond (is_rank old && not (is_rank new)) old new
+
+-- The other side didn't greet, or not like a rank.
+abbrev pub DoesNotGreet : (limit : ℕ) → State → (came : List ℕ) → Type 0
+DoesNotGreet limit state came =
+    Stopped limit state
+    ⊎ ((state ≡ talking) × IsStrange (record { turn = 0; kind = 6; fewest = 6; most = 6 }) came)
+
+-- It greeted with other words.
+abbrev pub GreetsAs : (wanted : List ℕ) → State → (came : List ℕ) → Seen → Type 0
+GreetsAs wanted state came seen =
+    (words : List ℕ) × IsGreeting words came × (words ≡ wanted → ⊥) × (state ≡ talking) × (unlike wanted words ≡ seen)
+
+-- What was heard instead of the wanted words.
+abbrev pub HeardOther : (limit : ℕ) (wanted : List ℕ) → State → (came : List ℕ) → Seen → Type 0
+HeardOther limit _ state came Seen.Silent = DoesNotGreet limit state came
+HeardOther _ _ _ _ Seen.Nobody = ⊥
+HeardOther _ _ _ _ Seen.Unreached = ⊥
+HeardOther _ wanted state came seen = GreetsAs wanted state came seen
+
+abbrev pub Hears : (socket limit : ℕ) (wanted : List ℕ) (before after : List Exchange) → Result ⊤ Seen → Type 0
+Hears socket limit wanted before after (Ok _) = Talk socket limit before [] (hello_bytes wanted) after talking
+Hears socket limit wanted before after (Err seen) =
+    (came : List ℕ) × (state : State) × Talk socket limit before [] came after state
+    × HeardOther limit wanted state came seen
+
+-- A greeting that didn't go out whole.
+pub record GoesOut (socket limit : ℕ) (own heard : List ℕ) (before after : List Exchange) : Type 0 where
+  pub went : List ℕ
+  pub left : List ℕ
+  pub state : State
+  pub talk : Talk socket limit before went heard after state
+  pub part : went ++ left ≡ hello_bytes own
+  pub some_left : 0 < length left
+  pub why : Stopped limit state
+
+-- This rank greets, and hears a greeting. A worker speaks first, and rank 0 only answers the right one.
+abbrev pub Greeted : (first : Bool) (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange)
+    → Result ⊤ Seen → Type 0
+Greeted _ socket limit own wanted before after (Ok _) =
     Talk socket limit before (hello_bytes own) (hello_bytes wanted) after talking
-Greeted socket limit own wanted before after false =
-    (went : List ℕ) × (left : List ℕ) × (came : List ℕ) × (state : State)
-    × Talk socket limit before went came after state × (went ++ left ≡ hello_bytes own) × (Stopped limit state ⊎ ((state ≡ talking) × IsOther wanted came))
+Greeted first socket limit own wanted before after (Err Seen.Unreached) =
+    GoesOut socket limit own (cond first [] (hello_bytes wanted)) before after
+Greeted first socket limit own wanted before after (Err seen) =
+    (came : List ℕ) × (state : State) × Talk socket limit before (cond first (hello_bytes own) []) came after state
+    × HeardOther limit wanted state came seen
 
 -- First the options are set. If one can't be, nothing is said.
-abbrev pub Greets : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
-Greets socket limit own wanted before after result =
-    (Sets (options socket) before after false × (result ≡ false))
+abbrev pub Greets : (first : Bool) (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange)
+    → Result ⊤ Seen → Type 0
+Greets first socket limit own wanted before after result =
+    (Sets (options socket) before after false × (result ≡ Err Seen.Unreached))
     ⊎ ((ready : List Exchange) × Sets (options socket) before ready true
-      × Greeted socket limit own wanted ready after result)
+      × Greeted first socket limit own wanted ready after result)
 
 -- ## One socket after another, until the right rank is on it
 
@@ -86,39 +146,41 @@ OpensIf asked _ before after none =
     (call : Exchange) × (call.request ≡ asked) × ((socket : ℕ) → call.result ≡ pos socket → ⊥)
     × (before ++ [ call ] ≡ after)
 
--- All that happened before the right rank was there. Each socket of someone else is closed at once.
-pub data Tries (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ) (before : List Exchange)
-    : (now : List Exchange) → Type 0 where
-  none_yet : Tries asked Opens deadline own wanted before before
-  rested : {middle now : List Exchange} (goes_on : Bool)
-      → Tries asked Opens deadline own wanted before middle → Waits deadline middle goes_on now
-      → Tries asked Opens deadline own wanted before now
-  gave_none : {middle : List Exchange} (call : Exchange)
-      → Tries asked Opens deadline own wanted before middle
+-- All that happened before the right rank was there, and what was seen of others. Each socket of someone else is closed
+-- at once.
+pub data Tries (first : Bool) (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ)
+    (before : List Exchange) : (now : List Exchange) → Seen → Type 0 where
+  none_yet : Tries first asked Opens deadline own wanted before before Seen.Nobody
+  rested : {middle now : List Exchange} {seen : Seen} (goes_on : Bool)
+      → Tries first asked Opens deadline own wanted before middle seen → Waits deadline middle goes_on now
+      → Tries first asked Opens deadline own wanted before now seen
+  gave_none : {middle : List Exchange} {seen : Seen} (call : Exchange)
+      → Tries first asked Opens deadline own wanted before middle seen
       → call.request ≡ asked → ((socket : ℕ) → call.result ≡ pos socket → ⊥)
-      → Tries asked Opens deadline own wanted before (middle ++ [ call ])
-  turned_away : {middle opened now : List Exchange} (socket limit : ℕ) (call : Exchange)
-      → Tries asked Opens deadline own wanted before middle
-      → Opens socket limit middle opened → Greets socket limit own wanted opened now false
+      → Tries first asked Opens deadline own wanted before (middle ++ [ call ]) seen
+  turned_away : {middle opened now : List Exchange} {seen : Seen} (new : Seen) (socket limit : ℕ) (call : Exchange)
+      → Tries first asked Opens deadline own wanted before middle seen
+      → Opens socket limit middle opened → Greets first socket limit own wanted opened now (Err new)
       → call.request ≡ closes socket
-      → Tries asked Opens deadline own wanted before (now ++ [ call ])
+      → Tries first asked Opens deadline own wanted before (now ++ [ call ]) (latest seen new)
 
 -- The right rank is on this socket: it sent the wanted words, and got this rank's.
-pub record Enters (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ) (socket : ℕ)
-    (before after : List Exchange) : Type 0 where
+pub record Enters (first : Bool) (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ)
+    (socket : ℕ) (before after : List Exchange) : Type 0 where
   pub middle : List Exchange
   pub opened : List Exchange
   pub limit : ℕ
-  pub tries : Tries asked Opens deadline own wanted before middle
+  pub seen : Seen
+  pub tries : Tries first asked Opens deadline own wanted before middle seen
   pub opens : Opens socket limit middle opened
-  pub greets : Greets socket limit own wanted opened after true
+  pub greets : Greets first socket limit own wanted opened after (Ok tt)
 
-abbrev pub EntersIf : (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ)
-    (before after : List Exchange) → Option ℕ → Type 0
-EntersIf asked Opens deadline own wanted before after (some socket) =
-    Enters asked Opens deadline own wanted socket before after
-EntersIf asked Opens deadline own wanted before after none =
-    Tries asked Opens deadline own wanted before after × EndsLate deadline after
+abbrev pub EntersIf : (first : Bool) (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ)
+    (before after : List Exchange) → Result ℕ Seen → Type 0
+EntersIf first asked Opens deadline own wanted before after (Ok socket) =
+    Enters first asked Opens deadline own wanted socket before after
+EntersIf first asked Opens deadline own wanted before after (Err seen) =
+    Tries first asked Opens deadline own wanted before after seen × EndsLate deadline after
 
 -- ## Rank 0
 
@@ -134,6 +196,32 @@ pub record Listening (address : List ℕ) (socket : ℕ) (before after : List Ex
   pub is_listening : (listened.request ≡ listens socket) × (listened.result ≡ pos 0)
   pub are : (((before ++ [ given ]) ++ [ reused ]) ++ [ bound ]) ++ [ listened ] ≡ after
 
+-- `EADDRINUSE` and `EADDRNOTAVAIL`.
+abbrev pub refused_by : ℤ → Refused
+refused_by (pos _) = Refused.Other
+refused_by (negsuc code) = cond (eqb code 97) Refused.InUse (cond (eqb code 98) Refused.NotOurs Refused.Other)
+
+-- What Linux says when a socket gets a port. Only if that works, others may connect.
+pub record Opened (address : List ℕ) (socket : ℕ) (before after : List Exchange) (answer : ℤ) : Type 0 where
+  pub reused : Exchange
+  pub is_reused : reused.request ≡ reuses socket
+  pub bound : Exchange
+  pub is_bound : bound.request ≡ binds socket address
+  pub ends :
+      ((bound.result ≡ answer) × (answer ≡ pos 0 → ⊥) × ((before ++ [ reused ]) ++ [ bound ] ≡ after))
+      ⊎ ((listened : Exchange) × (bound.result ≡ pos 0) × (listened.request ≡ listens socket)
+        × (listened.result ≡ answer) × (((before ++ [ reused ]) ++ [ bound ]) ++ [ listened ] ≡ after))
+
+-- No socket, or it doesn't get this port, and is closed again.
+pub data NotListening (address : List ℕ) (before after : List Exchange) : Refused → Type 0 where
+  no_socket : (call : Exchange) → call.request ≡ makes → ((socket : ℕ) → call.result ≡ pos socket → ⊥)
+      → before ++ [ call ] ≡ after → NotListening address before after Refused.Other
+  no_port : {opened : List Exchange} (socket : ℕ) (given closed : Exchange) (answer : ℤ)
+      → given.request ≡ makes → given.result ≡ pos socket
+      → Opened address socket (before ++ [ given ]) opened answer → (answer ≡ pos 0 → ⊥)
+      → closed.request ≡ closes socket → opened ++ [ closed ] ≡ after
+      → NotListening address before after (refused_by answer)
+
 -- Each worker has its own port. This is the first one's, and then come those of the others.
 abbrev pub Listens : (address : List ℕ) (port : ℕ) (listeners : List ℕ) (before after : List Exchange) → Type 0
 Listens _ _ [] before after = before ≡ after
@@ -141,16 +229,55 @@ Listens address port (listener ∷ rest) before after =
     (middle : List Exchange) × Listening (address_of address port) listener before middle
     × Listens address (suc port) rest middle after
 
+-- One port couldn't be had, and those before it are given back.
+pub record NoPortFor (address : List ℕ) (first count port : ℕ) (why : Refused) (before after : List Exchange) : Type 0
+    where
+  pub listeners : List ℕ
+  pub fewer : length listeners < count
+  pub is_port : port ≡ first + length listeners
+  pub ready : List Exchange
+  pub listens : Listens address first listeners before ready
+  pub ended : List Exchange
+  pub fails : NotListening (address_of address port) ready ended why
+  pub done : Closes listeners ended after
+
+abbrev pub ListensNot : (address : List ℕ) (first count : ℕ) (before after : List Exchange) → Apart → Type 0
+ListensNot address first count before after (Apart.NoPort port why) =
+    NoPortFor address first count port why before after
+ListensNot _ _ _ _ _ (Apart.Missing _ _) = ⊥
+
 abbrev pub Welcomes : (deadline : ℕ) (home : Home) (rank : ℕ) (listeners sockets : List ℕ)
     (before after : List Exchange)
     → Type 0
 Welcomes _ _ _ [] [] before after = before ≡ after
 Welcomes deadline home rank (listener ∷ listeners) (socket ∷ sockets) before after =
     (middle : List Exchange)
-    × Enters (lets_in listener) (Arrives listener deadline) deadline (hello home.job home.greeting)
+    × Enters false (lets_in listener) (Arrives listener deadline) deadline (hello home.job home.greeting)
         (hello home.job (record home.greeting { rank = rank })) socket before middle
     × Welcomes deadline home (suc rank) listeners sockets middle after
 Welcomes _ _ _ _ _ _ _ = ⊥
+
+-- This worker didn't come. The sockets of those before it are closed.
+pub record NoWorker (deadline : ℕ) (home : Home) (all : List ℕ) (rank : ℕ) (seen : Seen) (before after : List Exchange)
+    : Type 0 where
+  pub done : List ℕ
+  pub listener : ℕ
+  pub rest : List ℕ
+  pub are : done ++ listener ∷ rest ≡ all
+  pub is_rank : rank ≡ 1 + length done
+  pub sockets : List ℕ
+  pub middle : List Exchange
+  pub welcomes : Welcomes deadline home 1 done sockets before middle
+  pub late : List Exchange
+  pub tries : Tries false (lets_in listener) (Arrives listener deadline) deadline (hello home.job home.greeting)
+      (hello home.job (record home.greeting { rank = rank })) middle late seen
+  pub ends : EndsLate deadline late
+  pub closed : Closes sockets late after
+
+abbrev pub Misses : (deadline : ℕ) (home : Home) (listeners : List ℕ) (before after : List Exchange) → Apart → Type 0
+Misses deadline home listeners before after (Apart.Missing rank seen) =
+    NoWorker deadline home listeners rank seen before after
+Misses _ _ _ _ _ (Apart.NoPort _ _) = ⊥
 
 pub record MeetsWorkers (deadline : ℕ) (home : Home) (sockets : List ℕ) (before after : List Exchange) : Type 0 where
   pub listeners : List ℕ
@@ -161,12 +288,20 @@ pub record MeetsWorkers (deadline : ℕ) (home : Home) (sockets : List ℕ) (bef
   pub welcomes : Welcomes deadline home 1 listeners sockets ready complete
   pub done : Closes listeners complete after
 
+abbrev pub MissesWorker : (deadline : ℕ) (home : Home) (before after : List Exchange) → Apart → Type 0
+MissesWorker _ home before after (Apart.NoPort port why) =
+    NoPortFor home.address (home.port + 101) (home.greeting.ranks - 1) port why before after
+MissesWorker deadline home before after (Apart.Missing rank seen) =
+    (listeners : List ℕ) × (length listeners ≡ home.greeting.ranks - 1) × (ready : List Exchange)
+    × Listens home.address (home.port + 101) listeners before ready × (complete : List Exchange)
+    × NoWorker deadline home listeners rank seen ready complete × Closes listeners complete after
+
 -- ## All together
 
 abbrev pub MeetsRoot : (deadline : ℕ) (home : Home) (socket : ℕ) (before after : List Exchange) → Type 0
 MeetsRoot deadline home socket before after =
     let address = address_of home.address (home.port + 100 + home.greeting.rank) in
-    Enters makes (Reaches address deadline) deadline (hello home.job home.greeting)
+    Enters true makes (Reaches address deadline) deadline (hello home.job home.greeting)
       (hello home.job (record home.greeting { rank = 0 })) socket before after
 
 abbrev pub Meets : (deadline : ℕ) (home : Home) (sockets : List ℕ) (before after : List Exchange) → Type 0
@@ -175,6 +310,28 @@ Meets deadline home sockets before after =
       | true ↦ MeetsWorkers deadline home sockets before after
       | false ↦ (socket : ℕ) × (sockets ≡ [ socket ]) × MeetsRoot deadline home socket before after
     ]
+
+-- Rank 0 didn't come.
+abbrev pub NoRoot : (deadline : ℕ) (home : Home) (seen : Seen) (before after : List Exchange) → Type 0
+NoRoot deadline home seen before after =
+    let address = address_of home.address (home.port + 100 + home.greeting.rank) in
+    Tries true makes (Reaches address deadline) deadline (hello home.job home.greeting)
+      (hello home.job (record home.greeting { rank = 0 })) before after seen
+    × EndsLate deadline after
+
+-- Rank 0 says which worker is missing, or which port it doesn't get. A worker can only miss rank 0.
+abbrev pub StaysApart : (deadline : ℕ) (home : Home) (before after : List Exchange) → Apart → Type 0
+StaysApart deadline home before after why =
+    elim (eqb home.greeting.rank 0) [
+      | true ↦ MissesWorker deadline home before after why
+      | false ↦ (seen : Seen) × (why ≡ Apart.Missing 0 seen) × NoRoot deadline home seen before after
+    ]
+
+-- There is such a cluster, and it has this rank and this port.
+abbrev pub fits : Home → Bool
+fits home =
+    ltb home.greeting.rank home.greeting.ranks && ltb 1 home.greeting.ranks && ltb home.greeting.ranks 65
+      && ltb home.port 65372
 
 abbrev pub fresh : (home : Home) (sockets : List ℕ) → Links
 fresh home sockets = record { rank = home.greeting.rank; ranks = home.greeting.ranks; sockets = sockets; turn = 0 }
@@ -192,4 +349,7 @@ abbrev pub StartsAs : (deadline : ℕ) (home : Home) (own : Agreement) (before a
 StartsAs deadline home own before after (Started.Ready links) = Starts deadline home own links Agreed.Yes before after
 StartsAs deadline home own before after (Started.Differ found) =
     (links : Links) × Starts deadline home own links (Agreed.Differ found) before after
-StartsAs deadline _ _ before after Started.Failed = Timely deadline before after
+StartsAs deadline home _ before after (Started.Apart why) = StaysApart deadline home before after why
+StartsAs deadline home own before after Started.Lost =
+    (links : Links) × Starts deadline home own links Agreed.Broken before after
+StartsAs _ home _ before after Started.Unfit = (before ≡ after) × (fits home ≡ false)
