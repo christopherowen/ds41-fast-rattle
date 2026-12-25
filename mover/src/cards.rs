@@ -288,10 +288,10 @@ pub(crate) mod tests {
         assert!(Order::read(37, &[]).is_err());
     }
 
-    /// Two switch offers have 210 words. Cables always need four ranks.
+    /// Two, three, or four switch offers have 210, 315, or 420 words. Cables always need four ranks.
     #[test]
     fn two_ranks_have_half_the_words() {
-        for (ranks, count) in [(2, 210), (4, 420)] {
+        for (ranks, count) in [(2, 210), (3, 315), (4, 420)] {
             let offers: Box<[Offer]> = (0..ranks).map(|rank| some_offer(rank).0).collect();
             let order = Order::Connect(offers);
             assert_eq!(order.words().len(), count);
@@ -305,7 +305,7 @@ pub(crate) mod tests {
             assert_eq!(answer, [1, 0, 1, 1][..ranks as usize]);
         }
         let words = |ranks: u32| (0..ranks).flat_map(|rank| some_offer(rank).1).collect::<Vec<_>>();
-        for ranks in [0, 1, 3, 5, 8] {
+        for ranks in [0, 1, 5, 8] {
             assert!(Order::read(34, &words(ranks)).is_err(), "{ranks} ranks");
         }
         let cables: Vec<u32> = (0..2).flat_map(|rank| some_cables(rank).1).collect();
