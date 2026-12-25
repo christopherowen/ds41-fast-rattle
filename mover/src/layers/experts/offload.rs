@@ -81,6 +81,15 @@ impl ResidencyMode {
         }
     }
 
+    pub const fn world_size(self) -> u8 {
+        match self {
+            Self::Tp1Offload => 1,
+            Self::Tp2Offload => 2,
+            Self::Tp3AllResident => 3,
+            Self::Tp4AllResident => 4,
+        }
+    }
+
     pub const fn inner_per_rank(self) -> usize {
         match self {
             Self::Tp1Offload => 2304,
