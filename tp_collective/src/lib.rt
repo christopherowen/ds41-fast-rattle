@@ -2,27 +2,27 @@
 //!
 //! Executable Rattle counterpart of `mover-ring/src/{topology.rs,rounds.rs,sim.rs}` covering
 //! `ds41-fast` v0.19.0 across `world_size in {1, 2, 3, 4}`:
-//! - Rank-order determinism & peer-routing bijection (including TP3 asymmetric `1 - k` RX areas
-//!   and TP4 switchless `ring4` relay-free Paired-RS).
+//! - Rank-order determinism & peer-routing bijection (including TP3 asymmetric `1 - k` RX areas,
+//!   subtraction non-underflow obligations, and non-tautological TP4 switchless `ring4` Paired-RS).
 //! - Non-aliasing 3-slot rotation, cursor/epoch monotonicity, injective 64-bit work-request tags,
-//!   decoupled band slot exclusion (`0..8`), and causal happens-before safety across RX-credit
-//!   (`TP3`, bulk `TP2`) and phased/lockstep (`TP2`, `TP4`) paths.
-//! - Fail-closed startup capability agreement and sticky first-fault propagation with atomic
-//!   rollback safety.
+//!   Round-1/Round-2 disjointness, and sound causal happens-before safety across explicit RX-credit
+//!   (`TP3`, rooted ops, bulk `TP2`) and lockstep/phased (`TP2`, `TP4`) schedules.
+//! - Exact 1:1 structured 20-flag startup capability agreement with all 5 dependency-closure rules,
+//!   sticky first-fault latching, and fail-closed commit/rollback safety.
 
 #![targets("x86_64-linux")]
 
 ghost {
-    from Prim.Native.Nat use bit_and, bit_xor, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+    from Prim.Native.Nat use bit_xor, max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 };
 ghost {
     from Rattle.tp_collective.specs use
-        Before_in, CommitState, Expr, RING_DIRECT, RING_ZERO_COPY, VALID_MASK, WORMHOLE_ROCE,
-        agree_caps, asks, band_fits, begins, canonical_expr, collective_step, count, decode_wr_id,
-        encode_wr_id, ends, epoch_of, has_read, is_committed, lands, latch_fault, next_seq,
-        num_peers, op_is_bulk, op_root, paired_rs_expr, part_align, part_len, part_offset,
-        peer_index, peer_rank, reduce_expr_at, remote_peer_index, round1_disjoint_round2, seq_gt,
-        slot_of, sources, tp1_wire_ops, uses_rx_credit, valid_world
+        Before_in, CapFlags, CommitState, Expr, ValidSchedule,
+        agree_caps, all_parts, canonical_expr, close_cap_deps, collective_step, count, decode_wr_id,
+        encode_wr_id, epoch_of, has_read, is_committed, lands, latch_fault, line, next_seq,
+        num_peers, op_is_bulk, op_is_rooted, paired_rs_expr, paired_rs_stage1, part_align,
+        part_len, part_offset, peer_index, peer_rank, reduce_expr_at, remote_peer_index,
+        round1_disjoint_round2, slot_of, sources, tp1_wire_ops, uses_rx_credit, valid_world
 };
 ghost { from RattleGenerated.Prelude use None, Option, Some, cond };
 ghost { from native.Bool use eqb, leb, ltb };
@@ -41,13 +41,6 @@ pub const BOTH_CABLES: u64 = 4_096;
 pub const ONE_PHASE: u64 = 524_288;
 pub const WR_SEQ_BITS: u32 = 60;
 pub const WR_SEQ_MASK: u64 = 1_152_921_504_606_846_975; // 2^60 - 1
-pub const CLUSTER_CAPS_MAGIC: u32 = 1_128_353_846; // 0x43415036 ("CAP6")
-pub const CAP_VALID_MASK: u32 = 1_048_575; // (1 << 20) - 1
-pub const CAP_RING_DIRECT: u32 = 1;
-pub const CAP_RING_ZERO_COPY: u32 = 128;
-pub const CAP_SP_PREFILL: u32 = 32;
-pub const CAP_RING_PREFILL_RS: u32 = 256;
-pub const CAP_WORMHOLE_ROCE: u32 = 4_096;
 
 /// Validated tensor-parallel world size (`1..=4`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +49,31 @@ pub enum World {
     Tp2,
     Tp3,
     Tp4,
+}
+
+/// All 20 cluster capability flags matching `mover-ring/src/sim.rs::cap_flags` 1:1.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CapFlags {
+    pub ring_direct: bool,
+    pub decode_rsag: bool,
+    pub bf16_ag: bool,
+    pub rsbal: bool,
+    pub rabenseifner: bool,
+    pub sp_prefill: bool,
+    pub sp_w2_overlap: bool,
+    pub ring_zero_copy: bool,
+    pub ring_prefill_rs: bool,
+    pub ring_decode_ag: bool,
+    pub dspark_ring: bool,
+    pub cdfp16_rs: bool,
+    pub wormhole_roce: bool,
+    pub w2_direct_mr_cdfp16: bool,
+    pub rdma_ctrl: bool,
+    pub lpt_wormhole_2w: bool,
+    pub vision_roce_bcast: bool,
+    pub ring4_paired_rs: bool,
+    pub tp2_combine_tx: bool,
+    pub tp3_moe_2wave: bool,
 }
 
 /// Converts a raw rank count into a `World`, failing closed outside `1..=4`.
@@ -111,6 +129,8 @@ pub fn peer_rank(world: u32, me: u32, k: u32) -> u32
 }
 
 /// Local RX area index where `me` receives from `peer`, or `None` for self.
+/// Non-underflow of both `(peer + 3 - me) % 3 - 1` (TP3) and `(me ^ peer) - 1` (TP4)
+/// is explicitly proved in `Determinism.antt` and discharged in `Goals.antt`.
 #[total]
 pub fn peer_index(world: u32, me: u32, peer: u32) -> Option<u32>
     requires inside { (valid_world world ≡ true) × (me < world) × (peer < world) }
@@ -144,9 +164,10 @@ pub fn remote_peer_index(world: u32, k: u32) -> u32
 }
 
 /// Rank-order determinism witness: every rank `me < world` reduces the exact same
-/// canonical parenthesization (`r0`, `r0+r1`, `(r0+r1)+r2`, `((r0+r1)+(r2+r3))`)
-/// regardless of which rank executes the reduction, and every source rank contributes
-/// with multiplicity exactly 1.
+/// canonical parenthesization (`r0`, `r0+r1`, `(r0+r1)+r2`, `((r0+r1)+(r2+r3))`),
+/// every source rank contributes with multiplicity 1, and TP4 switchless Paired-RS
+/// (computed genuinely from the `me ^ 1` and `me ^ 3` direct-cable exchanges) equals
+/// `canonical_expr 4`.
 #[total]
 pub fn canonical_rank_order_ok(world: u32, me: u32) -> bool
     requires inside { (valid_world world ≡ true) × (me < world) }
@@ -188,7 +209,7 @@ pub fn partition_share(world: u32, total: u64, rank: u32) -> (u64, u64)
     requires inside { (valid_world world ≡ true) × (rank < world) }
     ensures { result ≡ (part_offset world total rank, part_len world total rank) }
     ensures fits_total { result.0 + result.1 ≤ total }
-    ensures full_coverage { specs.all_parts world total ≡ specs.line 0 total }
+    ensures full_coverage { all_parts world total ≡ line 0 total }
 {
     if world == 1 {
         return (0, total);
@@ -245,17 +266,24 @@ pub fn encode_wr_id(slot: u32, seq: u64) -> Option<u64>
     Some((slot as u64) * 1_152_921_504_606_846_976 + seq)
 }
 
-/// Non-aliasing causal ordering guarantee across `world in {2, 3, 4}`:
-/// no rank's RDMA write for operation `op + 3` can land in `to`'s slot before `to` has finished
-/// reading operation `op` — covering both explicit RX-credit (`TP3`, bulk `TP2`) and phased/lockstep
-/// (`TP2`, `TP4`) execution!
+/// Non-aliasing causal ordering policy across `world in {2, 3, 4}`:
+/// returns `uses_rx_credit(world, op, peer_bytes, ONE_PHASE)` and proves that under any
+/// `ValidSchedule` obeying this exact policy:
+/// - When `result ≡ true` (ALL `world == 3` ops, ALL rooted ops `13`/`14`, and bulk/oversized `TP2`),
+///   explicit RX credit (`credit_grant` -> `credit_wait`) proves `Before_in ... (has_read to seq) (lands from to (3 + seq))`.
+/// - When `result ≡ false` (non-rooted `TP2`/`TP4` ops), lockstep/phased causality proves the same
+///   ordering WITHOUT assuming `waited` on rooted ops!
 #[total]
 pub fn slot_reuse_safe(world: u32, peer_bytes: u64, op: u32) -> bool
     requires valid { (valid_world world ≡ true) × (1 < world) }
     ensures { result ≡ uses_rx_credit world op peer_bytes 524288 }
+    ensures tp3_always_credit { world ≡ 3 → result ≡ true }
+    ensures rooted_always_credit { op_is_rooted op ≡ true → result ≡ true }
     ensures no_overwrite_unread {
-        (phased : ℕ → Bool) (from to seq : ℕ)
-        → Before_in world phased (has_read to seq) (lands from to (3 + seq))
+        (phased credit rooted : ℕ → Bool) (from to seq : ℕ)
+        → ValidSchedule world phased credit rooted
+        → credit seq ≡ result
+        → Before_in world phased credit rooted (has_read to seq) (lands from to (3 + seq))
     }
     ensures rounds_disjoint {
         (r1_len r2_len : ℕ) → r1_len ≤ 6291456 → r2_len ≤ 6291456
@@ -306,49 +334,148 @@ pub fn commit_or_abort(fault: u32, all_arrived: bool, seq_matched: bool, prev_ep
     }
 }
 
-/// Pairwise capability reducer step (associative, commutative, idempotent; folds across all ranks).
-/// Fails closed if magic, world_size, layout checksum, or valid flag mask is violated.
+/// Closes all 5 capability-dependency rules identically to `mover-ring/src/sim.rs:150-189`.
+#[total]
+pub fn close_cap_deps(mut f: CapFlags, mut max_elems: u64) -> (CapFlags, u64)
+    ensures { result ≡ close_cap_deps f max_elems }
+    ensures rule1_ring_direct {
+        (not f.ring_direct || eqb max_elems 0) ≡ true
+        → (result.1 ≡ 0)
+            × (result.0.ring_direct ≡ false)
+            × (result.0.ring_zero_copy ≡ false)
+            × (result.0.ring_prefill_rs ≡ false)
+            × (result.0.ring_decode_ag ≡ false)
+            × (result.0.dspark_ring ≡ false)
+            × (result.0.cdfp16_rs ≡ false)
+            × (result.0.wormhole_roce ≡ false)
+            × (result.0.w2_direct_mr_cdfp16 ≡ false)
+            × (result.0.lpt_wormhole_2w ≡ false)
+            × (result.0.vision_roce_bcast ≡ false)
+            × (result.0.ring4_paired_rs ≡ false)
+            × (result.0.tp2_combine_tx ≡ false)
+            × (result.0.tp3_moe_2wave ≡ false)
+    }
+    ensures rule2_zero_copy {
+        result.0.ring_zero_copy ≡ false
+        → (result.0.wormhole_roce ≡ false)
+            × (result.0.w2_direct_mr_cdfp16 ≡ false)
+            × (result.0.lpt_wormhole_2w ≡ false)
+            × (result.0.vision_roce_bcast ≡ false)
+            × (result.0.ring4_paired_rs ≡ false)
+            × (result.0.tp2_combine_tx ≡ false)
+            × (result.0.tp3_moe_2wave ≡ false)
+    }
+    ensures rule3_wormhole { result.0.wormhole_roce ≡ false → result.0.lpt_wormhole_2w ≡ false }
+    ensures rule4_sp_prefill {
+        result.0.sp_prefill ≡ false
+        → (result.0.sp_w2_overlap ≡ false)
+            × (result.0.ring_prefill_rs ≡ false)
+            × (result.0.cdfp16_rs ≡ false)
+            × (result.0.w2_direct_mr_cdfp16 ≡ false)
+    }
+    ensures rule5_prefill_rs {
+        result.0.ring_prefill_rs ≡ false
+        → (result.0.cdfp16_rs ≡ false) × (result.0.w2_direct_mr_cdfp16 ≡ false)
+    }
+{
+    if !f.ring_direct || max_elems == 0 {
+        f.ring_direct = false;
+        f.ring_zero_copy = false;
+        f.ring_prefill_rs = false;
+        f.ring_decode_ag = false;
+        f.dspark_ring = false;
+        f.cdfp16_rs = false;
+        f.wormhole_roce = false;
+        f.w2_direct_mr_cdfp16 = false;
+        f.lpt_wormhole_2w = false;
+        f.vision_roce_bcast = false;
+        f.ring4_paired_rs = false;
+        f.tp2_combine_tx = false;
+        f.tp3_moe_2wave = false;
+        max_elems = 0;
+    }
+    if !f.ring_zero_copy {
+        f.wormhole_roce = false;
+        f.w2_direct_mr_cdfp16 = false;
+        f.lpt_wormhole_2w = false;
+        f.vision_roce_bcast = false;
+        f.ring4_paired_rs = false;
+        f.tp2_combine_tx = false;
+        f.tp3_moe_2wave = false;
+    }
+    if !f.wormhole_roce {
+        f.lpt_wormhole_2w = false;
+    }
+    if !f.sp_prefill {
+        f.sp_w2_overlap = false;
+        f.ring_prefill_rs = false;
+        f.cdfp16_rs = false;
+        f.w2_direct_mr_cdfp16 = false;
+    }
+    if !f.ring_prefill_rs {
+        f.cdfp16_rs = false;
+        f.w2_direct_mr_cdfp16 = false;
+    }
+    (f, max_elems)
+}
+
+/// Pairwise capability reducer step (commutative, idempotent, fail-closed, 1:1 with `sim.rs`).
 #[total]
 pub fn agree_pair(
     magic_ok: bool,
     world_ok: bool,
     checksum_ok: bool,
-    flags_a: u32,
-    flags_b: u32,
+    flags_valid: bool,
+    a: CapFlags,
+    b: CapFlags,
     max_a: u64,
     max_b: u64,
     thresh_a: u64,
     thresh_b: u64,
-) -> Option<(u32, u64, u64)>
+) -> Option<(CapFlags, u64, u64)>
     ensures {
-        result ≡ agree_caps magic_ok world_ok checksum_ok flags_a flags_b max_a max_b thresh_a thresh_b
+        result ≡ agree_caps magic_ok world_ok checksum_ok flags_valid a b max_a max_b thresh_a thresh_b
     }
     ensures fail_closed {
-        (not magic_ok || (not world_ok || (not checksum_ok || (ltb VALID_MASK flags_a || ltb VALID_MASK flags_b)))) ≡ true
+        (not magic_ok || (not world_ok || (not checksum_ok || not flags_valid))) ≡ true
         → result ≡ None
     }
     ensures agreed_bounds {
-        (f m t : ℕ) → result ≡ Some (f, m, t)
-        → (m ≤ max_a) × (m ≤ max_b) × (thresh_a ≤ t) × (thresh_b ≤ t) × (f ≤ VALID_MASK)
+        (f : _) (m t : ℕ) → result ≡ Some (f, m, t)
+        → (m ≤ max_a) × (m ≤ max_b) × (thresh_a ≤ t) × (thresh_b ≤ t)
     }
-    ensures dependency_closed {
-        (f m t : ℕ) → result ≡ Some (f, m, t) → (eqb m 0 || eqb (bit_and f RING_DIRECT) 0) ≡ true
-        → (m ≡ 0) × (bit_and f RING_ZERO_COPY ≡ 0) × (bit_and f WORMHOLE_ROCE ≡ 0)
+    ensures commutative {
+        agree_caps magic_ok world_ok checksum_ok flags_valid a b max_a max_b thresh_a thresh_b
+        ≡ agree_caps magic_ok world_ok checksum_ok flags_valid b a max_b max_a thresh_b thresh_a
     }
 {
-    if !magic_ok || !world_ok || !checksum_ok || flags_a > CAP_VALID_MASK || flags_b > CAP_VALID_MASK {
+    if !magic_ok || !world_ok || !checksum_ok || !flags_valid {
         return None;
     }
-    let mut flags = flags_a & flags_b;
-    let mut max_elems = if max_a < max_b { max_a } else { max_b };
-    let thresh = if thresh_a > thresh_b { thresh_a } else { thresh_b };
-    if (flags & CAP_RING_DIRECT) == 0 || max_elems == 0 {
-        // Clear all ring-dependent capabilities when RING_DIRECT is off or ring_max_elems == 0.
-        flags = flags & (CAP_VALID_MASK - CAP_RING_DIRECT - CAP_RING_ZERO_COPY - CAP_RING_PREFILL_RS - CAP_WORMHOLE_ROCE);
-        max_elems = 0;
-    }
-    if (flags & CAP_RING_ZERO_COPY) == 0 {
-        flags = flags & (CAP_VALID_MASK - CAP_WORMHOLE_ROCE);
-    }
-    Some((flags, max_elems, thresh))
+    let joined = CapFlags {
+        ring_direct: a.ring_direct && b.ring_direct,
+        decode_rsag: a.decode_rsag && b.decode_rsag,
+        bf16_ag: a.bf16_ag && b.bf16_ag,
+        rsbal: a.rsbal && b.rsbal,
+        rabenseifner: a.rabenseifner && b.rabenseifner,
+        sp_prefill: a.sp_prefill && b.sp_prefill,
+        sp_w2_overlap: a.sp_w2_overlap && b.sp_w2_overlap,
+        ring_zero_copy: a.ring_zero_copy && b.ring_zero_copy,
+        ring_prefill_rs: a.ring_prefill_rs && b.ring_prefill_rs,
+        ring_decode_ag: a.ring_decode_ag && b.ring_decode_ag,
+        dspark_ring: a.dspark_ring && b.dspark_ring,
+        cdfp16_rs: a.cdfp16_rs && b.cdfp16_rs,
+        wormhole_roce: a.wormhole_roce && b.wormhole_roce,
+        w2_direct_mr_cdfp16: a.w2_direct_mr_cdfp16 && b.w2_direct_mr_cdfp16,
+        rdma_ctrl: a.rdma_ctrl && b.rdma_ctrl,
+        lpt_wormhole_2w: a.lpt_wormhole_2w && b.lpt_wormhole_2w,
+        vision_roce_bcast: a.vision_roce_bcast && b.vision_roce_bcast,
+        ring4_paired_rs: a.ring4_paired_rs && b.ring4_paired_rs,
+        tp2_combine_tx: a.tp2_combine_tx && b.tp2_combine_tx,
+        tp3_moe_2wave: a.tp3_moe_2wave && b.tp3_moe_2wave,
+    };
+    let min_max = if max_a < max_b { max_a } else { max_b };
+    let max_thresh = if thresh_a > thresh_b { thresh_a } else { thresh_b };
+    let (closed, max_elems) = close_cap_deps(joined, min_max);
+    Some((closed, max_elems, max_thresh))
 }

@@ -1218,4 +1218,64 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_five_capability_closure_rules_and_tp3_attn_vs_moe_thresholds() {
+        // Verify TP3 attention (81,920) vs MoE (131,072) RS+AG thresholds.
+        assert_eq!(
+            op_for_sum_world(WorldSize::Tp3, 81_920, 81_920, true, true),
+            world_op::RS_F32_AG_BF16_2ROUND
+        );
+        assert_eq!(
+            op_for_sum_world(WorldSize::Tp3, 81_920, 81_920, true, false),
+            world_op::ALLREDUCE_F32_1HOP
+        );
+        assert_eq!(
+            op_for_sum_world(WorldSize::Tp3, 131_072, 131_072, true, false),
+            world_op::RS_F32_AG_BF16_2ROUND
+        );
+
+        // Rule 2: clearing RING_ZERO_COPY clears Wormhole, Paired-RS, TP2_COMBINE_TX, TP3_MOE_2WAVE, etc.
+        let mut caps = [ClusterCollectiveCaps::default_for(TransportMode::CableRing4, 0); 4];
+        for (i, c) in caps.iter_mut().enumerate() {
+            c.rank = i as u8;
+            c.flags = cap_flags::VALID_MASK;
+        }
+        caps[2].flags &= !cap_flags::RING_ZERO_COPY;
+        let (agreed, mismatch) = agree_cluster_collective_caps(&caps).unwrap();
+        assert!(mismatch);
+        assert_eq!(
+            agreed.flags
+                & (cap_flags::WORMHOLE_ROCE
+                    | cap_flags::W2_DIRECT_MR_CDFP16
+                    | cap_flags::LPT_WORMHOLE_2W
+                    | cap_flags::VISION_ROCE_BCAST
+                    | cap_flags::RING4_PAIRED_RS
+                    | cap_flags::TP2_COMBINE_TX
+                    | cap_flags::TP3_MOE_2WAVE),
+            0
+        );
+
+        // Rule 3: clearing WORMHOLE_ROCE clears LPT_WORMHOLE_2W.
+        caps[2].flags = cap_flags::VALID_MASK & !cap_flags::WORMHOLE_ROCE;
+        let (agreed, _) = agree_cluster_collective_caps(&caps).unwrap();
+        assert_eq!(agreed.flags & cap_flags::LPT_WORMHOLE_2W, 0);
+
+        // Rule 4: clearing SP_PREFILL clears SP_W2_OVERLAP, RING_PREFILL_RS, CDFP16_RS, W2_DIRECT_MR_CDFP16.
+        caps[2].flags = cap_flags::VALID_MASK & !cap_flags::SP_PREFILL;
+        let (agreed, _) = agree_cluster_collective_caps(&caps).unwrap();
+        assert_eq!(
+            agreed.flags
+                & (cap_flags::SP_W2_OVERLAP
+                    | cap_flags::RING_PREFILL_RS
+                    | cap_flags::CDFP16_RS
+                    | cap_flags::W2_DIRECT_MR_CDFP16),
+            0
+        );
+
+        // Rule 5: clearing RING_PREFILL_RS clears CDFP16_RS and W2_DIRECT_MR_CDFP16.
+        caps[2].flags = cap_flags::VALID_MASK & !cap_flags::RING_PREFILL_RS;
+        let (agreed, _) = agree_cluster_collective_caps(&caps).unwrap();
+        assert_eq!(agreed.flags & (cap_flags::CDFP16_RS | cap_flags::W2_DIRECT_MR_CDFP16), 0);
+    }
 }

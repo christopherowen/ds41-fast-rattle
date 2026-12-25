@@ -57,7 +57,7 @@ pub enum Sent {
 impl Sent {
     /// How a decode pass sends the rows of half a layer.
     pub fn of(ring: &dyn Ring, rows: usize, experts: bool) -> Result<Self> {
-        let way = ring.way(rows * HIDDEN)?;
+        let way = ring.way_for(rows * HIDDEN, !experts)?;
         let world = ring.world_size();
         Ok(match world {
             1 => Self::Placed { halves: false },
@@ -250,6 +250,11 @@ pub trait Ring {
     /// `direct_mr_select_op`.
     fn way(&self, values: usize) -> Result<Way> {
         missing("say how to send")
+    }
+
+    /// Sublayer-aware `way`: distinguishes attention vs MoE RS+AG thresholds (e.g. TP3: 81,920 attn vs 131,072 MoE).
+    fn way_for(&self, values: usize, _is_attn: bool) -> Result<Way> {
+        self.way(values)
     }
 
     /// The flags alone, for a kernel that always sends in the same way. `direct_mr_ring_flags`.
@@ -507,6 +512,18 @@ impl Ring for LocalIdentity {
         Ok(())
     }
 
+    fn sum_and_mix(&self, _on: &Stream, _sent: Sent, _rows: Mixing<'_>) -> Result<()> {
+        Err(Error::new(
+            "TP1 LocalIdentity has no ring slab: run local Rows::go_on epilogue directly on the compute stream",
+        ))
+    }
+
+    fn sum_and_mix_draft(&self, _on: &Stream, _way: Way, _rows: DraftMixing<'_>) -> Result<()> {
+        Err(Error::new(
+            "TP1 LocalIdentity has no ring slab: run local draft mHC epilogue directly on the compute stream",
+        ))
+    }
+
     fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
         check!(all.len() == own.len(), "TP1 gather_rows length mismatch: {} != {}", all.len(), own.len());
         if own.cu_deviceptr() != all.cu_deviceptr() {
@@ -546,6 +563,46 @@ impl Ring for LocalIdentity {
             on.copy(to.part(..)?, from.part(..)?)?;
         }
         Ok(())
+    }
+
+    fn sum_to_owners(&self, _on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        check!(values.len() == own.len(), "TP1 sum_to_owners length mismatch: {} != {}", values.len(), own.len());
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local FP32->BF16 narrowing directly on the compute stream",
+        ))
+    }
+
+    fn reserve_band(&self, _on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
+        check!(band.values == own.len(), "TP1 reserve_band length mismatch: {} != {}", band.values, own.len());
+        Ok(())
+    }
+
+    fn send_band(&self, _on: &Stream, values: usize, _at: u32) -> Result<()> {
+        check!(values > 0, "TP1 send_band of 0 values");
+        Ok(())
+    }
+
+    fn sum_band(
+        &self, _on: &Stream, own: &Read<'_, f32>, values: usize, _to: &mut Write<'_, u16>, _columns: Columns,
+    ) -> Result<()> {
+        check!(own.len() == values, "TP1 sum_band length mismatch: {} != {}", own.len(), values);
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local band FP32->BF16 store directly on the compute stream",
+        ))
+    }
+
+    fn send_band_in(&self, _on: &Stream, values: usize, _at: u32, slot: usize) -> Result<()> {
+        check!(values > 0 && slot < 8, "TP1 send_band_in invalid values={values} slot={slot}");
+        Ok(())
+    }
+
+    fn sum_band_in(
+        &self, _on: &Stream, own: &Read<'_, f32>, _to: &mut Write<'_, u16>, _columns: Columns, slot: usize,
+    ) -> Result<()> {
+        check!(slot < 8 && !own.is_empty(), "TP1 sum_band_in invalid slot={slot}");
+        Err(Error::new(
+            "TP1 LocalIdentity has no remote peers: run local band FP32->BF16 store directly on the compute stream",
+        ))
     }
 
     fn read_ahead(&self, _first: &Read<'_, u8>, _second: Option<&Read<'_, u8>>) -> Result<()> {

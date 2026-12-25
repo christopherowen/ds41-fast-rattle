@@ -1,16 +1,17 @@
 -- Formal proofs of rank-order determinism, peer-routing bijection (including TP3 asymmetric 1 - k),
--- TP4 switchless Paired-RS canonical equivalence, and exact partition coverage across world_size in {1, 2, 3, 4}.
+-- subtraction non-underflow obligations for `peer_index`, non-tautological TP4 Paired-RS canonical
+-- equivalence + direct-neighbor routing, and exact partition coverage across world_size in {1, 2, 3, 4}.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Determinism ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.tp_collective.specs use
-    Expr, all_parts, canonical_expr, count, line, num_peers, paired_rs_expr, part_align, part_base,
-    part_len, part_offset, part_span, peer_index, peer_rank, reduce_expr_at, remote_peer_index,
-    sources, tp1_wire_ops, valid_world
+    Expr, all_parts, are_ring4_neighbours, canonical_expr, count, line, num_peers, paired_rs_expr,
+    part_base, peer_index, peer_rank, reduce_expr_at, remote_peer_index, sources, tp1_wire_ops,
+    valid_world
 from RattleGenerated.Prelude use None, Some
 from std.Bool use true
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ## Finite-Domain Eliminators
@@ -50,12 +51,27 @@ worlds _ _ _ _ _ (suc (suc (suc (suc (suc _))))) never = absurd (grind only neve
 pub tp1-zero : (num_peers 1 ≡ 0) × (tp1_wire_ops ≡ 0)
 tp1-zero = (refl, refl)
 
+-- ## Subtraction Non-Underflow Obligations for `peer_index` (TP3 and TP4)
+
+pub tp3-diff-sub-safe : (me : ℕ) → me < 3 → (peer : ℕ) → peer < 3 → ¬ (me ≡ peer) → 1 ≤ (peer + 3 - me) % 3
+tp3-diff-sub-safe = fin3 _
+    (fin3 _ (λ neq. absurd (neq refl)) (λ _. omega only) (λ _. omega only))
+    (fin3 _ (λ _. omega only) (λ neq. absurd (neq refl)) (λ _. omega only))
+    (fin3 _ (λ _. omega only) (λ _. omega only) (λ neq. absurd (neq refl)))
+
+pub tp4-xor-sub-safe : (me : ℕ) → me < 4 → (peer : ℕ) → peer < 4 → ¬ (me ≡ peer) → 1 ≤ bit_xor me peer
+tp4-xor-sub-safe = fin4 _
+    (fin4 _ (λ neq. absurd (neq refl)) (λ _. omega only) (λ _. omega only) (λ _. omega only))
+    (fin4 _ (λ _. omega only) (λ neq. absurd (neq refl)) (λ _. omega only) (λ _. omega only))
+    (fin4 _ (λ _. omega only) (λ _. omega only) (λ neq. absurd (neq refl)) (λ _. omega only))
+    (fin4 _ (λ _. omega only) (λ _. omega only) (λ _. omega only) (λ neq. absurd (neq refl)))
+
 -- ## Peer Routing Bijection & Remote Area Mapping Across W in {1, 2, 3, 4}
 
 pub peer-rank-in-bounds : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
     → peer_rank w me k < w
 peer-rank-in-bounds = worlds _
-    (λ me _ k never. absurd (omega only never))
+    (λ _ _ _ never. absurd (omega only never))
     (fin2 _ (fin1 _ (omega only)) (fin1 _ (omega only)))
     (fin3 _
       (fin2 _ (omega only) (omega only))
@@ -70,7 +86,7 @@ peer-rank-in-bounds = worlds _
 pub peer-rank-not-self : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
     → ¬ (peer_rank w me k ≡ me)
 peer-rank-not-self = worlds _
-    (λ me _ k never. absurd (omega only never))
+    (λ _ _ _ never. absurd (omega only never))
     (fin2 _ (fin1 _ (λ same. omega only same)) (fin1 _ (λ same. omega only same)))
     (fin3 _
       (fin2 _ (λ same. omega only same) (λ same. omega only same))
@@ -149,7 +165,15 @@ each-source-once = worlds _
       (fin4 _ refl refl refl refl)
       (fin4 _ refl refl refl refl))
 
--- TP4 switchless `ring4` relay-free Paired-RS computes the EXACT same parenthesized FP32 tree!
+-- Non-tautological TP4 switchless `ring4` Paired-RS:
+-- both `me ^ 1` (Stage 1) and `me ^ 3` (Stage 2) are direct ring4 cable neighbors (zero relay),
+-- and the resulting ordered expression at every rank equals `canonical_expr 4`!
+pub paired-rs-stage1-neighbor : (me : ℕ) → me < 4 → are_ring4_neighbours me (bit_xor me 1) ≡ true
+paired-rs-stage1-neighbor = fin4 _ refl refl refl refl
+
+pub paired-rs-stage2-neighbor : (me : ℕ) → me < 4 → are_ring4_neighbours me (bit_xor me 3) ≡ true
+paired-rs-stage2-neighbor = fin4 _ refl refl refl refl
+
 pub paired-rs-canonical : (me : ℕ) → me < 4 → paired_rs_expr me ≡ canonical_expr 4
 paired-rs-canonical = fin4 _ refl refl refl refl
 

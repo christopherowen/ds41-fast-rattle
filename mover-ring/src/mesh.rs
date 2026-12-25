@@ -17,7 +17,7 @@ use crate::rounds::{BOTH_RAILS, ONE_PHASE, partner};
 use crate::serve::{Counts, Cpus, Server, Wires};
 use crate::slab::Slab;
 use crate::sparknet::{self, Host, Writer};
-use crate::topology::{WorldSize, ring_slab_bytes};
+use crate::topology::{WorldSize, peer_rank, ring_slab_bytes};
 use crate::{check, drive};
 use std::sync::Arc;
 
@@ -156,6 +156,89 @@ impl Opened {
     pub fn start(self, cpus: Option<Cpus>) -> Result<Mesh> {
         check!(self.connected, "the ranks aren't connected");
         Mesh::start(self.me, self.links, self.slab, cpus)
+    }
+}
+
+/// One rank of any ring world (`TP2`, `TP3`, or `TP4`) that has opened its cards for its
+/// `world.peers()` remote neighbors and validates offers using `Offer::suits_world`.
+pub struct OpenedWorld {
+    world: WorldSize,
+    me: u32,
+    cables: bool,
+    links: Vec<Link>,
+    slab: Arc<Slab>,
+    offer: Offer,
+    connected: bool,
+}
+
+impl OpenedWorld {
+    /// Opens cards and registers the slab for `world in {Tp2, Tp3, Tp4}`.
+    pub fn new(world: WorldSize, me: u32, cables: bool, cards: &Cards, slab: Arc<Slab>) -> Result<Self> {
+        check!(world.uses_ring(), "TP1 uses LocalIdentity and does not open RDMA links");
+        check!(world.valid_rank(me), "there is no rank {me} in {world:?}");
+        let mut links = Vec::with_capacity(world.peers());
+        for area in 0..world.peers() as u32 {
+            let rank = peer_rank(me, area, world).expect("valid peer rank");
+            links.push(Link::open(cards, me < rank).during(format!("the link to rank {rank}"))?);
+        }
+        let (slab_at, gids) = (slab.start() as u64, links[0].gids());
+        let offer = Offer {
+            rank: me,
+            sizes: Sizes::for_world(world, cables),
+            slab: slab_at,
+            gids,
+            ways: Default::default(),
+        };
+        let mut opened = Self { world, me, cables, links, slab, offer, connected: false };
+        for (area, link) in opened.links.iter_mut().enumerate() {
+            let keys = link.register(&opened.slab).during("the cards can't use the slab")?;
+            let peer = peer_rank(me, area as u32, world).expect("valid peer rank");
+            opened.offer.ways[peer as usize] = Way { cards: link.cards(), keys };
+        }
+        Ok(opened)
+    }
+
+    pub fn offer(&self) -> &Offer {
+        &self.offer
+    }
+
+    /// Validates and binds all `world` offers (`offers.len() == world.as_usize()`).
+    pub fn connect(&mut self, offers: &[Offer]) -> Result<Vec<bool>> {
+        check!(!self.connected, "the ranks are connected already");
+        let w = self.world.as_usize();
+        check!(offers.len() == w, "expected {w} offers for {:?}, got {}", self.world, offers.len());
+        check!(offers[self.me as usize] == self.offer, "rank {} has offered something else", self.me);
+        let expected = Sizes::for_world(self.world, self.cables);
+        let mut messages = vec![false; w];
+        for (area, link) in self.links.iter_mut().enumerate() {
+            let rank = peer_rank(self.me, area as u32, self.world).expect("valid peer rank");
+            let offer = &offers[rank as usize];
+            offer.suits_world(self.me, rank, self.world, &expected).during(format!("the offer of rank {rank}"))?;
+            let way = &offer.ways[self.me as usize];
+            link.connect(&way.cards, &offer.gids).during(format!("the link to rank {rank}"))?;
+            link.bind(offer.slab, way.keys);
+            messages[rank as usize] = link.messages().is_some();
+        }
+        self.connected = true;
+        Ok(messages)
+    }
+
+    /// Converts a connected TP4 `OpenedWorld` into a running `Mesh`; for TP2/TP3 live verbs proxy
+    /// threads, fails closed until world-parameterized `Server` / `Wires` (`PEERS = 1 | 2`) is wired.
+    pub fn start(self, cpus: Option<Cpus>) -> Result<Mesh> {
+        check!(self.connected, "the ranks aren't connected");
+        match self.world {
+            WorldSize::Tp4 => {
+                let links: [Link; PEERS] = self.links.try_into().map_err(|_| Error("expected 3 TP4 links".into()))?;
+                Mesh::start(self.me, links, self.slab, cpus)
+            }
+            WorldSize::Tp2 | WorldSize::Tp3 => Err(Error(format!(
+                "live libibverbs proxy startup for {:?} requires world-parameterized Direct-MR proxy/verbs \
+                 (toolchain-gated on live ConnectX-7 hardware; TP2/TP3 offers validated cleanly)",
+                self.world
+            ))),
+            WorldSize::Tp1 => Err(Error("TP1 uses LocalIdentity without a Mesh".into())),
+        }
     }
 }
 
@@ -404,5 +487,21 @@ mod tests {
         offer.ways[1] = Way::default();
         offer.ways[0].cards[0].messages = (0, 0);
         assert!(offer.suits(0, 2).is_ok());
+    }
+
+    #[test]
+    fn world_offers_validate_tp2_tp3_tp4_and_reject_mismatches() {
+        for (world, cables) in [(WorldSize::Tp2, true), (WorldSize::Tp3, false), (WorldSize::Tp4, false)] {
+            let expected = Sizes::for_world(world, cables);
+            let mut o = offer(1);
+            o.sizes = expected;
+            assert!(o.suits_world(0, 1, world, &expected).is_ok());
+            // Reject wrong world's sizes (layout checksum mismatch).
+            let other_world = if world == WorldSize::Tp2 { WorldSize::Tp3 } else { WorldSize::Tp2 };
+            assert!(o.suits_world(0, 1, world, &Sizes::for_world(other_world, cables)).is_err());
+            // Reject self-connection and out-of-range rank.
+            assert!(o.suits_world(1, 1, world, &expected).is_err());
+            assert!(o.suits_world(0, world.as_u32(), world, &expected).is_err());
+        }
     }
 }

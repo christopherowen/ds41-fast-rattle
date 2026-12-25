@@ -1,4 +1,4 @@
--- Connects every `ensures` obligation generated from `tp_collective/src/lib.rt`
+-- Connects every `ensures` and `overflow_sub` obligation generated from `tp_collective/src/lib.rt`
 -- directly to the proved theorems in `Determinism`, `Monotonicity`, and `Agreement`.
 
 from RattleGenerated.Prelude use ThisTarget
@@ -6,17 +6,20 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 use Rattle.tp_collective.crate.needs {𝓁} as goal
 from Rattle.tp_collective.crate.proofs.Agreement use
-    agree-bounds, agree-dependency-closed, agree-fail-closed, commits-iff-clean,
-    fail-closed-abort, fault-never-clears, first-fault-sticky
+    agree-bounds, agree-commutative, agree-fail-closed, close-rule1, close-rule2, close-rule3,
+    close-rule4, close-rule5, commits-iff-clean, fail-closed-abort, fault-never-clears,
+    first-fault-sticky
 from Rattle.tp_collective.crate.proofs.Determinism use
     each-source-once, paired-rs-canonical, parts-cover-all, peer-index-from, peer-rank-in-bounds,
     peer-rank-not-self, peer-roundtrip, reduce-matches-canonical, reduce-symmetric,
-    remote-involutive, remote-matches, tp1-zero
+    remote-involutive, remote-matches, tp1-zero, tp3-diff-sub-safe, tp4-xor-sub-safe
 from Rattle.tp_collective.crate.proofs.Monotonicity use
-    adjacent-slots-distinct, epoch-strictly-increases, no-overwrite-unread, rounds-disjoint,
-    slot-in-bounds, slot-period-three, wr-id-injective, wr-id-roundtrip
+    adjacent-slots-distinct, epoch-strictly-increases, no-overwrite-by-policy, rooted-always-credit,
+    rounds-disjoint, slot-in-bounds, slot-period-three, tp3-always-credit, wr-id-injective,
+    wr-id-roundtrip
+from Rattle.tp_collective.specs use uses_rx_credit
 from std.Bool use false, true
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub num_peers-returns-clause-tp1_zero : goal.num_peers-returns-clause-tp1_zero-goal
 num_peers-returns-clause-tp1_zero it is = subst (λ w. (w - 1 ≡ 0) × (0 ≡ 0)) (sym is) tp1-zero
@@ -36,6 +39,17 @@ peer_rank-returns-clause-roundtrip it =
 pub peer_rank-returns-clause-remote_matches : goal.peer_rank-returns-clause-remote_matches-goal
 peer_rank-returns-clause-remote_matches it =
     remote-matches it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.k it.requires.inside.2
+
+-- Explicit subtraction non-underflow discharge for `peer_index` on TP3 and TP4.
+pub peer_index-overflow_sub-tp3 : goal.peer_index-overflow_sub-tp3-goal
+peer_index-overflow_sub-tp3 it =
+    tp3-diff-sub-safe it.args.me (subst (λ w. it.args.me < w) it.if-world-eq3.is it.requires.inside.1)
+      it.args.peer (subst (λ w. it.args.peer < w) it.if-world-eq3.is it.requires.inside.2) it.if-me-peer.is
+
+pub peer_index-overflow_sub-tp4 : goal.peer_index-overflow_sub-tp4-goal
+peer_index-overflow_sub-tp4 it =
+    tp4-xor-sub-safe it.args.me (omega only (it.requires.inside.0, it.requires.inside.1))
+      it.args.peer (omega only (it.requires.inside.0, it.requires.inside.2)) it.if-me-peer.is
 
 pub peer_index-returns-clause-from_peer : goal.peer_index-returns-clause-from_peer-goal
 peer_index-returns-clause-from_peer it k is =
@@ -83,9 +97,19 @@ encode_wr_id-returns-clause-injective it id is = wr-id-roundtrip it.args.slot it
 pub encode_wr_id-returns-clause-no_crossed_tags : goal.encode_wr_id-returns-clause-no_crossed_tags-goal
 encode_wr_id-returns-clause-no_crossed_tags it s1 s2 q1 q2 id is1 is2 = wr-id-injective s1 s2 q1 q2 id is1 is2
 
+pub slot_reuse_safe-returns-clause-tp3_always_credit : goal.slot_reuse_safe-returns-clause-tp3_always_credit-goal
+slot_reuse_safe-returns-clause-tp3_always_credit it w3 =
+    subst (λ w. uses_rx_credit w it.args.op it.args.peer_bytes 524288 ≡ true) (sym w3)
+      (tp3-always-credit it.args.op it.args.peer_bytes)
+
+pub slot_reuse_safe-returns-clause-rooted_always_credit : goal.slot_reuse_safe-returns-clause-rooted_always_credit-goal
+slot_reuse_safe-returns-clause-rooted_always_credit it is_r =
+    rooted-always-credit it.args.world it.args.op it.args.peer_bytes it.requires.valid.0 it.requires.valid.1 is_r
+
 pub slot_reuse_safe-returns-clause-no_overwrite_unread : goal.slot_reuse_safe-returns-clause-no_overwrite_unread-goal
-slot_reuse_safe-returns-clause-no_overwrite_unread it =
-    no-overwrite-unread it.args.world it.requires.valid.0 it.requires.valid.1
+slot_reuse_safe-returns-clause-no_overwrite_unread it phased credit rooted from to seq vs eq_c =
+    no-overwrite-by-policy it.args.world phased credit rooted vs from to seq
+      (uses_rx_credit it.args.world it.args.op it.args.peer_bytes 524288) eq_c
 
 pub slot_reuse_safe-returns-clause-rounds_disjoint : goal.slot_reuse_safe-returns-clause-rounds_disjoint-goal
 slot_reuse_safe-returns-clause-rounds_disjoint it = rounds-disjoint
@@ -104,17 +128,32 @@ pub commit_or_abort-returns-clause-commits_iff_clean : goal.commit_or_abort-retu
 commit_or_abort-returns-clause-commits_iff_clean it =
     commits-iff-clean it.args.fault it.args.all_arrived it.args.seq_matched it.args.prev_epoch it.args.seq
 
+pub close_cap_deps-returns-clause-rule1_ring_direct : goal.close_cap_deps-returns-clause-rule1_ring_direct-goal
+close_cap_deps-returns-clause-rule1_ring_direct it = close-rule1 it.args.f it.args.max_elems
+
+pub close_cap_deps-returns-clause-rule2_zero_copy : goal.close_cap_deps-returns-clause-rule2_zero_copy-goal
+close_cap_deps-returns-clause-rule2_zero_copy it = close-rule2 it.args.f it.args.max_elems
+
+pub close_cap_deps-returns-clause-rule3_wormhole : goal.close_cap_deps-returns-clause-rule3_wormhole-goal
+close_cap_deps-returns-clause-rule3_wormhole it = close-rule3 it.args.f it.args.max_elems
+
+pub close_cap_deps-returns-clause-rule4_sp_prefill : goal.close_cap_deps-returns-clause-rule4_sp_prefill-goal
+close_cap_deps-returns-clause-rule4_sp_prefill it = close-rule4 it.args.f it.args.max_elems
+
+pub close_cap_deps-returns-clause-rule5_prefill_rs : goal.close_cap_deps-returns-clause-rule5_prefill_rs-goal
+close_cap_deps-returns-clause-rule5_prefill_rs it = close-rule5 it.args.f it.args.max_elems
+
 pub agree_pair-returns-clause-fail_closed : goal.agree_pair-returns-clause-fail_closed-goal
 agree_pair-returns-clause-fail_closed it =
-    agree-fail-closed it.args.magic_ok it.args.world_ok it.args.checksum_ok
-      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b
+    agree-fail-closed it.args.magic_ok it.args.world_ok it.args.checksum_ok it.args.flags_valid
+      it.args.a it.args.b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b
 
 pub agree_pair-returns-clause-agreed_bounds : goal.agree_pair-returns-clause-agreed_bounds-goal
 agree_pair-returns-clause-agreed_bounds it f m t =
-    agree-bounds it.args.magic_ok it.args.world_ok it.args.checksum_ok
-      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b f m t
+    agree-bounds it.args.magic_ok it.args.world_ok it.args.checksum_ok it.args.flags_valid
+      it.args.a it.args.b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b f m t
 
-pub agree_pair-returns-clause-dependency_closed : goal.agree_pair-returns-clause-dependency_closed-goal
-agree_pair-returns-clause-dependency_closed it f m t =
-    agree-dependency-closed it.args.magic_ok it.args.world_ok it.args.checksum_ok
-      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b f m t
+pub agree_pair-returns-clause-commutative : goal.agree_pair-returns-clause-commutative-goal
+agree_pair-returns-clause-commutative it =
+    agree-commutative it.args.magic_ok it.args.world_ok it.args.checksum_ok it.args.flags_valid
+      it.args.a it.args.b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b
