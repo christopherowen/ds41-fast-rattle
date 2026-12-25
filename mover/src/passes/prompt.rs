@@ -86,6 +86,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         on.side.join(on.stream)?;
         on.stream.finish()?;
         on.ring.check()?;
+        layers.long.check()?;
         engram.end()?;
         return Ok(Answer::Tokens(Vec::new()));
     }
@@ -116,6 +117,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     }
     on.stream.finish()?;
     on.ring.check()?;
+    layers.long.check()?;
     let tokens = if compared {
         vec![head::token(&head::best(head.sent_gathered()?, weights.rank))]
     } else {

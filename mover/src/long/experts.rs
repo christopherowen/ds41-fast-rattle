@@ -216,6 +216,7 @@ impl Long {
                 &*stream.read(&self.packets[1], ..bytes(b))?.of()?,
                 &mut *to_a.of()?,
                 &mut *to_b.of()?,
+                &*self.broken()?,
                 of_a,
                 of_b,
                 words,

@@ -5,11 +5,11 @@
 
 use crate::unknown;
 use cuda_core::DeviceCopy;
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::put;
+use ds41_common::{are_experts, put};
 
 const EXPERTS: usize = 384;
 const PARTS: usize = 48;
@@ -187,8 +187,20 @@ macro_rules! list_work {
     }};
 }
 
+/// If the six experts at `$ids` of `$from` can be a token's.
+macro_rules! are_fine {
+    ($from:ident, $ids:expr) => {{
+        let ids: usize = $ids;
+        are_experts($from[ids], $from[ids + 1], $from[ids + 2], $from[ids + 3], $from[ids + 4], $from[ids + 5])
+    }};
+}
+
 /// A kernel that counts the pairs of each expert, and one that puts them in their places, for some parts of a chunk.
 /// They have no proof, since Lean takes over a minute for one part alone.
+///
+/// After a fault of the ring, a part can have old bytes. The C++ leaves out what is no expert, and then a kernel after
+/// these waits for good for the token's missing pair. Here a token whose experts can't be a token's gets the first six
+/// and weights of zero. The kernel that counts says so in `bad`, with the token's number in its part plus one.
 macro_rules! sort_pairs {
     ($module:ident, $count:ident, $place:ident, $(
         ($from:ident, $weight:ident, $pairs:ident, $first:ident, $to:ident, $at:ident, $local:ident)
@@ -204,10 +216,11 @@ macro_rules! sort_pairs {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                $($to.len() == 18432,)+
+                $($to.len() == 18432,)+ bad.len() == 1,
             ))]
             pub fn $count(
-                $($from: &[u32],)+ $(mut $to: DisjointSlice<u32>,)+ $($pairs: u32,)+ row: u32, word: u32,
+                $($from: &[u32],)+ $(mut $to: DisjointSlice<u32>,)+ bad: &[SystemAtomicU32], $($pairs: u32,)+ row: u32,
+                word: u32,
             ) {
                 $(static mut $local: SharedArray<BlockAtomicU32, EXPERTS> = SharedArray::UNINIT;)+
                 let _ = launch;
@@ -228,11 +241,14 @@ macro_rules! sort_pairs {
                     let mut pair = part as u32 * share + lane as u32;
                     let past = (part as u32 * share + share).min($pairs);
                     while pair < past {
-                        let of = pair as usize / PER_TOKEN * row as usize + pair as usize % PER_TOKEN;
-                        let expert = $from[of + word as usize] as usize;
-                        if expert < EXPERTS {
-                            unsafe { $local[expert].fetch_add(1, Relaxed) };
+                        let (token, slot) = (pair as usize / PER_TOKEN, pair as usize % PER_TOKEN);
+                        let ids = token * row as usize + word as usize;
+                        let fine = are_fine!($from, ids);
+                        if !fine && slot == 0 {
+                            bad[0].store(token as u32 + 1, Relaxed);
                         }
+                        let expert = if fine { $from[ids + slot] as usize } else { slot };
+                        unsafe { $local[expert].fetch_add(1, Relaxed) };
                         pair += 256;
                     }
                 })+
@@ -283,13 +299,12 @@ macro_rules! sort_pairs {
                         let token = pair / PER_TOKEN as u32;
                         let slot = pair % PER_TOKEN as u32;
                         let of = token as usize * row as usize + slot as usize;
-                        let expert = $from[of + word as usize] as usize;
-                        if expert < EXPERTS {
-                            let to = unsafe { $local[expert].fetch_add(1, Relaxed) } as usize;
-                            put!(tokens, to, $first + token);
-                            put!(weights, to, $weight[of + weight_word as usize]);
-                            put!(slots, to, slot as u8);
-                        }
+                        let fine = are_fine!($from, of - slot as usize + word as usize);
+                        let expert = if fine { $from[of + word as usize] as usize } else { slot as usize };
+                        let to = unsafe { $local[expert].fetch_add(1, Relaxed) } as usize;
+                        put!(tokens, to, $first + token);
+                        put!(weights, to, if fine { $weight[of + weight_word as usize] } else { 0 });
+                        put!(slots, to, slot as u8);
                         pair += 256;
                     }
                 })+
