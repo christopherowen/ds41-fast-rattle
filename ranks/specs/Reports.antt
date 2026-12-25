@@ -12,7 +12,7 @@ from Rattle.links.specs.Talk use Looks
 from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links
 from Rattle.orders.specs use Sized, announced, answer_fits, answer_message
 from Rattle.orders.types use Answer, Order
-from Rattle.pipes.specs use Asking, Given, Took
+from Rattle.pipes.specs use Available, Given, Took
 from Rattle.ranks.types use guide-Gave as Gave, guide-Guide as Guide, guide-Now as Now
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use bytes
@@ -131,7 +131,7 @@ is_map _ = false
 
 -- Only for a `Map` it asks how much memory there is.
 abbrev pub Asks : (maps : Bool) (available : Option ℕ) (before after : List Exchange) → Type 0
-Asks true _ before after = Asking before after
+Asks true available before after = Available before after available
 Asks false available before after = (available ≡ none) × (before ≡ after)
 
 pub record Gives (order : Order) (most grace : ℕ) (old new : Guide) (before after : List Exchange) (result : Gave)

@@ -1,9 +1,11 @@
 -- What goes through a mover's pipes, call by call.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.crew.specs.Memory use available_in
 from Rattle.std.specs.System.Io use Exchange, GivesUp, Reads, WritesOn, bytes_read, count_of
 from Rattle.std.specs.System.Linux use Appends, request
 from RattleGenerated.Prelude use cond
+from RattleIntegers.Integer use pos
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -34,3 +36,17 @@ pub data Asking (before : List Exchange) : (now : List Exchange) → Type 0 wher
   opened : {now : List Exchange} (call : Exchange) → Asking before now → call.request.name ≡ "openat" → Asking before (now ++ [ call ])
   has_read : {now after : List Exchange} (file size : ℕ) → Asking before now → Reads file size now after → Asking before after
   closed : {now : List Exchange} (call : Exchange) → Asking before now → call.request.name ≡ "close" → Asking before (now ++ [ call ])
+
+-- The file's name, as Linux wants it.
+abbrev pub about_memory : List ℕ
+about_memory = [ 47, 112, 114, 111, 99, 47, 109, 101, 109, 105, 110, 102, 111, 0 ]
+
+-- What is available is what the first 4096 bytes of `/proc/meminfo` say. Nothing is known only if they don't say it, or if Linux
+-- has no such file.
+pub data Available (before : List Exchange) : (after : List Exchange) → Option ℕ → Type 0 where
+  no_file : {after : List Exchange} (opening : Appends (request "openat" [ 4294967196, 524544, 0 ] [ about_memory ]) before after)
+      → ((file : ℕ) → opening.call.result ≡ pos file → 2147483647 < file) → Available before after none
+  says : {opened read after : List Exchange} (file : ℕ)
+      (opening : Appends (request "openat" [ 4294967196, 524544, 0 ] [ about_memory ]) before opened) → opening.call.result ≡ pos file
+      → (text : Reads file 4096 opened read) → Appends (request "close" [ file ] []) read after
+      → Available before after (available_in (bytes_read text.call))

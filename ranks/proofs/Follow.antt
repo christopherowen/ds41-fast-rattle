@@ -12,7 +12,7 @@ from Rattle.crew.specs.Follower use answers_in, needs_memory
 from Rattle.crew.specs.Reply use reply_words
 from Rattle.crew.types use
     follower-Follower as Follower, follower-Phase as Phase, inbox-Fed as Fed, inbox-Inbox as Inbox, reply-Reply as Reply
-from Rattle.pipes.specs use Asking, Given, Took
+from Rattle.pipes.specs use Available, Given, Took
 from Rattle.pipes.types use Pipes
 use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Follow use
@@ -102,17 +102,17 @@ follow-from_mover-available-always it =
 
 pub follow-from_mover-after-always : goal.follow-from_mover-after-always-goal
 follow-from_mover-after-always it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     own_steps λ _ calls. silent_then quiet calls
 
 pub follow-from_mover-reply-always : goal.follow-from_mover-reply-always-goal
 follow-from_mover-reply-always it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     own_steps λ _ calls. silent_then (silent_then quiet (after_is_silent it.after.ensures.io)) (timely_is_silent calls)
 
 pub follow-from_mover-returns-then-not-reply : goal.follow-from_mover-returns-then-not-reply-goal
 follow-from_mover-returns-then-not-reply it =
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record { rank = says_rank _ it.reply.ensures.io; first = λ _. never refl };
       io = (was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
@@ -121,7 +121,7 @@ follow-from_mover-returns-then-not-reply it =
           (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
             (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
               it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
-          it.available.ensures.io it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
           (it.end-follower ∙ it.answered-reply.ensures.value.1) (sym (ap (λ sent. after_reply sent it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1) it.if-not-reply.is)));
     }
 
@@ -130,7 +130,7 @@ follow-from_mover-returns-then-not-is_over it =
     let sent_all = ap (λ sent. after_reply sent it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1) it.if-not-reply.is in
     let phase = ap (λ (me : Follower). me.phase) it.answered-reply.ensures.value.1 in
     let going : (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 ≡ Phase.Ended → ⊥ = λ over. absurd (cc only (it.is_over.ensures.value.1 (phase ∙ over), it.if-not-is_over.is)) in
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record {
         rank = says_rank _ it.reply.ensures.io;
@@ -145,7 +145,7 @@ follow-from_mover-returns-then-not-is_over it =
           (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
             (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
               it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
-          it.available.ensures.io it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
           (it.end-follower ∙ it.answered-reply.ensures.value.1) (elim it.if-only_first.branch [
             | inl way ↦ way.value-is ∙ sym (sent_all ∙ goes_on_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 going ∙ ap (λ only_first. cond only_first (some End.Loaded) none) way.if-only_first.is)
             | inr way ↦ way.value-is ∙ sym (sent_all ∙ goes_on_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 going ∙ ap (λ only_first. cond only_first (some End.Loaded) none) way.if-only_first.is)
@@ -158,7 +158,7 @@ follow-from_mover-returns it =
     let phase = ap (λ (me : Follower). me.phase) it.answered-reply.ensures.value.1 in
     let over : (answers_in it.args.follower.old.phase it.in-Answer.field-0).1 ≡ Phase.Ended = sym phase ∙ it.is_over.ensures.value.0 it.if-not-is_over.is in
     let did = ap (λ (reply : Reply). reply.did) it.answered-reply.ensures.value.0 in
-    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io.0) in
     record {
       plain = record {
         rank = says_rank _ it.reply.ensures.io;
@@ -173,7 +173,7 @@ follow-from_mover-returns it =
           (subst (λ fed. Speaks it.args.pipes.answers it.args.inbox.old.bytes it.args.inbox.new.bytes it.io.old it.take-piece.io (some fed)) it.in-Answer.is
             (speaks_so it.feed.result (subst (Took it.args.pipes.answers it.io.old it.take-piece.io) it.in-Some.is it.take-piece.ensures.io)
               it.as_slice.ensures.value it.feed.ensures.an_answer it.feed.ensures.each_answer it.feed.ensures.more it.feed.ensures.half))
-          it.available.ensures.io it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
+          it.available.ensures.io.1 it.after.ensures.io it.answered-reply.ensures.value.0 it.encode.ensures.value it.reply.ensures.io
           (it.end-follower ∙ it.answered-reply.ensures.value.1) (elim it.match-did.branch [
             | inl way ↦ way.value-is ∙ sym (sent_all ∙ ends_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 over ∙ ap (λ did. some (ends_with did)) (sym did ∙ way.in-Done.is))
             | inr way ↦ way.value-is ∙ sym (sent_all ∙ ends_after it.args.only_first (answers_in it.args.follower.old.phase it.in-Answer.field-0).0 over ∙ ap (λ did. some (ends_with did)) (sym did) ∙ elim way.in_default.is [
@@ -237,7 +237,7 @@ pub follow-from_leader-give-always : goal.follow-from_leader-give-always-goal
 follow-from_leader-give-always it =
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     let meets = takes_meets it.take.result it.take.ensures.either in
@@ -249,7 +249,7 @@ pub follow-from_leader-after-in-Say-always : goal.follow-from_leader-after-in-Sa
 follow-from_leader-after-in-Say-always it =
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     own_steps λ _ calls. still_passed it.args.follower.old (silent_then (silent_then quiet asked) calls)
@@ -258,7 +258,7 @@ pub follow-from_leader-reply-always : goal.follow-from_leader-reply-always-goal
 follow-from_leader-reply-always it =
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     own_steps λ _ calls. still_passed it.args.follower.old
@@ -271,7 +271,7 @@ follow-from_leader-returns it =
     let file = it.args.pipes.orders in
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.next.ensures.io) in
     let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
-      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
     ] in
     let until_then = silent_then quiet asked in
@@ -282,7 +282,8 @@ follow-from_leader-returns it =
     let same_words : it.needs_memory.result ≡ needs_memory words = it.needs_memory.ensures.value ∙ ap needs_memory it.as_slice.ensures.value in
     let asks : Asks (needs_memory words) it.if-needs_memory.available it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
       | inl way ↦ subst (λ needs. Asks needs it.if-needs_memory.available it.next.io it.if-needs_memory.io) (sym way.if-needs_memory.is ∙ same_words)
-          (subst (Asking it.next.io) (sym way.io-is) way.available-available.ensures.io)
+          (subst (λ io. Available it.next.io io it.if-needs_memory.available) (sym way.io-is)
+            (subst (Available it.next.io way.available-available.io) (sym way.available-is) way.available-available.ensures.io.1))
       | inr way ↦ subst (λ needs. Asks needs it.if-needs_memory.available it.next.io it.if-needs_memory.io) (sym way.if-needs_memory.is ∙ same_words)
           (way.available-is, sym way.io-is)
     ] in

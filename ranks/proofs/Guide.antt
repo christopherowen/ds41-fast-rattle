@@ -15,7 +15,7 @@ from Rattle.links.specs.Silent use Silent, comes_is_silent, passes_is_silent, si
 from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links, wait-Interest as Interest
 from Rattle.orders.specs use message_fits, message_words, suits
 from Rattle.orders.types use Answer, Order
-from Rattle.pipes.specs use Asking, Given, Took
+from Rattle.pipes.specs use Available, Given, Took
 from Rattle.pipes.types use Pipes
 use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Guide use
@@ -200,7 +200,7 @@ guide-impl-Guide-give-invariant_of-self it =
 pub guide-impl-Guide-give-send-always : goal.guide-impl-Guide-give-send-always-goal
 guide-impl-Guide-give-send-always it =
     let asked : Silent it.io.old it.match-order.io = elim it.match-order.branch [
-      | inl way ↦ subst (Silent it.io.old) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.io.old) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.io.old) (sym way.io-is) (nothing_done it.io.old)
     ] in
     let (is, stands) = it.give.ensures.value in
@@ -226,14 +226,15 @@ guide-impl-Guide-give-returns it =
     let old = it.args.self.old in
     let new = it.args.self.new in
     let asked : Silent it.io.old it.match-order.io = elim it.match-order.branch [
-      | inl way ↦ subst (Silent it.io.old) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inl way ↦ subst (Silent it.io.old) (sym way.io-is) (asking_is_silent way.available-available.ensures.io.0)
       | inr way ↦ subst (Silent it.io.old) (sym way.io-is) (nothing_done it.io.old)
     ] in
     let (is, stands) = it.give.ensures.value in
     let available = it.match-order.available in
     let asks : Asks (is_map it.args.order) available it.io.old it.match-order.io = elim it.match-order.branch [
       | inl way ↦ subst (λ maps. Asks maps available it.io.old it.match-order.io) (sym (ap is_map way.in-Map.is))
-          (subst (Asking it.io.old) (sym way.io-is) way.available-available.ensures.io)
+          (subst (λ io. Available it.io.old io available) (sym way.io-is)
+            (subst (Available it.io.old way.available-available.io) (sym way.available-is) way.available-available.ensures.io.1))
       | inr way ↦
           let other : is_map it.args.order ≡ false = grind (way.in_default.is) in
           subst (λ maps. Asks maps available it.io.old it.match-order.io) (sym other) (way.available-is, sym way.io-is)

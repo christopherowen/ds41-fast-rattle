@@ -143,9 +143,9 @@
 =>
             Sent::Wrong => Gave::Full,
 ----
-            if there[rank] {
+            rank += 1;
 =>
-            if there[rank] && rank != 1 {
+            rank += 2;
 ----
             News::Failed(rank) => Now::Failed(rank),
 =>

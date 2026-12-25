@@ -11,7 +11,7 @@ from Rattle.links.specs.Wait use Readies
 from Rattle.links.types use relay-Next as Next, star-Links as Links, wait-Interest as Interest
 from Rattle.orders.specs use message_fits, message_words
 from Rattle.orders.types use Answer, Order
-from Rattle.pipes.specs use Asking, Given
+from Rattle.pipes.specs use Available, Given
 from Rattle.pipes.types use Pipes
 from Rattle.ranks.specs.Reports use After, Asks, Speaks
 from Rattle.ranks.types use follow-End as End
@@ -48,7 +48,7 @@ pub record Replies (answer : Answer) (limit : ℕ) (only_first : Bool) (old new 
     (result : Option End) : Type 0 where
   pub available : Option ℕ
   pub asked : List Exchange
-  pub asks : Asking before asked
+  pub asks : Available before asked available
   pub deadline : ℕ
   pub ready : List Exchange
   pub until : After limit asked ready deadline
@@ -180,7 +180,7 @@ ends_after only_first did is = ap (after_reply true only_first did) is
 
 mod _ {answers limit : ℕ} {only_first : Bool} {old new : Stand} {before read asked ready after : List Exchange} {answer : Answer}
     {available : Option ℕ} {deadline : ℕ} {sent : Bool} {reply : Reply} {words : List ℕ} {result : Option End} where
-  pub has_answered : Speaks answers old.had new.had before read (some (Fed.Answer answer)) → Asking read asked
+  pub has_answered : Speaks answers old.had new.had before read (some (Fed.Answer answer)) → Available read asked available
       → After limit asked ready deadline
       → reply ≡ record { did = (answers_in old.me.phase answer).0; available = in_mib available } → words ≡ reply_words reply
       → Says deadline 9 words old.links new.links ready after sent
