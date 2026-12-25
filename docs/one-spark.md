@@ -17,14 +17,15 @@ and the processor.
 - If others use the Sparks too, this one has to be yours first, by the rules that they have for that.
 - Nobody may measure anything there meanwhile. The first test uses the GPU for seconds and little memory, and the second
   one for a minute or so and 3 GB. The third one takes nearly all memory, so the engine that is there now has to be
-  stopped for it. The fourth one takes 6 GB and the GPU for a minute or so, and the last one only the disk.
+  stopped for it. The fourth one takes 6 GB and the GPU for a minute or so, and the fifth one only the disk. The last one
+  needs real weights, the GPU for itself, and as much memory as the third one.
 - Nothing is installed or changed. All files go into `~/ds41-run`, and removing that folder undoes everything.
 
 ## 1. The files
 
 | File | From | Size |
 | :--- | :--- | ---: |
-| `mover`, `bells` | `tools/mover-arm64.sh`, step `mover`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
+| `mover`, `bells`, `both_ways` | `tools/mover-arm64.sh`, step `mover`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
 | `try_kernels.py`, `try_one.py` | `tests/` | |
 | `fake_pack.py` | `tests/trace/` | |
 | `rows/` | `tools/mover-arm64.sh`, step `rows` | 23 MB |
@@ -312,6 +313,25 @@ ended with 0
 
 It can't say whether a file belongs to this rank if it has no header. For that, compare its `sha256sum` with
 `engram_manifest.json` once.
+
+## 7. Are the packed weights right on the GPU, and quicker?
+
+This needs the real pack of one rank, any of them, and nobody else on the GPU or in memory. For passes of up to 16 rows,
+ds41-fast has kernels that read packed weights. It takes the plain ones instead for a matrix in which eight rows have too
+many rare exponents, and with the real weights that is so for 15 to 17 matrices of each rank. The mover keeps them packed.
+`both_ways` launches both kinds of kernels with the real matrices, and compares every byte of what they make:
+
+```sh
+./both_ways rank0.ds41; echo "ended with $?"             # `--rounds 0` leaves out the times
+```
+
+- The last line has to be `PASS`. With `FAIL` no engine may start with this pack, since its numbers would be wrong.
+- It also says how much shared memory a processor of the GPU has, how many blocks run there at once, and how long both
+  ways take. The packed one should be quicker, since it reads less memory. If it isn't, the results are right all the same.
+- It only reads the pack.
+
+It hasn't run on a Spark yet. Without a GPU, with an interpreter for the kernels, it was right for the three real matrices
+with the most rare exponents.
 
 ## Afterwards
 
