@@ -16,9 +16,8 @@ WORD = re.compile(rf'{NAME}(?:\.[xyzw])?')
 KEEPS = {'mov': (1,), 'cvta': (1,), 'add': (1, 2), 'sub': (1,), 'addc': (1, 2), 'mad': (3,), 'selp': (1, 2), 'or': (1, 2), 'and': (1,), 'cvt': (1,), 'min': (1, 2),
          'max': (1, 2), 'shfl': (1,), 'xor': (1, 2), 'lea': (1, 2, 3)}
 
-# Kernels in which it takes one array for another, the arrays by their size, and why.
-NARROW = 'three addresses lie side by side in one struct, and it takes them for one: the copies of 16 bytes only go to the array of `Quad`s'
-KNOWN = {name: ((1024, 16), NARROW) for name in ('project_groups_narrow', 'project_shared_narrow', 'project_twice_narrow')}
+# Kernels in which it takes one array for another: the sizes of the arrays, and why. There is none now.
+KNOWN = {}
 
 
 def operands(text):
@@ -69,6 +68,7 @@ def look(module, args, body, tell=False):
     made = collections.defaultdict(list)
     kept, taken = collections.defaultdict(set), collections.defaultdict(set)  # what is stored through an address, and what is read there
     for name in arrays: comes[name].add(('array', name))
+    for name, at in names.items(): comes[name].add(('argument', at))  # an argument's own address, from which it is read through a register
     # Arguments hold addresses, and what is read through these may be one too.
     for line in body.replace('{\n', '\n').split(';'):
         line = line.strip()
