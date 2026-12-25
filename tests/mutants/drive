@@ -119,7 +119,7 @@ token == IMAGE
 ----
             if !self.others.owes(slab, size) && stepper.take_slab(slab) {
 =>
-            if stepper.take_slab(slab) {
+            if !self.others.owes(0, size) && stepper.take_slab(slab) {
 ----
             if !self.others.owes(slab, size) && stepper.take_slab(slab) {
 =>
