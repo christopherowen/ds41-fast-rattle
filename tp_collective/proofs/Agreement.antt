@@ -12,7 +12,7 @@ from Rattle.tp_collective.types use CapFlags
 from RattleGenerated.Prelude use None, Some
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
-from std.Path use ap, refl, ◌≡◌
+from std.Path use ap, refl, subst, ◌≡◌
 
 -- ## Sticky First-Fault Latching
 
@@ -101,8 +101,60 @@ bool-and-comm false true = refl
 bool-and-comm true false = refl
 bool-and-comm true true = refl
 
+ap-bool : {B : Type 0} {f g : Bool → B} {x y : Bool} → f ≡ g → x ≡ y → f x ≡ g y
+ap-bool {f = f} {x = x} {y = y} fg xy = subst (λ h. f x ≡ h y) fg (ap f xy)
+
+mk-cap : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool
+    → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → CapFlags
+mk-cap f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 = record {
+    ring_direct = f0;
+    decode_rsag = f1;
+    bf16_ag = f2;
+    rsbal = f3;
+    rabenseifner = f4;
+    sp_prefill = f5;
+    sp_w2_overlap = f6;
+    ring_zero_copy = f7;
+    ring_prefill_rs = f8;
+    ring_decode_ag = f9;
+    dspark_ring = f10;
+    cdfp16_rs = f11;
+    wormhole_roce = f12;
+    w2_direct_mr_cdfp16 = f13;
+    rdma_ctrl = f14;
+    lpt_wormhole_2w = f15;
+    vision_roce_bcast = f16;
+    ring4_paired_rs = f17;
+    tp2_combine_tx = f18;
+    tp3_moe_2wave = f19;
+}
+
 join-comm : (a b : CapFlags) → join_cap_flags a b ≡ join_cap_flags b a
-join-comm a b = grind
+join-comm a b =
+    ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+      (ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+        (ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+          (ap-bool (ap-bool (ap-bool (ap-bool
+            (ap mk-cap (bool-and-comm a.ring_direct b.ring_direct))
+            (bool-and-comm a.decode_rsag b.decode_rsag))
+            (bool-and-comm a.bf16_ag b.bf16_ag))
+            (bool-and-comm a.rsbal b.rsbal))
+            (bool-and-comm a.rabenseifner b.rabenseifner))
+            (bool-and-comm a.sp_prefill b.sp_prefill))
+            (bool-and-comm a.sp_w2_overlap b.sp_w2_overlap))
+            (bool-and-comm a.ring_zero_copy b.ring_zero_copy))
+            (bool-and-comm a.ring_prefill_rs b.ring_prefill_rs))
+            (bool-and-comm a.ring_decode_ag b.ring_decode_ag))
+            (bool-and-comm a.dspark_ring b.dspark_ring))
+            (bool-and-comm a.cdfp16_rs b.cdfp16_rs))
+            (bool-and-comm a.wormhole_roce b.wormhole_roce))
+            (bool-and-comm a.w2_direct_mr_cdfp16 b.w2_direct_mr_cdfp16))
+            (bool-and-comm a.rdma_ctrl b.rdma_ctrl))
+            (bool-and-comm a.lpt_wormhole_2w b.lpt_wormhole_2w))
+            (bool-and-comm a.vision_roce_bcast b.vision_roce_bcast))
+            (bool-and-comm a.ring4_paired_rs b.ring4_paired_rs))
+            (bool-and-comm a.tp2_combine_tx b.tp2_combine_tx))
+            (bool-and-comm a.tp3_moe_2wave b.tp3_moe_2wave)
 
 pub agree-commutative : (m_ok w_ok c_ok f_ok : Bool) (a b : CapFlags) (ma mb ta tb : ℕ)
     → agree_caps m_ok w_ok c_ok f_ok a b ma mb ta tb ≡ agree_caps m_ok w_ok c_ok f_ok b a mb ma tb ta
