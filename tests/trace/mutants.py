@@ -13,7 +13,8 @@ programs, script = {"mover-disk": (["disk_run"], "disk/run.py"), "mover-ring": (
     "mover": (["mover", "ringed", "traced"], "four.py")}[crate]
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
     "mover-ring": ["library cables", "ported 12 1", "same 2 1", "apart 6 1", "broken 30 1", "ported 12 1 cables",
-        "same 2 1 cables", "maps.py 20000", "broken 27 1 cables", "late 32 0 cables", "late 8 0"],
+        "same 2 1 cables", "maps.py 20000", "broken 27 1 cables", "late 32 0 cables", "late 8 0",
+        "behind 8 1 cables", "behind 4 1", "after 4 0 cables", "after 4 0", "lost 12 1 cables"],
     "mover": ["start 2", "misfit", "exam"]}[crate]
 how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
 tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]

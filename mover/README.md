@@ -313,8 +313,8 @@ stand-ins until one fails. A bug counts as caught only then. With the code of 15
 | Crate | Caught | When |
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
-| `mover-ring` | runs now, 44 bugs | |
-| `mover` | not run yet, 29 bugs | |
+| `mover-ring` | 40 of 44 | 25 December 2026 |
+| `mover` | runs now, 29 bugs | |
 
 These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
