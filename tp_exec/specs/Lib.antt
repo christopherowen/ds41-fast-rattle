@@ -6,8 +6,9 @@
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.types use ChunkSpan, VerifyReason, VerifyStep, End, Fault, Length
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ⊥, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
 from native.List use get_elem?, get_or, take
+from std.Logic use ◌⊎◌
 
 -- ## Target model & K=0 greedy reference
 
@@ -172,12 +173,16 @@ abbrev pub graph_eligible : ℕ → Bool → Bool → Bool → Bool
 graph_eligible world gpu_direct resident_hit doorbell_cold =
     (leb 1 world && leb world 4) && (eqb world 1 || gpu_direct) && (resident_hit || doorbell_cold)
 
-abbrev pub subpasses : ℕ → ℕ → ℕ → List ChunkSpan
-subpasses start end max_per =
+abbrev pub subpasses_go : ℕ → ℕ → ℕ → ℕ → List ChunkSpan
+subpasses_go zero _ _ _ = []
+subpasses_go (suc fuel) start end max_per =
     cond (leb end start || eqb max_per 0) [] (
         let len = min (end - start) max_per in
-        record { start = start; len = len; } ∷ subpasses (start + len) end max_per
+        record { start = start; len = len; } ∷ subpasses_go fuel (start + len) end max_per
     )
+
+abbrev pub subpasses : ℕ → ℕ → ℕ → List ChunkSpan
+subpasses start end max_per = subpasses_go (end - start) start end max_per
 
 abbrev pub CoversRange : ℕ → ℕ → ℕ → List ChunkSpan → Type 0
 CoversRange start end _ [] = start ≡ end
