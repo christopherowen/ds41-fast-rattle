@@ -422,7 +422,7 @@ mover/target/release/both_ways PACK                     # `--rounds 0` leaves ou
 
 On the Sparks it passed with the real packs of all four ranks: 51 matrices and 204 products both ways on each, 0 differ.
 These are the times of a product with those of rank 2, in us, the middle one of 40 rounds. Those of the other ranks are
-the same to within 0.9 us:
+the same to within 1 us:
 
 | Matrices | Way | 1 row | 8 rows | 9 rows | 16 rows |
 | :--- | :--- | ---: | ---: | ---: | ---: |
