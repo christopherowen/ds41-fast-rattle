@@ -7,6 +7,12 @@ use cuda_device::grid::dependency;
 /// A row of the model.
 pub const HIDDEN: usize = 5120;
 
+/// What shared memory has to start at a multiple of, if a kernel copies boxes of a tensor map there: 1024 for boxes whose
+/// rows have 128 bytes, 512 with 64 bytes, and 256 with 32. Below that, the bits of an address decide where a piece of 16
+/// bytes of a box goes, and the kernels load from there. This is the largest of the three, for all of them. ptxas starts
+/// shared memory at 1024 also where less is declared, but promises it nowhere.
+pub const BOXES: usize = 1024;
+
 /// Four words that the GPU loads and stores at once, which it does only for elements aligned to 16 bytes.
 /// Lean takes a kernel that copies or writes a whole one. One that reads a field looks to it like a cast, so
 /// the kernels that do take `u128`.

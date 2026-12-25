@@ -88,9 +88,10 @@ def look(module, args, body, tell=False):
                 continue
             width = 16 if kind == 'ldmatrix' else width_of(parts)
             places = [x for x in its if x.startswith('[')]; widths = [width] * len(places)
-            # An asynchronous copy takes 4, 8 or 16 bytes at once. One in bulk needs both ends at 16, and tiles of tensors at 128, beside a barrier.
+            # An asynchronous copy takes 4, 8 or 16 bytes at once. One in bulk needs both ends at 16, beside a barrier. A box of a
+            # tensor map lies as the bits of its address below 1024 say, if its rows have 128 bytes. With shorter rows less would do.
             if kind == 'cp' and 'bulk' in parts:
-                if 'tensor' in parts: places, widths = [places[0], places[-1]], [128, 8]
+                if 'tensor' in parts: places, widths = [places[0], places[-1]], [1024, 8]
                 else: widths = [16, 16, 8]
             elif kind == 'cp': widths = [int(next((x for x in its if x in ('4', '8', '16')), width))] * 2
             elif kind == 'mbarrier': widths = [8]

@@ -16,7 +16,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{HIDDEN, Quad};
+use ds41_common::{BOXES, HIDDEN, Quad};
 
 /// Rows that a task counts by, and columns of a block.
 const TILE: i32 = 96;
@@ -235,7 +235,7 @@ macro_rules! up {
                     hint_map(w1);
                     hint_map(w3);
                 }
-                let room = DynamicSharedArray::<Room<$rows>, 128>::get();
+                let room = DynamicSharedArray::<Room<$rows>, BOXES>::get();
                 let bars = unsafe { &raw mut (*room).bars as *mut Barrier };
                 if thread == 0 {
                     unsafe {
@@ -453,7 +453,7 @@ pub mod up_team {
         }
         let thread = thread::threadIdx_x() as usize;
         let width = width as usize;
-        let room = DynamicSharedArray::<TeamRoom, 128>::get();
+        let room = DynamicSharedArray::<TeamRoom, BOXES>::get();
         let weights_full = unsafe { &raw mut (*room).weights_full as *mut Barrier };
         let x_full = unsafe { &raw mut (*room).x_full as *mut Barrier };
         let empty = unsafe { &raw mut (*room).empty as *mut Barrier };

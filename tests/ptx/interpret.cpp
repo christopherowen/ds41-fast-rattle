@@ -177,7 +177,7 @@ struct Program {
     // Keep each lane's host base aligned for atomic accesses without expanding PTX bounds.
     u64 local_stride() const { return (local_bytes + 15) / 16 * 16; }
     string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants;
-    std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0; int reqntid[3] = {0, 0, 0};
+    std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0, grain = 4; int reqntid[3] = {0, 0, 0};
     std::map<string, u64> shared_at;
 };
 
@@ -369,6 +369,7 @@ struct Compiler {
         if (v.open) { open_align = std::max(open_align, v.align); return p.shared_at[name] = ~0ull; }  // after all others, see finish
         u64 align = v.align;
         for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = n;
+        if (m.unlucky) p.grain = std::min(p.grain, align);  // arrays may begin in the middle of a word now
         u64 at = aligned(p.shared_bytes, align, m.unlucky); p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
     u64 open_align = 1;
@@ -785,9 +786,9 @@ struct Run {
         const size_t all = b.warps.size(); const u32* known = &b.known[w.id * all]; u64 me = mark(b, w);
         auto race = [&](int its, const char* what, u64 k) { string of = " block " + std::to_string(b.index) + " warp "; note_race(i, "race:" + of + std::to_string(w.id) + " lane " + std::to_string(lane) + (write ? " writes" : " reads") + " what" + of + std::to_string(its) + what + ", at shared+" + std::to_string(k) + " in `" + i.text.substr(0, 120) + "`"); };
         for (u64 k = at; k < at + n; ++k) { if (apart(b.wrote[k], b, w)) return race(b.wrote[k] >> 24 & 255, " wrote", k); if (write) b.wrote[k] = me; }
-        for (u64 k = at / 4; k <= (at + n - 1) / 4; ++k) {
+        for (u64 k = at / p.grain; k <= (at + n - 1) / p.grain; ++k) {
             u32* its = &b.read[k * all]; if (!write) { its[w.id] = w.phase; continue; }
-            for (size_t v = 0; v < all; ++v) if (v != size_t(w.id) && its[v] && known[v] <= its[v]) return race(int(v), " read", k * 4);
+            for (size_t v = 0; v < all; ++v) if (v != size_t(w.id) && its[v] && known[v] <= its[v]) return race(int(v), " read", k * p.grain);
         }
     }
     std::set<const Ins*> raced; int race_count = 0;
@@ -814,7 +815,7 @@ struct Run {
     }
     void make(Block& b, int index) {
         b.cta[0] = index % grid[0]; b.cta[1] = index / grid[0] % grid[1]; b.cta[2] = index / grid[0] / grid[1];
-        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / 4 + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
+        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / p.grain + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
         int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
         for (size_t q = 0; q < b.warps.size(); ++q) {
             Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
@@ -1211,7 +1212,7 @@ void Run::arrive(Ins& i, Block& b, Warp& w, int lane, u64 at, int count, i64 byt
 // A copy that a barrier in shared memory counts. Its bytes are there once somebody looks at the barrier, and spoiled before.
 void Run::late(Ins& i, Block& b, Warp& w, int lane, u64 bar, u64 to, u64 from, u64 n, bool in) {
     to = u32(to); if (to + n > b.shared.size()) bad(i, b, w, lane, "copies past the end of shared memory"); memset(b.shared.data() + to, 0xA5, n);
-    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); std::fill_n(b.read.begin() + to / 4 * b.warps.size(), (n + 3) / 4 * b.warps.size(), 0); }
+    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); std::fill_n(b.read.begin() + to / p.grain * b.warps.size(), (n + p.grain - 1) / p.grain * b.warps.size(), 0); }
     if (in) mem(i, b, w, lane, GLOBAL, from, n > 16 ? 16 : n, false);
     b.bulk[bar].push_back({to, from, u32(n), u32(in ? n : 0), 0, &i, lane});
 }

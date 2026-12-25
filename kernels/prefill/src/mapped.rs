@@ -18,7 +18,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SpaceLayout, convert, cuda_module, kernel, launch_bounds, launch_contract,
     ptx_asm, shared, thread, warp, wmma,
 };
-use ds41_common::{Grid, Quad, put};
+use ds41_common::{BOXES, Grid, Quad, put};
 
 /// Rows of a block.
 const ROWS: usize = 128;
@@ -398,7 +398,7 @@ pub mod mapped {
         let (row, column) = (row * ROWS, column * 128);
         let (first, last) = (evict_first(), evict_last());
         let at = Place::new(32, 0);
-        let room = DynamicSharedArray::<Room<128, 4, 3, 4, 3, u16>, 128>::get();
+        let room = DynamicSharedArray::<Room<128, 4, 3, 4, 3, u16>, BOXES>::get();
         let stride = k / 32;
         let x = Side {
             map: x, column: 0, row, policy: last, scales: x_scales, first: row * stride, stride, slice: 0,
@@ -451,7 +451,7 @@ pub mod mapped {
         let w_row = w_row as usize + group * w_group as usize;
         let last = evict_last();
         let at = Place::new(64, 32);
-        let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, 128>::get();
+        let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, BOXES>::get();
         let stride = x_stride as usize / 32;
         let x = Side {
             map: x, column: x_from, row, policy: last, scales: x_scales, first: row * stride + x_from / 32, stride,
@@ -500,7 +500,7 @@ pub mod mapped {
         let (row, column) = corner(128);
         let (first, last) = (evict_first(), evict_last());
         let at = Place::new(32, 0);
-        let room = DynamicSharedArray::<Room<128, 4, 3, 4, 3, u16>, 128>::get();
+        let room = DynamicSharedArray::<Room<128, 4, 3, 4, 3, u16>, BOXES>::get();
         let stride = x_stride as usize / 32;
         let x = Side {
             map: x, column: 0, row, policy: last, scales: x_scales, first: row * stride, stride, slice: 0,
@@ -580,7 +580,7 @@ macro_rules! two {
                 }
                 let (first, last) = (evict_first(), evict_last());
                 let at = Place::new($wide / 4, 32);
-                let room = DynamicSharedArray::<Room<$wide, $quads, $stages, $lines, $stages, $scale>, 128>::get();
+                let room = DynamicSharedArray::<Room<$wide, $quads, $stages, $lines, $stages, $scale>, BOXES>::get();
                 let stride = k / 32;
                 let x = Side {
                     map: x, column: 0, row, policy: last, scales: x_scales, first: row * stride, stride, slice: 0,
@@ -650,7 +650,7 @@ pub mod mapped_output {
         let (row, column) = (row * ROWS, column * 128);
         let (first, last) = (evict_first(), evict_last());
         let at = Place::new(32, 0);
-        let room = DynamicSharedArray::<Room<128, 8, 2, 4, 2, u32>, 128>::get();
+        let room = DynamicSharedArray::<Room<128, 8, 2, 4, 2, u32>, BOXES>::get();
         let (x, w) = sides(x, w, x_scales, w_scales, row, column, m, n, k, x_stride, x_slice, w_stride, first);
         let mut product = Product::new(room, at, Side { policy: last, ..x }, w, None, 4, k);
         let first_two = product.slice();
@@ -677,7 +677,7 @@ pub mod mapped_output {
         let (row, column) = corner(128);
         let (first, last) = (evict_first(), evict_last());
         let at = Place::new(32, 0);
-        let room = DynamicSharedArray::<[Quad; 98944 / 16], 128>::get() as *mut Room<128, 4, 2, 4, 2, u16>;
+        let room = DynamicSharedArray::<[Quad; 98944 / 16], BOXES>::get() as *mut Room<128, 4, 2, 4, 2, u16>;
         let kept = unsafe { room.add(1) } as *mut [f32; 2];
         let (x, w) = sides(x, w, x_scales, w_scales, row, column, m, n, k, x_stride, x_slice, w_stride, last);
         let mut product = Product::new(room, at, x, w, None, 4, k);
@@ -757,7 +757,7 @@ pub mod mapped_output {
         let _ = launch;
         let (m, n, k) = (m as usize, n as usize, k as usize);
         let at = Place::new(32, 0);
-        let room = DynamicSharedArray::<Room<128, 8, 3, 4, 7, u32>, 128>::get();
+        let room = DynamicSharedArray::<Room<128, 8, 3, 4, 7, u32>, BOXES>::get();
         // A stage has a barrier for when it is full and one for when it is empty. The last barrier says that a tile is
         // done.
         let bars = unsafe { &raw mut (*room).bars as *mut Barrier };
@@ -914,7 +914,7 @@ pub mod mapped_gate {
         let (row, column) = corner(128);
         let (first, last) = (evict_first(), evict_last());
         let at = Place::new(32, 128);
-        let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, 128>::get();
+        let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, BOXES>::get();
         let x = Side {
             map: x, column: 0, row, policy: last, scales: x_scales, first: row * x_stride, stride: x_stride, slice: 0,
             some: m.saturating_sub(row),
