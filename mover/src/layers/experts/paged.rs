@@ -342,12 +342,12 @@ impl Experts<Paged> {
         )?;
 
         let parts = Parts::of(rows, count);
+        let down_blocks = (pairs * (HIDDEN / 128)).min(192);
         if inner == 576 {
             let program = &kernels.moe.down_tiles_16;
-            let blocks = (pairs * (HIDDEN / 128)).min(192);
             program.down_tiles_16(
                 stream,
-                &*kernels.one(blocks, 128, |shape| program.prepare_down_tiles_16(shape))?,
+                &*kernels.one(down_blocks, 128, |shape| program.prepare_down_tiles_16(shape))?,
                 &*stream.read(&p.codes, ..pairs * inner)?.of()?,
                 &*stream.read(&p.scales, ..pairs * inner / SCALED)?,
                 &*stream.read(&p.starts, ..)?,
@@ -360,25 +360,63 @@ impl Experts<Paged> {
                 HIDDEN as u32,
                 &*stream.write(&mut p.next, 1..2)?.shared()?,
             )?;
-        } else {
-            // TP1 (2304), TP2 (1152), TP3 (768): `down_steps_16` handles any `inner` width and
-            // early-returns on `count == 0`, so launching `pairs.min(EXPERTS)` grid rows requires
-            // ZERO host readback of `n` and remains 100% CUDA-graph capturable.
-            let grid_experts = pairs.min(EXPERTS);
-            let program = &kernels.moe.down_steps_16;
-            program.down_steps_16(
+        } else if inner == 1152 && count <= 16 {
+            // Specialized TP2 fused persistent work-stealing W2: keeps all 1152 FP8 activations
+            // resident in 28.3 KiB SMEM across all 4 output parts (128 cols) with vectorized u128 stores,
+            // ZERO host readback, and 100% CUDA-graph compatibility.
+            let program = &kernels.moe.down_tiles_16_1152;
+            program.down_tiles_16_1152(
                 stream,
-                &*kernels.two([HIDDEN / 256, grid_experts], [128, 1], |shape| program.prepare_down_steps_16(shape))?,
+                &*kernels.one(down_blocks, 128, |shape| program.prepare_down_tiles_16_1152(shape))?,
                 &*stream.read(&p.codes, ..pairs * inner)?.of()?,
                 &*stream.read(&p.scales, ..pairs * inner / SCALED)?,
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.active, ..)?,
+                &*stream.read(&p.actives, ..)?,
+                &*w2.read(stream)?,
+                &*stream.places(&experts.w2.scales)?,
+                &*stream.places(&experts.w2.rows)?,
+                &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
+                HIDDEN as u32,
+                &*stream.write(&mut p.next, 1..2)?.shared()?,
+            )?;
+        } else if count <= 16 {
+            // TP1 (2304) & TP3 (768) persistent work-stealing 16-block chunked W2 (17.7 KiB SMEM, 4 CTAs/SM).
+            let program = &kernels.moe.down_tiles_16_chunked;
+            program.down_tiles_16_chunked(
+                stream,
+                &*kernels.one(down_blocks, 128, |shape| program.prepare_down_tiles_16_chunked(shape))?,
+                &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                &*stream.read(&p.scales, ..pairs * inner / SCALED)?,
+                &*stream.read(&p.starts, ..)?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.read(&p.actives, ..)?,
                 &*w2.read(stream)?,
                 &*stream.places(&experts.w2.scales)?,
                 &*stream.places(&experts.w2.rows)?,
                 &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
                 inner as u32,
                 HIDDEN as u32,
+                &*stream.write(&mut p.next, 1..2)?.shared()?,
+            )?;
+        } else {
+            // Batched TP1/TP2/TP3 (`count > 16`): 32-row persistent work-stealing chunked W2 (26.1 KiB SMEM, 3 CTAs/SM).
+            let program = &kernels.moe.down_tiles_32_chunked;
+            program.down_tiles_32_chunked(
+                stream,
+                &*kernels.one(down_blocks, 128, |shape| program.prepare_down_tiles_32_chunked(shape))?,
+                &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                &*stream.read(&p.scales, ..pairs * inner / SCALED)?,
+                &*stream.read(&p.starts, ..)?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.read(&p.actives, ..)?,
+                &*w2.read(stream)?,
+                &*stream.places(&experts.w2.scales)?,
+                &*stream.places(&experts.w2.rows)?,
+                &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
+                inner as u32,
+                HIDDEN as u32,
+                &*stream.write(&mut p.next, 1..2)?.shared()?,
             )?;
         }
 

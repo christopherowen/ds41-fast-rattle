@@ -599,3 +599,108 @@ fn tp3_unequal_engram_gather_pad_and_row_major_unpack_exact() {
         assert_eq!(unpacked, expected, "TP3 unequal Engram unpack mismatch for rows={rows}");
     }
 }
+
+#[test]
+fn cross_layer_rebalancer_lockstep_budget_conservation_and_pin_safety() {
+    use crate::rebalance::{CrossLayerRebalancer, RebalanceConfig};
+
+    let init_caps = [267u32; LAYERS];
+    let cfg = RebalanceConfig::for_tp2();
+    let mut r0 = CrossLayerRebalancer::new(init_caps, cfg).unwrap();
+    let mut r1 = CrossLayerRebalancer::new(init_caps, cfg).unwrap();
+    let initial_budget = r0.total_budget();
+    assert_eq!(initial_budget, 267 * LAYERS as u64);
+
+    // Reject out-of-bounds initial caps fail-closed.
+    let mut bad = init_caps;
+    bad[0] = 191;
+    assert!(CrossLayerRebalancer::new(bad, cfg).is_err());
+
+    // Skewed coding/agentic workload: early layers 0..8 have 0% misses, late layers 24..32 have 50% misses.
+    let unpinned_all = [true; LAYERS];
+    let mut total_moves = 0usize;
+    for step in 0..1024u64 {
+        for l in 0..LAYERS {
+            let (hits, misses) = if l < 8 {
+                (6, 0)
+            } else if (24..32).contains(&l) {
+                (3, 3)
+            } else {
+                (5, 1)
+            };
+            r0.record_layer(l, hits, misses).unwrap();
+            r1.record_layer(l, hits, misses).unwrap();
+        }
+        // On alternating epochs, pin all early layers 0..8 to verify pinned donors are NEVER raided.
+        let mut unpinned = unpinned_all;
+        if (step / cfg.epoch_steps) % 4 == 1 {
+            for flag in &mut unpinned[0..8] {
+                *flag = false;
+            }
+        }
+        let m0 = r0.on_step_end(&unpinned);
+        let m1 = r1.on_step_end(&unpinned);
+        assert_eq!(m0, m1, "TP2 lockstep transfer divergence at step {step}");
+        assert_eq!(r0.state_digest(), r1.state_digest(), "TP2 lockstep digest divergence at step {step}");
+        for mv in &m0 {
+            assert!(unpinned[mv.donor_layer], "pinned donor layer {} was raided!", mv.donor_layer);
+            assert!(mv.donor_new_cap >= cfg.min_layer_cap);
+            assert!(mv.receiver_new_cap <= EXPERTS as u32);
+            assert!(mv.receiver_pressure_q10 >= mv.donor_pressure_q10 + cfg.hysteresis_q10);
+        }
+        total_moves += m0.len();
+
+        // Budget conservation and bounds invariant after every single step.
+        assert_eq!(r0.caps().iter().map(|&c| u64::from(c)).sum::<u64>(), initial_budget);
+        assert!(r0.caps().iter().all(|&c| (cfg.min_layer_cap..=EXPERTS as u32).contains(&c)));
+    }
+
+    assert!(total_moves > 40, "rebalancer should shift slots toward high-pressure layers");
+    let hot_sum: u32 = r0.caps()[24..32].iter().sum();
+    let cold_sum: u32 = r0.caps()[0..8].iter().sum();
+    assert!(hot_sum > 8 * 267 && cold_sum < 8 * 267, "expected slots shifted from early donors to hot late layers");
+}
+
+#[test]
+fn multi_hop_prefetcher_fuses_router_and_two_hop_without_mutating_residency() {
+    use crate::prefetch::MultiHopPrefetcher;
+
+    let res = ExpertResidency::new(ResidencyConfig::default_for_world(WorldSize::Two)).unwrap();
+    let digest_before = res.state_digest();
+    let mut p0 = MultiHopPrefetcher::new();
+    let mut p1 = MultiHopPrefetcher::new();
+
+    // Pick guaranteed non-resident experts in layers 1 and 2.
+    let cold_l1: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(1).is_resident(e)).take(3).collect();
+    let cold_l2: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(2).is_resident(e)).take(3).collect();
+    let mut active_l0 = [0u64; BITMAP_WORDS];
+    active_l0[0] = 0b11_1111; // experts 0..6
+    let mut active_l1 = [0u64; BITMAP_WORDS];
+    for &e in &cold_l1 {
+        active_l1[(e as usize) >> 6] |= 1u64 << ((e as usize) & 63);
+    }
+    let mut active_l2 = [0u64; BITMAP_WORDS];
+    for &e in &cold_l2 {
+        active_l2[(e as usize) >> 6] |= 1u64 << ((e as usize) & 63);
+    }
+
+    // Train correlated L0 -> L1 -> L2 cold path over 64 tokens so both 1-hop and 2-hop earn precision.
+    let mut saw_hop2 = false;
+    for _ in 0..64 {
+        let plan0 = p0.on_request_fused(0, &active_l0, &[], &[cold_l1[0]], &res, 4);
+        let plan1 = p1.on_request_fused(0, &active_l0, &[], &[cold_l1[0]], &res, 4);
+        assert_eq!(plan0, plan1, "MultiHopPrefetcher must be bit-identical across TP2 ranks");
+        assert_eq!(plan0.hop1.eids[0], cold_l1[0], "exact router hint must take highest priority");
+        if plan0.hop2.count > 0 {
+            assert_eq!(plan0.hop2.layer, 2);
+            assert!(plan0.hop2.eids[..plan0.hop2.count].iter().all(|e| cold_l2.contains(e)));
+            saw_hop2 = true;
+        }
+        p0.on_request_fused(1, &active_l1, &cold_l1, &[], &res, 4);
+        p1.on_request_fused(1, &active_l1, &cold_l1, &[], &res, 4);
+        p0.on_request_fused(2, &active_l2, &cold_l2, &[], &res, 4);
+        p1.on_request_fused(2, &active_l2, &cold_l2, &[], &res, 4);
+    }
+    assert!(saw_hop2, "2-hop L0 -> L2 prefetcher should activate once precision gate is cleared");
+    assert_eq!(res.state_digest(), digest_before, "prefetching must NEVER mutate residency directory");
+}

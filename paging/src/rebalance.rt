@@ -1,0 +1,60 @@
+//! Verified lockstep cross-layer resident slot rebalancing (`CrossLayerRebalancer`).
+//!
+//! Proves that transferring one unpinned physical resident slot from a donor layer
+//! (`cap[src] > min_cap`) to a receiver layer (`cap[dst] < 384`):
+//!   1. Strictly conserves the total GPU/RAM slot budget (`sum_caps` invariant).
+//!   2. Preserves `[min_cap, 384]` bounds on every layer.
+//!   3. Removes the migrated physical slot from the donor directory before handoff
+//!      (zero cross-layer slot aliasing, zero pinned-slot eviction, weight identity preserved).
+
+use crate::residency::Entry;
+
+/// Removes the unpinned victim at `idx` from a donor layer's resident directory prior to
+/// transferring its physical slot to a receiver layer.
+#[requires(
+    fine: Fine(room, *entries),
+    at_idx: get_elem?(*entries, idx) == Some(v),
+    unpinned: v.pinned == false,
+)]
+#[ensures(
+    slot_free: unused_slot(*entries, v.slot) == true,
+    pin_safe: Pinned_preserved(old(*entries), *entries),
+    still_distinct: Distinct(*entries),
+    preserves_right: forall |memory| Right(memory, old(*entries)) -> Right(memory, *entries),
+)]
+pub fn vacate_donor_slot(entries: &mut Vec<Entry>, idx: usize, room: usize, v: Entry) {
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < entries.len() {
+        if i != idx {
+            out.push(entries[i]);
+        }
+        i += 1;
+    }
+    *entries = out;
+}
+
+/// Transfers one capacity unit from `src` to `dst` in `caps`.
+#[requires(
+    bounded: All_bounded(min_cap, 384, *caps),
+    diff: src != dst,
+    has_src: get_elem?(*caps, src) == Some(src_cap),
+    has_dst: get_elem?(*caps, dst) == Some(dst_cap),
+    above_floor: min_cap < src_cap,
+    below_ceil: dst_cap < 384,
+)]
+#[ensures(
+    same_sum: sum_caps(*caps) == sum_caps(old(*caps)),
+    still_bounded: All_bounded(min_cap, 384, *caps),
+)]
+pub fn transfer_layer_cap(
+    caps: &mut Vec<usize>,
+    src: usize,
+    dst: usize,
+    min_cap: usize,
+    src_cap: usize,
+    dst_cap: usize,
+) {
+    caps[src] = src_cap - 1;
+    caps[dst] = dst_cap + 1;
+}

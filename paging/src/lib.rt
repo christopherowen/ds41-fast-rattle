@@ -7,4 +7,5 @@
 
 pub mod budget;
 pub mod loan;
+pub mod rebalance;
 pub mod residency;

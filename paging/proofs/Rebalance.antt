@@ -1,0 +1,197 @@
+-- Constructive proofs for `paging/src/rebalance.rt`:
+-- 1. Total budget conservation (`sum_caps (transfer_caps ...) == sum_caps caps`).
+-- 2. Per-layer floor & ceiling preservation (`All_bounded min_cap 384`).
+-- 3. Zero cross-layer slot aliasing (`unused_slot (remove_at entries idx) v.slot == true`).
+-- 4. Pin safety, bijection (`Distinct`), and canonical weight identity (`Right memory`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rebalance {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.paging.specs.Budget use All_bounded, sum_caps
+from Rattle.paging.specs.Rebalance use remove_at, transfer_caps
+from Rattle.paging.specs.Residency use Distinct, Free, Pinned_preserved, Right, unused_slot
+from Rattle.paging.types use residency-Entry as Entry
+from RattleGenerated.Prelude use Some, ⊤
+from native.Bool use eqb
+from native.List use get_elem?, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## 1. Capacity-Vector Indexing & Conservation Lemmas
+
+pub get-set-nat-same : (xs : List ℕ) (idx old val : ℕ)
+    → get_elem? xs idx ≡ Some old
+    → get_elem? (set xs idx val) idx ≡ Some val
+get-set-nat-same [] _ _ _ never = absurd (grind only never)
+get-set-nat-same (_ ∷ _) zero _ _ _ = refl
+get-set-nat-same (_ ∷ rest) (suc idx) old val is = get-set-nat-same rest idx old val is
+
+pub get-set-nat-other : (xs : List ℕ) (at idx val : ℕ)
+    → at ≢ idx
+    → get_elem? (set xs idx val) at ≡ get_elem? xs at
+get-set-nat-other [] _ _ _ _ = refl
+get-set-nat-other (_ ∷ _) zero zero _ neq = absurd (neq refl)
+get-set-nat-other (_ ∷ _) zero (suc _) _ _ = refl
+get-set-nat-other (_ ∷ _) (suc _) zero _ _ = refl
+get-set-nat-other (_ ∷ rest) (suc at) (suc idx) val neq =
+    get-set-nat-other rest at idx val (λ eq. neq (ap suc eq))
+
+pub sum-caps-set : (caps : List ℕ) (idx old val : ℕ)
+    → get_elem? caps idx ≡ Some old
+    → sum_caps (set caps idx val) + old ≡ sum_caps caps + val
+sum-caps-set [] _ _ _ never = absurd (grind only never)
+sum-caps-set (c ∷ rest) zero old val is =
+    let c_eq : c ≡ old = grind only is in
+    omega only c_eq
+sum-caps-set (c ∷ rest) (suc idx) old val is =
+    let ih = sum-caps-set rest idx old val is in
+    omega only ih
+
+pub set-preserves-bounded : (lo hi : ℕ) (caps : List ℕ) (idx old val : ℕ)
+    → All_bounded lo hi caps
+    → get_elem? caps idx ≡ Some old
+    → lo ≤ val → val ≤ hi
+    → All_bounded lo hi (set caps idx val)
+set-preserves-bounded lo hi caps idx old val bnd at_idx ge_lo le_hi at x is =
+    by_case (eqb at idx) refl
+  where
+    by_case : (same : Bool) → eqb at idx ≡ same → (lo ≤ x) × (x ≤ hi)
+    by_case true eq =
+        let at_eq : at ≡ idx = grind only eq in
+        let is_idx : get_elem? (set caps idx val) idx ≡ Some x =
+            subst (λ k. get_elem? (set caps idx val) k ≡ Some x) at_eq is in
+        let is_val : get_elem? (set caps idx val) idx ≡ Some val = get-set-nat-same caps idx old val at_idx in
+        let x_eq : x ≡ val = grind only (is_idx, is_val) in
+        (omega only (ge_lo, x_eq), omega only (le_hi, x_eq))
+    by_case false neq =
+        let at_neq : at ≢ idx = λ same. absurd (grind only (neq, same)) in
+        let orig : get_elem? caps at ≡ Some x = sym (get-set-nat-other caps at idx val at_neq) ∙ is in
+        bnd at x orig
+
+-- Theorem 1 (Total Budget Conservation):
+-- Transferring 1 slot from `src` to `dst` (`src != dst`, `1 <= src_cap`) strictly conserves `sum_caps`.
+pub rebalance-preserves-sum :
+    (caps : List ℕ) (src dst src_cap dst_cap : ℕ)
+    → src ≢ dst
+    → get_elem? caps src ≡ Some src_cap
+    → get_elem? caps dst ≡ Some dst_cap
+    → 1 ≤ src_cap
+    → sum_caps (transfer_caps caps src dst src_cap dst_cap) ≡ sum_caps caps
+rebalance-preserves-sum caps src dst src_cap dst_cap neq at_src at_dst ge1 =
+    let c1 = set caps src (src_cap - 1) in
+    let eq1 : sum_caps c1 + src_cap ≡ sum_caps caps + (src_cap - 1) =
+        sum-caps-set caps src src_cap (src_cap - 1) at_src in
+    let dst_neq : dst ≢ src = λ same. neq (sym same) in
+    let at_dst1 : get_elem? c1 dst ≡ Some dst_cap =
+        get-set-nat-other caps dst src (src_cap - 1) dst_neq ∙ at_dst in
+    let eq2 : sum_caps (set c1 dst (dst_cap + 1)) + dst_cap ≡ sum_caps c1 + (dst_cap + 1) =
+        sum-caps-set c1 dst dst_cap (dst_cap + 1) at_dst1 in
+    omega only (eq1, eq2, ge1)
+
+-- Theorem 2 (Per-Layer Floor & Ceiling Preservation):
+-- Every layer remains strictly within `[min_cap, 384]`.
+pub rebalance-preserves-bounds :
+    (min_cap : ℕ) (caps : List ℕ) (src dst src_cap dst_cap : ℕ)
+    → All_bounded min_cap 384 caps
+    → src ≢ dst
+    → get_elem? caps src ≡ Some src_cap
+    → get_elem? caps dst ≡ Some dst_cap
+    → min_cap < src_cap
+    → dst_cap < 384
+    → All_bounded min_cap 384 (transfer_caps caps src dst src_cap dst_cap)
+rebalance-preserves-bounds min_cap caps src dst src_cap dst_cap bnd neq at_src at_dst above below =
+    let src_bounds = bnd src src_cap at_src in
+    let dst_bounds = bnd dst dst_cap at_dst in
+    let c1 = set caps src (src_cap - 1) in
+    let bnd1 : All_bounded min_cap 384 c1 =
+        set-preserves-bounded min_cap 384 caps src src_cap (src_cap - 1) bnd at_src
+          (omega only above) (omega only src_bounds.1) in
+    let dst_neq : dst ≢ src = λ same. neq (sym same) in
+    let at_dst1 : get_elem? c1 dst ≡ Some dst_cap =
+        get-set-nat-other caps dst src (src_cap - 1) dst_neq ∙ at_dst in
+    set-preserves-bounded min_cap 384 c1 dst dst_cap (dst_cap + 1) bnd1 at_dst1
+      (omega only dst_bounds.0) (omega only below)
+
+-- ## 2. Donor Slot Vacate: Zero Aliasing, Pin Safety, Bijection, and Weight Identity
+
+-- Helper: propositional inequality implies `eqb a b == false`.
+pub neq-to-eqb-false : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+neq-to-eqb-false a b neq = by_eq (eqb a b) refl
+  where
+    by_eq : (same : Bool) → eqb a b ≡ same → eqb a b ≡ false
+    by_eq true eq = absurd (neq (grind only eq))
+    by_eq false is = is
+
+-- If `Free one rest`, then `one.slot` is strictly unused in `rest`.
+pub free-implies-unused : (one : Entry) (rest : List Entry) → Free one rest → unused_slot rest one.slot ≡ true
+free-implies-unused _ [] _ = refl
+free-implies-unused one (h ∷ tl) free =
+    let (_, diff) = free 0 h refl in
+    let neq : eqb h.slot one.slot ≡ false = neq-to-eqb-false h.slot one.slot diff in
+    let free_tl : Free one tl = λ at other is. free (suc at) other is in
+    let ih = free-implies-unused one tl free_tl in
+    grind only (neq, ih)
+
+-- Every entry in `remove_at entries idx` came from `entries` at some index.
+pub remove-at-among : (entries : List Entry) (idx at : ℕ) (one : Entry)
+    → get_elem? (remove_at entries idx) at ≡ Some one
+    → (there : ℕ) × (get_elem? entries there ≡ Some one)
+remove-at-among [] _ _ _ never = absurd (grind only never)
+remove-at-among (_ ∷ rest) zero at one is = (suc at, is)
+remove-at-among (first ∷ _) (suc _) zero one is = (0, is)
+remove-at-among (_ ∷ rest) (suc idx) (suc at) one is =
+    let (there, same) = remove-at-among rest idx at one is in
+    (suc there, same)
+
+-- Theorem 3 (Zero Cross-Layer Physical Slot Aliasing):
+-- Removing entry `idx` (holding `v`) from a `Distinct` donor directory leaves `v.slot` strictly unused
+-- in the donor, so transferring physical slot `v.slot` to a receiver layer can NEVER alias any donor entry!
+pub remove-at-slot-unused : (entries : List Entry) (idx : ℕ) (v : Entry)
+    → Distinct entries
+    → get_elem? entries idx ≡ Some v
+    → unused_slot (remove_at entries idx) v.slot ≡ true
+remove-at-slot-unused [] _ _ _ never = absurd (grind only never)
+remove-at-slot-unused (first ∷ rest) zero v (free, _) is =
+    let f_eq : first ≡ v = grind only is in
+    let free_v : Free v rest = subst (λ e. Free e rest) f_eq free in
+    free-implies-unused v rest free_v
+remove-at-slot-unused (first ∷ rest) (suc idx) v (free, dist_rest) is =
+    let (_, diff) = free idx v is in
+    let diff_sym : first.slot ≢ v.slot = λ eq. diff (sym eq) in
+    let neq : eqb first.slot v.slot ≡ false = neq-to-eqb-false first.slot v.slot diff_sym in
+    let ih = remove-at-slot-unused rest idx v dist_rest is in
+    grind only (neq, ih)
+
+-- Theorem 4 (Donor Pin Safety):
+-- Vacating an unpinned victim at `idx` preserves EVERY pinned entry in the donor directory.
+pub remove-at-preserves-pinned : (entries : List Entry) (idx : ℕ) (v : Entry)
+    → get_elem? entries idx ≡ Some v
+    → v.pinned ≡ false
+    → Pinned_preserved entries (remove_at entries idx)
+remove-at-preserves-pinned [] _ _ never _ _ _ _ _ = absurd (grind only never)
+remove-at-preserves-pinned (first ∷ _) zero v is unp zero one eq_one is_pin =
+    let eq : one ≡ v = grind only (is, eq_one) in
+    absurd (grind only (eq, unp, is_pin))
+remove-at-preserves-pinned (_ ∷ _) zero _ _ _ (suc at) one eq_one _ = (at, eq_one)
+remove-at-preserves-pinned (_ ∷ _) (suc _) _ _ _ zero one eq_one _ = (0, eq_one)
+remove-at-preserves-pinned (_ ∷ rest) (suc idx) v is unp (suc at) one eq_one is_pin =
+    let (there, same) = remove-at-preserves-pinned rest idx v is unp at one eq_one is_pin in
+    (suc there, same)
+
+-- Theorem 5 (Donor Bijection Preservation):
+pub remove-at-preserves-distinct : (entries : List Entry) (idx : ℕ)
+    → Distinct entries → Distinct (remove_at entries idx)
+remove-at-preserves-distinct [] _ _ = tt
+remove-at-preserves-distinct (_ ∷ _) zero (_, dist_rest) = dist_rest
+remove-at-preserves-distinct (first ∷ rest) (suc idx) (free, dist_rest) =
+    (λ at other is. let (there, orig) = remove-at-among rest idx at other is in free there other orig,
+     remove-at-preserves-distinct rest idx dist_rest)
+
+-- Theorem 6 (Donor Canonical Weight Identity Preservation):
+pub remove-at-preserves-right : (memory : ℕ → ℕ) (entries : List Entry) (idx : ℕ)
+    → Right memory entries → Right memory (remove_at entries idx)
+remove-at-preserves-right memory entries idx right at one is =
+    let (there, orig) = remove-at-among entries idx at one is in
+    right there one orig
