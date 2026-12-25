@@ -3,7 +3,7 @@
 If the mover and ds41-fast give different tokens for the same prompt, this says in which layer their rows part. Both write a
 digest of the rows after the embedding, after each layer, and of what goes into the head. `first.py` compares them.
 
-**No Spark has run any of this yet.** Without a GPU both programs have: see [below](#without-a-spark). The patch applies to
+Four Sparks have run it, [with this result](../../README.md#on-four-sparks). Without a GPU both programs have too: see [below](#without-a-spark). The patch applies to
 ds41-fast at `d29e908`.
 
 - `mover/src/digests.rs` has the lines and what they mean. The program `digests` is the mover, and writes them. `mover` never

@@ -4,11 +4,10 @@ A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA en
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
 function states what it does, and the build fails unless a proof shows that it does that.
 
-**This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
-served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
-on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+**It runs on four Sparks at a switch, with the real weights and for plain text, since 25 December 2026.** At temperature 0
+[it gives the same answers as ds41-fast without drafts](#on-four-sparks), and both have the same numbers after each layer.
+It is slower than ds41-fast so far. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the
+requests of `/v1/responses`. In a ring of cables it has only run with stand-ins.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
@@ -41,12 +40,12 @@ What there is:
 | `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
 | `crew` | One order at a time, the same on all ranks: what rank 0 sends, what each other rank gives its mover, and when an order is done. The movers of any two ranks were given the same, but for `Load`, and for slabs that one of them had no memory for | Proved |
 | `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
-| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has never run on a Spark |
+| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has [run on four Sparks](#on-four-sparks) |
 | `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
 | `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
-| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
-| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
+| `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported. The passes for plain text have [run on four Sparks](#on-four-sparks) |
+| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and [on four Sparks](#on-four-sparks) at a switch |
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
@@ -108,6 +107,27 @@ What does have to be right: the claim itself (a program's folder `claim` and the
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
 arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
 research preview that its authors say isn't maintained or audited.
+
+## On four Sparks
+
+On 25 December 2026 four Sparks at a switch ran this and ds41-fast at `d29e908` one after the other: driver 580.196.07, kernel
+7.0.0-1027-nvidia, the packs of version 1214, 8 slots, 1,048,576 tokens, no drafts (`DS41_SPEC_K=0`), temperature 0. Both had
+the [digests](tests/digests/README.md) of each layer. ds41-fast kept no prompts (`DS41_PREFIX_PARK=0`), and this one did.
+
+| | Real weights | Made-up weights |
+| :--- | :--- | :--- |
+| Answers, whole | 56 of 56 the same | 90 of 90 the same |
+| One client: prompts from 1 to 8,000 tokens (made-up: 16,000), and what follows them | Each row that has a digest is the same after each layer, on each rank | The same |
+| 4 and 8 clients at once (made-up: 2, too) | The answers are the same. Rows were only compared if both programs ran that prompt alone in a pass, and these are the same | The same |
+| [Long prompts that begin alike](docs/running.md#long-prompts-that-begin-alike), of 8,001 to 9,204 tokens | 8 of 8 answers the same, with 2,816 to 8,001 tokens reused in four of them. Each row that ds41-fast has a digest of is the same here | not run |
+| From `start.sh` to the first answer | 40 and 42 seconds | 33 seconds |
+
+The engine was 47e620e7…, the mover with digests 38dbb8f8…. `tests/digests/all.py` compared the rows. What this doesn't show:
+
+- Rows that have [no digest](tests/digests/README.md#what-it-doesnt-see): those of passes with more than one slot, and all but a
+  rank's last 128 in a pass.
+- How fast it is. It is slower than ds41-fast without drafts, mostly between two passes, and ds41-fast is faster still with drafts.
+- A ring of cables, more than 8 slots, and hours of work.
 
 ## What was checked
 
