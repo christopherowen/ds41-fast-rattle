@@ -10,9 +10,9 @@
 // - The proxy cuts a connection, or goes on with garbage. The same holds then.
 // - Somebody else connects to rank 0 first, or answers in its place: with garbage, with silence, or with the greeting of
 //   another job, build or rank. The cluster has to start anyway.
-// - One rank has another job, build, count of ranks or rank number, or is missing, or gone again, or rank 0 doesn't get
+// - One rank has another job, build, count of ranks or rank number, or is missing, or rank 0 doesn't get
 //   its ports. Then no rank starts, and rank 0 says which rank is missing and why. Or one has another agreement, and all
-//   four name it.
+//   four name it. If a rank is gone after it has said all that it has to, the others may start, and the first round fails.
 // - Nobody says anything for a while, and then a rank is killed, or its computer is gone: a proxy lets the kernel drop
 //   all that arrives, so nothing is answered any more. The ranks that wait for it have to notice, at once in the first
 //   case, and within 10 seconds or so in the second.
@@ -427,6 +427,7 @@ static pid_t proxy(u32 port, Harm harm, u32 after) {
 static u64 passed_on = 0;
 static u64 looked_late = 0;
 static double noticed_kill = 0, noticed_gone = 0;
+static u32 never_met = 0, met_without_one = 0;
 static u64 votes_yes = 0, votes_no = 0, broken = 0, rounds = 0;
 
 static const u32 kTime = 20000;
@@ -856,8 +857,20 @@ static void nobody_there() {
         kill(c.ranks[victim].pid, SIGKILL);
         rest_ms(100);
         ask(c.ranks[kRanks - 1], start_message(c.homes[kRanks - 1], 10000), 10000);
-        for (int rank = 0; rank < kRanks; ++rank)
-            if (rank != victim) expect_one_of(c.ranks[rank], rank, {{4}});
+        // Rank 0 may have read all that this rank had to say, and what it sends to it is lost without a sign. So they may
+        // well start, but in the first round they have to notice, and long before its deadline.
+        std::vector<int> started;
+        for (int rank = 0; rank < kRanks; ++rank) {
+            if (rank == victim) continue;
+            auto got = answer(c.ranks[rank]);
+            if (!got || (*got != List{0} && *got != List{4})) fail("rank " + std::to_string(rank) + " got " + (got ? show(*got) : "nothing"));
+            if (*got == List{0}) started.push_back(rank);
+        }
+        double begin = now_ms();
+        for (int rank : started) ask(c.ranks[rank], {2, 10000, 1}, 10000);
+        for (int rank : started) expect_one_of(c.ranks[rank], rank, {{3}});
+        if (now_ms() - begin > 2000) fail("they noticed too late");
+        ++(started.empty() ? never_met : met_without_one);
         break;
     }
     default: {
@@ -1025,6 +1038,8 @@ int main(int count_of_args, char **args) {
     printf("%lu times words were passed on, %lu of them to ranks that waited too late. A killed rank was noticed after %.0f ms at most, "
            "and a computer that was gone after %.0f\n",
            (unsigned long)passed_on, (unsigned long)looked_late, noticed_kill, noticed_gone);
+    printf("A rank was gone before all met: %u times the others started without it and noticed in the first round, and %u times they didn't start\n",
+           met_without_one, never_met);
     std::sort(lateness.begin(), lateness.end());
     size_t late = lateness.end() - std::upper_bound(lateness.begin(), lateness.end(), 0.0);
     printf("%zu answers, of which %zu came after their deadline: by %.1f ms at most, and all but 1 in 100 by %.1f ms\n[PASS]\n",

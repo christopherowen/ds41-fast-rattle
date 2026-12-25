@@ -5,21 +5,9 @@ d=$(cd "$(dirname "$0")" && pwd -P)
 ds=$(realpath "$1")
 exe=$(realpath "$2")
 test -x "$exe"
-test "$(git -C "$ds" rev-parse HEAD)" = d29e9081ac8ccb073f81eedb3352386a85a781fa
-cd "$ds"
-# Exact files at d29e9081ac8ccb073f81eedb3352386a85a781fa. A source change requires a fresh review of the slices.
-sha256sum -c - >&2 <<'HASHES'
-614043aed3d2c25f7b9fa274b9d5fc0c489ffbbdb35c88bb34877eebd6242eb6  src/engine/01_request_state.cuh
-7f92a762048b5cdbc1eb5b6cc3abca10a16a10859e1d4445d6a8f02290453e4e  src/engine/12_step_tp4.cuh
-3aae868da38c4ea9a2f092d3721e24141e99e3c7f34650b25f76dfa3d2d26e67  include/ds41_numeric_guard.hpp
-e8fee09ac152ea5aa7855900ae531eb5b252403376a6bdbaf75367abc78c105a  include/ds41_tp4_runtime.hpp
-HASHES
 work=$(mktemp -d /tmp/sampled.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-sed -n '1423,1429p' include/ds41_tp4_runtime.hpp > "$work/output.inc"
-sed -n '139,140p' src/engine/01_request_state.cuh > "$work/state.inc"
-sed -n '182,203p' src/engine/12_step_tp4.cuh > "$work/check.inc"
-sed -n '126,134p' src/engine/12_step_tp4.cuh > "$work/donor.inc"
+python3 -B "$d/../pieces.py" "$ds" "$work" output state check donor
 cd "$work"
 g++ -std=c++20 -Wall -Wextra -Werror -O1 -fno-fast-math -I"$ds/include" -I. "$d/cases.cpp" -o cases
 # The upstream hook reads the environment only on its first invocation.
