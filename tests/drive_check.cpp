@@ -190,11 +190,12 @@ struct Counts {
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
-        caught = 0, innocent = 0, images = 0, unfit = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0,
+        caught = 0, innocent = 0, images = 0, unfit = 0, brims = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0,
         unmaps = 0, no_memory = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
     u64 ends[6] = {};
     double most_orders = 0;
+    u64 between = 0;
 };
 
 class Schedule {
@@ -202,17 +203,20 @@ public:
     Schedule(u64 seed, u32 requests, const char *path, Breaker *breaker, Counts &counts)
         : rng_(seed), seed_(seed), count_(requests), set_(choose(rng_)), engine_(path), breaker_(breaker),
             ring_(breaker),
-            counts_(counts) {}
+            counts_(counts), slow_(seed % 8 == 3) {
+        // The engine's own setting.
+        if (seed % 8 == 5) { set_.min_rows = 2048; set_.few = set_.min_rows - 1; }
+    }
 
     void play() {
         Settings &s = set_;
         if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, "
             "%u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once "
-            "in %u; %u parked of a conversation, %u MiB; a slab has %u MiB, %u stay free, weather %u\n", s.slots,
+            "in %u; %u parked of a conversation, %u MiB; a slab has %u MiB, %u stay free, weather %u%s\n", s.slots,
                 s.pages, s.longest, s.shortest_first, s.max_turns,
                 s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib, s.cost,
-                s.floor, s.weather);
+                s.floor, s.weather, slow_ ? ", and slabs take 2 s" : "");
         const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u", s.words,
             s.few, ~0u, s.bad_once, seed_, s.image));
         ring_.load(loads);
@@ -322,6 +326,9 @@ private:
     u32 rests_ = 0;     // how often the engine is asked again before the next request
     u32 full_ = 0;      // how often a rank had no memory
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
+    bool slow_;           // whether slabs take long to get memory and to lose it
+    u32 between_ = 0;     // orders since the last pass, or since nobody ran
+    bool lost_ = false;   // whether slabs have lost their memory since then
 
     List some_tokens(u32 count) {
         List made(count);
@@ -329,6 +336,8 @@ private:
         for (u32 &token : made) token = rng_.below(kinds);
         return made;
     }
+
+    static constexpr u32 kEdges[] = {0, kImage - 1, kImage + 1, kVocabulary - 1};
 
     // The number in the seed of a sample says which request it is.
     Request &request(u32 which) {
@@ -379,6 +388,15 @@ private:
         const u32 left = one.prompt.size() < room ? room - one.prompt.size() : 0;
         one.most = left == 0 || rng_.once_in(40) ? rng_.scaled(room) : rng_.once_in(3) ? 1
             : rng_.within(1, std::min(left, rng_.once_in(10) ? left : 40));
+        // At the edges: exactly as many tokens as there is room for, and the first and the last ones that the model has.
+        if (room > 1 && rng_.once_in(8)) {
+            one.most = rng_.within(1, std::min(room - 1, 40u));
+            const u32 had = one.prompt.size();
+            one.prompt.resize(room - one.most);
+            for (u32 at = had; at < one.prompt.size(); ++at) one.prompt[at] = rng_.below(kImage);
+            ++counts_.brims;
+        }
+        if (rng_.once_in(8)) for (u32 &token : one.prompt) if (rng_.once_in(3)) token = kEdges[rng_.below(4)];
         if (rng_.once_in(100)) one.most = 0;
         if (rng_.once_in(100)) one.prompt.clear();
         if (!one.prompt.empty()
@@ -564,6 +582,15 @@ private:
         ++orders_;
         if (loud) show(order);
         if (order[0] == kRun) count_writers(order);
+        // Whoever runs gets on, however often others ask for memory in vain.
+        bool runs = false;
+        for (const Request &one : all_) runs |= one.ran > 0 && !one.done;
+        if (order[0] == kRun || !runs) { between_ = 0; lost_ = false; }
+        else {
+            counts_.between = std::max<u64>(counts_.between, ++between_);
+            fail_unless(order[0] != kUnmap || !lost_, "slabs lose their memory twice, and no pass comes between");
+            lost_ |= order[0] == kUnmap;
+        }
         if (ended_ && order[0] != kKeep && order[0] != kForget) check_limits();
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) begin_slot(order[at]);
         if (order[0] == kRestore || order[0] == kReplay) begin_slot(order[2]);
@@ -587,7 +614,8 @@ private:
         // The clients don't wait for the movers.
         if (made_ < count_ && rng_.once_in(3 * hurry_)) enter();
         if (living_ > 0 && rng_.once_in(calm_)) { cancel(); ++counts_.during; }
-        const u32 us = rng_.scaled(rng_.below(2) ? 50000 : 2000000);
+        u32 us = rng_.scaled(rng_.below(2) ? 50000 : 2000000);
+        if (slow_ && (order[0] == kMap || order[0] == kUnmap)) us = 2000000;
         now_ += us;
         List event{3, us};
         put(event, answer);
@@ -840,8 +868,8 @@ int main(int count, char **words) {
            counts.tokens, counts.orders, counts.passes, counts.rows, counts.prompt_rows, counts.prompts, counts.stops,
                counts.copies, counts.adopted, counts.shared, counts.running, counts.keeps, counts.restores,
                counts.replays);
-    printf("%" PRIu64 " of the tokens are 129264, and %" PRIu64 " prompts with it were refused\n", counts.images,
-           counts.unfit);
+    printf("%" PRIu64 " of the tokens are 129264, and %" PRIu64 " prompts with it were refused; %" PRIu64 " requests "
+        "take all the room that there is\n", counts.images, counts.unfit, counts.brims);
     printf("%" PRIu64 " decode passes with %" PRIu64 " rows for %" PRIu64 " tokens that could run, %" PRIu64 " parts "
         "with several rows; %" PRIu64 " requests began with entries of rows without numbers, and %" PRIu64 " ended "
         "with an error only for that; %" PRIu64 " cancelled during a pass, and at most %" PRIu64 " orders came "
@@ -853,7 +881,8 @@ int main(int count, char **words) {
     printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "
         "and %" PRIu64 " requests were refused for want of it\n", counts.maps, counts.full, counts.unmaps,
         counts.no_memory);
-    printf("at most %.2f of the orders that are allowed\n", counts.most_orders);
+    printf("at most %.2f of the orders that are allowed, and %" PRIu64 " between two passes\n", counts.most_orders,
+           counts.between);
     if (!broken.empty()) {
         printf("%u times %s was wrong:", breaks, broken.c_str());
         for (const auto &[why, times] : reasons) printf(" %s %u,", why.c_str(), times);
