@@ -246,7 +246,11 @@ impl<F> Experts<F> {
                 if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
             }
             None if count <= EARLY => self.pick_and_list_few(on, weights, count, None)?,
-            None => self.pick_and_list(on, weights, count)?,
+            None if count <= PARTED => self.pick_and_list(on, weights, count)?,
+            None => {
+                self.pick(on, weights, 0..count, None, None)?;
+                self.list(on, count, 0, rows)?;
+            }
         }
         Ok(())
     }

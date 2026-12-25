@@ -103,7 +103,7 @@ impl Early {
 
     /// Reads the start of layer 1's table into the cache, once layer 0 is done and until `stop`: of each row as much as
     /// lets all of them fit. `start_l1_gap_prefetch`.
-    pub fn read_table(&mut self, on: On<'_>, weights: &Weights, rank: usize) -> Result<()> {
+    pub fn read_table<E>(&mut self, on: On<'_>, weights: &Weights<E>, rank: usize) -> Result<()> {
         let cols = owned_cols(rank, self.world_size);
         let own = cols.len();
         // Whole lines of the cache.
@@ -114,7 +114,7 @@ impl Early {
 
     /// Reads what layer 0 multiplies with first, while the host prepares the next pass. The drafter calls it when its
     /// tokens are on their way to the host. `start_seam_prefetch`.
-    pub fn read_layer_0<'a>(&mut self, on: On<'_>, weights: &'a Weights, rank: usize) -> Result<()> {
+    pub fn read_layer_0<'a, E>(&mut self, on: On<'_>, weights: &'a Weights<E>, rank: usize) -> Result<()> {
         let attention = &weights.layers[0].attention;
         let spans = [
             (&attention.down, INWARD, HIDDEN),
@@ -161,8 +161,8 @@ impl Early {
 
     /// Makes layer 14's keys and values of its rows, which this stream has brought. The main stream then waits for
     /// them. `run_engram_l14_early`.
-    pub fn make(
-        &mut self, on: On<'_>, weights: &Weights, looked: &Buffer<u16>, rows: usize, rank: usize,
+    pub fn make<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, looked: &Buffer<u16>, rows: usize, rank: usize,
     ) -> Result<()> {
         let (main, on) = (on.stream, On { stream: &self.stream, ..on });
         let stream = on.stream;

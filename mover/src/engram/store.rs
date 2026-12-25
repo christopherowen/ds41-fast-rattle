@@ -9,6 +9,11 @@ use crate::memory::Write;
 /// All ranks make the same calls in the same order, since the ranks answer each other in them. An error ends the mover,
 /// because the other ranks go on without knowing of it.
 pub trait Store {
+    /// Whether this store is backed by live Engram tables (`false` for `Missing`, e.g. `--no-engram`).
+    fn present(&self) -> bool {
+        true
+    }
+
     /// All else has its memory, so rows that come more than once may stay in what is left. `later` MiB of that are
     /// still going to be taken. This comes once, before all other calls. `init_hot_cache`.
     fn keep(&self, later: u64) -> Result<()>;
@@ -43,6 +48,10 @@ fn missing<T>() -> Result<T> {
 }
 
 impl Store for Missing {
+    fn present(&self) -> bool {
+        false
+    }
+
     fn keep(&self, _: u64) -> Result<()> {
         Ok(())
     }

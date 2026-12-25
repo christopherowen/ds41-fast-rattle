@@ -40,6 +40,7 @@ const SHARED: usize = 128;
 pub struct Engram {
     store: Rc<dyn Store>,
     rank: usize,
+    world_size: usize,
     /// What the rows of the decode pass that runs now look up.
     few: Vec<Four>,
     /// The prompt's pass that runs now, or that has stopped between two layers.
@@ -108,19 +109,28 @@ macro_rules! product {
 }
 
 /// The Engram's weights of a layer.
-fn engram_of(weights: &Weights, layer: usize) -> Result<&weights::Engram> {
+fn engram_of<E>(weights: &Weights<E>, layer: usize) -> Result<&weights::Engram> {
     weights.layers[layer].engram.as_ref().ok_or_else(|| Error(format!("layer {layer} has no Engram")))
 }
 
 impl Engram {
     /// For passes of up to `most` rows.
     pub fn new(device: &Device, most: usize, rank: usize, store: Rc<dyn Store>) -> Result<Self> {
-        check!(rank < RANKS, "there is no rank {rank}");
-        // A rank has all rows of a pass that isn't shared, or a quarter of each half.
-        let own = plan::SHARED.max(most / RANKS + 2);
+        Self::new_for_world(device, most, rank, RANKS, store)
+    }
+
+    /// Unified TP1–TP4 constructor sizing `Early` and rank checks for `world_size`.
+    pub fn new_for_world(
+        device: &Device, most: usize, rank: usize, world_size: usize, store: Rc<dyn Store>,
+    ) -> Result<Self> {
+        check!((1..=RANKS).contains(&world_size), "unsupported Engram world_size {world_size}");
+        check!(rank < world_size, "there is no rank {rank} in TP{world_size}");
+        // A rank has all rows of a pass that isn't shared, or its share of each half.
+        let own = plan::SHARED.max(most / world_size + 2);
         Ok(Self {
             store,
             rank,
+            world_size,
             few: Vec::new(),
             many: None,
             looked: device.zeros("d_engram_rows", BLOCK * LOOKED)?,
@@ -129,8 +139,18 @@ impl Engram {
             sources: device.zeros("d_engram_dedup_map", BLOCK)?,
             chosen_here: device.pinned("h_engram_dedup_src", own)?,
             sources_here: device.pinned("h_engram_dedup_map", own)?,
-            early: Early::new(device)?,
+            early: Early::new_for_world(device, world_size)?,
         })
+    }
+
+    /// Whether the underlying store has live Engram tables (false under `--no-engram`).
+    pub fn is_present(&self) -> bool {
+        self.store.present()
+    }
+
+    /// Prefetches upcoming Engram 4-grams without touching `Loaded`.
+    pub fn ahead_fours(&self, fours: &[Four]) -> Result<()> {
+        self.store.ahead(fours)
     }
 
     /// `Order::Warm`, which comes before the first pass.
@@ -188,7 +208,7 @@ impl Engram {
 
     /// What the host does before the graph of a decode pass that begins with this layer. `forward_tokens` with
     /// `use_engram_split`.
-    pub fn bring(&mut self, on: On<'_>, first: usize, weights: &Weights) -> Result<()> {
+    pub fn bring<E>(&mut self, on: On<'_>, first: usize, weights: &Weights<E>) -> Result<()> {
         let (stream, rows, early) = (on.stream, self.few.len(), &mut self.early);
         if first == ENGRAM_LAYERS[0] {
             early.read_table(on, weights, self.rank)?;
@@ -216,8 +236,8 @@ impl Engram {
 
     /// Adds what a layer looks up to the streams. The marks of `images` are for the rows of the pass: those of images
     /// get nothing. `run_engram_layer`.
-    pub fn run(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
+    pub fn run<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
     ) -> Result<()> {
         match half.form {
             Form::Few => self.add_few(on, half, weights, rows),
@@ -227,8 +247,8 @@ impl Engram {
     }
 
     /// The same for the rows `of` a prompt: all of them, or those of a half.
-    pub fn add(
-        &mut self, on: On<'_>, layer: usize, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
+    pub fn add<E>(
+        &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
         of: Range<usize>,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
@@ -255,7 +275,7 @@ impl Engram {
                 }
                 None => quantize(on, looked, &mut rows.codes, &mut rows.scales)?,
             };
-            if many.shares && unlike <= SHARED {
+            if self.world_size == RANKS && many.shares && unlike <= SHARED {
                 let own = self.rank * MADE / RANKS..(self.rank + 1) * MADE / RANKS;
                 let to = stream.write(&mut rows.quarter, ..unlike * MADE / RANKS)?;
                 multiply(on, &mut rows.large, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
@@ -285,7 +305,7 @@ impl Engram {
     }
 
     /// The part for decode passes that goes into a graph.
-    fn add_few(&mut self, on: On<'_>, half: Halves, weights: &Weights, rows: &mut Rows) -> Result<()> {
+    fn add_few<E>(&mut self, on: On<'_>, half: Halves, weights: &Weights<E>, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (layer, count) = (half.layer, half.rows());
         check!(count == self.few.len(), "{count} rows, and the Engram has those of {}", self.few.len());
@@ -294,9 +314,14 @@ impl Engram {
         if !is_early {
             let looked = if layer == ENGRAM_LAYERS[1] { &self.looked_14 } else { &self.looked };
             quantize(on, stream.read(looked, ..count * LOOKED)?, &mut rows.codes, &mut rows.scales)?;
-            let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
-            multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
-            gather(on, count, rows)?;
+            if self.world_size == RANKS {
+                let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
+                multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
+                gather(on, count, rows)?;
+            } else {
+                let to = stream.write(&mut rows.shared, ..count * MADE * size_of::<u16>())?;
+                multiply_few_cols(on, &engram.table, 0..MADE, count, &rows.codes, &rows.scales, to)?;
+            }
         }
         let made = if is_early { &self.early.made } else { &rows.shared };
         let program = &kernels.streams.add_engram_rows_by_products;

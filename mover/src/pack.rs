@@ -485,6 +485,16 @@ fn expb_covering(start: u64, bytes: usize, end: u64) -> Result<(u64, usize)> {
 }
 
 impl ExpbFile {
+    /// Discovers an external `DS41EXPB` `rank{rank}.experts.bin` file via `DS41_TP2_EXPERTS_BIN`
+    /// or sibling next to `pack_path`, returning `Some(path)` if it exists on disk.
+    pub fn discover(pack_path: &Path, rank: usize) -> Option<std::path::PathBuf> {
+        let candidate = std::env::var_os("DS41_TP2_EXPERTS_BIN")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| pack_path.with_file_name(format!("rank{rank}.experts.bin")));
+        candidate.exists().then_some(candidate)
+    }
+
     pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
         let file = open(path).during(path.display())?;
         let actual_len = file.metadata().during("stat DS41EXPB")?.len();
@@ -574,6 +584,58 @@ impl ExpbFile {
 
     pub fn read_scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
         let blob = self.read_verified_blob(layer, expert)?;
+        self.decode_scales_from_blob(&blob)
+    }
+
+    /// Fast boot-time scale reader: reads only the 4096 B-aligned scale slice (`~200 KiB` vs `9.05 MiB`)
+    /// from `rank{r}.experts.bin`, cutting TP2 boot I/O from 130 GB to ~3 GB while `read_weights`
+    /// still verifies full-blob SHA-256 on every expert loaded onto the GPU.
+    pub fn read_scales_direct(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        let entry = self.entry(layer, expert)?;
+        let h = self.header.hidden_size;
+        let inner = self.header.inter_rank;
+        if self.header.is_compact() {
+            let rel_start = self.header.off_s1;
+            let rel_len = self.header.off_w2 - rel_start;
+            let abs_start = entry.byte_offset + rel_start as u64;
+            let (first, len) = expb_covering(abs_start, rel_len, self.header.total_file_bytes)?;
+            let buf = aligned(&mut self.room, len);
+            self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB scales ({layer}, {expert})"))?;
+            let skip = (abs_start - first) as usize;
+            let slice = &buf[skip..skip + rel_len];
+            let s3_off = self.header.off_s3 - rel_start;
+            let s2_off = self.header.off_s2 - rel_start;
+            let wide_off = self.header.off_wide - rel_start;
+            let wide = &slice[wide_off..];
+            let s1 = unpack_compact_scale_table(&slice[..s3_off], wide, inner, h / 32)?;
+            let s3 = unpack_compact_scale_table(&slice[s3_off..s2_off], wide, inner, h / 32)?;
+            let w2_split = inner / 1152;
+            let s2 = unpack_compact_scale_table(&slice[s2_off..wide_off], wide, h * w2_split, 36)?;
+            Ok(ExpertScales { bytes: [s1, s3, s2], starts: None })
+        } else {
+            let s1_bytes = inner * (h / 32);
+            let s2_bytes = h * (inner / 32);
+            let s13_start = entry.byte_offset + self.header.off_s1 as u64;
+            let s13_len = (self.header.off_s3 - self.header.off_s1) + s1_bytes;
+            let (first, len) = expb_covering(s13_start, s13_len, self.header.total_file_bytes)?;
+            let buf = aligned(&mut self.room, len);
+            self.file.read_exact_at(buf, first).during(format_args!("DS41EXPB s13 ({layer}, {expert})"))?;
+            let skip = (s13_start - first) as usize;
+            let s1 = buf[skip..skip + s1_bytes].to_vec();
+            let s3_rel = self.header.off_s3 - self.header.off_s1;
+            let s3 = buf[skip + s3_rel..skip + s3_rel + s1_bytes].to_vec();
+
+            let s2_start = entry.byte_offset + self.header.off_s2 as u64;
+            let (first2, len2) = expb_covering(s2_start, s2_bytes, self.header.total_file_bytes)?;
+            let buf2 = aligned(&mut self.room, len2);
+            self.file.read_exact_at(buf2, first2).during(format_args!("DS41EXPB s2 ({layer}, {expert})"))?;
+            let skip2 = (s2_start - first2) as usize;
+            let s2 = buf2[skip2..skip2 + s2_bytes].to_vec();
+            Ok(ExpertScales { bytes: [s1, s3, s2], starts: None })
+        }
+    }
+
+    fn decode_scales_from_blob(&self, blob: &[u8]) -> Result<ExpertScales> {
         let h = self.header.hidden_size;
         let inner = self.header.inter_rank;
         let (s1, s3, s2) = if self.header.is_compact() {
@@ -673,11 +735,7 @@ impl ExpertFile {
         let inner = whole / ranks;
         let has_embedded = map.contains_key("layers.0.ffn.experts.0.w1.weight");
         let external = if !has_embedded && ranks <= 2 {
-            let expb_path = std::env::var_os("DS41_TP2_EXPERTS_BIN")
-                .filter(|v| !v.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| path.with_file_name(format!("rank{rank}.experts.bin")));
-            if expb_path.exists() {
+            if let Some(expb_path) = ExpbFile::discover(path, rank) {
                 let expb = ExpbFile::open(&expb_path, rank, ranks)?;
                 check!(expb.header.inter_rank == inner, "DS41EXPB inter_rank {} != expected {inner}", expb.header.inter_rank);
                 Some(expb)
@@ -714,6 +772,13 @@ impl ExpertFile {
             return expb.read_weights(layer, expert);
         }
         self.three(layer, expert, Kind::Fp4)
+    }
+
+    pub fn scales_direct(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
+        if let Some(expb) = &mut self.external {
+            return expb.read_scales_direct(layer, expert);
+        }
+        self.scales(layer, expert)
     }
 
     /// Read the scales independently so they can stay resident when the weights are evicted.
@@ -1263,6 +1328,8 @@ mod tests {
         assert!(w[2].iter().all(|&b| b == 0x23));
 
         let sc = expb.read_scales(0, 0).unwrap();
+        let sc_fast = expb.read_scales_direct(0, 0).unwrap();
+        assert_eq!(sc.bytes, sc_fast.bytes);
         assert!(sc.starts.is_none());
         assert_eq!(&sc.bytes[0][..160], wide_row.as_slice());
         assert_eq!(&sc.bytes[0][160..164], &[120, 121, 122, 123]);

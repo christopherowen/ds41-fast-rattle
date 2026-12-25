@@ -47,6 +47,28 @@ pub struct PagedResident {
 }
 
 impl PagedResident {
+    /// Default per-layer GPU-resident expert capacities safe for 128 GiB GB10 unified memory
+    /// (overrideable via `DS41_TP2_RESIDENT_CAP` for TP1/TP2; all 384 resident on TP3/TP4).
+    pub fn default_caps(world_size: u8) -> Result<[u32; LAYERS]> {
+        let mode = ResidencyMode::for_world_size(world_size)?;
+        let default_cap = match world_size {
+            1 => 64u32,
+            2 => 208u32,
+            3 | 4 => EXPERTS as u32,
+            _ => return Err(Error(format!("unsupported world_size {world_size}"))),
+        };
+        let cap = if mode.uses_nvme_offload() {
+            std::env::var("DS41_TP2_RESIDENT_CAP")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .map(|c| c.clamp(1, EXPERTS as u32))
+                .unwrap_or(default_cap)
+        } else {
+            EXPERTS as u32
+        };
+        Ok([cap; LAYERS])
+    }
+
     pub fn load(
         on: On<'_>,
         path: &Path,
@@ -59,11 +81,12 @@ impl PagedResident {
     ) -> Result<Self> {
         let mode = ResidencyMode::for_world_size(world_size)?;
         let offload = OffloadState::new(mode, base_caps, gpu_doorbell, cold_beside)?;
-        let capacity = base_caps.iter().copied().sum::<u32>() as usize;
         check!(max_rows >= 1, "max_rows must be >= 1");
         let device = on.stream.device();
         let (weights, file) = Weights::load_paged_for_world(device, on.kernels, path, rank, world_size as usize)?;
-        let pool = ExpertPool::new(file, capacity.max(CHOSEN))?;
+        // Keep the host cold-miss ExpertPool bounded to EXPERTS (384, ~3.2 GiB on TP2) so unified-memory
+        // GB10 does NOT duplicate the ~70-90 GiB GPU resident_layers slabs in host RAM!
+        let pool = ExpertPool::new(file, EXPERTS)?;
         let experts = Experts::new_paged_resident(device, pool, max_rows, mode.inner_per_rank(), offload)?;
         device.settle()?;
         Ok(Self { weights, experts })
@@ -71,6 +94,19 @@ impl PagedResident {
 
     pub fn weights(&self) -> &Weights<PagedExperts> {
         &self.weights
+    }
+
+    pub fn world_size(&self) -> usize {
+        self.experts.few.offload.as_ref().map_or(1, |o| o.mode().world_size() as usize)
+    }
+
+    /// True iff every layer has all 384 experts resident in GPU memory.
+    pub fn all_resident(&self) -> bool {
+        self.experts
+            .few
+            .offload
+            .as_ref()
+            .is_some_and(|o| o.base_caps().iter().all(|&c| c as usize >= EXPERTS))
     }
 
     pub fn graph_eligibility(&self, all_resident_hit: bool) -> PagingGraphEligibility {
@@ -118,7 +154,8 @@ impl PagedResident {
             rows,
             all_resident_hit,
         )?;
-        rows.sum_and_share(on, half.is_parted().then_some(&layer.forward_mix), half.kept(), None)?;
+        let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
+        rows.sum_and_share(on, mix, half.kept(), None)?;
         Ok(tel)
     }
 }
@@ -137,6 +174,19 @@ impl PagedShort {
 
     pub fn weights(&self) -> &Weights<PagedExperts> {
         &self.weights
+    }
+
+    pub fn world_size(&self) -> usize {
+        self.experts.few.offload.as_ref().map_or(1, |o| o.mode().world_size() as usize)
+    }
+
+    /// True iff every layer has all 384 experts resident in GPU memory.
+    pub fn all_resident(&self) -> bool {
+        self.experts
+            .few
+            .offload
+            .as_ref()
+            .is_some_and(|o| o.base_caps().iter().all(|&c| c as usize >= EXPERTS))
     }
 
     /// Like `Experts::run` for one to three prompt rows, including the shared product and the rank sum.
@@ -213,9 +263,12 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
             let initial_ids: Vec<u32> = (0..cap).collect();
-            let batch = pool.load(layer, &initial_ids)?;
-            for (plane, slots) in layer_slots.iter_mut().enumerate() {
-                slots.put(device, initial_ids.iter().copied().zip(batch.iter().map(|w| w[plane].as_slice())))?;
+            // Load initial resident shards in bounded 32-expert chunks so host staging stays < 280 MiB.
+            for chunk in initial_ids.chunks(32) {
+                let batch = pool.load(layer, chunk)?;
+                for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                    slots.put(device, chunk.iter().copied().zip(batch.iter().map(|w| w[plane].as_slice())))?;
+                }
             }
             for (slot_idx, &eid) in initial_ids.iter().enumerate() {
                 offload.record_gpu_loaded(layer, eid, slot_idx as u16)?;

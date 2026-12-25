@@ -545,7 +545,7 @@ fn bind_external_scales(device: &Device, file: &mut ExpertFile, layer: usize, co
     let mut slabs: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let mut strides = [0usize; 3];
     for expert in 0..count {
-        let sc = file.scales(layer, expert)?;
+        let sc = file.scales_direct(layer, expert)?;
         for m in 0..3 {
             if expert == 0 {
                 strides[m] = sc.bytes[m].len();
