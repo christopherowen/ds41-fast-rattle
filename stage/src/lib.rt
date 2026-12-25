@@ -628,6 +628,9 @@ impl Stage {
 
     /// One part of a pass, for its own slot. The mover would run a pass of prompts that has drafts. Nothing asks for
     /// that: drafts only come after the last token of a slot that writes.
+    ///
+    /// The mover also runs a part whose first token is 129264 if it doesn't know the tokens before it, for that one looks
+    /// up nothing before it. The engine always tells them.
     #[total]
     fn part_takes(&self, decodes: bool, begins: bool, part: &Rows) -> bool
         ensures { result ≡ part_takes self.now decodes begins part.now }
