@@ -142,6 +142,21 @@ tensors of the checkpoint, and `kinds.py PACK RANK` does it with a pack that is 
 compressor have 512 rows in the checkpoint. The packs above have one row there, unless `TRACE_GATE_WIDTH=512` is set, so compare
 with both.
 
+### Parallel reads for paged experts
+
+With `--features parallel-expert-reads`, the host pool overlaps reads of FP4 matrices for batches of one to six routes.
+The routes must be strictly increasing and fit in the pool. A single miss uses three readers and two or more
+use six, including the caller. Other batches use the serial reader. Each reader reuses its own aligned buffer.
+Overlapping reads of the pack never share a destination.
+
+The pool checks each tensor before admitting it. It admits in expert order, even if a later read finishes first.
+A failed read keeps its victim and any earlier successful fills stay cached. Allow room for up to six experts
+in transit plus six aligned matrix buffers. Scales use the serial path. The regular resident pass loop is unchanged.
+
+```sh
+(cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib --features parallel-expert-reads)
+```
+
 ### The wider decode projection in v0.17
 
 `--features wide-wo-a` selects the same wide `wo_a` as ds41-fast `db202b1` for 49 through 64 decode rows.
