@@ -15,7 +15,7 @@
 //! - Something still changes after it. The bytes stay for two more sends, and until then they have to be as they were
 //!   at the bell.
 
-use crate::NEAR;
+use mover::layers::Halves;
 use mover::model::RANKS;
 use mover_common::memory::before_gpu_sees;
 use mover_ring::layout::{Flag, PEERS, SLOTS, Slot, fault, slot_of};
@@ -54,6 +54,8 @@ pub enum What {
     Attended(usize),
     /// What the experts make of them.
     Made(usize),
+    /// So many columns of that, from this one on, if the ranks share the rows: for each other rank those of its rows.
+    Band(Halves, usize, usize),
     /// Something of the drafter. Only its bells count.
     Drafted,
 }
@@ -340,7 +342,7 @@ impl Worker {
         while rung[..waves].contains(&false) {
             for wave in 0..waves {
                 if !rung[wave] && (waves == 1 || is_up(&slot.wave_ready[wave].0, seq)) {
-                    self.wave(slot, at, &job, wave, op, &mut held)?;
+                    self.wave(slot, at, &job, wave, (op, due.as_ref()), &mut held)?;
                     (rung[wave], since) = (true, Instant::now());
                 }
             }
@@ -369,7 +371,9 @@ impl Worker {
     }
 
     /// The bell of a wave, or of all: takes what is there, answers for the others, and raises their flags.
-    fn wave(&self, slot: &Slot, at: usize, job: &Job, wave: usize, op: u32, held: &mut Held) -> Result<(), String> {
+    fn wave(
+        &self, slot: &Slot, at: usize, job: &Job, wave: usize, (op, due): (u32, Option<&Due>), held: &mut Held,
+    ) -> Result<(), String> {
         let number = wave as u32;
         let mut pieces: Vec<Range<usize>> = Vec::new();
         let mut add = |piece: Piece| {
@@ -423,7 +427,7 @@ impl Worker {
             let mut from = self.outgoing(at, &span(piece.from, piece.len));
             match op {
                 4 | 8 => self.repeat_last_row(op, &mut from, peer),
-                6 => repeat_first_row(&mut from),
+                6 => repeat_row_before(due, &mut from, peer as usize),
                 _ => {}
             }
             // SAFETY: as for the zeros, and the bytes are in a list of their own.
@@ -460,16 +464,13 @@ impl Worker {
     }
 }
 
-/// Makes all rows of a band of floats the first one, if all but the last one are like it. The other rank may have a row
-/// less than this one, and then zeros are sent for that. How many columns a band has isn't said, but the rows show it.
-fn repeat_first_row(band: &mut [u8]) {
-    const STEP: usize = 64 * size_of::<f32>();
-    let float = |at: usize| f32::from_le_bytes(band[at..at + 4].try_into().expect("four bytes"));
-    let is_like = |row: usize| (row..band.len() - row).step_by(4).all(|at| (float(at) - float(at - row)).abs() <= NEAR);
-    let row = (STEP..=band.len() / 3).step_by(STEP).find(|&row| band.len().is_multiple_of(row) && is_like(row));
-    if let Some(row) = row {
-        let (first, others) = band.split_at_mut(row);
-        others.chunks_exact_mut(row).for_each(|other| other.copy_from_slice(first));
+/// In a band, `peer` may have a row less than this rank, and gets zeros for that. This makes that row the one before,
+/// which is of the same token.
+fn repeat_row_before(due: Option<&Due>, band: &mut [u8], peer: usize) {
+    let Some(Due { what: What::Band(half, _, columns), .. }) = due else { return };
+    let row = columns * size_of::<f32>();
+    for at in half.own(peer, half.first).len().max(1)..band.len() / row {
+        band.copy_within((at - 1) * row..at * row, at * row);
     }
 }
 

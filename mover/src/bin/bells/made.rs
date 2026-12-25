@@ -213,7 +213,7 @@ fn asked(at: usize) -> usize {
 /// All matrices that count here. A head asks for its own row's key, `ASKED` times. Keys are turned by their positions,
 /// so those of the other rows fit so much less that nothing is left of them, although the rows are of the same token.
 pub struct Made {
-    rank: usize,
+    pub rank: usize,
     /// A quarter of its rows starts with a quarter of the rows of `keys`.
     queries: Sparse,
     /// Makes the keys of all heads the queries too.

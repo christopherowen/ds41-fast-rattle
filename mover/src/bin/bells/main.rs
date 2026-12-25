@@ -33,6 +33,7 @@ use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
 use mover::layers::plan::{self, FEW};
 use mover::layers::{Form, Halves};
+use mover::long::plan::{Bands, Batch};
 use mover::memory::{Buffer, Write};
 use mover::model::{HEAD_WIDTH, HIDDEN, LAYERS, PAGE, QUERY, RANKS};
 use mover::mover::{Loaded, Mover};
@@ -42,6 +43,8 @@ use mover::ring::Ring;
 use mover::slab::finish_all;
 use mover::work::{Kind, Rows, SLOTS, Tables, Work};
 use mover::{branches, passes};
+use mover_ring::layout::PEERS;
+use mover_ring::rounds::partner;
 use mover_ring::slab::Slab;
 use others::{Came, Dealt, Due, Others, What};
 use std::cell::RefCell;
@@ -174,7 +177,8 @@ fn dealt(halves: &[Halves], me: usize) -> Vec<Dealt> {
     if let Some([before, next]) = turn {
         let of = |from: usize| {
             let block = before.own(from, before.from);
-            std::array::from_fn(|to| plan::own(next.form, to, block.start.max(next.from), block.end.max(next.from)).len())
+            let rows = block.start.max(next.from)..block.end.max(next.from);
+            std::array::from_fn(|to| plan::own(next.form, to, rows.start, rows.end).len())
         };
         let most = (0..RANKS).flat_map(of).max().unwrap_or(0);
         all.push(Dealt { op: 4, most, width: STREAMS, rows: of(me) });
@@ -229,9 +233,34 @@ fn sends(half: &Halves, ring: &dyn Ring) -> Result<Vec<Due>> {
             due(of_ring, at_once, rows * HIDDEN, attended),
             if (4..=192).contains(&rows) { experts } else { due(of_ring, at_once, rows * HIDDEN, made) },
         ]),
-        _ => Ok(Vec::new()),
+        Form::Blocks | Form::Fourths => {
+            // Those of blocks go at once if they are few, and all others in bands.
+            const AT_ONCE: usize = 768;
+            let (count, columns, each) = match half.form {
+                Form::Blocks if rows <= AT_ONCE => (1, HIDDEN, rows.div_ceil(RANKS)),
+                Form::Blocks => shape(Bands::of(&Batch::one(rows, 0)?)),
+                _ => shape(Bands::of_turns(half.first..half.end)),
+            };
+            let kernels = match (count, half.form) {
+                (1, _) => "stage_quarters and signal",
+                (_, Form::Blocks) => "down and signal",
+                _ => "down_32_by_64 and signal",
+            };
+            let band = |band| {
+                let what = What::Band(*half, band * columns, columns);
+                due(kernels, ds41_ring::state::op::PREFILL_SCATTER, each * columns, what)
+            };
+            Ok((0..count).map(band).collect())
+        }
+        Form::Two => Ok(Vec::new()),
     }
 }
+
+/// How many bands there are, the columns of each, and how many rows a rank gets.
+fn shape(bands: Bands) -> (usize, usize, usize) {
+    (bands.count, bands.columns, bands.rows)
+}
+
 
 /// The first sends of the drafter for so many slots, if each gets five drafts. After these it sends its choices.
 fn sends_of_drafter(slots: usize) -> Vec<Due> {
@@ -289,7 +318,7 @@ impl Right {
         let kind = match what {
             What::Queries => 0,
             What::Attended(_) => 1 + u8::from(gathered),
-            What::Made(_) => 3,
+            What::Made(_) | What::Band(..) => 3,
             What::Drafted => unreachable!("nobody knows the drafter's numbers"),
         };
         let made = &self.made;
@@ -306,12 +335,16 @@ impl Right {
         use ds41_ring::state::op;
         let Came { due: Some(Due { kernels, layer, rows, what, .. }), op, bytes } = came else { return Ok(()) };
         let rows = *rows;
+        let float = |at: usize| f32::from_le_bytes(bytes[4 * at..][..4].try_into().expect("four bytes"));
         let first = match what {
             What::Attended(first) | What::Made(first) => *first,
             What::Queries => 0,
+            What::Band(half, from, columns) => {
+                let band = (*from, *columns, bytes.len() / (4 * PEERS * columns));
+                return self.compare_band(half, band, float, tokens).map_err(|what| format!("{kernels}, {what}"));
+            }
             What::Drafted => return Ok(()),
         };
-        let float = |at: usize| f32::from_le_bytes(bytes[4 * at..][..4].try_into().expect("four bytes"));
         let half = |at: usize| f32::from_bits(u32::from(u16::from_le_bytes([bytes[2 * at], bytes[2 * at + 1]])) << 16);
         let (mut wrong, mut example) = (0, None);
         for row in 0..rows {
@@ -352,6 +385,44 @@ impl Right {
         Err(format!(
             "{kernels}, {rows} rows, layer {layer}: {wrong} numbers are wrong at the bell. The first is column \
              {column} of row {row}{wave}: {sent} for {right}",
+        ))
+    }
+
+    /// The same for a band: its first column, how many it has, and the rows for which each rank has room.
+    fn compare_band(
+        &mut self, half: &Halves, (from, columns, each): (usize, usize, usize), float: impl Fn(usize) -> f32,
+        tokens: &[(usize, usize)],
+    ) -> std::result::Result<(), String> {
+        let (mut wrong, mut example) = (0, None);
+        let me = self.made.rank;
+        let own = half.own(me, half.first);
+        // The others have sent this rank's own rows for theirs, and the last one again if they have one more.
+        let row_of = |at: usize| {
+            let row = own.start + at.min(own.len() - 1);
+            if half.form == Form::Fourths { row * RANKS + me } else { row }
+        };
+        for area in 0..PEERS {
+            let rank = partner(me as u32, area as u32) as usize;
+            let there = half.own(rank, half.first).len();
+            for at in 0..each {
+                // Where a rank has a row less, there are zeros.
+                let token = (at < there).then(|| tokens[row_of(at)].0);
+                let right = token.map(|token| &self.of(token, What::Made(0), false)[from..from + columns]);
+                for column in 0..columns {
+                    let sent = float((area * each + at) * columns + column);
+                    let right = right.map_or(0.0, |right| right[column]);
+                    if !((sent - right).abs() <= NEAR) {
+                        wrong += 1;
+                        example.get_or_insert((rank, at, from + column, sent, right));
+                    }
+                }
+            }
+        }
+        let Some((rank, at, column, sent, right)) = example else { return Ok(()) };
+        Err(format!(
+            "columns {from} to {} of {} rows, layer {}: {wrong} numbers are wrong at the bell. The first is column \
+             {column} of row {at} of rank {rank}: {sent} for {right}",
+            from + columns, half.kept(), half.layer,
         ))
     }
 }
