@@ -1,0 +1,135 @@
+//! Texts, numbers and lists of them as the fields of a parcel, and back.
+
+ghost {
+    from Rattle.errand.specs.Fields use
+        AllScalars, count_field, first_bytes, first_words, flag, spelled_fields, texts_fields
+};
+ghost { from Rattle.core.specs.Text.Utf8 use AreScalars };
+ghost { from Rattle.parcel.types use Words };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use drop };
+ghost { from std.List use ◌++◌, ◌∷◌ };
+
+use parcel::Field;
+use std::vec::{IntoIter, Vec};
+use wire::words::{push_wide, wide};
+
+#[total]
+pub(crate) fn flag(is: bool) -> u32
+    ensures { result ≡ flag is }
+{
+    if is { 1 } else { 0 }
+}
+
+/// The next field, if it has bytes.
+#[total]
+pub(crate) fn bytes(next: &mut IntoIter<Field>) -> Option<Vec<u8>>
+    ensures { result ≡ first_bytes next.old }
+    ensures rest { next.new ≡ drop 1 next.old }
+{
+    match next.next() {
+        Some(Field::Bytes(bytes)) => Some(bytes),
+        _ => None,
+    }
+}
+
+/// The next field, if it has numbers.
+#[total]
+pub(crate) fn numbers(next: &mut IntoIter<Field>) -> Option<Vec<u32>>
+    ensures { result ≡ first_words next.old }
+    ensures rest { next.new ≡ drop 1 next.old }
+{
+    match next.next() {
+        Some(Field::Words(words)) => Some(words),
+        _ => None,
+    }
+}
+
+/// Characters as numbers.
+#[total]
+pub(crate) fn push_letters(out: &mut Vec<Field>, letters: &[char])
+    ensures { out.new ≡ out.old ++ (Words letters.now ∷ []) }
+{
+    let mut words = Vec::new();
+    for &letter in letters {
+        words.push(letter as u32);
+    }
+    out.push(Field::Words(words));
+}
+
+/// The next field, if it has characters.
+#[total]
+pub(crate) fn letters(next: &mut IntoIter<Field>) -> Option<Vec<char>>
+    ensures {
+        (text : _) (rest : _) → AreScalars text → next.old ≡ Words text ∷ rest
+          → (result ≡ Some text) × (next.new ≡ rest)
+    }
+{
+    let mut letters = Vec::new();
+    for &word in &numbers(next)? {
+        letters.push(char::from_u32(word)?);
+    }
+    Some(letters)
+}
+
+#[total]
+fn push_count(out: &mut Vec<Field>, count: usize)
+    ensures { out.new ≡ out.old ++ (count_field count ∷ []) }
+{
+    let mut words = Vec::new();
+    push_wide(&mut words, count as u64);
+    out.push(Field::Words(words));
+}
+
+#[total]
+pub(crate) fn push_texts(out: &mut Vec<Field>, texts: Vec<Vec<u8>>)
+    ensures { out.new ≡ out.old ++ texts_fields texts }
+{
+    push_count(out, texts.len());
+    for text in texts {
+        out.push(Field::Bytes(text));
+    }
+}
+
+/// What `push_texts` has written.
+#[total]
+pub(crate) fn texts(next: &mut IntoIter<Field>) -> Option<Vec<Vec<u8>>>
+    ensures {
+        (texts : _) (rest : _) → next.old ≡ texts_fields texts ++ rest → (result ≡ Some texts) × (next.new ≡ rest)
+    }
+{
+    let mut left = wide(&numbers(next)?, 0);
+    let mut texts = Vec::new();
+    while left > 0 {
+        texts.push(bytes(next)?);
+        left -= 1;
+    }
+    Some(texts)
+}
+
+#[total]
+pub(crate) fn push_spelled(out: &mut Vec<Field>, texts: &[Vec<char>])
+    ensures { out.new ≡ out.old ++ spelled_fields texts.now }
+{
+    push_count(out, texts.len());
+    for text in texts {
+        push_letters(out, text);
+    }
+}
+
+/// What `push_spelled` has written.
+#[total]
+pub(crate) fn all_spelled(next: &mut IntoIter<Field>) -> Option<Vec<Vec<char>>>
+    ensures {
+        (texts : _) (rest : _) → AllScalars texts → next.old ≡ spelled_fields texts ++ rest
+          → (result ≡ Some texts) × (next.new ≡ rest)
+    }
+{
+    let mut left = wide(&numbers(next)?, 0);
+    let mut texts = Vec::new();
+    while left > 0 {
+        texts.push(letters(next)?);
+        left -= 1;
+    }
+    Some(texts)
+}

@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+use Rattle.errand.crate.given as given
+from Rattle.errand.specs.Fields use AllScalars, each_bytes, each_words, first_words, spelled_fields, texts_fields
+from Rattle.parcel.types use Field
+from RattleGenerated.Prelude use Some
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub fields-push_letters {𝓁} : given.fields-push_letters-given {𝓁, _}
+fields-push_letters = record { loop-letter = λ now. now.words ++ now.letter-iterator ≡ now.letters.now; }
+
+abbrev pub fields-letters {𝓁} : given.fields-letters-given {𝓁, _}
+fields-letters = record {
+  loop-word = λ now. first_words now.args.next.old ≡ Some (now.letters ++ now.word-iterator);
+}
+
+-- What is left of these texts, whichever they are.
+abbrev pub Left : (each : List (List ℕ) → List Field) → (fields : List Field) → (texts : List (List ℕ)) → (left : ℕ)
+    → (now : List Field) → (all : List (List ℕ)) → (rest : List Field) → Type 0
+Left each fields texts left now all rest =
+    (later : List (List ℕ)) × (all ≡ texts ++ later) × (length later ≡ left) × (now ≡ each later ++ rest)
+
+abbrev pub fields-push_texts {𝓁} : given.fields-push_texts-given {𝓁, _}
+fields-push_texts = record {
+  loop-text = λ now. (now.out.old ++ each_bytes now.text-iterator ≡ now.args.out.old ++ texts_fields now.args.texts)
+      × (now.out.new ≡ now.args.out.new);
+}
+
+abbrev pub fields-texts {𝓁} : given.fields-texts-given {𝓁, _}
+fields-texts = record {
+  loop-left = λ now. ((all : List (List ℕ)) (rest : List Field) → now.args.next.old ≡ texts_fields all ++ rest
+          → Left each_bytes now.args.next.old now.texts now.left now.next.old all rest)
+      × (now.next.new ≡ now.args.next.new);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fields-push_spelled {𝓁} : given.fields-push_spelled-given {𝓁, _}
+fields-push_spelled = record {
+  loop-text = λ now. (now.out.old ++ each_words now.text-iterator ≡ now.args.out.old ++ spelled_fields now.args.texts.now)
+      × (now.out.new ≡ now.args.out.new);
+}
+
+abbrev pub fields-all_spelled {𝓁} : given.fields-all_spelled-given {𝓁, _}
+fields-all_spelled = record {
+  loop-left = λ now. ((all : List (List ℕ)) (rest : List Field) → AllScalars all → now.args.next.old ≡ spelled_fields all ++ rest
+          → Left each_words now.args.next.old now.texts now.left now.next.old all rest)
+      × (now.next.new ≡ now.args.next.new);
+  loop-left-measure = λ now. now.left;
+}

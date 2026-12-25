@@ -18,6 +18,49 @@ pub struct Started {
     high: u32,
 }
 
+impl Started {
+    /// What `at` makes this of again.
+    #[total]
+    pub(crate) fn numbers(&self) -> [u32; 4]
+        ensures { result ≡ [ self.now.left, self.now.code, self.now.low, self.now.high ] }
+    {
+        [self.left, self.code, self.low, self.high]
+    }
+
+    /// Whether some bytes can have led here.
+    #[total]
+    fn is_sound(&self) -> bool
+        ensures { result ≡ true ↔ Sound self.now }
+    {
+        let (code, low, high) = (self.code as u64, self.low as u64, self.high as u64);
+        if low < 0x80 || low > high || high > 0xbf {
+            return false;
+        }
+        // The least and the most that the character can be after the next byte.
+        let (least, most) = (code * 64 + (low - 0x80), code * 64 + (high - 0x80));
+        match self.left {
+            0 => true,
+            1 => code < 0x360 || (0x380 <= code && code < 0x4400),
+            2 => most < 0x360 || (0x380 <= least && most < 0x4400),
+            3 => 0x10 <= least && most < 0x110,
+            _ => false,
+        }
+    }
+
+    /// The state with these numbers, if there is one.
+    #[total]
+    pub(crate) fn at(left: u32, code: u32, low: u32, high: u32) -> Option<Started>
+        ensures sound { (started : _) → result ≡ Some started → Sound started }
+        ensures back {
+            Sound (record { left = left; code = code; low = low; high = high; })
+              → result ≡ Some (record { left = left; code = code; low = low; high = high; })
+        }
+    {
+        let started = Started { left, code, low, high };
+        if started.is_sound() { Some(started) } else { None }
+    }
+}
+
 pub(crate) const NOTHING: Started = Started { left: 0, code: 0, low: 0x80, high: 0xbf };
 
 /// Stands for bytes that aren't UTF-8.

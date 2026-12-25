@@ -1,0 +1,82 @@
+-- The goals of `errand` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar
+use Rattle.errand.crate.needs {𝓁} as goal
+from Rattle.errand.crate.invariants use Left
+from Rattle.errand.specs.Fields use AllScalars, each_bytes, each_words, first_bytes, first_words
+from Rattle.parcel.types use Bytes, Field, Words
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, length
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Characters
+
+scalar-in : (before : List ℕ) (word : ℕ) (later : List ℕ) → AreScalars (before ++ (word ∷ later)) → IsScalar word
+scalar-in [] _ _ (is, _) = is
+scalar-in (_ ∷ before) word later (_, are) = scalar-in before word later are
+
+pub fields-letters-loop-word-preserved : goal.fields-letters-loop-word-preserved-goal
+fields-letters-loop-word-preserved it =
+    grind (it.from_u32.ensures.value it.in_ok-from_u32.field-0,
+      append_assoc it.loop-word.letters [ it.in-Some.field-0.now ] it.borrow-next.new)
+
+pub fields-letters-returns-in_err-from_u32 : goal.fields-letters-returns-in_err-from_u32-goal
+fields-letters-returns-in_err-from_u32 it text rest are is =
+    let word = it.in-Some.field-0.now in
+    let all : text ≡ it.loop-word.letters ++ (word ∷ it.borrow-next.new) = grind (is, it.loop-word.invariant, it.next.ensures.value) in
+    let one : IsScalar word = scalar-in it.loop-word.letters word it.borrow-next.new (grind (all, are)) in
+    absurd (grind (it.from_u32.ensures.value word, one))
+
+-- ## Lists of texts
+
+-- One more was read, or there was none.
+next-text : (each : List (List ℕ) → List Field) (fields : List Field) (texts : List (List ℕ)) (left : ℕ) (now : List Field)
+    (all : List (List ℕ)) (rest : List Field)
+    → 0 < left → Left each fields texts left now all rest
+    → (text : List ℕ) × (later : List (List ℕ)) × (all ≡ texts ++ (text ∷ later)) × (suc (length later) ≡ left)
+      × (now ≡ each (text ∷ later) ++ rest)
+next-text _ _ _ _ _ _ _ some ([], _, none_left, _) = absurd (omega only (some, none_left))
+next-text _ _ _ _ _ _ _ _ (text ∷ later, all, count, now) = (text, later, all, count, now)
+
+pub fields-texts-returns-in_err-bytes : goal.fields-texts-returns-in_err-bytes-goal
+fields-texts-returns-in_err-bytes it all rest is =
+    let (_, _, _, _, now) = next-text each_bytes it.args.next.old it.loop-left.texts it.loop-left.left it.loop-left.next all rest
+      it.loop-left-test.is (it.loop-left.invariant.0 all rest is) in
+    absurd (grind (now, it.bytes.ensures.value, it.in_err-bytes.is))
+
+pub fields-texts-loop-left-preserved : goal.fields-texts-loop-left-preserved-goal
+fields-texts-loop-left-preserved it =
+    (λ all rest is.
+      let (text, later, whole, count, now) = next-text each_bytes it.args.next.old it.loop-left.texts it.loop-left.left
+        it.loop-left.next all rest it.loop-left-test.is (it.loop-left.invariant.0 all rest is) in
+      let same : it.in_ok-bytes.field-0 ≡ text = grind (now, it.bytes.ensures.value, it.in_ok-bytes.is) in
+      (later, grind (whole, same, it.push.ensures.value, append_assoc it.loop-left.texts [ text ] later),
+        omega (count, it.left.is), grind (now, it.bytes.ensures.rest)),
+    refl)
+
+scalars-in : (before : List (List ℕ)) (text : List ℕ) (later : List (List ℕ)) → AllScalars (before ++ (text ∷ later))
+    → AreScalars text
+scalars-in [] _ _ (are, _) = are
+scalars-in (_ ∷ before) text later (_, are) = scalars-in before text later are
+
+pub fields-all_spelled-returns-in_err-letters : goal.fields-all_spelled-returns-in_err-letters-goal
+fields-all_spelled-returns-in_err-letters it all rest are is =
+    let (text, later, whole, _, now) = next-text each_words it.args.next.old it.loop-left.texts it.loop-left.left
+      it.loop-left.next all rest it.loop-left-test.is (it.loop-left.invariant.0 all rest are is) in
+    let one : AreScalars text = scalars-in it.loop-left.texts text later (grind (whole, are)) in
+    absurd (grind (it.letters.ensures.value text (each_words later ++ rest) one now, it.in_err-letters.is))
+
+pub fields-all_spelled-loop-left-preserved : goal.fields-all_spelled-loop-left-preserved-goal
+fields-all_spelled-loop-left-preserved it =
+    (λ all rest are is.
+      let (text, later, whole, count, now) = next-text each_words it.args.next.old it.loop-left.texts it.loop-left.left
+        it.loop-left.next all rest it.loop-left-test.is (it.loop-left.invariant.0 all rest are is) in
+      let one : AreScalars text = scalars-in it.loop-left.texts text later (grind (whole, are)) in
+      let read = it.letters.ensures.value text (each_words later ++ rest) one now in
+      let same : it.in_ok-letters.field-0 ≡ text = grind (read, it.in_ok-letters.is) in
+      (later, grind (whole, same, it.push.ensures.value, append_assoc it.loop-left.texts [ text ] later),
+        omega (count, it.left.is), grind (read)),
+    refl)

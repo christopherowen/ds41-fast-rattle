@@ -1,0 +1,6 @@
+//! What the engine sends to a program that reads its requests, and what comes back, as the fields of a parcel.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod fields;

@@ -49,6 +49,30 @@ impl Decoder {
         Decoder { started: NOTHING }
     }
 
+    /// What a decoder knows, for another process that goes on with it.
+    #[total]
+    pub fn numbers(&self) -> [u32; 4]
+        ensures {
+            result ≡ [ self.now.started.left, self.now.started.code, self.now.started.low, self.now.started.high ]
+        }
+    {
+        self.started.numbers()
+    }
+
+    /// The decoder with these numbers, or nothing if no text leads there.
+    #[total]
+    pub fn at(left: u32, code: u32, low: u32, high: u32) -> Option<Decoder>
+        ensures back {
+            Sound (record { left = left; code = code; low = low; high = high; })
+              → result ≡ Some (record { started = record { left = left; code = code; low = low; high = high; }; })
+        }
+    {
+        match Started::at(left, code, low, high) {
+            Some(started) => Some(Decoder { started }),
+            None => None,
+        }
+    }
+
     #[total]
     fn push_one(&mut self, vocabulary: &Vocabulary, token: u32, out: &mut Vec<Letter>)
         ensures out { out.new ≡ out.old ++ (said_one (known vocabulary.now.names token) self.old.started).0 }

@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "errand",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//ask",
+        "//http",
+        "//intake",
+        "//job",
+        "//parcel",
+        "//respond",
+        "//tokens",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

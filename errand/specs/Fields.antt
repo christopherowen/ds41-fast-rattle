@@ -1,0 +1,45 @@
+-- Texts, numbers and lists of them as the fields of a parcel.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Utf8 use AreScalars
+from Rattle.parcel.types use Bytes, Field, Words
+from Rattle.wire.specs use wide_words
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub flag : Bool → ℕ
+flag true = 1
+flag false = 0
+
+abbrev pub first_bytes : List Field → Option (List ℕ)
+first_bytes (Bytes bytes ∷ _) = Some bytes
+first_bytes _ = None
+
+abbrev pub first_words : List Field → Option (List ℕ)
+first_words (Words words ∷ _) = Some words
+first_words _ = None
+
+abbrev pub count_field : ℕ → Field
+count_field count = Words (wide_words count)
+
+abbrev pub each_bytes : List (List ℕ) → List Field
+each_bytes [] = []
+each_bytes (text ∷ rest) = Bytes text ∷ each_bytes rest
+
+abbrev pub each_words : List (List ℕ) → List Field
+each_words [] = []
+each_words (text ∷ rest) = Words text ∷ each_words rest
+
+-- How many there are, and then each of them.
+abbrev pub texts_fields : List (List ℕ) → List Field
+texts_fields texts = count_field (length texts) ∷ each_bytes texts
+
+-- The same for texts of characters, which are numbers there.
+abbrev pub spelled_fields : List (List ℕ) → List Field
+spelled_fields texts = count_field (length texts) ∷ each_words texts
+
+abbrev pub AllScalars : List (List ℕ) → Type 0
+AllScalars [] = ⊤
+AllScalars (text ∷ rest) = AreScalars text × AllScalars rest
