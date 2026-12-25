@@ -4,6 +4,7 @@
 
 use super::index;
 use super::{Attention, Choosing, QUERY, SCORE, Shard, Spread, To, back, from_zero, source_for};
+use crate::check;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::{EPSILON, Halves, Rows, SHARED_JOINED, SHARED_KEYS, SHARED_QUERIES};
@@ -82,7 +83,7 @@ impl Attention {
             self.compress_whole(on, layer, number, half.from..half.end, 0, slots, pass, rows)?;
         }
         if let Some(chooser) = &layer.chooser {
-            self.choose_whole(on, chooser, half, rank, slots, pass, rows)?;
+            self.choose_whole(on, chooser, half, rank, weights.ranks, slots, pass, rows)?;
         }
         self.attend_whole_sharded(on, half, shard, own, slots, pass, rows)?;
         keep_window(on, half, keys, slots, pass, rows)?;
@@ -104,6 +105,12 @@ impl Attention {
     ) -> Result<()> {
         let stream = on.stream;
         let (m, heads) = (half.kept(), shard.up_head_start..shard.up_head_start + shard.own_heads);
+        check!(
+            m * 2 * shard.heads_row <= rows.scale.len() * SHARED_QUERIES,
+            "queries {} bytes overflow shared scratch before SHARED_QUERIES ({} bytes)",
+            m * 2 * shard.heads_row,
+            rows.scale.len() * SHARED_QUERIES
+        );
         let codes = stream.read(&rows.codes, ..m * QUERY)?;
         let scales = stream.read(&rows.scales, ..m * QUERY / SCALED)?;
         let to = stream.write(&mut rows.shared, ..m * 2 * shard.heads_row)?;
@@ -114,8 +121,8 @@ impl Attention {
     /// Each rank chooses for all rows that come out.
     #[allow(clippy::too_many_arguments)]
     fn choose_whole(
-        &mut self, on: On<'_>, chooser: &weights::Chooser, half: Halves, rank: usize, slots: &mut Slots, pass: &Pass,
-        rows: &mut Rows,
+        &mut self, on: On<'_>, chooser: &weights::Chooser, half: Halves, rank: usize, ranks: usize, slots: &mut Slots,
+        pass: &Pass, rows: &mut Rows,
     ) -> Result<()> {
         let kept = half.first..half.end;
         let texts = pass.texts(kept.clone());
@@ -128,7 +135,7 @@ impl Attention {
             texts: from_zero(texts, half.first),
             codes: 0,
             input: half.first - half.from,
-            together: Some(rank),
+            together: (ranks == crate::model::RANKS).then_some(rank),
             tops: To::Pass(half.first),
             blocks: To::Pass(half.first),
         };
@@ -151,6 +158,11 @@ impl Attention {
         &self, on: On<'_>, half: Halves, shard: Shard, own: &weights::Attention, slots: &Slots, pass: &Pass,
         rows: &mut Rows,
     ) -> Result<()> {
+        check!(
+            shard.own_heads % 16 == 0,
+            "attend_sixteen requires own_heads ({}) divisible by 16",
+            shard.own_heads
+        );
         let On { kernels, stream, .. } = on;
         let (m, kept, number) = (half.kept(), half.first..half.end, half.layer);
         let source = source_for(number);
