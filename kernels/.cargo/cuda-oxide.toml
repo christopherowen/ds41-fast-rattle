@@ -1,0 +1,4 @@
+# For every crate with kernels, and for the mover, whose `.cargo` leads here.
+
+# NVIDIA's optimizer, as for ds41-fast's kernels. With LLVM's, 261 of 1,251 kernels move registers to local memory.
+ptx-compiler = "libnvvm"

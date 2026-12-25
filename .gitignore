@@ -6,10 +6,16 @@
 /mover/target/
 /mover/*.ll
 /mover/*.ptx
+/mover/*.kernels
+/mover/*.options
+/mover/*.target
 /mover/.oxide-artifacts/
 /mover/.*.oxide-pipeline.lock
 /kernels/*/*.ll
 /kernels/*/*.ptx
+/kernels/*/*.kernels
+/kernels/*/*.options
+/kernels/*/*.target
 /kernels/*/dump.lean
 /kernels/*/.oxide-artifacts/
 /kernels/*/.*.oxide-pipeline.lock
