@@ -601,7 +601,11 @@ impl Run<'_> {
         let branches = "slots with branches: `Join` comes first, or it finds other rows than it needs";
         let state = "a slot whose drafts are open, or whose window or last state lacks rows";
         match (&given.order, &given.work) {
-            (Order::Cut { slots }, _) => add(slots.iter().any(|cut| seen.in_fork(cut.slot)), branches),
+            (Order::Cut { slots }, _) => {
+                add(slots.iter().any(|cut| seen.in_fork(cut.slot)), branches);
+                let kept = |cut: &Cut| cut.length == 0 && seen.slot(cut.slot).kept > 0;
+                add(slots.iter().any(kept), "a slot with entries of another one is cut to nothing: `Reset` does that");
+            }
             (Order::Reset { slots }, _) => add(slots.iter().any(|&slot| seen.in_fork(slot)), branches),
             (Order::Keep { slot, .. }, _) => {
                 add(seen.in_fork(*slot), branches);

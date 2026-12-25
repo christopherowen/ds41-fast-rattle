@@ -25,7 +25,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(64)]
     #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
-        scores.len() == drafts * parts, tokens.len() == drafts * parts, parts <= 64,
+        scores.len() == drafts * parts, tokens.len() == drafts * parts, parts <= 64, drafts <= grid.x,
     ))]
     #[verify(
         no_oob_idx(scores, tokens, sure, out, previous, BEST, TOKENS), no_data_race(BEST, TOKENS),
@@ -73,7 +73,9 @@ pub mod kernels {
     /// and then, released to the whole system, the number of steps that are there.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (gathered.len() == 4 * drafts,))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
+        gathered.len() == 4 * drafts, drafts <= grid.x,
+    ))]
     pub fn best_draft_of_ranks(
         gathered: &[u128], mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>,
         mailbox: &[Mailbox], drafts: u32, rank: u32, first: u32,
@@ -116,7 +118,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        depth < depths,
+        depth < depths, drafts <= grid.x,
     ))]
     pub fn best_of_rows(
         logits: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32], sure: &[f32],

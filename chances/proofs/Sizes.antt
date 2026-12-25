@@ -1,0 +1,169 @@
+-- How big the numbers get.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.chances.specs use decay, doublings, odds, powers
+from RattleGenerated.Prelude use cond, leb
+from native.Nat use
+    div-eq_of_lt, div-le_of_le-mul, div-mul-le_self, le-div_iff_mul-le, mul-div_cancel, mul-div-mul_right, pow-add,
+    pow-le-pow_right
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub plain : (n : ℕ) → 0 + n ≡ n
+plain n = omega only
+
+pub times-less : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+times-less zero _ _ _ = omega only
+times-less (suc _) zero _ never = absurd (omega only never)
+times-less (suc a) (suc b) k less = omega only (times-less a b k (omega only less))
+
+pub times-both : (a b c d : ℕ) → a ≤ b → c ≤ d → a * c ≤ b * d
+times-both a b c d one two =
+    let first = times-less a b c one in
+    let second = times-less c d b two in
+    grind only (first, second)
+
+-- ## Floats
+
+pub shift-up : (digits high : ℕ) → digits * 2 ^ (120 + high) / 2 ^ 120 ≡ digits * 2 ^ high
+shift-up digits high =
+    let parts : 2 ^ (120 + high) ≡ 2 ^ 120 * 2 ^ high = pow-add 2 120 high in
+    let all : digits * 2 ^ (120 + high) ≡ digits * 2 ^ high * 2 ^ 120 = grind only parts in
+    ap (λ n. n / 2 ^ 120) all ∙ mul-div_cancel (digits * 2 ^ high) (omega only)
+
+pub shift-down : (digits low high : ℕ) → high + low ≡ 120 → digits * 2 ^ low / 2 ^ 120 ≡ digits / 2 ^ high
+shift-down digits low high is =
+    let parts : 2 ^ 120 ≡ 2 ^ high * 2 ^ low = ap (λ n. 2 ^ n) (sym is) ∙ pow-add 2 high low in
+    ap (λ n. digits * 2 ^ low / n) parts
+      ∙ mul-div-mul_right digits (2 ^ high) (pow-le-pow_right {n = 2} (omega only) {i = 0} (omega only))
+
+pub all-of-it : (digits e : ℕ) → 8388608 ≤ digits → 127 ≤ e → 1073741824 ≤ digits * 2 ^ e / 2 ^ 120
+all-of-it digits e many big =
+    (le-div_iff_mul-le {k = 2 ^ 120} (omega only)).1
+      (times-both 8388608 digits (2 ^ 127) (2 ^ e) many (pow-le-pow_right (omega only) big))
+
+pub none-of-it : (digits e : ℕ) → digits < 16777216 → e ≤ 96 → digits * 2 ^ e / 2 ^ 120 ≡ 0
+none-of-it digits e few small =
+    let power : 2 ^ e ≤ 2 ^ 96 = pow-le-pow_right (omega only) small in
+    let some : 2 ^ 0 ≤ 2 ^ e = pow-le-pow_right (omega only) {i = 0} (omega only) in
+    let all : suc digits * 2 ^ e ≤ 16777216 * 2 ^ 96 = times-both (suc digits) 16777216 (2 ^ e) (2 ^ 96) few power in
+    div-eq_of_lt (omega only (all, some))
+
+-- ## Quotients
+
+-- What a quotient is at most, when the product is.
+pub quotient-few : (a b most : ℕ) → a ≤ b * most → 0 < b → a / b ≤ most
+quotient-few a b most few _ = div-le_of_le-mul b few
+
+pub part-times : (a b : ℕ) → a / b * b ≤ a
+part-times a b = div-mul-le_self a b
+
+pub third : (near high : ℕ) → 0 < near → near ≤ high → high < near * 2
+    → (high - near) * 1073741824 / (high + near) * 3 ≤ 1073741824
+third near high some low big =
+    let part = (high - near) * 1073741824 / (high + near) in
+    let back : part * (high + near) ≤ (high - near) * 1073741824 =
+        part-times ((high - near) * 1073741824) (high + near) in
+    elim (true_or_not (leb (part * 3) 1073741824)) [
+      | inl is ↦ grind only is
+      | inr more ↦
+          let over : 1073741825 * (high + near) ≤ part * 3 * (high + near) =
+              times-less 1073741825 (part * 3) (high + near) (grind only more) in
+          let same : part * 3 * (high + near) ≡ 3 * (part * (high + near)) = grind only in
+          absurd (omega only (back, over, same, some, low, big))
+    ]
+
+pub ninth : (part : ℕ) → part * 3 ≤ 1073741824 → part * part / 1073741824 * 9 ≤ 1073741824
+ninth part few =
+    let back : part * part / 1073741824 * 1073741824 ≤ part * part = part-times (part * part) 1073741824 in
+    let all : part * 3 * (part * 3) ≤ 1073741824 * 1073741824 =
+        times-both (part * 3) 1073741824 (part * 3) 1073741824 few few in
+    let same : part * 3 * (part * 3) ≡ 9 * (part * part) = grind only in
+    omega only (back, all, same)
+
+-- One more term of the logarithm.
+pub odds-few : (sum square : ℕ) → sum ≤ 2147483648 → square * 9 ≤ 1073741824
+    → sum * square / 1073741824 ≤ 1073741824
+odds-few sum square few small =
+    let all : sum * square ≤ 2147483648 * 119304647 =
+        times-both sum 2147483648 square 119304647 few (omega only small) in
+    quotient-few (sum * square) 1073741824 1073741824 (omega only all) (omega only)
+
+pub third-few : (part sum : ℕ) → part * 3 ≤ 1073741824 → sum ≤ 2147483648
+    → 2 * (part * sum / 1073741824) ≤ 2147483648
+third-few part sum small few =
+    let all : part * sum ≤ 357913942 * 2147483648 = times-both part 357913942 sum 2147483648 (omega only small) few in
+    let one : part * sum / 1073741824 ≤ 715827884 =
+        quotient-few (part * sum) 1073741824 715827884 (omega only all) (omega only) in
+    omega only one
+
+-- One more term of the exponential.
+pub powers-few : (sum rest term : ℕ) → sum ≤ 4294967296 → rest ≤ 744261118
+    → sum * rest / 1073741824 / suc term ≤ 2977044472
+powers-few sum rest term few small =
+    let all : sum * rest ≤ 4294967296 * 744261118 = times-both sum 4294967296 rest 744261118 few small in
+    let one : sum * rest / 1073741824 ≤ 2977044472 =
+        quotient-few (sum * rest) 1073741824 2977044472 (omega only all) (omega only) in
+    let more : 1 * 2977044472 ≤ suc term * 2977044472 = times-less 1 (suc term) 2977044472 (omega only) in
+    quotient-few (sum * rest / 1073741824) (suc term) 2977044472 (omega only (one, more)) (omega only)
+
+pub half-few : (sum whole : ℕ) → sum ≤ 4294967296 → sum / 2 ^ (whole + 1) ≤ 2147483648
+half-few sum whole few =
+    let some : 2 ^ 1 ≤ 2 ^ (whole + 1) = pow-le-pow_right (omega only) {i = 1} (omega only) in
+    let more : 2 * 2147483648 ≤ 2 ^ (whole + 1) * 2147483648 = times-less 2 (2 ^ (whole + 1)) 2147483648 some in
+    quotient-few sum (2 ^ (whole + 1)) 2147483648 (omega only (few, more)) (omega only some)
+
+pub part-few-of : (a b : ℕ) → a / (b + 1) ≤ a
+part-few-of a b = quotient-few a (b + 1) a (omega only (times-less 1 (b + 1) a (omega only))) (omega only)
+
+pub less-power : (high most : ℕ) → high ≤ most → 2 ^ high ≤ 2 ^ most
+less-power high most few = pow-le-pow_right (omega only) few
+
+pub less-quotient : (digits high : ℕ) → digits / 2 ^ high ≤ digits
+less-quotient digits high =
+    let some : 2 ^ 0 ≤ 2 ^ high = less-power 0 high (omega only) in
+    quotient-few digits (2 ^ high) digits (omega only (times-less 1 (2 ^ high) digits some)) (omega only some)
+
+-- A part of one is at most one.
+pub part-few : (part more : ℕ) → 1073741824 * part / (part + more) ≤ 1073741824
+part-few part more = elim (true_or_not (leb (part + more) 0)) [
+  | inl none ↦
+      let zeros : part ≡ 0 = grind only none in
+      let all : 1073741824 * part ≤ (part + more) * 1073741824 = omega only in
+      div-le_of_le-mul (part + more) all
+  | inr _ ↦
+      let all : 1073741824 * part ≤ (part + more) * 1073741824 = omega only in
+      div-le_of_le-mul (part + more) all
+]
+
+-- ## Doublings
+
+-- After the loop, twice the number is above `high`.
+pub near-big : (high low near count : ℕ) → 10737 ≤ low → high ≤ 1073741824 → near ≡ low * 2 ^ count → 16 ≤ count
+    → high < near * 2
+near-big high low near count some few is many =
+    let power : 2 ^ 16 ≤ 2 ^ count = pow-le-pow_right (omega only) many in
+    let all : 10737 * 2 ^ 16 ≤ low * 2 ^ count = times-both 10737 low (2 ^ 16) (2 ^ count) some power in
+    omega only (all, is, few)
+
+pub doublings-end : (most high low : ℕ) → high < low * 2 → doublings most high low ≡ 0
+doublings-end zero _ _ _ = refl
+doublings-end (suc most) high low big =
+    let not-so : leb (low * 2) high ≡ false = grind only big in
+    grind only not-so
+
+pub doublings-next : (most high low : ℕ) → low * 2 ≤ high
+    → doublings (suc most) high low ≡ suc (doublings most high (low * 2))
+doublings-next most high low small =
+    let is-so : leb (low * 2) high ≡ true = grind only small in
+    grind only is-so
+
+pub power-next : (low count : ℕ) → low * 2 ^ count * 2 ≡ low * 2 ^ (count + 1)
+power-next low count = let parts : 2 ^ (count + 1) ≡ 2 ^ count * 2 ^ 1 = pow-add 2 count 1 in grind only parts

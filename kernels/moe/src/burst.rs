@@ -189,6 +189,7 @@ macro_rules! first {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -372,6 +373,7 @@ pub mod burst {
     /// block's tasks are as far apart as there are blocks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // Any grid: the blocks go round with their tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
         w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -528,6 +530,7 @@ macro_rules! last {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
             ))]
@@ -797,12 +800,6 @@ macro_rules! last {
 twins!(last!(last_8 | last_8_early, at least 4, inner 576, room 40, 8 rows [0], waves false));
 twins!(last!(last_16 | last_16_early, at least 4, inner 576, room 40, 16 rows [0], waves false));
 last!(last_32, early false, at least 3, inner 576, room 40, 32 rows [0 1], waves false);
-twins!(last!(last_512_8 | last_512_8_early, at least 4, inner 512, room 32, 8 rows [0], waves false));
-twins!(last!(last_512_16 | last_512_16_early, at least 4, inner 512, room 32, 16 rows [0], waves false));
-last!(last_512_32, early false, at least 3, inner 512, room 32, 32 rows [0 1], waves false);
 twins!(last!(last_8_waves | last_8_waves_early, at least 4, inner 576, room 40, 8 rows [0], waves true));
 twins!(last!(last_16_waves | last_16_waves_early, at least 4, inner 576, room 40, 16 rows [0], waves true));
 last!(last_32_waves, early false, at least 3, inner 576, room 40, 32 rows [0 1], waves true);
-twins!(last!(last_512_8_waves | last_512_8_waves_early, at least 4, inner 512, room 32, 8 rows [0], waves true));
-twins!(last!(last_512_16_waves | last_512_16_waves_early, at least 4, inner 512, room 32, 16 rows [0], waves true));
-last!(last_512_32_waves, early false, at least 3, inner 512, room 32, 32 rows [0 1], waves true);

@@ -1,0 +1,103 @@
+[21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500]
+=>
+[21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_880, 38_500]
+----
+        power = (power as u64 * prior as u64 / ONE) as u32;
+=>
+        power = (power as u64 * survives as u64 / ONE) as u32;
+----
+        tokens += window.blend(power, survives) as u64;
+=>
+        tokens += window.blend(survives, power) as u64;
+----
+        let more = if self.tested { 20 } else { 21 };
+=>
+        let more = if self.tested { 21 } else { 20 };
+----
+seven * (price(8, extra) + 250) as u64 * more
+=>
+seven * (price(8, extra) + 251) as u64 * more
+----
+        let depth = if 0 < self.wait {
+=>
+        let depth = if 1 < self.wait {
+----
+if count < 3 || matched < 6 || (0 < self.copy_wait && matched < 16) {
+=>
+if count < 3 || matched < 6 || (0 < self.copy_wait && matched < 15) {
+----
+        if whole && !self.copied {
+=>
+        if whole && self.copied {
+----
+        if !whole && matched < 8 {
+=>
+        if !whole && matched < 7 {
+----
+(price(count, extra) - (2100 + 250 * most)) as u64
+=>
+(price(count, extra) - (2100 + 250 * count)) as u64
+----
+(expected(&self.drafts, DRAFTED, most), price(most, extra) as u64)
+=>
+(expected(&self.copies, DRAFTED, most), price(most, extra) as u64)
+----
+        self.tested = self.tested || count == 8;
+=>
+        self.tested = self.tested || count == 7;
+----
+(4 * self.rate + now) / 5
+=>
+(3 * self.rate + 2 * now) / 5
+----
+            } else if self.depth == USUAL && waited {
+=>
+            } else if self.depth != USUAL && waited {
+----
+            self.depth = next_depth(self.depth, accepted, self.fives == 2, self.sevens == 2);
+=>
+            self.depth = next_depth(self.depth, accepted, self.sevens == 2, self.sevens == 2);
+----
+        accepted + 1
+    }
+}
+=>
+        accepted
+    }
+}
+----
+        if 0 < at && right < UNSURE
+=>
+        if right < UNSURE
+----
+        right = right * lesser(own, ONE as u32) as u64 / ONE;
+=>
+        right = right * lesser(chance, ONE as u32) as u64 / ONE;
+----
+let room = lesser(MOST_AFTER, lesser(less(lesser(8, most), count), rows));
+=>
+let room = lesser(MOST_AFTER, lesser(less(lesser(8, most), count), most));
+----
+const BEFORE: usize = 65;
+=>
+const BEFORE: usize = 64;
+----
+    if copy.count < LEAST_AFTER { Copy { from: 0, count: 0, matched: 0 } } else
+=>
+    if copy.count < LEAST_AFTER { Copy { from: copy.from, count: copy.count, matched: copy.matched } } else
+----
+between(at - 32_768, 32_768, 29_000, 51_000)
+=>
+between(at - 32_768, 32_768, 29_000, 51_001)
+----
+= (sure[at], first[at]) else {
+=>
+= (first[at], sure[at]) else {
+----
+            return at as u32;
+        }
+        at += 1;
+=>
+            return at as u32 - 1;
+        }
+        at += 1;

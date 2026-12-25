@@ -1,7 +1,7 @@
 // Plays the clients and the movers of four ranks for the engine's main loop, and checks what each request gets.
 //
 //   g++ -std=c++17 -O2 drive_check.cpp -o drive_check
-//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run
+//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run
 //
 // `play/mover.hpp` has the movers. They get the words of the engine's orders, as they would come through the pipes, and
 // refuse what a mover may not be asked. Their model is a toy that needs all that a slot has. What a request should get
@@ -93,6 +93,7 @@ struct Settings {
     u32 floor, cost, weather;  // the MiB that always stay free, those of a slab, and how the memory of the ranks goes
     u32 line, mib;  // how many parked slots a conversation may have, and the memory of checkpoints
     u32 words, few, bad_once, salts;
+    u32 right, missing, manner, odd;  // the drafter, as in `Mover`, and once in how many times its answer doesn't fit
     u32 image;  // one token in so many is that of an image's rows, or none
     u32 kind;
 };
@@ -139,9 +140,17 @@ static Settings choose(Rng &rng) {
     one.floor = rng.once_in(3) ? 0 : rng.within(1, 5000);
     one.cost = rng.once_in(3) ? rng.within(1, 20) : rng.within(100, 1500);
     one.weather = rng.below(3);
-    one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
+    // With a single token, each text goes on as it did before, and copies from it are always right.
+    one.words = rng.once_in(3) ? rng.within(1, 2) : rng.within(2, 60);
     one.bad_once = rng.once_in(3) ? rng.within(rng.once_in(2) ? 5 : 20, rng.once_in(2) ? 60 : 400) : 0;
     one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
+    const u32 rights[] = {0, 100, 75, rng.within(1, 99)};
+    one.right = rights[rng.below(4)];
+    one.missing = rng.once_in(3) ? rng.scaled(100) : 0;
+    one.manner = rng.once_in(3) ? 0 : rng.below(4);
+    one.odd = rng.once_in(3) ? rng.within(2, 20) : 0;
+    // For a comparison: how often each draft is right, and nothing else goes wrong with them.
+    if (const char *right = getenv("RIGHT")) { one.right = atoi(right); one.missing = one.odd = one.manner = 0; }
     one.image = rng.once_in(3) ? rng.within(1, rng.once_in(2) ? 8 : 60) : 0;
     one.line = 4;
     one.mib = 256;
@@ -167,6 +176,7 @@ struct Request {
     u64 barred = 0;          // the order after which nobody may begin with its entries any more, or 0
     u32 end = 0;
     u32 ran = 0;             // how many tokens of its prompt ran
+    u32 right = 0;           // up to how many tokens the text of its last pass is right, with the drafts
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
 
@@ -193,6 +203,9 @@ struct Counts {
         caught = 0, innocent = 0, images = 0, unfit = 0, brims = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0,
         unmaps = 0, no_memory = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
+    // Parts of decode passes, the drafts in them, and how many of those are right up to there; how often the drafter
+    // was asked, and gave an answer that doesn't fit, or none at all.
+    u64 parts = 0, drafts = 0, right = 0, asked = 0, odd = 0, broken = 0;
     u64 ends[6] = {};
     double most_orders = 0;
     u64 between = 0;
@@ -213,13 +226,15 @@ public:
         Settings &s = set_;
         if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, "
             "%u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once "
-            "in %u; %u parked of a conversation, %u MiB; a slab has %u MiB, %u stay free, weather %u%s\n", s.slots,
+            "in %u; drafts right in %u of 100, %u missing, manner %u, odd once in %u; %u parked of a conversation, %u "
+                "MiB; a slab has %u MiB, %u stay free, weather %u%s\n", s.slots,
                 s.pages, s.longest, s.shortest_first, s.max_turns,
                 s.shorts, s.max_short, s.chunk,
-            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib, s.cost,
+            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.right, s.missing, s.manner, s.odd,
+                s.line, s.mib, s.cost,
                 s.floor, s.weather, slow_ ? ", and slabs take 2 s" : "");
-        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u", s.words,
-            s.few, ~0u, s.bad_once, seed_, s.image));
+        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u %u %u %u",
+            s.words, s.few, ~0u, s.bad_once, seed_, s.right, s.missing, s.manner, s.image));
         ring_.load(loads);
         // The same movers once more, as processes that get their orders through pipes.
         const char *mover = getenv("MOVER");
@@ -288,6 +303,7 @@ public:
             from.one();
             const List order = from.list();
             obey(order);
+            if (gave_up_) { done(); return; }
             fail_unless(orders_ <= bound_, text("%" PRIu64 " orders, and requests are left", orders_));
         }
         for (const Request &one : all_) fail_unless(!one.entered || one.done, "a request has no end");
@@ -388,6 +404,7 @@ private:
     u32 prompted_ = 0;  // the request that last ran a part of its prompt
     bool known_ = true;  // whether the engine was told so the last time
     u64 blind_ = 0;     // for how many orders nobody knows how much memory there is
+    bool gave_up_ = false;  // whether the mover's answer was of another kind, and the engine has ended
     u32 rests_ = 0;     // how often the engine is asked again before the next request
     u32 full_ = 0;      // how often a rank had no memory
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
@@ -414,7 +431,8 @@ private:
         const Settings &s = set_;
         Request one;
         const u32 room = std::min(s.longest, s.pages);
-        // How it begins: anew, like a text that others begin with too, or like an earlier request, also with its answer.
+        // How it begins: anew, like a text that others begin with too, or like an earlier request, also with its
+        // answer.
         if (twin && !all_.empty()) {
             const Request &old = all_.back();
             one.prompt = old.prompt;
@@ -666,7 +684,8 @@ private:
             fail_unless(order[0] != kUnmap || !lost_, "slabs lose their memory twice, and no pass comes between");
             lost_ |= order[0] == kUnmap;
         }
-        if (ended_ && order[0] != kKeep && order[0] != kForget) check_limits();
+        // The drafts of the last pass are cut off first.
+        if (ended_ && order[0] != kKeep && order[0] != kForget && order[0] != kCut) check_limits();
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) begin_slot(order[at]);
         if (order[0] == kRestore || order[0] == kReplay) begin_slot(order[2]);
         if (order[0] == kKeep) kept_by_[order[4]] = restored_.count(order[2]) ? restored_[order[2]]
@@ -676,7 +695,10 @@ private:
             parked_[order[4]]};
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) restored_.erase(order[at]);
         if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
-        const List answer = movers(order);
+        // No pass comes before this token.
+        if (order[0] == kChoose) request(order[5]).right = order[4] + 1;
+        List answer = movers(order);
+        if (order[0] == kDraft) spoil(answer);
         full_ += answer[0] == kFull;
         if (loud && answer[0] == kFull) printf("   no memory: some rank has %" PRIu64 " MiB\n", ring_.least());
         if (order[0] == kMap) { ++(answer[0] == kFull ? counts_.full : counts_.maps); }
@@ -696,9 +718,46 @@ private:
         put(event, answer);
         engine_.send(event);
         const List heard = engine_.receive();
+        if (order[0] == kDraft && answer[0] != kDrafts) {
+            // Fault 2 is about an answer.
+            fail_unless(heard.at(0) == 2 && heard.at(1) == 2, "the engine goes on without an answer about drafts");
+            gave_up_ = true;
+            ++counts_.broken;
+            return;
+        }
         if (heard.at(0) == 2) throw Failure{text("the engine gives up after an answer because of its fault %u",
             heard.at(1))};
         news(heard, 1);
+    }
+
+    // Now and then the answer about drafts isn't as long as it should be. The engine goes on without drafts then. And
+    // if it is no such answer at all, the engine has to end.
+    void spoil(List &answer) {
+        ++counts_.asked;
+        if (loud) show_drafts(answer);
+        if (set_.odd == 0 || !rng_.once_in(set_.odd)) return;
+        ++counts_.odd;
+        if (rng_.once_in(300)) { answer = rng_.below(2) ? message(kDone, {}) : message(kTokens, {1, 0}); return; }
+        std::array<List, 5> lists;
+        Words from(answer);
+        from.at = 2;
+        for (List &list : lists) list = from.list();
+        List &one = lists[rng_.below(5)];
+        // The two last lists have two words for each choice, and these are tokens or none in turn.
+        const u32 kind = rng_.below(4);
+        if (kind == 0) one.clear();
+        else if (kind == 1 && one.size() >= 2) one.resize(one.size() - 2);
+        else if (kind == 2) one.insert(one.end(), {0, 0});
+        else for (List &list : lists) list.clear();
+        List words;
+        for (const List &list : lists) put(words, list);
+        answer = message(kDrafts, words);
+    }
+
+    static void show_drafts(const List &answer) {
+        printf("   drafts");
+        for (u32 at = 0; at < answer.at(2); ++at) printf(" %d", (int)answer[3 + at]);
+        printf("\n");
     }
 
     // What the requests got.
@@ -757,6 +816,8 @@ private:
     // Compares what the ranks say about a token. That shows more than the token itself, which may be right by chance.
     void hear(u32 which, u32 after, u64 sum, bool bad) {
         Request &one = request(which);
+        // What comes after a wrong draft is about another text, and nobody may take it.
+        if (after > one.right) return;
         if (bad) { one.bad = true; return; }
         const size_t place = after - one.prompt.size();
         fail_unless(after >= one.prompt.size() && place < one.sums.size() && one.sums[place] == sum,
@@ -792,16 +853,30 @@ private:
 
     // Compares a part of a pass with the request that it is for.
     void look(const Seen &seen) {
-        const u32 which = seen.part.sample[0], length = seen.part.from + seen.part.rows();
+        const u32 which = seen.part.sample[0], length = seen.part.from + seen.part.tokens.size();
         Request &one = request(which);
-        if (length >= one.texts.size() || seen.text != one.texts[length]) {
+        if (length >= one.texts.size() || seen.before != one.texts[length]) {
             for (const Request &other : all_) {
                 fail_unless(&other == &one || other.done || length >= other.texts.size()
-                    || seen.text != other.texts[length],
+                    || seen.before != other.texts[length],
                             text("slot %u has the text of request %u, and runs with the sample of request %u",
                                 seen.part.slot, other.sample[0], which));
             }
             throw Failure{text("slot %u has another text than request %u at %u", seen.part.slot, which, length)};
+        }
+        one.right = length;
+        if (!seen.part.drafts.empty()) {
+            fail_unless(length > one.prompt.size(), text("request %u has drafts in its prompt", which));
+            fail_unless(length + seen.part.drafts.size() < one.prompt.size() + one.most,
+                text("request %u has %zu drafts after %u tokens, and may come to %zu", which, seen.part.drafts.size(),
+                length, one.prompt.size() + one.most));
+            // The last token of a request ends it, so nothing after that one counts.
+            for (u32 draft : seen.part.drafts) {
+                const size_t place = one.right - one.prompt.size();
+                if (place + 1 >= one.wanted.size() || draft != one.wanted[place]) break;
+                ++one.right;
+            }
+            counts_.right += one.right - length;
         }
         fail_unless(!one.done, text("a pass runs %u rows for request %u after its end", seen.part.rows(), which));
         fail_unless(seen.part.sample == one.sample, text("request %u has another sample in a pass", which));
@@ -854,6 +929,8 @@ private:
             counts_.prompt_rows += seen.part.rows();
         } else {
             counts_.decode_rows += seen.part.rows();
+            ++counts_.parts;
+            counts_.drafts += seen.part.drafts.size();
             if (seen.part.rows() > 1) ++counts_.several;
         }
     }
@@ -890,7 +967,8 @@ private:
 
 int main(int count, char **words) {
     if (count < 5) {
-        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run\n", words[0]);
+        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft] ./drive_run\n",
+            words[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -934,8 +1012,13 @@ int main(int count, char **words) {
             Schedule again(at, requests, path, &breaker, others);
             again.play();
             const bool whole = again.hurt_whole();
-            if (whole) printf("nobody noticed the one in schedule %" PRIu64 "\n", at);
-            ++reasons[whole ? "nobody noticed" : "it was cancelled or had no numbers"];
+            if (whole && !breaker.gone) {
+                printf("nobody noticed the one in schedule %" PRIu64 ": slot %u, page %d, request %u\n", at,
+                    breaker.slot, (int)breaker.page, breaker.who);
+            }
+            // A draft that all ranks take back leaves nothing, whatever it was.
+            ++reasons[!whole ? "nothing was left to compare"
+                : breaker.gone ? "a draft that was taken back anyway" : "nobody noticed"];
         } catch (const Failure &failure) {
             ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"
@@ -961,6 +1044,10 @@ int main(int count, char **words) {
         "before the end of one\n",
            counts.decodes, counts.decode_rows, counts.could, counts.several, counts.caught, counts.innocent,
                counts.during, counts.late);
+    printf("%" PRIu64 " parts of decode passes gave %.3f tokens each; %" PRIu64 " drafts, %" PRIu64 " of them right; "
+        "the drafter was asked %" PRIu64 " times, and %" PRIu64 " answers didn't fit, %" PRIu64 " of them of another "
+        "kind\n", counts.parts, (double)(counts.parts + counts.right) / std::max<u64>(1, counts.parts), counts.drafts,
+        counts.right, counts.asked, counts.odd, counts.broken);
     printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
         "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
     printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "

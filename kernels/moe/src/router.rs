@@ -347,7 +347,9 @@ pub mod router {
     /// added as f64. It serves a gate that isn't of bf16 or has fewer than 8 experts. A block has 4 warps with an
     /// expert each. The gate is of f32 in `gate` or of bf16 in `gate_bf16`.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (scores.len() == m * experts))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+        scores.len() == m * experts, experts <= 4 * grid.x, m <= grid.y,
+    ))]
     pub fn score_experts(
         x: &[u16], gate: &[f32], gate_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>, m: u32, experts: u32,
         width: u32,
@@ -382,7 +384,7 @@ pub mod router {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        scores.len() == 384 * m, ids.len() == 6 * m, weights.len() == 6 * m,
+        scores.len() == 384 * m, ids.len() == 6 * m, weights.len() == 6 * m, m <= grid.x,
     ))]
     pub fn pick_experts(
         scores: &[f32], bias: &[f32], bias_bf16: &[u16], mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>,
@@ -559,7 +561,7 @@ pub mod router {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         first.len() == 18432, weights.len() == ids.len(), rows.len() == ids.len(), listed.len() == ids.len(),
-        places.len() == ids.len(), slots.len() == ids.len(),
+        places.len() == ids.len(), slots.len() == ids.len(), 48 <= grid.x,
     ))]
     pub fn scatter_pairs(
         ids: &[u32], weights: &[f32], first: &[u32], mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>,
@@ -662,7 +664,7 @@ macro_rules! route {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 8, 1), requires = (
                 x.len() == 640 * m, gate.len() == 245760, scores.len() == 384 * m, ids.len() == 6 * m,
-                weights.len() == 6 * m, active.len() == 384, starts.len() == 385,
+                weights.len() == 6 * m, active.len() == 384, starts.len() == 385, 48 <= grid.x,
             ))]
             pub fn $name(
                 x: &[u128], gate: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>,

@@ -16,6 +16,7 @@ pub mod kernels {
     /// `out` gets rows with the four parts side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         gathered.len() == 4 * rows * width, out.len() == 4 * rows * width,
     ))]
@@ -34,6 +35,7 @@ pub mod kernels {
     /// `kv_width`. `q` and `kv` get rows with the four parts side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         q.len() == 4 * rows * q_width, kv.len() == 4 * rows * kv_width, gathered.len() == q.len() + kv.len(),
     ))]
@@ -89,7 +91,7 @@ macro_rules! multiply_q_and_kv {
             #[launch_bounds($threads, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 16 * x.len() == 5120 * rows, 32 * x_scales.len() == 5120 * rows,
-                2 * out.len() == rows * (q_width + kv_width), rows <= $rows,
+                2 * out.len() == rows * (q_width + kv_width), rows <= $rows, q_width + kv_width <= $columns * grid.x,
             ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u8], q: &[Quad], q_scales: &[u8], kv: &[Quad], kv_scales: &[u8],

@@ -349,9 +349,10 @@ class Whole(unittest.TestCase):
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
-    def start(self, words=FEW, bad=0, told=(), **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a
-        prompt and what the toy says after it."""
+    def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, told=(), **settings):
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
+        right and so many are missing, and `manner` is how the drafter says how sure it is (see `tests/play/mover.hpp`).
+        `told` has pairs of a prompt and what the toy says after it."""
         self.model = Model(self.built / 'alone', words)
         self.addCleanup(self.model.close)
         # Each answer is a line of sums and tokens.
@@ -359,7 +360,7 @@ class Whole(unittest.TestCase):
         says = ''.join(' '.join(map(str, line)) + '\n' for line in numbers)
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1\n{says}')
+                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n{says}')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
@@ -410,9 +411,9 @@ class Whole(unittest.TestCase):
 
     # ---- Rank 0, held at one of its calls
 
-    def hold(self, *holds, others=()):
+    def hold(self, *holds, others=(), shows=0):
         """From the next start on, strace writes down the calls of rank 0 and holds some of them: `holds` says which, as
-        its `inject` does. `others` is the same for the other ranks."""
+        its `inject` does. `others` is the same for the other ranks. Of lists and texts it writes `shows` items."""
         for rank in range(4):
             here = self.home(rank) / 'ds41-run'
             if not (here / 'held').exists(): (here / 'engine').rename(here / 'held')
@@ -420,7 +421,7 @@ class Whole(unittest.TestCase):
             (here / 'holds').write_text(' '.join(f'-e inject={one}' for one in (others if rank else holds)))
             # With -D the engine keeps its process and strace is another one, so signals go to the engine.
             self.write(here / 'engine', '#!/bin/bash\n'
-                f'here=$(dirname "$0")\nexec {STRACE} -D -s 0 $(< "$here/holds") -o "$here/calls" --argv0="$0" '
+                f'here=$(dirname "$0")\nexec {STRACE} -D -s {shows} $(< "$here/holds") -o "$here/calls" --argv0="$0" '
                 '-e trace=write,ppoll,getrandom,sendto,recvfrom,exit_group "$here/held" "$@"\n')
 
     def calls(self, rank=0):
@@ -749,6 +750,22 @@ class Whole(unittest.TestCase):
         calls = [(name, json.loads(arguments)) for name, arguments in calls]
         return text, calls, why.get(ends, ends), self.message_usage(usage)['prompt']
 
+    def test_drafts(self):
+        # Whatever the drafter says, the answers are the same.
+        for right, missing, manner in (100, 0, 0), (0, 0, 2), (50, 30, 3):
+            with self.subTest(right=right, missing=missing, manner=manner):
+                self.start(right=right, missing=missing, manner=manner)
+                self.ask(random.Random(12), 'text', True, prompt=words(random.Random(13), 40), most=600)
+                self.at_once(8, 2)
+                found = self.numbers()
+                drafts, taken = found['ds41_draft_tokens_total'], found['ds41_accepted_tokens_total']
+                print(f'right {right}: {drafts:.0f} drafts, {taken:.0f} taken, '
+                      f'{found["ds41_emitted_tokens_total"]:.0f} tokens', file=sys.stderr)
+                self.assertGreater(drafts, 0)
+                self.assertLessEqual(taken, drafts)
+                if right == 100: self.assertGreater(taken, 0.8 * drafts)
+                self.stop()
+
     def test_a_ring_of_cables(self):
         for rank in range(4):
             (self.home(rank) / 'lib').mkdir()
@@ -772,6 +789,72 @@ class Whole(unittest.TestCase):
         self.ask(dice, 'text', False, prompt=[START, *tokens_of('numbers')], most=30)
         self.ask(dice, 'chat', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
         self.ask(dice, 'message', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
+        self.stop()
+
+    def response(self, answer, streams):
+        """The response that a client got, and what a stream says has to be the same."""
+        self.assertEqual(answer.status, 200, answer.bytes)
+        if not streams: return json.loads(answer.bytes)
+        events = answer.events()
+        for at, (name, data) in enumerate(events):
+            self.assertEqual((name, data['sequence_number']), (data['type'], at))
+        names = [name for name, _ in events]
+        self.assertEqual(names[:2], ['response.created', 'response.in_progress'])
+        last = events[-1][1]['response']
+        self.assertEqual(names[-1], f'response.{last["status"]}')
+        self.assertEqual([data['item'] for name, data in events if name == 'response.output_item.done'], last['output'])
+        text = ''.join(data['delta'] for name, data in events if name == 'response.output_text.delta')
+        self.assertEqual(text, ''.join(part['text'] for item in last['output'] for part in item['content']))
+        return last
+
+    def test_responses(self):
+        """`/v1/responses`: a conversation whose answers the server keeps, whole and as streams. Then a client cancels
+        one that is over, deletes one, and goes on from the others."""
+        self.start()
+        dice, turns, made = random.Random(7), [], []
+        for at in range(8):
+            streams, said, most = at % 2 == 1, words(dice, dice.choice([5, 700, 6000])), dice.choice([40, 120, 300])
+            turns.append(('user', said))
+            tokens = talk(self.marks, turns)
+            want = Wanted(self.model.says(tokens, most), most)
+            body = {'input': said, 'stream': streams, 'max_output_tokens': most, 'temperature': 0,
+                    'reasoning': {'effort': 'none'}, **({'previous_response_id': made[-1]['id']} if made else {})}
+            one = self.response(Answer('/v1/responses', body).whole(), streams)
+            text = ''.join(part['text'] for item in one['output'] for part in item['content'])
+            # Blanks at both ends are cut, as in `check`.
+            status = 'completed' if want.why == 'stop' else 'incomplete'
+            self.assertEqual((text, one['status']), (want.text.strip(BLANKS), status))
+            usage = one['usage']
+            self.assertEqual((usage['input_tokens'], usage['output_tokens']), (len(tokens), len(want.tokens)))
+            # It is there as soon as its client has it.
+            self.assertEqual(Answer(f'/v1/responses/{one["id"]}').json(), one)
+            made.append(one)
+            # An answer without a text leaves nothing in the conversation.
+            if text: turns.append(('assistant', text))
+        self.assertEqual(len({one['id'] for one in made}), len(made))
+
+        first, second, last = made[0]['id'], made[1]['id'], made[-1]['id']
+        no = Answer(f'/v1/responses/{first}/cancel', {}).whole()
+        self.assertEqual(no.status, 400)
+        self.assertIn(b'Only background responses can be cancelled', no.bytes)
+        gone = Answer(f'/v1/responses/{second}', method='DELETE').json()
+        self.assertEqual((gone['id'], gone['deleted']), (second, True))
+        for answer in (Answer(f'/v1/responses/{second}'), Answer(f'/v1/responses/{second}', method='DELETE'),
+                       Answer('/v1/responses', {'input': 'and?', 'previous_response_id': second})):
+            self.assertIn(answer.whole().status, (400, 404))
+            self.assertIn(second.encode(), answer.bytes)
+        # The later ones still have all of the conversation.
+        turns.append(('user', 'and?'))
+        tokens = talk(self.marks, turns)
+        want = Wanted(self.model.says(tokens, 60), 60)
+        body = {'input': 'and?', 'previous_response_id': last, 'max_output_tokens': 60, 'temperature': 0,
+                'reasoning': {'effort': 'none'}}
+        one = self.response(Answer('/v1/responses', body).whole(), False)
+        text = ''.join(part['text'] for item in one['output'] for part in item['content'])
+        self.assertEqual(text, want.text.strip(BLANKS))
+        self.assertEqual(one['usage']['input_tokens'], len(tokens))
+        self.assertEqual(Answer(f'/v1/responses/{first}').json(), made[0])
+        self.works()
         self.stop()
 
     def test_bytes_that_are_no_letters(self):
@@ -1040,15 +1123,67 @@ class Whole(unittest.TestCase):
         self.at_once(6)
         self.stop()
 
+    def busy(self):
+        """Five streams, and the movers' next answer is always there already when rank 0 looks. In QEMU it is so slow by
+        itself. Natively each of its `ppoll`s begins 30 ms late, and the toys need less for an order."""
+        self.settings['DS41_MAX_SLOTS'] = '8'
+        if STRACE: self.hold('ppoll:delay_enter=30000', shows=32)
+        self.start()
+        streams = []
+        for number in range(5):
+            path, body, _, _ = self.request(random.Random(number), 'text', True, prompt=f'{number} streams', most=300,
+                                            sampled=False)
+            streams.append(Answer(path, {**body, 'max_tokens': 50000, 'ignore_eos': True}, limit=200 * SLOWER))
+        for stream in streams: stream.until(20)
+        return streams
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_client_while_rank_0_is_busy(self):
+        """Another client gets its first word after a few passes, though the movers' next answer is always there already."""
+        streams = self.busy()
+        path, body, tokens, want = self.request(random.Random(6), 'text', True, prompt='one more', most=20, sampled=False)
+        before, asked = streams[0].bytes.count(b'\n\n'), time.monotonic()
+        answer = Answer(path, body, limit=60 * SLOWER)
+        answer.until(1)
+        took = time.monotonic() - asked
+        # The first stream has had a token in each pass. Read what came until now, and one pass more.
+        streams[0].until(streams[0].bytes.count(b'\n\n') + 1)
+        passes = streams[0].bytes.count(b'\n\n') - before
+        print(f'after {passes} passes, {took:.2f} s ... ', end='', file=sys.stderr, flush=True)
+        self.assertLess(passes, 60, f'the first word came after {took:.1f} s')
+        self.check(answer.whole(), want, tokens, 'text', True)
+        for stream in streams: stream.leave()
+        self.works()
+        self.stop()
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_stop_while_rank_0_is_busy(self):
+        """Rank 0 hears the word to stop as well, before it gives more orders. The streams have 5 seconds more then, and
+        end with an error."""
+        streams = self.busy()
+        # Somebody has to read, or rank 0 gives the clients up.
+        for stream in streams: threading.Thread(target=stream.whole, daemon=True).start()
+        began = time.monotonic()
+        self.stop()
+        print(f'it took {time.monotonic() - began:.1f} s ... ', end='', file=sys.stderr, flush=True)
+        if not STRACE: return
+        calls = self.calls()
+        # The end of file 0 is that word, and the engine says in file 2 that it has heard it.
+        told = next(at for at, line in enumerate(calls) if line.startswith('ppoll(') and '{fd=0, revents=' in line)
+        heard = next(at for at, line in enumerate(calls) if at > told and line.startswith('write(2,'))
+        orders = sum(line.startswith('write(3,') for line in calls[told:heard])
+        self.assertLessEqual(orders, 1, 'it gave so many orders before it heard the word')
+
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_in_a_turn(self):
         """Rank 0 is held for 35 seconds while it prepares a request and the others work on an order. They have 30 for
         that. Their answers are there when it goes on, so it has to look before it calls anyone late."""
-        # `prepare` asks for a random number, and the third is the second request's. This request is a stream, so rank
-        # 0 sends the start of it before it looks at its sockets, and each `sendto` takes 1 ms here. That is too long
-        # for a wait that ends 20 microseconds after the turn began. The others answer late, so that rank 0 waits for
-        # them when it is held.
-        self.hold('getrandom:delay_enter=35000000:when=3', 'sendto:delay_exit=1000',
+        # `prepare` asks for a random number, and `door` for five each time that a request goes to the engine or a
+        # connection closes. So the question of `start.sh` needs 11, the first request here 6, and the 18th is the
+        # second request's. This request is a stream, so rank 0 sends the start of it before it looks at its sockets,
+        # and each `sendto` takes 1 ms here. That is too long for a wait that ends 20 microseconds after the turn
+        # began. The others answer late, so that rank 0 waits for them when it is held.
+        self.hold('getrandom:delay_enter=35000000:when=18', 'sendto:delay_exit=1000',
                   others=['sendto:delay_enter=50000'])
         self.start()
         dice = random.Random(9)

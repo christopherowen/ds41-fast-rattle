@@ -1,0 +1,3 @@
+# Kernels that may call a function, and why. tests/ptx/calls.py reads this: crate, kernel, reason.
+streams patch_angles CUDA's `pow` for doubles is a function, and ds41-fast's kernel calls it as well
+prefill up_by_sm scales that aren't packed are rare, and ds41-fast's kernel calls a function for them as well (`pipe_raw_scale`)

@@ -1,0 +1,171 @@
+-- The conversations of `/v1/responses`. Start at `begun`, `Others` and `entries_with`.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.http.specs use answer
+from Rattle.http.types use Fine, Internal, JsonText
+from Rattle.intake.specs use Or, reply_draft
+from Rattle.intake.types use Draft, Fresh, Look, Say, Talk-Type as Talk, Task, stored-Order as Order
+from Rattle.json.specs use ascii, document
+from Rattle.json.types use Json
+from Rattle.replies.specs use
+    End, body_of, end_of, end_with, find, fits, fresh, has, history, inserted, is_end, left_for, touched, without
+from Rattle.replies.types use Replies, shelf-Entry as Entry
+from Rattle.respond.types use Stored
+from Rattle.responses.specs use deleted, no_cancel, not_found, refused, said
+from Rattle.responses.types use NoParent
+from Rattle.talks.types use Running, Talks
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub from Rattle.replies.specs use opened, or_nothing
+
+-- ## Whose conversation is whose
+
+abbrev pub is_running : (number : ℕ) → List Running → Bool
+is_running _ [] = false
+is_running number (one ∷ rest) = eqb one.number number || is_running number rest
+
+abbrev pub are_distinct : List Running → Bool
+are_distinct [] = true
+are_distinct (one ∷ rest) = not (is_running one.number rest) && are_distinct rest
+
+-- Where the conversation of a connection ends.
+abbrev pub end_in : (number : ℕ) → List Running → Option End
+end_in _ [] = None
+end_in number (one ∷ rest) = cond (eqb one.number number) (Some one.talk.end) (end_in number rest)
+
+abbrev pub without_it : (number : ℕ) → List Running → List Running
+without_it _ [] = []
+without_it number (one ∷ rest) = cond (eqb one.number number) rest (one ∷ without_it number rest)
+
+abbrev pub ends_of : List Running → List End
+ends_of [] = []
+ends_of (one ∷ rest) = one.talk.end ∷ ends_of rest
+
+abbrev pub conversation_at : Option End → Talks → List (List ℕ)
+conversation_at None _ = []
+conversation_at (Some end) talks = history talks.replies.shelf.turns end
+
+-- The items that the request of a connection goes on with.
+abbrev pub conversation : (number : ℕ) → Talks → List (List ℕ)
+conversation number talks = conversation_at (end_in number talks.running) talks
+
+-- The store holds just the conversations of the connections that wait, each as often as it is needed.
+abbrev pub how_many : End → List End → ℕ
+how_many _ [] = 0
+how_many end (one ∷ rest) = cond (is_end end one) 1 0 + how_many end rest
+
+abbrev pub Same : (one other : List End) → Type 0
+Same one other = (end : End) → how_many end one ≡ how_many end other
+
+-- No conversation of another connection changes.
+abbrev pub Others : (number : ℕ) (before after : Talks) → Type 0
+Others number before after = (other : ℕ) → eqb other number ≡ false
+  → (end_in other after.running ≡ end_in other before.running) × (conversation other after ≡ conversation other before)
+
+abbrev pub All : (before after : Talks) → Type 0
+All before after = (number : ℕ) → conversation number after ≡ conversation number before
+
+-- ## Stored responses
+
+-- Those that somebody has asked for not too long ago.
+abbrev pub now_fresh : (now : ℕ) → Talks → List Entry
+now_fresh now talks = fresh talks.replies.limits.idle now talks.replies.shelf.entries
+
+abbrev pub if_there : (id : List ℕ) (answer : List ℕ) → List Entry → List ℕ
+if_there id answer entries = cond (has id entries) answer (not_found id)
+
+-- What a client gets that wants something of a response, if these are stored.
+abbrev pub answered : Order → List Entry → List ℕ
+answered (Order.Fetch id) entries = if_there id (answer Fine JsonText (or_nothing (body_of (find id entries)))) entries
+answered (Order.Delete id) entries = if_there id (deleted id) entries
+answered (Order.Cancel id) entries = if_there id no_cancel entries
+
+abbrev pub entries_by : Order → (now : ℕ) → List Entry → List Entry
+entries_by (Order.Fetch id) now entries = touched id now entries
+entries_by (Order.Delete id) _ entries = without id entries
+entries_by (Order.Cancel id) now entries = touched id now entries
+
+abbrev pub entries_from : Option End → Talks → Stored → (now : ℕ) → List Entry
+entries_from None talks _ _ = talks.replies.shelf.entries
+entries_from (Some end) talks response now =
+    cond (fits talks.replies end response.items (length response.body))
+      (inserted talks.replies end response.id response.body response.items now) talks.replies.shelf.entries
+
+-- Only a connection that waits can store a response.
+abbrev pub entries_with : Talks → (number : ℕ) → Stored → (now : ℕ) → List Entry
+entries_with talks number response now = entries_from (end_in number talks.running) talks response now
+
+-- ## A new request
+
+abbrev pub no_parent : (id : List ℕ) → List ℕ
+no_parent id = refused (record {
+  reason = NoParent;
+  param = ascii "previous_response_id";
+  message = ascii "Previous response with id '" ++ (id ++ ascii "' not found.");
+})
+
+abbrev pub unreadable : List ℕ
+unreadable = said Internal (ascii "server_error") None None (ascii "The stored conversation can't be read")
+
+abbrev pub items_in : List (List ℕ) → Option (List Json)
+items_in [] = Some []
+items_in (text ∷ rest) = elim (document text) [
+  | Err _ ↦ None
+  | Ok item ↦ elim (items_in rest) [ None ↦ None | Some items ↦ Some (item ∷ items) ]
+]
+
+abbrev pub parent_for : Option (List ℕ) → List Entry → Option End
+parent_for None _ = Some None
+parent_for (Some id) entries = end_of (find id entries)
+
+-- Where the conversation ends that a request goes on with, if it is there. One that goes on with nothing is new.
+abbrev pub parent_of : Talks → Talk → (now : ℕ) → Option End
+parent_of talks talk now = parent_for talk.want.previous (now_fresh now talks)
+
+abbrev pub entries_in : Option (List ℕ) → Replies → (now : ℕ) → List Entry
+entries_in None replies _ = replies.shelf.entries
+entries_in (Some id) replies now = touched id now (fresh replies.limits.idle now replies.shelf.entries)
+
+abbrev pub entries_for : Option (List ℕ) → Talks → (now : ℕ) → List Entry
+entries_for previous talks now = entries_in previous talks.replies now
+
+abbrev pub entries_after : Talks → Talk → (now : ℕ) → List Entry
+entries_after talks talk now = entries_for talk.want.previous talks now
+
+abbrev pub running_from : (number : ℕ) → Option End → List Running
+running_from _ None = []
+running_from number (Some end) = [ record { number = number; talk = record { end = end; }; } ]
+
+abbrev pub running_with : (number : ℕ) → Option End → List Running → List Running
+running_with number parent running = without_it number running ++ running_from number parent
+
+abbrev pub task_of : Or Draft → Task
+task_of (Ok draft) = Look draft
+task_of (Err said) = Say said
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some n) = n
+
+abbrev pub joined_at : Option End → (before after : Talks) → Option (Option (List Json) × ℕ)
+joined_at None _ _ = None
+joined_at (Some end) before after =
+    Some (items_in (history before.replies.shelf.turns end), or_zero (left_for after.replies end))
+
+-- The items that a request goes on with, and how many bytes they leave for its response.
+abbrev pub joined : (before after : Talks) → (previous : Option (List ℕ)) (now : ℕ) → Option (Option (List Json) × ℕ)
+joined before after previous now = joined_at (parent_for previous (now_fresh now before)) before after
+
+abbrev pub begun_with : Option (Option (List Json) × ℕ) → Talk → Fresh → (sees : Bool) → Task
+begun_with None talk _ _ = Say (no_parent (or_nothing talk.want.previous))
+begun_with (Some (None, _)) _ _ _ = Say unreadable
+begun_with (Some (Some before, space)) talk fresh sees = task_of (reply_draft talk before space fresh sees)
+
+-- What a request for a response needs next: its pictures, or the answer that says what is wrong with it.
+abbrev pub begun : (before after : Talks) → Talk → Fresh → (sees : Bool) (now : ℕ) → Task
+begun before after talk fresh sees now = begun_with (joined before after talk.want.previous now) talk fresh sees

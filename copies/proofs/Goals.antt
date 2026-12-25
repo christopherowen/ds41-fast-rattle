@@ -1,0 +1,555 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.copies.crate.needs {𝓁} as goal
+from Rattle.copies.specs use
+    IsNext, Right, before_end, better, bucket, bucket_at, chain, copied, first, found_by, is_place, lesser, matched,
+    places, run, search
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
+from Rattle.copies.types use Text
+from RattleGenerated.Prelude use Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, replicate, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- ## Places
+
+chain-first : (text : List ℕ) (bucket end : ℕ) → end ≤ 4294967295
+    → chain text bucket (first (places text bucket end)) ≡ places text bucket end
+chain-first _ _ zero _ = refl
+chain-first text bucket (suc end) few = elim (true_or_not (is_place text bucket end)) [
+  | inl is ↦ grind only (is, few)
+  | inr isnt ↦ grind only (chain-first text bucket end (omega only few), isnt)
+]
+
+next-first : (text : List ℕ) (bucket end : ℕ) → IsNext text bucket end (first (places text bucket end))
+next-first _ _ zero = inl refl
+next-first text bucket (suc end) = elim (true_or_not (is_place text bucket end)) [
+  | inl is ↦ grind only is
+  | inr isnt ↦ grind only (next-first text bucket end, isnt)
+]
+
+get-front : (text : List ℕ) (token at : ℕ) → at < length text → get_or (text ++ [ token ]) at 0 ≡ get_or text at 0
+get-front [] _ _ never = absurd (omega only never)
+get-front (_ ∷ _) _ zero _ = refl
+get-front (_ ∷ rest) token (suc at) inside = get-front rest token at (omega only inside)
+
+get-last : (text : List ℕ) (token : ℕ) → get_or (text ++ [ token ]) (length text) 0 ≡ token
+get-last [] _ = refl
+get-last (_ ∷ rest) token = get-last rest token
+
+longer : (text : List ℕ) (token : ℕ) → length (text ++ [ token ]) ≡ suc (length text)
+longer [] _ = refl
+longer (_ ∷ rest) token = ap suc (longer rest token)
+
+same-bucket : (text : List ℕ) (token at : ℕ) → at < length text → bucket_at (text ++ [ token ]) at ≡ bucket_at text at
+same-bucket text token at inside = grind only (get-front text token (at - 3) (omega only inside),
+    get-front text token (at - 2) (omega only inside), get-front text token (at - 1) (omega only inside),
+    get-front text token at inside)
+
+same-places : (text : List ℕ) (token bucket end : ℕ) → end ≤ length text
+    → places (text ++ [ token ]) bucket end ≡ places text bucket end
+same-places _ _ _ zero _ = refl
+same-places text token bucket (suc end) inside =
+    grind only (same-bucket text token end (omega only inside), same-places text token bucket end (omega only inside))
+
+set-same : (list : List ℕ) (at value : ℕ) → at < length list → get_or (set list at value) at 0 ≡ value
+set-same [] _ _ never = absurd (omega only never)
+set-same (_ ∷ _) zero _ _ = refl
+set-same (_ ∷ rest) (suc at) value inside = set-same rest at value (omega only inside)
+
+set-other : (list : List ℕ) (at other value : ℕ) → ¬ (at ≡ other)
+    → get_or (set list at value) other 0 ≡ get_or list other 0
+set-other [] _ _ _ _ = refl
+set-other (_ ∷ _) zero zero _ never = absurd (never refl)
+set-other (_ ∷ _) zero (suc _) _ _ = refl
+set-other (_ ∷ _) (suc _) zero _ _ = refl
+set-other (_ ∷ rest) (suc at) (suc other) value differs = set-other rest at other value (λ same. differs (ap suc same))
+
+set-length : (list : List ℕ) (at value : ℕ) → length (set list at value) ≡ length list
+set-length [] _ _ = refl
+set-length (_ ∷ _) zero _ = refl
+set-length (_ ∷ rest) (suc at) value = ap suc (set-length rest at value)
+
+-- ## Matching
+
+-- One step more of a run.
+run-on : (text tail : List ℕ) (most at last same : ℕ) → same < most
+    → get_or text (at - same) 0 ≡ get_or tail (last - same) 0
+    → same + run text tail (most - same) (at - same) (last - same)
+      ≡ suc same + run text tail (most - suc same) (at - suc same) (last - suc same)
+run-on text tail most at last same more is =
+    let one : most - same ≡ suc (most - suc same) = omega only more in
+    let here : at - same - 1 ≡ at - suc same = omega only in
+    let there : last - same - 1 ≡ last - suc same = omega only in
+    grind only (one, here, there, is)
+
+run-over : (text tail : List ℕ) (most at last same : ℕ) → same < most
+    → ¬ (get_or text (at - same) 0 ≡ get_or tail (last - same) 0)
+    → run text tail (most - same) (at - same) (last - same) ≡ 0
+run-over text tail most at last same more isnt =
+    let one : most - same ≡ suc (most - suc same) = omega only more in
+    grind only (one, isnt)
+
+run-few : (text tail : List ℕ) (most at last : ℕ) → run text tail most at last ≤ most
+run-few _ _ zero _ _ = omega only
+run-few text tail (suc most) at last = grind only (run-few text tail most (at - 1) (last - 1))
+
+or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+pub impl-Text-matched-loop-same-preserved : goal.impl-Text-matched-loop-same-preserved-goal
+impl-Text-matched-loop-same-preserved it =
+    let text = it.args.self.now.tokens in
+    let same = it.loop-same.same in
+    let here : get_or text (it.args.at - same) 0 ≡ it.element-value.value =
+        or-found text (it.args.at - same) {one = it.element-value.value} (grind) in
+    let there = or-found it.args.tail.now (it.last.result - same) it.element-tail.is in
+    grind (run-on text it.args.tail.now it.at_most-most.result it.args.at it.last.result same it.if-same-most.is
+        (here ∙ it.if-deref-tail.is ∙ sym there), it.loop-same.invariant, it.same.is)
+
+pub impl-Text-matched-returns-clause-is : goal.impl-Text-matched-returns-clause-is-goal
+impl-Text-matched-returns-clause-is it =
+    let text = it.args.self.now.tokens in
+    let same = it.loop-same.same in
+    elim it.not-then-same-most.branch [
+      | inl way ↦ grind (it.loop-same.invariant, way.if-same-most.is)
+      | inr way ↦
+          let here : get_or text (it.args.at - same) 0 ≡ way.element-value.value =
+              or-found text (it.args.at - same) {one = way.element-value.value} (grind) in
+          let there = or-found it.args.tail.now (it.last.result - same) way.element-tail.is in
+          grind (run-over text it.args.tail.now it.at_most-most.result it.args.at it.last.result same
+              way.if-same-most.is
+              (λ is. way.if-deref-tail.is (sym here ∙ is ∙ there)), it.loop-same.invariant)
+    ]
+
+-- ## A longer text
+
+few-buckets : (text : List ℕ) (at : ℕ) → bucket_at text at < 32768
+unfolding bucket
+few-buckets text at = omega only
+
+next-last : (last : List ℕ) (text : List ℕ) (token other : ℕ) → length last ≡ 32768 → other < 32768 → 3 ≤ length text
+    → get_or last other 0 ≡ first (places text other (length text))
+    → get_or (set last (bucket_at (text ++ [ token ]) (length text)) (length text)) other 0
+      ≡ first (places (text ++ [ token ]) other (length (text ++ [ token ])))
+next-last last text token other full inside some before =
+    let own = bucket_at (text ++ [ token ]) (length text) in
+    let same = same-places text token other (length text) (omega only) in
+    elim (same_or_not own other) [
+      | inl is ↦ grind only (set-same last own (length text) (omega only (is, full, inside)), is, longer text token,
+        some)
+      | inr isnt ↦ grind only (set-other last own other (length text) isnt, isnt, longer text token, same, before)
+    ]
+
+next-before : (before text : List ℕ) (token value at : ℕ) → length before ≡ length text
+    → ((at : ℕ) → at < length text
+      → get_or before at 0 ≡ cond (leb 3 at) (first (places text (bucket_at text at) at)) 4294967295)
+    → value ≡ cond (leb 3 (length text))
+        (first (places text (bucket_at (text ++ [ token ]) (length text)) (length text))) 4294967295
+    → at < length (text ++ [ token ])
+    → get_or (before ++ [ value ]) at 0
+      ≡ cond (leb 3 at) (first (places (text ++ [ token ]) (bucket_at (text ++ [ token ]) at) at)) 4294967295
+next-before before text token value at same all is inside = elim (same_or_not at (length text)) [
+  | inl there ↦
+      let new = text ++ [ token ] in
+      subst (λ n. get_or (before ++ [ value ]) n 0 ≡ cond (leb 3 n) (first (places new (bucket_at new n) n)) 4294967295)
+        (sym there)
+        (subst (λ n. get_or (before ++ [ value ]) n 0 ≡ value) same (get-last before value) ∙ is
+          ∙ ap (λ list. cond (leb 3 (length text)) (first list) 4294967295)
+              (sym (same-places text token (bucket_at new (length text)) (length text) (omega only))))
+  | inr isnt ↦
+      let old : at < length text = omega only (inside, isnt, longer text token) in
+      grind only (get-front before value at (omega only (old, same)), all at old, same-bucket text token at old,
+        same-places text token (bucket_at text at) at (omega only old))
+]
+
+add-few : (text : Text) (token : ℕ) → Right text → length text.tokens < 3
+    → Right (record { tokens = text.tokens ++ [ token ]; before = text.before ++ [ 4294967295 ]; last = text.last; })
+add-few text token (same, full, room, last, before) few =
+    (longer text.before 4294967295 ∙ ap suc same ∙ sym (longer text.tokens token), full,
+      omega only (few, longer text.tokens token),
+      λ bucket inside. grind only (last bucket inside, few, longer text.tokens token,
+        same-places text.tokens token bucket (length text.tokens) (omega only)),
+      λ at inside. next-before text.before text.tokens token 4294967295 at same before (grind only few) inside)
+
+add-more : (text : Text) (token : ℕ) {value bucket : ℕ} → Right text → 3 ≤ length text.tokens
+    → length text.tokens < 4294967294
+    → bucket ≡ bucket_at (text.tokens ++ [ token ]) (length text.tokens) → value ≡ get_or text.last bucket 0
+    → Right (record {
+        tokens = text.tokens ++ [ token ];
+        before = text.before ++ [ value ];
+        last = set text.last bucket (length text.tokens);
+      })
+add-more text token {value = value} {bucket = own} (same, full, room, last, before) some fits here is =
+    let few : own < 32768 = omega only (here, few-buckets (text.tokens ++ [ token ]) (length text.tokens)) in
+    (longer text.before value ∙ ap suc same ∙ sym (longer text.tokens token),
+      set-length text.last own (length text.tokens) ∙ full, omega only (fits, longer text.tokens token),
+      λ other inside.
+        subst (λ n. get_or (set text.last n (length text.tokens)) other 0
+            ≡ first (places (text.tokens ++ [ token ]) other (length (text.tokens ++ [ token ]))))
+          (sym here) (next-last text.last text.tokens token other full inside some (last other inside)),
+      λ at inside. next-before text.before text.tokens token value at same before
+        (is ∙ last own few ∙ ap (λ n. first (places text.tokens n (length text.tokens))) here
+          ∙ grind only some) inside)
+
+pub impl-Text-add-returns-then-at-lt3-clause-right : goal.impl-Text-add-returns-then-at-lt3-clause-right-goal
+impl-Text-add-returns-then-at-lt3-clause-right it =
+    grind (add-few it.args.self.old it.args.token it.requires (grind))
+
+-- ## The nearest place
+
+nearest-is : (text : Text) (bucket at one : ℕ) → Right text → bucket < 32768 → 5 ≤ length text.tokens
+    → at ≡ get_or text.last bucket 0
+    → (at ≡ length text.tokens - 1 → one ≡ get_or text.before (length text.tokens - 1) 0)
+    → (¬ (at ≡ length text.tokens - 1) → one ≡ at)
+    → one ≡ first (places text.tokens bucket (length text.tokens - 1))
+nearest-is text bucket at one (same, full, room, last, before) inside some is this other =
+    let end = length text.tokens - 1 in
+    let whole : length text.tokens ≡ suc end = omega only some in
+    let here = last bucket inside in
+    elim (true_or_not (is_place text.tokens bucket end)) [
+      | inl place ↦
+          let there : at ≡ end = grind only (is, here, whole, place) in
+          grind only (this there, before end (omega only some), place, some)
+      | inr isnt ↦
+          let there : at ≡ first (places text.tokens bucket end) = grind only (is, here, whole, isnt) in
+          let not-end : ¬ (at ≡ end) = λ never.
+            grind only (never, there, next-first text.tokens bucket end, room, some) in
+          other not-end ∙ there
+    ]
+
+-- ## The search
+
+sooner : (text : List ℕ) (bucket low high : ℕ) {at : ℕ} → IsNext text bucket low at → low < high
+    → IsNext text bucket high at
+sooner _ _ _ _ (inl none) _ = inl none
+sooner _ _ _ _ (inr (inside, is)) less = inr (omega only (inside, less), is)
+
+go-on : (text tail : List ℕ) (low bucket at left : ℕ) (best : ℕ × ℕ) → is_place text bucket at ≡ true → at < 4294967295
+    → low + 3 ≤ at
+    → search text tail low (suc left) (chain text bucket at) best
+      ≡ search text tail low left (chain text bucket (first (places text bucket at))) (better text tail low at best)
+go-on text tail low bucket at left best is fits young =
+    grind only (chain-first text bucket at (omega only fits), is, fits, young)
+
+stop : (text tail : List ℕ) (low bucket at left : ℕ) (best : ℕ × ℕ) → IsNext text bucket (length text - 1) at
+    → (left ≤ 0) ⊎ ((at ≡ 4294967295) ⊎ (at < low + 3))
+    → search text tail low left (chain text bucket at) best ≡ best
+stop text tail low bucket at zero best _ _ = grind only
+stop text tail low bucket at (suc left) best next over = elim over [
+  | inl never ↦ absurd (omega only never)
+  | inr (inl none) ↦ grind only none
+  | inr (inr old) ↦ grind only (next, old)
+]
+
+pub bucket-returns-clause-is : goal.bucket-returns-clause-is-goal
+unfolding bucket
+bucket-returns-clause-is it = grind
+
+pub bucket-returns-clause-inside : goal.bucket-returns-clause-inside-goal
+bucket-returns-clause-inside it = grind
+
+pub impl-Text-add-returns-clause-right : goal.impl-Text-add-returns-clause-right-goal
+impl-Text-add-returns-clause-right it =
+    let old = it.args.self.old in
+    let at = length old.tokens in
+    let new = old.tokens ++ [ it.args.token ] in
+    let one = or-found new (at - 3) {one = it.element-value.value} (grind) in
+    let two = or-found new (at - 2) {one = it.element-value-2.value} (grind) in
+    let three = or-found new (at - 1) {one = it.element-value-3.value} (grind) in
+    let here : it.bucket-bucket.result ≡ bucket_at new at =
+        grind (one, two, three, get-last old.tokens it.args.token) in
+    let is = or-found old.last it.bucket-bucket.result {one = it.element-value-4.value} (grind) in
+    grind (add-more old it.args.token {value = it.element-value-4.value} {bucket = it.bucket-bucket.result}
+      it.requires (grind) (grind) here (sym is))
+
+pub impl-Text-nearest-returns-clause-is : goal.impl-Text-nearest-returns-clause-is-goal
+impl-Text-nearest-returns-clause-is it =
+    let text = it.args.self.now in
+    let tail = it.args.tail.now in
+    let end = length tail - 1 in
+    let one = or-found tail (end - 3) {one = it.element-tail.value} (grind) in
+    let two = or-found tail (end - 2) {one = it.element-tail-2.value} (grind) in
+    let three = or-found tail (end - 1) {one = it.element-tail-3.value} (grind) in
+    let four = or-found tail end {one = it.element-tail-4.value} (grind) in
+    let here : it.bucket.result ≡ bucket_at tail end = grind (one, two, three, four) in
+    let at = or-found text.last it.bucket.result {one = it.element-value.value} (grind) in
+    subst (λ n. it.if-at-len.value ≡ first (places text.tokens n (length text.tokens - 1))) here
+      (nearest-is text it.bucket.result it.element-value.value it.if-at-len.value it.requires.0 (grind)
+        it.requires.1 (sym at)
+        (λ is. elim it.if-at-len.branch [
+          | inl way ↦ way.value-is
+              ∙ sym (or-found text.before (length text.tokens - 1) {one = way.element-value-2.value} (grind))
+          | inr way ↦ absurd (way.if-at-len.is (grind only (is, it.len-2.ensures.value)))
+        ])
+        (λ isnt. elim it.if-at-len.branch [
+          | inl way ↦ absurd (isnt (grind only (way.if-at-len.is, it.len-2.ensures.value)))
+          | inr way ↦ way.value-is
+        ]))
+
+pub impl-Text-search-loop-left-init : goal.impl-Text-search-loop-left-init-goal
+impl-Text-search-loop-left-init it =
+    let text = it.args.self.now.tokens in
+    let tail = it.args.tail.now in
+    let own = bucket_at tail (length tail - 1) in
+    grind (next-first text own (length text - 1), chain-first text own (length text - 1) (grind))
+
+pub impl-Text-search-loop-left-preserved : goal.impl-Text-search-loop-left-preserved-goal
+impl-Text-search-loop-left-preserved it =
+    let text = it.args.self.now.tokens in
+    let tail = it.args.tail.now in
+    let own = bucket_at tail (length tail - 1) in
+    let at = it.loop-left.at in
+    let low = length text - 65536 in
+    let place : is_place text own at ≡ true = grind only (it.loop-left.invariant.0, it.if-at-ne4294967295.is) in
+    let below : at < length text = grind only (it.loop-left.invariant.0, it.if-at-ne4294967295.is) in
+    let next = or-found it.args.self.now.before at {one = it.element-value.value} (grind) in
+    let is : it.element-value.value ≡ first (places text own at) =
+        sym next ∙ it.requires.0.4 at below ∙ grind only place in
+    let step = go-on text tail low own at it.left.result (it.loop-left.best, it.loop-left.length) place
+        (grind) (grind) in
+    let same : it.matched-same.result ≡ matched text tail low at =
+        grind only (it.matched-same.ensures.is, it.low-low.ensures.value, it.len.ensures.value) in
+    let found : better text tail low at (it.loop-left.best, it.loop-left.length)
+        ≡ (it.if-length-same.best, it.if-length-same.length) = elim it.if-length-same.branch [
+          | inl way ↦ grind only (same, way)
+          | inr way ↦ grind only (same, way)
+        ] in
+    let one : it.loop-left.left ≡ suc it.left.result = grind only (it.left.is, it.if-left.is) in
+    (subst (IsNext text own (length text - 1)) (sym is)
+        (sooner text own at (length text - 1) (next-first text own at) (grind)),
+      ap (λ at. search text tail low it.left.result (chain text own at)
+          (it.if-length-same.best, it.if-length-same.length)) is
+        ∙ sym (ap (search text tail low it.left.result (chain text own (first (places text own at)))) found)
+        ∙ sym step
+        ∙ sym (ap (λ n. search text tail low n (chain text own at) (it.loop-left.best, it.loop-left.length)) one)
+        ∙ it.loop-left.invariant.1,
+      elim it.if-length-same.branch [
+        | inl way ↦ grind only (way, it.matched-same.ensures, it.loop-left.invariant.2, it.loop-left.invariant.3)
+        | inr way ↦ grind only (way, it.loop-left.invariant.2, it.loop-left.invariant.3)
+      ],
+      elim it.if-length-same.branch [
+        | inl way ↦ grind only (way, it.matched-same.ensures)
+        | inr way ↦ grind only (way, it.loop-left.invariant.3)
+      ],
+      elim it.if-length-same.branch [
+        | inl way ↦ grind only (way, it.loop-left.invariant.0, it.if-at-ne4294967295.is)
+        | inr way ↦ grind only (way, it.loop-left.invariant.4)
+      ])
+
+pub impl-Text-search-returns-clause-is : goal.impl-Text-search-returns-clause-is-goal
+impl-Text-search-returns-clause-is it =
+    let text = it.args.self.now.tokens in
+    let tail = it.args.tail.now in
+    let own = bucket_at tail (length tail - 1) in
+    let low = length text - 65536 in
+    let over : (it.loop-left.left ≤ 0) ⊎ ((it.loop-left.at ≡ 4294967295) ⊎ (it.loop-left.at < low + 3)) =
+        elim it.not-then-left.branch [
+          | inl way ↦ inl way.if-left.is
+          | inr (inl way) ↦ inr (inl way.if-at-ne4294967295.is)
+          | inr (inr way) ↦ inr (inr (grind only (way.if-at-low.is, it.low-low.ensures.value, it.len.ensures.value)))
+        ] in
+    sym (stop text tail low own it.loop-left.at it.loop-left.left (it.loop-left.best, it.loop-left.length)
+        it.loop-left.invariant.0 over)
+      ∙ it.loop-left.invariant.1
+
+-- ## A new text
+
+get-replicate : (count value at : ℕ) → at < count → get_or (replicate count value) at 0 ≡ value
+unfolding replicate
+get-replicate zero _ _ never = absurd (omega only never)
+get-replicate (suc _) _ zero _ = refl
+get-replicate (suc count) value (suc at) inside = get-replicate count value at (omega only inside)
+
+right-empty : (last : List ℕ) → last ≡ replicate 32768 4294967295 → length last ≡ 32768
+    → Right (record { tokens = []; before = []; last = last; })
+right-empty last is full =
+    (refl, full, omega only,
+      λ bucket inside. ap (λ list. get_or list bucket 0) is
+        ∙ get-replicate 32768 4294967295 bucket inside,
+      λ at never. absurd (omega only never))
+
+pub impl-Text-new-loop-at-init : goal.impl-Text-new-loop-at-init-goal
+impl-Text-new-loop-at-init it =
+    grind (right-empty it.filled-last.result it.filled-last.ensures.is it.filled-last.ensures.full)
+
+pub impl-Text-new-loop-at-preserved : goal.impl-Text-new-loop-at-preserved-goal
+impl-Text-new-loop-at-preserved it =
+    let found = it.element-prompt.is in
+    grind (drop_next it.args.prompt.now it.loop-at.at found, at_bound it.args.prompt.now it.loop-at.at found,
+      longer it.loop-at.text.tokens it.element-prompt.value,
+      append_assoc it.loop-at.text.tokens [ it.element-prompt.value ] (drop (it.loop-at.at + 1) it.args.prompt.now))
+
+-- ## What a copy is
+
+run-same : (text tail : List ℕ) (most at last back : ℕ) → back < run text tail most at last
+    → get_or text (at - back) 0 ≡ get_or tail (last - back) 0
+run-same _ _ zero _ _ _ never = absurd (omega only never)
+run-same text tail (suc most) at last zero inside = grind only inside
+run-same text tail (suc most) at last (suc back) inside =
+    let one : at - suc back ≡ at - 1 - back = omega only in
+    let two : last - suc back ≡ last - 1 - back = omega only in
+    grind only (one, two, inside, run-same text tail most (at - 1) (last - 1) back)
+
+-- What a search has found is a place that matches so far, or nothing better was there.
+abbrev Good : (text tail : List ℕ) (low : ℕ) → ℕ × ℕ → Type 0
+Good text tail low best = (best.1 ≡ 3) ⊎ ((best.1 ≡ matched text tail low best.0) × (low + 3 ≤ best.0) × (3 < best.1))
+
+better-good : (text tail : List ℕ) (low at : ℕ) (best : ℕ × ℕ) → low + 3 ≤ at → 3 ≤ best.1 → Good text tail low best
+    → Good text tail low (better text tail low at best)
+better-good text tail low at best young some good = elim (true_or_not (ltb best.1 (matched text tail low at))) [
+  | inl is ↦ grind only (is, young, some)
+  | inr isnt ↦ grind only (isnt, good)
+]
+
+better-more : (text tail : List ℕ) (low at : ℕ) (best : ℕ × ℕ)
+    → (best.1 ≤ (better text tail low at best).1) × (matched text tail low at ≤ (better text tail low at best).1)
+better-more text tail low at best = elim (true_or_not (ltb best.1 (matched text tail low at))) [
+  | inl is ↦ grind only is
+  | inr isnt ↦ grind only isnt
+]
+
+search-good : (text tail : List ℕ) (low left : ℕ) (list : List ℕ) (best : ℕ × ℕ) → 3 ≤ best.1 → Good text tail low best
+    → Good text tail low (search text tail low left list best)
+search-good _ _ _ zero _ _ _ good = good
+search-good _ _ _ (suc _) [] _ _ good = good
+search-good text tail low (suc left) (at ∷ rest) best some good = elim (true_or_not (leb (low + 3) at)) [
+  | inl young ↦ grind only (young, search-good text tail low left rest (better text tail low at best)
+      (omega only (some, better-more text tail low at best))
+      (better-good text tail low at best (grind only young) some good))
+  | inr old ↦ grind only (old, good)
+]
+
+search-more : (text tail : List ℕ) (low left : ℕ) (list : List ℕ) (best : ℕ × ℕ)
+    → best.1 ≤ (search text tail low left list best).1
+search-more _ _ _ zero _ _ = omega only
+search-more _ _ _ (suc _) [] _ = omega only
+search-more text tail low (suc left) (at ∷ rest) best = elim (true_or_not (leb (low + 3) at)) [
+  | inl young ↦
+      grind only (young, better-more text tail low at best,
+        search-more text tail low left rest (better text tail low at best))
+  | inr old ↦ grind only old
+]
+
+below : (text : List ℕ) (bucket end place : ℕ) {at : ℕ} → get_elem? (places text bucket end) place ≡ Some at → at < end
+below _ _ zero _ never = absurd (grind only never)
+below text bucket (suc end) place {at = at} found = elim (true_or_not (is_place text bucket end)) [
+  | inr isnt ↦ omega only (below text bucket end place {at = at} (grind only (found, isnt)))
+  | inl is ↦ at_first (λ place found. below text bucket end place {at = at} found) place (grind only (found, is))
+]
+  where
+    at_first : ((place : ℕ) → get_elem? (places text bucket end) place ≡ Some at → at < end)
+        → (place : ℕ) → get_elem? (end ∷ places text bucket end) place ≡ Some at → at < suc end
+    at_first _ zero found = grind only found
+    at_first rest (suc place) found = omega only (rest place found)
+
+longest : (text tail : List ℕ) (low bucket left end : ℕ) (best : ℕ × ℕ) (place at : ℕ) → place < left
+    → get_elem? (places text bucket end) place ≡ Some at → low + 3 ≤ at
+    → matched text tail low at ≤ (search text tail low left (places text bucket end) best).1
+longest _ _ _ _ _ zero _ _ _ _ never _ = absurd (grind only never)
+longest _ _ _ _ zero (suc _) _ _ _ never _ _ = absurd (omega only never)
+longest text tail low bucket (suc left) (suc end) best place at inside found young =
+    elim (true_or_not (is_place text bucket end)) [
+      | inr isnt ↦ grind only (isnt,
+          longest text tail low bucket (suc left) end best place at inside (grind only (found, isnt)) young)
+      | inl is ↦ grind only (is, at_first
+          (λ place inside found.
+            longest text tail low bucket left end (better text tail low end best) place at inside found young)
+          place inside (grind only (found, is)))
+    ]
+  where
+    now : ℕ × ℕ
+    now = better text tail low end best
+    at_first : ((place : ℕ) → place < left → get_elem? (places text bucket end) place ≡ Some at
+            → matched text tail low at ≤ (search text tail low left (places text bucket end) now).1)
+        → (place : ℕ) → place < suc left → get_elem? (end ∷ places text bucket end) place ≡ Some at
+        → matched text tail low at ≤ (search text tail low (suc left) (end ∷ places text bucket end) best).1
+    at_first _ zero _ found =
+        let same : at ≡ end = grind only found in
+        grind only (same, young, better-more text tail low end best,
+          search-more text tail low left (places text bucket end) now)
+    at_first rest (suc place) inside found =
+        let less = below text bucket end place {at = at} found in
+        let old : leb (low + 3) end ≡ true = grind only (less, young) in
+        grind only (old, rest place (omega only inside) found)
+
+-- ## Finding a copy
+
+found-more : (text tail : List ℕ) (place at : ℕ) → place < 16 → get_elem? (before_end text tail) place ≡ Some at
+    → length text - 65536 + 3 ≤ at → matched text tail (length text - 65536) at ≤ (found_by text tail).1
+found-more text tail place at inside found young =
+    longest text tail (length text - 65536) (bucket_at tail (length tail - 1)) 16 (length text - 1) (0, 3) place at
+      inside found young
+
+pub impl-Text-find-returns-then-found-eq3-clause-longest
+    : goal.impl-Text-find-returns-then-found-eq3-clause-longest-goal
+impl-Text-find-returns-then-found-eq3-clause-longest it _ _ _ place at inside found young =
+    omega only (found-more it.args.self.now.tokens it.args.tail.now place at inside found young, small)
+  where
+    small : (found_by it.args.self.now.tokens it.args.tail.now).1 ≡ 3
+    small = grind only (it.search-found.ensures.is, it.if-found-eq3.is)
+
+pub impl-Text-find-returns-clause-longest : goal.impl-Text-find-returns-clause-longest-goal
+impl-Text-find-returns-clause-longest it _ _ _ place at inside found young =
+    grind only (found-more it.args.self.now.tokens it.args.tail.now place at inside found young,
+      it.search-found.ensures.is)
+
+found-good : (text tail : List ℕ) → Good text tail (length text - 65536) (found_by text tail)
+found-good text tail =
+    search-good text tail (length text - 65536) 16 (before_end text tail) (0, 3) (omega only) (inl refl)
+
+pub impl-Text-find-returns-clause-stands : goal.impl-Text-find-returns-clause-stands-goal
+impl-Text-find-returns-clause-stands it some =
+    let text = it.args.self.now.tokens in
+    let tail = it.args.tail.now in
+    let low = length text - 65536 in
+    let found = it.search-found.result in
+    let good : (found.1 ≡ matched text tail low found.0) × (low + 3 ≤ found.0) × (3 < found.1) =
+        elim (found-good text tail) [
+          | inl none ↦ absurd (it.if-found-eq3.is (grind only (none, it.search-found.ensures.is)))
+          | inr good ↦ grind only (good, it.search-found.ensures.is)
+        ] in
+    let few = run-few text tail (lesser (found.0 + 1 - low) (lesser (length tail) 64)) found.0 (length tail - 1) in
+    let from : it.from.result ≡ found.0 + 1 = grind only it.from.is in
+    let count : it.lesser-2.result ≤ length text - it.from.result =
+        grind (it.lesser-2.ensures.value, it.lesser.ensures.value) in
+    let most : it.lesser-2.result ≤ 8 = grind only (it.lesser-2.ensures.value, it.lesser.ensures.value) in
+    (omega only (count, from, it.search-found.ensures.inside), omega only good, omega only (good, few, from, one),
+      omega only (good, few, two),
+      omega only (good, few, three), most,
+      λ back inside.
+        let here : it.from.result - 1 - back ≡ found.0 - back = omega only from in
+        ap (λ n. get_or text n 0) here
+          ∙ run-same text tail (lesser (found.0 + 1 - low) (lesser (length tail) 64)) found.0 (length tail - 1) back
+              (omega only (inside, good)))
+  where
+    least : ℕ
+    least = lesser (it.search-found.result.0 + 1 - (length it.args.self.now.tokens - 65536))
+        (lesser (length it.args.tail.now) 64)
+    one : least ≤ it.search-found.result.0 + 1
+    one = grind only
+    two : least ≤ length it.args.tail.now
+    two = grind only
+    three : least ≤ 64
+    three = grind only
+
+pub impl-Text-propose-returns-clause-is : goal.impl-Text-propose-returns-clause-is-goal
+impl-Text-propose-returns-clause-is it =
+    let text = it.args.self.now.tokens in
+    let start : it.if-len-gt64.start ≡ length text - 64 = elim it.if-len-gt64.branch [
+      | inl way ↦ way.start-is ∙ way.start.is ∙ ap (λ n. n - 64) way.len-then-len-gt64.ensures.value
+      | inr way ↦ grind only (way.start-is, way.if-len-gt64.is, it.len.ensures.value)
+    ] in
+    let tail = it.split_at.ensures.rest ∙ ap (drop it.if-len-gt64.start) it.as_slice.ensures.value
+        ∙ ap (λ n. drop n text) start in
+    it.find.ensures.is ∙ ap (λ tail. copied text tail it.args.most) tail

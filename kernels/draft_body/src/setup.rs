@@ -122,7 +122,9 @@ pub mod kernels {
     /// 16 values it takes the step from 1 to 16 with the least squared error, without that of the worst value, which is
     /// kept as it is.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (raw.len() == 32 * tiles.len()))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        raw.len() == 32 * tiles.len(), raw.len() <= 128 * grid.x,
+    ))]
     pub fn pack_draft(raw: &[Quad], tiles: &[Draft5]) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 128 + thread::threadIdx_x() as usize;
@@ -173,6 +175,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         low.len() == 96 * tiles.len(), seventh.len() == 32 * tiles.len(), raw.len() == 32 * tiles.len(),
+        raw.len() <= 256 * grid.x,
     ))]
     pub fn unpack_head(
         tiles: &[Tile], low: &[u32], seventh: &[u16], patches: &[u16], mut raw: DisjointSlice<Quad>,

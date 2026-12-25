@@ -33,6 +33,7 @@ use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
 use mover::layers::plan::{self, FEW};
 use mover::layers::{Form, Halves};
+use mover::long::plan::{Bands, Batch};
 use mover::memory::{Buffer, Write};
 use mover::model::{HEAD_WIDTH, HIDDEN, LAYERS, PAGE, QUERY, RANKS};
 use mover::mover::{Loaded, Mover};
@@ -42,8 +43,10 @@ use mover::ring::Ring;
 use mover::slab::finish_all;
 use mover::work::{Kind, Rows, SLOTS, Tables, Work};
 use mover::{branches, passes};
+use mover_ring::layout::PEERS;
+use mover_ring::rounds::partner;
 use mover_ring::slab::Slab;
-use others::{Came, Due, Others, What};
+use others::{Came, Dealt, Due, Others, What};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -111,6 +114,11 @@ impl Case {
         Ok(Self { name: name.into(), kind, whole, rows, slots })
     }
 
+    /// Whether each rank has only some of the rows.
+    fn is_shared(&self) -> bool {
+        self.kind == Some(Kind::PromptEnd) && self.rows >= plan::SHARED
+    }
+
     /// How many rows each slot has.
     fn dealt(&self) -> Vec<usize> {
         (0..self.slots).map(|slot| (self.rows + slot) / self.slots).collect()
@@ -145,6 +153,37 @@ impl Case {
 
 fn token(slot: usize) -> usize {
     slot % TOKENS
+}
+
+/// What each rank sends in the layers whose rows the ranks share, and how many rows are in it.
+fn dealt(halves: &[Halves], me: usize) -> Vec<Dealt> {
+    /// The bytes of a row in the gathers: a key, a query with its key, the entries that a row has chosen, what the
+    /// experts get, and all streams.
+    const GATHERED: [usize; 5] = [528, 1856, 2064, 5328, STREAMS];
+    /// And in the swaps, in which each rank gives the others what its heads have made of their rows.
+    const SWAPPED: usize = 2112;
+    const STREAMS: usize = 40976;
+    let mut all = Vec::new();
+    for half in halves.iter().filter(|half| matches!(half.form, Form::Blocks | Form::Fourths)) {
+        for first in [half.from, half.first] {
+            let rows: [usize; RANKS] = std::array::from_fn(|rank| half.own(rank, first).len());
+            let most = rows.into_iter().max().unwrap_or(0);
+            all.extend(GATHERED.map(|width| Dealt { op: 8, most, width, rows: [rows[me]; RANKS] }));
+            all.push(Dealt { op: 4, most, width: SWAPPED, rows });
+        }
+    }
+    // Where fourths follow blocks, each rank gives the others their rows of its block.
+    let turn = halves.windows(2).find(|two| two[0].form == Form::Blocks && two[1].form == Form::Fourths);
+    if let Some([before, next]) = turn {
+        let of = |from: usize| {
+            let block = before.own(from, before.from);
+            let rows = block.start.max(next.from)..block.end.max(next.from);
+            std::array::from_fn(|to| plan::own(next.form, to, rows.start, rows.end).len())
+        };
+        let most = (0..RANKS).flat_map(of).max().unwrap_or(0);
+        all.push(Dealt { op: 4, most, width: STREAMS, rows: of(me) });
+    }
+    all
 }
 
 /// The sends of half a layer, in their order, as far as they are known.
@@ -194,9 +233,34 @@ fn sends(half: &Halves, ring: &dyn Ring) -> Result<Vec<Due>> {
             due(of_ring, at_once, rows * HIDDEN, attended),
             if (4..=192).contains(&rows) { experts } else { due(of_ring, at_once, rows * HIDDEN, made) },
         ]),
-        _ => Ok(Vec::new()),
+        Form::Blocks | Form::Fourths => {
+            // Those of blocks go at once if they are few, and all others in bands.
+            const AT_ONCE: usize = 768;
+            let (count, columns, each) = match half.form {
+                Form::Blocks if rows <= AT_ONCE => (1, HIDDEN, rows.div_ceil(RANKS)),
+                Form::Blocks => shape(Bands::of(&Batch::one(rows, 0)?)),
+                _ => shape(Bands::of_turns(half.first..half.end)),
+            };
+            let kernels = match (count, half.form) {
+                (1, _) => "stage_quarters and signal",
+                (_, Form::Blocks) => "down and signal",
+                _ => "down_32_by_64 and signal",
+            };
+            let band = |band| {
+                let what = What::Band(*half, band * columns, columns);
+                due(kernels, ds41_ring::state::op::PREFILL_SCATTER, each * columns, what)
+            };
+            Ok((0..count).map(band).collect())
+        }
+        Form::Two => Ok(Vec::new()),
     }
 }
+
+/// How many bands there are, the columns of each, and how many rows a rank gets.
+fn shape(bands: Bands) -> (usize, usize, usize) {
+    (bands.count, bands.columns, bands.rows)
+}
+
 
 /// The first sends of the drafter for so many slots, if each gets five drafts. After these it sends its choices.
 fn sends_of_drafter(slots: usize) -> Vec<Due> {
@@ -244,6 +308,8 @@ fn asks(rows: usize) -> &'static str {
 /// What the rows of each token have to be.
 struct Right {
     made: Made,
+    /// Whether these weights are for rows that the ranks share.
+    shared: bool,
     known: HashMap<(usize, u8), Vec<f32>>,
 }
 
@@ -252,7 +318,7 @@ impl Right {
         let kind = match what {
             What::Queries => 0,
             What::Attended(_) => 1 + u8::from(gathered),
-            What::Made(_) => 3,
+            What::Made(_) | What::Band(..) => 3,
             What::Drafted => unreachable!("nobody knows the drafter's numbers"),
         };
         let made = &self.made;
@@ -269,12 +335,16 @@ impl Right {
         use ds41_ring::state::op;
         let Came { due: Some(Due { kernels, layer, rows, what, .. }), op, bytes } = came else { return Ok(()) };
         let rows = *rows;
+        let float = |at: usize| f32::from_le_bytes(bytes[4 * at..][..4].try_into().expect("four bytes"));
         let first = match what {
             What::Attended(first) | What::Made(first) => *first,
             What::Queries => 0,
+            What::Band(half, from, columns) => {
+                let band = (*from, *columns, bytes.len() / (4 * PEERS * columns));
+                return self.compare_band(half, band, float, tokens).map_err(|what| format!("{kernels}, {what}"));
+            }
             What::Drafted => return Ok(()),
         };
-        let float = |at: usize| f32::from_le_bytes(bytes[4 * at..][..4].try_into().expect("four bytes"));
         let half = |at: usize| f32::from_bits(u32::from(u16::from_le_bytes([bytes[2 * at], bytes[2 * at + 1]])) << 16);
         let (mut wrong, mut example) = (0, None);
         for row in 0..rows {
@@ -315,6 +385,44 @@ impl Right {
         Err(format!(
             "{kernels}, {rows} rows, layer {layer}: {wrong} numbers are wrong at the bell. The first is column \
              {column} of row {row}{wave}: {sent} for {right}",
+        ))
+    }
+
+    /// The same for a band: its first column, how many it has, and the rows for which each rank has room.
+    fn compare_band(
+        &mut self, half: &Halves, (from, columns, each): (usize, usize, usize), float: impl Fn(usize) -> f32,
+        tokens: &[(usize, usize)],
+    ) -> std::result::Result<(), String> {
+        let (mut wrong, mut example) = (0, None);
+        let me = self.made.rank;
+        let own = half.own(me, half.first);
+        // The others have sent this rank's own rows for theirs, and the last one again if they have one more.
+        let row_of = |at: usize| {
+            let row = own.start + at.min(own.len() - 1);
+            if half.form == Form::Fourths { row * RANKS + me } else { row }
+        };
+        for area in 0..PEERS {
+            let rank = partner(me as u32, area as u32) as usize;
+            let there = half.own(rank, half.first).len();
+            for at in 0..each {
+                // Where a rank has a row less, there are zeros.
+                let token = (at < there).then(|| tokens[row_of(at)].0);
+                let right = token.map(|token| &self.of(token, What::Made(0), false)[from..from + columns]);
+                for column in 0..columns {
+                    let sent = float((area * each + at) * columns + column);
+                    let right = right.map_or(0.0, |right| right[column]);
+                    if !((sent - right).abs() <= NEAR) {
+                        wrong += 1;
+                        example.get_or_insert((rank, at, from + column, sent, right));
+                    }
+                }
+            }
+        }
+        let Some((rank, at, column, sent, right)) = example else { return Ok(()) };
+        Err(format!(
+            "columns {from} to {} of {} rows, layer {}: {wrong} numbers are wrong at the bell. The first is column \
+             {column} of row {at} of rank {rank}: {sent} for {right}",
+            from + columns, half.kept(), half.layer,
         ))
     }
 }
@@ -361,6 +469,7 @@ struct Bench {
     others: Others,
     /// The pages that the mover has for each slot.
     known: Tables,
+    rank: usize,
     layer: usize,
     times: usize,
     numbers: bool,
@@ -409,8 +518,14 @@ impl Given {
         check!(!given.folder.as_os_str().is_empty(), "{USAGE}");
         check!(given.layer < LAYERS, "there is no layer {}", given.layer);
         check!((given.rank as usize) < RANKS, "there is no rank {}", given.rank);
+        let rank = given.rank as usize;
         if given.cases.is_empty() {
             given.cases = CASES.split_whitespace().map(Case::read).collect::<Result<_>>()?;
+        }
+        for case in &given.cases {
+            // The others answer with what this rank has. If it lacked more than a row, nobody would know theirs.
+            let fits = !case.is_shared() || case.slots > 1 || case.rows % RANKS == 0 || (case.rows - 1) % RANKS == rank;
+            check!(fits, "`{}` works for rank {}, or with rows in fours", case.name, (case.rows - 1) % RANKS);
         }
         Ok(given)
     }
@@ -434,11 +549,12 @@ impl Bench {
         check!(mover.obey(Order::Map { slabs })? == Answer::Done, "there is no memory for pages");
         let slab = slab.borrow_mut().take().ok_or_else(|| Error::new("the mover has no ring"))?;
         let others = Others::start(slab, rank, given.patience, given.numbers).map_err(Error::new)?;
-        others.expect(Vec::new(), false, "warm");
+        others.expect(Vec::new(), Vec::new(), false, "warm");
         mover.obey(Order::Warm)?;
         others.settle().map_err(Error::new)?;
         let known = Tables::new(pages, ROWS);
-        Ok(Self { mover, others, known, layer: given.layer, times: given.times, numbers: given.numbers })
+        let Given { layer, times, numbers, .. } = *given;
+        Ok(Self { mover, others, known, rank: rank as usize, layer, times, numbers })
     }
 
     fn all(&mut self) -> Result<&mut Loaded> {
@@ -474,7 +590,7 @@ impl Bench {
             let ready = Case { kind: Some(Kind::Decode), ..case.clone() };
             self.launch(&ready)?;
             self.others.settle().map_err(Error::new)?;
-            self.others.expect(sends_of_drafter(case.slots), false, &case.name);
+            self.others.expect(sends_of_drafter(case.slots), Vec::new(), false, &case.name);
             let drafts = |slot: usize| Drafting {
                 slot: slot as u32, token: token(slot) as u32, position: 1, depth: 5, sample: SAMPLE,
             };
@@ -487,7 +603,7 @@ impl Bench {
         if case.whole {
             let ring = Rc::clone(&self.all()?.gpu.ring);
             let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();
-            self.others.expect(due, false, &case.name);
+            self.others.expect(due, dealt(&halves, self.rank), false, &case.name);
             let words = self.known.write(&work);
             self.known.follow(&words)?;
             self.mover.obey(Order::Run { as_many: false, asked, work: words })?;
@@ -497,7 +613,7 @@ impl Bench {
         let halves = vec![half; self.times];
         let ring = Rc::clone(&self.all()?.gpu.ring);
         let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();
-        self.others.expect(due, true, &case.name);
+        self.others.expect(due, Vec::new(), true, &case.name);
         let Loaded { gpu, weights, slots, pass, layers, engram, .. } = self.all()?;
         let on = gpu.on();
         slots.save(on, &work)?;
@@ -520,21 +636,23 @@ fn say(now: &Now, what: String) {
 }
 
 fn run(given: &Given, now: &Now) -> Result<bool> {
-    let (start, made) = (Instant::now(), Made::new(given.rank as usize));
+    let start = Instant::now();
     let path = given.folder.join("bells.ds41");
-    made.write(&path)?;
     let pack = path.to_str().ok_or_else(|| Error::new("the folder's name isn't text"))?.to_owned();
-    let mut right = Right { made, known: HashMap::new() };
     let (mut bench, mut wrong, mut bells) = (None, 0, 0);
     for case in &given.cases {
-        let mut its = match bench.take() {
-            Some(its) => its,
+        // Rows that the ranks share need other weights.
+        let fits = |(_, right): &(Bench, Right)| right.shared == case.is_shared();
+        let (mut its, mut right) = match bench.take().filter(fits) {
+            Some(both) => both,
             None => {
-                let began = Instant::now();
+                let (began, shared) = (Instant::now(), case.is_shared());
                 say(now, "it loads the made-up weights".into());
+                let made = Made::new(given.rank as usize, shared);
+                made.write(&path)?;
                 let its = Bench::new(given, &pack)?;
                 println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-                its
+                (its, Right { made, shared, known: HashMap::new() })
             }
         };
         say(now, format!("{} runs", case.name));
@@ -545,7 +663,7 @@ fn run(given: &Given, now: &Now) -> Result<bool> {
                 let took = began.elapsed().as_secs_f32();
                 let what = if given.numbers { "with the right numbers in" } else { "of which it expected" };
                 println!("{}: {count} sends, {what} {known}, {took:.3} s", case.name);
-                bench = Some(its);
+                bench = Some((its, right));
             }
             Err(what) => {
                 wrong += 1;
@@ -575,6 +693,9 @@ fn main() -> ExitCode {
         std::thread::sleep(limit);
         let what = its.lock().map(|what| what.clone()).unwrap_or_default();
         println!("WRONG: {} s are over, and {what} still", limit.as_secs());
+        if let Some(first) = others::NOTED.lock().unwrap_or_else(|error| error.into_inner()).as_ref() {
+            println!("What was wrong first: {first}");
+        }
         let _ = std::fs::remove_file(file);
         // SAFETY: nothing of this process is needed any more.
         unsafe { libc::_exit(1) }

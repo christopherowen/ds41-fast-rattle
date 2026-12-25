@@ -1,0 +1,235 @@
+-- The store holds the conversations of the connections that wait, and no others.
+
+mod Held where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.http.specs use answer
+from Rattle.http.types use Fine, JsonText
+from Rattle.intake.types use stored-Order as Order
+from Rattle.replies.specs use
+    End, are_fresh, body_of, chain, end_of, ends, ends_below, find, fresh, has, history, is_end, is_known, is_one_of,
+    without_one
+from Rattle.replies.types use Open, Replies, shelf-Entry as Entry, turns-Turn as Turn
+from Rattle.talks.specs use
+    Same, answered, are_distinct, conversation, end_in, ends_of, how_many, is_running, opened, parent_for, without_it
+from Rattle.talks.types use Running, Talks
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+pub end-same : (one other : End) → is_end one other ≡ true → one ≡ other
+end-same None None _ = refl
+end-same None (Some _) is = absurd (grind only is)
+end-same (Some _) None is = absurd (grind only is)
+end-same (Some a) (Some b) is = grind (is)
+
+pub end-itself : (end : End) → is_end end end ≡ true
+end-itself None = refl
+end-itself (Some _) = grind
+
+pub many-app : (end : End) (one other : List End) → how_many end (one ++ other) ≡ how_many end one + how_many end other
+many-app _ [] _ = omega
+many-app end (first ∷ rest) other = grind (many-app end rest other)
+
+pub one-of-many : (end : End) (all : List End) → is_one_of end all ≡ ltb 0 (how_many end all)
+one-of-many _ [] = refl
+one-of-many end (first ∷ rest) = grind (one-of-many end rest)
+
+-- One less of those that end like the one that goes.
+pub fewer : (end gone : End) (all : List End) → is_one_of gone all ≡ true
+    → how_many end (without_one gone all) + cond (is_end end gone) 1 0 ≡ how_many end all
+fewer _ _ [] is = absurd (grind only is)
+fewer end gone (first ∷ rest) is = grind (is, fewer end gone rest, end-same gone first)
+
+pub fewer-running : (end gone : End) (number : ℕ) (running : List Running) → end_in number running ≡ Some gone
+    → how_many end (ends_of (without_it number running)) + cond (is_end end gone) 1 0
+      ≡ how_many end (ends_of running)
+fewer-running _ _ _ [] is = absurd (grind only is)
+fewer-running end gone number (first ∷ rest) is = grind (is, fewer-running end gone number rest)
+
+pub none-gone : (number : ℕ) (running : List Running) → end_in number running ≡ None
+    → without_it number running ≡ running
+none-gone _ [] _ = refl
+none-gone number (first ∷ rest) is = grind (is, none-gone number rest)
+
+pub others-stay : (other number : ℕ) (running : List Running) → eqb other number ≡ false
+    → end_in other (without_it number running) ≡ end_in other running
+others-stay _ _ [] _ = refl
+others-stay other number (first ∷ rest) apart = grind (apart, others-stay other number rest apart)
+
+pub end-app : (number : ℕ) (one other : List Running) → end_in number one ≡ None
+    → end_in number (one ++ other) ≡ end_in number other
+end-app _ [] _ _ = refl
+end-app number (first ∷ rest) other none = grind (none, end-app number rest other)
+
+pub end-first : (number : ℕ) (one other : List Running) (end : End) → end_in number one ≡ Some end
+    → end_in number (one ++ other) ≡ Some end
+end-first _ [] _ _ is = absurd (grind only is)
+end-first number (first ∷ rest) other end is = grind (is, end-first number rest other end)
+
+-- ## No connection has two
+
+pub running-app : (number : ℕ) (one other : List Running)
+    → is_running number (one ++ other) ≡ (is_running number one || is_running number other)
+running-app _ [] _ = refl
+running-app number (first ∷ rest) other = grind (running-app number rest other)
+
+pub not-running : (number : ℕ) (running : List Running) → is_running number running ≡ false
+    → end_in number running ≡ None
+not-running _ [] _ = refl
+not-running number (first ∷ rest) is = grind (is, not-running number rest)
+
+still-not : (other number : ℕ) (running : List Running) → is_running other running ≡ false
+    → is_running other (without_it number running) ≡ false
+still-not _ _ [] _ = refl
+still-not other number (first ∷ rest) is = grind (is, still-not other number rest)
+
+pub distinct-stays : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → are_distinct (without_it number running) ≡ true
+distinct-stays _ [] _ = refl
+distinct-stays number (first ∷ rest) is =
+    grind (is, distinct-stays number rest, still-not first.number number rest)
+
+pub is-gone : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → is_running number (without_it number running) ≡ false
+is-gone _ [] _ = refl
+is-gone number (first ∷ rest) is = grind (is, is-gone number rest)
+
+pub distinct-more : (running : List Running) (one : Running) → are_distinct running ≡ true
+    → is_running one.number running ≡ false → are_distinct (running ++ [ one ]) ≡ true
+distinct-more [] _ _ _ = refl
+distinct-more (first ∷ rest) one is not =
+    grind (is, not, distinct-more rest one, running-app first.number rest [ one ])
+
+-- ## What is needed stays
+
+pub is-held : (number : ℕ) (running : List Running) (end : End) → end_in number running ≡ Some end
+    → ltb 0 (how_many end (ends_of running)) ≡ true
+is-held _ [] _ is = absurd (grind only is)
+is-held number (first ∷ rest) end is = grind (is, end-itself end, is-held number rest end)
+
+pub known : (number : ℕ) (running : List Running) (replies : Replies) (end : End)
+    → Same replies.held (ends_of running) → end_in number running ≡ Some end → is_known end replies ≡ true
+known number running replies end same is =
+    grind (one-of-many end replies.held, same end, is-held number running end is)
+
+ends-app : (one other : List Running) → ends_of (one ++ other) ≡ ends_of one ++ ends_of other
+ends-app [] _ = refl
+ends-app (first ∷ rest) other = grind (ends-app rest other)
+
+closed-held : (number : ℕ) (running : List Running) (held : List End) (gone : End) → Same held (ends_of running)
+    → end_in number running ≡ Some gone → Same (without_one gone held) (ends_of (without_it number running))
+closed-held number running held gone same is end =
+    let there : is_one_of gone held ≡ true =
+      grind (one-of-many gone held, same gone, is-held number running gone is) in
+    grind (fewer end gone held there, fewer-running end gone number running is, same end)
+
+-- What is held when the conversation of a connection goes back, if it had one.
+abbrev pub given_back : Option Open → List End → List End
+given_back None held = held
+given_back (Some talk) held = without_one talk.end held
+
+pub less-held : (number : ℕ) (running : List Running) (held : List End) (own : Option Open)
+    → Same held (ends_of running) → opened own ≡ end_in number running
+    → Same (given_back own held) (ends_of (without_it number running))
+less-held number running held None same is end = grind (same end, none-gone number running (grind (is)))
+less-held number running held (Some talk) same is end =
+    closed-held number running held talk.end same (grind (is)) end
+
+pub more-held : (number : ℕ) (talk : Open) (running : List Running) (held : List End) → Same held (ends_of running)
+    → Same (held ++ [ talk.end ]) (ends_of (running ++ [ record { number = number; talk = talk; } ]))
+more-held number talk running held same end =
+    grind (same end, many-app end held [ talk.end ], ends-app running [ record { number = number; talk = talk; } ],
+      many-app end (ends_of running) [ talk.end ])
+
+pub end-apart : (other number : ℕ) (talk : Open) (running : List Running) → eqb other number ≡ false
+    → end_in other (running ++ [ record { number = number; talk = talk; } ]) ≡ end_in other running
+end-apart other number talk [] apart = grind (apart)
+end-apart other number talk (first ∷ rest) apart = grind (end-apart other number talk rest apart)
+
+pub end-new : (number : ℕ) (talk : Open) (running : List Running) → are_distinct running ≡ true
+    → end_in number (without_it number running ++ [ record { number = number; talk = talk; } ]) ≡ Some talk.end
+end-new number talk running apart =
+    grind (end-app number (without_it number running) [ record { number = number; talk = talk; } ]
+      (not-running number (without_it number running) (is-gone number running apart)))
+
+-- ## Where a stored response ends
+
+pub never-new : (end : End) (next : ℕ) (held : List End) → is_one_of end held ≡ true → ends_below next held ≡ true
+    → is_end end (Some next) ≡ false
+never-new _ _ [] is _ = absurd (grind only is)
+never-new None _ (_ ∷ _) _ _ = refl
+never-new (Some end) next (first ∷ rest) is below =
+    grind (is, below, end-same (Some end) first, never-new (Some end) next rest)
+
+no-turns : (turns : List Turn) → chain turns None ≡ []
+no-turns [] = refl
+no-turns (_ ∷ rest) = grind (no-turns rest)
+
+pub nothing-before : (turns : List Turn) → history turns None ≡ []
+nothing-before turns = grind (no-turns turns)
+
+pub found-end : (id : List ℕ) (idle : Option ℕ) (now : ℕ) (entries : List Entry) (end : End)
+    → end_of (find id (fresh idle now entries)) ≡ Some end → is_one_of end (ends entries) ≡ true
+found-end _ _ _ [] _ is = absurd (grind only is)
+found-end id idle now (first ∷ rest) end is = grind (is, end-itself end, found-end id idle now rest end)
+
+-- A request goes on with nothing, or with a conversation that the store knows.
+pub parent-known : (previous : Option (List ℕ)) (idle : Option ℕ) (now : ℕ) (replies : Replies) (end : End)
+    → parent_for previous (fresh idle now replies.shelf.entries) ≡ Some end
+    → (end ≡ None) ⊎ (is_known end replies ≡ true)
+parent-known None _ _ _ end is = inl (grind only is)
+parent-known (Some id) idle now replies end is = inr (grind (found-end id idle now replies.shelf.entries end is))
+
+pub last-one : (end : End) (held : List End) → is_one_of end (held ++ [ end ]) ≡ true
+last-one end [] = grind (end-itself end)
+last-one end (_ ∷ rest) = grind (last-one end rest)
+
+-- It is still the same after the last request of the connection is gone.
+pub parent-stays : (previous : Option (List ℕ)) (now : ℕ) (before after : Replies) (end : End)
+    → after.limits ≡ before.limits → after.shelf.entries ≡ before.shelf.entries
+    → ((end : End) → is_known end after ≡ true → history after.shelf.turns end ≡ history before.shelf.turns end)
+    → parent_for previous (fresh before.limits.idle now before.shelf.entries) ≡ Some end
+    → history after.shelf.turns end ≡ history before.shelf.turns end
+parent-stays previous now before after end limits entries whole is =
+    elim (parent-known previous after.limits.idle now after end (grind only (limits, entries, is))) [
+      | inl none ↦ grind only (none, nothing-before after.shelf.turns, nothing-before before.shelf.turns)
+      | inr there ↦ whole end there
+    ]
+
+-- ## Conversations
+
+pub conversation-is : (number : ℕ) (before after : Talks) → end_in number after.running ≡ end_in number before.running
+    → ((end : End) → end_in number after.running ≡ Some end
+      → history after.replies.shelf.turns end ≡ history before.replies.shelf.turns end)
+    → conversation number after ≡ conversation number before
+conversation-is number before after same whole = by (end_in number after.running) refl
+  where
+    by : (end : Option End) → end_in number after.running ≡ end
+        → conversation number after ≡ conversation number before
+    by None is = grind (is, same)
+    by (Some end) is = grind (is, same, whole end is)
+
+-- What a connection waits for stays if the store leaves what is needed as it was.
+pub conversation-stays : (number : ℕ) (before after : Talks)
+    → end_in number after.running ≡ end_in number before.running → Same after.replies.held (ends_of after.running)
+    → ((end : End) → is_known end after.replies ≡ true
+      → history after.replies.shelf.turns end ≡ history before.replies.shelf.turns end)
+    → conversation number after ≡ conversation number before
+conversation-stays number before after same held whole =
+    conversation-is number before after same λ end is. whole end (known number after.running after.replies end held is)
+
+-- ## A response that is stored can be asked for
+
+fresh-all : (idle : Option ℕ) (now : ℕ) (entries : List Entry) → are_fresh idle now entries ≡ true
+    → fresh idle now entries ≡ entries
+fresh-all _ _ [] _ = refl
+fresh-all idle now (_ ∷ rest) young = grind (young, fresh-all idle now rest (grind only young))
+
+pub is-found : (idle : Option ℕ) (now : ℕ) (id body : List ℕ) (entries : List Entry)
+    → are_fresh idle now entries ≡ true → has id entries ≡ true → body_of (find id entries) ≡ Some body
+    → answered (Order.Fetch id) (fresh idle now entries) ≡ answer Fine JsonText body
+is-found idle now id body entries young there found =
+    grind only (fresh-all idle now entries young, there, found)

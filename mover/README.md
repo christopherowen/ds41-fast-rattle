@@ -70,6 +70,10 @@ program.mix_and_norm(
 - `cuda_module` makes `prepare_KERNEL` and `KERNEL` for each kernel with a `launch_contract`. They are safe to call: the
   first checks the block, and the second how the buffers' lengths relate. A kernel without a contract would need
   `unsafe`, and the mover has none for that.
+- There is no way round that. The second is called for every launch, also while a graph is recorded, and `kernels.one` only
+  keeps what the first gave. A graph runs again with the grid and the arguments that were checked when it was recorded,
+  since the mover never changes a node of one. cuBLASLt launches kernels of its own. `tests/trace/launchable.py` looks for
+  calls that would launch a kernel without its contract, or change a launch in a graph.
 - `kernels.one` and `two` take the blocks in each direction and the threads of a block, and keep what they prepared.
   `one_sharing` is for a kernel whose shared memory is given at the launch.
 - `stream.read` and `stream.write` give a part of a buffer to one launch, and `.of()` changes the type of its elements.
@@ -287,6 +291,12 @@ The day before, `down` had got the starts of 384 experts, and it takes the end o
 ds41-fast passes no lengths, so the rule had the mover's. A launch contract can refuse this, or a run of the kernel with
 the slices that the mover gives it, as `bells` does.
 
+And the first pass with drafts stopped the GPUs of all four Sparks with `CUDA_ERROR_MISALIGNED_ADDRESS`. `first_layers_8_early`
+fills an array of scales with 16 bytes at once, and had declared it for 4. So did three more kernels beside it. The interpreter of
+`tests/ptx` took the arrays in their order, and there this one lay at a multiple of 16 by luck. Now it puts each array at the least
+lucky place that its alignment allows, and `widths.py` finds such an array without running anything. `card.py` had stopped at
+all four within a second on one Spark, had it been run before.
+
 So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
 four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
 `pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
@@ -301,6 +311,17 @@ launcher refuses 96 blocks for `pack_best`'s 578 rows. Recording it takes about 
 is in the default trace. All four ranks ask for the same as ds41-fast in it, with the stand-in for the ring and with
 the real one, through a switch and over cables.
 
+**Words that a kernel changes and puts back** hid another mistake until the same day. The blocks of a kernel count in
+`Waves` how many are done, and the last one sets the counter to 0 again. The output of the attention, for 9 to 48 rows,
+counted in the word of the experts' output, `w2_wave_done`. ds41-fast has another one for it, `wob_wave_done`. The same
+bytes are left at the end, so `tests/ptx` passed, and nothing else in the table above looks into a kernel. It showed when
+`tests/ptx/one_block.py` launched the kernels with a single block, where nobody comes last.
+
+It did no harm. In the recordings of four movers with the real ring, 12,756 launches on each rank counted in that word,
+all on the same stream, and before each the sum of the one before had arrived. Side by side, two of them would have
+counted each other's blocks. `tests/ptx/touched.py` now compares what both kernels do with each byte while they run, and
+in the tests of these kernels the words that they must not use hold numbers.
+
 ### With four ranks
 
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
@@ -309,6 +330,7 @@ the real one, through a switch and over cables.
 tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLES    # small tables of the Engram
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
+tests/trace/four.py FOUR wrong                          # an order comes twice, or an exchange fails: nothing may go on
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
 tests/trace/four.py FOUR refused                        # what could write to a slot too early must not go out
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
@@ -330,9 +352,12 @@ stand-in for libibverbs. ds41-fast uses the same one.
 
 - `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
   the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
+- After `start` nothing may be open any more at the network cards: the stand-in for libibverbs counts it.
+- In `wrong` each order of the start comes twice, and the second one has to be refused. Then what a rank does beside an exchange
+  fails, and the next exchange may not begin.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
-  streams.
+  streams. Hints to read weights ahead change no number, so `four.py` counts the kernels that got one.
 - In `refused` it sends bands in ways that break the rule of the slots. Before anything goes out, all four movers have to
   say which two operations it is about. The unit tests of `cluster/slots.rs` have more such cases.
 - In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
@@ -358,7 +383,32 @@ did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failur
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
 exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
 the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
-refusal. The mutants haven't run yet.
+refusal.
+
+### With bugs put in
+
+`tests/trace/mutants.py` puts one bug at a time into a crate, builds it, and runs its unit tests and the checks with the
+stand-ins until one fails. A bug counts as caught only then.
+
+| Crate | Caught | When |
+| :--- | :--- | :--- |
+| `mover-disk` | 36 of 36 | 24 December 2026 |
+| `mover-ring` | 44 of 44 | 25 December 2026 |
+| `mover` | not run yet, 29 bugs | |
+
+`mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
+a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
+`lost` of `verbs/run.py` find them, in this order. 29 was the only one that could make a wrong result.
+
+Number 28 got through all of these. A rank in a ring of cables then waits for the piece of one neighbour, and not both,
+before it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its
+slot is free, and only the time differs. `mover-ring/tests/phases.rs` finds it, by christomitov: the real thread runs there
+with a writer that says when each piece arrives. It finds 29 too.
+
+These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
+ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
+it happened to the programs, the ones from before were tried. So on a busy machine the clock could decide. Four bugs also
+no longer fitted the source.
 
 ### Sends that no run on a GPU has shown yet
 
@@ -652,7 +702,7 @@ store say that it has no rows, and leaves the Engram out then. Here a rank witho
 memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
 numbers of them. The ring lends it the links between the hosts (`Links`), since the ranks exchange rows over the same
 ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the network:
-[mover-engram](../mover-engram/README.md#how-it-was-checked) says how, and it never ran on a GPU.
+[mover-engram](../mover-engram/README.md#how-it-was-checked) says how. With the tables of the real model it ran on [four Sparks](../README.md#on-four-sparks).
 
 The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
 `engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
@@ -741,8 +791,8 @@ and each step of a batch is a function in `long/`:
 
 - Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
 - `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. The third
-  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
-  a word.
+  needs the scales of the experts in codes. A pack without them is refused at the start if passes can be that long, where
+  ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
 - A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
@@ -802,7 +852,9 @@ to do for it has the package's number:
   the head (`passes/draft_head.rs`), its packed matrices and its small head (`drafter/`), those of `wo_b`, `wq_b` and
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
-- **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **Weights** of another type or shape than the one that the kernels are for (`Pack::tensor`). The message has both.
+- **Scales of the experts that aren't coded** (5), if passes may have 14,336 rows or more. ds41-fast takes a slower kernel
+  then, and doesn't say so.
 - **The drafter's packed matrices** (4). A `wo_a` with more than 1600 words of extra exponents in a row of tiles has no
   kernel for few rows, and `Packs::new` refuses it. The real ones have up to 1312. ds41-fast takes another kernel then,
   on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and doesn't
@@ -828,6 +880,10 @@ to do for it has the package's number:
   has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
   the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
   and on the Sparks with all of them (`both_ways`).
+- From 640 rows on, the experts of most rows come through the ring. After a fault of it there may be old bytes instead,
+  and six experts that no row can have. Such a row gets the first six and weights of zero, and its number goes into
+  `h_broken_row`. So the pass ends, and then the mover does, with the ring's reason or with that row. In ds41-fast the
+  GPU would wait for a missing part for good (39 in [the list](../docs/ds41-fast-bugs.md)).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.
@@ -854,6 +910,11 @@ to do for it has the package's number:
   gather that all other moves use. ds41-fast has two kernels for that case, `rt_sp_ced_pack_h4_ranges_kernel` and
   `rt_sp_ced_unpack_h4_ranges_kernel`. None of the traced phases comes to that, but a chunk of 1000 rows does, if 2000
   tokens come after it.
+- When the whole text of a slot is there already, `Sample` copies the state behind its last token to its row. ds41-fast has a
+  kernel for that, `rt_gather_slots_last_hidden_h4_kernel`.
+- Rows of the last pass that the drafter's windows still lack are put side by side by one kernel, and coded by another,
+  before the draft's graph. In ds41-fast one kernel does both at the beginning of that graph,
+  `rt_act_quant_mxfp8_bf16_kernel<true>` in `seed_dspark_window_prologue_graphed`. No recorded phase has such a draft.
 - With a row at token 16,384 or later, the search of a decode pass has 96 blocks. ds41-fast takes 48 if the pass that
   recorded the graph had fewer than 16,384 entries in that source, and keeps them when the text grows. That only changes
   how many pages a block has. The usual traces have no text of such a length in a decode pass.

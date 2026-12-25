@@ -357,7 +357,8 @@ macro_rules! halves {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(),
+                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(), columns <= 16 * grid.x,
+                rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<u32, Grid>, rows: u32,
@@ -417,7 +418,8 @@ macro_rules! sums {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(),
+                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(), columns <= 16 * grid.x,
+                rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<f32, Grid>,
@@ -501,7 +503,8 @@ macro_rules! turned {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(),
+                a.len() == 2 * a_scales.len(), w.len() == w_scales.len(), columns <= 32 * grid.x,
+                rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], positions: &[i32], frequencies: &[f32],
@@ -575,6 +578,7 @@ macro_rules! grouped {
             #[launch_bounds($threads, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 a.len() == 2 * a_scales.len(), w.len() == w_scales.len(), codes.len() == 8 * code_scales.len(),
+                columns * groups <= 32 * grid.x, rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut codes: DisjointSlice<u32, Grid>,
@@ -651,6 +655,7 @@ macro_rules! shared_rows {
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 a.len() == 2 * a_scales.len(), q.len() == q_scales.len(), kv.len() == kv_scales.len(),
+                q_columns + kv_columns <= 8 * grid.x, rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], q: &[Quad], q_scales: &[u8], kv: &[Quad], kv_scales: &[u8],
@@ -737,7 +742,8 @@ macro_rules! gated {
             #[launch_bounds(128, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 a.len() == 2 * a_scales.len(), gate.len() == gate_scales.len(), up.len() == up_scales.len(),
-                sums.len() == 2 * codes.len(), codes.len() == 32 * code_scales.len(),
+                sums.len() == 2 * codes.len(), codes.len() == 32 * code_scales.len(), columns <= 4 * grid.x,
+                rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], gate: &[Quad], gate_scales: &[u8], up: &[Quad], up_scales: &[u8],

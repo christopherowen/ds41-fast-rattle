@@ -134,7 +134,7 @@ macro_rules! norm {
             #[launch_bounds(256, 4)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 queries.len() == 160 * m, values.len() == 64 * m, query_norm.len() == 320, positions.len() == m,
-                speeds.len() == 32, codes.len() == 160 * m, shifts.len() == 40 * m,
+                speeds.len() == 32, codes.len() == 160 * m, shifts.len() == 40 * m, 2 <= grid.x, m <= grid.y,
             ))]
             pub fn $name(
                 gathered: &[Quad], state: &[State], slab: &[Word<u8>], mut queries: DisjointSlice<Quad, Grid>,

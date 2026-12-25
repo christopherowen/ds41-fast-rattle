@@ -165,6 +165,7 @@ pub mod kernels {
     /// Adds `count` from `at` on of this rank's to what the other ranks sent, and rounds them to bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, from.len() == 4 * quarter,
     ))]
@@ -195,6 +196,7 @@ pub mod kernels {
     /// `columns` of each row from `column` on. If there is an `out_b`, it gets the rows from `split` on.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn add_quarter_to_rows(
         state: &[State], slab: &[Word<u8>], own: &[u32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -214,6 +216,7 @@ pub mod kernels {
     /// that `wait_for_band` waited for.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, band < 8))]
     pub fn add_quarter_to_rows_of_band(
         state: &[State], slab: &[Word<u8>], own: &[u32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -232,6 +235,7 @@ pub mod kernels {
     /// `ds41_ring_reduce4_f32_vec_kernel` (line 4067): the sums of the floats that all ranks sent.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn add_floats_of_ranks(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>) {
         let _ = launch;
@@ -294,6 +298,7 @@ pub mod kernels {
     /// Turns all of them into floats. This rank's own are in the auxiliary buffer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn widen_quarters(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>) {
         let _ = launch;
@@ -354,6 +359,7 @@ pub mod kernels {
     /// each rank's `apart` from those before.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn gather_bf16(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u16>, count: u64, apart: u64) {
         let _ = launch;
@@ -370,6 +376,7 @@ pub mod kernels {
     /// each rank's `apart` from those before. With `peers_only`, this rank's own are there already.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn gather_bytes(
         state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u8>, count: u64, apart: u64, at: u64, lag: u64,
@@ -394,6 +401,7 @@ pub mod kernels {
     /// Each thread moves eight groups at a time, so that many loads are under way at once.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, to <= 4))]
     pub fn gather_bytes_wide(
         state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<Quad>, count: u64, apart: u64, at: u64, lag: u64,
@@ -419,6 +427,7 @@ pub mod kernels {
     /// `ds41_ring_unpack_bcast_root0_bytes_kernel` (line 5194): puts what the first rank sent into `out`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn take_from_first(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u8>) {
         let _ = launch;

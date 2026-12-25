@@ -1,3 +1,160 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌/◌
+from Rattle.clerk.specs use are_plain
+from Rattle.clerk.specs.Kept use IsKept
+from Rattle.clerk.specs.Plain use closed-plain, tell-plain
+from Rattle.desk.specs.State use view_desk
+from Rattle.desk.types use Desk
+from Rattle.door.crate.proofs.Kept use
+    breaks-kept, close-kept, closed-kept, come-kept, enter-kept, hears-kept, prepared-kept, swept-kept,
+    tell-kept, tick-kept
+from Rattle.door.types use Door
+from Rattle.seat.specs use Moment
+from Rattle.talks.types use Talks
+from native.List use length-append
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Door-tells-invariant_of-self : goal.impl-Door-tells-invariant_of-self-goal
+impl-Door-tells-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = hears-kept it.args.self.old.desk it.borrow-news.new it.args.self.old.talks _ _ it.news.ensures.value
+    it.ranges.self-invariant.kept;
+}
+
+pub impl-Door-breaks-invariant_of-self : goal.impl-Door-breaks-invariant_of-self-goal
+impl-Door-breaks-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = breaks-kept it.args.self.old.desk it.borrow-breaks.new it.args.self.old.talks _ it.breaks.ensures.then
+    it.ranges.self-invariant.kept;
+}
+
+pub impl-Door-entered-invariant_of-self : goal.impl-Door-entered-invariant_of-self-goal
+impl-Door-entered-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = enter-kept it.args.self.old.desk it.borrow-entered.new it.args.self.old.talks _ _ _ it.entered.ensures.value
+    it.ranges.self-invariant.kept;
+}
+
+pub impl-Door-page-invariant_of-self : goal.impl-Door-page-invariant_of-self-goal
+impl-Door-page-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = tell-kept it.args.self.old.desk it.borrow-say.new it.args.self.old.talks it.args.key
+    (Moment.Say it.args.answer (it.args.now / 1000)) _ it.say.ensures.value it.ranges.self-invariant.kept;
+}
+
+pub impl-Door-closes-invariant_of-self : goal.impl-Door-closes-invariant_of-self-goal
+impl-Door-closes-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = close-kept it.args.self.old.desk it.borrow-close.new it.args.self.old.talks it.close-2.ensures.value
+    it.ranges.self-invariant.kept;
+}
+
+pub impl-Door-reads-invariant_of-self : goal.impl-Door-reads-invariant_of-self-goal
+impl-Door-reads-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = elim it.match-went.branch [
+    | inl way ↦ elim way.if-count-le65536.branch [
+      | inl here ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym (way.self-desk-is ∙ here.self-desk-is))
+          (tell-kept old here.borrow-came.new talks it.args.line.number
+            (Moment.Came here.split_at.result.0.now it.args.now) it.args.now here.came.ensures.value kept)
+      | inr here ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym (way.self-desk-is ∙ here.self-desk-is)) kept
+    ]
+    | inr (inl way) ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym way.self-desk-is) kept
+    | inr (inr way) ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym way.self-desk-is)
+        (closed-kept old way.borrow-closed.new talks _ _ way.closed.ensures.value kept)
+  ];
+}
+  where
+    old : Desk
+    old = it.args.self.old.desk
+    talks : Talks
+    talks = it.args.self.old.talks
+    kept : IsKept (view_desk old) talks
+    kept = it.ranges.self-invariant.kept
+
+pub impl-Door-writes-invariant_of-self : goal.impl-Door-writes-invariant_of-self-goal
+impl-Door-writes-invariant_of-self it = record {
+  few = it.ranges.self-invariant.few;
+  kept = elim it.match-went.branch [
+    | inl way ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym way.self-desk-is)
+        (tell-kept old way.borrow-took.new talks it.args.line.number (Moment.Took way.in-Some.field-0 it.args.now)
+          it.args.now way.took.ensures.value kept)
+    | inr (inl way) ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym way.self-desk-is) kept
+    | inr (inr way) ↦ subst (λ desk. IsKept (view_desk desk) talks) (sym way.self-desk-is)
+        (closed-kept old way.borrow-closed.new talks _ _ way.closed.ensures.value kept)
+  ];
+}
+  where
+    old : Desk
+    old = it.args.self.old.desk
+    talks : Talks
+    talks = it.args.self.old.talks
+    kept : IsKept (view_desk old) talks
+    kept = it.ranges.self-invariant.kept
+
+pub impl-Door-opens-loop-left-preserved : goal.impl-Door-opens-loop-left-preserved-goal
+impl-Door-opens-loop-left-preserved it = (
+    elim it.match-open.branch [
+      | inl way ↦
+          let more = length-append it.loop-left.self-lines
+                [ record { number = way.in-Some-open.field-0; socket = it.in-Some.field-0; } ] in
+          grind only (way.self-lines-is, way.push.ensures.value, more, it.len.ensures.value, it.if-len-lt8192.is)
+      | inr way ↦ grind only (way.self-lines-is, it.loop-left.invariant.0)
+    ],
+    come-kept it.loop-left.self-desk it.borrow-open.new it.args.self.old.talks it.args.now it.open.result
+      it.open.ensures.value it.loop-left.invariant.1)
+
+pub impl-Door-turns-invariant_of-self : goal.impl-Door-turns-invariant_of-self-goal
+impl-Door-turns-invariant_of-self it = record {
+  few = it.ranges-after-match-listener.self-invariant.few;
+  kept = elim it.if-saturating_sub-ge10000000.branch [
+    | inl way ↦ subst (λ all. IsKept (view_desk desk) all) (sym way.self-talks-is)
+        (swept-kept (view_desk desk) old.talks way.borrow-sweep.new way.sweep.ensures.running ticked)
+    | inr way ↦ subst (λ all. IsKept (view_desk desk) all) (sym way.self-talks-is) ticked
+  ];
+}
+  where
+    old : Door
+    old = it.after-match-listener.self
+    desk : Desk
+    desk = it.borrow-tick.new
+    prepared : IsKept (view_desk it.if-has_whole.self-desk) old.talks
+    prepared = elim it.if-has_whole.branch [
+      | inl way ↦
+          let (task, _, is) = way.prepare.ensures.value in
+          subst (λ it. IsKept (view_desk it) old.talks) (sym way.self-desk-is)
+            (prepared-kept old.desk way.borrow-prepare.new old.talks task it.now.result way.today.result
+              way.random.result way.prepare.result is it.ranges-after-match-listener.self-invariant.kept)
+      | inr way ↦ subst (λ it. IsKept (view_desk it) old.talks) (sym way.self-desk-is)
+          it.ranges-after-match-listener.self-invariant.kept
+    ]
+    ticked : IsKept (view_desk desk) old.talks
+    ticked = tick-kept it.if-has_whole.self-desk desk old.talks it.now.result it.tick.ensures.value prepared
+
+-- A client that takes something, or goes, gives `talks` nothing to do.
+pub impl-Door-writes-returns : goal.impl-Door-writes-returns-goal
+impl-Door-writes-returns it = record {
+  plain = record {
+    plain = subst (λ door. are_plain (view_desk door.desk).acts ≡ true) (sym it.end-self) (elim it.match-went.branch [
+      | inl way ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is)
+          (subst (λ state. are_plain state.acts ≡ true) (sym way.took.ensures.value)
+            (tell-plain it.args.line.number (Moment.Took way.in-Some.field-0 it.args.now) it.args.now (view_desk old)
+              was))
+      | inr (inl way) ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is) was
+      | inr (inr way) ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is)
+          (subst (λ state. are_plain state.acts ≡ true) (sym way.closed.ensures.value)
+            (closed-plain it.args.line.number it.args.now (view_desk old) was))
+    ]);
+  };
+  io = tt;
+}
+  where
+    old : Desk
+    old = it.args.self.old.desk
+    was : are_plain (view_desk old).acts ≡ true
+    was = it.requires.plain

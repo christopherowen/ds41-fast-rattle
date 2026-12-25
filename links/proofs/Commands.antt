@@ -8,7 +8,7 @@ from Rattle.links.crate.proofs.Words use one_frame
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Frame use HeardAs, frame_bytes
 from Rattle.links.specs.Round use Breaks, Gathers, IsRound, ToldPart, after_turn
-from Rattle.links.specs.Talk use Talk, Timely, nothing_yet
+from Rattle.links.specs.Talk use Talk, Timely, late_for, nothing_yet
 from Rattle.links.specs.Votes use IsNoCommand, Tells, is_among
 from Rattle.links.types use commands-Told as Told, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
@@ -105,32 +105,34 @@ has_one (_ ∷ _) _ same _ = omega only (ap length same)
 
 pub commands-impl-Links-poll-returns-in-Nothing : goal.commands-impl-Links-poll-returns-in-Nothing-goal
 commands-impl-Links-poll-returns-in-Nothing it =
-    let (came, talk, shape) = it.take.ensures.io in
+    let (came, state, talk, shape) = it.take.ensures.io in
     let (nothing, late) = subst
-      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came it.take.io)
+      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came state)
       it.in-Nothing.is shape in
     record {
       plain = tt;
       io = record {
-        outcome = (has_one _ it.args.self.old.sockets it.sockets-2.ensures.value it.element-value.is, it.end-self, subst (λ those. Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] those it.take.io) nothing
-          (subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io) (first_socket it.sockets-2.ensures.value it.element-value.is) talk),
-          late);
+        outcome = (has_one _ it.args.self.old.sockets it.sockets-2.ensures.value it.element-value.is, it.end-self,
+          subst (λ those. Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] those it.take.io (late_for it.args.first)) nothing
+            (subst (Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] came it.take.io) late
+              (subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io state)
+                (first_socket it.sockets-2.ensures.value it.element-value.is) talk)));
       };
     }
 
 pub commands-impl-Links-poll-close-always : goal.commands-impl-Links-poll-close-always-goal
 commands-impl-Links-poll-close-always it =
-    own_steps λ _ closed. timely_then (timely it.take.ensures.io.1) (timely_later omega closed)
+    own_steps λ _ closed. timely_then (timely it.take.ensures.io.2) (timely_later omega closed)
 
 pub commands-impl-Links-poll-close-else-whole-always : goal.commands-impl-Links-poll-close-else-whole-always-goal
 commands-impl-Links-poll-close-else-whole-always it =
-    own_steps λ _ closed. timely_then (timely it.take.ensures.io.1) (timely_later omega closed)
+    own_steps λ _ closed. timely_then (timely it.take.ensures.io.2) (timely_later omega closed)
 
 pub commands-impl-Links-poll-returns-else-whole : goal.commands-impl-Links-poll-returns-else-whole-goal
 commands-impl-Links-poll-returns-else-whole it =
-    let (came, talk, shape) = it.take.ensures.io in
-    let ((_, most), small, came_is) = subst
-      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came it.take.io)
+    let (came, state, talk, shape) = it.take.ensures.io in
+    let (goes_on, (_, most), small, came_is) = subst
+      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came state)
       it.in-Whole.is shape in
     let body = it.in-Whole.field-0 in
     let no_command : IsNoCommand it.args.self.old.turn came = λ command rest fits command_small short same.
@@ -145,8 +147,8 @@ commands-impl-Links-poll-returns-else-whole it =
       io = record {
         outcome = (it.close-else-whole.ensures.plain.value,
           inr (it.take.io,
-            (came, subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io)
-              (first_socket it.sockets-2.ensures.value it.element-value.is) talk, inr no_command),
+            (came, state, subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io state)
+              (first_socket it.sockets-2.ensures.value it.element-value.is) talk, inr (inr (goes_on, no_command))),
             it.close-else-whole.ensures.io));
       };
     }

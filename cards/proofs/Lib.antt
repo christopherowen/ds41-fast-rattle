@@ -5,6 +5,7 @@ from native.List use drop_of_length-le, get_or-eq_default, take_of_length-le
 from std.List use append-nil, append_assoc
 
 pub mod Again
+pub mod Four
 pub mod Goals
 pub mod Together
 pub ruleset default_tactic =

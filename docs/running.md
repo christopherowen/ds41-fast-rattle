@@ -6,9 +6,9 @@ files, and what runs there now keeps running.
 
 ## What you need
 
-- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `launch/`, the small tests `try_kernels.py` and
-  `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that folder, if
-  they don't say where.
+- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `try_pack`, `launch/`, the small tests `try_kernels.py`
+  and `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that
+  folder, if they don't say where.
 - Four Sparks, and one computer to start them from. That can be one of the four. `ssh HOST true` has to work from there for
   all four without asking for anything, also for the one that it runs on: the scripts reach each rank like that.
 - The weights, see the next step, and for a ring of cables [one more library](#the-library-for-a-ring-of-cables) and a map.
@@ -74,6 +74,19 @@ cd ~/models/ds41-pack-tp4 && while read -r sum file; do
 done <SHA256SUMS
 ```
 
+Then ask on each node whether a mover can start with its pack. This comes before the first start:
+
+```sh
+~/ds41-run/try_pack ~/models/ds41-pack-tp4; echo "ended with $?"
+```
+
+The last line has to be `YES`, and the status 0. When it starts, the mover packs 100 of the matrices once more, and it only
+starts if they get smaller and if some numbers of three of them fit into the room that the kernels have. With the real
+weights they do, on all four ranks: the largest keeps 92.67 % of its bytes, where 96 are too many. `try_pack` does the same
+with the mover's own code, needs neither the GPU nor its driver, and changes nothing. But it reads all of the pack and uses
+up to 16 processors for a minute or more, so nobody may measure anything on that Spark meanwhile. If it says `NO`, the lines
+before it have `DOES NOT FIT` or say why the mover can't start. [Its guide](../mover-pack/README.md) says what that means.
+
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
 writes as much again, which slows down anything else that uses the disk.
 
@@ -85,6 +98,8 @@ Two for ARM64, the same on all nodes. Neither is built on a Spark.
 | :--- | :--- | :--- |
 | `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
 | `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
+
+`try_pack` of the step before comes from `tools/mover-arm64.sh std pack` in the same container, in seconds. It has no kernels.
 
 The mover is built in the container of `kernels/core/Cargo.toml`, with cuda-oxide's backend that embeds machine code. The
 sources have to be those of one commit, in a folder that nothing else changes meanwhile. `std` takes minutes and is needed
@@ -206,8 +221,19 @@ The map is one file, the same on all four, with a whole path that is the same to
 - `sparknet topology discover HOST1 HOST2 HOST3 HOST4 --out DIR` reads how the Sparks are cabled, writes the map and the files
   for the network, and changes nothing on them. `python3 -m pip install` of a checkout of SparkNet brings that command.
 
-Each Spark also needs unlimited locked memory in a session of SSH that runs a command (`ssh HOST 'ulimit -l'` says
-`unlimited`), and with kernel 7.0 `kho=off` in `/proc/cmdline`. Without these the cards may refuse the memory.
+With kernel 7.0 each Spark also needs `kho=off` in `/proc/cmdline`, or the cards may refuse the memory.
+
+### Locked memory
+
+The cards need memory that stays where it is, and Linux lets a session lock only so much. `ssh HOST 'ulimit -l'` has to say
+`unlimited` on each node. If it says a number, there are two ways that change no file on a Spark:
+
+- **For `launch/start.sh`:** `DS41_RAISE_MEMLOCK=1`. Each rank then raises the limit of its own session with
+  `sudo -n prlimit`, and nothing else gets it. For that, `ssh HOST 'sudo -n true'` must say nothing, so `sudo` may not ask for a password.
+  Without the setting, or if that fails, the start ends before it loads anything, and names the node.
+- **For a program that you start yourself:** `sudo prlimit --memlock=unlimited:unlimited --pid $$` in the same shell. It holds for
+  this shell and what it starts, until the shell ends. It doesn't hold for what `ssh` starts from there, not even on the same
+  node: each session of SSH begins with the limit of the system.
 
 ### Is each cable right?
 
@@ -278,6 +304,9 @@ for rank in 0 1 2 3; do
     DS41_PEERS=$DS41_PEERS DS41_SPARKNET_MAP=$DS41_SPARKNET_MAP ./ring_rank $rank 29700 1 try_ring.txt" &
 done; wait
 ```
+
+Where a session may lock too little memory, put `sudo -n prlimit --memlock=unlimited:unlimited --pid \$\$ &&` in front of
+`cd`, in the same quotes.
 
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
@@ -406,10 +435,10 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
-   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only. If it
+   (`DS41_SPEC_K=0`). This is the comparison that counts, and [four Sparks have made it](../README.md#on-four-sparks). If it
    isn't the same, the digests below find the first layer that differs.
 5. **Then** how fast it is. Before 4 there is no point in it.
-6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
+6. **Do long prompts that begin alike work?** They bring two orders that nothing else does.
    [Below](#long-prompts-that-begin-alike) is how to see them.
 
 ### Long prompts that begin alike
@@ -494,12 +523,6 @@ gone.
 
 `stop.sh` ends with 0 as soon as nothing runs any more. If a rank ended with an error, its line says `has ended, with an error: see`
 and the name of its log. If that log only has the lines about the network cards from above, there is nothing to do.
-
-While clients still get answers, a stop may not get through to rank 0's engine. That happens if the movers' next answer is
-always there before rank 0 has written the last tokens to its clients. New clients then wait as well. After twice
-`DS41_STOP_TIMEOUT`, which is 20 seconds without a setting, the keepers kill all processes, and `stop.sh` says `with an
-error`. Nothing runs after that, but the clients' streams just break off. We don't expect this on a Spark, where a pass
-should take much longer than that work. The next version of the engine won't have this fault.
 
 If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
 than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look

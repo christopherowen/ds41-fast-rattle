@@ -1,0 +1,94 @@
+-- Requests for a response.
+
+from Prim.Native.Nat use ℕ
+from Rattle.ask.specs use has_tools_on
+from Rattle.ask.types use Fault, Params
+from Rattle.chat.specs.Prompt use encoded
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.intake.specs.Draft use IsOpen, room
+from Rattle.intake.specs.Refuse use Or, and_then, by_open, wrong_said
+from Rattle.intake.specs.Turns use messages_of
+from Rattle.intake.types use Draft, Fresh, Go, Goal, Reply, Say, Talk-Type as Talk, Task, Wanted
+from Rattle.json.specs use ascii
+from Rattle.json.types use Json
+from Rattle.respond.specs use json_all, wish_of
+from Rattle.responses.specs use heard, read, refused
+from Rattle.responses.types use Long, Reason, Value, talk-Heard as Heard, want-Want as Want
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, cond
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub with_params : Want → Params → Or Talk
+with_params want params = Ok (record { want = want; params = params; })
+
+-- The first thing that is wrong is told: the fields and the tools, or the numbers for the drawing of tokens.
+abbrev pub IsTalk : Json → (keeps : Bool) → Or Talk → Type 0
+IsTalk root keeps talk = elim (read root keeps) [
+  | Err wrong ↦ talk ≡ Err (refused wrong)
+  | Ok want ↦ (params : Result Params Fault) × IsOpen want.chat params
+      × (talk ≡ and_then (by_open params) (with_params want))
+]
+
+abbrev pub input_wrong : Reason → (message : List ℕ) → List ℕ
+input_wrong reason message = refused (record { reason = reason; param = ascii "input"; message = message; })
+
+abbrev pub too_long : (size most : ℕ) → List ℕ
+too_long size most = input_wrong Long
+  (ascii "The conversation has "
+    ++ (of_natural size ++ (ascii " tokens; the context window is " ++ (of_natural most ++ [ 46 ]))))
+
+abbrev pub noted : (asks_detail : Bool) → List (List ℕ) → List (List ℕ)
+noted asks_detail ignored = cond asks_detail (ignored ++ [ ascii "input_image.detail" ]) ignored
+
+abbrev pub reply_goal : Talk → (items : List (List ℕ)) (space : ℕ) → Fresh → Heard → Goal
+reply_goal talk items space fresh heard = Goal.Response (record {
+  want = record talk.want { input = []; ignored = noted heard.seen.asks_detail talk.want.ignored; };
+  params = talk.params;
+  fresh = fresh;
+  items = items;
+  space = space;
+  places = heard.seen.places;
+})
+
+abbrev pub reply_written : Talk → Goal → Heard → Or Draft
+reply_written talk goal heard =
+    let messages = messages_of heard.messages in
+    elim (encoded messages (ltb 0 talk.params.effort) talk.params.effort) [
+      | Ok parts ↦ Ok (record {
+          goal = goal; parts = parts; pictures = heard.seen.pictures; shown = heard.shown; })
+      | Err wrong ↦ Err (input_wrong Value (wrong_said wrong messages))
+    ]
+
+-- The conversation has the earlier items and then those of the request. Only the latter are stored with the response.
+abbrev pub reply_draft : Talk → (before : List Json) (space : ℕ) → Fresh → (sees : Bool) → Or Draft
+reply_draft talk before space fresh sees =
+    elim (heard (before ++ talk.want.input) (length before) talk.want.instructions talk.want.chat sees) [
+      | Err wrong ↦ Err (refused wrong)
+      | Ok heard ↦ reply_written talk (reply_goal talk (json_all talk.want.input) space fresh heard) heard
+    ]
+
+abbrev pub reply_ask : Reply → (prompt starts : List ℕ) (thinks : Bool) (most : ℕ) → Task
+reply_ask reply prompt starts thinks most = elim (room most (length prompt) reply.params.max_tokens) [
+  | None ↦ Say (too_long (length prompt) most)
+  | Some count ↦ Go (record {
+      prompt = prompt;
+      starts = starts;
+      most = count;
+      params = reply.params;
+      options = record { salt = None; ignore_eos = false; };
+      wish = Wanted.Response (wish_of reply.want (record {
+        id = reply.fresh.id;
+        seed = reply.fresh.seed;
+        created = reply.fresh.created;
+        items = reply.items;
+        room = reply.space;
+        most = count;
+        effort = reply.params.effort;
+        thinks = thinks;
+        tools = has_tools_on reply.want.chat;
+      }));
+    })
+]

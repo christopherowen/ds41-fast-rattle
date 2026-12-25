@@ -1,0 +1,236 @@
+//! Drafts that are copied from the text of a slot itself.
+//!
+//! When the last tokens of a text already stand further ahead in it, then what came after them there often comes again.
+//! `find` looks for the longest such place, and `specs` says exactly which one it is.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use drop, get_elem?, length, replicate };
+ghost {
+    from Rattle.copies.specs use
+        Right, Stands, add, before_end, bucket, bucket_at, copied, first, found_by, lesser, matched, places
+};
+
+use std::vec::Vec;
+
+/// How many buckets the groups of four tokens fall into.
+const BUCKETS: usize = 32768;
+/// How far back a copy may come from.
+pub const WINDOW: u32 = 65536;
+/// How many places are looked at.
+const PLACES: u32 = 16;
+/// How many tokens are compared at a place, at most.
+const LONGEST: u32 = 64;
+/// How many tokens a copy has, at most: `kMaxSpecK`.
+pub const MOST: u32 = 8;
+/// There is no such place.
+const NONE: u32 = 4_294_967_295;
+/// A text can't get longer than this.
+pub const ROOM: usize = 4_294_967_294;
+
+/// Tokens of the text that may come next.
+#[derive(Clone, Copy)]
+pub struct Copy {
+    /// Where the copy starts in the text.
+    pub from: u32,
+    /// How many tokens it has. There is no copy if it is 0.
+    pub count: u32,
+    /// How many tokens before `from` are the same as at the end.
+    pub matched: u32,
+}
+
+/// `PromptLookup`: the text of a slot, and where each group of four tokens stands in it.
+#[derive(Drop)]
+pub struct Text {
+    tokens: Vec<u32>,
+    /// For each token the last place before it whose group is in the same bucket.
+    before: Vec<u32>,
+    /// For each bucket the last place whose group is in it.
+    last: Vec<u32>,
+}
+
+/// `hash4`: the bucket of four tokens.
+#[total]
+fn bucket(a: u32, b: u32, c: u32, d: u32) -> usize
+    ensures is { result ≡ bucket a b c d }
+    ensures inside { result < 32768 }
+{
+    let one = (a as u64) * 4_294_967_296 + b as u64;
+    let two = (c as u64) * 4_294_967_296 + d as u64;
+    let mut h = one ^ two.wrapping_mul(0x9E3779B97F4A7C15);
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D049BB133111EB);
+    h = h ^ (h >> 31);
+    (h % 32768) as usize
+}
+
+/// No bucket has a place yet. `from_zero` also takes a nonzero value.
+#[total]
+fn filled() -> Vec<u32>
+    ensures is { result ≡ replicate 32768 4294967295 }
+    ensures full { length result ≡ 32768 }
+{
+    std::vec::from_zero(NONE, BUCKETS)
+}
+
+impl Text {
+    /// A text with the last tokens of the prompt, as many as a copy may come from.
+    #[total]
+    pub fn new(prompt: &[u32]) -> Text
+        ensures right { Right result }
+        ensures is { result.tokens ≡ drop (length prompt.now - 65536) prompt.now }
+    {
+        let last = filled();
+        let mut text = Text { tokens: Vec::new(), before: Vec::new(), last };
+        let mut at = low(prompt.len());
+        while at < prompt.len() {
+            text.add(prompt[at]);
+            at += 1;
+        }
+        text
+    }
+
+    #[total]
+    pub fn tokens(&self) -> &[u32]
+        ensures { result.now ≡ self.now.tokens }
+    {
+        self.tokens.as_slice()
+    }
+
+    /// `append`: the text goes on with this token. Nothing happens if there is no room for it.
+    #[total]
+    pub fn add(&mut self, token: u32)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new.tokens ≡ add self.old.tokens token }
+    {
+        let at = self.tokens.len();
+        if at >= ROOM {
+            return;
+        }
+        self.tokens.push(token);
+        if at < 3 {
+            self.before.push(NONE);
+            return;
+        }
+        let bucket = bucket(self.tokens[at - 3], self.tokens[at - 2], self.tokens[at - 1], token);
+        self.before.push(self.last[bucket]);
+        self.last[bucket] = at as u32;
+    }
+
+    /// `propose`: the same for the end of the text itself.
+    #[total]
+    pub fn propose(&self, most: u32) -> Copy
+        requires { Right self.now }
+        ensures is { result ≡ copied self.now.tokens (drop (length self.now.tokens - 64) self.now.tokens) most }
+        ensures stands {
+            0 < result.count → Stands self.now.tokens (drop (length self.now.tokens - 64) self.now.tokens) result
+        }
+        ensures few { result.count ≤ 8 × result.count ≤ most }
+    {
+        let start = if self.tokens.len() > 64 { self.tokens.len() - 64 } else { 0 };
+        self.find(self.tokens.as_slice().split_at(start).1, most)
+    }
+
+    /// `propose_for_tail`: at most `most` tokens to go on with after `tail`, copied from after the longest place in
+    /// the text that ends as `tail` does.
+    #[total]
+    pub fn find(&self, tail: &[u32], most: u32) -> Copy
+        requires { Right self.now }
+        ensures is { result ≡ copied self.now.tokens tail.now most }
+        ensures stands { 0 < result.count → Stands self.now.tokens tail.now result }
+        ensures few { result.count ≤ 8 × result.count ≤ most }
+        ensures longest {
+            0 < most → 5 ≤ length self.now.tokens → 4 ≤ length tail.now
+            → (place at : ℕ) → place < 16 → get_elem? (before_end self.now.tokens tail.now) place ≡ Some at
+            → length self.now.tokens - 65536 + 3 ≤ at
+            → matched self.now.tokens tail.now (length self.now.tokens - 65536) at ≤ 3 + (result.matched - 3)
+        }
+    {
+        if most == 0 || self.tokens.len() < 5 || tail.len() < 4 {
+            return Copy { from: 0, count: 0, matched: 0 };
+        }
+        let found = self.search(tail);
+        if found.1 == 3 {
+            return Copy { from: 0, count: 0, matched: 0 };
+        }
+        let from = found.0 + 1;
+        let there = self.tokens.len() as u32 - from;
+        Copy { from, count: lesser(there, lesser(most, MOST)), matched: found.1 }
+    }
+
+    /// The best place, and how many tokens match there. If none do, these are 3.
+    #[total]
+    fn search(&self, tail: &[u32]) -> (u32, u32)
+        requires { Right self.now × 5 ≤ length self.now.tokens × 4 ≤ length tail.now }
+        ensures is { result ≡ found_by self.now.tokens tail.now }
+        ensures inside { result.0 + 1 < length self.now.tokens × 3 ≤ result.1 × result.1 ≤ 64 }
+    {
+        let low = low(self.tokens.len());
+        let mut at = self.nearest(tail);
+        let (mut best, mut length, mut left) = (0, 3, PLACES);
+        while 0 < left && at != NONE && at as usize >= low + 3 {
+            let same = self.matched(tail, at as usize, low);
+            if length < same {
+                best = at;
+                length = same;
+            }
+            at = self.before[at as usize];
+            left -= 1;
+        }
+        (best, length)
+    }
+
+    /// The last place whose bucket is that of the tail's end. The end of the text is none.
+    #[total]
+    fn nearest(&self, tail: &[u32]) -> u32
+        requires { Right self.now × 5 ≤ length self.now.tokens × 4 ≤ length tail.now }
+        ensures is {
+            result
+            ≡ first (places self.now.tokens (bucket_at tail.now (length tail.now - 1)) (length self.now.tokens - 1))
+        }
+    {
+        let end = tail.len() - 1;
+        let at = self.last[bucket(tail[end - 3], tail[end - 2], tail[end - 1], tail[end])];
+        if at as usize == self.tokens.len() - 1 { self.before[self.tokens.len() - 1] } else { at }
+    }
+
+    /// How many tokens up to `at` are the same as at the end of `tail`.
+    #[total]
+    fn matched(&self, tail: &[u32], at: usize, low: usize) -> u32
+        requires { at < length self.now.tokens × low + 3 ≤ at × 4 ≤ length tail.now }
+        ensures is { result ≡ matched self.now.tokens tail.now low at }
+        ensures few { result ≤ 64 }
+    {
+        let most = at_most(at + 1 - low, at_most(tail.len(), LONGEST));
+        let last = tail.len() - 1;
+        let mut same = 0;
+        while same < most && self.tokens[at - same as usize] == tail[last - same as usize] {
+            same += 1;
+        }
+        same
+    }
+}
+
+/// The first token that a copy may come from.
+#[total]
+fn low(count: usize) -> usize
+    ensures { result ≡ count - 65536 }
+{
+    if count > 65536 { count - 65536 } else { 0 }
+}
+
+#[total]
+fn at_most(count: usize, most: u32) -> u32
+    ensures { result ≡ lesser count most }
+{
+    if count < most as usize { count as u32 } else { most }
+}
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}

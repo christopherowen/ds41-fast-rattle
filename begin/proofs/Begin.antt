@@ -255,6 +255,7 @@ admitted-salt {slot} {salt} (Start.Adopt _ _) world = at-same slot salt world.sa
 pub record Only_here (slot : ℕ) (world world' : World) : Type 0 where
   pub same : (other : ℕ) → other ≢ slot → Same_world other world world'
   pub opens : (other : ℕ) → other ≢ slot → world'.opens other ≡ world.opens other
+  pub ready : (other : ℕ) → other ≢ slot → world'.ready other ≡ world.ready other
 
 reset : (slot : ℕ) (world : World) → Only_here slot world (after [ Order.Reset [ slot ] ] world)
 reset slot world = record {
@@ -262,6 +263,7 @@ reset slot world = record {
     checks = refl; salts = refl; runs = refl; places = at-other slot other (Place.Has []) world.places differs;
   };
   opens = λ other differs. at-other slot other false world.opens differs;
+  ready = λ other differs. at-other slot other false world.ready differs;
 }
 
 mod _ (slot tokens donor : ℕ) (world : World) where
@@ -278,6 +280,8 @@ mod _ (slot tokens donor : ℕ) (world : World) where
           ∙ at-other slot other (Place.Has []) world.places differs;
     };
     opens = λ other differs. at-other slot other false world.opens differs;
+    ready = λ other differs. at-other slot other true (at slot false world.ready) differs
+      ∙ at-other slot other false world.ready differs;
   }
 
   shared-here : (short : Bool) → Only_here slot world (after (cond short [] [ Order.Keep slot tokens slot ]) both_done)
@@ -289,7 +293,7 @@ mod _ (slot tokens donor : ℕ) (world : World) where
         checks = at-other slot other (check_of (both_done.places slot) (both_done.salts slot)) both_done.checks differs;
         salts = refl; runs = refl; places = same.places;
       };
-    opens = so_far.opens;
+    opens = so_far.opens; ready = so_far.ready;
   }
 
 pub first-here : {slot prompt : ℕ} {text : List ℕ} (way : Option Way) (world : World)
@@ -307,6 +311,8 @@ first-here {slot} {text} (Some (Way.Replay _ from_ kept _)) world = record {
         ∙ at-other slot other (Place.Has []) world.places differs;
   };
   opens = λ other differs. at-other slot other false world.opens differs;
+  ready = λ other differs. at-other slot other false (at slot false world.ready) differs
+    ∙ at-other slot other false world.ready differs;
 }
 first-here {slot} {prompt} (Some (Way.Share donor tokens _ _)) world =
     shared-here slot tokens donor world (ltb tokens prompt || ltb tokens 512)
@@ -316,6 +322,7 @@ first-here {slot} (Some (Way.Adopt _ _ _ _)) world = record {
     places = at-other slot other (restored (world.checks slot) (world.places slot)) world.places differs;
   };
   opens = λ _ _. refl;
+  ready = λ other differs. at-other slot other true world.ready differs;
 }
 
 -- ## What the new slot has

@@ -85,7 +85,8 @@ def tiled_product(l):
     across, high, groups = two(l)
     l.grid = f'{across * high}x{groups}'
     whole = 8192 * 4096
-    return {'false': 'project_groups', 'true': 'project_groups_once'}[l.template[4]], [
+    assert l.template[4] == 'false'
+    return 'project_groups', [
         a, m * int(x_stride) // 16, sa, m * int(x_stride) // 64, b, whole // 16, sb, whole // 2048, codes,
         m * int(y_stride) // 4, scales, m * int(y_stride) // 32, m, n, same.over(k, 64), same.over(x_stride, 64),
         same.over(x_group, 64), y_stride, y_group, first, w_group]

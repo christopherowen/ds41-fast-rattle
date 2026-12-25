@@ -13,12 +13,13 @@
 ghost { from native.List use drop, get_or, length };
 ghost {
     from Rattle.share.specs use
-        after, copies_words, empties, fits, list_rest, list_words, part_fits, part_rest, part_words, parts_fit,
-        parts_words, read_copies, read_list, read_part, read_parts, read_table, read_tables, read_work, same_front,
-        set_tables, short, table_words, tables_rest, tables_short, tables_words, work_words
+        after, copies_words, empties, fits, four_of, head_words, is_other, list_rest, list_words, part_fits, part_rest,
+        part_words, parts_fit, parts_words, read_copies, read_list, read_part, read_parts, read_table, read_tables,
+        read_work, same_front, set_tables, short, table_words, tables_rest, tables_short, tables_words, work_words
 };
 
 use pool::Copied;
+use std::mem;
 use std::vec::Vec;
 use wire::words::{after, at, front, starts_with};
 
@@ -108,6 +109,36 @@ impl Tables {
         Some(work)
     }
 
+    /// Takes a slot's four tables out. `put` brings them back, or others in their place.
+    #[total]
+    pub fn lend(&mut self, slot: u32) -> Vec<Vec<u32>>
+        requires { 4 * slot + 4 ≤ length self.old.lists }
+        ensures gives { result ≡ four_of self.old.lists slot }
+        ensures size { length self.new.lists ≡ length self.old.lists }
+        ensures others { (at : _) → is_other slot at → get_or self.new.lists at [] ≡ get_or self.old.lists at [] }
+    {
+        let start = 4 * slot as usize;
+        let mut lent = Vec::new();
+        lent.push(mem::replace(&mut self.lists[start], Vec::new()));
+        lent.push(mem::replace(&mut self.lists[start + 1], Vec::new()));
+        lent.push(mem::replace(&mut self.lists[start + 2], Vec::new()));
+        lent.push(mem::replace(&mut self.lists[start + 3], Vec::new()));
+        lent
+    }
+
+    /// These are a slot's four tables now.
+    #[total]
+    pub fn put(&mut self, slot: u32, tables: Vec<Vec<u32>>)
+        requires { (4 * slot + 4 ≤ length self.old.lists) × (length tables ≡ 4) }
+        ensures { self.new.lists ≡ set_tables self.old.lists (4 * slot) tables }
+    {
+        let mut at = 4 * slot as usize;
+        for table in tables {
+            self.lists[at] = table;
+            at += 1;
+        }
+    }
+
     #[total]
     fn set(&mut self, parts: &[Rows])
         requires { parts_fit self.old.lists parts.now ≡ true }
@@ -143,7 +174,7 @@ pub fn rehearse(slots: u32, works: &[Work]) -> Option<Vec<Work>>
 // ## Whether it fits
 
 #[total]
-fn short(count: usize) -> bool
+pub fn short(count: usize) -> bool
     ensures { result ≡ short count }
 {
     count < 4_294_967_296
@@ -195,14 +226,24 @@ fn work_words(tables: &[Vec<u32>], work: &Work) -> Vec<u32>
     requires { fits tables.now work.now ≡ true }
     ensures { result ≡ work_words tables.now work.now }
 {
-    let mut words = Vec::new();
-    words.extend_from_copies(&[work.kind, work.from, work.to, work.copies.len() as u32, work.parts.len() as u32]);
-    for &copied in work.copies.as_slice() {
-        words.push(copied.from);
-        words.push(copied.to);
-    }
+    let mut words = head_words(work.kind, work.from, work.to, work.copies.as_slice(), work.parts.len());
     for part in work.parts.as_slice() {
         push_part(&mut words, tables, part);
+    }
+    words
+}
+
+/// The words before those of the parts. There are `parts` of these.
+#[total]
+pub fn head_words(kind: u32, from: u32, to: u32, copies: &[Copied], parts: usize) -> Vec<u32>
+    requires { (short (length copies.now) ≡ true) × (short parts ≡ true) }
+    ensures { result ≡ head_words kind from to copies.now parts }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(&[kind, from, to, copies.len() as u32, parts as u32]);
+    for &copied in copies {
+        words.push(copied.from);
+        words.push(copied.to);
     }
     words
 }
@@ -224,7 +265,7 @@ fn push_part(words: &mut Vec<u32>, tables: &[Vec<u32>], part: &Rows)
 }
 
 #[total]
-fn push_list(words: &mut Vec<u32>, list: &[u32])
+pub fn push_list(words: &mut Vec<u32>, list: &[u32])
     requires { short (length list.now) ≡ true }
     ensures { words.new ≡ words.old ++ list_words list.now }
 {
@@ -234,7 +275,7 @@ fn push_list(words: &mut Vec<u32>, list: &[u32])
 
 /// How much of a table stays, and the pages that come after that.
 #[total]
-fn push_table(words: &mut Vec<u32>, old: &[u32], new: &[u32])
+pub fn push_table(words: &mut Vec<u32>, old: &[u32], new: &[u32])
     requires { short (length new.now) ≡ true }
     ensures { words.new ≡ words.old ++ table_words old.now new.now }
 {
@@ -242,6 +283,16 @@ fn push_table(words: &mut Vec<u32>, old: &[u32], new: &[u32])
     let fresh = after(new, same);
     words.push(same as u32);
     push_list(words, fresh);
+}
+
+/// The same for a table that has stayed as it was. Nobody looks at its pages.
+#[total]
+pub fn push_same(words: &mut Vec<u32>, table: &[u32])
+    requires { short (length table.now) ≡ true }
+    ensures { words.new ≡ words.old ++ table_words table.now table.now }
+{
+    words.push(table.len() as u32);
+    words.push(0);
 }
 
 #[total]
@@ -257,7 +308,7 @@ fn same_front(old: &[u32], new: &[u32]) -> usize
 }
 
 #[total]
-fn table_of(tables: &[Vec<u32>], at: usize) -> &[u32]
+pub fn table_of(tables: &[Vec<u32>], at: usize) -> &[u32]
     ensures { result.now ≡ get_or tables.now at [] }
 {
     if at < tables.len() { tables[at].as_slice() } else { &[] }

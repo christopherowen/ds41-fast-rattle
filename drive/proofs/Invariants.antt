@@ -3,6 +3,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, prompt_fits
 from Rattle.drive.crate.proofs.Owed use SoFar
+from Rattle.guesses.specs use Right
+from Rattle.lead.specs use Knows
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
@@ -20,23 +22,27 @@ abbrev pub books-impl-Books-prepare {𝓁} : given.books-impl-Books-prepare-give
 books-impl-Books-prepare = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-measure = λ now. length now.self.unwanted;
   loop-slot = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × (now.self.old.settings ≡ now.args.self.old.settings) × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
+      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
 abbrev pub books-impl-Books-mapped {𝓁} : given.books-impl-Books-mapped-given {𝓁, _}
 books-impl-Books-mapped = record {
-  loop-slab = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-slab = λ now.
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
 }
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
 books-impl-Books-shrink = record {
-  loop-left = λ now. (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
-      × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+  loop-left = λ now.
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
+    × Knows now.args.self.old.others now.stepper.old.inner.engine
+    × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-left-measure = λ now. length now.left;
 }
 
@@ -55,9 +61,12 @@ books-impl-Books-end_one = record {
 
 abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
 books-impl-Books-tidy = record {
-  loop-slot = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
-  loop-slot-2 = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
-  loop-one = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-slot = λ now.
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+  loop-slot-2 = λ now.
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+  loop-one = λ now.
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
@@ -84,7 +93,7 @@ abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {�
 books-impl-Books-admit = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-measure = λ now. length now.self.waiting;
 }
 
@@ -125,3 +134,15 @@ flying-line_of = record { loop-line = λ now. line_of now.id now.lines.now ≡ l
 
 abbrev pub flying-copy_parts {𝓁} : given.flying-copy_parts-given {𝓁, _}
 flying-copy_parts = record { loop-part = λ now. now.all ++ now.part-iterator ≡ now.parts.now; }
+
+abbrev pub writing-writers {𝓁} : given.writing-writers-given {𝓁, _}
+writing-writers = record {
+  loop-slot = λ now. (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count) × (length now.all ≤ now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
+writing-that_write = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.parts.now; }
+
+abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}
+books-impl-Books-land = record { loop-answer = λ now. Right now.self.old.guesses; }

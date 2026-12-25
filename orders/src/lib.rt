@@ -12,7 +12,7 @@ ghost { from Rattle.orders.types use Taken };
 ghost { from Rattle.wire.specs use bytes };
 ghost {
     from Rattle.orders.specs use
-        Sized, above, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
+        Sized, above, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
         drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, in_vocabulary,
         kind, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
@@ -244,6 +244,7 @@ pub fn take(from: &[u8]) -> Taken
             × (count ≤ length (bytes (answer_message answer)))
     }
     ensures some_are_missing { (count : ℕ) → result ≡ Taken.More count → (length from.now < count) × (count ≤ 67108872) }
+    ensures as_announced { (count : ℕ) → result ≡ Taken.More count → count ≡ announced from.now }
 {
     if from.len() < 8 {
         return Taken::More(8);

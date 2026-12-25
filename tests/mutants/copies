@@ -1,0 +1,108 @@
+(h % 32768) as usize
+=>
+(h % 32767) as usize
+----
+h = (h ^ (h >> 27)).wrapping_mul(0x94D049BB133111EB);
+=>
+h = (h ^ (h >> 26)).wrapping_mul(0x94D049BB133111EB);
+----
+        if at >= ROOM {
+            return;
+=>
+        if at >= ROOM {
+            self.tokens = Vec::new();
+            return;
+----
+        if at < 3 {
+=>
+        if at < 4 {
+----
+self.before.push(self.last[bucket]);
+=>
+self.before.push(NONE);
+----
+        self.last[bucket] = at as u32;
+=>
+        self.last[bucket] = at as u32 - 1;
+----
+if most == 0 || self.tokens.len() < 5 || tail.len() < 4 {
+=>
+if most == 0 || self.tokens.len() < 6 || tail.len() < 4 {
+----
+if most == 0 || self.tokens.len() < 5 || tail.len() < 4 {
+=>
+if self.tokens.len() < 5 || tail.len() < 4 {
+----
+let from = found.0 + 1;
+=>
+let from = found.0;
+----
+let there = self.tokens.len() as u32 - from;
+=>
+let there = self.tokens.len() as u32 - found.0;
+----
+count: lesser(there, lesser(most, MOST)), matched
+=>
+count: lesser(most, MOST), matched
+----
+at as usize >= low + 3 {
+=>
+at as usize >= low + 4 {
+----
+            if length < same {
+=>
+            if length <= same {
+----
+                length = same;
+=>
+                length = same + 1;
+----
+        while 0 < left && at != NONE
+=>
+        while 1 < left && at != NONE
+----
+at = self.before[at as usize];
+=>
+at = self.before[at as usize - 1];
+----
+{ self.before[self.tokens.len() - 1] } else { at }
+=>
+{ self.before[self.tokens.len() - 2] } else { at }
+----
+at_most(at + 1 - low, at_most(tail.len(), LONGEST))
+=>
+at_most(at + 1, at_most(tail.len(), LONGEST))
+----
+at_most(tail.len(), LONGEST));
+        let last
+=>
+at_most(tail.len() - 1, LONGEST));
+        let last
+----
+if count > 65536 { count - 65536 } else { 0 }
+=>
+if count > 65536 { count - 65537 } else { 0 }
+----
+    if a < b { a } else { b }
+=>
+    if a < b { b } else { a }
+----
+const PLACES: u32 = 16;
+=>
+const PLACES: u32 = 17;
+----
+const LONGEST: u32 = 64;
+=>
+const LONGEST: u32 = 63;
+----
+{ self.tokens.len() - 64 } else { 0 };
+=>
+{ self.tokens.len() - 63 } else { 0 };
+----
+std::vec::from_zero(NONE, BUCKETS)
+=>
+std::vec::from_zero(0u32, BUCKETS)
+----
+std::vec::from_zero(NONE, BUCKETS)
+=>
+std::vec::from_zero(NONE, 32767)

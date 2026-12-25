@@ -43,7 +43,7 @@ def learned(rng, slots, vocabulary, rank):
 for rank in (16, 32):
     @test(f'recall{rank}')
     def _(rng, rank=rank, vocabulary=1000, depths=3, depth=1):
-        b = learned(rng, 4, vocabulary, rank) | dict(slots=np.array([2, 0, 3, 99, -1], np.int32), keys=floats(rng, (5, rank), -4, 2), logits=floats(rng, (5 * depths, vocabulary), -4, 5))
+        b = learned(rng, 4, vocabulary, rank) | dict(slots=np.array([2, 99, -1, 0, 3], np.int32), keys=floats(rng, (5, rank), -4, 2), logits=floats(rng, (5 * depths, vocabulary), -4, 5))
         b['keys'][0, 3] = np.nan; b['logits'][1, 7] = np.inf
         grid = (-(-vocabulary * rank // 2048), 5)
         return b, Call(f'rt_hfd_add_logits_batched_kernel<{rank}>', grid, 256, [bank(4, vocabulary, rank), 'slots', 'keys', 'logits', 5, depths, depth, 2.5]), \
@@ -54,7 +54,7 @@ for rank in (16, 32):
         found = np.zeros(n, np.dtype([('z_p', '<f8', 8), ('z_q', '<f8', 8), ('p', '<f8', 8), ('q', '<f8', 8), ('rest', '<f8', 28)]))
         for k in ('z_p', 'z_q'): found[k] = rng.uniform(3, 6, (n, 8))
         for k in ('p', 'q'): found[k] = -rng.exponential(2, (n, 8))
-        found['z_p'][1, 1] = np.inf; found['p'][0, 0] = -np.inf; found['z_q'][5] = np.nan
+        found['z_p'][1, 1] = np.inf; found['p'][0, 0] = -np.inf; found['z_q'][2] = np.nan
         verdicts = np.zeros(n, np.dtype([('accepted', '<i4'), ('token', '<i4'), ('proposed', '<i4'), ('more', '<i4', 3), ('w', '<f8', 18), ('mass', '<f8', 9)]))
         verdicts['accepted'] = [2, 5, 0, 7, 1, 2]; verdicts['proposed'] = [5, 5, 3, 7, 0, 4]; verdicts['mass'] = rng.uniform(-0.2, 1.3, (n, 9))
         b = learned(rng, 6, vocabulary, rank) | dict(
@@ -560,7 +560,7 @@ def keys(values, tokens):
 @test('best_of_tile', flips=12)
 def _(rng, vocabulary=6000, depths=2):
     logits = floats(rng, (depths, vocabulary), -3, 4); logits[0, ::5] = np.round(logits[0, ::5]); logits[:, 7:11] = (np.nan, np.inf, -np.inf, -0.0); logits[1, 4096:4200] = -np.inf
-    b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (4, depths)
+    b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (16, depths)
     return b, Call('select_tiles', grid, 256, ['logits', 'out', vocabulary]), Call('best_of_tile', grid, 256, [Slice('logits'), Slice('out'), vocabulary])
 
 
@@ -735,7 +735,7 @@ for name, tile, step in (('dense_sums', 8, 16), ('dense_sums', 16, 16), ('dense_
         ring = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * rows * columns), Slice('waves', 1, 80)] if links else [none] * 4
         return b, cpp, Call(f'{name}{tile}', grid, cpp.block, [*port, Slice('out'), *ring, rows, columns, blocks, wide, 3, FLAGS]), (), links
     test(f'{name}{tile}', cases=[dict(), dict(rows=max(tile * 3 // 4 - 1, 1), blocks=37, wide=48, first=3, skip=9), dict(rows=tile + 5 if tile == 64 else 1, blocks=24)])(sums)
-    if name == 'dense_sums': test(f'{name}{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(sums)
+    test(f'{name}{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(sums)
 
 
 for tile in (8, 16, 32):
@@ -744,7 +744,7 @@ for tile in (8, 16, 32):
         rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 8, 1, True, rows, columns, blocks, **how)
         return b, cpp, Call(f'turned{tile}', grid, cpp.block, [*port, Slice('positions'), Slice('frequencies'), Slice('out', rows * columns // 2), rows, columns, blocks, wide])
 
-    @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5 if tile == 32 else 2, blocks=32)])
+    @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5, blocks=32), dict(rows=2, blocks=32)])
     def _(rng, tile=tile, rows=None, columns=64, blocks=16, groups=2, **how):
         rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 16 if tile < 32 else 8, 3, True, rows, columns, blocks, groups=groups, **how); b['a'][0, :blocks * 32] = 0
         return b, cpp, Call(f'grouped{tile}', (grid[0] * grid[2], grid[1]), cpp.block, [*port, Slice('codes', rows * columns * groups // 4), Slice('code_scales'), rows, columns, blocks, wide, groups])

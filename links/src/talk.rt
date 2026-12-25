@@ -1,6 +1,6 @@
 //! Bytes over one socket, up to a deadline. `send_all_deadline` and `recv_all_deadline`.
 
-ghost { from Rattle.links.specs.Talk use Ends, EndsLate, EndsLost, IsSome, Talk, Timely, Waits, bytes_of };
+ghost { from Rattle.links.specs.Talk use IsSome, State, Stopped, Talk, Timely, Waits, bytes_of, state_of, talking };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
 
@@ -52,7 +52,7 @@ pub(crate) fn take(socket: u32, most: usize, deadline: u64) -> Came
     requires { 0 < most }
     ensures some_bytes { IsSome most result }
     always io { Own (Timely deadline io.old) io.log }
-    ensures io { Talk socket deadline io.old [] (bytes_of result) io.new × Ends deadline result io.new }
+    ensures io { Talk socket deadline io.old [] (bytes_of result) io.new (state_of deadline result) }
 {
     let mut buffer = [0; 4096];
     let size = if most < 4096 { most } else { 4096 };
@@ -78,8 +78,9 @@ pub(crate) fn take(socket: u32, most: usize, deadline: u64) -> Came
 pub(crate) fn send(socket: u32, bytes: &[u8], deadline: u64) -> bool
     always io { Own (Timely deadline io.old) io.log }
     ensures io {
-        (went left : List ℕ) × Talk socket deadline io.old went [] io.new × (went ++ left ≡ bytes.now)
-        × elim result [ true ↦ left ≡ [] | false ↦ EndsLate deadline io.new ⊎ EndsLost io.new ]
+        (went left : List ℕ) × (state : State) × Talk socket deadline io.old went [] io.new state
+        × (went ++ left ≡ bytes.now)
+        × elim result [ true ↦ (left ≡ []) × (state ≡ talking) | false ↦ (0 < length left) × Stopped deadline state ]
     }
 {
     let mut rest = bytes;
@@ -105,8 +106,9 @@ pub(crate) fn fill(socket: u32, bytes: &mut Vec<u8>, size: usize, deadline: u64)
     ensures at_most { length bytes.new ≤ size }
     always io { Own (Timely deadline io.old) io.log }
     ensures io {
-        (more : List ℕ) × Talk socket deadline io.old [] more io.new × (bytes.new ≡ bytes.old ++ more)
-        × ((length bytes.new ≡ size) ⊎ (EndsLate deadline io.new ⊎ EndsLost io.new))
+        (more : List ℕ) × (state : State) × Talk socket deadline io.old [] more io.new state
+        × (bytes.new ≡ bytes.old ++ more)
+        × (((length bytes.new ≡ size) × (state ≡ talking)) ⊎ ((length bytes.new < size) × Stopped deadline state))
     }
 {
     while bytes.len() < size {

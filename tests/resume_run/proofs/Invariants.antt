@@ -14,5 +14,5 @@ main = record {
 abbrev pub are_short {𝓁} : are_short-given {𝓁, _}
 are_short = record {
   loop-at = λ now.
-    (place : _) (donor : _) → place < now.at → get_elem? now.donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31;
+    (place : _) (donor : _) → place < now.at → get_elem? now.donors.now place ≡ Some donor → length donor.tokens.now < 2 ^ 31;
 }

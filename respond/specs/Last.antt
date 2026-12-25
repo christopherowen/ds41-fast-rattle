@@ -1,0 +1,98 @@
+-- How an answer ends.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌
+from Rattle.answers.specs use ascii, frame, http, response, status_name
+from Rattle.answers.specs.ResponseStream use end_event
+from Rattle.answers.types use
+    response_stream-Output as Output, responses-Envelope as Envelope, responses-Status as Status, usage-Counts as Counts
+from Rattle.http.types use Internal, Unavailable
+from Rattle.job.specs use code_of, message_of
+from Rattle.job.types use fault-Fault as Fault
+from Rattle.replies.specs use has_room
+from Rattle.respond.types use Run, Stored
+from Rattle.responses.specs use said
+from Rattle.stops.types use End
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub reason_of : Option End → Option ℕ
+reason_of None = None
+reason_of (Some (End.Done code)) = Some code
+reason_of (Some (End.Stop _)) = Some 1
+
+abbrev pub last_word : Status → List ℕ
+last_word Status.Completed = ascii "completed"
+last_word _ = ascii "incomplete"
+
+-- What has failed isn't stored.
+abbrev pub is_kept : Status → Bool
+is_kept Status.Completed = true
+is_kept Status.Incomplete = true
+is_kept _ = false
+
+abbrev pub broken : Fault → Status
+broken fault = Status.Failed (ascii "server_error") (message_of fault)
+
+abbrev pub told_fault : Fault → List ℕ
+told_fault Fault.Refused = said Unavailable (ascii "server_error") None (Some (ascii "server_is_overloaded"))
+  (ascii "Engine busy or admission rejected")
+told_fault fault = said Internal (ascii "server_error") None (Some (code_of fault)) (message_of fault)
+
+abbrev pub told_last : (streams : Bool) → Envelope → Status → (when : ℕ) → Output → Option Counts → List ℕ
+told_last streams envelope status when output counts =
+    let body = response envelope status when output.items counts in
+    cond streams (frame (end_event (status_name status) output.sequence body)) (http body)
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some n) = n
+
+abbrev pub counts_of : Run → Counts
+counts_of run = record {
+  prompt = run.prompt;
+  cached = or_zero run.cached;
+  written = run.text.run.used;
+  thought = Some run.text.run.thought;
+}
+
+abbrev pub since : (began : Option ℕ) (now : ℕ) → ℕ
+since None _ = 0
+since (Some began) now = (now - began) / 1000000
+
+-- The time in seconds since 1970: when the response was made, and so much later.
+abbrev pub seconds : Run → (now : ℕ) → ℕ
+seconds run now =
+    let created = run.envelope.created in let gone = since run.began now in
+    cond (ltb (18446744073709551615 - created) gone) 18446744073709551615 (created + gone)
+
+-- The answer says that it isn't stored, also when the client wanted that.
+abbrev pub unstored : Envelope → Envelope
+unstored envelope = record envelope { store = false }
+
+abbrev pub crowded_out : Envelope → Envelope
+crowded_out envelope = record envelope { store = false; ignored = envelope.ignored ++ [ ascii "store" ] }
+
+-- The response as it is stored, if there is room for it.
+abbrev pub storing : Run → Status → (when : ℕ) → Stored
+storing run status when = record {
+  id = ascii "resp_" ++ run.envelope.id;
+  body = response run.envelope status when run.output.items (Some (counts_of run));
+  items = run.items ++ run.output.items;
+}
+
+abbrev pub fits_in : (room : ℕ) → Stored → Bool
+fits_in room stored = has_room room stored.items (length stored.body)
+
+-- What the client gets in the end, and what is stored.
+abbrev pub finished : Run → Status → (now : ℕ) → List ℕ × Option Stored
+finished run status now =
+    let when = seconds run now in
+    let stored = storing run status when in
+    let last : Envelope → List ℕ =
+      λ envelope. told_last run.streams envelope status when run.output (Some (counts_of run)) in
+    cond (run.envelope.store && is_kept status)
+      (cond (fits_in run.room stored) (last run.envelope, Some stored) (last (crowded_out run.envelope), None))
+      (last (unstored run.envelope), None)

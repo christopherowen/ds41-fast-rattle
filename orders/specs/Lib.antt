@@ -2,6 +2,7 @@ from Rattle.masks.specs.Reduced use row_consistent
 -- The words of each order and each answer, and which the two sides take.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Likely, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, wide, wide_words, word
 from RattleGenerated.Prelude use cond, leb, ⊤
@@ -421,6 +422,10 @@ answer_kind (Answer.Experts _) = 32
 
 abbrev pub answer_message : Answer → List ℕ
 answer_message answer = answer_kind answer ∷ length (answer_words answer) ∷ answer_words answer
+
+-- How many bytes an answer has that begins with these: its head has eight, and says how many words come after it.
+abbrev pub announced : List ℕ → ℕ
+announced from_ = cond (ltb (length from_) 8) 8 (8 + 4 * of_little_endian (take 4 (drop 4 from_)))
 
 abbrev pub read_drafts : List ℕ → Answer
 read_drafts words =

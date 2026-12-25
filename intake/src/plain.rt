@@ -4,12 +4,12 @@ ghost { from Prim.Native.Nat use ◌<◌ };
 ghost { from Rattle.ask.types use Fault, Params };
 ghost {
     from Rattle.intake.specs use
-        IsText, flag, has_image, ids_of, joined, number_in, once, prompt_of, scores, split, text_aimed, text_task,
+        IsText, flag, has_image, ids_of, joined, number_in, once, prompt_of, roomy, scores, split, text_aimed, text_task,
         usage_in
 };
 ghost { from RattleGenerated.Prelude use None, Result, Some };
 
-use crate::draft::{ask_for, chars_of};
+use crate::draft::{ask_for, chars_of, full};
 use crate::refuse::{fine, open, refusal, unscored};
 use crate::{Aim, Reads, Task};
 use ask::params::{completion_params, field, given, options_of};
@@ -170,24 +170,36 @@ fn has_image(tokens: &[u32]) -> bool
     false
 }
 
+/// A prompt, if it has fewer than `most` tokens.
 #[total]
-fn prompt_in(vocabulary: &Vocabulary, start: bool, text: &[u8]) -> Result<Prompt, Vec<u8>>
-    ensures { result ≡ specs.prompt_in vocabulary.now start text.now }
+fn if_room(prompt: Prompt, most: usize) -> Option<Prompt>
+    ensures { result ≡ specs.if_room most prompt }
+{
+    if prompt.tokens.len() >= most { None } else { Some(prompt) }
+}
+
+/// The tokens end as soon as there are `most`.
+#[total]
+fn prompt_in(vocabulary: &Vocabulary, start: bool, text: &[u8], most: usize) -> Result<Option<Prompt>, Vec<u8>>
+    ensures { result ≡ roomy most (specs.prompt_in vocabulary.now start text.now) }
 {
     let mut tokens = Vec::new();
     if start {
         tokens.push(vocabulary.first());
     }
-    vocabulary.push_text(text, &mut tokens);
+    // An empty prompt is told apart from one that is too long, also if there is no room for a single token.
+    if !vocabulary.push_text_within(text, if most == 0 { 1 } else { most }, &mut tokens) {
+        return Ok(None);
+    }
     if tokens.is_empty() {
         return Err(invalid(b"prompt", b"prompt must not be empty"));
     }
-    Ok(Prompt { tokens, text: if start { None } else { Some(characters(text)) } })
+    Ok(if_room(Prompt { tokens, text: if start { None } else { Some(characters(text)) } }, most))
 }
 
 #[total]
-fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json]) -> Result<Prompt, Vec<u8>>
-    ensures { result ≡ specs.prompt_from vocabulary.now start items.now }
+fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json], most: usize) -> Result<Option<Prompt>, Vec<u8>>
+    ensures { result ≡ roomy most (specs.prompt_from vocabulary.now start items.now) }
 {
     if items.len() == 0 {
         return Err(invalid(b"prompt", b"prompt must not be empty"));
@@ -197,7 +209,7 @@ fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json]) -> Result<P
             if items.len() > 1 {
                 return Err(invalid(b"prompt", b"Batched string prompts are not supported"));
             }
-            return prompt_in(vocabulary, start, text);
+            return prompt_in(vocabulary, start, text, most);
         }
         Json::Arr(_) => return Err(invalid(b"prompt", b"Batched token-ID prompts are not supported")),
         _ => {}
@@ -213,18 +225,18 @@ fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json]) -> Result<P
     if has_image(tokens.as_slice()) {
         return Err(invalid(b"prompt", b"Token ID 129264 is reserved for images"));
     }
-    Ok(Prompt { tokens, text: None })
+    Ok(if_room(Prompt { tokens, text: None }, most))
 }
 
-/// `parse_completion_prompt`
+/// `parse_completion_prompt`. The prompt is missing if it has `most` tokens or more.
 #[total]
-fn prompt_of(vocabulary: &Vocabulary, root: &Json) -> Result<Prompt, Vec<u8>>
-    ensures { result ≡ prompt_of vocabulary.now root.now }
+fn prompt_of(vocabulary: &Vocabulary, root: &Json, most: usize) -> Result<Option<Prompt>, Vec<u8>>
+    ensures { result ≡ roomy most (prompt_of vocabulary.now root.now) }
 {
     let start = is_on(root, b"add_special_tokens")?;
     match field(root, b"prompt") {
-        Some(Json::Str(text)) => prompt_in(vocabulary, start, text),
-        Some(Json::Arr(items)) => prompt_from(vocabulary, start, items),
+        Some(Json::Str(text)) => prompt_in(vocabulary, start, text, most),
+        Some(Json::Arr(items)) => prompt_from(vocabulary, start, items, most),
         _ => Err(invalid(b"prompt", b"Expected a string or integer token-ID array")),
     }
 }
@@ -294,7 +306,7 @@ fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8
     once(root, b"n", b"Only n=1 is supported")?;
     once(root, b"best_of", b"Only best_of=1 is supported")?;
     let stops = open(open_stops(root))?;
-    let Prompt { tokens, text } = prompt_of(vocabulary, root)?;
+    let prompt = prompt_of(vocabulary, root, most as usize)?;
     if flags.echo && flags.scores || flags.scores_prompt {
         if flags.streams {
             return Err(invalid(b"stream", b"Streaming is not supported with prompt_logprobs or echo+logprobs"));
@@ -306,6 +318,9 @@ fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8
         return Err(invalid(b"logprobs", message));
     }
     let params = open(params)?;
+    let Some(Prompt { tokens, text }) = prompt else {
+        return Ok(Task::Say(full(Kind::Text)));
+    };
     let (echo, decoder) = echo_of(vocabulary, flags.echo, &tokens, text);
     let aim = Aim { params, options, streams: flags.streams, tools: false, stops: chars_of(stops) };
     let reads = Reads { thinks: false, usage: flags.usage, echo, decoder };

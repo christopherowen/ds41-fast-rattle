@@ -1,0 +1,89 @@
+if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 1), less(self.left, 1)) }
+=>
+if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 0), less(self.left, 1)) }
+----
+if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 1), less(self.left, 1)) }
+=>
+if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 1), less(self.left, 0)) }
+----
+        let copy = self.text.propose(most);
+=>
+        let copy = self.text.propose(depth);
+----
+Source::Copy(Copy { count, ..copy })
+=>
+Source::Copy(Copy { count: copy.count, ..copy })
+----
+slots * (depth + 1) <= lesser(ROWS, limits.rows)
+=>
+slots * depth <= lesser(ROWS, limits.rows)
+----
+} else if 9 * ONE * (slots as u64) < 5 * means
+=>
+} else if 9 * ONE * (slots as u64) <= 5 * means
+----
+lesser(ROWS, 64 + 5 * (slots - 16))
+=>
+lesser(ROWS, 64 + 3 * (slots - 16))
+----
+let rank = (index + (turn % slots as u64) as u32) % slots;
+=>
+let rank = (index + ((turn + 1) % slots as u64) as u32) % slots;
+----
+        depths.push(lesser(depth, request.room(limits.places)));
+=>
+        depths.push(lesser(depth, request.room(limits.rows)));
+----
+lesser(depths[index], limit - used - (slots - index as u32))
+=>
+lesser(depths[index], limit - used - (slots - index as u32 - 1))
+----
+let free = lesser(DRAFTS, less(limit, used + ahead + 1));
+=>
+let free = lesser(DRAFTS, less(limit, used + ahead));
+----
+        used += source.count() + 1;
+=>
+        used += lesser(source.count(), depth) + 1;
+----
+Source::Drafter(lesser(depth, most)) },
+=>
+Source::Drafter(depth) },
+----
+        Source::Copy(_) => 1_063_004_405,
+=>
+        Source::Copy(_) => 1_063_004_406,
+----
+accept(number(seen, from + at), number(sure, from + at), heat, at == 0)
+=>
+accept(number(seen, from + at), number(sure, from + at), heat, false)
+----
+request.copying.chances(copy.matched, lesser(copy.count, DRAFTS))
+=>
+request.copying.chances(copy.count, lesser(copy.count, DRAFTS))
+----
+all = next_chance(source, request.heat, seen, sure, from, at as u32, all);
+=>
+all = next_chance(source, request.heat, seen, sure, 0, at as u32, all);
+----
+        if let Source::Drafter(_) = sources[index] {
+            from += deep;
+=>
+        if let Source::Drafter(own) = sources[index] {
+            from += own;
+----
+            self.runs.learn(chances.split_at(count).0, checked, accepted);
+=>
+            self.runs.learn(chances, checked, accepted);
+----
+                self.copying.copied(checked, accepted);
+=>
+                self.copying.copied(accepted, accepted);
+----
+pass_time(checked + 1, self.at) + more
+=>
+pass_time(checked, self.at) + more
+----
+        self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 } else { 0 };
+=>
+        self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 / 2 } else { 0 };

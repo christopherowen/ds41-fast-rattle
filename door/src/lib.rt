@@ -14,8 +14,14 @@
 
 ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from native.List use length };
+ghost { from Rattle.clerk.specs use are_plain };
+ghost { from Rattle.clerk.specs.Kept use IsKept };
+ghost { from Rattle.desk.specs.State use view_desk };
+ghost { from Rattle.door.specs use interests };
 ghost { from Rattle.http.specs use endless };
+ghost { from std.Bool use true };
 
+use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
 use gauges::Front;
@@ -24,6 +30,7 @@ use pace::rule::Rule;
 use seat::said::crowded;
 use std::os::linux;
 use std::vec::Vec;
+use talks::Talks;
 use tokens::vocabulary::Vocabulary;
 
 const DONT_WAIT: u32 = 0x40;
@@ -34,6 +41,8 @@ const INTERRUPTED: isize = -4;
 const AT_ONCE: usize = 16;
 /// There are never more connections than this.
 const MOST: usize = 8192;
+/// So often the stored responses go that nobody wants any more, in microseconds.
+const SWEEP: u64 = 10_000_000;
 
 /// What the engine has to do.
 #[derive(Drop)]
@@ -58,8 +67,14 @@ pub struct Door {
     listener: Option<u32>,
     lines: Vec<Line>,
     desk: Desk,
+    /// The conversations of `/v1/responses`.
+    talks: Talks,
+    /// When the old ones went last, in microseconds.
+    swept: u64,
     asked: Vec<Asked>,
     ghost few: { length lines ≤ 8192 },
+    // No conversation is kept for a connection that is gone.
+    ghost kept: { IsKept (view_desk desk) talks },
 }
 
 #[partial]
@@ -121,15 +136,34 @@ fn today() -> u64
     u64::from_le_bytes([a, b, c, d, e, f, g, h])
 }
 
-/// A random number, for a request that says no seed.
+/// A random number.
+///
+/// Linux always gives one, unless it has just started or isn't allowed to. Then this waits: with a number that isn't
+/// random, everybody could guess the names of the responses.
 #[partial]
 #[never_panics]
-fn chance() -> u64
+fn random() -> u64
     always io { ⊤ }
 {
     let mut raw = [0; 8];
-    linux::getrandom(&mut raw, 0);
+    while linux::getrandom(&mut raw, 0) != 8 {}
     u64::from_le_bytes(raw)
+}
+
+#[partial]
+#[never_panics]
+fn name() -> Name
+    always io { ⊤ }
+{
+    Name { high: random(), low: random() }
+}
+
+#[partial]
+#[never_panics]
+fn chance() -> Chance
+    always io { ⊤ }
+{
+    Chance { id: name(), items: name(), seed: random(), created: today() }
 }
 
 /// What came of a call for a socket.
@@ -169,21 +203,25 @@ impl Door {
             lines: Vec::new(),
             // Nobody here makes pictures small.
             desk: Desk::new(Hall { sees: false, ..hall }, vocabulary, rule),
+            talks: Talks::new(hall.replies),
+            swept: 0,
             asked: Vec::new(),
         }
     }
 
-    /// The files to wait for. There can be none after `closes`.
+    /// The files to wait for: those of all clients, and that at which new ones come while there is room for one. There
+    /// can be none after `closes`.
     #[total]
     pub fn interests(&self) -> Vec<Interest>
         ensures { length result ≤ 8193 }
+        ensures those { result ≡ interests self.now }
     {
         let mut all = Vec::new();
-        for line in self.lines.as_slice() {
+        for &line in self.lines.as_slice() {
             let waits = self.desk.waiting(line.number).len() > 0;
             all.push(Interest { file: line.socket, events: if waits { READABLE | WRITABLE } else { READABLE } });
         }
-        // With so many connections, others have to wait in Linux.
+        // With so many connections, others have to wait in Linux. The program would never rest if it waited for them.
         if all.len() >= MOST {
             return all;
         }
@@ -200,19 +238,25 @@ impl Door {
         if self.desk.has_whole() {
             return 0;
         }
-        match self.desk.due() {
-            Some(due) => due.saturating_mul(1_000),
-            None => u64::MAX,
-        }
+        let sweep = if self.talks.is_empty() { u64::MAX } else { self.swept.saturating_add(SWEEP) };
+        let due = match self.desk.due() {
+            Some(due) if due < sweep => due,
+            _ => sweep,
+        };
+        due.saturating_mul(1_000)
     }
 
     /// Does what `desk` says.
     #[partial]
     #[never_panics]
-    fn acts(&mut self)
+    fn acts(&mut self, now: u64)
+        ensures done { (view_desk self.new.desk).acts ≡ [] }
         always io { ⊤ }
     {
-        for act in self.desk.acts() {
+        if !self.desk.has_acts() {
+            return;
+        }
+        for act in carries(&mut self.desk, &mut self.talks, chance(), now) {
             match act {
                 Act::Close(number) => self.leave(number),
                 Act::Enter(key, request) => self.asked.push(Asked::Request { key, request }),
@@ -220,6 +264,8 @@ impl Door {
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
                 // `new` says that the model sees nothing, so `intake` refuses pictures.
                 Act::Look(_) => {}
+                // `carries` has done these.
+                Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
     }
@@ -228,6 +274,7 @@ impl Door {
     #[partial]
     #[never_panics]
     fn leave(&mut self, number: u64)
+        ensures same { self.new.desk ≡ self.old.desk }
         always io { ⊤ }
     {
         let mut at = 0;
@@ -282,9 +329,13 @@ impl Door {
     }
 
     /// Gives a client what waits for it, as far as its socket takes it.
+    ///
+    /// There may be nothing left for `talks` to do. So what is over is stored before its client can hear of it.
     #[partial]
     #[never_panics]
     fn writes(&mut self, line: Line, now: u64)
+        requires { are_plain (view_desk self.old.desk).acts ≡ true }
+        ensures plain { are_plain (view_desk self.new.desk).acts ≡ true }
         always io { ⊤ }
     {
         let waiting = self.desk.waiting(line.number);
@@ -303,12 +354,13 @@ impl Door {
     fn writes_all(&mut self, now: u64)
         always io { ⊤ }
     {
+        self.acts(now);
         let mut at = 0;
         while at < self.lines.len() {
             self.writes(self.lines[at], now);
             at += 1;
         }
-        self.acts();
+        self.acts(now);
     }
 
     /// Reads and writes what is ready, and reads one request that is there. It never waits. `there` is what
@@ -333,9 +385,13 @@ impl Door {
             }
         }
         if self.desk.has_whole() {
-            self.desk.prepare(now, today(), chance());
+            self.desk.prepare(now, today(), random());
         }
         self.desk.tick(now);
+        if now.saturating_sub(self.swept) >= SWEEP {
+            self.talks.sweep(now);
+            self.swept = now;
+        }
         self.writes_all(now);
     }
 
@@ -411,7 +467,8 @@ impl Door {
             self.listener = None;
         }
         self.desk.close();
-        self.acts();
+        // This only closes connections, so the time doesn't matter.
+        self.acts(self.swept);
     }
 
     /// Nobody is connected.

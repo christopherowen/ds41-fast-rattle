@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
-from Rattle.pool.crate.proofs.Counts use in_uses
+from Rattle.pool.crate.proofs.Counts use count-append, in_uses
 from Rattle.pool.crate.proofs.Four use kept-empty, length-zeros
 from Rattle.pool.crate.proofs.FourSlots {𝓁} use all-empty
 from Rattle.pool.crate.proofs.Moves {𝓁} use read
@@ -120,6 +120,25 @@ slabs-impl-Pool-backing-returns-clause-free_have_memory it page there =
     let pool = it.args.self.now in
     free-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
       it.ranges.self-invariant.accounts it.ranges.self-invariant.apart page there
+
+-- A page that a table has is counted, so there is such a page.
+pub slabs-impl-Pool-backing-returns-clause-inside : goal.slabs-impl-Pool-backing-returns-clause-inside-goal
+slabs-impl-Pool-backing-returns-clause-inside it page table there =
+    let pool = it.args.self.now in
+    let counted : 0 < get_or pool.holders page 0 =
+      omega only (there, in_uses page pool.tables table, it.ranges.self-invariant.accounts.held page) in
+    let either : (page < length pool.holders) ⊎ (length pool.holders ≤ page) = omega in
+    elim either [
+      | inl less ↦ less
+      | inr more ↦ absurd (omega only (counted, get_or-eq_default pool.holders 0 {n = page} more))
+    ]
+
+-- The same for a page that is free.
+pub slabs-impl-Pool-backing-returns-clause-free_inside : goal.slabs-impl-Pool-backing-returns-clause-free_inside-goal
+slabs-impl-Pool-backing-returns-clause-free_inside it page there =
+    let pool = it.args.self.now in
+    let away = pool.backing.away in
+    grind only (it.ranges.self-invariant.accounts.unused page, count-append page away pool.free, there)
 
 pub slabs-impl-Pool-pages-overflow_sub-result : goal.slabs-impl-Pool-pages-overflow_sub-result-goal
 slabs-impl-Pool-pages-overflow_sub-result it =

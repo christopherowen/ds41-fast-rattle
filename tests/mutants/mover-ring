@@ -99,9 +99,9 @@
 =>
         if score > self.score {
 ----
-            let (from, to) = (me >> step, (me >> step) ^ 1);
+    if step == 0 { (me, peer, 1) } else { (me / 2 * 2, peer / 2 * 2, 2) }
 =>
-            let (from, to) = (me >> step, (me >> step) + 1 & 3 >> step);
+    if step == 0 { (me, me + 1 & 3, 1) } else { (me / 2 * 2, peer / 2 * 2, 2) }
 ----
         _ => ((shift + count * i / (HELPERS + 1) + LINE / 2) / LINE * LINE).saturating_sub(shift).min(count),
 =>

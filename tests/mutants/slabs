@@ -1,0 +1,57 @@
+            Some(last) => slabs < last.slabs as usize || last.free < free,
+=>
+            Some(last) => slabs <= last.slabs as usize || last.free < free,
+----
+            Some(grown) => now < grown || now - grown < self.config.pause,
+=>
+            Some(grown) => now < grown || now - grown <= self.config.pause,
+----
+        let all = choose(backing, pages, lacks, self.config.more);
+=>
+        let all = choose(backing, pages, lacks, 0);
+----
+        if self.allows(few.len(), free) {
+=>
+        if self.allows(all.len(), free) {
+----
+            Some(last) => last.slabs / 2,
+=>
+            Some(last) => last.slabs,
+----
+        let keep = if short || idle { 0 } else { self.config.more as usize };
+=>
+        let keep = if idle { 0 } else { self.config.more as usize };
+----
+        let least = if short { 1 } else { self.config.least as usize };
+=>
+        let least = if short { 0 } else { self.config.least as usize };
+----
+        spare(backing.mapped.as_slice(), used, empty - lose)
+=>
+        spare(backing.mapped.as_slice(), used, lose)
+----
+                left = if left < has { 0 } else { left - has };
+=>
+                left = if left < has { 0 } else { left - 1 };
+----
+            if at >= used.len() || !used[at] {
+                empty += 1;
+=>
+            if at < used.len() && !used[at] {
+                empty += 1;
+----
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
+=>
+        let least = if must == 0 { 2 } else { choose(backing, pages, must, 0).len() };
+----
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
+=>
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 1).len() };
+----
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
+=>
+        choose(backing, pages, 0, 0).len() > 0 && self.allows(least, free)
+----
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
+=>
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least + 1, free)

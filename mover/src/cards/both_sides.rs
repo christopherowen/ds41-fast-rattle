@@ -7,9 +7,11 @@
 
 use super::tests::{some_cables, some_offer};
 use super::{Answer, Order};
+use crate::pipe;
 use crate::words::put_text;
 use mover_ring::layout::RANKS;
 use mover_ring::link::Cards;
+use mover_ring::mesh::Way;
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -47,18 +49,25 @@ impl Engine {
 
     fn open(&mut self, index: u32, names: &[Vec<u8>; 2]) -> Vec<u32> {
         let head = [index, names[0].len() as u32, names[1].len() as u32].map(u32::to_le_bytes).concat();
-        self.ask(0, &[head, names.concat()].concat());
-        self.list()
+        let input = [head, names.concat()].concat();
+        self.ask(0, &input);
+        let four = self.list();
+        self.ask(7, &input);
+        assert_eq!(self.list(), four);
+        four
     }
 
-    fn open_cables(&mut self, map: &[u8]) -> Vec<u32> {
-        self.ask(5, map);
-        self.list()
+    /// What four ranks, and then two, say to a map.
+    fn open_cables(&mut self, map: &[u8]) -> [Vec<u32>; 2] {
+        [5, 6].map(|kind| {
+            self.ask(kind, map);
+            self.list()
+        })
     }
 
-    /// Lets a new meeting begin.
-    fn meet(&mut self, cpu: Option<u32>, cables: bool) {
-        self.ask(2, &bytes(&[cpu.unwrap_or(u32::MAX), u32::from(cables)]));
+    /// Lets a new meeting of so many ranks begin.
+    fn meet(&mut self, cpu: Option<u32>, cables: bool, ranks: usize) {
+        self.ask(2, &bytes(&[cpu.unwrap_or(u32::MAX), u32::from(cables), ranks as u32]));
     }
 
     fn tell(&mut self, answer: &[u32]) -> Vec<u32> {
@@ -66,22 +75,20 @@ impl Engine {
         self.list()
     }
 
-    /// What all ranks do after they heard this, if it is an order.
-    fn hear(&mut self, all: &[u32]) -> Option<Vec<u32>> {
+    /// Read the exact order, including the length, through the mover's pipe.
+    fn hear(&mut self, all: &[u32]) -> Order {
         self.ask(4, &bytes(all));
-        match self.word() {
-            1 => Some(self.list()),
-            2 => {
-                self.word();
-                None
-            }
-            _ => {
-                for _ in 0..2 * self.word() {
-                    self.word();
-                }
-                None
-            }
-        }
+        assert_eq!(self.word(), 1);
+        let frame = bytes(&self.list());
+        let mut rest = &frame[..];
+        let (kind, body) = pipe::read(&mut rest).unwrap().expect("an order");
+        assert!(rest.is_empty());
+        Order::read(kind, &body).expect("a valid order")
+    }
+
+    fn ready(&mut self, all: &[u32], messages: bool) {
+        self.ask(4, &bytes(all));
+        assert_eq!([self.word(), self.word()], [2, u32::from(messages)]);
     }
 }
 
@@ -99,7 +106,9 @@ fn next(state: &mut u64) -> usize {
 
 /// A message with its first two words, as `pipe` writes an answer.
 fn message(kind: u32, words: &[u32]) -> Vec<u32> {
-    [&[kind, words.len() as u32], words].concat()
+    let mut frame = Vec::new();
+    pipe::write(&mut frame, kind, words).unwrap();
+    frame.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
 }
 
 #[test]
@@ -148,7 +157,8 @@ fn both_sides_say_the_same() {
             path[next(&mut random) % length] = 0;
         }
         let path = String::from_utf8(path).expect("these are letters");
-        let (order, said) = (Order::OpenCables((&path).into()), engine.open_cables(path.as_bytes()));
+        let (order, [said, pair]) = (Order::OpenCables((&path).into()), engine.open_cables(path.as_bytes()));
+        assert!(pair.is_empty(), "two ranks have no ring of cables: {path:?}");
         assert_eq!(Order::read(36, &order.words()).is_ok(), !said.is_empty(), "{path:?}");
         if said.is_empty() {
             refused += 1;
@@ -162,13 +172,19 @@ fn both_sides_say_the_same() {
 
     for turn in 0..1000 {
         let (cpu, cables) = ([None, Some(5), Some(0)][turn % 3], turn % 2 == 1);
-        engine.meet(cpu, cables);
+        // Cables are for four ranks only.
+        let ranks = if turn % 4 == 0 { 2 } else { RANKS };
+        engine.meet(cpu, cables, ranks);
         // Each rank's offer has other words, but for the sizes. These have to be the same.
-        let offers: [_; RANKS] = std::array::from_fn(|rank| {
-            let (mut offer, _) = some_offer(rank as u32);
+        let offers = (0..ranks as u32).map(|rank| {
+            let (mut offer, _) = some_offer(rank);
             offer.sizes = some_offer(0).0.sizes;
+            if ranks == 2 {
+                (0..RANKS as u32).filter(|to| *to != (rank ^ 1)).for_each(|to| offer.ways[to as usize] = Way::default());
+            }
             offer
         });
+        let offers: Box<[_]> = offers.collect();
         let with_cables: [_; RANKS] = std::array::from_fn(|rank| {
             let (mut offer, _) = some_cables(rank as u32);
             offer.sizes = offers[0].sizes;
@@ -182,25 +198,27 @@ fn both_sides_say_the_same() {
             assert_eq!((said[0][0], said[1][0]), if cables { (2, 1) } else { (1, 2) });
             told.append(&mut said[usize::from(cables)]);
         }
-        let order = engine.hear(&told).expect("these fit together");
-        let connect =
-            if cables { Order::ConnectCables(Box::new(with_cables)) } else { Order::Connect(Box::new(offers)) };
-        assert_eq!(Order::read(order[0], &order[2..]), Ok(connect));
-        let missing = (next(&mut random) % 6, next(&mut random) % 4);
+        let order = engine.hear(&told);
+        let connect = if cables { Order::ConnectCables(Box::new(with_cables)) } else { Order::Connect(offers) };
+        assert_eq!(order, connect);
+        let missing = (next(&mut random) % (ranks + 2), next(&mut random) % ranks);
         let mut told = Vec::new();
-        for rank in 0..RANKS {
-            let messages = std::array::from_fn(|to| to != rank && (rank, to) != missing);
+        for rank in 0..ranks {
+            let messages = (0..ranks).map(|to| to != rank && (rank, to) != missing).collect();
             let answer = Answer::Connected { messages };
             told.extend(engine.tell(&message(answer.kind(), &answer.words())));
+            // An answer for the other number of ranks is a failure.
+            let other = vec![1; 6 - ranks];
+            assert_eq!(engine.tell(&message(answer.kind(), &other)), [vec![2], vec![0; ranks]].concat());
         }
-        let order = engine.hear(&told).expect("they all are connected");
-        let messages = missing.0 >= RANKS || missing.0 == missing.1;
-        assert_eq!(Order::read(order[0], &order[2..]), Ok(Order::Start { messages, cpu }));
+        let order = engine.hear(&told);
+        let messages = missing.0 >= ranks || missing.0 == missing.1;
+        assert_eq!(order, Order::Start { messages, cpu });
         let started = engine.tell(&message(Answer::Started.kind(), &Answer::Started.words()));
         assert_eq!(started, [1]);
-        assert_eq!(engine.hear(&started.repeat(RANKS)), None);
+        engine.ready(&started.repeat(ranks), messages);
         // The mover's own words for a failure count as one in each step.
-        engine.meet(Some(5), cables);
+        engine.meet(Some(5), cables, ranks);
         let failed = crate::orders::Answer::Failed("no cards".into());
         let failed = message(failed.kind(), &failed.words());
         assert_eq!(engine.tell(&failed), [vec![2], vec![0; if cables { 207 } else { 105 }]].concat());

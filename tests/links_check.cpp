@@ -10,8 +10,9 @@
 // - The proxy cuts a connection, or goes on with garbage. The same holds then.
 // - Somebody else connects to rank 0 first, or answers in its place: with garbage, with silence, or with the greeting of
 //   another job, build or rank. The cluster has to start anyway.
-// - One rank has another job, build, count of ranks or rank number, and no rank starts. Or it has another agreement, and
-//   all four name it.
+// - One rank has another job, build, count of ranks or rank number, or is missing, or gone again, or rank 0 doesn't get
+//   its ports. Then no rank starts, and rank 0 says which rank is missing and why. Or one has another agreement, and all
+//   four name it.
 // - Nobody says anything for a while, and then a rank is killed, or its computer is gone: a proxy lets the kernel drop
 //   all that arrives, so nothing is answered any more. The ranks that wait for it have to notice, at once in the first
 //   case, and within 10 seconds or so in the second.
@@ -740,24 +741,137 @@ static void strangers() {
     for (u32 round = 0; round < 5; ++round) good_round(c, 2);
 }
 
+// What the ranks say if they don't meet. The words are those of `of_apart` in tests/links_run.
+enum Seen : u32 { Nobody, Unreached, Silent, Job, Transport, Ranks, Layers, OtherRank };
+
+static List missing(u32 rank, Seen seen, u32 number = 0) { return {2, 1, rank, seen, number}; }
+
+static void expect_one_of(Rank &rank, int number, const std::vector<List> &right) {
+    auto got = answer(rank);
+    if (!got || std::find(right.begin(), right.end(), *got) == right.end())
+        fail("rank " + std::to_string(number) + " got " + (got ? show(*got) : "nothing"));
+}
+
+// A worker before the missing one was in already. The others were never let in. Rank 0 may be gone when they try again.
+static void expect_worker(Cluster &c, int rank, int missing_one) {
+    std::vector<List> right{missing(0, Unreached), missing(0, Silent)};
+    if (rank < missing_one) right = {{4}};
+    expect_one_of(c.ranks[rank], rank, right);
+}
+
+static const u32 kSoon = 1500;
+
 static void other_home() {
     doing = "a rank from elsewhere";
     Cluster c;
     int victim = below(kRanks);
     Home &home = c.homes[victim];
+    // Rank 0 looks for rank 1 first. If rank 0 is the odd one, then what differs is rank 1's.
+    int first = victim ? victim : 1;
+    List right;
     switch (below(6)) {
-    case 0: home.low ^= 1u << below(32); break;
-    case 1: home.high ^= 1u << below(32); break;
-    case 2: home.layers += 1 + below(3); break;
-    case 3: home.transport ^= 1; break;
-    case 4: home.ranks += 1; break;
+    case 0: home.low ^= 1u << below(32), right = missing(first, Job); break;
+    case 1: home.high ^= 1u << below(32), right = missing(first, Job); break;
+    case 2: home.layers += 1 + below(3), right = missing(first, Layers, c.homes[first].layers); break;
+    case 3: home.transport ^= 1, right = missing(first, Transport); break;
+    case 4: home.ranks += 1, right = missing(first, Ranks, c.homes[first].ranks); break;
     // It has the place of another rank, so its own stays empty.
     default: home.rank = (home.rank + 1 + below(3)) % 4; break;
     }
-    c.start(600, 20);
+    c.start(kSoon, 20);
+    if (!right.empty()) {
+        expect_one_of(c.ranks[0], 0, {right});
+        for (int rank = 1; rank < kRanks; ++rank) expect_worker(c, rank, first);
+        return;
+    }
+    const u32 taken = c.homes[0].port + 101;
+    std::vector<List> all_said;
+    for (Rank &rank : c.ranks) {
+        auto got = answer(rank);
+        if (!got) fail("a rank is gone");
+        all_said.push_back(*got);
+    }
+    u32 roots = 0, no_port = 0, no_worker = 0;
     for (int rank = 0; rank < kRanks; ++rank) {
-        auto got = answer(c.ranks[rank]);
-        if (!got || *got != List{2}) fail("rank " + std::to_string(rank) + " got " + (got ? show(*got) : "nothing"));
+        const List &said = all_said[rank];
+        if (c.homes[rank].rank == 0) {
+            ++roots;
+            no_port += said == List{2, 0, taken, 0};
+            no_worker += said == missing(victim, Nobody);
+        } else if (victim == 0) {
+            if (said != missing(0, Nobody)) fail("without a rank 0, a rank got " + show(said));
+        } else if (said != List{4} && said != missing(0, Unreached) && said != missing(0, Silent)) {
+            fail("rank " + std::to_string(c.homes[rank].rank) + " got " + show(said));
+        }
+    }
+    if (no_worker + no_port != roots || (roots && no_worker != 1))
+        fail("rank 0 got " + show(all_said[0]) + ", and rank " + std::to_string(victim) + " got " + show(all_said[victim]));
+}
+
+// Which rank isn't there, and who else has a port of rank 0.
+static void nobody_there() {
+    Cluster c;
+    const u32 port = c.homes[0].port + 100;
+    int victim = below(kRanks);
+    switch (below(5)) {
+    case 0: {
+        doing = "a rank isn't there";
+        for (int rank : c.order())
+            if (rank != victim) ask(c.ranks[rank], start_message(c.homes[rank], kSoon), kSoon);
+        for (int rank = 0; rank < kRanks; ++rank) {
+            if (rank == victim) continue;
+            if (victim == 0) expect_one_of(c.ranks[rank], rank, {missing(0, Nobody)});
+            else if (rank == 0) expect_one_of(c.ranks[0], 0, {missing(victim, Nobody)});
+            else expect_worker(c, rank, victim);
+        }
+        break;
+    }
+    case 1: {
+        doing = "somebody has a port of rank 0";
+        u32 worker = 1 + below(kRanks - 1);
+        int listener = listen_at(1, port + worker);
+        if (listener < 0) fail("no port for the stranger");
+        ask(c.ranks[0], start_message(c.homes[0], kSoon), kSoon);
+        expect_one_of(c.ranks[0], 0, {{2, 0, port + worker, 0}});
+        for (int rank = 1; rank < kRanks; ++rank) ask(c.ranks[rank], start_message(c.homes[rank], 300), 300);
+        for (int rank = 1; rank < kRanks; ++rank)
+            expect_one_of(c.ranks[rank], rank, {missing(0, rank == (int)worker ? Silent : Nobody)});
+        close(listener);
+        break;
+    }
+    case 2: {
+        doing = "another computer's address";
+        List message = start_message(c.homes[0], kSoon);
+        // 192.0.2.1 is for examples, and no computer has it.
+        message[8] = 192, message[9] = 0, message[10] = 2, message[11] = 1;
+        ask(c.ranks[0], message, kSoon);
+        expect_one_of(c.ranks[0], 0, {{2, 0, port + 1, 1}});
+        break;
+    }
+    case 3: {
+        doing = "a rank is gone before all met";
+        victim = 1 + below(kRanks - 2);
+        for (int rank = 0; rank < kRanks - 1; ++rank) ask(c.ranks[rank], start_message(c.homes[rank], 10000), 10000);
+        rest_ms(500);
+        kill(c.ranks[victim].pid, SIGKILL);
+        rest_ms(100);
+        ask(c.ranks[kRanks - 1], start_message(c.homes[kRanks - 1], 10000), 10000);
+        for (int rank = 0; rank < kRanks; ++rank)
+            if (rank != victim) expect_one_of(c.ranks[rank], rank, {{4}});
+        break;
+    }
+    default: {
+        doing = "no such rank";
+        Home home = c.homes[victim];
+        switch (below(4)) {
+        case 0: home.rank = home.ranks + below(3); break;
+        case 1: home.ranks = 65 + below(3); break;
+        case 2: home.ranks = 1, home.rank = 0; break;
+        default: home.port = 65372 + below(100); break;
+        }
+        ask(c.ranks[victim], start_message(home, kSoon), kSoon);
+        expect_one_of(c.ranks[victim], victim, {{5}});
+    }
     }
 }
 
@@ -887,9 +1001,9 @@ int main(int count_of_args, char **args) {
     setpgid(0, 0);
     signal(SIGPIPE, SIG_IGN);
     compare_lists((u32)count * 100);
-    u64 done[11] = {};
+    u64 done[12] = {};
     for (cluster = 0; cluster < count; ++cluster) {
-        u32 what = (u32)(cluster % 11);
+        u32 what = (u32)(cluster % 12);
         ++done[what];
         switch (what) {
         case 0: whole(); break;
@@ -901,6 +1015,7 @@ int main(int count_of_args, char **args) {
         case 6: strangers(); break;
         case 7: other_home(); break;
         case 8: harmed(one_in(2) ? Harm::Cut : Harm::Garbage); break;
+        case 10: nobody_there(); break;
         case 9: quiet(done[9] % 8 == 1); break;
         default: other_agreement(); break;
         }

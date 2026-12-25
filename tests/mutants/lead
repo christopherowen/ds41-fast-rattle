@@ -7,9 +7,9 @@
 =>
             if at >= parts.len() || parts[at].slot > engine.memory().count()
 ----
-            rows.push(rows_of(engine, &parts[at]));
+            rows.push(self.rows_of(engine, &parts[at]));
 =>
-            let _ = rows_of(engine, &parts[at]);
+            let _ = self.rows_of(engine, &parts[at]);
 ----
         copies.extend_from_copies(self.copies.as_slice());
 
@@ -25,9 +25,9 @@ from: span.to, to: span.from,
 =>
 
 ----
-slots.row(slot, 1)
+        push_table(words, table_of(lists, 4 * slot + 1), slots.row(slot, 1));
 =>
-slots.row(slot, 0)
+        push_table(words, table_of(lists, 4 * slot + 1), slots.row(slot, 0));
 ----
     tables.push(copy(slots.row(slot, 3)));
 
@@ -41,7 +41,42 @@ tokens: copy(part.tokens.as_slice()), drafts: Vec::new()
 from: part.from, tokens
 =>
 from: 0, tokens
-
+----
+            self.known[slot as usize] = false;
+        }
+        self.copies
+=>
+            self.known[slot as usize] = true;
+        }
+        self.copies
+----
+            self.known[part.slot as usize] = false;
+=>
+            self.known[part.slot as usize] = true;
+----
+            None => false,
+=>
+            None => (slot as usize) < self.known.len() && self.known[slot as usize],
+----
+            push_same(words, slots.row(slot, 2));
+=>
+            push_same(words, slots.row(slot, 1));
+----
+            self.tables.put(slot, tables);
+=>
+            self.tables.put(0, tables);
+----
+        if at >= parts.len() || parts[at].slot >= count {
+=>
+        if at >= parts.len() || parts[at].slot > count {
+----
+ || !fits(engine, &parts[at]) {
+=>
+ {
+----
+    tables.push(copy(slots.row(slot, 0)));
+=>
+    tables.push(copy(slots.row(slot, 1)));
 ----
             if copy.from / size == slab || copy.to / size == slab {
 =>

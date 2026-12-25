@@ -1062,6 +1062,28 @@ fn more(all: &mut Engine) -> Result<()> {
             }
         }
     }
+    // Chunks of which the last layers keep a few rows only.
+    for kept in [1, 2, 3, 4, 5, 8, 9, 12, 13, 16, 17] {
+        for rows in [300, 1000] {
+            all.phase(&format!("kept_{kept}_of_{rows}"));
+            all.chunk(63, rows, 128 - kept, 0..0)?;
+        }
+    }
+    // Several rows of one slot, which read more and more entries, and drafts right after rows that no window has yet.
+    for length in [500, 3000, 20000, 40000] {
+        all.phase(&format!("long_{length}"));
+        all.prompt(62, length)?;
+        all.phase(&format!("draft_after_{length}"));
+        all.draft(&[62], 5)?;
+        // `slots::UNSURE` is the most that a pass takes of one slot.
+        for rows in 1..=9 {
+            all.phase(&format!("rows_{rows}_after_{length}"));
+            let work = all.work(Kind::Decode, &[(62, all.length(62), rows)]);
+            all.run(&work, 0, SAMPLE)?;
+            all.phase(&format!("draft_after_{rows}_after_{length}"));
+            all.draft(&[62], 5)?;
+        }
+    }
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

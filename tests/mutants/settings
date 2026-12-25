@@ -46,7 +46,7 @@
 ----
         Some(n) if n >= least => Ok(n),
 =>
-        Some(n) => Ok(n),
+        Some(n) if n >= least / 2 => Ok(n),
 ----
     if same(text.as_slice(), b"none") {
         return Ok(None);

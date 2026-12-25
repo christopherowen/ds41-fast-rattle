@@ -1,0 +1,85 @@
+-- `desk` never lets a connection go without saying so. So the conversations that `door` holds are always those of
+-- clients that are still there.
+
+from Prim.Native.Nat use ℕ
+from Rattle.clerk.specs.Kept use IsKept, desk-kept
+from Rattle.desk.specs.State use State, view_desk
+from Rattle.desk.specs.Stays use
+    StaysHere, breaks-stays, close-stays, closed-stays, come-stays, enter-stays, hear-stays, prepared-stays,
+    tell-stays, tick_on-stays
+from Rattle.desk.specs.Step use breaks, close, closed, come, enter, hear, prepared, tell, tick
+from Rattle.desk.types use Desk
+from Rattle.drive.types use request-News as News
+from Rattle.intake.types use Task
+from Rattle.seat.specs use Moment
+from Rattle.talks.specs use are_distinct, is_running
+from Rattle.talks.types use Talks
+from RattleGenerated.Prelude use Option
+from std.Bool use Bool, true
+from std.List use List
+from std.Path use ap, subst, sym, ◌≡◌
+
+pub moved-kept : (desk desk2 : Desk) (talks : Talks) (after : State) → view_desk desk2 ≡ after
+    → StaysHere (view_desk desk) after → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+moved-kept desk desk2 talks after is stays kept =
+    subst (λ it. IsKept it talks) (sym is) (desk-kept (view_desk desk) after talks stays kept)
+
+pub hears-kept : (desk desk2 : Desk) (talks : Talks) (news : List News) (now : ℕ)
+    → view_desk desk2 ≡ hear news now (view_desk desk) → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+hears-kept desk desk2 talks news now is =
+    moved-kept desk desk2 talks (hear news now (view_desk desk)) is (hear-stays news now (view_desk desk))
+
+pub breaks-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) → view_desk desk2 ≡ breaks now (view_desk desk)
+    → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+breaks-kept desk desk2 talks now is =
+    moved-kept desk desk2 talks (breaks now (view_desk desk)) is (breaks-stays now (view_desk desk))
+
+pub enter-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (id : Option ℕ) (now : ℕ)
+    → view_desk desk2 ≡ enter number id now (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+enter-kept desk desk2 talks number id now is =
+    moved-kept desk desk2 talks (enter number id now (view_desk desk)) is (enter-stays number id now (view_desk desk))
+
+pub tell-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (event : Moment) (now : ℕ)
+    → view_desk desk2 ≡ tell number event now (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+tell-kept desk desk2 talks number event now is =
+    moved-kept desk desk2 talks (tell number event now (view_desk desk)) is
+      (tell-stays number event now (view_desk desk))
+
+pub close-kept : (desk desk2 : Desk) (talks : Talks) → view_desk desk2 ≡ close (view_desk desk)
+    → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+close-kept desk desk2 talks is =
+    moved-kept desk desk2 talks (close (view_desk desk)) is (close-stays (view_desk desk))
+
+pub closed-kept : (desk desk2 : Desk) (talks : Talks) (number now : ℕ)
+    → view_desk desk2 ≡ closed number now (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+closed-kept desk desk2 talks number now is =
+    moved-kept desk desk2 talks (closed number now (view_desk desk)) is (closed-stays number now (view_desk desk))
+
+pub tick-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) → view_desk desk2 ≡ tick now (view_desk desk)
+    → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+tick-kept desk desk2 talks now is =
+    moved-kept desk desk2 talks (tick now (view_desk desk)) is (tick_on-stays now (view_desk desk))
+
+pub come-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) (number : Option ℕ)
+    → (view_desk desk2, number) ≡ come now (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+come-kept desk desk2 talks now number is =
+    moved-kept desk desk2 talks (come now (view_desk desk)).0 (ap (λ it. it.0) is) (come-stays now (view_desk desk))
+
+pub prepared-kept : (desk desk2 : Desk) (talks : Talks) (task : Task) (now created seed : ℕ) (done : Bool)
+    → (view_desk desk2, done) ≡ prepared task now created seed (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+prepared-kept desk desk2 talks task now created seed done is =
+    moved-kept desk desk2 talks (prepared task now created seed (view_desk desk)).0 (ap (λ it. it.0) is)
+      (prepared-stays task now created seed (view_desk desk))
+
+-- Only the stored responses change.
+pub swept-kept : (state : State) (talks talks2 : Talks) → talks2.running ≡ talks.running → IsKept state talks
+    → IsKept state talks2
+swept-kept state talks talks2 same kept = record {
+  here = λ number is. kept.here number (subst (λ it. is_running number it ≡ true) same is);
+  distinct = subst (λ it. are_distinct it ≡ true) (sym same) kept.distinct;
+}

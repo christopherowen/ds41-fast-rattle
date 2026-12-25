@@ -2,10 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.stage.crate.given as given
 use Rattle.stage.specs as specs
-from Prim.Native.Nat use ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, cond
-from native.List use length
-from std.Bool use false, ◌&&◌
+from native.List use get_or, length
+from std.Bool use false, true, ◌&&◌
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -17,10 +17,11 @@ impl-Stage-new = record {
   loop-left-2 = λ now. now.slots ++ specs.many now.left specs.fresh ≡ specs.many 64 specs.fresh;
 }
 
-abbrev pub impl-Stage-run {𝓁} : given.impl-Stage-run-given {𝓁, _}
-impl-Stage-run = record {
+abbrev pub impl-Stage-run_if {𝓁} : given.impl-Stage-run_if-given {𝓁, _}
+impl-Stage-run_if = record {
   loop-part = λ now.
       (0 < now.this.slab)
+      × (now.has_all ≡ true → specs.pages_mapped now.this now.part-iterator ≡ true)
       × (specs.each
           (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
           now.part-iterator (Some now.this)
@@ -39,6 +40,14 @@ impl-Stage-map = record {
 abbrev pub impl-Stage-unmap {𝓁} : given.impl-Stage-unmap-given {𝓁, _}
 impl-Stage-unmap = record {
   loop-slab = λ now. specs.each specs.unmap_one now.slab-iterator (Some now.this) ≡ specs.each specs.unmap_one now.slabs.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-has_all {𝓁} : given.impl-Stage-has_all-given {𝓁, _}
+impl-Stage-has_all = record {
+  loop-slab = λ now.
+      (now.slab ≤ length now.backing.now.mapped)
+      × ((at : ℕ) → at < now.slab → get_or now.backing.now.mapped at false ≡ true → get_or now.self.now.mapped at false ≡ true);
+  loop-slab-measure = λ now. length now.backing.mapped - now.slab;
 }
 
 abbrev pub impl-Stage-have_memory {𝓁} : given.impl-Stage-have_memory-given {𝓁, _}
@@ -112,7 +121,9 @@ impl-Stage-may_choose = record {
 
 abbrev pub impl-Stage-tables_there {𝓁} : given.impl-Stage-tables_there-given {𝓁, _}
 impl-Stage-tables_there = record {
-  loop-table = λ now. specs.tables_there now.self.now now.table-iterator ≡ specs.tables_there now.self.now now.tables.now;
+  loop-table = λ now.
+      (specs.tables_there now.self.now now.table-iterator ≡ specs.tables_there now.self.now now.tables.now)
+      × (now.has_all ≡ true → specs.tables_mapped now.self.now now.table-iterator ≡ true);
 }
 
 abbrev pub without_rows {𝓁} : given.without_rows-given {𝓁, _}

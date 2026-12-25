@@ -6,7 +6,7 @@ use Rattle.lead.crate.needs {𝓁} as goal
 from Rattle.lead.specs.Owed use Owes, owes-more
 from std.Path use subst, sym
 
-pub impl-Others-copy-returns-clause-owes : goal.impl-Others-copy-returns-clause-owes-goal
-impl-Others-copy-returns-clause-owes it real later later' owes made =
+pub impl-Others-begins-returns-clause-owes : goal.impl-Others-begins-returns-clause-owes-goal
+impl-Others-begins-returns-clause-owes it real later later' owes made =
     rw it.end-self (subst (λ copies. Owes copies real later') (sym it.extend_from_copies.ensures.value)
       (owes-more it.args.self.old.copies it.args.copies.now {later = later} it.requires.separate owes made))

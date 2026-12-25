@@ -149,7 +149,9 @@ pub mod kernels {
     /// The grid has a thread for each sixteen bytes, where the C++ has 96 blocks that go around.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        weights.len() <= 256 * grid.x, biases.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(weights, biases), disjoint_writes(weights, biases))]
     pub fn forget(weights: &mut [Quad], biases: &mut [Quad]) {
         let _ = launch;
@@ -166,6 +168,7 @@ pub mod kernels {
     /// in the prompt. The first to count a token puts it on the list `touched`, whose length is `listed`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (touched.len() == counts.len()))]
     pub fn count_prompt(
         tokens: &[u32], counts: &[DeviceAtomicU32], mut touched: DisjointSlice<u32>, listed: &[DeviceAtomicU32],
@@ -236,8 +239,9 @@ macro_rules! fast_weights {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 4)]
+            // Any grid: the blocks of a row go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-                weights.len() == $parts * biases.len(), keys.len() == $rank * slots.len(),
+                weights.len() == $parts * biases.len(), keys.len() == $rank * slots.len(), slots.len() <= grid.y,
             ))]
             pub fn $recall(
                 weights: &[u128], biases: &[u16], slots: &[u32], keys: &[f32], mut logits: DisjointSlice<f32, Grid>,
@@ -296,10 +300,11 @@ macro_rules! fast_weights {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 4)]
+            // Any grid: the blocks of a row go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 weights.len() == $parts * biases.len(), target_rows.len() == slots.len(),
                 draft_rows.len() == slots.len(), target_heat.len() == slots.len(), draft_heat.len() == slots.len(),
-                found.len() == slots.len(), verdicts.len() == slots.len(),
+                found.len() == slots.len(), verdicts.len() == slots.len(), slots.len() <= grid.y,
             ))]
             pub fn $learn(
                 mut weights: DisjointSlice<u128, Grid>, mut biases: DisjointSlice<u16, Grid>, slots: &[u32],

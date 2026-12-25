@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Looks for copies in texts for tests/copies_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "copies_run",
+    deps = [
+        "//copies",
+        "@rattle//library/std",
+    ],
+)

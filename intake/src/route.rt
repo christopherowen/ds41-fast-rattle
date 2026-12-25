@@ -4,6 +4,7 @@ ghost { from Rattle.http.specs use answer, path_of };
 ghost { from Rattle.intake.specs use found_at, route_of };
 
 use crate::refuse::{closed, unnamed};
+use crate::stored::under;
 use http::bytes::is_same;
 use http::host::{access, path_end};
 use http::{Access, Head};
@@ -24,6 +25,10 @@ pub enum Route {
     Split,
     /// POST `/detokenize`
     Join,
+    /// POST `/v1/responses`
+    Response,
+    /// All others under `/v1/responses` (`stored::order_of`).
+    Stored,
     /// GET `/health`
     Health,
     /// GET `/health_generate`
@@ -78,6 +83,9 @@ fn got(path: &[u8]) -> Route
 fn route_of(method: &[u8], path: &[u8]) -> Route
     ensures { result ≡ route_of method.now path.now }
 {
+    if let Some(rest) = under(path) {
+        return if rest.len() == 0 && is_same(method, b"POST") { Route::Response } else { Route::Stored };
+    }
     if is_same(method, b"POST") {
         return posted(path);
     }

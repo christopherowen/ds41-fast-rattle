@@ -122,7 +122,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} (part : Part) (re
       let less = comes.apart 0 (suc at) part other refl found omega in
       let differs : other.slot ≢ part.slot = λ same. omega only (less, same) in
       (inside, ready-on was (rest-at alone at) (set-beside slots part.slot other.slot after_it nobody differs)
-        (its.2.same other.slot differs) (its.2.opens other.slot differs));
+        (its.2.same other.slot differs) (its.2.opens other.slot differs) (its.2.ready other.slot differs));
     apart = λ at at' one other found found' less. comes.apart (suc at) (suc at') one other found found'
         (omega only less);
     others = λ number later.
@@ -194,7 +194,7 @@ at-first {old} {before} {engine} {world} {world'} {parts} {alone} {given}
           took = passed.took at part found;
           place = passes.place at part found;
           piece = piece; runs = runs; was_piece = is_piece;
-          closed = passes.closed at part found;
+          closed = passes.closed at part found; ready = passes.ready at part found;
           salts = (passes.same part.slot).1; checks = (passes.same part.slot).0;
           ended = ended part.slot;
         });

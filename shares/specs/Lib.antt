@@ -1,0 +1,151 @@
+-- Which drafts of a pass are worth their rows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, replicate, set
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub sure : ℕ
+sure = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+-- ## What a pass costs
+
+abbrev pub is_size : ℕ → Bool
+is_size rows =
+    leb rows 24 || eqb rows 28 || eqb rows 32 || eqb rows 36 || eqb rows 40 || eqb rows 48 || eqb rows 56 || eqb rows 64
+      || eqb rows 80 || eqb rows 96 || eqb rows 128 || eqb rows 160 || eqb rows 192
+
+-- Four lines for 2, 4, 8 and 16 slots. Each has the tenths of a millisecond for 1, 8, 9, 16, 17, 24, 32, 48 and 64
+-- rows.
+unfoldable pub prices : List ℕ
+prices =
+    194 ∷ 367 ∷ 401 ∷ 538 ∷ 582 ∷ 704 ∷ 843 ∷ 1029 ∷ 1203 ∷
+    212 ∷ 400 ∷ 447 ∷ 608 ∷ 655 ∷ 785 ∷ 882 ∷ 1051 ∷ 1225 ∷
+    286 ∷ 442 ∷ 487 ∷ 650 ∷ 693 ∷ 837 ∷ 980 ∷ 1149 ∷ 1323 ∷
+    219 ∷ 375 ∷ 419 ∷ 575 ∷ 619 ∷ 723 ∷ 829 ∷ 999 ∷ 1196 ∷ []
+
+abbrev pub between : ℕ → ℕ × ℕ
+between rows =
+    cond (leb rows 8) (0, (rows - 1) * 16) (cond (eqb rows 9) (1, 112)
+      (cond (leb rows 16) (2, (rows - 9) * 16) (cond (eqb rows 17) (3, 112)
+        (cond (leb rows 24) (4, (rows - 17) * 16) (cond (leb rows 32) (5, (rows - 24) * 14)
+          (cond (leb rows 48) (6, (rows - 32) * 7) (7, (rows - 48) * 7)))))))
+
+abbrev pub line_of : ℕ → ℕ × ℕ
+line_of slots =
+    cond (leb slots 2) (0, 0) (cond (leb slots 4) (0, (slots - 2) * 4)
+      (cond (leb slots 8) (1, (slots - 4) * 2) (cond (leb slots 16) (2, slots - 8) (2, 8))))
+
+-- On a straight line between two columns, in 1120ths of a millisecond.
+abbrev pub forward : (line rows : ℕ) → ℕ
+forward line rows =
+    (112 - (between rows).1) * get_or prices (line * 9 + (between rows).0) 0
+      + (between rows).1 * get_or prices (line * 9 + (between rows).0 + 1) 0
+
+-- On a straight line between two lines of the table, 0.8 ms for each row after the 64th, and what the rows don't
+-- change. In units of 10 ns.
+abbrev pub price : (rows slots fixed : ℕ) → ℕ
+price rows slots fixed =
+    ((8 - (line_of slots).1) * forward (line_of slots).0 (lesser rows 64)
+        + (line_of slots).1 * forward ((line_of slots).0 + 1) (lesser rows 64) + (rows - lesser rows 64) * 7168) * 625 /
+            56
+      + lesser fixed 8388608
+
+-- ## What drafts bring
+
+-- The lowest chance among the first drafts of a slot.
+abbrev pub lowest : (chances : List ℕ) (slot count : ℕ) → ℕ
+lowest chances slot zero = sure
+lowest chances slot (suc count) = lesser (get_or chances (8 * slot + count) 0) (lowest chances slot count)
+
+-- The chance of the next draft after `taken` ones.
+abbrev pub offer : (chances : List ℕ) (slot taken : ℕ) → ℕ
+offer chances slot taken = cond (ltb taken 8) (lowest chances slot (suc taken)) 0
+
+abbrev pub brings : (chances : List ℕ) (slot taken : ℕ) → ℕ
+brings chances slot zero = 0
+brings chances slot (suc taken) = brings chances slot taken + lowest chances slot (suc taken)
+
+abbrev pub all_bring : (chances : List ℕ) (slot : ℕ) → List ℕ → ℕ
+all_bring chances slot [] = 0
+all_bring chances slot (taken ∷ rest) = brings chances slot taken + all_bring chances (suc slot) rest
+
+-- The tokens that a pass can hope for: one for each slot, and the chances of the drafts.
+abbrev pub worth : (chances : List ℕ) → List ℕ → ℕ
+worth chances taken = length taken * sure + all_bring chances 0 taken
+
+abbrev pub sum_of : List ℕ → ℕ
+sum_of [] = 0
+sum_of (taken ∷ rest) = taken + sum_of rest
+
+-- No slot has more than eight drafts, and none of them is without any chance.
+abbrev pub Fair : (chances : List ℕ) (slot : ℕ) → List ℕ → Type 0
+Fair chances slot [] = ⊤
+Fair chances slot (taken ∷ rest) =
+    (taken ≤ 8) × (0 < lowest chances slot taken) × Fair chances (suc slot) rest
+
+-- ## Who gets a row
+
+abbrev pub offers_of : (chances : List ℕ) (slot : ℕ) → List ℕ → List ℕ
+offers_of chances slot [] = []
+offers_of chances slot (taken ∷ rest) = offer chances slot taken ∷ offers_of chances (suc slot) rest
+
+abbrev pub turned : (slots first steps : ℕ) → ℕ
+turned slots first zero = first
+turned slots first (suc steps) =
+    cond (eqb (turned slots first steps + 1) slots) 0 (turned slots first steps + 1)
+
+abbrev pub beats : (offers taken : List ℕ) (slot best : ℕ) → Bool
+beats offers taken slot best =
+    ltb (get_or offers best 0) (get_or offers slot 0)
+      || (eqb (get_or offers best 0) (get_or offers slot 0) && ltb (get_or taken slot 0) (get_or taken best 0))
+
+-- The best of the slot whose turn is first and of `steps` after it.
+abbrev pub wins : (offers taken : List ℕ) (first steps : ℕ) → ℕ
+wins offers taken first zero = first
+wins offers taken first (suc steps) =
+    cond (beats offers taken (turned (length offers) first (suc steps)) (wins offers taken first steps))
+      (turned (length offers) first (suc steps)) (wins offers taken first steps)
+
+abbrev pub winner : (chances taken : List ℕ) (first : ℕ) → ℕ
+winner chances taken first = wins (offers_of chances 0 taken) taken first (length taken - 1)
+
+abbrev pub with_one : List ℕ → ℕ → List ℕ
+with_one taken slot = set taken slot (suc (get_or taken slot 0))
+
+-- More tokens for the time.
+abbrev pub pays : (chances : List ℕ) (fixed : ℕ) (kept next : List ℕ) → Bool
+pays chances fixed kept next =
+    is_size (length next + sum_of next)
+      && ltb (worth chances kept * price (length next + sum_of next) (length next) fixed)
+        (worth chances next * price (length kept + sum_of kept) (length kept) fixed)
+
+-- Rows are given out one by one, as long as a draft has any chance. What is kept is what paid best on the way.
+abbrev pub give_out : (chances : List ℕ) (fixed first left : ℕ) (taken kept : List ℕ) → List ℕ
+give_out chances fixed first zero taken kept = kept
+give_out chances fixed first (suc left) taken kept =
+    cond (eqb (offer chances (winner chances taken first) (get_or taken (winner chances taken first) 0)) 0) kept
+      (give_out chances fixed first left (with_one taken (winner chances taken first))
+        (cond (pays chances fixed kept (with_one taken (winner chances taken first)))
+          (with_one taken (winner chances taken first)) kept))
+
+abbrev pub share : (chances : List ℕ) (rows fixed turn : ℕ) → List ℕ
+share chances rows fixed turn =
+    cond (eqb (length chances / 8) 0) []
+      (give_out chances fixed (turn % (length chances / 8)) (lesser rows 192 - length chances / 8)
+        (replicate (length chances / 8) 0) (replicate (length chances / 8) 0))
+
+-- ## The order of the rows
+
+abbrev pub counts : List ℕ → List ℕ → List ℕ
+counts taken [] = taken
+counts taken (slot ∷ rest) = counts (with_one taken slot) rest
+
+abbrev pub Each_below : ℕ → List ℕ → Type 0
+Each_below slots [] = ⊤
+Each_below slots (slot ∷ rest) = (slot < slots) × Each_below slots rest

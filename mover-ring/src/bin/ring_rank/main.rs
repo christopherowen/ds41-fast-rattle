@@ -447,7 +447,13 @@ fn run() {
             *value = word.parse().unwrap_or_else(|_| known.stop("a bad line", BAD_CALL));
         }
         number += 1;
-        while gpu.pending.len() as u64 > if what == "gpu" { n[5] } else { 0 } {
+        // So many operations may still be open: their results are read later.
+        let open = match what {
+            "gpu" => n[5],
+            "nap" => n[2],
+            _ => 0,
+        };
+        while gpu.pending.len() as u64 > open {
             gpu.finish();
         }
         doing(format!("line {number}"));

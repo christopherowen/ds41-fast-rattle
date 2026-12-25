@@ -8,7 +8,7 @@ from Rattle.tokens.specs.Words use Vocabulary, text_tokens
 from Rattle.tokens.types use
     Free, More, Only, Special, Text, prompt-Misfit as Misfit, prompt-Part as Part, prompt-WithImages as WithImages,
     vocabulary-Name as Name
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, leb
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -118,3 +118,17 @@ abbrev pub with_images : Vocabulary → List Part → (sizes : List ℕ) → Res
 with_images vocabulary parts [] = Ok (record { tokens = prompt_tokens vocabulary parts; starts = []; })
 with_images vocabulary parts (size ∷ sizes) = placed vocabulary (record { tokens = []; starts = []; }) parts
     (size ∷ sizes)
+
+-- What is wrong with a prompt that has places for so many images, if there are others.
+abbrev pub misfit_of : (places images : ℕ) → Option Misfit
+misfit_of places images =
+    cond (leb places images) (cond (leb images places) None (Some (Only places))) (Some More)
+
+-- ## A prompt with fewer than `most` tokens
+
+abbrev pub if_room : (most : ℕ) → WithImages → Option WithImages
+if_room most made = cond (leb most (length made.tokens)) None (Some made)
+
+abbrev pub within : (most : ℕ) → Result WithImages Misfit → Result (Option WithImages) Misfit
+within most (Ok made) = Ok (if_room most made)
+within most (Err misfit) = Err misfit

@@ -69,6 +69,7 @@ impl Paused {
         paused.copy(on, weights.rank, layers, false)?;
         on.stream.finish()?;
         on.ring.check()?;
+        layers.long.check()?;
         Ok(paused)
     }
 
@@ -81,6 +82,7 @@ impl Paused {
             stream.finish()?;
         }
         on.ring.check()?;
+        layers.long.check()?;
         pass.go_on(self.pass.clone());
         layers.attention.put_holds(self.holds.clone());
         self.copy(on, weights.rank, layers, true)

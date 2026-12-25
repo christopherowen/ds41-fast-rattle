@@ -8,6 +8,8 @@ from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
 from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, request-Line as Line, request-Request as Request
+from Rattle.lead.specs use Sized
+from Rattle.lead.types use Others
 from Rattle.lead.specs.Owed use Besides, Owes
 from Rattle.orders.specs use sample_fits
 from Rattle.orders.types use Asked, Order
@@ -17,7 +19,11 @@ from Rattle.pool.types use Copied, Pool
 from Rattle.serve.specs use job_of
 from Rattle.serve.specs.Right use Right
 from Rattle.serve.types use Answer, Engine, Part
-from RattleGenerated.Prelude use None, Some, cond
+from Rattle.share.specs use after as tables_after, work_words
+from Rattle.share.types use Work
+from Rattle.stage.specs use is_whole, known_of
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use None, Some, cond, leb
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌
 from native.List use get_elem?, get_or, length
@@ -25,11 +31,21 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option
 from std.Path use ◌≡◌
 
--- How many slots the engine has that the GPU works for.
+-- The engine that the GPU works for.
+abbrev pub engine_of : Doing → Engine
+engine_of (Doing.Rests stepper) = stepper.inner.engine
+engine_of (Doing.Layers stepper _) = stepper.inner.engine
+engine_of (Doing.Turn run _ _) = run.step.pass.engine
+
+-- How many slots it has.
 abbrev pub slots_of : Doing → ℕ
-slots_of (Doing.Rests stepper) = stepper.inner.engine.memory.count
-slots_of (Doing.Layers stepper _) = stepper.inner.engine.memory.count
-slots_of (Doing.Turn run _ _) = run.step.pass.engine.memory.count
+slots_of doing = (engine_of doing).memory.count
+
+-- This order brings the work to ranks that have the tables of `before`, and then they have those of `now`. The copies are in it.
+pub record Told (before now : Others) (work : Work) (order : Order) : Type 0 where
+  pub says : (as_many : Bool) × (asked : List Asked) × (order ≡ Order.Run as_many asked (work_words before.tables.lists work))
+  pub tables : now.tables.lists ≡ tables_after before.tables.lists work.parts
+  pub copies : now.copies ≡ []
 
 -- What there is to know of the request with this number.
 abbrev pub line_of : (id : ℕ) → List Line → Option Line
@@ -118,4 +134,10 @@ Loses owed gone before after =
 abbrev pub Whole : Books → Type 0
 Whole books = (length books.pasts.slots ≡ books.settings.slots)
     × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))
-    × (length books.limits ≡ books.settings.slots)
+    × (length books.limits ≡ books.settings.slots) × Sized books.others books.settings.slots
+
+-- Whether the mover's drafter can go on from the last of the `held` tokens of a slot.
+abbrev pub can_draft : Stage → (slot held : ℕ) → Bool
+can_draft stage slot held =
+    let known = known_of stage slot in
+    is_whole stage slot && (known.window && (leb known.whole known.length && (known.end && (eqb known.length held && ltb 0 held))))

@@ -8,6 +8,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Result};
 use crate::kernels::Kernels;
+use crate::long::experts::PIPED;
 use crate::memory::{Fixed, Place, Table};
 use crate::model::{
     CHOOSERS, DRAFT_EXPERTS, DRAFT_LAYERS, ENGRAM_LAYERS, EXPERTS, HEAD_ROWS, HEAD_WIDTH, HEADS, HIDDEN, INNER, LAYERS,
@@ -165,9 +166,14 @@ pub struct Weights<E = Experts> {
 }
 
 impl Weights {
-    /// `bind_from_pack` and `build_lmhead_g16_from_bf16`.
-    pub fn bind(pack: &Pack, kernels: &Kernels) -> Result<Self> {
-        Self::bind_with(pack, kernels, bind_experts)
+    /// For passes of up to `most` rows. `bind_from_pack` and `build_lmhead_g16_from_bf16`.
+    pub fn bind(pack: &Pack, kernels: &Kernels, most: usize) -> Result<Self> {
+        let bound = Self::bind_with(pack, kernels, bind_experts)?;
+        if let Some(plain) = bound.layers.iter().position(|layer| layer.forward.experts.narrow_tiles.is_none()) {
+            check!(most < PIPED, "passes of {PIPED} rows need experts with coded scales, and layer {plain} has others. \
+                                  Load it for fewer rows than that");
+        }
+        Ok(bound)
     }
 }
 

@@ -22,7 +22,7 @@ use mover::orders::{Answer, Order};
 use mover::pipe::{self, Obey};
 use mover::ring::{Band, Columns, Ring, Way};
 use mover_ring::layout::{RANKS, slot_of};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::offset_of;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::{Acquire, Release};
@@ -82,6 +82,8 @@ struct Exam {
     beside: Stream,
     /// Weights to read ahead.
     weights: Fixed<u8>,
+    /// How many exchanges came with some of them.
+    hints: Cell<usize>,
     turn: usize,
     /// The rows of each band, and how it goes.
     bands: Vec<(usize, How)>,
@@ -98,7 +100,7 @@ enum How {
     Many(usize),
 }
 
-/// EXAM=PART leaves all other parts out, and EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
+/// EXAM=PART leaves all other parts out. EXAM=error has only `after_an_error`, which no other run has. EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
 /// three of 600 rows that overlap, and one of 4 rows.
 fn wanted() -> Result<(String, Vec<(usize, How)>)> {
     let all = std::env::var("EXAM").unwrap_or_default();
@@ -128,6 +130,7 @@ impl Exam {
             main: device.stream("stream", 0, true)?,
             beside: device.stream("beside", 0, true)?,
             weights: weights.fix()?,
+            hints: Cell::new(0),
             turn: 0,
             bands: wanted()?.1,
         })
@@ -175,8 +178,10 @@ impl Exam {
         (0..count).map(|i| byte(self.turn, rank, i)).collect()
     }
 
-    /// Lets the next wait read weights ahead. Which ones doesn't matter to any result.
+    /// Lets the next wait read weights ahead. Which ones doesn't matter to any result. So `four.py` counts the kernels
+    /// that got some.
     fn hint(&self, how: usize) -> Result<()> {
+        self.hints.set(self.hints.get() + usize::from(how % 4 != 0));
         let all = self.main.read(&self.weights, ..)?;
         match how % 4 {
             0 => return Ok(()),
@@ -359,7 +364,9 @@ impl Exam {
             launch!(self.kernels, on, 1 x 1, ring.send.prepare_signal,
                 signal(&control, &state, op::GATHER_BF16, each as u64, 2, self.ring.flags()?, -1));
             let all_weights = on.read(&self.weights, ..100_000)?;
-            self.ring.wait_placed(on, each, if each == 20480 { None } else { Some(&all_weights) })?;
+            let ahead = (each != 20480).then_some(&all_weights);
+            self.hints.set(self.hints.get() + usize::from(ahead.is_some()));
+            self.ring.wait_placed(on, each, ahead)?;
             self.ring.gather_placed(on, &mut on.write(&mut all, ..)?)?;
             self.same("gathered rows that were placed", &all, |i| value(i / each, i % each))?;
         }
@@ -470,6 +477,17 @@ impl Exam {
         Ok(())
     }
 
+    /// After an error in an exchange the ranks no longer agree on what comes next, so nothing may begin any more. This
+    /// ends with the reason that the next exchange gives.
+    fn after_an_error(&mut self) -> Result<()> {
+        let mut values = self.put(&self.numbers(HIDDEN))?;
+        let mut fails = |_: &Stream| Err(Error::new("what runs meanwhile failed"));
+        let first = self.ring.sum_two_waves(&self.main, &mut self.main.write(&mut values, ..)?, Some(&mut fails));
+        check!(first.is_err(), "a sum went on although what runs meanwhile failed");
+        self.ring.sum(&self.main, &mut self.main.write(&mut values, ..)?, None)?;
+        Err(Error::new("an exchange began after an error"))
+    }
+
     fn all(&mut self) -> Result<()> {
         // More than three slots, with everything between everything else.
         let parts: [(&str, fn(&mut Self) -> Result<()>); 8] = [
@@ -483,11 +501,14 @@ impl Exam {
             ("what goes from CPU to CPU", Self::hosts),
         ];
         let (some, _) = wanted()?;
+        if some == "error" {
+            return self.after_an_error();
+        }
         for (name, part) in parts.iter().chain(&parts).filter(|(name, _)| name.starts_with(&some)) {
             part(self)?;
             eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);
         }
-        eprintln!("rank {}: {} exchanges, all as computed", self.rank, self.turn);
+        eprintln!("rank {}: {} exchanges, {} with hints, all as computed", self.rank, self.turn, self.hints.get());
         Ok(())
     }
 }

@@ -45,7 +45,7 @@ macro_rules! turned {
     ($a:ident, $b:ident, $c:ident, $s:ident) => {
         (
             convert::f32_to_bf16_rne(difference!($a, $c, $b, $s)),
-            convert::f32_to_bf16_rne($b.mul_add($c, $a * $s)),
+            convert::f32_to_bf16_rne($a.mul_add($s, $b * $c)),
         )
     };
 }
@@ -72,7 +72,9 @@ pub mod maps {
     /// take the values in one line, so that Lean sees that no two threads share one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (bias.len() >= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        bias.len() >= 1, values.len() <= 256 * grid.x, values.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(values, bias), disjoint_writes(values))]
     pub fn add_bias(values: &mut [u16], bias: &[u16]) {
         let _ = launch;
@@ -88,7 +90,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        branch.len() == to.len(), columns >= 1,
+        branch.len() == to.len(), columns >= 1, to.len() <= 256 * grid.x, to.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(to, branch, bias), disjoint_writes(to))]
     pub fn add_branch(to: &mut [u16], branch: &[u16], bias: &[u16], columns: u32) {
@@ -106,7 +108,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        from.len() == to.len(), columns >= 1,
+        from.len() == to.len(), columns >= 1, to.len() <= 256 * grid.x, to.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(from, bias, to), disjoint_writes(to))]
     pub fn cast_add_bias(from: &[f32], bias: &[u16], to: &mut [u16], columns: u32) {
@@ -123,7 +125,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        cosines.len() == sines.len(), wide >= 1,
+        cosines.len() == sines.len(), wide >= 1, cosines.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(cosines, sines), disjoint_writes(cosines, sines))]
     pub fn patch_angles(cosines: &mut [f32], sines: &mut [f32], wide: u32, theta: f32) {
@@ -164,7 +166,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        both.len() == 2 * out.len(), columns >= 1,
+        both.len() == 2 * out.len(), columns >= 1, out.len() <= 256 * grid.x, out.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(both, out), disjoint_writes(out))]
     pub fn swiglu(both: &[u16], out: &mut [u16], columns: u32) {
@@ -182,7 +184,9 @@ pub mod maps {
     /// `gelu_erf_bias_inplace_kernel` (:602): the exact GELU, after a bias if there is one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (columns >= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        columns >= 1, values.len() <= 256 * grid.x, values.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(values, bias), disjoint_writes(values))]
     pub fn gelu(values: &mut [u16], bias: &[u16], columns: u32) {
         let _ = launch;
@@ -202,7 +206,7 @@ pub mod maps {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         start.len() == 5120, newline.len() == 5120, end.len() == 5120, tiles.len() == 5120 * count,
-        out.len() == 5120 * rows,
+        out.len() == 5120 * rows, 20 <= grid.x, rows <= grid.y,
     ))]
     #[verify(no_oob_idx(tiles, start, newline, end, out), disjoint_writes(out))]
     pub fn assemble(
@@ -265,7 +269,7 @@ pub mod shapes {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        out.len() == 9216 * tiles, tiles_wide >= 1,
+        out.len() == 9216 * tiles, tiles_wide >= 1, tiles <= grid.x,
     ))]
     pub fn unfold(
         patches: &[u16], mut out: DisjointSlice<u16>, high: u32, wide: u32, tiles: u32, tiles_wide: u32,
@@ -295,7 +299,7 @@ pub mod shapes {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        patches.len() == out.len(), norm.len() == 1024,
+        patches.len() == out.len(), norm.len() == 1024, out.len() <= 1024 * grid.x,
     ))]
     pub fn patch_norm(patches: &[u16], norm: &[u16], mut out: DisjointSlice<u16>, epsilon: f32) {
         let _ = launch;
@@ -326,7 +330,7 @@ pub mod shapes {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        patches.len() == out.len(), branch.len() == out.len(), norm.len() == 1024,
+        patches.len() == out.len(), branch.len() == out.len(), norm.len() == 1024, out.len() <= 1024 * grid.x,
     ))]
     pub fn add_and_norm(
         mut patches: DisjointSlice<u16>, branch: &[f32], bias: &[u16], norm: &[u16],
@@ -371,7 +375,7 @@ pub mod attention {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         cosines.len() == 32 * patches, sines.len() == 32 * patches, q.len() == k.len(), q.len() == v.len(),
-        from.len() == 3 * q.len(),
+        from.len() == 3 * q.len(), patches <= grid.x,
     ))]
     pub fn split_heads(
         from: &[u16], bias: &[u16], cosines: &[f32], sines: &[f32], mut q: DisjointSlice<u16>,
@@ -411,7 +415,7 @@ pub mod attention {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         cosines.len() == 32 * patches, sines.len() == 32 * patches, q.len() == k.len(), q.len() == v.len(),
-        q_from.len() == q.len(), k_from.len() == q.len(), v_from.len() == q.len(),
+        q_from.len() == q.len(), k_from.len() == q.len(), v_from.len() == q.len(), patches <= grid.x,
     ))]
     pub fn split_heads_parts(
         q_from: &[u16], k_from: &[u16], v_from: &[u16], q_bias: &[u16], k_bias: &[u16], v_bias: &[u16],
@@ -456,7 +460,7 @@ pub mod attention {
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-        q.len() == k.len(), q.len() == v.len(), q.len() == out.len(),
+        q.len() == k.len(), q.len() == v.len(), q.len() == out.len(), patches <= 4 * grid.x, heads <= grid.y,
     ))]
     pub fn attend_patches(
         q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16, Grid>, patches: u32, heads: u32, clears: u32,

@@ -3,7 +3,9 @@
 //! The engine has one thread, and rests in one `ppoll` for all: it waits for `interests` together with its own sockets,
 //! until `due` at most, and tells `hears` which are ready.
 
+ghost { from Rattle.crew.specs.Root use least_of, missing_in, nobody };
 ghost { from Rattle.crew.types use root-Phase as Phase };
+ghost { from Rattle.ranks.specs.Reports use Concludes, Gives, HearsAll, HearsMover, HearsRank, Sends };
 ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, heeds, went_well };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from Prim.Native.Nat use ◌+◌ };
@@ -78,7 +80,13 @@ impl Guide {
     #[total]
     pub fn new(links: Links, pipes: Pipes, slab: u64, floor: u64, limit: u64) -> Guide
         requires root { links.rank ≡ 0 }
-        ensures { result.pipes ≡ pipes }
+        ensures {
+            result ≡ record {
+                links = links; pipes = pipes;
+                root = record { slab = slab; floor = floor; phase = Phase.New; replies = nobody (links.ranks - 1) };
+                inbox = record { bytes = [] }; limit = limit; grace = limit; due = 18446744073709551615; own = false;
+            }
+        }
     {
         let root = Root::new(links.ranks() as usize - 1, slab, floor);
         Guide { links, pipes, root, inbox: Inbox::new(), limit, grace: limit, due: NEVER, own: false }
@@ -90,7 +98,8 @@ impl Guide {
     #[never_panics]
     pub fn connect(self, net: &Net, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
         ensures same {
-            (guide : _) (messages : _) → result ≡ Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
+            (guide : _) (messages : _) → result ≡ Ok (guide, messages)
+            → Stays self guide × (guide ≡ record self { links = guide.links })
         }
         always io { ⊤ }
     {
@@ -113,6 +122,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (went_well result ≡ true → left ≡ [])
             × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+            × Gives order most grace self.old self.new io.old io.new result
         }
     {
         let available = match &order {
@@ -179,6 +189,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (breaks result ≡ false → left ≡ [])
             × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+            × HearsAll there.now self.old self.new io.old io.new result
         }
     {
         let mut rank = 0;
@@ -199,19 +210,25 @@ impl Guide {
     #[total]
     pub fn late(&mut self) -> Vec<usize>
         ensures same { Stays self.old self.new }
+        ensures those { result ≡ missing_in self.old.root.phase self.old.root.replies }
+        ensures ends { self.new ≡ record self.old { root = record self.old.root { phase = Phase.Ended } } }
     {
         self.root.silent()
     }
 
     /// The least memory that any other rank said it has, in MiB.
     #[total]
-    pub fn least(&self) -> Option<u32> {
+    pub fn least(&self) -> Option<u32>
+        ensures { result ≡ least_of self.now.root.replies }
+    {
         self.root.least()
     }
 
     /// Whether a new order can come.
     #[total]
-    pub fn is_idle(&self) -> bool {
+    pub fn is_idle(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now.root.phase ≡ Phase.Idle) }
+    {
         self.root.is_idle()
     }
 
@@ -224,6 +241,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (breaks result ≡ false → left ≡ [])
             × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+            × HearsMover self.old self.new io.old io.new result
         }
     {
         let Some(piece) = pipes::take(self.pipes) else {
@@ -248,6 +266,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (breaks result ≡ false → left ≡ [])
             × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+            × HearsRank rank self.old self.new io.old io.new result
         }
     {
         let words = match self.links.heard_from(rank, 0, after(self.limit)) {
@@ -270,6 +289,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (breaks result ≡ false → left ≡ [])
             × Writes self.old.pipes.orders (given_of news) io.old io.new left
+            × Concludes news self.old self.new io.old io.new result
         }
     {
         match news {
@@ -306,6 +326,7 @@ impl Guide {
         ensures io {
             (left : List ℕ) × (result ≡ true → left ≡ [])
             × Writes self.old.pipes.orders (cond own [ words.now ] []) io.old io.new left
+            × Sends own words.now most self.old self.new io.old io.new result
         }
     {
         let Told::Yes = self.links.pass_on(words, after(self.limit)) else {

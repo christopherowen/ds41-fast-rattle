@@ -1,0 +1,56 @@
+-- Only a request and the end of an answer give `talks` something to do. So whoever does all of that before writing into
+-- a socket has stored a response before its client can hear of the end.
+
+from Prim.Native.Nat use ℕ
+from Rattle.clerk.specs.Rounds use are_plain
+from Rattle.desk.specs.State use Spot, State
+from Rattle.desk.specs.Step use cancel_after, close_after, closed, tell, told, without
+from Rattle.desk.types use Act
+from Rattle.seat.specs use Moment, Place as Seated, number_in, step
+from Rattle.seat.types use Limits
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub plain-append : (one other : List Act) → are_plain one ≡ true → are_plain other ≡ true
+    → are_plain (one ++ other) ≡ true
+plain-append [] _ _ more = more
+plain-append (_ ∷ rest) other plain more = grind (plain, plain-append rest other (grind only plain) more)
+
+-- ## What one connection does
+
+after-plain : (number : ℕ) (after : Option Seated) (cancel : Option ℕ)
+    → are_plain (close_after number after ++ cancel_after cancel) ≡ true
+after-plain _ None None = refl
+after-plain _ None (Some _) = refl
+after-plain _ (Some _) None = refl
+after-plain _ (Some _) (Some _) = refl
+
+told-plain : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → are_plain (told vocabulary limits number event spots).1 ≡ true
+told-plain _ _ _ _ [] = refl
+told-plain vocabulary limits number event (spot ∷ rest) =
+    let after = step vocabulary limits spot.place event in
+    grind (after-plain spot.number after.0 after.1, told-plain vocabulary limits number event rest)
+
+pub tell-plain : (number : ℕ) (event : Moment) (now : ℕ) (state : State) → are_plain state.acts ≡ true
+    → are_plain (tell number event now state).acts ≡ true
+tell-plain number event now state plain =
+    plain-append state.acts (told state.vocabulary state.hall.limits number event state.spots).1 plain
+      (told-plain state.vocabulary state.hall.limits number event state.spots)
+
+cancel-plain : (id : Option ℕ) → are_plain (cancel_after id) ≡ true
+cancel-plain None = refl
+cancel-plain (Some _) = refl
+
+without-plain : (number : ℕ) (spots : List Spot) → are_plain (without number spots).1 ≡ true
+without-plain _ [] = refl
+without-plain number (spot ∷ rest) =
+    grind (cancel-plain (number_in spot.place.stage), without-plain number rest)
+
+pub closed-plain : (number now : ℕ) (state : State) → are_plain state.acts ≡ true
+    → are_plain (closed number now state).acts ≡ true
+closed-plain number now state plain =
+    plain-append state.acts (without number state.spots).1 plain (without-plain number state.spots)

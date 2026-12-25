@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "guesses_run",
+    deps = [
+        "//drafts",
+        "//guesses",
+        "//orders",
+        "@rattle//library/std",
+    ],
+)

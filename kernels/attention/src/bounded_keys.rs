@@ -66,6 +66,7 @@ pub mod bound_pages {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // No grid in the contract: a block has one page from `first` on, and only the launch says how many are new.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         source < 4, low.len() == high.len(), low.len() == 64 * centers.len(),
     ))]
@@ -551,7 +552,7 @@ pub mod search_4_bounded {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 45264, requires = (
         ratio >= 1, source < 4, queries.len() == positions.len(), slots.len() == positions.len(),
         weights.len() == 32 * positions.len(), top_counts.len() == positions.len(), low.len() == 16 * centers.len(),
-        high.len() == low.len(),
+        high.len() == low.len(), positions.len() <= 4 * grid.x,
     ))]
     pub fn search_4_bounded(
         queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],
@@ -816,7 +817,7 @@ pub mod search_pairs_bounded {
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 95824, requires = (
         ratio >= 1, source < 4, queries.len() == positions.len(), slots.len() == positions.len(),
         weights.len() == 32 * positions.len(), top_counts.len() == positions.len(), low.len() == 16 * centers.len(),
-        high.len() == low.len(),
+        high.len() == low.len(), positions.len() <= 8 * grid.x,
     ))]
     pub fn search_pairs_bounded(
         queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],

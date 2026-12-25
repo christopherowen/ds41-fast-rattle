@@ -84,8 +84,8 @@ impl Loaded {
         let kernels = Rc::new(Kernels::load(&device)?);
         let pack = Pack::load(&device, Path::new(&pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
-        let weights = Weights::bind(&pack, &kernels)?;
         let most = rows as usize;
+        let weights = Weights::bind(&pack, &kernels, most)?;
         let (ring, store) = connect(&device, &kernels, rank, most)?;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
