@@ -363,13 +363,21 @@ refusal.
 ### With bugs put in
 
 `tests/trace/mutants.py` puts one bug at a time into a crate, builds it, and runs its unit tests and the checks with the
-stand-ins until one fails. A bug counts as caught only then. With the code of 15077a07:
+stand-ins until one fails. A bug counts as caught only then.
 
 | Crate | Caught | When |
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
-| `mover-ring` | 40 of 44 | 25 December 2026 |
-| `mover` | runs now, 29 bugs | |
+| `mover-ring` | 43 of 44 | 25 December 2026 |
+| `mover` | not run yet, 29 bugs | |
+
+`mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
+a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
+`lost` of `verbs/run.py` find them, in this order. 29 was the only one that could make a wrong result.
+
+Number 28 still gets through. A rank in a ring of cables then waits for the piece of one neighbour, and not both, before
+it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its slot
+is free. A cable may be busy a little longer, and no check looks at that.
 
 These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
