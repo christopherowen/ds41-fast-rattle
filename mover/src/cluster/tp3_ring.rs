@@ -94,9 +94,10 @@ impl Cluster {
     }
 
     /// Computes the TP3 chunk schedule respecting the separate attention (`81_920`) vs MoE (`131_072`) thresholds.
+    /// Supports arbitrary prefill widths (`1..=8192+` rows) by chunking across 12 MiB ring slots.
     pub fn plan_tp3_allreduce(&self, all: usize, is_attn: bool) -> Result<Vec<Tp3ChunkPlan>> {
         self.validate_tp3_geometry()?;
-        check!(all > 0 && all <= super::MOST_ROWS * HIDDEN, "TP3 sum of {all} numbers out of bounds");
+        check!(all > 0, "TP3 sum of 0 numbers");
         let flags = self.flags()?;
         let min_rsag = if is_attn { TP3_RSAG_MIN_ELEMS_ATTN } else { TP3_RSAG_MIN_ELEMS_MOE };
         let mut plans = Vec::new();

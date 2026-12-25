@@ -32,6 +32,9 @@ const TP2_RANKS_U32: u32 = 2;
 const TP2_PEERS: usize = 1;
 /// Max f32 elements per ring slot (`12 MiB / 4 = 3_145_728`).
 const IN_A_SLOT: usize = AREA as usize / 4;
+/// Max f32 elements per TP2 RS+AG chunk so `4 * (count - ((count / 2) & !63)) <= AREA / 2` for EVERY
+/// `count <= TP2_RSAG_MAX_ELEMS` (including non-multiple-of-128 remainders like `3_145_696`).
+const TP2_RSAG_MAX_ELEMS: usize = IN_A_SLOT - 128;
 /// Max bytes per rank in one slot (`12 MiB`).
 const BYTES_IN_A_SLOT: usize = AREA as usize;
 /// 1-CTA fast-path cap for TP2 small decode (`M <= 2` = `10_240` floats, `40 KiB`).
@@ -84,16 +87,17 @@ impl Cluster {
     }
 
     /// Computes the TP2 GPU-direct chunk schedule without launching any kernel or host sync.
+    /// Supports arbitrary prefill lengths (`1..=8192+` rows) by chunking across 12 MiB ring slots.
     pub fn plan_tp2_allreduce(&self, all: usize, hooks: Tp2Hooks) -> Result<Vec<Tp2ChunkPlan>> {
         check!(self.topology.world == WorldSize::Tp2, "plan_tp2_allreduce called on {:?}", self.topology.world);
-        check!(all > 0 && all <= super::MOST_ROWS * HIDDEN, "TP2 sum of {all} numbers out of bounds");
+        check!(all > 0, "TP2 sum of 0 numbers");
         let mut flags = self.flags()?;
         if hooks.pdl_overlap && all <= 16 * HIDDEN {
             flags |= EARLY_READER;
         }
         let mut plans = Vec::new();
-        for offset in (0..all).step_by(IN_A_SLOT) {
-            let count = IN_A_SLOT.min(all - offset);
+        for offset in (0..all).step_by(TP2_RSAG_MAX_ELEMS) {
+            let count = TP2_RSAG_MAX_ELEMS.min(all - offset);
             let use_rsag_halves = (all as u64) >= TP2_RSAG_MIN_ELEMS && count >= 128;
             let ring_op = if use_rsag_halves { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
             plans.push(Tp2ChunkPlan {

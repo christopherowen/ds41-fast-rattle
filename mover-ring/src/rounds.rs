@@ -671,6 +671,26 @@ mod world_tests {
         // TP4 rejects TP3-only ops, accepts TP4 Wormhole.
         assert!(check_world(WorldSize::Tp4, world_op::QTAIL_ROOT2_BF16, 512, 2, 0).is_none());
         assert!(check_world(WorldSize::Tp4, world_op::WORMHOLE_LOW_M_1HOP_AR, 5120 * 4, 4, 4).is_some());
+
+        // Large TP2 prefill chunks (up to 8192 rows = 41,943,040 floats, plus awkward unaligned remainders)
+        // stepped by `3_145_600` floats MUST always pass `check_world` for RS+AG (`4 * last_len <= HALF`).
+        const TP2_CHUNK: u64 = 3_145_600;
+        for total in [40_960u64, 128 * 5120, 1024 * 5120, 3_145_696, 4096 * 5120, 8192 * 5120] {
+            let mut off = 0;
+            while off < total {
+                let count = TP2_CHUNK.min(total - off);
+                let op = if total >= TP2_RSAG_MIN_ELEMS && count >= 128 {
+                    world_op::RS_F32_AG_BF16_2ROUND
+                } else {
+                    world_op::ALLREDUCE_F32_1HOP
+                };
+                assert!(
+                    check_world(WorldSize::Tp2, op, count, 4, 0).is_some(),
+                    "TP2 chunk failed check_world: total={total} off={off} count={count} op={op}"
+                );
+                off += count;
+            }
+        }
     }
 
     #[test]
