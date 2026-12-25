@@ -527,7 +527,7 @@ impl Ring for LocalIdentity {
     fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
         check!(all.len() == own.len(), "TP1 gather_rows length mismatch: {} != {}", all.len(), own.len());
         if own.cu_deviceptr() != all.cu_deviceptr() {
-            on.copy(all.part(..)?, own.part(..)?)?;
+            on.copy::<u16>(all.part::<u16>(..)?, own.part::<u16>(..)?)?;
         }
         Ok(())
     }
@@ -540,7 +540,7 @@ impl Ring for LocalIdentity {
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len() == own.len(), "TP1 gather_from length mismatch: {} != {}", all.len(), own.len());
         if own.cu_deviceptr() != all.cu_deviceptr() {
-            on.copy(all.part(..)?, own.part(..)?)?;
+            on.copy::<u8>(all.part::<u8>(..)?, own.part::<u8>(..)?)?;
         }
         Ok(())
     }
@@ -560,7 +560,7 @@ impl Ring for LocalIdentity {
     fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
         check!(from.len() == to.len(), "TP1 swap length mismatch: {} != {}", from.len(), to.len());
         if from.cu_deviceptr() != to.cu_deviceptr() {
-            on.copy(to.part(..)?, from.part(..)?)?;
+            on.copy::<u8>(to.part::<u8>(..)?, from.part::<u8>(..)?)?;
         }
         Ok(())
     }
