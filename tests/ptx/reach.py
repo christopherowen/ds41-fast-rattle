@@ -77,6 +77,11 @@ def places(rust, call, buffers):
 
 def at_the_edge(module, crate, movers):
     """Lets the tests of the experts use the last ones: as many active experts as the rows can have, and the last six of all."""
+    if hasattr(module, 'packed_rows'):
+        rows_of = module.packed_rows
+        def exactly(*given, **more): coded, at = rows_of(*given, **more); return coded[:-8].copy(), at
+        module.packed_rows = exactly
+    if os.environ['EDGE'] == 'coded': return
     if crate == 'prefill':
         old = module.Experts.__init__
         def init(self, rng, m, sizes, kinds=('plain', 'packed', 'odd')): old(self, rng, m, sizes, kinds[:3])
@@ -104,7 +109,7 @@ def at_the_edge(module, crate, movers):
         module.Experts.__init__ = init
         for name, (part, make, how) in ptx.TESTS.items():
             most = max((it[0]['rows'] // 6 for it in movers.get(name, ()) if 'rows' in it[0]), default=0)
-            if most and how.get('cases') and 'm' in how['cases'][0]: how['cases'] = [how['cases'][0] | dict(m=min(most, 66))] + list(how['cases'])
+            if most and 'waves' not in name and how.get('cases') and 'm' in how['cases'][0]: how['cases'] = [how['cases'][0] | dict(m=min(most, 66))] + list(how['cases'])
     if crate == 'draft_body':
         def init(self, rng, n, pool, packed):
             self.b, self.links, self.rng, self.packed = {}, {}, rng, packed; pool = min(3 * n, 128); self.ids = list(range(128 - pool, 128)); order = [int(e) for e in rng.permutation(self.ids)]
@@ -125,7 +130,7 @@ def main():
             elif re.fullmatch(r'-?\d+', args[at]): numbers[name] = int(args[at])
             at += 1 + is_slice
         movers[kernel].setdefault((tuple(grid), tuple(lengths.items()), tuple(numbers.items())), (lengths, numbers, grid))
-    movers = {k: list(v.values()) for k, v in movers.items()}; movers = {k: v[::len(v) // 2000 + 1] for k, v in movers.items()}
+    movers = {k: list(v.values()) for k, v in movers.items()}; movers = {k: v[::len(v) // 2000 + 1] for k, v in movers.items() if k in os.environ.get('KERNELS', k).split()}
     if os.environ.get('EDGE'): at_the_edge(module, crate, movers)
     for name, (part, make, how) in ptx.TESTS.items():
         if only and not any(it in name for it in only): continue
@@ -155,11 +160,11 @@ def main():
         for k, (arg, is_slice) in enumerate(shape(kernel)):
             if not is_slice or not size(kernel, k): continue
             flat = sum(1 + s for _, s in shape(kernel)[:k]); left = CHECKS.get(kernel, {}).get(str(flat + 1), {}); mark = 'DATA' if any('m' in it for it in left) else '    ' if left else 'free'
-            best = collections.Counter(); why = {}; known = {}; tests = 0; full = 0
+            best = collections.Counter(); why = {}; known = {}; tests = 0; full = 0; others = False
             for name, case, row, reach in seen[kernel]:
                 sig = signature(row)
                 if sig not in known:
-                    same = [r for r in movers[kernel] if signature(r) == sig]; known[sig] = (formulas(same, arg) if same else None, same)
+                    same = [r for r in movers[kernel] if signature(r) == sig]; others |= not same; same = same or [r for r in movers[kernel] if r[0][arg]]; known[sig] = (formulas(same, arg) if same else None, same)
                 of, same = known[sig]
                 if of is None or not row[0][arg]: continue
                 tests += 1; feats = features(row); full += reach[arg] == row[0][arg]
@@ -172,5 +177,5 @@ def main():
             if not tests: continue
             fits = [f for f, n in best.items() if n == tests]; plain = [f for f in fits if f != '1' and not f.startswith('grid')]
             kind = 'ok   ' if plain else 'const' if fits else 'SHORT' if 'no formula' not in why else 'none '
-            print(f'{kind} {mark} {kernel}.{arg}: {tests} tests, {full} to its end; {", ".join((plain or fits)[:3]) if fits else str(list(why.items())[:2])[:420]}', flush=True)
-main()
+            print(f'{kind} {mark} {kernel}.{arg}: {tests} tests{' (of another form)' if others else ''}, {full} to its end; {", ".join((plain or fits)[:3]) if fits else str(list(why.items())[:2])[:420]}', flush=True)
+if __name__ == '__main__': main()
