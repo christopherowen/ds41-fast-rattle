@@ -1,9 +1,9 @@
 # Bugs found in ds41-fast
 
 What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
-entries 1 to 14, and of `d29e908` from 15 on. All entries were compared with v0.16.0 (`6517c77`) by reading, on 2026-12-23. It
-fixes 1 and 3 to 13, and most of that is in `f3b6f71`. Add an entry when you find something, and say how you know. When upstream
-fixes one, name the commit here and keep the entry. Kernels that nothing launches have
+entries 1 to 14, and of `d29e908` from 15 on. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25.
+v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
+all in `d103d5d`. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
@@ -26,28 +26,28 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely | Fixed in v0.16.0 |
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time | Fixed in v0.16.0 |
 | 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user | Yes, with sparknet, when a command has 113 to 9,101 rows | Fixed in v0.16.0 |
-| 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built | Open |
-| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` | Open |
-| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error | Open |
-| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync | Open |
-| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file | Open |
-| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` | Open |
-| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up | Open |
-| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring | Open |
-| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time | Open |
-| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank | Open |
-| 24 | [The drafter's head ignores the scale of each draft](#24-the-drafters-head-ignores-the-scale-of-each-draft) | Worse drafts, never wrong | Read | Only with `DS41_DSPARK_FAST_P17F=0` | Open |
-| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error, or a layer of a long prompt gets wrong numbers | Read. The compilers 13.5.79 and 13.0.88 place them well | No, as long as the compiler places them so | Open |
-| 26 | [A merge whose result isn't a token gives other bytes](#26-a-merge-whose-result-isnt-a-token-gives-other-bytes) | Wrong tokens | Read | Only with an odd `tokenizer.json` | Open |
-| 27 | [An image in a reminder is refused for the wrong reason](#27-an-image-in-a-reminder-is-refused-for-the-wrong-reason) | A confusing message | Read | Yes | Open |
-| 28 | [A search for keys can read a counter too late](#28-a-search-for-keys-can-read-a-counter-too-late) | A row looks at the wrong keys, without an error | Confirmed: the race detector reports it, and one order of the threads gives wrong keys. Nobody has seen it on a GPU | Yes, when one pass has rows of several prompts | Open |
-| 29 | [The merge of a split search counts wrong](#29-the-merge-of-a-split-search-counts-wrong) | As in 28 | Confirmed in an interpreter: wrong keys | Only with `DS41_LONGCTX_OPT=0` | Open |
-| 30 | [The same broken call is failed or incomplete](#30-the-same-broken-call-is-failed-or-incomplete) | `/v1/responses` gives another status and another error | Confirmed | Yes | Open |
-| 31 | [A small JPEG stops the server](#31-a-small-jpeg-stops-the-server) | The process ends, with all its requests | Confirmed | Yes, for anybody who may send an image | Open |
-| 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Open |
-| 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
+| 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built | Fixed in v0.18.0 |
+| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` | Fixed in v0.18.0 |
+| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error | Fixed in v0.18.0 |
+| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync | Fixed in v0.18.0 |
+| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file | Fixed in v0.18.0 |
+| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` | Fixed in v0.18.0 |
+| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up | Fixed in v0.18.0 |
+| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring | Mostly fixed in v0.18.0 |
+| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time | Fixed in v0.18.0 |
+| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank | Fixed in v0.18.0 |
+| 24 | [The drafter's head ignores the scale of each draft](#24-the-drafters-head-ignores-the-scale-of-each-draft) | Worse drafts, never wrong | Read | Only with `DS41_DSPARK_FAST_P17F=0` | Fixed in v0.18.0 |
+| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error, or a layer of a long prompt gets wrong numbers | Read. The compilers 13.5.79 and 13.0.88 place them well | No, as long as the compiler places them so | Open. v0.18.0 fixes two kernels and a part of three more |
+| 26 | [A merge whose result isn't a token gives other bytes](#26-a-merge-whose-result-isnt-a-token-gives-other-bytes) | Wrong tokens | Read | Only with an odd `tokenizer.json` | Fixed in v0.18.0 |
+| 27 | [An image in a reminder is refused for the wrong reason](#27-an-image-in-a-reminder-is-refused-for-the-wrong-reason) | A confusing message | Read | Yes | Fixed in v0.18.0 |
+| 28 | [A search for keys can read a counter too late](#28-a-search-for-keys-can-read-a-counter-too-late) | A row looks at the wrong keys, without an error | Confirmed: the race detector reports it, and one order of the threads gives wrong keys. Nobody has seen it on a GPU | Yes, when one pass has rows of several prompts | Fixed in v0.18.0 |
+| 29 | [The merge of a split search counts wrong](#29-the-merge-of-a-split-search-counts-wrong) | As in 28 | Confirmed in an interpreter: wrong keys | Only with `DS41_LONGCTX_OPT=0` | Fixed in v0.18.0 |
+| 30 | [The same broken call is failed or incomplete](#30-the-same-broken-call-is-failed-or-incomplete) | `/v1/responses` gives another status and another error | Confirmed | Yes | Fixed in v0.18.0 |
+| 31 | [A small JPEG stops the server](#31-a-small-jpeg-stops-the-server) | The process ends, with all its requests | Confirmed | Yes, for anybody who may send an image | Fixed in v0.18.0 |
+| 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Fixed in v0.18.0 |
+| 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Fixed in v0.18.0 |
 | 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
-| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
+| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | Eight fixed, the others open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
 | 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
@@ -221,6 +221,8 @@ lane can read the new one. Only lane 0 uses `w_norm`, and it reads before it wri
 
 A fix: only lane 0 reads the sum.
 
+**Fixed** in `d103d5d` (v0.18.0), in this way.
+
 ## 15. A dropped conversation is erased while it still counts
 
 `include/ds41_nvme_kv_tier.hpp:516`, `sweep`. It first clears the entries of dropped conversations, and then erases their
@@ -234,6 +236,8 @@ A restore notices, because the checksums are wrong. So the cost is a restore tha
 Found by the crash test of `shelf`, and shown with the original's `CrashHook`: one conversation in the file, 3 of 3 blocks zeros.
 A fix: clear the entries again before each 64 blocks.
 
+**Fixed** in `d103d5d` (v0.18.0), in this way. If one is dropped after that, the sweep begins again before it erases anything.
+
 ## 16. An entry that can't be read counts as free
 
 `include/ds41_nvme_kv_store.hpp:761`, `load`. When a sector of the directory can't be read, it goes on with the next one.
@@ -241,6 +245,8 @@ The place then counts as empty, and so do the blocks of its conversation, which 
 later start, its entry is valid and names blocks with another conversation's data. The checksums notice that at a restore.
 
 A fix: write zeros there before the place or its blocks are used again. `shelf` does that.
+
+**Fixed** in `d103d5d` (v0.18.0). It writes zeros there when it opens the file, and refuses the file if it can't.
 
 ## 17. A failed sync forgets which entries to clear
 
@@ -250,6 +256,8 @@ nothing remembers that, and the blocks are erased or used again later. A crash t
 
 A fix: forget them only after the sync.
 
+**Fixed** in `d103d5d` (v0.18.0). An entry is only forgotten after a sync that began after its zeros were written.
+
 ## 18. A failed wipe leaves data that nothing erases
 
 `include/ds41_nvme_kv_store.hpp:580`, `wipe`. It first clears what it knows of the file in memory, also which blocks have data.
@@ -257,6 +265,8 @@ Then it reads the superblock and formats the file. If either fails, the blocks s
 until another wipe works.
 
 A fix: clear the memory at the end, and leave all blocks marked until then.
+
+**Fixed** in `d103d5d` (v0.18.0), in this way.
 
 ## 19. The search on the disk ignores short continuations
 
@@ -266,6 +276,8 @@ conversation with at most 1024 rows after its checkpoint seems not to help, and 
 function rates the parked slots, so a restore may also happen that wasn't needed.
 
 Found by the comparison of `recall`. A fix: pass the setting on.
+
+**Fixed** in `d103d5d` (v0.18.0), for the search and for the parked slots.
 
 ## 20. A rank that stops during the setup leaves the others waiting
 
@@ -277,6 +289,8 @@ Found when one call failed in one rank: of 28 rings with the original's code, 13
 
 A fix: a time limit for the whole setup. `mover-ring` has 180 seconds.
 
+**Fixed** in `d103d5d` (v0.18.0), with 180 seconds for the whole setup, or `DS41_RDMA_SETUP_TIMEOUT_MS`.
+
 ## 21. Two faults of the ring make a third
 
 `src/gpu_direct_ring.cpp:2106` puts a fault into the ring's word with `ring_host_or_release_u32`, which is a bitwise OR. But the
@@ -284,6 +298,11 @@ codes are the numbers 1 to 5 (`include/ds41_gpu_direct_ring.hpp:398`) and not bi
 which is no code, and a failed transport (3) after a shutdown (4) does too.
 
 It still isn't 0, so everybody stops as they should. Only the reason is wrong. A fix: keep the first code.
+
+**Mostly fixed** in `d103d5d` (v0.18.0): the ring's own code keeps the first one. Ten places still use the OR:
+`include/ds41_cdfp16_ring_cuda.cuh:723` and `:809`, `include/ds41_pdl_fused_epilogue.cuh:1530`, `include/ds41_ring4_paired_rs.hpp:197`,
+`include/ds41_tp3_qtail.cuh:111`, `include/ds41_vision_roce_bcast.hpp:477`, `include/ds41_wormhole_roce.cuh:817`, and
+`include/ds41_wormhole_roce.hpp:960`, `:1000` and `:1491`.
 
 ## 22. Reads that hang are never cancelled
 
@@ -298,12 +317,16 @@ the call that is meant to cancel it.
 A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a macro, and take back what the kernel hasn't taken first.
 `mover-disk` does that.
 
+**Fixed** in `d103d5d` (v0.18.0), both the condition and the second bug.
+
 ## 23. A bad score in an image leaves old values
 
 `flash_attn_noncausal_d64_kernel` (`vision/ds41_vision_kernels.cu:452`) writes a row of its result only if the sum of the
 weights is above zero. If a score is infinite or no number, the sum isn't a number, and the row keeps what an earlier layer
 left in the buffer. Then the image goes on with numbers that look fine. The kernel for images on several ranks had the same
 fault: it writes zeros there now, and a comment says why (`:526`). The fix is the same.
+
+**Fixed** in `d103d5d` (v0.18.0).
 
 ## 24. The drafter's head ignores the scale of each draft
 
@@ -315,6 +338,8 @@ have the same fault.
 
 This path runs only with `DS41_DSPARK_FAST_P17F=0`, and wrong scales make worse drafts, not wrong answers. The port leaves
 the argument out. A fix: `sm_mscale`, as in the kernel for the best token.
+
+**Fixed** in `d103d5d` (v0.18.0), in this way. The kernels that nothing launches still have it (`:3152`, `:3199`, `:3732`, `:3823`).
 
 ## 25. Shared arrays may be misaligned
 
@@ -356,6 +381,9 @@ them. Nobody has seen one fail on a GPU, or tried to.
 
 A fix: `alignas(16)` for the arrays, and `alignas(1024)` for the memory of the boxes, which the port has.
 
+**Partly fixed** in `d103d5d` (v0.18.0): `sm_val` and `sm_sc`, and `sm_x`, `sm_emk`, `sm_tbn`, `sm_u`, `sm_h` and `sm_rh` of the causal
+refiner have `alignas(16)` now. The other rows are as they were, also `sm_yn`, `sm_m0` and `sm_m1` of the refiner.
+
 ## 26. A merge whose result isn't a token gives other bytes
 
 If two parts merge into something that the vocabulary lacks, `front/src/tokenizer1214.rs:485` keeps the bytes of its spelling
@@ -367,11 +395,15 @@ that text before them misleads it.
 
 The port refuses such a vocabulary when it starts.
 
+**Fixed** in `d103d5d` (v0.18.0) for the bytes. The two other things are as they were.
+
 ## 27. An image in a reminder is refused for the wrong reason
 
 `front/src/main.rs:1038` refuses images in system, developer and assistant messages, but not in `latest_reminder`. There the
 prompt leaves the image out (`front/src/encoding1214.rs:355`), while it still counts. So the request fails later with `image
 placeholder count (0) does not match decoded images (1)`. A fix: add the role to the list.
+
+**Fixed** in `d103d5d` (v0.18.0), in this way.
 
 ## 28. A search for keys can read a counter too late
 
@@ -394,6 +426,8 @@ rare. But nothing would notice it: the answer is just a bit worse.
 `lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel` had the same fault, and upstream has fixed it there (`:6143`), with a comment that says why. The fix is
 the same: decide with `__syncthreads_or`, and put a barrier after the last read of the counter.
 
+**Fixed** in `d103d5d` (v0.18.0). The first two decide with `__syncthreads_or`, and all three have a barrier after the last read.
+
 ## 29. The merge of a split search counts wrong
 
 `rt_csa2_indexer_split_merge_kernel` (`src/runtime/10_csa2_indexer.cuh:705`) joins the best keys of several parts. Before it takes a part, each
@@ -405,6 +439,8 @@ got wrong keys, and the same search in one part agrees with the port. It runs on
 
 A fix: read the counter once behind a barrier, and put another barrier before anybody counts.
 
+**Fixed** in `d103d5d` (v0.18.0), in this way.
+
 ## 30. The same broken call is failed or incomplete
 
 `front/src/responses.rs:1142`, `generate`. It looks for a broken tool call after each batch of tokens. If the call breaks in the same batch in
@@ -413,6 +449,8 @@ malformed tool call`. How many tokens come at once depends on the drafts and on 
 
 Found by the comparison of `answers`, which cuts the same answers into different batches. A fix: say `failed` for a broken call in both
 cases, or look at the tokens one by one.
+
+**Fixed** in `d103d5d` (v0.18.0). It looks at the tokens one by one, and a broken call is `failed`.
 
 ## 31. A small JPEG stops the server
 
@@ -425,11 +463,15 @@ A JPEG of about 700 bytes does it (exit code 134). No real encoder writes such a
 the most urgent one of this list. A fix: `-DNDEBUG` in `front/build.rs`, and `return -1` where the assertion is. The port refuses such a
 table, and decodes in a process of its own.
 
+**Fixed** in `d103d5d` (v0.18.0), in this way. It also refuses such a table.
+
 ## 32. Some images are decoded with old memory
 
 `front/img/vendor/stb_image.h:5109`, `stbi__parse_png_file`. `palette[1024]` is on the stack and isn't cleared. If a PNG has a color whose number is past
 the end of its palette, `stbi__expand_png_palette` (`:4985`) takes what was there before. Two runs gave different pixels, with
 addresses of the stack among them. So the same image can give different answers. A fix: `palette[1024] = {0}`. The port takes black.
+
+**Fixed** in `d103d5d` (v0.18.0), in this way. The transparent color of a PNG had the same fault, and is cleared too.
 
 ## 33. A PNG can keep a decoder busy for minutes
 
@@ -437,6 +479,8 @@ addresses of the stack among them. So the same image can give different answers.
 block is empty. A PNG of 18 MiB, the largest that is accepted, has room for 15 million of those. It took 127.6 s on a busy host, and 0.36 s in
 the port, which makes the tables once. Meanwhile it holds one of the two permits to decode (`front/src/vision.rs:23`), so two such images
 hold up all others.
+
+**Fixed** in `d103d5d` (v0.18.0). The tables are made once for each stream.
 
 ## 34. Tools in a developer message vanish
 
@@ -454,12 +498,12 @@ Most of these were found by reading. The first could affect answers even with th
 | Where | What |
 |---|---|
 | `pack/pack_model_1214.py:339-342`, `src/engine/14_c_api.cuh:840-844`, `include/ds41_startup_agree.hpp:470` | **Confirmed for the startup comparison.** A stale rank pack passes if the checkpoints have the same index and tensor count. Only those two inputs enter the pack comparison. Packed `norm.weight` twice with the same index, once with ones and once with twos. Both passed the loader's checksums. With the other fields fixed, `verify_cluster_agreement` accepted replacing rank 1 with the second pack. A newline added to the index made it refuse. A full run on mixed weights wasn't tried. Comparing the local tensor table with the common manifest catches the substitution, as do the checksums after copying |
-| `src/runtime/34_eagle3.cuh:590` | Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
-| `include/ds41_nvme_kv_store.hpp:570` | `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
+| `src/runtime/34_eagle3.cuh:590` | **Fixed** in `d103d5d` (v0.18.0). Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
+| `include/ds41_nvme_kv_store.hpp:570` | **Fixed** in `d103d5d` (v0.18.0). `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
 | `include/ds41_dspark_b3_adapter.hpp:82` | `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
-| `include/ds41_dspark_svd_head.cuh:706` | Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
+| `include/ds41_dspark_svd_head.cuh:706` | **Fixed** in `d103d5d` (v0.18.0). Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
 | `include/ds41_dspark_diet_cuda.cuh:1153` | **Fixed** in `f3b6f71` (v0.16.0), as 8. The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
-| `include/ds41_dspark_diet_cuda.cuh:1418` | Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
+| `include/ds41_dspark_diet_cuda.cuh:1418` | **Fixed** in `d103d5d` (v0.18.0). Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
 | `front/src/main.rs:8057` | Without `--tokenizer`, the server also starts with real weights, on a built-in vocabulary, and says so in one line. No byte has the number there that it has in DeepSeek's file, and `</think>` is 128799, which is `<｜System｜>` in the file. The model gets a prompt without sense |
 | `include/ds41_kv_database.hpp:1505` | `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
 | `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
@@ -467,14 +511,14 @@ Most of these were found by reading. The first could affect answers even with th
 | `front/src/pace.rs:189` | `deadline_us` counts a pause before each token that waits, but the first token of an answer goes out at once. Until it has, the engine believes that it has up to 0.9 of the gap more time than it has, 225 ms by default. That lasts only until the thread that sends has woken up |
 | `include/ds41_nvme_kv_store.hpp:319` | `reserve` evicts one conversation after another until the new one fits. If conversations that are still being written hold the space, it evicts all and then says no. Only with `DS41_NVME_KV`, and a small file |
 | `include/ds41_nvme_kv_tier.hpp:727` | One read that takes longer than `DS41_NVME_KV_DEADLINE_MS` (2.5 s) turns reading off until the next start, also if the disk answers later. The code means to do that, but nothing in the log says that it is for good |
-| `src/engine/10b_nvme_kv.cuh:588` | A rank compares its record with rank 0's before a restore, but not `strict_chunk` and `strict_frozen`, which are sent as well. A difference would go unnoticed |
+| `src/engine/10b_nvme_kv.cuh:588` | **Fixed** in `d103d5d` (v0.18.0). A rank compares its record with rank 0's before a restore, but not `strict_chunk` and `strict_frozen`, which are sent as well. A difference would go unnoticed |
 | `src/engine/06_cluster_mesh.cuh:1784` | `hypercube_allgather_compact_268b` checks how many rows came, and that each number is in range. If a row came twice in place of another, the other would keep old bytes. It takes a rank that sends nonsense |
 | `include/ds41_engram_uring.hpp:1218` | The test read at the start counts every answer as one of its own. It runs before any other read, so it can't meet a foreign one today |
-| `src/runtime/34_eagle3.cuh:401` | The stride of the features is the smaller one of what the file says and what the engine has. If they differ, the rows are read at the wrong places, where an error would be better. Only with `DS41_EAGLE3_PATH` |
+| `src/runtime/34_eagle3.cuh:401` | **Fixed** in `d103d5d` (v0.18.0): it refuses such a file. The stride of the features is the smaller one of what the file says and what the engine has. If they differ, the rows are read at the wrong places, where an error would be better. Only with `DS41_EAGLE3_PATH` |
 | `include/ds41_csa2_longctx.cuh:3549` | The comment says that this sum has the same bits as the one of `lctx_csa2_flash_split_merge_kernel`. The compiler fuses a product into it here and not there, so the last bit can differ. Only with `DS41_ATTN_SERIAL3_M16` |
 | `include/ds41_prefill_attn_opt.cuh:214`, `:587` | If N isn't a multiple of 128, threads of the first one wait for each other for ever. If it isn't one of 64, the second one writes past the end. The shapes of this model are multiples |
 | `include/ds41_prefill_opt.cuh:528`, `include/ds41_prefill_superbatch.cuh:1043` | If cuBLASLt offers no plan without a split K, a prefill takes another way without a word. So a new cuBLASLt could make it slower, or change last bits, and the log wouldn't show it. The port refuses to start |
-| `include/ds41_oco_sam_hfd.hpp:8`, `:166`, `:175` | The comments say that `DS41_OCO_GUMBEL_CAL` and `DS41_OCO_LOGIT_TEMP` are on by default. They are off (`:196`) |
+| `include/ds41_oco_sam_hfd.hpp:8`, `:166`, `:175` | **Fixed** in `d103d5d` (v0.18.0). The comments say that `DS41_OCO_GUMBEL_CAL` and `DS41_OCO_LOGIT_TEMP` are on by default. They are off (`:196`) |
 | `front/src/main.rs:7639`, `:7651`, `:7487`, `:7563` | **Confirmed** by a comparison. Whether a request passes depends on how the network cut it. The check of the size also counts bytes after the request's end, and the limits for the lines between chunks only apply while the end of the line is missing. So a request just below 32 MiB is sometimes refused with 413 |
 | `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
 | `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
@@ -482,7 +526,7 @@ Most of these were found by reading. The first could affect answers even with th
 | `src/engine/04_net_helpers.cuh:28` | The port in the list of ranks is read with `atoi`, so `29610abc` counts as 29610. A comma at the end of the list is ignored too |
 | `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
-| `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
+| `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.18.0 has the same. The port leaves these two parts out |
 | `front/src/main.rs:423` | **Confirmed** by running it beside Python 3.12. `python_number` takes its digits from Rust's `{:e}`. If a float is as near to one shortest text as to the other, Rust takes the upper one, and Python the one with an even last digit. Of 20,003 such numbers, 10,054 differed, all of those where the lower text ends with an even digit. So `268932996858768.125` becomes `268932996858768.13`, and `json.dumps` writes `.12`. It takes a number with at least 16 digits. By reading, such a number gets into the prompt from the arguments of an earlier call (`:853`), the schema of a tool (`:926`) or a `response_format` (`:1062`). There the model reads another last digit than from DeepSeek's template, which uses `tojson`. The port does the same for now |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With thousands of both in one request that takes long. **Confirmed** by `tests/stall_diff.rs`: a request of 1 MB with 8,594 calls, and their answers in another order, took 7.5 s on a busy host. The time grows with the square of the number. The port did the same at first, and now takes 0.11 s |
 | `front/src/responses.rs:815`, `:1049` | If the model writes the argument `input` of a custom tool twice, the pieces of the stream are those of the first one, and `done` and the finished call have the last one. A client that puts the pieces together calls the tool with something else than one that waits |
@@ -582,7 +626,7 @@ for these, at `6ada186`:
   others write the next codes to the same place.
 - `include/ds41_router_l2_prefetch_cuda.cuh:660`: for one row with up to 32 experts to choose from, six lanes write the chosen ones and
   their weights to shared memory, in the order of their numbers. Then each lane reads one that another may have written, without any
-  barrier. In v0.16.0 it's the same.
+  barrier. In v0.18.0 it's the same.
 - `include/ds41_pb_cert_bv_cuda.cuh:488` and `:595`: each lane writes minus infinity for a row, and the first one later writes the bounds of
   all of them. If the two changed places, the row would seem to need no closer look. Only with `DS41_PB_CERT_BV`.
 - The kernels that wait for the ring read `fault_cached` in all lanes, and the first one writes it after a vote
