@@ -51,8 +51,8 @@ impl Others {
         self.copies.extend_from_copies(copies);
     }
 
-    /// Whether a copy that is still to be made reads or writes a page of this slab, if a slab has `size` pages. Then the
-    /// slab has to keep its memory, even if no slot has one of its pages any more.
+    /// Whether a copy that is still to be made reads or writes a page of this slab, if a slab has `size` pages. Then
+    /// the slab has to keep its memory, even if no slot has one of its pages any more.
     #[total]
     pub fn owes(&self, slab: u32, size: u32) -> bool
         requires some { 0 < size }

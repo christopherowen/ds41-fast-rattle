@@ -136,7 +136,7 @@ says. So `drive` has to show four things, and these are its contract:
 - The rows, tokens and pages of a `Run` are exactly the parts of the pass that `serve` planned, and the answer to it gives
   each part its own tokens.
 - Copies of pages go out with the first pass after the change that needs them, before anything writes there. The mover
-  makes them one after another, so one may read what another has written.
+  makes them one after another, so one may read what another has written. Until then their slabs keep their memory.
 - It never waits for an event that can't come: while any request is left, there is an order on its way.
 
 ## What a request begins with
@@ -262,6 +262,23 @@ rank refuses that, parked slots go, the oldest first. If that isn't enough, the 
 nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
 left. `drive` looks for those at most twice a second. While requests run, it takes some only once between two turns, since a
 request that waits would ask for them again, and nobody would get a token for as long as that goes on.
+
+A copy of a page waits for the next pass, and by then nobody may use the page that it reads: the slot that had it may
+have been reset. The page may even belong to another request already, or be where one of its own copies goes. That
+does no harm. Only a pass writes to pages, every pass makes all copies before anything else, and it makes them in the
+order in which they came to be owed. `lead/specs/Owed.antt` says what that comes to: once the copies are made, each
+slot has what `serve` counts on. `Others::copy` keeps that promise when a request adds its own.
+
+One thing would break it: a slab that loses its memory while a copy has yet to read a page of it, or to write one. The
+mover refuses to copy a page without memory. But if the slab got memory again before the pass, nobody would notice,
+and the request would go on from pages with anything in them. So `shrink` leaves such slabs alone (`Others::owes`),
+and its contract says that every slot still gets what it must, whatever the pages of the slabs that it takes hold
+afterwards. A copy also runs if its request was cancelled meanwhile: a later copy may read what it writes.
+
+Not proved yet: that the pages of a copy that waits have memory when it is made. `shrink` never takes it, and the pool
+gives out no page without it, but `drive`'s contracts don't carry that from one event to the next. `stage` looks at it
+before each `Run` goes out, and `tests/drive_check.cpp` has a mover that refuses a copy from a slab that lost its
+memory since the last pass, also if it has some again.
 
 ## The HTTP side
 

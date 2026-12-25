@@ -247,7 +247,8 @@ impl Books {
     /// just been given, and then `admit` asks for it again. If the movers take long for that, it would be time for the
     /// next look before anybody gets a token, and so on for ever. In ds41-fast each step has a pass.
     ///
-    /// A slab also stays if a copy that waits for the next pass needs one of its pages. In ds41-fast none waits.
+    /// A slab also stays if a copy that waits for the next pass needs one of its pages. In ds41-fast none waits:
+    /// `kv_copy_page` puts each on the GPU's stream at once.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }

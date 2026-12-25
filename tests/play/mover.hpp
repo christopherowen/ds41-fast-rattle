@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -349,6 +350,7 @@ private:
     u32 most_ = 0, slab_ = 1, words_ = 2, image_ = 0, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
     u32 pass_ = 0, running_ = 0;  // passes until now, and the one that runs, or 0
     std::vector<std::unique_ptr<Page>> pages_;
+    std::set<u32> lost_;  // the slabs that lost their memory after the last pass
     std::array<Slot, kSlots> slots_;
     std::map<u32, Kept> kept_;
     struct Branch { u32 slot, depth, length; };
@@ -422,6 +424,7 @@ private:
         for (u32 slab : some_slabs(from, true)) {
             --mapped_;
             for (u32 at = slab * slab_; at < end_of(slab); ++at) pages_[at] = nullptr;
+            lost_.insert(slab);
         }
     }
     Page &page(u32 number, const char *what) {
@@ -826,6 +829,9 @@ private:
         ++passes;
         for (const auto &[of, to] : work.copies) {
             PLAY_NEED(of != to, "a copy of page %u to itself", of);
+            // What was in such a page is gone, even if its slab has memory again. The real mover can't see that.
+            PLAY_NEED(lost_.count(of / slab_) == 0,
+                "a copy of page %u, whose slab has lost its memory since the last pass", of);
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
@@ -836,6 +842,7 @@ private:
             }
             next = old;
         }
+        lost_.clear();
         for (const Part &part : work.parts) slots_[part.slot].tables = part.tables;
         if (breaker_ && breaker_->kind == "entry") change_an_entry(work);
         // The parts run in any order, but a branch needs rows of its slot.

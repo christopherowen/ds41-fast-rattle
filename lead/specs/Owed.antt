@@ -1,18 +1,22 @@
--- What the pages hold while copies are still to be made. A slot that begins with another one's pages gets some of them
--- as copies, and the mover makes these at the start of the next pass. `serve` counts on them from the moment when the
--- request comes in. So there are two contents: `real`, that of the memory now, and `later`, that after the copies. Every
--- slot is right with `later`. Start at `Owes`. The theorems are `owes-more` and `owes-lost`.
+-- What the pages hold while copies are still to be made. A slot that begins with another one's pages gets some of
+-- them as copies, and the mover makes these at the start of the next pass. `serve` counts on them from the moment when
+-- the request comes in. So there are two contents: `real`, that of the memory now, and `later`, that after the copies.
+-- Every slot is right with `later`. Start at `Owes`. The theorems are `owes-more` and `owes-lost`.
 --
--- The page that a copy reads may be in no slot any more, and it may even belong to another request already, which has it
--- as a new page or as the target of a copy of its own. That is right for two reasons. Only a pass writes to pages, and
--- every pass makes all copies first. And the copies run in the order in which they came to be owed.
+-- The page that a copy reads may be in no slot any more, and it may even belong to another request already, which has
+-- it as a new page or as the target of a copy of its own. That is right for two reasons. Only a pass writes to pages,
+-- and every pass makes all copies first. And the copies run in the order in which they came to be owed.
 
 from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.admit.specs.Memory use Gets
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs use slab_of, uses
 from Rattle.pool.specs.Cells use Cells, Made
 from Rattle.pool.specs.Slots use Clean, Listed
 from Rattle.pool.types use Copied
+from Rattle.serve.specs use Submitted
+from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from std.Bool use Bool, false, true, ◌||◌
@@ -69,7 +73,8 @@ written-same : {Value : Type 0} (copy : Copied) {cells cells' : Cells Value}
     → (page entry : ℕ) → written copy cells' page entry ≡ written copy cells page entry
 written-same copy {cells} {cells'} same page entry = on (eqb page copy.to)
   where
-    on : (test : Bool) → cond test (cells' copy.from entry) (cells' page entry) ≡ cond test (cells copy.from entry) (cells page entry)
+    on : (test : Bool) → cond test (cells' copy.from entry) (cells' page entry)
+        ≡ cond test (cells copy.from entry) (cells page entry)
     on true = same copy.from entry
     on false = same page entry
 
@@ -98,7 +103,8 @@ fewer-separate separate = record {
 
 -- Whether a copy goes to this page.
 goes-to : (page : ℕ) (copies : List Copied)
-    → ((copy : Copied) × Listed copy copies × (copy.to ≡ page)) ⊎ ((copy : Copied) → Listed copy copies → copy.to ≢ page)
+    → ((copy : Copied) × Listed copy copies × (copy.to ≡ page))
+      ⊎ ((copy : Copied) → Listed copy copies → copy.to ≢ page)
 goes-to _ [] = inr (λ _ none. absurd none)
 goes-to page (copy ∷ rest) = elim (same_or_not copy.to page) [
     | inl same ↦ inl (copy, inl refl, same)
@@ -111,7 +117,8 @@ goes-to page (copy ∷ rest) = elim (same_or_not copy.to page) [
       ]
   ]
 
--- One after another, the copies of a request do what `serve` counts on: each page gets what the other one had before all of them.
+-- One after another, the copies of a request do what `serve` counts on: each page gets what the other one had before
+-- all of them.
 mod _ {Value : Type 0} (copy : Copied) (rest : List Copied) (cells : Cells Value) (separate : Separate (copy ∷ rest))
     (later : Made rest (written copy cells) (in_turn rest (written copy cells))) where
   first-made : (entry : ℕ) → in_turn rest (written copy cells) copy.to entry ≡ cells copy.from entry
@@ -128,7 +135,8 @@ mod _ {Value : Type 0} (copy : Copied) (rest : List Copied) (cells : Cells Value
       → in_turn rest (written copy cells) one.to entry ≡ cells one.from entry
   all-made one there entry = elim there [
       | inl is ↦
-          subst (λ (it : Copied). in_turn rest (written copy cells) it.to entry ≡ cells it.from entry) is (first-made entry)
+          subst (λ (it : Copied). in_turn rest (written copy cells) it.to entry ≡ cells it.from entry) is
+            (first-made entry)
       | inr after ↦ later.made one after entry
           ∙ written-other copy cells one.from entry (separate.apart one copy (inr after) (inl refl))
     ]
@@ -167,15 +175,25 @@ owes-more owed more {real} {later} {later'} separate owes made page entry =
       ∙ ap (λ cells. cells page entry) (sym (turn-more owed more real))
 
 -- The copies that `serve` asks for are such.
-pub clean-separate : {tables : List (List ℕ)} {copies : List Copied} → Clean tables copies → Separate copies
+clean-separate : {tables : List (List ℕ)} {copies : List Copied} → Clean tables copies → Separate copies
 clean-separate {tables} clean = record {
   apart = λ one other here there same.
     absurd (grind only (clean.from_held one here, clean.to_free other there, ap (λ page. uses page tables) same));
   once = clean.once;
 }
 
-pub none-separate : Separate []
+none-separate : Separate []
 none-separate = record { apart = λ _ _ none. absurd none; once = λ _ _ none. absurd none }
+
+gets-separate : (start : Start) {slot : ℕ} {copies : List Copied} {before after : Memory}
+    → Gets start slot copies before after → Separate copies
+gets-separate Start.Cold (_, none, _, _) = subst Separate (sym none) none-separate
+gets-separate (Start.Child _ _ _) (_, _, _, _, clean) = clean-separate clean
+gets-separate (Start.Adopt _ _) (_, none, _, _, _) = subst Separate (sym none) none-separate
+
+pub submitted-separate : {job : Job} {prompt : List ℕ} {choices : List Start} {got : Admitted} {before after : Engine}
+    → Submitted job prompt choices got before after → Separate got.copies
+submitted-separate submitted = gets-separate _ submitted.granted.gets
 
 -- ## Slabs that lose their memory
 
@@ -195,17 +213,20 @@ stays slabs size page {copies} none owed = on (is_in (slab_of page size) slabs) 
 fewer-owed : (slabs : List ℕ) (size : ℕ) {copy : Copied} {rest : List Copied} → NoneOwed slabs size (copy ∷ rest)
     → NoneOwed slabs size rest
 fewer-owed _ size {copy} {rest} none slab there =
-    (neither (eqb (slab_of copy.from size) slab || eqb (slab_of copy.to size) slab) (is_owed slab size rest) (none slab there)).1
+    (neither (eqb (slab_of copy.from size) slab || eqb (slab_of copy.to size) slab) (is_owed slab size rest)
+      (none slab there)).1
 
 turn-lost : {Value : Type 0} (slabs : List ℕ) (size : ℕ) (copies : List Copied) {cells cells' : Cells Value}
-    → NoneOwed slabs size copies → Besides slabs size cells cells' → Besides slabs size (in_turn copies cells) (in_turn copies cells')
+    → NoneOwed slabs size copies → Besides slabs size cells cells'
+    → Besides slabs size (in_turn copies cells) (in_turn copies cells')
 turn-lost _ _ [] _ besides = besides
 turn-lost slabs size (copy ∷ rest) {cells} {cells'} none besides =
     turn-lost slabs size rest (fewer-owed slabs size none) first
   where
     from-stays : is_in (slab_of copy.from size) slabs ≡ false
     from-stays = stays slabs size copy.from {copies = copy ∷ rest} none
-        (ap (λ test. (test || eqb (slab_of copy.to size) (slab_of copy.from size)) || is_owed (slab_of copy.from size) size rest)
+        (ap (λ test. (test || eqb (slab_of copy.to size) (slab_of copy.from size))
+            || is_owed (slab_of copy.from size) size rest)
           {x = eqb (slab_of copy.from size) (slab_of copy.from size)} {y = true} grind)
 
     one-of : (test : Bool) (page entry : ℕ) → is_in (slab_of page size) slabs ≡ false

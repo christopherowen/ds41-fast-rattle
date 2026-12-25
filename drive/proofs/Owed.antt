@@ -1,14 +1,12 @@
--- Copies wait for the next pass. What a request's slot needs of them, and what `shrink` may take meanwhile.
+-- Which slabs `shrink` may take while copies wait for the next pass.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Owed ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.accept.specs use Model
-from Rattle.admit.specs.Memory use Gets
-from Rattle.admit.types use memory-Memory as Memory, memory-Start as Start
 from Rattle.drive.specs use Loses
 from Rattle.lead.specs.Owed use
-    Besides, NoneOwed, Owes, Separate, clean-separate, in_turn, is_in, is_owed, none-separate, owes-lost
+    Besides, NoneOwed, Owes, in_turn, is_in, is_owed, owes-lost
 from Rattle.pool.specs use TakesSlab, slab_of
 from Rattle.pool.specs.Cells use Beside, Cells, Rows
 from Rattle.pool.types use Copied
@@ -20,14 +18,6 @@ from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
--- ## The copies of one request
-
-pub gets-separate : (start : Start) {slot : ℕ} {copies : List Copied} {before after : Memory} → Gets start slot copies before after
-    → Separate copies
-gets-separate Start.Cold (_, none, _, _) = subst Separate (sym none) none-separate
-gets-separate (Start.Child _ _ _) (_, _, _, _, clean) = clean-separate clean
-gets-separate (Start.Adopt _ _) (_, none, _, _, _) = subst Separate (sym none) none-separate
 
 -- ## Slabs that lose their memory
 
@@ -101,5 +91,6 @@ mod _ {owed : List Copied} {gone : List ℕ} {before now after : Engine} (slab :
 pub loses : {owed : List Copied} {gone : List ℕ} {before after : Engine} → SoFar owed gone before after
     → Loses owed gone before after
 loses {owed} {gone} {before} so_far model rows real real' later right owes besides =
-    let (still, same) = owes-lost gone before.memory.slots.pool.backing.slab owed {later = later} so_far.none owes besides in
+    let (still, same) =
+      owes-lost gone before.memory.slots.pool.backing.slab owed {later = later} so_far.none owes besides in
     (in_turn owed real', still, so_far.right model rows later (in_turn owed real') right same)
