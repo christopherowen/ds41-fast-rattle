@@ -183,7 +183,7 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | :--- | :--- | :--- |
 | `passes` | `group_prefill_slices`, byte for byte | 16,000 requests with the x86-64 executable and 2,400 with the ARM64 one under QEMU, all the same |
 | `pool` | `Ds41KvPool` with a simulated GPU | 4.7 million operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
-| `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns and 640,000 page counts, all the same |
+| `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `engram_queue_lookahead::pick`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns, 340,000 choices of the prompt to read ahead for, and 640,000 page counts, all the same |
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `begin` | What `ds41_submit` does before a request has a slot, with `ParkedSlotPrefixManager`, `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor` and the limits on parked slots, and a simulated mover | 480,000 requests in 1.5 million passes. The same, with [some differences on purpose](docs/port.md) |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
@@ -304,20 +304,21 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `slabs` | 15 of 15 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
-| `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
+| `serve` | 81 of 81 | |
+| `order` | 3 of 4 | Those in `next_after`. The other one forgets how many short turns there were. Then the engine only reads less ahead, and `tests/order_diff.cpp` notices |
 | `turn` | 48 of 48, 43 of them by the older rule | |
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 34 of 34 | 21 ran before the slots had their marks |
+| `drive` | 42 of 42 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 9 of 9 | |
 | `lead` | 18 of 18 | |
-| `stage` | 71 of 71 | 64 ran before the slots had their marks |
+| `stage` | 76 of 76 | |
 | `orders` | 48 of 48 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 29 of 29, 27 of them by the older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |

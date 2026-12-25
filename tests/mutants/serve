@@ -28,19 +28,6 @@ self.cancel(slot, false);
         while left > 1 {
             texts.push
 ----
-            jobs.push(None);
-            left -= 1;
-=>
-            left -= 1;
-----
-let end = prompt + most;
-=>
-let end = prompt;
-----
-let choices = self.sensible(choices, text.as_slice());
-=>
-let choices = { let mut all = Vec::new(); all.extend_from_copies(choices); all };
-----
 self.jobs[slot] = Some(Job { id, prompt, end, stop });
 =>
 self.jobs[slot] = Some(Job { id, prompt, end, stop: None });
@@ -52,11 +39,6 @@ Some(Job { id, prompt: 1, end, stop })
 Some(Job { id, prompt, end, stop })
 =>
 Some(Job { id, prompt, end: most, stop })
-----
-        self.texts[slot] = text;
-
-=>
-
 ----
             None => return None,
         };
@@ -77,12 +59,6 @@ Some(Job { id, prompt, end: most, stop })
                 Start::Cold => true,
 =>
                 Start::Cold => false,
-----
-            if fits {
-                left.push(choices[at]);
-            }
-=>
-            left.push(choices[at]);
 ----
 (tokens as usize) < prompt.len()
 =>
@@ -110,10 +86,6 @@ let rows = if want.rows < left { want.rows } else { left };
 =>
 let rows = left;
 ----
-let rows = if want.rows < left { want.rows } else { left };
-=>
-let rows = if want.rows < left && left > 1 { want.rows } else { left };
-----
 let tokens = copy_of(text, from as usize, rows as usize);
 =>
 let tokens = copy_of(text, 0, rows as usize);
@@ -121,14 +93,6 @@ let tokens = copy_of(text, 0, rows as usize);
 let room = (job.end - text.len() as u32 - 1) as usize;
 =>
 let room = (job.end - text.len() as u32) as usize;
-----
-let count = if room < want.drafts.len() { room } else { want.drafts.len() };
-=>
-let count = want.drafts.len();
-----
-let drafts = if rows == left { copy_of(want.drafts.as_slice(), 0, count) } else { Vec::new() };
-=>
-let drafts = copy_of(want.drafts.as_slice(), 0, count);
 ----
 Some(Part { slot, from, tokens, drafts })
 =>
@@ -161,15 +125,6 @@ self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
 =>
 self.memory.advance(part.slot, rows + part.drafts.len() as u32);
 ----
-self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
-=>
-self.memory.advance(part.slot, rows);
-----
-        append(&mut self.texts[slot], step.tokens.as_slice());
-
-=>
-
-----
 append(&mut self.texts[slot], step.tokens.as_slice());
 =>
 append(&mut self.texts[slot], given);
@@ -187,10 +142,6 @@ append(&mut self.texts[slot], given);
 self.memory.finish(part.slot, keep);
 =>
 self.memory.finish(part.slot, false);
-----
-        if let Some(_) = step.reason {
-=>
-        if step.tokens.len() > 1 {
 ----
 Answer { id: job.id, tokens: step.tokens, reason: step.reason }
 =>
@@ -245,19 +196,9 @@ if one.len() < count && other.len() < count {
         self.memory.finish(slot, keep);
         self.jobs[at] = None;
 =>
-        self.jobs[at] = None;
-----
-        self.memory.finish(slot, keep);
-        self.jobs[at] = None;
-=>
         self.memory.finish(slot, keep);
         self.jobs[at] = None;
         self.texts[at] = Vec::new();
-----
-        self.memory.finish(slot, keep);
-        self.jobs[at] = None;
-=>
-        self.memory.finish(slot, keep);
 ----
         if count != job.prompt as usize {
             return None;
@@ -274,11 +215,6 @@ if one.len() < count && other.len() < count {
 =>
         let prompt = copy_of(self.texts[at].as_slice(), 0, count);
         self.cancel(slot, true);
-----
-        self.cancel(slot, false);
-        self.submit(
-=>
-        self.submit(
 ----
 self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
 =>
@@ -300,43 +236,19 @@ self.submit(job.id, prompt, job.end - job.prompt, job.stop, &[])
 =>
         None
 ----
-                self.fail(part.slot, &[]);
-=>
-
-----
-            if is_bad(given) {
-=>
-            if false {
-----
 tokens: Vec::new(), reason: Some(Reason::Fault) };
 =>
 tokens: Vec::new(), reason: None };
 ----
-            self.fail(part.slot, step.tokens.as_slice());
-=>
-
-----
-            self.fail(part.slot, step.tokens.as_slice());
-=>
-            self.fail(part.slot, &[]);
-----
 tokens: step.tokens, reason: Some(Reason::Fault) };
 =>
 tokens: Vec::new(), reason: Some(Reason::Fault) };
-----
-        if let Some(Reason::Fault) = step.reason {
-=>
-        if false {
 ----
         self.cancel(slot, false);
         append
 =>
         self.cancel(slot, true);
         append
-----
-        append(&mut self.texts[slot as usize], tokens);
-=>
-
 ----
         if let None = *first {
             return true;
@@ -378,3 +290,108 @@ Some(Job { id, prompt: text.len() as u32, end, stop })
 =>
         self.memory.evict(slot);
         false
+----
+let end = prompt + most;
+=>
+let end = prompt + 1;
+----
+        self.texts[slot] = text;
+
+=>
+        self.texts[slot] = Vec::new();
+
+----
+            if fits {
+                left.push(choices[at]);
+            }
+=>
+            if fits {
+                left.push(choices[at]);
+            } else {
+                left.push(choices[at]);
+            }
+----
+let rows = if want.rows < left { want.rows } else { left };
+=>
+let rows = if want.rows < left { want.rows + 1 } else { left };
+----
+let count = if room < want.drafts.len() { room } else { want.drafts.len() };
+=>
+let count = if room < want.drafts.len() { want.drafts.len() } else { want.drafts.len() };
+----
+let drafts = if rows == left { copy_of(want.drafts.as_slice(), 0, count) } else { Vec::new() };
+=>
+let drafts = if rows == left { copy_of(want.drafts.as_slice(), 0, count) } else { copy_of(want.drafts.as_slice(), 0, count) };
+----
+self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
+=>
+self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1) / 2);
+----
+        append(&mut self.texts[slot], step.tokens.as_slice());
+
+=>
+        append(&mut self.texts[slot], step.tokens.as_slice());
+        append(&mut self.texts[slot], step.tokens.as_slice());
+
+----
+        if let Some(_) = step.reason {
+=>
+        if let Some(Reason::End) = step.reason {
+----
+            if is_bad(given) {
+=>
+            if is_bad(given) && keep {
+----
+            return Answer { id: job.id, tokens: step.tokens, reason: Some(Reason::Fault) };
+=>
+            if keep {
+                return Answer { id: job.id, tokens: step.tokens, reason: Some(Reason::Fault) };
+            }
+----
+        append(&mut self.texts[slot as usize], tokens);
+=>
+        append(&mut self.texts[slot as usize], tokens);
+        append(&mut self.texts[slot as usize], tokens);
+----
+            jobs.push(None);
+=>
+            jobs.push(None);
+            jobs.push(None);
+----
+let choices = self.sensible(choices, text.as_slice());
+=>
+let given = choices;
+        let choices = self.sensible(choices, text.as_slice());
+        let choices = if choices.len() == 0 { choices } else { let mut all = Vec::new(); all.extend_from_copies(given); all };
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.memory.finish(0, keep);
+        self.jobs[at] = None;
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+        self.jobs[at] = Some(Job { id: 0, prompt: 1, end: 2, stop: None });
+----
+        self.cancel(slot, false);
+        self.submit(
+=>
+        self.cancel(0, false);
+        self.submit(
+----
+                self.fail(part.slot, &[]);
+=>
+                self.fail(part.slot, &[0]);
+----
+            self.fail(part.slot, step.tokens.as_slice());
+=>
+            self.fail(part.slot, step.tokens.as_slice());
+            self.texts[slot] = Vec::new();
+----
+            self.fail(part.slot, step.tokens.as_slice());
+=>
+            self.fail(part.slot, part.tokens.as_slice());
