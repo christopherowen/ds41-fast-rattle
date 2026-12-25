@@ -6,10 +6,12 @@ pub mod draft_head;
 pub mod graphs;
 pub mod head;
 mod moves;
+pub mod paged_decode;
 pub mod pause;
 mod prompt;
 pub(crate) mod states;
 pub use graphs::GraphGate;
+pub use paged_decode::PagedDecode;
 
 use crate::check;
 use crate::device::{Device, Event};
