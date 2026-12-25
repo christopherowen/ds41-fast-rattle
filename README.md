@@ -108,6 +108,10 @@ instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. 
 arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
 research preview that its authors say isn't maintained or audited.
 
+**The claim is about Linux with pages of 64 KiB**, as in NVIDIA's kernels whose names end in `-64k`. A Spark may also run one
+with pages of 4 KiB (`getconf PAGESIZE` says which), as the four of the next section did. The same executable runs there,
+and that is tested, but the proof about its machine code doesn't cover it. The proofs of the Rattle code don't depend on it.
+
 ## On four Sparks
 
 On 25 December 2026 four Sparks at a switch ran this and ds41-fast at `d29e908` one after the other: driver 580.196.07, kernel
@@ -127,7 +131,7 @@ The engine was 47e620e7…, the mover with digests 38dbb8f8…. `tests/digests/a
 - Rows that have [no digest](tests/digests/README.md#what-it-doesnt-see): those of passes with more than one slot, and all but a
   rank's last 128 in a pass.
 - How fast it is. It is slower than ds41-fast without drafts, mostly between two passes, and ds41-fast is faster still with drafts.
-- A ring of cables, more than 8 slots, and hours of work.
+- A ring of cables, more than 8 slots, hours of work, and a kernel with pages of 64 KiB. These four had 4 KiB.
 
 ## What was checked
 
@@ -275,7 +279,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   barrier orders any two accesses that could race. It orders memory at least as strictly as the C++, and waits for the kernel
   before it where the C++ does.
 
-- The ARM64 executables under the kernel that the Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
+- The ARM64 executables under a kernel that Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
   emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
   as another rank. Each gave the same as on x86-64.
 
@@ -321,7 +325,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
-- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with the Sparks' kernel, 7.0.0-1019-nvidia-64k, and
+- The ARM64 engine 4a15a543… (from 075bdf06) ran in an emulated computer with a kernel of the Sparks, 7.0.0-1019-nvidia-64k, and
   its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
 
   | Test | Passed | Failed | Cut off |

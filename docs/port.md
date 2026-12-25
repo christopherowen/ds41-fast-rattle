@@ -396,6 +396,8 @@ five times each, and the least counts:
 - **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
+- **Pages of 4 KiB.** The theorem about whole executables is for Linux with pages of 64 KiB. Many Sparks run a kernel with
+  4 KiB. Nothing there is known to go wrong, but it isn't proved.
 - **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
   for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
