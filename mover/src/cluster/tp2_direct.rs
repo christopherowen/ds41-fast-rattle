@@ -200,9 +200,11 @@ impl Cluster {
         self.ensure_control_world_tp2();
         let flags = self.flags()? | if self.tp2_hooks.pdl_overlap { EARLY_READER } else { 0 };
         self.sends(on, op::SUM_FLOATS, count, 4, None)?;
-        let (Parts { control, state, slab }, own) = (self.parts()?, values.part::<u32>(..)?);
-        launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
-            send_floats_512(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+        {
+            let (Parts { control, state, slab }, own) = (self.parts()?, values.part::<u32>(..)?);
+            launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
+                send_floats_512(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+        }
         if let Some(run) = meanwhile {
             run(on)?;
         }
