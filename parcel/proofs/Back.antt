@@ -1,0 +1,196 @@
+-- Many bytes at once are the same as one after the other, and what is written comes back.
+from RattleGenerated.Prelude use ThisTarget
+mod Back where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.parcel.specs use
+    ComesBack, HasFront, all_fours, all_short, at_stage, bytes_of, close_bytes, close_words, field_bytes, fields_bytes, finished,
+    four, fresh, front_of, is_short, opened, put_word, run, step, with_bytes, with_words
+from Rattle.parcel.types use AtKind, Bytes, Done, Field, InBytes, InCount, InWords, Reader, Words
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
+from native.List use drop, length, length-take, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub run-append : (reader : Reader) (a b : List ℕ) → run reader (a ++ b) ≡ run (run reader a) b
+run-append _ [] _ = refl
+run-append reader (byte ∷ a) b = run-append (step reader byte) a b
+
+-- ## Bytes
+
+-- Fewer than are left.
+pub run-some : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InBytes left → length bytes < left
+    → run reader bytes ≡ at_stage (with_bytes reader bytes) (InBytes (left - length bytes))
+run-some reader left [] is _ = grind only (is, append-nil reader.bytes)
+run-some reader left (byte ∷ rest) is fits =
+    let next : step reader byte ≡ at_stage (with_bytes reader [ byte ]) (InBytes (left - 1)) = grind (is, fits) in
+    ap (λ reader. run reader rest) next
+      ∙ (run-some (at_stage (with_bytes reader [ byte ]) (InBytes (left - 1))) (left - 1) rest refl (omega only fits)
+      ∙ grind (append_assoc reader.bytes [ byte ] rest))
+
+-- All that are left.
+pub run-all : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InBytes left → length bytes ≡ left → 0 < left
+    → run reader bytes ≡ close_bytes (with_bytes reader bytes)
+run-all reader left [] is all some = absurd (omega only (all, some))
+run-all reader left (byte ∷ []) is all _ = grind (is, all)
+run-all reader left (byte ∷ (other ∷ rest)) is all _ =
+    let next : step reader byte ≡ at_stage (with_bytes reader [ byte ]) (InBytes (left - 1)) = grind (is, all) in
+    ap (λ reader. run reader (other ∷ rest)) next
+      ∙ (run-all (at_stage (with_bytes reader [ byte ]) (InBytes (left - 1))) (left - 1) (other ∷ rest) refl
+        (omega only all) (omega only all)
+      ∙ grind (append_assoc reader.bytes [ byte ] (other ∷ rest)))
+
+-- What the reader is after so many of them.
+abbrev pub after : Reader → (left : ℕ) → List ℕ → Reader
+after reader left bytes =
+    cond (eqb (length bytes) left) (close_bytes (with_bytes reader bytes))
+      (at_stage (with_bytes reader bytes) (InBytes (left - length bytes)))
+
+run-up-to : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InBytes left → length bytes ≤ left → 0 < left
+    → run reader bytes ≡ after reader left bytes
+run-up-to reader left bytes is fits some = go (eqb (length bytes) left) refl
+  where
+    go : (all : Bool) → eqb (length bytes) left ≡ all → run reader bytes ≡ after reader left bytes
+    go true all = run-all reader left bytes is (grind only all) some ∙ grind only all
+    go false not_all = run-some reader left bytes is (grind (not_all, fits)) ∙ grind only not_all
+
+pub run-front : (reader : Reader) (left count : ℕ) (bytes : List ℕ) → reader.stage ≡ InBytes left → 0 < left
+    → count ≤ left → count ≤ length bytes
+    → run reader bytes ≡ run (after reader left (take count bytes)) (drop count bytes)
+run-front reader left count bytes is some fits there =
+    ap (run reader) (sym (take-append-drop count bytes))
+      ∙ (run-append reader (take count bytes) (drop count bytes)
+      ∙ ap (λ reader. run reader (drop count bytes))
+          (run-up-to reader left (take count bytes) is (omega only (length-take count bytes, fits)) some))
+
+-- ## Numbers
+
+pub back : (n : ℕ) → (((n / 16777216) * 256 + n / 65536 % 256) * 256 + n / 256 % 256) * 256 + n % 256 ≡ n
+back n = omega
+
+pub run-word : (reader : Reader) (left a b c d : ℕ) (rest : List ℕ) → reader.stage ≡ InWords left 0 0
+    → run reader (a ∷ (b ∷ (c ∷ (d ∷ rest)))) ≡ run (put_word reader left (((a * 256 + b) * 256 + c) * 256 + d)) rest
+run-word reader left a b c d rest is = grind (is)
+
+pub run-count : (reader : Reader) (has_words : Bool) (count : ℕ) (rest : List ℕ) → reader.stage ≡ InCount has_words 0 0
+    → run reader (four count ++ rest) ≡ run (opened reader has_words count) rest
+run-count reader has_words count rest is = grind (is, back count)
+
+-- More words are left after this one.
+put-more : (reader : Reader) (more word : ℕ)
+    → put_word reader (suc (suc more)) word ≡ at_stage (with_words reader [ word ]) (InWords (suc more) 0 0)
+put-more reader more word = grind
+
+no-bytes : (reader : Reader) → opened reader false 0 ≡ close_bytes reader
+no-bytes reader = grind
+
+no-words : (reader : Reader) → opened reader true 0 ≡ close_words reader
+no-words reader = grind
+
+some-bytes : (reader : Reader) (more : ℕ) → opened reader false (suc more) ≡ at_stage reader (InBytes (suc more))
+some-bytes reader more = grind
+
+some-words : (reader : Reader) (more : ℕ) → opened reader true (suc more) ≡ at_stage reader (InWords (suc more) 0 0)
+some-words reader more = grind
+
+run-words : (reader : Reader) (words : List ℕ) (word : ℕ) (rest : List ℕ)
+    → reader.stage ≡ InWords (suc (length words)) 0 0
+    → run reader (all_fours (word ∷ words) ++ rest) ≡ run (close_words (with_words reader (word ∷ words))) rest
+run-words reader [] word rest is =
+    run-word reader 1 (word / 16777216) (word / 65536 % 256) (word / 256 % 256) (word % 256) rest is
+      ∙ ap (λ word. run (put_word reader 1 word) rest) (back word)
+run-words reader (next ∷ words) word rest is =
+    run-word reader (suc (length (next ∷ words))) (word / 16777216) (word / 65536 % 256) (word / 256 % 256) (word % 256)
+        (all_fours (next ∷ words) ++ rest) is
+      ∙ (ap (λ word. run (put_word reader (suc (length (next ∷ words))) word) (all_fours (next ∷ words) ++ rest)) (back word)
+      ∙ (ap (λ reader. run reader (all_fours (next ∷ words) ++ rest)) (put-more reader (length words) word)
+      ∙ (run-words (at_stage (with_words reader [ word ]) (InWords (length (next ∷ words)) 0 0)) words next rest refl
+      ∙ ap (λ words. run (record { stage = AtKind; fields = reader.fields ++ [ Words words ]; bytes = reader.bytes; words = []; }) rest)
+          (append_assoc reader.words [ word ] (next ∷ words)))))
+
+-- ## Fields
+
+abbrev between : List Field → Reader
+between fields = record { stage = AtKind; fields = fields; bytes = []; words = []; }
+
+run-field : (fields : List Field) (field : Field) (rest : List ℕ)
+    → run (between fields) (field_bytes field ++ rest) ≡ run (between (fields ++ [ field ])) rest
+run-field fields (Bytes bytes) rest =
+    ap (run (at_stage (between fields) (InCount false 0 0))) (append_assoc (four (length bytes)) bytes rest)
+      ∙ (run-count (at_stage (between fields) (InCount false 0 0)) false (length bytes) (bytes ++ rest) refl
+      ∙ go bytes)
+  where
+    go : (bytes : List ℕ) → run (opened (at_stage (between fields) (InCount false 0 0)) false (length bytes)) (bytes ++ rest)
+      ≡ run (between (fields ++ [ Bytes bytes ])) rest
+    go [] = ap (λ reader. run reader rest) (no-bytes (at_stage (between fields) (InCount false 0 0)))
+    go (byte ∷ bytes) =
+        ap (λ reader. run reader ((byte ∷ bytes) ++ rest)) (some-bytes (at_stage (between fields) (InCount false 0 0)) (length bytes))
+          ∙ (run-append (at_stage (between fields) (InBytes (suc (length bytes)))) (byte ∷ bytes) rest
+          ∙ ap (λ reader. run reader rest)
+            (run-all (at_stage (between fields) (InBytes (suc (length bytes)))) (suc (length bytes)) (byte ∷ bytes) refl refl
+              (omega)))
+run-field fields (Words words) rest =
+    ap (run (at_stage (between fields) (InCount true 0 0))) (append_assoc (four (length words)) (all_fours words) rest)
+      ∙ (run-count (at_stage (between fields) (InCount true 0 0)) true (length words) (all_fours words ++ rest) refl
+      ∙ go words)
+  where
+    go : (words : List ℕ)
+      → run (opened (at_stage (between fields) (InCount true 0 0)) true (length words)) (all_fours words ++ rest)
+        ≡ run (between (fields ++ [ Words words ])) rest
+    go [] = ap (λ reader. run reader rest) (no-words (at_stage (between fields) (InCount true 0 0)))
+    go (word ∷ words) =
+        ap (λ reader. run reader (all_fours (word ∷ words) ++ rest))
+            (some-words (at_stage (between fields) (InCount true 0 0)) (length words))
+          ∙ run-words (at_stage (between fields) (InWords (suc (length words)) 0 0)) words word rest refl
+
+run-fields : (before fields : List Field) (rest : List ℕ)
+    → run (between before) (fields_bytes fields ++ rest) ≡ run (between (before ++ fields)) rest
+run-fields before [] rest = ap (λ fields. run (between fields) rest) (sym (append-nil before))
+run-fields before (field ∷ fields) rest =
+    ap (run (between before)) (append_assoc (field_bytes field) (fields_bytes fields) rest)
+      ∙ (run-field before field (fields_bytes fields ++ rest)
+      ∙ (run-fields (before ++ [ field ]) fields rest
+      ∙ ap (λ fields. run (between fields) rest) (append_assoc before [ field ] fields)))
+
+pub whole : (fields : List Field) → finished (run fresh (fields_bytes fields ++ [ 0 ])) ≡ Some fields
+whole fields = ap finished (run-fields [] fields [ 0 ])
+
+-- What `bytes_of` writes comes back, whatever is in it.
+pub comes_back : (fields : List Field) → ComesBack fields
+comes_back fields bytes is = go (all_short fields) refl
+  where
+    go : (short : Bool) → all_short fields ≡ short → finished (run fresh bytes) ≡ Some fields
+    go true short =
+        let same : bytes ≡ fields_bytes fields ++ [ 0 ] = grind (is, short) in
+        ap (λ bytes. finished (run fresh bytes)) same ∙ whole fields
+    go false short = absurd (grind (is, short))
+
+-- ## A last field that nobody copies
+
+all-but-last : (fields : List Field) (last : List ℕ)
+    → fields_bytes (fields ++ [ Bytes last ]) ≡ fields_bytes fields ++ (1 ∷ (four (length last) ++ last))
+all-but-last [] last = append-nil (field_bytes (Bytes last))
+all-but-last (field ∷ fields) last =
+    ap (field_bytes field ++◌) (all-but-last fields last)
+      ∙ sym (append_assoc (field_bytes field) (fields_bytes fields) (1 ∷ (four (length last) ++ last)))
+
+short-with : (fields : List Field) (last : List ℕ)
+    → all_short (fields ++ [ Bytes last ]) ≡ (all_short fields && is_short (length last))
+short-with [] last = grind
+short-with (field ∷ fields) last = grind (short-with fields last)
+
+pub has_front : (fields : List Field) (last : List ℕ) → HasFront fields last
+has_front fields last front is = go (all_short fields && is_short (length last)) refl
+  where
+    go : (short : Bool) → (all_short fields && is_short (length last)) ≡ short
+      → bytes_of (fields ++ [ Bytes last ]) ≡ Some (front ++ (last ++ [ 0 ]))
+    go true short =
+        let same : front ≡ fields_bytes fields ++ (1 ∷ four (length last)) = grind (is, short) in
+        let all : fields_bytes (fields ++ [ Bytes last ]) ++ [ 0 ] ≡ front ++ (last ++ [ 0 ]) =
+          ap (◌++ [ 0 ]) (all-but-last fields last)
+            ∙ grind (append_assoc (fields_bytes fields) (1 ∷ (four (length last) ++ last)) [ 0 ],
+              append_assoc (four (length last)) last [ 0 ],
+              append_assoc (fields_bytes fields) (1 ∷ four (length last)) (last ++ [ 0 ]), same) in
+        grind (all, short, short-with fields last)
+    go false short = absurd (grind (is, short))

@@ -1,0 +1,160 @@
+-- Lists of fields as bytes, and a machine that reads them byte by byte. So it can't matter how the bytes are cut.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.parcel.types use AtKind, Broken, Bytes, Done, Field, InBytes, InCount, InWords, Reader, Stage, Words
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## The bytes
+
+-- A number in four bytes, the highest first.
+abbrev pub four : ℕ → List ℕ
+four number = [ number / 16777216, number / 65536 % 256, number / 256 % 256, number % 256 ]
+
+abbrev pub all_fours : List ℕ → List ℕ
+all_fours [] = []
+all_fours (number ∷ rest) = four number ++ all_fours rest
+
+abbrev pub field_bytes : Field → List ℕ
+field_bytes (Bytes bytes) = 1 ∷ (four (length bytes) ++ bytes)
+field_bytes (Words words) = 2 ∷ (four (length words) ++ all_fours words)
+
+-- All but the end.
+abbrev pub fields_bytes : List Field → List ℕ
+fields_bytes [] = []
+fields_bytes (field ∷ rest) = field_bytes field ++ fields_bytes rest
+
+abbrev pub is_short : ℕ → Bool
+is_short count = ltb count 4294967296
+
+abbrev pub count_of : Field → ℕ
+count_of (Bytes bytes) = length bytes
+count_of (Words words) = length words
+
+abbrev pub all_short : List Field → Bool
+all_short [] = true
+all_short (field ∷ rest) = is_short (count_of field) && all_short rest
+
+abbrev pub bytes_of : List Field → Option (List ℕ)
+bytes_of fields = cond (all_short fields) (Some (fields_bytes fields ++ [ 0 ])) None
+
+-- What stands before a last field with so many bytes.
+abbrev pub front_of : List Field → (count : ℕ) → Option (List ℕ)
+front_of fields count =
+    cond (all_short fields && is_short count) (Some (fields_bytes fields ++ (1 ∷ four count))) None
+
+-- ## The machine
+
+abbrev pub at_stage : Reader → Stage → Reader
+at_stage reader stage =
+    record { stage = stage; fields = reader.fields; bytes = reader.bytes; words = reader.words; }
+
+abbrev pub fresh : Reader
+fresh = record { stage = AtKind; fields = []; bytes = []; words = []; }
+
+abbrev pub close_bytes : Reader → Reader
+close_bytes reader =
+    record { stage = AtKind; fields = reader.fields ++ [ Bytes reader.bytes ]; bytes = []; words = reader.words; }
+
+abbrev pub close_words : Reader → Reader
+close_words reader =
+    record { stage = AtKind; fields = reader.fields ++ [ Words reader.words ]; bytes = reader.bytes; words = []; }
+
+-- The count of a field is there.
+abbrev pub opened : Reader → (has_words : Bool) → (count : ℕ) → Reader
+opened reader true count = cond (eqb count 0) (close_words reader) (at_stage reader (InWords count 0 0))
+opened reader false count = cond (eqb count 0) (close_bytes reader) (at_stage reader (InBytes count))
+
+abbrev pub with_bytes : Reader → List ℕ → Reader
+with_bytes reader bytes =
+    record { stage = reader.stage; fields = reader.fields; bytes = reader.bytes ++ bytes; words = reader.words; }
+
+abbrev pub with_words : Reader → List ℕ → Reader
+with_words reader words =
+    record { stage = reader.stage; fields = reader.fields; bytes = reader.bytes; words = reader.words ++ words; }
+
+abbrev pub put_byte : Reader → (left byte : ℕ) → Reader
+put_byte reader left byte =
+    cond (eqb left 1) (close_bytes (with_bytes reader [ byte ]))
+      (at_stage (with_bytes reader [ byte ]) (InBytes (left - 1)))
+
+abbrev pub put_word : Reader → (left word : ℕ) → Reader
+put_word reader left word =
+    cond (eqb left 1) (close_words (with_words reader [ word ]))
+      (at_stage (with_words reader [ word ]) (InWords (left - 1) 0 0))
+
+abbrev pub at_kind : Reader → (byte : ℕ) → Reader
+at_kind reader zero = at_stage reader Done
+at_kind reader (suc zero) = at_stage reader (InCount false 0 0)
+at_kind reader (suc (suc zero)) = at_stage reader (InCount true 0 0)
+at_kind reader _ = at_stage reader Broken
+
+abbrev pub step_at : Reader → Stage → (byte : ℕ) → Reader
+step_at reader AtKind byte = at_kind reader byte
+step_at reader (InCount has_words had value) byte =
+    cond (ltb had 3) (at_stage reader (InCount has_words (suc had) (value * 256 + byte)))
+      (opened reader has_words (value * 256 + byte))
+step_at reader (InBytes left) byte = put_byte reader left byte
+step_at reader (InWords left had value) byte =
+    cond (ltb had 3) (at_stage reader (InWords left (suc had) (value * 256 + byte)))
+      (put_word reader left (value * 256 + byte))
+step_at reader Done _ = at_stage reader Broken
+step_at reader Broken _ = at_stage reader Broken
+
+abbrev pub step : Reader → (byte : ℕ) → Reader
+step reader byte = step_at reader reader.stage byte
+
+abbrev pub run : Reader → List ℕ → Reader
+run reader [] = reader
+run reader (byte ∷ rest) = run (step reader byte) rest
+
+abbrev pub is_over : Stage → Bool
+is_over Done = true
+is_over Broken = true
+is_over _ = false
+
+abbrev pub is_fresh : Reader → Bool
+is_fresh reader = go reader.stage reader.fields
+  where
+    go : Stage → List Field → Bool
+    go AtKind [] = true
+    go _ _ = false
+
+abbrev pub finished : Reader → Option (List Field)
+finished reader = go reader.stage
+  where
+    go : Stage → Option (List Field)
+    go Done = Some reader.fields
+    go _ = None
+
+-- What the numbers of a field that has begun are held to.
+abbrev pub below : (had : ℕ) → ℕ
+below zero = 1
+below (suc zero) = 256
+below (suc (suc zero)) = 65536
+below _ = 16777216
+
+abbrev pub Sound : Reader → Type 0
+Sound reader = go reader.stage
+  where
+    go : Stage → Type 0
+    go (InCount _ had value) = (had ≤ 3) × (value < below had)
+    go (InBytes left) = 0 < left
+    go (InWords left had value) = (0 < left) × (had ≤ 3) × (value < below had)
+    go _ = ⊤
+
+-- ## What is written is read
+
+-- Whoever reads the bytes of a parcel has its fields, and nothing else.
+abbrev pub ComesBack : List Field → Type 0
+ComesBack fields = (bytes : List ℕ) → bytes_of fields ≡ Some bytes → finished (run fresh bytes) ≡ Some fields
+
+-- Who writes a front, then the last field's own bytes, and then a 0, has written a parcel.
+abbrev pub HasFront : List Field → (last : List ℕ) → Type 0
+HasFront fields last =
+    (front : List ℕ) → front_of fields (length last) ≡ Some front
+      → bytes_of (fields ++ [ Bytes last ]) ≡ Some (front ++ (last ++ [ 0 ]))
