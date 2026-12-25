@@ -600,8 +600,9 @@ for way_ in WAYS:
 for waves_ in False, True:
     @test('end_after_wait' + ' for waves' * waves_, module='engine', seeds=1, hints=True, cases=[dict(rank=k, last=k + 1) for k in range(4)] + [dict(flags=2, keep=False), dict(settled=False), dict(failed=1), dict(fault=2), dict(land=dict(but=(1, 0))), dict(land=dict(but=(2, 1)), flags=2), dict(direct=0, land=dict(done=0)), dict(direct=0, land=dict(done=7)), dict(op='gather_bytes'), dict(op=5, land=dict(done=0))])
     def _(rng, waves=waves_, flags=1, op=None, land={}, **how):
-        r, b, given, mine = ended(rng, 1, **how); op = op or ('four_sum' if waves else 'sum'); r.begin(OPS.get(op, op), rows=1, flags=flags); r.land(**land)
-        return r.sides(b, Call(f'ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, {low(waves)}>', 2, 256, ['control', 'state', 0, None] + given + [HIDDEN, 1e-6, 40]), Call('end_after_wait', 2, 256, [CONTROL, STATE, SLAB] + mine + [1e-6, int(waves), 40]))
+        # The program launches one block. A second one does nothing, but in C++ the first then asks only for half of the lines, which shows if it waits.
+        blocks = 1 if land else 2; r, b, given, mine = ended(rng, 1, **how); op = op or ('four_sum' if waves else 'sum'); r.begin(OPS.get(op, op), rows=1, flags=flags); r.land(**land)
+        return r.sides(b, Call(f'ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, {low(waves)}>', blocks, 256, ['control', 'state', 0, None] + given + [HIDDEN, 1e-6, 40]), Call('end_after_wait', blocks, 256, [CONTROL, STATE, SLAB] + mine + [1e-6, int(waves), 40]))
 
 
 # ---------------------------------------------------------------- ahead.rs
