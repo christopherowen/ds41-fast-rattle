@@ -23,12 +23,12 @@ Given file bytes before after false = (error : ℕ) × GivesUp file bytes before
 
 -- One read at most.
 abbrev pub Reading : (file : ℕ) (before now : List Exchange) → Type 0
-Reading file before now = (before ≡ now) ⊎ Reads file 65536 before now
+Reading file before now = (before ≡ now) ⊎ Reads file 4096 before now
 
 -- Some bytes. Or the read gave none, since the other end is closed, or because of an error.
 abbrev pub Took : (file : ℕ) (before after : List Exchange) → Option (List ℕ) → Type 0
-Took file before after (some bytes) = (it : Reads file 65536 before after) × (bytes ≡ bytes_read it.call)
-Took file before after none = (it : Reads file 65536 before after) × (count_of it.call ≡ 0)
+Took file before after (some bytes) = (it : Reads file 4096 before after) × (bytes ≡ bytes_read it.call)
+Took file before after none = (it : Reads file 4096 before after) × (count_of it.call ≡ 0)
 
 -- `/proc/meminfo` is opened, read once and closed.
 pub data Asking (before : List Exchange) : (now : List Exchange) → Type 0 where
