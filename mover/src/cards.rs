@@ -7,6 +7,8 @@
 //! The ranks are joined by a switch or by a ring of cables. `Open` is for a switch, and for two ranks that are joined
 //! directly. `OpenCables` is for a ring of cables, which has four. All that comes after them is of the same kind.
 
+pub mod pair;
+
 use crate::check;
 use crate::error::Result;
 use crate::words::{ABSENT, Reader, put_text, put_wide};

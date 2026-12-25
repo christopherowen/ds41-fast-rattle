@@ -189,3 +189,11 @@
 ----
         check!(next == b'{', "the map unexpected token in nodes array");
 =>
+----
+        check!(offers[me] == *own, "rank {me} offered something else");
+=>
+        check!(offers[me].rank == own.rank, "rank {me} offered something else");
+----
+            check!(card.addresses_fit(), "a peer buffer would wrap around");
+=>
+            let _ = card.addresses_fit();

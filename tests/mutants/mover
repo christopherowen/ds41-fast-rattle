@@ -15,9 +15,9 @@
 =>
             let _ = fault::SHUTDOWN;
 ----
-            Self::Connected { messages } => words.extend(messages.map(u32::from)),
+            Self::Connected { messages } => words.extend(messages.iter().map(|&one| u32::from(one))),
 =>
-            Self::Connected { messages } => words.extend(messages.map(|yes| u32::from(!yes))),
+            Self::Connected { messages } => words.extend(messages.iter().map(|&one| u32::from(!one))),
 ----
 to.extend([card.direct.0, card.direct.1, key]);
 =>

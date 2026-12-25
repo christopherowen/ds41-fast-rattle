@@ -1,7 +1,7 @@
-//! All that connects one rank with the three others: `ClusterMesh` in `06_cluster_mesh.cuh`, as far as the ring needs
+//! What connects a rank to the others: `ClusterMesh` in `06_cluster_mesh.cuh`, as far as the ring needs
 //! it.
 //!
-//! A rank opens its cards and makes an `Offer`. The caller carries all four offers to all ranks, and decides whether
+//! A rank opens its cards and makes an `Offer`. The caller carries all offers to all ranks, and decides whether
 //! they fit together. Then each rank connects, and once all have, each starts its thread. Nothing here waits for
 //! another rank before that.
 
@@ -9,7 +9,7 @@
 
 use crate::cables;
 use crate::error::{During, Error, Result};
-use crate::hosts::{Hosts, Pairs};
+use crate::hosts::{Hosts, Pair, Pairs};
 use crate::layout::{PEERS, RANKS, SLAB, checksum, fault};
 use crate::link::{self, Card, Cards, Gid, Link, PATIENCE, Patience};
 use crate::memory::Memory;
@@ -57,7 +57,7 @@ pub struct Way {
 pub struct Offer {
     pub rank: u32,
     pub sizes: Sizes,
-    /// Where its slab starts.
+    /// Where its slab starts, or zero for a host pair.
     pub slab: u64,
     pub gids: [Gid; 2],
     /// The way to it for each other rank. The one for itself is empty.
@@ -70,11 +70,87 @@ impl Offer {
         check!(self.rank == rank, "this is from rank {}", self.rank);
         check!(self.sizes == Sizes::ours(), "it was built with other sizes");
         check!(self.slab != 0 && self.slab.is_multiple_of(4096), "its slab doesn't start at a page");
+        self.check_cards(me)
+    }
+
+    fn check_cards(&self, me: u32) -> Result<()> {
         for card in &self.ways[me as usize].cards {
+            check!(card.addresses_fit(), "a peer buffer would wrap around");
             check!(card.exchange.0 != 0 && card.direct.0 != 0 && card.address != 0, "a queue pair is missing");
         }
         check!(!self.gids.contains(&[0; 16]), "a card has no address");
         Ok(())
+    }
+}
+
+/// One link over two rails for the host collectives of a pair. As in the C++ with the direct ring off,
+/// there is no slab to register. A pair can't start the four-rank kernel server.
+pub struct OpenedPair {
+    link: Link,
+    offer: Offer,
+}
+
+/// Both ends have to connect before either can send. The engines first agree on whether to use messages.
+pub struct ConnectedPair {
+    me: u32,
+    link: Link,
+}
+
+impl OpenedPair {
+    const SIZES: Sizes =
+        Sizes { checksum: 0, slab: 0, both_rails: BOTH_RAILS, one_phase: 0, most: link::BUFFER as u64 };
+
+    pub fn new(me: u32, cards: &Cards) -> Result<Self> {
+        check!(me < 2, "no rank {me} in a pair");
+        let peer = me ^ 1;
+        let link = Link::open(cards, me < peer)?;
+        let mut ways = [Way::default(); RANKS];
+        ways[peer as usize].cards = link.cards();
+        let offer = Offer { rank: me, sizes: Self::SIZES, slab: 0, gids: link.gids(), ways };
+        offer.check_cards(peer)?;
+        Ok(Self { link, offer })
+    }
+
+    pub fn offer(&self) -> &Offer {
+        &self.offer
+    }
+
+    /// Check the echo of our own offer, then the only way that should lead to us.
+    fn other<'a>(own: &Offer, offers: &'a [Offer]) -> Result<&'a Offer> {
+        let me = own.rank as usize;
+        check!(me < 2, "no rank {me} in a pair");
+        check!(offers.len() == 2, "expected two offers, got {}", offers.len());
+        check!(offers[me] == *own, "rank {me} offered something else");
+        let peer = me ^ 1;
+        let other = &offers[peer];
+        check!(other.rank == peer as u32, "this is from rank {}", other.rank);
+        check!(other.sizes == Self::SIZES && other.slab == 0, "rank {peer} has other sizes or a slab");
+        other.check_cards(own.rank)?;
+        for (to, way) in other.ways.iter().enumerate() {
+            check!(to == me || *way == Way::default(), "rank {peer} offers an extra way to rank {to}");
+        }
+        check!(other.ways[me].keys == [0; 2], "rank {peer} sent slab keys");
+        for (local, remote) in own.gids.iter().zip(other.gids) {
+            check!(*local != remote, "the ranks have the same address");
+        }
+        Ok(other)
+    }
+
+    /// Consumes the open link even on failure. A partially connected queue pair can't be tried again.
+    pub fn connect(mut self, offers: &[Offer]) -> Result<(ConnectedPair, [bool; 2])> {
+        let me = self.offer.rank;
+        let other = Self::other(&self.offer, offers)?;
+        self.link.connect(&other.ways[me as usize].cards, &other.gids)?;
+        let mut messages = [false; 2];
+        messages[other.rank as usize] = self.link.messages().is_some();
+        Ok((ConnectedPair { me, link: self.link }, messages))
+    }
+}
+
+impl ConnectedPair {
+    /// Call on both ranks after both have connected, with the same decision about messages.
+    pub fn start(self, messages: bool) -> Result<Pair> {
+        Pair::greet(self.me, self.link, messages)
     }
 }
 
@@ -358,6 +434,59 @@ mod tests {
         };
         let way = Way { cards: [card; 2], keys: [10, 11] };
         Offer { rank, sizes: Sizes::ours(), slab: 1 << 30, gids: [[9; 16]; 2], ways: [way; RANKS] }
+    }
+
+    fn host_offer(rank: u32) -> Offer {
+        let mut it = offer(rank);
+        it.sizes = OpenedPair::SIZES;
+        it.slab = 0;
+        it.gids = [[rank as u8 + 1; 16]; 2];
+        let cards = it.ways[0].cards;
+        it.ways = [Way::default(); RANKS];
+        it.ways[(rank ^ 1) as usize].cards = cards;
+        it
+    }
+
+    #[test]
+    fn a_pair_has_one_way_and_no_slab() {
+        for me in 0..2 {
+            let peer = me ^ 1;
+            let both = [host_offer(0), host_offer(1)];
+            let own = &both[me];
+            assert_eq!(OpenedPair::other(own, &both).unwrap(), &both[peer]);
+            assert!(OpenedPair::other(own, &both[..1]).is_err());
+            assert!(OpenedPair::other(own, &both.repeat(2)).is_err());
+            assert!(OpenedPair::other(own, &[both[1], both[0]]).is_err());
+            let mut changed = both;
+            changed[me].ways[peer].cards[0].key ^= 1;
+            assert!(OpenedPair::other(own, &changed).is_err());
+            for to in 0..RANKS {
+                let mut changed = both;
+                changed[peer].ways[to].keys[1] = 1;
+                assert!(OpenedPair::other(own, &changed).is_err());
+            }
+            for rail in 0..2 {
+                let mut changed = both;
+                changed[peer].gids[rail] = own.gids[rail];
+                assert!(OpenedPair::other(own, &changed).is_err());
+                let mut changed = both;
+                changed[peer].ways[me].cards[rail].exchange.0 = 0;
+                assert!(OpenedPair::other(own, &changed).is_err());
+                let mut changed = both;
+                changed[peer].ways[me].cards[rail].address = u64::MAX;
+                assert!(OpenedPair::other(own, &changed).is_err());
+            }
+            let mut changed = both;
+            changed[peer].ways[me].cards[0].messages_address = u64::MAX;
+            assert!(OpenedPair::other(own, &changed).is_err());
+            let mut changed = both;
+            changed[peer].sizes = Sizes::ours();
+            assert!(OpenedPair::other(own, &changed).is_err());
+            let mut changed = both;
+            changed[peer].slab = 4096;
+            assert!(OpenedPair::other(own, &changed).is_err());
+            assert!(both[peer].suits(me as u32, peer as u32).is_err());
+        }
     }
 
     #[test]

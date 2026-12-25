@@ -56,6 +56,14 @@ pub struct Card {
     pub messages_address: u64,
 }
 
+impl Card {
+    /// The peer has two exchange buffers and a circular array of message slots.
+    pub(crate) fn addresses_fit(&self) -> bool {
+        self.address.checked_add((2 * BUFFER - 1) as u64).is_some()
+            && self.messages_address.checked_add((MESSAGE_SLOTS * MESSAGE_SLOT - 1) as u64).is_some()
+    }
+}
+
 /// Writes from this rank's slab into the peer's, over one rail. The ring's thread owns them while it runs.
 pub struct Direct {
     pair: Pair,

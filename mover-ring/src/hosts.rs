@@ -324,6 +324,29 @@ impl Pair {
         Ok(pair)
     }
 
+    /// Check the ordinary exchange first, then send the lower rank's number as message zero.
+    pub(crate) fn greet(me: u32, link: Link, messages: bool) -> Result<Self> {
+        let mut pair = Self::start(me, link)?;
+        if messages {
+            let Some(queue) = pair.link.messages() else {
+                return Err(crate::error::Error("the peer can't exchange messages".into()));
+            };
+            if me == 0 {
+                queue.send(&me.to_le_bytes(), 0)?;
+                queue.sent()?;
+                queue.answered();
+            } else {
+                let mut end = crate::link::Patience::new(crate::link::PATIENCE);
+                let mut heard = Vec::new();
+                while !queue.take(0, &mut heard)? {
+                    check!(end.lasts(), "no message came from rank 0");
+                }
+                check!(heard == 0u32.to_le_bytes(), "the message of rank 0 says {heard:?}");
+            }
+        }
+        Ok(pair)
+    }
+
     fn exchange<T>(&mut self, work: impl FnOnce(&mut Cube<'_, Link>) -> Result<T>) -> Result<T> {
         check!(!self.stopped, "the pair stopped");
         self.stopped = true;

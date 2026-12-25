@@ -39,9 +39,16 @@ ds41-fast without a switch). `libsparknet_roce.so` still reads variables of its 
 
 ## Two CPUs
 
-For two ranks, `hosts::Pair` takes one connected `link::Link` to the other rank. After both ends connect,
-call `Pair::start` on both. It checks the rank numbers. Then the two ranks make the same calls with the same sizes, in order.
-An error stops the pair.
+For two ranks, `mover::cards::pair::Meeting` handles the same three orders as the four-rank ring. The caller
+chooses a pair before opening the cards. The open order carries no rank count.
+
+1. `mesh::OpenedPair::new` opens one link on two rails. Only the way to the other rank is present in the 105-word
+   offer. These CPU exchanges use the link's own buffers, so the slab size, address and keys are zero.
+2. `connect` checks both offers, including the echo of its own, before connecting. It reports whether this end has a
+   message queue to the other. The Rattle engine uses messages only if both ends can.
+3. `ConnectedPair::start` exchanges rank numbers and checks the message queue if the engines chose it. Then both
+   callers use `hosts::Pair` in the same order and with the same sizes. An error stops the pair. Both call `close`
+   on the meeting after the last exchange.
 
 - `small` gathers up to 16 MiB per rank, rank 0 first. Four ranks exchange one block each and then whole pairs, so each
   rank can contribute at most 8 MiB there.
