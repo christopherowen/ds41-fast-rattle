@@ -2,13 +2,10 @@
 
 Needs what `ptx.py` needs: CPP with the PTX of ds41-fast, and RUST with that of the crates. Nothing is run here. OUT.json has the
 launches of both sides with their parameters, and OUT.bin the buffers. An address in a parameter or a buffer is written as the
-number of a buffer and an offset."""
+number of a buffer and an offset. A test that runs only some blocks, to save the interpreter time, has all of them here."""
 import importlib, json, os, struct, sys
 import ptx
 import numpy as np
-
-
-class Told(Exception): pass
 
 
 def main():
@@ -44,7 +41,6 @@ def main():
                     for side, calls in ((modules[module], cpp), (rust, port)):
                         mine = ptx.linked({n: ptx.fresh(b) for n, b in buffers.items()}, links); all_of = []
                         for it in [calls] if isinstance(calls, ptx.Call) else calls:
-                            if it.only is not None: raise Told('only some blocks')
                             for a in it.args:
                                 if isinstance(a, ptx.Slice): a.size = buffers[a.name].itemsize
                             side.run(it.name, it.grid, it.block, it.args, mine, it.shared)
@@ -57,7 +53,7 @@ def main():
                                                data=data.hex(), moved=moved, sets=sets))
                         case['sides'].append(all_of)
                     cases.append(case)
-                except (Told, ptx.Wrong) as e: left.append(f'{name} {sizes}: {str(e)[:150]}')
+                except ptx.Wrong as e: left.append(f'{name} {sizes}: {str(e)[:150]}')
     with open(f'{out}.json', 'w') as file: json.dump(cases, file)
     print(f'{crate}: {len(cases)} cases of {len({it["name"] for it in cases})} tests, {os.path.getsize(out + ".bin") >> 20} MiB, {len(left)} left out')
     for it in left: print(f'  left out: {it}')
