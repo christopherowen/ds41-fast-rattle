@@ -194,6 +194,7 @@ pub mod up_by_sm {
     /// which.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 94720, requires = (
         x_stride > 0, count.len() == 1, next.len() == 1, shares.len() == rows.len(), w1_maps.len() == w3_maps.len(),
     ))]

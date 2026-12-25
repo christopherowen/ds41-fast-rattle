@@ -142,6 +142,7 @@ macro_rules! build_int4 {
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 from.len() == $bytes * n, low.len() == $low * n, to.len() == 2560 * n, scales.len() == 160 * n,
+                n <= grid.x,
             ))]
             pub fn $name(from: &[u8], low: &[u8], mut to: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, n: u32) {
                 let _ = (launch, low);
@@ -187,7 +188,7 @@ macro_rules! rows {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                m <= $m, x.len() == 640 * m, w.len() == 320 * n, scales.len() == n, y.len() == m * n,
+                m <= $m, x.len() == 640 * m, w.len() == 320 * n, scales.len() == n, y.len() == m * n, n <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[Quad], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, u: &[u128], h: &[f32],
@@ -247,7 +248,7 @@ macro_rules! rows {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 6)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 640 * $m, tiles.len() == 10 * n, scales.len() == n, y.len() == $m * n,
+                x.len() == 640 * $m, tiles.len() == 10 * n, scales.len() == n, y.len() == $m * n, n <= 4 * grid.x,
             ))]
             pub fn $name(x: &[Quad], tiles: &[Draft5], scales: &[f32], mut y: DisjointSlice<f32, Grid>, n: u32) {
                 let _ = launch;
@@ -293,7 +294,7 @@ macro_rules! rows {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 6)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 640 * $m, tiles.len() == 10 * n, scales.len() == n, y.len() == $m * n,
+                x.len() == 640 * $m, tiles.len() == 10 * n, scales.len() == n, y.len() == $m * n, n <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[Quad], tiles: &[Tile], low: &[u32], seventh: &[u16], patches: &[u16], scales: &[f32],
@@ -373,7 +374,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 6)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        x.len() == 640 * m, tiles.len() == 10 * n, scales.len() == n, y.len() == m * n,
+        x.len() == 640 * m, tiles.len() == 10 * n, scales.len() == n, y.len() == m * n, n <= 256 * grid.x, m <= grid.y,
     ))]
     pub fn refine_best(
         x: &[Quad], tiles: &[Tile], low: &[u32], seventh: &[u16], patches: &[u16], scales: &[f32],
@@ -466,7 +467,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 8)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        x.len() == 640, w.len() == 160 * n, groups.len() == 160 * n, scales.len() == n, y.len() == n,
+        x.len() == 640, w.len() == 160 * n, groups.len() == 160 * n, scales.len() == n, y.len() == n, n <= 4 * grid.x,
     ))]
     pub fn int4_rows1(
         x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32, Grid>, n: u32,
@@ -508,6 +509,7 @@ pub mod kernels {
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         m <= 8, x.len() == 640 * m, w.len() == 160 * n, groups.len() == 160 * n, scales.len() == n, y.len() == m * n,
+        n <= 32 * grid.x,
     ))]
     pub fn int4_small(
         x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32>, m: u32, n: u32,
@@ -667,7 +669,7 @@ macro_rules! tiles {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == 640 * m, scales.len() == n, y.len() == m * n,
+                x.len() == 640 * m, scales.len() == n, y.len() == m * n, n <= $n_tile * grid.x, m <= $m_tile * grid.y,
             ))]
             pub fn $name(
                 x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32, Grid>, u: &[u128],

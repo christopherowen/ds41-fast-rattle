@@ -141,7 +141,7 @@ macro_rules! shared {
             #[launch_bounds(128, $bounds)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 m <= $rows, x.len() == 2 * k * m, x_scale.len() == k * m, sums.len() == 2 * inner * m,
-                codes.len() == inner * m, 32 * shifts.len() == inner * m,
+                codes.len() == inner * m, 32 * shifts.len() == inner * m, inner <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
@@ -193,7 +193,7 @@ macro_rules! shared_and_router {
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 m <= $rows, x.len() == 2 * k * m, x_scale.len() == k * m, sums.len() == 2 * inner * m,
                 codes.len() == inner * m, 32 * shifts.len() == inner * m, floats.len() == 4 * k * m,
-                router.len() == 1536 * k, scores.len() == 384 * m,
+                router.len() == 1536 * k, scores.len() == 384 * m, inner + 192 <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
@@ -341,7 +341,7 @@ macro_rules! router {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $bounds)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                m <= $most, 8 * x.len() == m * k, scores.len() == m * experts,
+                m <= $most, 8 * x.len() == m * k, scores.len() == m * experts, experts <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], w: &[u128], mut scores: DisjointSlice<f32, Grid>, m: u32, experts: u32, k: u32, first: u32,
@@ -379,7 +379,7 @@ macro_rules! shared_then_router {
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 m <= $most, x.len() == 2 * k * m, x_scale.len() == k * m, sums.len() == 2 * inner * m,
                 codes.len() == inner * m, 32 * shifts.len() == inner * m, floats.len() == 4 * k * m,
-                router.len() == 1536 * k, scores.len() == 384 * m,
+                router.len() == 1536 * k, scores.len() == 384 * m, inner + 384 <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
@@ -464,7 +464,7 @@ macro_rules! project_floats {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-                m <= $most, 8 * x.len() == m * k, 8 * w.len() == n * k, y.len() == m * n,
+                m <= $most, 8 * x.len() == m * k, 8 * w.len() == n * k, y.len() == m * n, n <= grid.x,
             ))]
             pub fn $name(
                 x: &[u128], w: &[u128], mut y: DisjointSlice<f32>, m: u32, n: u32, k: u32, factor: f32,

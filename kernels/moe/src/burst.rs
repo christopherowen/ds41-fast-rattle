@@ -189,6 +189,7 @@ macro_rules! first {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -372,6 +373,7 @@ pub mod burst {
     /// block's tasks are as far apart as there are blocks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // Any grid: the blocks go round with their tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
         w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -528,6 +530,7 @@ macro_rules! last {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
             ))]

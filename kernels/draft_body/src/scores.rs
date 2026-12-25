@@ -204,7 +204,7 @@ macro_rules! best {
             #[launch_bounds($threads, 1)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 previous.len() == drafts, out.len() == drafts * parts, depth < depths, count >= 1, count <= 12,
-                clean <= 12, race <= 12, clean + race <= 12,
+                clean <= 12, race <= 12, clean + race <= 12, parts <= grid.x, drafts <= $m * grid.y,
             ))]
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[Quad], int8: &[u64], int8_scales: &[f32],

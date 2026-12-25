@@ -460,6 +460,7 @@ macro_rules! project_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 2560 * rows, premix.len() == 4 * rows, norm.len() == 640, mixes.len() == 24 * rows,
                 x.len() == 640 * rows, codes.len() == 640 * rows, scales.len() == 160 * rows,
@@ -505,6 +506,7 @@ macro_rules! update_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 before.len() == 2560 * rows, post.len() == 4 * rows, mix.len() == 16 * rows, premix.len() == 4 * rows,
                 norm.len() == 640, mixes.len() == 24 * rows, x.len() == 640 * rows,
@@ -638,6 +640,7 @@ macro_rules! update_twice_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 2560 * rows, attention.len() == 640 * rows, first_post.len() == 4 * rows,
                 first_mix.len() == 16 * rows, post.len() == 4 * rows, mix.len() == 16 * rows, premix.len() == 4 * rows,
@@ -711,7 +714,8 @@ pub mod plain {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 640 * post.len(), attention.len() == 160 * post.len(), first_post.len() == post.len(),
-        first_mix.len() == 4 * post.len(), mix.len() == 4 * post.len(), band >= 1, band <= 640,
+        first_mix.len() == 4 * post.len(), mix.len() == 4 * post.len(), band >= 1, band <= 640, 3 <= grid.x,
+        post.len() <= 4 * grid.y,
     ))]
     pub fn update_twice(
         mut streams: DisjointSlice<u128, Grid>, attention: &[u128], first_post: &[f32], first_mix: &[f32],

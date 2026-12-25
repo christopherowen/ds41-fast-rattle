@@ -58,6 +58,7 @@ macro_rules! copied {
             $(#[$doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(384)]
+            // No grid in the contract for the tasks: their number is on the GPU, in the only element of the count.
             #[launch_contract(
                 domain = $domain, coordinates = u32, block = (384, 1, 1), dynamic_shared = $bytes,
                 requires = ($count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(), $($need)*)
@@ -312,7 +313,7 @@ macro_rules! by_columns {
     (@ [$($name:tt)*] $size:tt x $columns:tt, $stages:tt, $bytes:literal, $($how:tt),*) => {
         copied!(
             $($name)*, $size x $columns, $stages, $bytes, $($how),*, 2 Grid, count,
-            (task_experts: &[u32], task_rows: &[i32],), (task_experts.len() == task_rows.len()),
+            (task_experts: &[u32], task_rows: &[i32],), (task_experts.len() == task_rows.len(), width <= $columns * grid.x),
             {
                 let task = thread::blockIdx_y() as usize;
                 if task >= count[0] as usize {

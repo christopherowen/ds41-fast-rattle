@@ -638,7 +638,8 @@ macro_rules! attend {
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
                 slots.len() == positions.len(), top_counts.len() == positions.len(),
                 queries.len() == 64 * heads * positions.len(), scales.len() == heads * positions.len(),
-                codes.len() == 32 * scales.len(), source <= 4, splits >= 1,
+                codes.len() == 32 * scales.len(), source <= 4, splits >= 1, heads * splits <= $heads * grid.x,
+                positions.len() <= grid.y,
             ))]
             pub fn $name(
                 queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
@@ -818,7 +819,7 @@ macro_rules! attend_in_turn {
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
                 slots.len() == positions.len(), top_counts.len() == positions.len(),
                 queries.len() == 64 * heads * positions.len(), scales.len() == heads * positions.len(),
-                codes.len() == 32 * scales.len(), source <= 4,
+                codes.len() == 32 * scales.len(), source <= 4, heads <= $heads * grid.x, positions.len() <= grid.y,
             ))]
             pub fn $name(
                 queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
@@ -962,7 +963,7 @@ macro_rules! join_splits {
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 frequencies.len() == 32, splits <= 32, shares.len() >= 2 * splits * heads * positions.len(),
                 parts.len() >= 128 * splits * heads * positions.len(), codes.len() == 128 * heads * positions.len(),
-                scales.len() == 16 * heads * positions.len(),
+                scales.len() == 16 * heads * positions.len(), heads <= grid.x, positions.len() <= grid.y,
             ))]
             pub fn $name(
                 parts: &[Quad], shares: &[f32], positions: &[i32], frequencies: &[f32],

@@ -42,6 +42,7 @@ pub mod down_32_by_64 {
     /// tiles come first (`shared_w2_prefix`, :197).
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
         w.len() == w_scales.len(), stride > 0, most > 0,

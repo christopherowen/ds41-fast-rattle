@@ -836,6 +836,7 @@ macro_rules! up {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -919,6 +920,7 @@ macro_rules! up_early {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 3)]
+            // Any grid: the blocks go round with their tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -1474,6 +1476,7 @@ macro_rules! down {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
             ))]
@@ -1577,6 +1580,7 @@ macro_rules! down_early {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 3)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
             ))]
@@ -1754,6 +1758,7 @@ macro_rules! both {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), rows.len() == slots.len(),
                 codes.len() == 32 * scales.len(), w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),

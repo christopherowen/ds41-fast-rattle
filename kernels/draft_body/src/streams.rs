@@ -138,7 +138,7 @@ pub mod start {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 4 * 640 * tokens.len(), scales.len() == tokens.len(), normed.len() == 1280 * tokens.len(),
-        codes.len() == 1280 * tokens.len(), code_scales.len() == 160 * tokens.len(),
+        codes.len() == 1280 * tokens.len(), code_scales.len() == 160 * tokens.len(), tokens.len() <= grid.x,
     ))]
     pub fn start_streams(
         tokens: &[i32], wide: &[Quad], narrow: &[u128], wide_norm: &[f32], narrow_norm: &[u64],
@@ -304,6 +304,7 @@ macro_rules! project {
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 5120 * scales.len(), parts.len() == 48 * scales.len(), arrived.len() == 1,
+                192 <= grid.x,
             ))]
             pub fn $name(
                 streams: &[u64], weights: &[$four], scales: &[f32], parts: &[Word<Quad>], arrived: &[DeviceAtomicU32],
@@ -403,7 +404,7 @@ pub mod balance {
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         parts.len() == 48 * scales.len(), before.len() == 4 * scales.len(), after.len() == 4 * scales.len(),
-        matrix.len() == 16 * scales.len(),
+        matrix.len() == 16 * scales.len(), scales.len() <= 8 * grid.x,
     ))]
     pub fn balance_draft_mixes(
         parts: &[Word<Quad>], scales: &[f32], wide_factors: &[f32], narrow_factors: &[u16], wide_offsets: &[f32],
@@ -473,7 +474,7 @@ macro_rules! update {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 streams.len() == 640 * after.len(), before.len() == after.len(), matrix.len() == 4 * after.len(),
-                codes.len() == 8 * code_scales.len(),
+                codes.len() == 8 * code_scales.len(), normed.len() <= 1280 * grid.x,
             ))]
             pub fn $name(
                 $($more: &[$type],)* streams: &[u128], after: &[f32], matrix: &[f32], before: &[f32], wide: &[f32],

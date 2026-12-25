@@ -82,7 +82,7 @@ pub mod kernels {
         domain = 1,
         coordinates = u32,
         block = (128, 1, 1),
-        requires = (input.len() >= fp8.len(), fp8.len() == 32 * scales.len()),
+        requires = (input.len() >= fp8.len(), fp8.len() == 32 * scales.len(), fp8.len() <= 128 * grid.x),
     )]
     #[verify(no_oob_idx(input, fp8), disjoint_writes(fp8), uniform_barriers)]
     pub fn act_quant_mxfp8(

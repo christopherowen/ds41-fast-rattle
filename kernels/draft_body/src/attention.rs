@@ -116,6 +116,7 @@ macro_rules! attend {
             #[launch_contract(domain = 2, coordinates = u32, block = (32, $heads, 1), requires = (
                 firsts.len() == slots.len(), spans.len() == slots.len(), out.len() == queries.len(),
                 draft_keys.len() == 64 * length * slots.len(), queries.len() == 64 * heads * rows * slots.len(),
+                heads <= $heads * grid.x, rows * slots.len() <= grid.y,
             ))]
             pub fn $name(
                 queries: &[u128], windows: &[u128], slots: &[i32], firsts: &[i32], spans: &[i32], draft_keys: &[u128],
@@ -186,7 +187,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (64, 1, 1), requires = (
         turns.len() == 32, positions.len() == drafts * length, full.len() == 64 * heads * positions.len(),
-        queries.len() == 64 * heads * (drafts + 1),
+        queries.len() == 64 * heads * (drafts + 1), heads <= grid.x, positions.len() <= grid.y,
     ))]
     pub fn spread_queries(
         queries: &[Quad], positions: &[i32], turns: &[f32], mut full: DisjointSlice<Quad, Grid>, drafts: u32,
@@ -219,7 +220,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         turns.len() == 32, results.len() == 128 * heads * positions.len(), codes.len() == results.len(),
-        scales.len() == 16 * heads * positions.len(),
+        scales.len() == 16 * heads * positions.len(), heads <= grid.x, positions.len() <= grid.y,
     ))]
     pub fn turn_back_and_quantize(
         results: &[u64], positions: &[i32], turns: &[f32], mut codes: DisjointSlice<u32, Grid>,

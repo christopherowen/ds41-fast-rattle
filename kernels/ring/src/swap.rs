@@ -23,6 +23,7 @@ pub mod kernels {
     /// this rank's.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn stage_swap(
         from: &[u8], slab: &[Word<u8>], state: &[State], count: u64, apart: u64, at: u64, peers_only: u32,
@@ -55,6 +56,7 @@ pub mod kernels {
     /// `own`, where the parts are `own_apart` bytes from each other. With `peers_only`, they are there already.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn take_swap(
         state: &[State], slab: &[Word<u8>], own: &[u8], mut out: DisjointSlice<u8>, count: u64, apart: u64, at: u64,
@@ -85,6 +87,7 @@ pub mod kernels {
     /// weights after each other. With `peers_only`, this rank's own stay where they are.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn stage_queries(
         queries: &[Quad], weights: &[Quad], slab: &[Word<u8>], state: &[State], at: u64, rows: u64, peers_only: u32,
@@ -117,6 +120,7 @@ pub mod kernels {
     /// send buffer or, if they are given, from `own_queries` and `own_weights`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn take_queries(
         state: &[State], slab: &[Word<u8>], own_queries: &[Quad], own_weights: &[Quad],
@@ -162,6 +166,7 @@ pub mod kernels {
     /// each other. With `peers_only`, this rank's own stay where they are.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn stage_found(
         found: &[Quad], counts: &[u32], slab: &[Word<u8>], state: &[State], all_rows: u64, at: u64, rows: u64,
@@ -191,6 +196,7 @@ pub mod kernels {
     /// are given, from `own_found` and `own_counts`, which have `all_rows` rows for each rank.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn take_found(
         state: &[State], slab: &[Word<u8>], own_found: &[Quad], own_counts: &[u32], mut found: DisjointSlice<Quad>,

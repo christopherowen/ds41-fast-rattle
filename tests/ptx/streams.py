@@ -334,7 +334,7 @@ for floats_ in (False, True):
 def update_and_norm(narrow, floats_, exact):
     name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + ('_exact' if exact else '')
     cases = [dict(m=30, keep=1), dict(m=27, keep=0, spread=True)] + ([dict(m=37, keep=0, grid=2), dict(m=35, keep=1, grid=2, packed=True)] if exact else [])
-    @test(name, seeds=1, flips=16, cases=cases)
+    @test(name, seeds=1, flips=16, cases=cases, by_grid=('out',))
     def _(rng, m, keep, spread=False, grid=None, packed=False):
         it = tile_inputs(rng, m, narrow, floats_, spread) | dict(packed=junk(rng, (m, 5328), np.uint8)); grid = grid or blocks(m, 16)
         cpp = ['x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', some('after', not packed), 'mixes', 'out', some('codes', not packed), some('scales', not packed), m, HIDDEN, 1e-6, keep]
@@ -347,7 +347,7 @@ for it in range(8): update_and_norm(bool(it & 1), bool(it & 2), bool(it & 4))
 
 def update_and_norm_32(narrow, floats_):
     name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + '_32'
-    @test(name, seeds=1, flips=16, cases=[dict(m=61, keep=1), dict(m=69, keep=0, grid=2, spread=True), dict(m=54, keep=0, grid=2)])
+    @test(name, seeds=1, flips=16, cases=[dict(m=61, keep=1), dict(m=69, keep=0, grid=2, spread=True), dict(m=54, keep=0, grid=2)], by_grid=('out',))
     def _(rng, m, keep, spread=False, grid=None):
         it = tile_inputs(rng, m, narrow, floats_, spread); grid = grid or blocks(m, 32)
         return it, Call(f"rt_mhc_post_update_next_fused_mhc64_kernel<{low(narrow)}, {low(floats_)}>", grid, 256, ['x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', 'after', 'mixes', 'out', 'codes', 'scales', m, HIDDEN, 1e-6, keep], shared=53248), \
@@ -362,7 +362,7 @@ def twice_inputs(rng, m, band, stride, **more):
 
 
 for floats_ in (False, True):
-    @test('update_twice_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=30, keep=1), dict(m=27, keep=0, spread=True, band=2560), dict(m=37, keep=0, grid=2, band=1280, stride=40)])
+    @test('update_twice_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=30, keep=1), dict(m=27, keep=0, spread=True, band=2560), dict(m=37, keep=0, grid=2, band=1280, stride=40)], by_grid=('out',))
     def _(rng, m, keep, spread=False, grid=None, band=0, stride=0, floats_=floats_):
         it = twice_inputs(rng, m, band, stride, floats=floats_, spread=spread); it = {n: b for n, b in it.items() if n != 'after'}; grid = grid or blocks(m, 16)
         names = ['x', 'sub', 'post1', 'mix1', 'experts', 'post', 'mix', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales']
@@ -439,9 +439,10 @@ def turns(rng, m):
 
 
 def dense(name, rows, across, step, stages, load='', head=512, early=(False, True), smaller=0):
-    """A kernel for tiles of `rows` rows and `across` times eight columns. `load` is how the weights come. `smaller` are the groups of a last step that has fewer."""
+    """A kernel for tiles of `rows` rows and `across` times eight columns. `load` is how the weights come. `smaller` are the groups of a last step that has fewer.
+    The `deep` and `wide` ones have one row of blocks: ds41-fast's take the input of the first tile in every row of blocks."""
     end = name.split('_')[0]; tall = blocks(rows, 16); threads = tall * across * 32
-    @test(name, seeds=2, flips=16, cases=[dict(early=it, m=m) for it, m in zip(early, (rows - 3, rows + (rows == 64 and not load)))])
+    @test(name, seeds=2, flips=16, cases=[dict(early=early[0], m=rows - 3), dict(early=early[-1], m=rows if load else rows + 5)])
     def _(rng, early, m):
         groups = 2 if end == 'coded' else 1; k = 32 * (step * (stages + 1) + smaller); n = max(64, head) if end in ('turned', 'coarse') else 64; wide = 2 * k
         it = dict(x=fp8(rng, (m, groups * k)), xs=scales(rng, (m, groups * k // 32)), w=fp8(rng, (32 + groups * n, wide)), ws=scales(rng, (1 + groups * n // 32, wide // 32)))
@@ -488,7 +489,7 @@ for rows_, tall_, step_, early_ in ((8, 1, 16, (False, True)), (16, 1, 16, (Fals
 # To memory, or right to the ring: alone, or with blocks of another kernel, of which it comes last or not.
 PROJECT = [dict(), dict(early=True), dict(sent=True, early=True), dict(sent=True, extra=3, counted=3, m=1), dict(sent=True, extra=3, counted=1, last=2, rank=3), dict(sent=True, fault=2), dict(sent=True, failed=1, over=1), dict(over=1, m=2)]
 for rows_, tall_, load_, wide_, step_, stages_ in ((8, 1, 8, '', 16, 2), (16, 1, 8, '', 16, 2), (32, 2, 4, '', 8, 2), (8, 1, 4, 'deep', 16, 3), (8, 1, 4, 'wide', 16, 2), (16, 1, 4, 'wide', 16, 2), (32, 2, 4, 'wide', 16, 2), (48, 3, 4, 'wide', 16, 2), (64, 4, 4, 'wide', 16, 2)):
-    @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT)
+    @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT, by_grid=('waves',))  # each block counts itself there
     def _(rng, m=None, early=False, sent=False, extra=0, counted=0, over=0, rows=rows_, tall=tall_, load=load_, wide=wide_, step=step_, stages=stages_, **how):
         m = m or rows - 3; q, v = 40, 24; k = 32 * (step * (stages + 1) + (0 if wide else 3)); r, _, _ = wired(rng, 2 * m * (q + v) + 64, 0, **how); waves = counters(21); waves[21] = counted
         b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), q=fp8(rng, (32 + 64, k)), qs=scales(rng, (3, k // 32)), v=fp8(rng, (64 + 32, k)), vs=scales(rng, (3, k // 32)), out=junk(rng, m * (q + v), np.uint16), sent=junk(rng, 1, np.uint64), waves=waves)

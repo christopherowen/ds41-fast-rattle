@@ -17,7 +17,9 @@ pub mod kernels {
     /// and a hidden state.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        matrix.len() <= 5120 * grid.x, hidden.len() <= 5120 * grid.y,
+    ))]
     pub fn context_of(matrix: &[u16], hidden: &[u16], mut out: DisjointSlice<f32, Grid>) {
         static mut SUMS: SharedArray<f32, 8> = SharedArray::UNINIT;
         let _ = launch;

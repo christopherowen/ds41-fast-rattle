@@ -439,7 +439,7 @@ macro_rules! find_entries {
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 source < 4, slots.len() == top_counts.len(), tops.len() == 512 * top_counts.len(),
-                entries.len() == tops.len(),
+                entries.len() == tops.len(), top_counts.len() <= grid.x,
             ))]
             pub fn $name(
                 tops: &[i32], top_counts: &[i32], slots: &[i32], pages: &[i32], mut entries: DisjointSlice<i32>,
@@ -495,7 +495,7 @@ pub mod scale_weights {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (weights.len() <= 256 * grid.x))]
     #[verify(no_oob_idx(weights), disjoint_writes(weights))]
     pub fn scale_weights(weights: &mut [f32]) {
         let _ = launch;
@@ -531,6 +531,7 @@ pub mod choose_blocks {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, parts >= 1, counts.len() == positions.len(), chosen.len() == 2048 * positions.len(),
+        parts <= grid.x, positions.len() <= grid.y,
     ))]
     pub fn choose_blocks(
         scores: &[u32], stride: u32, positions: &[i32], ratio: u32, mut chosen: DisjointSlice<i32, Grid>,
@@ -723,7 +724,8 @@ pub mod filter_keys {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        ratio >= 1, ranks >= 1, rank < ranks, parts >= 1, tops.len() == 512 * positions.len(),
+        ratio >= 1, ranks >= 1, rank < ranks, parts >= 1, tops.len() == 512 * positions.len(), parts <= grid.x,
+        positions.len() <= grid.y,
     ))]
     pub fn filter_keys(
         scores: &[Quad], histogram: &[u32], positions: &[i32], mut tops: DisjointSlice<i32, Grid>,
@@ -1095,7 +1097,7 @@ pub mod finish_keys {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        ratio >= 1, tops.len() == 512 * positions.len(), top_counts.len() == positions.len(),
+        ratio >= 1, tops.len() == 512 * positions.len(), top_counts.len() == positions.len(), positions.len() <= grid.x,
     ))]
     pub fn finish_keys(
         scores: &[u32], mut histogram: DisjointSlice<u32>, mut finer: DisjointSlice<u32>, tie_ranks: &[u32],
@@ -1167,6 +1169,7 @@ pub mod finish_part {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, ranks >= 1, rank < ranks, tops.len() == 512 * positions.len(), values.len() == tops.len(),
+        positions.len() <= grid.x,
     ))]
     pub fn finish_part(
         scores: &[u32], mut histogram: DisjointSlice<u32>, mut finer: DisjointSlice<u32>, tie_ranks: &[u32],
@@ -1234,7 +1237,7 @@ pub mod merge_ranks {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, ranks >= 1, tops.len() == 512 * positions.len(), top_counts.len() == positions.len(),
-        values.len() == places.len(),
+        values.len() == places.len(), positions.len() <= grid.x,
     ))]
     pub fn merge_ranks(
         values: &[f32], places: &[i32], positions: &[i32], mut tops: DisjointSlice<i32>,
@@ -1330,7 +1333,7 @@ pub mod choose_candidates {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         ratio >= 1, counts.len() == positions.len(), low.len() == high.len(), tops.len() == 512 * positions.len(),
-        top_counts.len() == positions.len(),
+        top_counts.len() == positions.len(), positions.len() <= grid.x,
     ))]
     pub fn choose_candidates(
         low: &[u32], high: &[u32], blocks: &[i32], counts: &[i32], positions: &[i32], ratio: u32,
@@ -1473,7 +1476,7 @@ pub mod find_cutoffs {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        ratio >= 1, queries.len() == positions.len(), weights.len() == 32 * positions.len(),
+        ratio >= 1, queries.len() == positions.len(), weights.len() == 32 * positions.len(), positions.len() <= grid.x,
     ))]
     pub fn find_cutoffs(
         histogram: &[u32], queries: &[Query], weights: &[f32], positions: &[i32], ratio: u32, first_key: i32,
@@ -1544,7 +1547,7 @@ pub mod pack_queries {
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        values.len() == 512 * packed.len(),
+        values.len() == 512 * packed.len(), packed.len() <= grid.x,
     ))]
     pub fn pack_queries(values: &[Quad], mut packed: DisjointSlice<Query>, mut rounded: DisjointSlice<Quad>) {
         let _ = launch;

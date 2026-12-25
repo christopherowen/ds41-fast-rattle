@@ -241,8 +241,8 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=()):
-        """`handover` says how blocks or warps order what looks like a race, if they do. `over` names the buffers in which they do so for blocks that write over each other's results, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), by_grid=()):
+        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says how blocks or warps order what looks like a race, if they do. `over` names the buffers in which they do so for blocks that write over each other's results, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:

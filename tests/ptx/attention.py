@@ -106,7 +106,7 @@ def _(rng, width, n=6):
 
 @test('keep_even', cases=[dict(width=512), dict(width=1)])
 def _(rng, width, n=6):
-    b = dict(carries(rng, width), keep=i32(0, 0, 1, 0, 1, 0))
+    b = dict(carries(rng, width), keep=i32(0, 0, 1, 0, 1, 1))
     return b, Call('rt_csa2_save_even_carry_kernel', (2, n), 256, ['values', 'scores', 'slots', 'at', 'keep', 'carry', 'carry_scores', 'carried', n, 1, width]), \
         Call('keep_even', (2, n), 256, [Slice(k) for k in ('values', 'scores', 'slots', 'at', 'keep', 'carry', 'carry_scores', 'carried')] + [n, 1, width])
 
@@ -463,7 +463,7 @@ test('score_groups_screened', flips=16, cases=[GROUPS, dict(first=(0, 1, 3), key
 
 @test('score_candidates')
 def _(rng, ratio=2, parts=3):
-    keys = [2500, 3001, 1031, 512, 17000, 2999]; n = np.array([100, 65, 0, 0, 0, 64], np.int32); m = len(keys); blocks = np.full((m, 2048), -1, np.int32)
+    keys = [2500, 3001, 1031, 512, 17000, 2999]; n = np.array([100, 64, 0, 0, 0, 65], np.int32); m = len(keys); blocks = np.full((m, 2048), -1, np.int32)
     for row in range(m): last = (keys[row] - 1) // 8; blocks[row, :n[row]] = np.sort(np.append(rng.permutation(last)[:max(0, n[row] - 1)], last))[:n[row]]
     b = dict(index(rng, keys, ratio, [0, 1, 2, 3, 0, 1], pages=270), blocks=blocks, n=n, low=junk(rng, (m, 8192), np.uint32), high=junk(rng, (m, 8192), np.uint32))
     return b, Call('lctx_csa2_indexer_cand_mxf4_kernel<true>', (parts, m), 256, INDEX + ['blocks', 'n', None, 'low', None, None, m, 1, ratio, 270, parts, 'high']), Call('score_candidates', (parts, m), 256, [*index_slices(b), Slice('blocks'), Slice('n'), Slice('low'), Slice('high'), 1, ratio, 270, parts])

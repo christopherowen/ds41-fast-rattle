@@ -120,6 +120,7 @@ pub mod scan_high {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 640 * norms.len(), high.len() == 160 * scales.len(), bounds.len() == scales.len(),
         most.len() == norms.len() * scales.len(), best.len() == norms.len(), found.len() == norms.len(),
+        scales.len() <= 64 * grid.x,
     ))]
     pub fn scan_high(
         x: &[u128], high: &[u128], scales: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64], positions: &[u64],
@@ -152,7 +153,7 @@ pub mod multiply_planes {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 640 * rows, high.len() == 160 * scales.len(), low.len() == 160 * scales.len(),
-        logits.len() == rows * scales.len(),
+        logits.len() == rows * scales.len(), scales.len() <= 64 * grid.x, rows <= 16 * grid.y,
     ))]
     pub fn multiply_planes(
         x: &[u128], high: &[u128], low: &[u128], scales: &[f32], mut logits: DisjointSlice<f32, Grid>, rows: u32,
@@ -215,7 +216,7 @@ pub mod pack_planes {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         weights.len() == 2 * (scales.len() * half), high.len() == scales.len() * half, low.len() == scales.len() * half,
-        high_bounds.len() == scales.len(), bounds.len() == scales.len(),
+        high_bounds.len() == scales.len(), bounds.len() == scales.len(), scales.len() <= grid.x,
     ))]
     pub fn pack_planes(
         weights: &[u16], mut high: DisjointSlice<u8>, mut low: DisjointSlice<u8>, mut scales: DisjointSlice<f32>,
@@ -287,6 +288,7 @@ pub mod pack_high {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         weights.len() == 2 * (scales.len() * half), high.len() == scales.len() * half, bounds.len() == scales.len(),
+        scales.len() <= grid.x,
     ))]
     pub fn pack_high(
         weights: &[u16], scales: &[f32], mut high: DisjointSlice<u8>, mut bounds: DisjointSlice<f32>, half: u32,
@@ -331,7 +333,7 @@ pub mod pack_high_of_int8 {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         codes.len() == 2 * (scales.len() * half), code_bounds.len() == scales.len(),
-        high.len() == scales.len() * half, bounds.len() == scales.len(),
+        high.len() == scales.len() * half, bounds.len() == scales.len(), scales.len() <= grid.x,
     ))]
     pub fn pack_high_of_int8(
         codes: &[i8], scales: &[f32], code_bounds: &[f32], mut high: DisjointSlice<u8>, mut bounds: DisjointSlice<f32>,
@@ -385,7 +387,7 @@ macro_rules! keep_by {
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 x.len() == 2560 * norms.len(), codes.len() == $per * scales.len(), $bounds.len() == scales.len(),
                 best.len() == norms.len(), masks.len() == ids.len(), kept.len() == ids.len(),
-                kept_masks.len() == ids.len(),
+                kept_masks.len() == ids.len(), blocks <= grid.x,
             ))]
             pub fn $name(
                 x: &[u32], codes: &[u32], $($table: &[f32],)* scales: &[f32], $bounds: &[f32], norms: &[f32],

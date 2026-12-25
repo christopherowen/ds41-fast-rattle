@@ -178,6 +178,16 @@ more for rank 2. With any other number a rank has a row less than another one, a
 
 The pack has zeros for weights. It takes 22 MB on the disk, and 83 GB once it is loaded.
 
+This step opens the network cards, and they need memory that stays where it is. `ulimit -l` says how many KiB a session may
+lock, and it has to say `unlimited`. If it says a number, such as 8192, raise it for this shell alone:
+
+```sh
+sudo prlimit --memlock=unlimited:unlimited --pid $$; ulimit -l
+```
+
+It changes no file. Only this shell and what it starts have the new limit, and it is gone when the shell ends. Another session
+has the old one, so run the test in the same shell. The steps before this one don't need it.
+
 ```sh
 export LD_LIBRARY_PATH=/usr/local/cuda/lib64
 python3 fake_pack.py rank0.ds41 0

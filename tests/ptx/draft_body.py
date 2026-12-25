@@ -42,14 +42,14 @@ def _(rng, m=5):
         Call('mean_tap', (20, m), 256, [Slice('streams'), Slice('out', 0), Slice('out'), Slice('out', 0), Slice('out', 0), m, m, 1, 0, 0])
 
 
-def last_hidden(rng, batch, kept, m=6, of=4):
-    b = dict(streams=bf16(rng, (m, 4, HIDDEN)), mix=np.abs(floats(rng, (m, 4), -3, 0)), slots=i32(-1, 3, -1, 0, 5, -1), batch=junk(rng, (of, HIDDEN), np.uint16), kept=junk(rng, (8, HIDDEN), np.uint16))
+def last_hidden(rng, batch, kept, m=6, of=4, last=-1):
+    b = dict(streams=bf16(rng, (m, 4, HIDDEN)), mix=np.abs(floats(rng, (m, 4), -3, 0)), slots=i32(-1, 3, -1, 0, 5, last), batch=junk(rng, (of, HIDDEN), np.uint16), kept=junk(rng, (8, HIDDEN), np.uint16))
     return b, ['streams', 'mix', 'slots', 'batch' if batch else None, 'kept' if kept else None, m, of, HIDDEN], [Slice('streams'), Slice('mix'), Slice('slots'), some('batch', batch), some('kept', kept), m, of]
 
 
-@test('last_hidden', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=0)])
+@test('last_hidden', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=0), dict(batch=1, kept=1, last=6)])
 def _(rng, **how): b, c, r = last_hidden(rng, **how); return b, Call('rt_capture_last_hidden_kernel<false>', (20, 6), 256, c), Call('last_hidden', (20, 6), 256, r)
-@test('last_hidden_early', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1)])
+@test('last_hidden_early', cases=[dict(batch=1, kept=1), dict(batch=0, kept=1), dict(batch=1, kept=1, last=6)])
 def _(rng, **how): b, c, r = last_hidden(rng, **how); return b, Call('rt_capture_last_hidden_kernel<true>', (20, 6), 256, c), Call('last_hidden_early', (20, 6), 256, r)
 
 
@@ -65,18 +65,19 @@ def _(rng, layer, n=9):
     return b, Call('rt_csa2_indexer_fast_small_ctx_kernel', n, 256, [*b, n, layer, 2]), Call('pick_all', n, 256, [*map(Slice, b), layer, 2])
 
 
-@test('record_evens', cases=[dict(width=512), dict(width=128)])
-def _(rng, width, n=9, slots=4):
-    b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, width)), slots=i32(0, 0, 0, 1, 1, 2, 2, 3, 3), positions=i32(40, 41, 42, 6, 8, 100, 102, 30, 47), bases=i32(39, 8, -1, 30),
+@test('record_evens', cases=[dict(width=512), dict(width=128), dict(width=128, last=44)])
+def _(rng, width, n=9, slots=4, last=47):
+    b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, width)), slots=i32(0, 0, 0, 1, 1, 2, 2, 3, 3), positions=i32(40, 41, 42, 6, 8, 100, 102, 30, last), bases=i32(39, 8, -1, 30),
              even_keys=junk(rng, (slots, 3, 8, 512), np.float32), even_scores=junk(rng, (slots, 3, 8, 512), np.float32), even_positions=junk(rng, (slots, 3, 8), np.int32))
     return b, Call('rt_csa2_record_spec_even_kernel', (2, n), 256, [*b, n, 1, width]), Call('record_evens', (2, n), 256, [*map(Slice, b), n, 1, width])
 
 
-@test('check_carry', cases=[dict(), dict(width=0), dict(width=1), dict(width=512), dict(lone=5), dict(lone=6), dict(at=False, passes=False)])
+@test('check_carry', cases=[dict(), dict(width=0), dict(width=1), dict(width=512), dict(lone=5), dict(lone=6), dict(at=False, passes=False), dict(n=11)])
 def _(rng, width=128, lone=None, at=True, passes=True, n=12):
     n = 1 if lone else n
     b = dict(keys=floats(rng, (n, 512)), scores=floats(rng, (n, max(width, 1))), slots=(rng.permutation(64)[:n] - 1).astype(np.int32), positions=np.where(rng.random(n) < 0.8, 2, 1).astype(np.int32) * rng.integers(1, 900, n).astype(np.int32),
              faults=junk(rng, 64, np.uint32), fault_at=junk(rng, 64, np.uint32), passes=junk(rng, 1, np.uint32))
+    if n == 11: b['positions'][-1] = 8  # its last row has something to report, and none of the other cases' does
     for row in range(n):
         if row % 3 < 2: b['scores' if width and row % 2 else 'keys'].view(np.uint32)[row, rng.integers(0, width or 512)] = rng.choice([0x7F800000, 0xFF800000, 0x7FC00000, 0xFFFFFFFF])
     return b, Call('rt_csa2_check_even_carry_kernel', n, 256, ['keys', 'scores' if width else None, None if lone else 'slots', None if lone else 'positions', n, width, 'faults', 'fault_at' if at else None, 'passes' if passes else None, 77, 9, lone or -1]), \

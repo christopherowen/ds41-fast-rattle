@@ -272,6 +272,7 @@ pub mod project_twice {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         a.len() == 4 * steps * rows, a_scales.len() == steps * rows, b.len() == 4 * steps * columns,
         d.len() == 4 * steps * more_columns, 8 * out.len() == rows * columns, 8 * more.len() == rows * more_columns,
+        columns + more_columns <= 128 * grid.x, rows <= 128 * grid.y,
     ))]
     pub fn project_twice(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad, Grid>, d: &[Quad],
@@ -314,7 +315,8 @@ pub mod project_queries {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         a.len() == 4 * steps * positions.len(), a_scales.len() == steps * positions.len(),
-        8 * out.len() == columns * positions.len(), frequencies.len() == 32,
+        8 * out.len() == columns * positions.len(), frequencies.len() == 32, columns <= 128 * grid.x,
+        positions.len() <= 128 * grid.y,
     ))]
     pub fn project_queries(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad, Grid>, positions: &[i32],
@@ -373,7 +375,8 @@ macro_rules! project_groups {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 a.len() == a_steps * 4 * rows, a_scales.len() == a_steps * rows, 4 * codes.len() == rows * all_columns,
-                32 * scales.len() == rows * all_columns,
+                32 * scales.len() == rows * all_columns, rows * columns <= 16384 * grid.x,
+                all_columns <= group_columns * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32, Grid>,
@@ -454,6 +457,7 @@ pub mod project_shared {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         b.len() == 4 * steps * columns, d.len() == 4 * steps * columns, 32 * b_scales.len() == steps * columns,
         32 * d_scales.len() == steps * columns, 16 * codes.len() == rows * columns, 32 * scales.len() == rows * columns,
+        columns <= 64 * grid.x, rows <= 128 * grid.y,
     ))]
     pub fn project_shared(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], d: &[Quad], d_scales: &[u16],
@@ -697,6 +701,7 @@ macro_rules! project {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 a.len() == 8 * steps * rows, b.len() == 8 * steps * columns, 2 * out.len() == rows * columns,
+                columns <= 128 * grid.x, rows <= 64 * grid.y,
             ))]
             pub fn $name(
                 a: &[Quad], b: &[Quad], out: DisjointSlice<$out, Grid>, rows: u32, columns: u32, steps: u32,
@@ -754,6 +759,7 @@ pub mod project_scores_of_norm {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         a.len() == 640 * inverses.len(), b.len() == 640 * 384, out.len() == 192 * inverses.len(), weight.len() == 640,
+        3 <= grid.x, inverses.len() <= 64 * grid.y,
     ))]
     pub fn project_scores_of_norm(
         a: &[Quad], b: &[Quad], mut out: DisjointSlice<[u32; 2], Grid>, weight: &[Quad], inverses: &[f32],
@@ -994,6 +1000,7 @@ pub mod project_twice_narrow {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 128, a.len() == 4 * steps * rows, a_scales.len() == steps * rows, b.len() == 4 * steps * columns,
         d.len() == 4 * steps * more_columns, 8 * out.len() == rows * columns, 8 * more.len() == rows * more_columns,
+        columns + more_columns <= 32 * grid.x,
     ))]
     pub fn project_twice_narrow(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut out: DisjointSlice<Quad>, d: &[Quad],
@@ -1038,7 +1045,8 @@ pub mod project_groups_narrow {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 128, a.len() == a_steps * 4 * rows, a_scales.len() == a_steps * rows,
-        4 * codes.len() == rows * all_columns, 32 * scales.len() == rows * all_columns,
+        4 * codes.len() == rows * all_columns, 32 * scales.len() == rows * all_columns, group_columns <= 32 * grid.x,
+        all_columns <= group_columns * grid.y,
     ))]
     pub fn project_groups_narrow(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32, Grid>,
@@ -1091,6 +1099,7 @@ pub mod project_shared_narrow {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 128, b.len() == 4 * steps * columns, d.len() == 4 * steps * columns, 32 * arrivals.len() == columns,
         4 * codes.len() == rows * columns, 32 * scales.len() == rows * columns, 2 * pairs.len() == 128 * columns,
+        columns <= 16 * grid.x,
     ))]
     pub fn project_shared_narrow(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], d: &[Quad], d_scales: &[u16],

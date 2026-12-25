@@ -410,7 +410,7 @@ macro_rules! route_row {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                8 * x.len() == k, scores.len() == 384, work.len() == 27,
+                8 * x.len() == k, scores.len() == 384, work.len() == 27, 96 <= grid.x,
             ))]
             pub fn $name(
                 x: &[u128], w: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>,

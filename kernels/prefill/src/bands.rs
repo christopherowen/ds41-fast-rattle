@@ -343,6 +343,7 @@ pub mod kernels {
     /// there are `map_words`. A warp does 32 elements at a time, and loads the largest exponents of 32 such groups.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_band(
         state: &[State], slab: &[Word<u8>], own: &[f32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -420,6 +421,7 @@ pub mod kernels {
     /// `p16l_reduce_fp32_tail_direct_kernel` (line 549): the sums of a band that came as floats.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_band_of_floats(
         state: &[State], slab: &[Word<u8>], own: &[Quad], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -451,6 +453,7 @@ pub mod kernels {
     /// isn't right.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1,
     ))]
@@ -500,6 +503,7 @@ pub mod kernels {
     /// in the block with 16 barriers. Here shuffles do most of it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
     pub fn place_maps(counts: &[u32], mut places: DisjointSlice<u32, Grid>, numbers: &[Numbers], blocks: u32) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
@@ -522,6 +526,7 @@ pub mod kernels {
     /// counted. A block does the same share. Each other rank has a list of `32 * words`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1,
     ))]
@@ -569,7 +574,8 @@ pub mod kernels {
     /// bits of the floats for each other rank, and `list` the elements.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+    // Any grid: the blocks of a row go round until all is done.
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_rest(
         state: &[State], slab: &[Word<u8>], rest: &[u16], list: &[u32], numbers: &[Numbers], band: u32, elements: u64,
         part_bytes: u64, lost_at: u64,
@@ -604,7 +610,8 @@ pub mod kernels {
     /// the head. `extra` has them for each other rank, where there are some.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+    // Any grid: the blocks of a row go round until all is done.
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_more(
         state: &[State], slab: &[Word<u8>], rest: &[u16], extra: &[u16], list: &[u32], numbers: &[Numbers], band: u32,
         bands: u32, elements: u64, part_bytes: u64, payload: u64, map_bytes: u64, has_floats: u32, has_map: u32,
@@ -653,7 +660,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        state.len() == 1, numbers.len() >= 1,
+        state.len() == 1, numbers.len() >= 1, 3 <= grid.x,
     ))]
     pub fn take_more(
         state: &[State], slab: &[Word<u8>], mut extra0: DisjointSlice<u16>, mut extra1: DisjointSlice<u16>,
@@ -726,6 +733,7 @@ pub mod kernels {
     /// rank's floats, the codes that `sum_band` kept, and the lost bits.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, numbers.len() >= 1,
     ))]

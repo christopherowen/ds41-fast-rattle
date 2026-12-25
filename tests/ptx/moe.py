@@ -24,14 +24,14 @@ def test(name, module='runtime', cases=({},), **how):
 DTYPE = dict(F32=0, BF16=1)
 
 
-def port(b, name, grid, block, args, memory=0, early=False, **sizes):
+def port(b, name, grid, block, args, memory=0, early=False, only=None, **sizes):
     """A call of a Rust kernel. A slice gets its true length: the PTX doesn't tell the size of an output's elements, so that `Slice` alone would
     count bytes. `sizes` has the bytes of an element where they aren't those of the numpy array, as for rows of u128. `memory` is the dynamic shared one. The groups of a grid of three
     dimensions are below each other in the one of the Rust kernel, and `early` runs the kernel's twin that starts before the last one has ended."""
     for it in args:
         if isinstance(it, Slice) and it.length is None: it.length = b[it.name].nbytes // sizes.get(it.name, b[it.name].itemsize)
     if isinstance(grid, tuple) and len(grid) == 3: grid = (grid[0], grid[1] * grid[2])
-    return Call(name + '_early' * bool(early), grid, block, args, shared=memory)
+    return Call(name + '_early' * bool(early), grid, block, args, shared=memory, only=only)
 
 
 EMPTY = [None, 0]
@@ -891,18 +891,22 @@ class Slab(Experts):
         self.b |= {w: raw(self.rng, (self.most, rows, columns // 2)), s: np.concatenate([it[0] for it in its]), o: np.concatenate([it[1] + start for it, start in zip(its, at)]).astype(np.uint32)}
 
 
-@test('up_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, grid=1)], seeds=1, flips=16)
-def _(rng, m, grid=18, **more):
+def first_columns(grid, some): return tuple(x + y * grid[0] for y in range(grid[1]) for x in range(some))
+
+
+# The launches are whole ones, and `some` says how many blocks of a row run here, since they take long.
+@test('up_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, some=1)], seeds=1, flips=16)
+def _(rng, m, some=18, **more):
     it = Slab(rng, m, 2, **more); pairs = 6 * m; it.slab('w1', 's1', 'o1', 576, HIDDEN); it.slab('w3', 's3', 'o3', 576, HIDDEN); it.b['starts'][it.n:] = pairs
-    b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), y=junk(rng, (pairs, 576), np.float32)); names = ['x', 'xs', 'rows', 'starts', 'active', 'w1', 'o1', 's1', 'w3', 'o3', 's3', 'y']; grid = (grid, it.n + 1)
-    return b, Call('ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel<1>', grid, 128, [*names, HIDDEN, 576]), port(b, 'up_from_slab', grid, 128, [*map(Slice, names)], x=16, xs=4, w1=16, w3=16)
+    b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), y=junk(rng, (pairs, 576), np.float32)); names = ['x', 'xs', 'rows', 'starts', 'active', 'w1', 'o1', 's1', 'w3', 'o3', 's3', 'y']; grid = (18, it.n + 1); only = first_columns(grid, some)
+    return b, Call('ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel<1>', grid, 128, [*names, HIDDEN, 576], only=only), port(b, 'up_from_slab', grid, 128, [*map(Slice, names)], x=16, xs=4, w1=16, w3=16, only=only)
 
 
-@test('down_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, grid=1)], seeds=1, flips=16)
-def _(rng, m, grid=2, **more):
+@test('down_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, some=1)], seeds=1, flips=16)
+def _(rng, m, some=2, **more):
     it = Slab(rng, m, 2, **more); pairs = 6 * m; it.slab('w', 's', 'o', HIDDEN, 576); it.b['starts'][it.n:] = pairs
-    b = it.b | dict(codes=fp8(rng, (pairs, 576)), scales=scales(rng, (pairs, 18)), pairs=junk(rng, (pairs, HIDDEN), np.float32)); grid = (grid, it.n + 1); tail = ['starts', 'active', 'w', 'o', 's']
-    return b, Call('ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>', grid, 128, ['codes', 'scales', 'rows', 'shares', *tail, None, None, HIDDEN, 'pairs']), port(b, 'down_from_slab', grid, 128, [Slice('codes'), Slice('scales'), Slice('shares'), *map(Slice, tail), Slice('pairs')], codes=16, w=16)
+    b = it.b | dict(codes=fp8(rng, (pairs, 576)), scales=scales(rng, (pairs, 18)), pairs=junk(rng, (pairs, HIDDEN), np.float32)); grid = (20, it.n + 1); only = first_columns(grid, some); tail = ['starts', 'active', 'w', 'o', 's']
+    return b, Call('ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>', grid, 128, ['codes', 'scales', 'rows', 'shares', *tail, None, None, HIDDEN, 'pairs'], only=only), port(b, 'down_from_slab', grid, 128, [Slice('codes'), Slice('scales'), Slice('shares'), *map(Slice, tail), Slice('pairs')], codes=16, w=16, only=only)
 
 
 @test('sum_by_pair', module='engine', cases=[dict(), dict(have=3), dict(have=-2), dict(have=90)])

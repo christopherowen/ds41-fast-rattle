@@ -246,6 +246,7 @@ pub mod sum_in_slab {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn sum_in_slab(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad>,
@@ -315,7 +316,9 @@ pub mod sum_in_shared {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn sum_in_shared(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32,
         k: u32, x_stride: u32, x_slice: u64, of_x_stride: u32, of_x_slice: u64, w_stride: u32, y_stride: u32,
@@ -378,7 +381,10 @@ pub mod send_middle {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (high > 0))]
+    // One group along y: each has `high` rows of blocks, and only the launch says how many groups there are.
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        high > 0, n <= 128 * grid.x, room_for <= 128 * high, high <= grid.y,
+    ))]
     pub fn send_middle(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut sent: DisjointSlice<Quad, Grid>, m: u32,
         room_for: u32, n: u32, k: u32, x_stride: u32, x_group: u32, w_row: u32, w_group: u32,
@@ -468,7 +474,9 @@ pub mod sum_of_ranks {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (group >= 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        group >= 1, n <= 128 * grid.x, m <= 64 * grid.y,
+    ))]
     pub fn sum_of_ranks(
         sent: &[Quad], w: &[Quad], w_scales: &[u32], mut y: DisjointSlice<Quad, Grid>, m: u32, share: u32, n: u32,
         group: u32,

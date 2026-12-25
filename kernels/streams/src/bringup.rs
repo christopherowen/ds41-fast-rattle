@@ -26,7 +26,9 @@ pub mod step {
     /// softmax of its rows, which twenty rounds make doubly stochastic. A block has a row, and a thread a number.
     #[kernel(launch_context = launch)]
     #[launch_bounds(16)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (16, 1, 1), requires = (matrix.len() == logits.len()))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (16, 1, 1), requires = (
+        matrix.len() == logits.len(), logits.len() <= 16 * grid.x,
+    ))]
     pub fn balance_logits(logits: &[f32], mut matrix: DisjointSlice<f32>) {
         static mut SHARED: SharedArray<f32, 16> = SharedArray::UNINIT;
         let _ = launch;
@@ -89,6 +91,7 @@ pub mod step {
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         bias.len() == 384, scores.len() == 64 * experts.len(), weights.len() == experts.len(),
+        experts.len() <= 6 * grid.x,
     ))]
     pub fn choose_six(
         scores: &[f32], bias: &[f32], mut experts: DisjointSlice<i32>, mut weights: DisjointSlice<f32>,

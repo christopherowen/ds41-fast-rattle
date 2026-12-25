@@ -216,7 +216,7 @@ macro_rules! sort_pairs {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                $($to.len() == 18432,)+ bad.len() == 1,
+                $($to.len() == 18432,)+ bad.len() == 1, 48 <= grid.x,
             ))]
             pub fn $count(
                 $($from: &[u32],)+ $(mut $to: DisjointSlice<u32>,)+ bad: &[SystemAtomicU32], $($pairs: u32,)+ row: u32,
@@ -269,7 +269,7 @@ macro_rules! sort_pairs {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                $($at.len() == 18432,)+ weights.len() == tokens.len(), slots.len() == tokens.len(),
+                $($at.len() == 18432,)+ weights.len() == tokens.len(), slots.len() == tokens.len(), 48 <= grid.x,
             ))]
             pub fn $place(
                 $($from: &[u32], $weight: &[u32],)+ $($at: &[u32],)+

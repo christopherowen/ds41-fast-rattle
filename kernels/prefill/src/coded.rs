@@ -70,8 +70,9 @@ pub mod kernels {
     /// `apart` for each. If the count isn't a multiple of 32, `encode_last` does the rest.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        state.len() == 1, floats.len() == 4 * quarter,
+        state.len() == 1, floats.len() == 4 * quarter, 4 <= grid.y,
     ))]
     pub fn encode_quarters(
         state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<[u32; 2], Grid>,
@@ -125,7 +126,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        state.len() == 1, floats.len() == 4 * quarter,
+        state.len() == 1, floats.len() == 4 * quarter, 4 <= grid.x,
     ))]
     pub fn encode_last(
         state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<u16>,
@@ -170,6 +171,7 @@ pub mod kernels {
     /// their order. `counts` gets how many it has, and `is_full` 1 if that was too many.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks share all groups among them.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_codes(
         state: &[State], slab: &[Word<u8>], codes: &[u16], largest: &[u8], mut out: DisjointSlice<u16>,
@@ -285,6 +287,7 @@ pub mod kernels {
     /// used again before the lost bits are there.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn save_codes(
         state: &[State], slab: &[Word<u8>], is_full: &[u32], mut saved: DisjointSlice<Quad>, part_bytes: u64,
@@ -327,8 +330,9 @@ pub mod kernels {
     /// isn't sure of, and `far_counts` how many of them are far, by rank.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        control.len() == 1, state.len() == 1, counts.len() == 3, far_counts.len() == 4,
+        control.len() == 1, state.len() == 1, counts.len() == 3, far_counts.len() == 4, 3 <= grid.y,
     ))]
     pub fn send_lost_bits(
         control: &[Control], state: &[State], slab: &[Word<u8>], counts: &[u32], far_counts: &[u32], packed0: &[u32],
@@ -374,8 +378,9 @@ pub mod kernels {
     /// out of its receive buffer. Stops the ring if the buffer doesn't have those of `count` elements, or is too long.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        control.len() == 1, state.len() == 1, count.len() == 1,
+        control.len() == 1, state.len() == 1, count.len() == 1, 3 <= grid.y,
     ))]
     pub fn take_lost_bits(
         control: &[Control], state: &[State], slab: &[Word<u8>], count: &[u32],

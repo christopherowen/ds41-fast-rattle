@@ -42,7 +42,9 @@ pub mod kernels {
     /// times `alpha`, from each stream of a row. A thread keeps its 80 values.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        direction.len() == 5120, streams.len() <= 20480 * grid.x,
+    ))]
     pub fn fold(mut streams: DisjointSlice<u16>, direction: &[f32], alpha: f32) {
         let _ = launch;
         if alpha == 0.0 {
@@ -82,7 +84,9 @@ pub mod kernels {
     /// loads its values twice instead of keeping them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        direction.len() == 5120, streams.len() <= 20480 * grid.x,
+    ))]
     pub fn fold_many(mut streams: DisjointSlice<u16>, direction: &[f32], alpha: f32) {
         let _ = launch;
         if alpha == 0.0 {
@@ -120,7 +124,9 @@ pub mod kernels {
     /// from rows of bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        direction.len() == 5120, rows.len() <= 5120 * grid.x,
+    ))]
     pub fn project_rows(mut rows: DisjointSlice<u16>, direction: &[f32], alpha: f32) {
         let _ = launch;
         if alpha == 0.0 {
@@ -149,7 +155,9 @@ pub mod kernels {
     /// and after. A thread keeps its 20 values.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        direction.len() == 5120, rows.len() <= 5120 * grid.x,
+    ))]
     pub fn project_wide_rows(mut rows: DisjointSlice<f32>, direction: &[f32], alpha: f32) {
         let _ = launch;
         if alpha == 0.0 {
@@ -180,7 +188,9 @@ pub mod kernels {
     /// thread loads its values twice.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        direction.len() == 5120, rows.len() <= 5120 * grid.x,
+    ))]
     pub fn project_many_wide_rows(mut rows: DisjointSlice<f32>, direction: &[f32], alpha: f32) {
         let _ = launch;
         if alpha == 0.0 {
@@ -209,7 +219,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1), requires = (
-        streams.len() == 320 * parts.len(),
+        streams.len() == 320 * parts.len(), 8 <= grid.x, parts.len() <= 8 * grid.y,
     ))]
     pub fn squares(streams: &[u128], mut parts: DisjointSlice<f64, Grid>) {
         let _ = launch;
@@ -243,7 +253,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         direction.len() == 5120, norm.len() == 5120, before.len() == 5120 * post.len(), sub.len() * 4 == before.len(),
-        mix.len() == 4 * post.len(), premix.len() * 4 == post.len(),
+        mix.len() == 4 * post.len(), premix.len() * 4 == post.len(), premix.len() <= grid.x,
     ))]
     pub fn update_fold_and_norm(
         before: &[u16], sub: &[f32], post: &[f32], mix: &[f32], mut streams: DisjointSlice<u128>, direction: &[f32],
@@ -381,7 +391,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         direction.len() == 5120, attention.len() * 4 == streams.len(), attention.len() == 1280 * first_post.len(),
         first_mix.len() == 4 * first_post.len(), post.len() == first_post.len(), mix.len() == first_mix.len(),
-        tiles >= 1, experts.len() >= attention.len(),
+        tiles >= 1, experts.len() >= attention.len(), post.len() <= 4 * grid.x,
     ))]
     pub fn update_twice_and_fold(
         mut streams: DisjointSlice<u16>, attention: &[u16], first_post: &[f32], first_mix: &[f32], experts: &[u16],

@@ -38,7 +38,9 @@ pub mod rows {
     /// `width` is 1 where a row has one score.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (pooled.len() <= 256 * grid.x))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        pooled.len() <= 256 * grid.x, pooled.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(pooled), disjoint_writes(pooled))]
     pub fn pool_pairs(
         values: &[f32], scores: &[f32], pooled: &mut [u16], first: u32, step: u32, first_score: u32, score_step: u32,
@@ -64,7 +66,7 @@ pub mod rows {
     /// none.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (row.len() <= 256 * grid.x))]
     #[verify(no_oob_idx(row), disjoint_writes(row))]
     pub fn pack_row(values: &[f32], scores: &[f32], row: &mut [f32], from: i32, width: u32) {
         let _ = launch;
@@ -84,7 +86,9 @@ pub mod rows {
     /// position for the next chunk. The slices are the slot's part of the pools.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        values.len() <= 256 * grid.x, scores.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(values, scores, position), disjoint_writes(values, scores, position))]
     pub fn keep_row(row: &[f32], values: &mut [f32], scores: &mut [f32], position: &mut [i32], at_position: i32) {
         let _ = launch;
@@ -105,7 +109,9 @@ pub mod rows {
     /// of the two may be empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        before.len() + last.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(before, last), disjoint_writes(before, last))]
     pub fn place_edges(edges: &[u128], before: &mut [u128], last: &mut [u128], rank: u32) {
         let _ = launch;
@@ -128,7 +134,7 @@ pub mod encode {
     /// or of every 16th.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (positions.len() <= 8 * grid.x))]
     pub fn turns(positions: &[i32], speeds: &[f32], mut table: DisjointSlice<u64>, copies: u32) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
@@ -150,7 +156,7 @@ pub mod encode {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        x.len() == 64 * rows, speeds.len() == 32, packed.len() == 33 * rows,
+        x.len() == 64 * rows, speeds.len() == 32, packed.len() == 33 * rows, rows <= grid.x,
     ))]
     pub fn norm_and_pack(
         x: &[Quad], wide: &[f32], narrow: &[u16], positions: &[i32], speeds: &[f32], mut packed: DisjointSlice<Quad>,
@@ -221,7 +227,7 @@ pub mod encode {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        packed.len() == 132 * rows, 128 <= grid.x,
+        packed.len() == 132 * rows, 128 <= grid.x, 128 <= grid.x,
     ))]
     pub fn commit_window(
         packed: &[u32], slots: &[i32], positions: &[i32], mut ring: DisjointSlice<Quad>, rows: u32, layer: u32,
@@ -256,6 +262,7 @@ pub mod encode {
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         pooled.len() == 64 * count, matrix.len() == 8192, speeds.len() == 32, entries.len() == 356 * count,
+        count <= 8 * grid.x,
     ))]
     pub fn pack_entries(
         pooled: &[Quad], matrix: &[Quad], wide: &[f32], narrow: &[u16], speeds: &[f32], mut entries: DisjointSlice<u8>,
@@ -384,6 +391,7 @@ pub mod encode {
     /// be empty. A warp does one entry.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: a rank's entries are a number of the array `counts`, which `requires` can't name.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn place_entries(
         entries: &[u32], pages: &[i32], mut values: DisjointSlice<u32>, mut codes: DisjointSlice<u8>,

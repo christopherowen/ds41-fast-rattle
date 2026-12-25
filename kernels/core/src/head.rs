@@ -81,7 +81,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        logits.len() == faults.len() * width,
+        logits.len() == faults.len() * width, faults.len() <= grid.x,
     ))]
     #[verify(no_oob_idx(logits, faults, SEEN), no_data_race(SEEN), disjoint_writes(faults), uniform_barriers)]
     pub fn find_bad_logits(logits: &[f32], faults: &mut [u32], width: u32, keep: u32) {
@@ -115,6 +115,7 @@ pub mod kernels {
     /// infinity. The rows of the logits start at `source`, and those of the result at `target`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: a block looks at the depth of its bit in `depths`, and only the launch says how many.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     #[verify(no_oob_idx(logits, faults, SEEN), no_data_race(SEEN), disjoint_writes(faults), uniform_barriers)]
     pub fn mark_bad_drafts(logits: &[f32], faults: &mut [u32], width: u32, source: u32, target: u32, depths: u32) {
@@ -152,7 +153,9 @@ pub mod kernels {
     /// each a score in the low half and a token above it. The top word of the result is zero.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (gathered.len() == 4 * out.len(),))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        gathered.len() == 4 * out.len(), out.len() <= 32 * grid.x,
+    ))]
     #[verify(no_oob_idx(gathered, out), disjoint_writes(out))]
     pub fn best_of_ranks(gathered: &[u128], out: &mut [u128]) {
         let _ = launch;
@@ -180,7 +183,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        logits.len() == ids.len() * width, scores.len() == ids.len(),
+        logits.len() == ids.len() * width, scores.len() == ids.len(), ids.len() <= grid.x,
     ))]
     #[verify(
         no_oob_idx(logits, seeds, positions, temperatures, limited, allowed, scores, ids, reported, BOUND, HEAT, BEST, TOKENS),

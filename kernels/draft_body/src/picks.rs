@@ -304,7 +304,7 @@ macro_rules! join {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 found.len() == drafts * parts, parts >= 1, parts <= 64, count >= 1, count <= $most, clean <= $most,
-                race <= $most, clean + race <= $most,
+                race <= $most, clean + race <= $most, drafts <= grid.x,
             ))]
             pub fn $name(
                 found: &[Found], seeds: &[u64], positions: &[u64], temperatures: &[f32], mut out: DisjointSlice<Found>,

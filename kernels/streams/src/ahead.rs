@@ -273,6 +273,7 @@ pub mod take_back {
     /// had before. The host has made sure that the pages of the two slots are different ones.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: a field of `plan` says how many rows there are, and `requires` takes only numbers.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (step.len() == 1))]
     pub fn take_back(
         plan: Plan, step: &[Step], ring: &[Word<u16>], before: &[u16], layers: u32, carry: &[Word<u32>],
