@@ -15,6 +15,11 @@ TRACE = os.environ.get('TRACE') or os.path.join(os.path.dirname(os.path.abspath(
 FEW = 12
 
 
+class Any(dict):
+    """How large each matrix is, and the tests' own as large as any."""
+    def __missing__(self, name): return 5120 * 5120
+
+
 def rules(checks):
     """The functions in `same`. Without their checks they also take the sizes of the tests."""
     sys.path.insert(0, TRACE); import compare
@@ -22,6 +27,7 @@ def rules(checks):
     for path in sorted(glob.glob(f'{TRACE}/same/*.py')):
         room = {'same': found, '__file__': path, '__name__': os.path.basename(path)[:-3]}
         exec(compile(open(path).read(), path, 'exec', optimize=0 if checks else 1), room)
+        if 'NUMBERS' in room: room['NUMBERS'] = Any(room['NUMBERS'])
     return compare, found.launches
 
 
@@ -46,8 +52,11 @@ def words(call, params):
         if arg is None: return '0'
         if isinstance(arg, str): return arg
         if isinstance(arg, ptx.At): return arg.name + (f'+{arg.offset}' if arg.offset else '')
-        if isinstance(arg, ptx.Struct): return '{' + ' '.join(one(it, 0) for it in arg.fields) + '}'
-        if isinstance(arg, bytes): return str(int.from_bytes(arg, 'little'))
+        if isinstance(arg, ptx.Struct):
+            # A trace has the fields of 32 bits, and what isn't a pointer in two of them.
+            kinds = [k for n, k in re.findall(r'(\d*)([a-zA-Z?])', arg.layout) if k != 'x' for _ in range(int(n or 1))]
+            return '{' + ' '.join(f'{int(it) & 0xFFFFFFFF} {int(it) >> 32}' if k == 'Q' and isinstance(it, (int, np.integer)) else one(it, 0) for k, it in zip(kinds, arg.fields)) + '}'
+        if isinstance(arg, bytes): return str(int.from_bytes(arg, 'little')) if len(arg) in (1, 2, 4, 8) else '{' + ' '.join(str(int.from_bytes(arg[k:k + 4], 'little')) for k in range(0, len(arg), 4)) + '}'
         if isinstance(arg, (float, np.floating)): return hex(struct.unpack('<I', struct.pack('<f', arg))[0]) if size == 4 else hex(struct.unpack('<Q', struct.pack('<d', arg))[0])
         return str(int(arg))
     return [one(arg, p[2]) for arg, p in zip(call.args, params)]
@@ -83,10 +92,10 @@ def main():
                 there[name].append((template, args, test))
                 if name not in launches: unruled[name, test] += 1; continue
                 launch = compare.Launch(name, template, 'x'.join(map(str, one_block.three(call.grid))), 'x'.join(map(str, one_block.three(call.block))), str(call.shared), [], args, 's')
-                launch.grid = re.sub(r'(x1)+$', '', launch.grid)
+                launch.grid, launch.block = (re.sub(r'(x1)+$', '', it) for it in (launch.grid, launch.block))
                 why = refused(strict[name], copy.copy(launch))
                 try: said = launches[name](launch)
-                except Exception as bad: print(f'RULE    {test} {sizes}: the rule of {name} fails: {bad!r}{why}'[:300], flush=True); continue
+                except Exception as bad: wrong[f'RULE    {test}: the rule of {name} fails: {bad!r}{why}'[:300]] += 1; continue
                 if said is None: continue
                 to, given = said[0], [str(it) for it in said[1]]
                 mine = next((it for it in left if it.name == to), None)
@@ -99,7 +108,7 @@ def main():
                     if is_slice:
                         where, length = given[at], given[at + 1]; at += 2; buffer, offset, n, unit = slices[param]
                         is_empty = length == '0'
-                        if is_empty != (n == 0): wrong[f'EMPTY   {test} {sizes}: {to}.{param} is {"empty" if is_empty else "given"} in the traces, and {"empty" if n == 0 else "given"} in the test{why}'] += 1
+                        if is_empty != (n == 0): wrong[f'EMPTY   {test} {sizes if not why else ""}: {to}.{param} is {"empty" if is_empty else "given"} in the traces, and {"empty" if n == 0 else "given"} in the test{why}'] += 1
                         elif n and buffer and where not in (f'{buffer}+{offset}', buffer if not offset else ''): wrong[f'PLACE   {test}: {to}.{param} is {where} in the traces, and {buffer}+{offset} in the test{why}'] += 1
                     else:
                         value = given[at]; at += 1; value = {'true': '1', 'false': '0'}.get(value, value)
@@ -107,7 +116,7 @@ def main():
                         mask = (1 << 64) - 1
                         try: same = int(value, 0) & mask == numbers[param] & mask or (int(value, 0) ^ numbers[param]) & 0xFFFFFFFF == 0
                         except ValueError: same = False
-                        if not same: wrong[f'NUMBER  {test} {sizes}: {to}.{param} is {value} in the traces, and {numbers[param]} in the test{why}'] += 1
+                        if not same: wrong[f'NUMBER  {test} {sizes}: {to}.{param} is {value} in the traces, and {numbers[param]} in the test' if not why else f'NUMBER  {test}: {to}.{param}{why}'] += 1
     for line in sorted(wrong, key=lambda it: '[never' in it): print(line, flush=True)
     print(f'# {crate}: {sum(checked.values())} launches of {len(checked)} kernels compared with the rules; without a rule: {", ".join(sorted({k[0] for k in unruled}))}', flush=True)
     if not traces: return
