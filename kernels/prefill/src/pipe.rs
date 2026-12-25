@@ -16,7 +16,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, shared, thread,
     warp, wmma,
 };
-use ds41_common::{HIDDEN, Quad, inverse};
+use ds41_common::{BOXES, HIDDEN, Quad, inverse};
 
 /// A tile, and the columns of an expert.
 const TILE: usize = 96;
@@ -207,7 +207,7 @@ pub mod up_by_sm {
         let _ = launch;
         let thread = thread::threadIdx_x() as usize;
         let lane = thread % 32;
-        let room = DynamicSharedArray::<Room, 128>::get();
+        let room = DynamicSharedArray::<Room, BOXES>::get();
         macro_rules! bar {
             ($name:ident, $i:expr) => {{
                 #[allow(unused_unsafe)] // Most of its callers are in an `unsafe` block already.

@@ -498,7 +498,7 @@ macro_rules! first_layers {
             ) {
                 // The rows' codes, and those of the weights, or the results.
                 static mut ROOM: SharedArray<u32, { ($most * 32 + 2 * 32 * 16) * 4 }, 16> = SharedArray::UNINIT;
-                static mut X_SCALES: SharedArray<u32, { $most * 4 }> = SharedArray::UNINIT;
+                static mut X_SCALES: SharedArray<u32, { $most * 4 }, 16> = SharedArray::UNINIT;
                 static mut W_SCALES: SharedArray<u8, 16> = SharedArray::UNINIT;
                 static mut ROWS: SharedArray<u32, $most> = SharedArray::UNINIT;
                 static mut SHARES: SharedArray<f32, $most> = SharedArray::UNINIT;

@@ -527,6 +527,12 @@ one count and an estimate of a Spark's speed, not measured:
   code (`CUDA_OXIDE_EMBED=cubin`): a driver of CUDA 13.0 doesn't read the PTX of CUDA 13.5.
 - For a ring of cables, SparkNet's library `libsparknet_roce.so`, version 0.8.0, and a map of the cables.
 
+The Sparks have run the kernels of `first-start`. These 12 of `prefill` need one run on a GPU before `next` replaces it:
+`down`, `down_coded`, `down_64`, `down_64_coded`, `down_two`, `copied_64`, `copied_96`, `copied_128`, `copied_ahead_64`,
+`copied_ahead_128`, `many_rows_to_parts` and `two_chunks_to_parts`. Their PTX is the same, but `ptxas` makes other machine
+code of it. The kernels that copy boxes of tensor maps now declare an alignment of 1024 for their shared memory, and with such
+a kernel in the module `ptxas` rounds the shared memory of all of them up to a multiple of 1024.
+
 ## What Rattle and its ARM64 backend still lack for this
 
 - **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The backend has threads now, and a

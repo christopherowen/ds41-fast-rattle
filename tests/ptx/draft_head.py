@@ -735,7 +735,7 @@ for name, tile, step in (('dense_sums', 8, 16), ('dense_sums', 16, 16), ('dense_
         ring = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * rows * columns), Slice('waves', 1, 80)] if links else [none] * 4
         return b, cpp, Call(f'{name}{tile}', grid, cpp.block, [*port, Slice('out'), *ring, rows, columns, blocks, wide, 3, FLAGS]), (), links
     test(f'{name}{tile}', cases=[dict(), dict(rows=max(tile * 3 // 4 - 1, 1), blocks=37, wide=48, first=3, skip=9), dict(rows=tile + 5 if tile == 64 else 1, blocks=24)])(sums)
-    if name == 'dense_sums': test(f'{name}{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(sums)
+    test(f'{name}{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(sums)
 
 
 for tile in (8, 16, 32):

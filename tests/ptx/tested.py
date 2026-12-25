@@ -20,9 +20,11 @@ CRATES = ['ring', 'core', 'streams', 'draft_body', 'draft_head', 'head', 'prefil
 def checksums(crate):
     text = open(os.path.join(os.environ['RUST'], crate, f'ds41_{crate}.ptx')).read()
     text = re.sub(r'//[^\n]*', '', re.sub(r'Cs[0-9A-Za-z]{1,12}_(?=[0-9])', 'Cs_', text))
+    places = {}  # what is declared outside of all functions, by name. Some of it comes after the first of them.
+    declared = re.compile(r'^\.(?!entry|func|visible \.func|weak \.func|extern \.func)(?:visible|weak|extern|global|shared|const)[^\n(]*;\n', re.M)
+    lines, text = declared.findall(text), declared.sub('', text)
     parts = re.split(r'^(?=(?:\.visible |\.weak )?\.(?:entry|func) )', text, flags=re.M)
-    places = {}  # what is declared before all functions, by name
-    for line in re.findall(r'^\.(?:visible|weak|extern|global|shared|const)[^\n]*;', parts[0], re.M):
+    for line in map(str.strip, lines):
         name = re.search(r'([\w$]+)(?:\[\d*\])?(?:\s*=.*)?;$', line)
         if name: places[name[1]] = line
     calls = {}

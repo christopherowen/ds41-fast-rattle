@@ -37,7 +37,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time | Open |
 | 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank | Open |
 | 24 | [The drafter's head ignores the scale of each draft](#24-the-drafters-head-ignores-the-scale-of-each-draft) | Worse drafts, never wrong | Read | Only with `DS41_DSPARK_FAST_P17F=0` | Open |
-| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error | Read | Yes, if the compiler places them so. All but one only with a causal refiner | Open |
+| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error, or a layer of a long prompt gets wrong numbers | Read. The compilers 13.5.79 and 13.0.88 place them well | No, as long as the compiler places them so | Open |
 | 26 | [A merge whose result isn't a token gives other bytes](#26-a-merge-whose-result-isnt-a-token-gives-other-bytes) | Wrong tokens | Read | Only with an odd `tokenizer.json` | Open |
 | 27 | [An image in a reminder is refused for the wrong reason](#27-an-image-in-a-reminder-is-refused-for-the-wrong-reason) | A confusing message | Read | Yes | Open |
 | 28 | [A search for keys can read a counter too late](#28-a-search-for-keys-can-read-a-counter-too-late) | A row looks at the wrong keys, without an error | Confirmed: the race detector reports it, and one order of the threads gives wrong keys. Nobody has seen it on a GPU | Yes, when one pass has rows of several prompts | Open |
@@ -312,15 +312,43 @@ the argument out. A fix: `sm_mscale`, as in the kernel for the best token.
 
 ## 25. Shared arrays may be misaligned
 
-`include/ds41_causal_refiner.cuh` declares `sm_x` (`:1186`) as an array of `__nv_bfloat16`, and `sm_emk`, `sm_tbn` (`:1344`),
-`sm_u` and `sm_h` (`:1521`, `:1618`) as arrays of `float`. That promises 2 or 4 bytes of alignment, but the kernels read them
-as `uint4` and `float4`, which need 16. It works as long as the compiler happens to put them on a multiple of 16. If a change
-moves them, the GPU stops with an error. They are used with a pack that has the causal refiner's tensors.
+A thread that reads or writes 4 or 16 bytes at once needs an address that is a multiple of that, or the GPU stops with an
+error. A box that `cp.async.bulk.tensor` copies needs even more in shared memory: with rows of 128 bytes the copy shuffles
+them by the bits of the address below 1024, and with rows of 64 bytes by those below 512. The kernel turns that back as if its
+memory began at such a multiple. If it doesn't, the numbers are wrong and nothing reports it. The kernels below declare their
+shared arrays with less, so it is `ptxas` that decides whether they work. Each does today, but only by the compiler's habit.
 
-`csa2_build_page_certs_kernel` (`include/ds41_csa2_prefill_prune.cuh:434`) has the same fault, and it runs by default in long
-prompts. `sm_val` and `sm_sc` are arrays of bytes, and it writes them as `uint4` and `uint32_t` (`:447` to `:451`).
+| Array | Kernel | Declared | Needed | Launched | Where it lies |
+| :--- | :--- | ---: | ---: | :--- | :--- |
+| `smSFA`, `include/ds41_z2b_mxfp8_cuda.cuh:1541` | `z2b_mxfp8_decode_tide_sma_kernel` | 1 | 4 | By default | 3072, 5120 |
+| `smSFA`, `:1202` | `z2b_mxfp8_decode_wide_allwarp_kernel` | 1 | 4 | By default | 5120, 9216, 13312, 17408 |
+| `sm_x`, `src/runtime/05_embed_mhc.cuh:1815` | `rt_mhc_pre_mix_rmsnorm_kernel` | 2 | 16 | By default | 1024 |
+| `sm_ccnt`, `src/runtime/12_moe_router_csr.cuh:842` | `rt_moe_pack_csr_kernel` | 2 | 4 | By default | 4096 |
+| `sm_val`, `sm_sc`, `include/ds41_csa2_prefill_prune.cuh:447` | `csa2_build_page_certs_kernel` | 1 | 16, 4 | By default, in long prompts | 1024, 5120 |
+| `dyn_smem`, `include/ds41_prefill_tma.cuh:595`, `:1457`, `:1792` | `rt_tma_256t_dense_kernel`, `rt_tma_256t_wq_a_wkv_kernel`, `rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel` | 16 | 1024 or 512 | By default, in long prompts | 1024 |
+| `sm_raw`, `include/ds41_prefill_w1w3_tiled.cuh:752`, `:1138` | `rt_prefill_moe_w1w3_p24d_384t_kernel`, `…_ws_kernel`, `rt_prefill_moe_w1w3_pipe_kernel` | 128 | 512 | By default, in long prompts | 1024 |
+| `smSFA`, `include/ds41_z2b_mxfp8_cuda.cuh:1995` | `z2b_rides_idx_wqb_plus_iw_kernel` | 1 | 4 | No setting forbids it, but not in our recordings | 3072, 5120 |
+| `dyn_smem`, `include/ds41_prefill_tma.cuh:953`, `:1210` | `rt_tma_ws_wob_128x128_k128_s3_6mb_kernel`, `rt_tma_256t_wob_128x128_k64_s2_zerows_kernel` | 16 | 1024, 512 | With `DS41_PREFILL_WOB_REGCKPT=0` | 1024 |
+| `sm_raw`, `include/ds41_prefill_moe_tma.cuh:371` | `rt_prefill_moe_w1w3_tma_64x96_kernel` | 128 | 512 | With `DS41_W1W3_P24D=0` | 1024 |
+| `dyn_sm`, `:784` | `rt_prefill_moe_w2_tma_128_kernel` | 128 | 1024 | With `DS41_PREFILL_MOE_TMA_W2=1` | 1024 |
+| `sm_x`, `sm_emk`, `sm_tbn`, `sm_u`, `sm_h`, `sm_rh`, `sm_m0`, `sm_m1`, `sm_yn`, `include/ds41_causal_refiner.cuh:1186` to `:1877` | `k_bf16_in_k5120_gemv`, `k_input_fuse`, `k_gru_zr`, `k_gru_n_update`, `k_ff_down_res`, `k_swiglu_gate_up`, `k_w_out_bs_conf` | 2, 4 | 16 | With a pack that has the causal refiner's tensors | 1024 to 17408 |
+| `smA`, `smSFA`, `kernels/ds41_mxfp4_blackwell_mma.cu:207`, `:393` | `ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel`, `ds41_moe_blackwell_w2_smem_resident_kernel` | 1 | 16, 4 | Only without a pack | 1024, 3072, 10240 |
 
-A fix: `alignas(16)`, which the port has.
+Three more are never launched with four nodes and this model: `rt_moe_exact1214_w2_kernel`
+(`src/runtime/15_moe_exact_shared.cuh:422`), `rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel`
+(`include/ds41_prefill_tma.cuh:1619`) and those of `kernels/ds41_mxfp4_blackwell_mma.cu` in
+[the list below](#kernels-that-nothing-launches).
+
+How this is known: what a kernel needs is computed from its PTX, and where an array lies from the machine code that `ptxas`
+makes of it. All 423 instances in the runtime and those of the last row were assembled with 13.5.79 and with 13.0.88. Both
+put each array at the same place, but for one instance of `rt_tma_256t_dense_kernel`, which has an instruction that 13.0.88
+doesn't know. Only the PTX of `nvcc` 13.5 was looked at. It has 2,837 kernels, and in these 240 accesses take their address
+from memory or from a place that the reading lost. Nobody has looked at those, so the table may lack some. `ptxas` puts the
+arrays of a kernel one after the other as they are declared, from 1024 on, each at the next multiple of its own alignment. So
+today's places hold until somebody declares another array before one of these, changes a length, or uses a compiler that sorts
+them. Nobody has seen one fail on a GPU, or tried to.
+
+A fix: `alignas(16)` for the arrays, and `alignas(1024)` for the memory of the boxes, which the port has.
 
 ## 26. A merge whose result isn't a token gives other bytes
 

@@ -20,7 +20,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm,
     shared, thread, warp,
 };
-use ds41_common::{Grid, HIDDEN, inverse};
+use ds41_common::{BOXES, Grid, HIDDEN, inverse};
 
 /// Blocks of 32 inner elements of the first layers.
 const BLOCKS: usize = HIDDEN / 32;
@@ -221,7 +221,7 @@ pub mod up_mapped {
             hint_map(w3);
         }
 
-        let room = DynamicSharedArray::<Room, 128>::get();
+        let room = DynamicSharedArray::<Room, BOXES>::get();
         // SAFETY: the parts are within the room. Between two barriers one thread writes to each place, or the unit
         // does.
         let bars = unsafe { [&raw mut (*room).bars[0], &raw mut (*room).bars[1]] };
@@ -660,7 +660,7 @@ pub mod down_mapped {
         };
         let group = (group as usize).min(across);
 
-        let room = DynamicSharedArray::<DownRoom, 128>::get();
+        let room = DynamicSharedArray::<DownRoom, BOXES>::get();
         let out = room as *mut u128;
         // SAFETY: the parts are within the room. Between two barriers one thread writes to each place, or the unit
         // does.

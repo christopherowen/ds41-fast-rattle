@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = None
     return lib
 
 
@@ -53,6 +53,8 @@ class Module:
         self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
         if not self.handle: raise Wrong(LIB.px_error().decode())
         self.found = {}
+        # ds41-fast has kernels that need more than they declare (docs/ds41-fast-bugs.md, 25). Ours must work wherever the driver puts their arrays.
+        if path.startswith(os.environ.get('RUST', '\0')): LIB.px_unlucky(self.handle)
 
     def names(self): return LIB.px_names(self.handle).decode().split('\n')[:-1]
 
@@ -70,7 +72,7 @@ class Module:
         if n < 1: raise Wrong(f'no variable {variable}')
 
     def align(self, name, variable, n):
-        """Places an array of a kernel in shared memory better than its declaration asks for. Before its first launch."""
+        """Places an array of a kernel in shared memory at a multiple of `n`, whatever its declaration asks for."""
         if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
 
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0, scales=(0, 0)):
@@ -321,6 +323,8 @@ def by_default(kernels):
 
 def test(name, module='runtime', **how):
     """Marks a function that makes the buffers and launches of a kernel. `module` has the C++ one."""
+    taken = {it for sizes in how.get('cases', ()) for it in sizes} & {'flip', 'reverse', 'races', 'fuse', 'scales', 'seed'}
+    if taken: raise Wrong(f'the cases of {name} set {taken}, which `once` has for itself')
     def keep(make): TESTS[name] = (module, make, how); return make
     return keep
 
@@ -338,4 +342,6 @@ def main(crate):
         if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
         left = [it for it in by_default(said) if not any(pair.has(it) for pair in pairs.values())]
         if left: bad += 1; print('FAIL: ds41-fast launches these by default, and no test compared them:\n  ' + '\n  '.join(left))
+        import widths
+        if widths.check([f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx']): bad += 1; print('FAIL: arrays are declared for less than a kernel needs, see above')
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))

@@ -349,20 +349,20 @@ def _(rng, there, wide=12, n=3000):
     return b, Call('rt_scale_f32_inplace_devscale_kernel', wide, 256, ['logits', n, 'scales']), Call('scale_logits_by', wide, 256, [*outs(b, 'logits'), Slice('scales', 1)])
 
 
-MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', scales=(1, 1)), dict(kinds='FB', first=3)]
+MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', both=(1, 1)), dict(kinds='FB', first=3)]
 
 
-def markov(rng, by, kinds, first=77, scales=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
+def markov(rng, by, kinds, first=77, both=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
     e, h = (('wide' if k == 'F' else 'narrow') for k in kinds); rows = words if first == 3 else words + first - 9; at = 0 if first == 3 else first
     b = dict(logits=floats(rng, (n * depths, words)), tokens=i32(0, -1, 39, 40, 5, 6), wide_e=floats(rng, (known, width), -6, 0), narrow_e=bf16(rng, (known, width), -6, 0), wide_h=floats(rng, (rows, width), -6, 0), narrow_h=bf16(rng, (rows, width), -6, 0),
-             scales=np.array(scales, np.float32))
+             scales=np.array(both, np.float32))
     t = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
     return b, Call('rt_dspark_markov_add_devscale_kernel' if by else 'rt_dspark_markov_add_kernel', (18, n), (32, 4), ['logits', 'tokens', f'{e}_e', int(e != 'wide'), known, f'{h}_h', int(h != 'wide'), rows, n, depths, step, words, first, width,
-                *(['scales'] if by else scales)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else scales)])
+                *(['scales'] if by else both)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else both)])
 
 
 @test('add_markov', cases=MARKOV)
-def _(rng, scales=(0.8, 1.3), **how): return markov(rng, False, scales=tuple(map(float, scales)), **how)
+def _(rng, both=(0.8, 1.3), **how): return markov(rng, False, both=tuple(map(float, both)), **how)
 @test('add_markov_by', cases=MARKOV)
 def _(rng, **how): return markov(rng, True, **how)
 

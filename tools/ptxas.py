@@ -8,7 +8,8 @@ import re, struct, sys
 VERSION = '13.5.79'
 WHY = f"""The Sparks' programs need ptxas {VERSION}. Two things in the kernels are right with it, and nobody has looked with another:
 - Shared memory starts at 1024. The 16 kernels that copy boxes of a tensor map (`up_*` and `mapped_*` of prefill, `up_mapped`
-  and `down_mapped` of moe) need a multiple of 1024 there, and declare only 128. Elsewhere they give wrong numbers without a word.
+  and `down_mapped` of moe) need a multiple of 1024 there, or they give wrong numbers without a word. They ask for it, and
+  `tests/ptx/boxes.py` shows in the machine code whether they got it.
 - It chooses which products and sums become one instruction, and that changes the last bits (tests/ptx/pairs.py).
 Put {VERSION} into the toolkit's folder, or name it in CUDA_OXIDE_PTXAS. For a new version, check both and change VERSION here."""
 CUBIN = 0x200
