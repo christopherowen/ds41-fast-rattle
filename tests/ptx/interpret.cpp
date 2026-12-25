@@ -720,11 +720,12 @@ struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; u
 
 // What the sums of two kernels come to that have the same factors and the same third number. The first runs, with `mode` 1, note
 // those of the sums that ptxas may fuse, where it matters. The next, with 2, note what every sum of a product and a number makes
-// of them, in either kernel.
+// of them, in either kernel. With `named` the first runs note those that say `fma` too, and what
+// nobody wrote to shared memory is zero: with random bytes, rows that don't exist would have sums, and others in each kernel.
 struct Trace {
     struct Seen { const Module* module; const Program* program; int ins; u64 result; };
     static constexpr size_t MOST = 1 << 22;
-    int mode = 0; std::mutex lock; std::unordered_map<u64, vector<Seen>> sums;
+    int mode = 0; bool named = false; std::mutex lock; std::unordered_map<u64, vector<Seen>> sums;
     static u64 mix(u64 x) { x = (x ^ x >> 31) * 0x9E3779B97F4A7C15ull; x = (x ^ x >> 29) * 0xBF58476D1CE4E5B9ull; return x ^ x >> 32; }
 };
 static Trace g_trace;
@@ -767,6 +768,7 @@ struct Run {
     }
     void touch(const Ins& i, const Block& b, const Warp& w, int lane, u64* wrote, u64* read, u64 at, u64 n, bool write, const string& where) {
         constexpr u64 BLOCKS = ~0ull, WARPS = 0xFFull << 24; u64 me = mark(b, w);  // many blocks, and many warps of one
+        if (write) for (u64 k = at; k < at + n; ++k) if (u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED); last && last >> 32 != me >> 32) { std::lock_guard<std::mutex> g(lock); notes.insert("over " + where); break; }
         for (u64 k = at; k < at + n; ++k) {
             u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED), seen = __atomic_load_n(&read[k], __ATOMIC_RELAXED); bool after = apart(last, b, w);
             if (after || (write && apart(seen, b, w))) {
@@ -811,7 +813,7 @@ struct Run {
     }
     void make(Block& b, int index) {
         b.cta[0] = index % grid[0]; b.cta[1] = index / grid[0] % grid[1]; b.cta[2] = index / grid[0] / grid[1];
-        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / 4 + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
+        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / 4 + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = trace && trace->named ? 0 : u8(x >> 56); }
         int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
         for (size_t q = 0; q < b.warps.size(); ++q) {
             Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
@@ -994,7 +996,7 @@ template <class V> void Run::compare_sum(Ins& i, u32 m, const u64* x, const u64*
     LANES(V p = as(x[l]), q = as(y[l]), o = as(z[l]); bool neg = (std::signbit(p) != std::signbit(q)) != bool(minus); if (less) o = -o;
           p = std::fabs(p); q = std::fabs(q); if (p > q) std::swap(p, q); if (neg) o = -o;
           V one = fma_(p, q, o), two = add_(mul_(p, q), o); if (of(one) == of(two) || !std::isfinite(two)) continue;
-          i.rounded.fetch_add(1, std::memory_order_relaxed); if (trace->mode == 1 && !ask) continue;
+          i.rounded.fetch_add(1, std::memory_order_relaxed); if (trace->mode == 1 && !ask && !trace->named) continue;
           u64 key = Trace::mix(of(p) + sizeof(V)); key = Trace::mix(key ^ of(q)); key = Trace::mix(key ^ of(o)); u64 got = of(as(made[l]) == 0 ? V(0) : neg ? -as(made[l]) : as(made[l]));
           if (trace->mode == 1) { std::lock_guard<std::mutex> a(trace->lock); if (trace->sums.size() < Trace::MOST) trace->sums[key]; continue; }
           auto it = trace->sums.find(key); if (it == trace->sums.end()) continue;
@@ -1002,19 +1004,23 @@ template <class V> void Run::compare_sum(Ins& i, u32 m, const u64* x, const u64*
 }
 void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
     const bool sum = (i.op == O_ADD || i.op == O_SUB) && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0);
-    if (!trace || (i.t != F32 && i.t != F64) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
-    vector<u64> in(i.s.size() * 32); for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
-    act(b, w, i, m);
-    u32 others = m; auto look = [&](u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F32 ? compare_sum<float>(i, m, x, y, minus, z, less, D(0), ask) : compare_sum<double>(i, m, x, y, minus, z, less, D(0), ask); };
-    if (!sum) return look(m, &in[0], &in[32], 0, &in[64], false, false);
-    auto kept = [&](int k) { return i.ways[k].keep < 0 ? nullptr : &w.r[size_t(i.ways[k].keep) * 32]; };
-    if (const u64 *x = kept(0), *y = kept(1); x && y && fuse == 3 && i.way > 0) {
-        // Where both products have the same factors, one sum looks like the other, but has the other sign. Only the fused one counts.
-        auto size = [&](u64 v) { return v & ~(i.t == F32 ? 1ull << 31 : 1ull << 63); }; u32 same = 0;
-        for (int l = 0; l < 32; ++l) { u64 a = size(x[l]), b = size(x[l + 32]), c = size(y[l]), d = size(y[l + 32]); if ((a == c && b == d) || (a == d && b == c)) same |= 1u << l; }
-        others = m & ~same;
+    if (!trace || (i.t != F32 && i.t != F64 && i.t != F32X2) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
+    vector<u64> in(i.s.size() * 32), kept; for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
+    if (sum) { kept.resize(128); for (int k = 0; k < 2; ++k) if (i.ways[k].keep >= 0) memcpy(&kept[k * 64], &w.r[size_t(i.ways[k].keep) * 32], 512); }
+    act(b, w, i, m); vector<u64> out(D(0), D(0) + 32);
+    // Two sums in one instruction are looked at one after the other.
+    for (int half = 0; half < (i.t == F32X2 ? 2 : 1); ++half) {
+        if (half) for (auto* its : {&in, &kept, &out}) for (u64& v : *its) v >>= 32;
+        u32 others = m; auto look = [&](u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F64 ? compare_sum<double>(i, m, x, y, minus, z, less, &out[0], ask) : compare_sum<float>(i, m, x, y, minus, z, less, &out[0], ask); };
+        if (!sum) { look(m, &in[0], &in[32], 0, &in[64], false, false); continue; }
+        if (i.ways[0].keep >= 0 && i.ways[1].keep >= 0 && fuse == 3 && i.way > 0) {
+            // Where both products have the same factors, one sum looks like the other, but has the other sign. Only the fused one counts.
+            auto size = [&](u64 v) { return i.t == F64 ? v & ~(1ull << 63) : v & 0x7FFFFFFF; }; u32 same = 0; const u64 *x = &kept[0], *y = &kept[64];
+            for (int l = 0; l < 32; ++l) { u64 a = size(x[l]), b = size(x[l + 32]), c = size(y[l]), d = size(y[l + 32]); if ((a == c && b == d) || (a == d && b == c)) same |= 1u << l; }
+            others = m & ~same;
+        }
+        for (int k = 0; k < 2; ++k) if (i.ways[k].keep >= 0) look(k == i.way - 1 ? m : others, &kept[k * 64], &kept[k * 64 + 32], i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact);
     }
-    for (int k = 0; k < 2; ++k) if (const u64* x = kept(k)) look(k == i.way - 1 ? m : others, x, x + 32, i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact);
 }
 void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
     const T t = i.t; const int n = bytes_of(t); const u64 mk = mask_of(n); const bool sg = is_signed(t);
@@ -1367,8 +1373,8 @@ const char* px_sums(void* m, const char* kernel) {
 // For runs with `px_fuse(3)`: a character for each instruction, `1` or `2` for a sum that is fused with its first or its second product.
 void px_ways(void* m, const char* kernel, const char* how) { auto& c = static_cast<Module*>(m)->program(kernel).code; for (size_t k = 0; k < c.size() && how[k]; ++k) { c[k].way = u8(how[k] - '0'); c[k].rounded = 0; } }
 int px_rounded(void* m, const char* kernel, int at) { return int(std::min<u32>(static_cast<Module*>(m)->program(kernel).code[at].rounded, INT32_MAX)); }
-// See `Trace`. 0 forgets all.
-void px_trace(int mode) { g_trace.mode = mode; if (!mode) g_trace.sums.clear(); }
+// See `Trace`. 0 forgets all, and 3 is 1 with `named`, which lasts until then.
+void px_trace(int mode) { g_trace.named = mode == 3 || (mode && g_trace.named); g_trace.mode = mode == 3 ? 1 : mode; if (!mode) g_trace.sums.clear(); }
 // For each sum of either kernel: how many times the other kernel had the same result, another one, and never this sum at all. Then a sum of the other's that differs.
 const char* px_traced(void* mine) {
     std::map<std::pair<const Program*, int>, std::array<u64, 5>> all; std::map<std::pair<const Program*, int>, std::pair<const Program*, int>> other;

@@ -41,7 +41,8 @@ def balance_mixes(l):
     assert (f, o) == ('0', '0')
     m = int(rows)
     if split == '0':
-        given = [mixes, 24 * m, *same.nothing, *same.nothing]
+        # The C++ doesn't look at the count of parts then. The port goes by it, and at 0 the numbers are whole.
+        given, parts = [mixes, 24 * m, *same.nothing, *same.nothing], 0
     else:
         assert (parts, split) == ('40', mixes)
         given = [*same.nothing, split, 240 * m, scales, m]

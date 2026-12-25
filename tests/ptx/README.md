@@ -10,7 +10,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
-| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, and of lanes that disagree on scales |
+| `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, or of more than one last block, and what `named.py` says of a sum |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -21,6 +21,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 | `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
+| `named.py` | Says for each `fma` of a kernel whether the other side has it too, for the same three numbers |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -30,6 +31,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME..
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
+CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
 ```
 
 **A test chooses how many blocks it launches, and the mover chooses for itself.** A test that gives ours enough of them says
@@ -47,6 +49,9 @@ What a test does, for each of its cases:
   whose result depends on that shows it.
 - The first run has a detector for races. It fails if two warps of a block touch the same byte without a barrier between
   them, or two blocks at all, and one of them writes. Atomics and volatile accesses don't count. For the C++ it only says so.
+- `handover='...'` says how the blocks hand over what looks like a race: mostly the last one counts the others and goes on alone.
+  It still fails if blocks of the Rust kernel write over each other's results in a buffer where those of the C++ don't. A kernel
+  that counted to 3 instead of 120 went on 40 times, and only its last time had it all. `rules.py` tests this too.
 - It fails if the C++ asks more of the order of memory than the Rust: an atomic operation, an acquire, a release, a fence, or a
   load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
 - `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not
@@ -101,3 +106,27 @@ other kernel. A kernel is
 that has one.
 
 It holds for the version of `ptxas` that it prints, and a change of the code around a pair can change what `ptxas` does with it.
+
+## Sums that say `fma`
+
+`a * s + b * c` can be fused with either product: the other one is rounded before the sum, and the last bit depends on which. In
+a source of ds41-fast nvcc chooses, and writes `fma` for it, so nothing is left to `ptxas`, and `pairs.py` calls it `explicit`.
+The Rust names its choice itself, and that has to be nvcc's. The bytes rarely show it: a kernel that turns a pair and rounds it to
+bf16 and then to four bits gave another byte once in some two million values, and then another token. `pack_entries`,
+`write_eight_entries` and both `norm_projections` had it wrong until somebody looked for a single wrong digest.
+
+So `named.py` looks at the sums themselves, in one run of each case of the same tests, and in up to 16 where an `fma` has fewer
+than 20 results. Each `fma` whose result depends on what is
+fused needs a partner on the other side: one with the same three numbers. A kernel is
+
+- `same` if all of them have one.
+- `more` if some results are alone, but no `fma` always is. One side did more than the other then: the way for large angles that
+  it didn't need, or a page whose bound says that it can't win.
+- `DIFFERS` if more than nine in ten results of an `fma` are alone, on either side.
+- `settled` if that is so, and the test says in `named='...'` why it's right.
+
+Memory of a block that nobody has written is zero in these runs. It's random otherwise, and rows that don't exist would have sums.
+It prints which nvcc made the C++ side, since another one may choose otherwise. What's in this repository is for 13.5.79. Before
+the port is compared with a ds41-fast that another nvcc built, `original.sh` and `named.py` have to run with that one.
+
+`close_pair` in `inputs.py` makes numbers for which the bytes show it as well. The tests of the four kernels above have such a case.

@@ -2,7 +2,7 @@
 //! and values. A row of them is 1856 bytes long. And what stays of a chunk after it: rows of the window, and entries of
 //! the compressed keys and values.
 
-use crate::encode::{turned, widen};
+use crate::encode::{turned, turned_by_cosine, widen};
 use crate::prim::{
     fp4, fp4x2, fp8, fp8x2, inverse_pair, inverse_rms, largest, of_fp4, of_fp8, of_fp8x2, of_scale, scale_for_fp4,
     scale_for_fp8, sin_cos, squares, warp_sum,
@@ -373,7 +373,7 @@ pub mod write_eight_entries {
                 let (sine, cosine) = sin_cos(unsafe { TURN[i] } as f32 * speeds[thread]);
                 unsafe {
                     let at = i * DIM + DIM - 64 + 2 * thread;
-                    (VALUES[at], VALUES[at + 1]) = turned(VALUES[at], VALUES[at + 1], sine, cosine);
+                    (VALUES[at], VALUES[at + 1]) = turned_by_cosine(VALUES[at], VALUES[at + 1], sine, cosine);
                     let at = i * KEY + KEY - 64 + 2 * thread;
                     (KEYS[at], KEYS[at + 1]) = turned(KEYS[at], KEYS[at + 1], sine, cosine);
                 }
