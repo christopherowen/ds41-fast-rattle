@@ -9,7 +9,7 @@
 //!
 //! Each run is a copy of this process too, so that the weights are only loaded once.
 
-use super::{Recorder, SAMPLE, GREEDY, Told, entries, token};
+use super::{Recorder, SAMPLE, GREEDY, Told, entries};
 use mover::check;
 use mover::device::Device;
 use mover::engram::fours::IMAGE;
@@ -38,6 +38,11 @@ const SLOTS: u32 = 10;
 /// How many orders a run has, and how many runs go on at the same time.
 const ORDERS: usize = 80;
 const BESIDE: usize = 4;
+
+/// The token at a position. Some are the one that stands for a row of an image, which the model can write too.
+fn token(at: u32) -> u32 {
+    if at % 11 == 3 { IMAGE } else { super::token(at) }
+}
 
 /// The first orders of each run. The mover gets them only once. `Stage` gets them as rank 0, where the engine has it.
 fn first(rank: u32, pack: &str) -> [Order; 2] {
@@ -722,6 +727,13 @@ impl Run<'_> {
 
     fn taken(&mut self, given: &Given) -> Result<()> {
         if let (Order::Run { work: words, .. }, Some((work, asked))) = (&given.order, &given.work) {
+            let kind = if work.kind == Kind::Decode as u32 { "that decodes" } else { "of a prompt" };
+            if work.parts.iter().any(|part| part.tokens.contains(&IMAGE)) {
+                self.count(format!("both take a pass {kind} with {IMAGE}"));
+            }
+            if work.parts.iter().any(|part| part.drafts.contains(&IMAGE)) {
+                self.count(format!("both take a pass {kind} with {IMAGE} as a draft"));
+            }
             self.known.follow(words)?;
             for part in &work.parts {
                 self.tables.insert(part.slot, part.tables.clone());

@@ -928,27 +928,27 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     // The model has written the token of an image itself, and this isn't an image, but text like any other: in a short
     // prompt and a long one, at the end of a chunk and the start of the next, in passes that decode, among drafts, in
     // rows that run again for a request that shares them, and in the three before these.
-    all.phase("written_100");
+    all.phase("prefill_100_written");
     all.wrote(&[52], &[0, 40, 41, 99]);
     all.prompt(52, 100)?;
-    all.phase("written_1200");
+    all.phase("prefill_1200_written");
     all.wrote(&[52], &[7, 600, 601, 602, 1198]);
     all.prompt(52, 1200)?;
-    all.phase("written_2x301");
-    all.wrote(&[52], &[150, 299, 301, 602, 605, 607]);
+    all.phase("prefill_2x301_written");
+    all.wrote(&[52], &[150, 299, 301]);
     all.chunks(52, 602, 301)?;
-    for name in ["written_decode", "written_after"] {
+    all.phase("prefill_4200_written");
+    // 4200 is for the first pass that decodes. The last two are among the drafts, which are the rows from 4203 to 4207.
+    all.wrote(&[52, 53], &[3838, 3900, 4095, 4096, 4200, 4203, 4205]);
+    all.prompt(52, 4200)?;
+    for name in ["decode_written", "decode_after_written"] {
         all.phase(name);
         let work = all.work(Kind::Decode, &[(52, all.length(52), 1)]);
         all.run(&work, 0, SAMPLE)?;
     }
-    // Of the rows from 604 to 609 the second and the fourth have it.
-    all.phase("written_verify");
+    all.phase("verify_written");
     all.verify(&[52], 5, 3)?;
-    all.phase("written_4200");
-    all.wrote(&[52, 53], &[3838, 3900, 4095, 4096]);
-    all.prompt(52, 4200)?;
-    all.phase("written_resume");
+    all.phase("resume_written");
     all.resume(53, 52)?;
     all.wrote(&[], &[]);
     for count in [301, 1001, 5001, 9001] {

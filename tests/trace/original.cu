@@ -504,17 +504,20 @@ int main(int argc, char** argv) {
     for (const int rows : {9000, 13001, 16383})
         run("image_" + std::to_string(rows), [rows] { picture(52, rows, rows / 4, rows / 2); });
     // The model has written the token of an image itself, and no picture comes with it.
-    run("written_100", [] { wrote({52}, {0, 40, 41, 99}); prefill(52, 100, 16384); });
-    run("written_1200", [] { wrote({52}, {7, 600, 601, 602, 1198}); prefill(52, 1200, 16384); });
-    run("written_2x301", [] { wrote({52}, {150, 299, 301, 602, 605, 607}); prefill(52, 602, 301); });
-    for (const char* name : {"written_decode", "written_after"}) run(name, [] {
+    run("prefill_100_written", [] { wrote({52}, {0, 40, 41, 99}); prefill(52, 100, 16384); });
+    run("prefill_1200_written", [] { wrote({52}, {7, 600, 601, 602, 1198}); prefill(52, 1200, 16384); });
+    run("prefill_2x301_written", [] { wrote({52}, {150, 299, 301}); prefill(52, 602, 301); });
+    run("prefill_4200_written", [] {
+        wrote({52, 53}, {3838, 3900, 4095, 4096, 4200, 4203, 4205});
+        prefill(52, 4200, 16384);
+    });
+    for (const char* name : {"decode_written", "decode_after_written"}) run(name, [] {
         Rows r;
         add(r, 52, rt.kv_pool().slot_seq_len(52), 1);
         forward(r, {});
     });
-    run("written_verify", [] { verify({52}, 5, 3); });
-    run("written_4200", [] { wrote({52, 53}, {3838, 3900, 4095, 4096}); prefill(52, 4200, 16384); });
-    run("written_resume", [] { resume(53, 52); wrote({}, {}); });
+    run("verify_written", [] { verify({52}, 5, 3); });
+    run("resume_written", [] { resume(53, 52); wrote({}, {}); });
     // Two chunks with an odd number of rows: the second one starts with the second row of a pair. The longest ones go in
     // two batches, and those of 5001 leave out rows between two layers.
     for (int count : {301, 1001, 5001, 9001})
