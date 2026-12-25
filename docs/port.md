@@ -184,8 +184,6 @@ Not in it yet:
 - **`pictures`, a process.** The original decodes in the threads of its requests, two at a time. Here a process of its
   own does that, one at a time, and the engine doesn't wait for it.
 - **`pictures`, a color past the palette of a PNG.** It is black. The original takes whatever is in memory there.
-- **`pictures`, a JPEG table with all 256 codes of at most 9 bits.** The file is refused. The original ends the whole
-  server.
 - **`pictures`, a PNG of many empty blocks.** The fixed codes are made once. The original makes them for each block, so
   one file can keep it busy for two minutes.
 - **`gallery`, features have numbers.** The mover has their bytes. The original holds a pointer for as long as a request

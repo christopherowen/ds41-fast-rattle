@@ -2,7 +2,7 @@
 
 /// `FAST_BITS`
 pub const FAST_BITS: u32 = 9;
-/// This place in `fast` says that the code is longer. So a code can't be looked up there if it is the 256th.
+/// This place in `fast` says that the code is longer. So the 256th code can't be looked up there, and has to be longer.
 pub const LONGER: u8 = 255;
 
 /// `stbi__huffman`, with the table for small coefficients beside it.
@@ -70,6 +70,9 @@ impl Code {
         for at in 0..total {
             let size = self.size[at] as u32;
             if size <= FAST_BITS {
+                if at >= LONGER as usize {
+                    return None;
+                }
                 let first = (self.code[at] as usize) << (FAST_BITS - size);
                 self.fast[first..first + (1 << (FAST_BITS - size))].fill(at as u8);
             }

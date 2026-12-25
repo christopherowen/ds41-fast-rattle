@@ -96,9 +96,7 @@ impl<'a> Bits<'a> {
         }
         let at = (next >> (16 - length)) as i32 + code.delta[length as usize];
         let at = usize::try_from(at).ok().filter(|&at| at < 256)?;
-        // The original ends the whole server here, by an `assert`. Only a 256th code of at most nine bits gets here.
-        let size = code.size[at] as u32;
-        if size == 0 || self.ahead >> (32 - size) != code.code[at] as u32 {
+        if code.size[at] as u32 != length || next >> (16 - length) != code.code[at] as u32 {
             return None;
         }
         self.drop_bits(length);
