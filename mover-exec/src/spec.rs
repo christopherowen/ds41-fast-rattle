@@ -3,7 +3,7 @@
 //! Zero floating-point arithmetic and zero wall-clock inputs in any rank-agreed
 //! decision (`DYNAMIC_K`, `KNAPSACK_K`, `DEAD_ROWS_TAU`, `STREAM_PRICES`, PLD,
 //! shared G16 head policy), guaranteeing bit-identical lockstep across all ranks
-//! and 1:1 correspondence with `tp_exec/src/spec.rt`.
+//! and 1:1 correspondence with `tp_exec/src/lib.rt`.
 //!
 //! Includes:
 //! - `DeadRowsConfig` / `compute_dead_rows_plan_q16` (`DS41_TP2_DEAD_ROWS_TAU`)
@@ -118,7 +118,7 @@ impl DeadRowsPlan {
 
 /// Compute strictly causal pre-L0 dead verification row mask in pure integer Q16 math.
 ///
-/// Mirrors `tp_exec/src/spec.rt::dead_rows_last_live`:
+/// Mirrors `tp_exec/src/lib.rt::dead_rows_last_live`:
 /// - Row `0` (root) is ALWAYS alive (`survival[0] = Q16_ONE`, `row_dead[0] = false`).
 /// - Any confidence `> Q16_ONE` (invalid sentinel) fails safe by keeping all rows alive.
 /// - Once `survival[r] < eff_tau_q16` (and `r > min_live`), rows `r..=k_in` form a strict dead tail.
@@ -418,7 +418,7 @@ pub const fn expected_emit_q16(accept_q16: u32, k: u32) -> u64 {
     emit
 }
 
-/// Single-pass capacity cap matching `tp_exec/src/spec.rt::dynamic_k_cap`.
+/// Single-pass capacity cap matching `tp_exec/src/lib.rt::dynamic_k_cap`.
 /// Guarantees `active_reqs * (result + 1) * 6 <= min_layer_cap` whenever `active_reqs * 6 <= min_layer_cap`.
 pub const fn single_pass_k_cap(active_reqs: u32, min_layer_cap: u32, ceiling_k: u32) -> (u32, bool, bool) {
     let max_m = min_layer_cap / TOP_K;
@@ -1125,7 +1125,7 @@ impl SharedG16HeadPlan {
 }
 
 // ============================================================================
-// 5. Lossless Greedy Speculative Verification (1:1 with `tp_exec/src/spec.rt`)
+// 5. Lossless Greedy Speculative Verification (1:1 with `tp_exec/src/lib.rt`)
 // ============================================================================
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1150,7 +1150,7 @@ pub struct VerifyOutcome {
 /// Stamp `DEAD_ROW_SENTINEL` onto any pruned rows (`r > last_live_k`) and run
 /// lossless greedy verification strictly on `0..=last_live_k`.
 ///
-/// Matches `tp_exec/src/spec.rt::verify_greedy` 1:1:
+/// Matches `tp_exec/src/lib.rt::verify_greedy` 1:1:
 /// - `target_winners[0]` is target output for the root/anchor token;
 /// - `target_winners[r]` (`1 <= r <= k`) is target output after `drafts[0..r]`;
 /// - `None` or `Some(DEAD_ROW_SENTINEL)` represents a faulted or pruned row.

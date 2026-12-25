@@ -1,13 +1,13 @@
 -- Specification of unified TP1-TP4 execution invariants:
 --   1. Speculative verify / Cut / rollback / DYNAMIC_K / DEAD_ROWS_TAU / PLD losslessness
---   2. Chunked prefill, CED_TAIL_ROWS, PREFILL_EVEN_ROWS, and prefix-cache equivalence
+--   2. Chunked prefill, CED_TAIL_ROWS, PREFILL_EVEN_ROWS, Engram 4-gram alignment, and prefix-cache equivalence
 --   3. Unified TP1-TP4 CUDA graph eligibility, WS_LOAN reclaim boundary, and sub-pass coverage
 
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.types use ChunkSpan, VerifyReason, VerifyStep, End, Fault, Length
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ⊥, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
-from native.List use get_elem?, take
+from native.List use get_elem?, get_or, take
 
 -- ## Target model & K=0 greedy reference
 
@@ -54,7 +54,7 @@ dead_last_live confs tau min_live =
         k
         (dead_loop confs tau (min min_live k) 1 65536 0)
 
--- ## Speculative greedy acceptance walk & fault rollback
+-- ## Speculative greedy acceptance walk, exact accepted count, & fault rollback
 
 abbrev pub ends : Option ℕ → ℕ → Bool
 ends None _ = false
@@ -70,6 +70,20 @@ walked eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
     cond (ltb tok 129280)
         (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given))
         []
+
+-- Exact number of draft tokens accepted along the greedy walk (stops at EOS, budget `left`,
+-- mismatch, or end of live drafts).
+abbrev pub accepted_count : Option ℕ → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → ℕ
+accepted_count _ zero _ _ = 0
+accepted_count _ (suc _) _ [] = 0
+accepted_count _ (suc _) _ (None ∷ _) = 0
+accepted_count _ (suc _) [] _ = 0
+accepted_count eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    cond (ltb tok 129280)
+        (cond (ends eos tok || eqb left 0 || not (eqb draft tok))
+            0
+            (suc (accepted_count eos left drafts given)))
+        0
 
 -- True iff the greedy walk encounters a faulted/missing row before terminating cleanly.
 abbrev pub faulted : Option ℕ → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → Bool
@@ -97,9 +111,11 @@ VerifyWhole drafts given last_live eos left it =
     let live_drafts = take last_live drafts in
     let bad = faulted eos left live_drafts given in
     let toks = walked eos left live_drafts given in
+    let acc = accepted_count eos left live_drafts given in
     cond bad
         ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
-        ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.reason ≡ stop_reason false eos left toks))
+        ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+            × (it.reason ≡ stop_reason false eos left toks))
 
 -- Every kept row input equals the corresponding committed prefix token (zero leaked tentative state).
 abbrev pub KeptExact : (before : ℕ) → (drafts : List ℕ) → VerifyStep → Type 0
@@ -107,7 +123,7 @@ KeptExact before drafts it =
     (it.kept_rows ≡ length it.tokens)
       × (take it.kept_rows (before ∷ drafts) ≡ take it.kept_rows (before ∷ it.tokens))
 
--- ## Chunked prefill, CED tail trimming, and prefix-cache cone safety
+-- ## Chunked prefill, CED tail trimming, Engram 4-gram alignment, and prefix-cache cone safety
 
 abbrev pub ced_tail : ℕ → ℕ
 ced_tail layer = cond (leb 40 layer) 0 (1 + 127 * (40 - layer))
@@ -129,6 +145,16 @@ next_chunk rem chunk even_rows =
 
 abbrev pub kv_page : ℕ → Bool → ℕ
 kv_page pos paired = (cond paired (pos / 2) pos) / 64
+
+abbrev pub engram_tok : List ℕ → ℕ → ℕ → ℕ
+engram_tok tokens pos delta =
+    cond (leb delta pos && ltb (pos - delta) (length tokens))
+        (get_or tokens (pos - delta) 2)
+        2
+
+abbrev pub engram_four : List ℕ → ℕ → (ℕ × ℕ × ℕ × ℕ)
+engram_four tokens pos =
+    (engram_tok tokens pos 0, engram_tok tokens pos 1, engram_tok tokens pos 2, engram_tok tokens pos 3)
 
 abbrev pub PrefixConeSafe : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
 PrefixConeSafe s w lcp donor_len prompt_len chunk first_chunk =

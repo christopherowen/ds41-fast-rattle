@@ -4,7 +4,7 @@
 //! on TP3/TP4) in a single batched decode pass whenever `total_rows * 6 <= min_layer_cap`,
 //! falling back deterministically to disjoint sub-pass slices when exceeded.
 //!
-//! Formally mirrors `tp_exec/src/decode.rt` & `tp_exec/src/spec.rt`:
+//! Formally mirrors `tp_exec/src/lib.rt`:
 //! - Strict pairwise KV page disjointness across all active slots.
 //! - Zero cross-slot interference on verification, `Cut`, EOS, length truncation,
 //!   or numerical fault rollback (`kept_rows == 0` rolls back ONLY the faulted slot).
@@ -140,7 +140,7 @@ pub struct DecodeSubPass {
 }
 
 /// Partition `0..active_count` into contiguous disjoint slices of at most `max_per_pass`
-/// matching `tp_exec/src/decode.rt::subpass_slices`.
+/// matching `tp_exec/src/lib.rt::subpass_slices`.
 pub fn partition_subpasses(active_count: u32, max_per_pass: u32) -> Result<Vec<(u32, u32)>> {
     if max_per_pass == 0 {
         return Err(err("max_per_pass must be positive"));
@@ -440,6 +440,67 @@ impl BatchedDecodeCoordinator {
     }
 }
 
+/// Candidate token + f64 score bit pattern matching `ds41_core::slots::Candidate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CandidateScore {
+    pub score_bits: u64,
+    pub token: u32,
+}
+
+impl CandidateScore {
+    pub fn new(score: f64, token: u32) -> Self {
+        Self { score_bits: score.to_bits(), token }
+    }
+
+    pub fn token_if_valid(&self) -> Option<u32> {
+        let s = f64::from_bits(self.score_bits);
+        (s > -1e299 && s < 1e300).then_some(self.token)
+    }
+}
+
+/// Deterministic, rank-order-canonical, NaN/Inf-symmetric candidate reduction across TP1–TP4.
+/// Matches `mover/src/passes/head.rs::best_for_world`:
+/// - If ANY rank carries `NaN` or `+Inf` (fault sentinel >= `1e300`), EVERY rank returns the
+///   canonical fault candidate `CandidateScore::new(f64::INFINITY, 0)` (zero rank divergence!).
+/// - Otherwise reduces in canonical rank order (`r0`, `r0 vs r1`, `(r0 vs r1) vs r2`, `(r0 vs r1) vs (r2 vs r3)`),
+///   breaking score ties by smallest token ID.
+pub fn reduce_candidates_for_world(
+    world: WorldSize,
+    candidates: &[CandidateScore],
+) -> Result<CandidateScore> {
+    if candidates.len() != world.as_usize() {
+        return Err(err(format!(
+            "candidate count {} != world_size {}",
+            candidates.len(),
+            world.as_u8()
+        )));
+    }
+    for &c in candidates {
+        let s = f64::from_bits(c.score_bits);
+        if s.is_nan() || s >= 1e300 {
+            return Ok(CandidateScore::new(f64::INFINITY, 0));
+        }
+    }
+    let better = |a: CandidateScore, b: CandidateScore| -> CandidateScore {
+        let sa = f64::from_bits(a.score_bits);
+        let sb = f64::from_bits(b.score_bits);
+        if sb > sa || (sb == sa && (b.token as i32) < (a.token as i32)) {
+            b
+        } else {
+            a
+        }
+    };
+    Ok(match world {
+        WorldSize::One => candidates[0],
+        WorldSize::Two => better(candidates[0], candidates[1]),
+        WorldSize::Three => better(better(candidates[0], candidates[1]), candidates[2]),
+        WorldSize::Four => better(
+            better(candidates[0], candidates[1]),
+            better(candidates[2], candidates[3]),
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +698,38 @@ mod tests {
         for i in 0..4 {
             assert_eq!(emitted[i], refs[i].0, "slot {i} token mismatch");
             assert_eq!(coord.slots[i].as_ref().unwrap().finished, refs[i].1, "slot {i} stop reason mismatch");
+        }
+    }
+
+    #[test]
+    fn candidate_reduction_is_nan_and_inf_symmetric_across_all_ranks_tp1_to_tp4() {
+        let c = CandidateScore::new;
+        for world in WorldSize::ALL {
+            let w = world.as_usize();
+            // Normal finite winners and exact ties break to smallest token ID.
+            let finite: Vec<_> = (0..w).map(|r| c(2.0, (r as u32 + 1) * 1000)).collect();
+            assert_eq!(reduce_candidates_for_world(world, &finite).unwrap().token_if_valid(), Some(1000));
+
+            // NaN or +Inf on ANY single rank propagates canonical fault identically regardless of position!
+            for bad_rank in 0..w {
+                for bad_score in [f64::NAN, f64::INFINITY, 1e300] {
+                    let mut all: Vec<_> = (0..w).map(|r| c(5.0 + r as f64, r as u32 + 7)).collect();
+                    all[bad_rank] = c(bad_score, 999);
+                    let reduced = reduce_candidates_for_world(world, &all).unwrap();
+                    assert_eq!(
+                        reduced.token_if_valid(),
+                        None,
+                        "world={world:?} bad_rank={bad_rank} bad_score={bad_score}"
+                    );
+                    assert_eq!(reduced.score_bits, f64::INFINITY.to_bits());
+                }
+            }
+            // -Inf or -1e300 (no local candidate on one rank) lets another rank's valid candidate win.
+            if w > 1 {
+                let mut partial = vec![c(-1e300, 1); w];
+                partial[w - 1] = c(-7.5, 42);
+                assert_eq!(reduce_candidates_for_world(world, &partial).unwrap().token_if_valid(), Some(42));
+            }
         }
     }
 }

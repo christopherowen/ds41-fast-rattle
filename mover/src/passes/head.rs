@@ -109,7 +109,31 @@ impl Head {
         &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
         share: bool,
     ) -> Result<()> {
+        self.choose_for_world(on, weights, input, pass, faults, count, share, RANKS)
+    }
+
+    /// Unified TP1–TP4 entry point for certified G16 head selection.
+    ///
+    /// **Toolchain-gated seam:** the compiled `kernels/head` cubins in this repo hardcode `HEAD_ROWS == 32_320`
+    /// (TP4 quarter shard) and `RANKS == 4` threshold gather. For TP4 (`world_size == 4`) this runs the shipped
+    /// GPU kernels directly; for TP1–TP3 (`world_size in 1..=3`), fail closed if `weights.head` is not the
+    /// compiled shard size or if `share` requests a 4-rank GPU threshold gather, rather than silently launching
+    /// out-of-bounds 4-rank CUDA kernels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn choose_for_world(
+        &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
+        share: bool, world_size: usize,
+    ) -> Result<()> {
+        check!((1..=RANKS).contains(&world_size), "unsupported head world_size {world_size}");
         check!(0 < count && count <= FEW, "tokens for {count} rows");
+        if world_size != RANKS {
+            check!(!share, "GPU 4-rank threshold sharing is unavailable for TP{world_size}");
+            check!(
+                weights.head.len() == HEAD_ROWS * HIDDEN,
+                "TP{world_size} wider head shard ({} rows) requires CUDA 13.5 / SM121a world-parameterized head cubins (compiled HEAD_ROWS={HEAD_ROWS})",
+                weights.head.len() / HIDDEN
+            );
+        }
         let each = count.div_ceil(count.div_ceil(MOST));
         for from in (0..count).step_by(each) {
             self.choose_some(on, weights, input, pass, faults, from..(from + each).min(count), share)?;
@@ -389,17 +413,27 @@ pub fn best(of: [Candidate; RANKS], rank: usize) -> Candidate {
 }
 
 /// Unified TP1–TP4 candidate reduction matching `ds41-fast` v0.19.0.
+///
+/// Canonical rank order + NaN/Inf symmetry: if ANY rank reports `NaN` or `+Inf` (fault score `>= 1e300`),
+/// EVERY rank returns the identical canonical fault candidate `Candidate(f64::INFINITY.to_bits(), 0, 0)`,
+/// eliminating rank-order NaN disagreement across TP2/TP3/TP4.
 pub fn best_for_world(of: &[Candidate], rank: usize, world_size: usize) -> Result<Candidate> {
     check!(
         (1..=RANKS).contains(&world_size) && of.len() == world_size && rank < world_size,
         "invalid candidate reduction world_size={world_size} rank={rank} len={}",
         of.len()
     );
+    for &c in of {
+        let s = f64::from_bits(c.0);
+        if s.is_nan() || s >= 1e300 {
+            return Ok(Candidate(f64::INFINITY.to_bits(), 0, 0));
+        }
+    }
     Ok(match world_size {
         1 => of[0],
-        2 => better(of[rank], of[rank ^ 1]),
+        2 => better(of[0], of[1]),
         3 => better(better(of[0], of[1]), of[2]),
-        4 => best([of[0], of[1], of[2], of[3]], rank),
+        4 => better(better(of[0], of[1]), better(of[2], of[3])),
         _ => unreachable!(),
     })
 }

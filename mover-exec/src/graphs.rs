@@ -90,7 +90,7 @@ impl GraphGateOutcome {
     }
 }
 
-/// Pure, deterministic CUDA graph eligibility gate matching `tp_exec/src/decode.rt`.
+/// Pure, deterministic CUDA graph eligibility gate matching `tp_exec/src/lib.rt::is_graph_eligible`.
 pub const fn evaluate_graph_gate(
     world: WorldSize,
     collective: CollectiveCapabilities,

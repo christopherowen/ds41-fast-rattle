@@ -114,9 +114,10 @@ pub fn run_for_world(all: &mut Loaded, work: &Work, asked: &[Asked], world_size:
     }
     layers.rows.show_heads(on, rows - wanted.len()..rows)?;
     pass.send_samples(on.stream, &samples)?;
-    head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
+    head.choose_for_world(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false, world_size)?;
     on.side.join(on.stream)?;
-    let compared = world_size > 1 && wanted.len() == 1 && COMPARED.contains(&rows);
+    // 4-rank GPU gather/send_gathered (`RANKS == 4`) is only valid on TP4; TP1–TP3 route through `by_host_for_world`.
+    let compared = world_size == crate::model::RANKS && wanted.len() == 1 && COMPARED.contains(&rows);
     let suspects = if compared { Suspects::One(wanted[0].0) } else { Suspects::None };
     head.pack(on, pass, &slots.faults, wanted.len(), suspects, false)?;
     if compared {
@@ -132,7 +133,7 @@ pub fn run_for_world(all: &mut Loaded, work: &Work, asked: &[Asked], world_size:
     layers.long.check()?;
     let rows = if compared {
         let gathered = head.sent_gathered()?;
-        vec![head::best_for_world(&gathered[..world_size], weights.rank, world_size)?]
+        vec![head::best_for_world(&gathered, weights.rank, world_size)?]
     } else {
         super::by_host_for_world(on, weights, slots, head, &wanted, world_size)?
     };

@@ -4,7 +4,7 @@ from Rattle.tp_exec.crate.given use
     dead_rows_last_live-given, slot_cut_isolated-given, subpass_slices-given, verify_greedy-given
 use Rattle.tp_exec.specs as specs
 from Rattle.tp_exec.specs use
-    CoversRange, all_valid_confs, dead_loop, faulted, subpasses, walked
+    CoversRange, accepted_count, all_valid_confs, dead_loop, faulted, subpasses, walked
 from RattleGenerated.Prelude use cond, get_or, length, min, ◌++◌, ◌-◌, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌
 from native.List use drop, take
 
@@ -23,8 +23,8 @@ dead_rows_last_live = record {
   loop-r-measure = λ now. now.k + 1 - now.r;
 }
 
--- Loop invariant for verify_greedy: remaining walk from `row` appends onto `tokens`
--- and matches the full walk on `take last_live drafts`.
+-- Loop invariant for verify_greedy: remaining walk and accepted_count from `row`
+-- append/add onto `(tokens, accepted)` and match the full walk on `take last_live drafts`.
 abbrev pub verify_greedy {𝓁} : verify_greedy-given {𝓁, _}
 verify_greedy = record {
   loop-row = λ now.
@@ -36,6 +36,9 @@ verify_greedy = record {
       × (now.tokens.old ++ walked now.args.eos (now.args.left - now.row)
             (drop now.row (take now.args.last_live now.args.drafts.now)) (drop now.row now.args.given.now)
           ≡ walked now.args.eos now.args.left (take now.args.last_live now.args.drafts.now) now.args.given.now)
+      × (now.accepted + accepted_count now.args.eos (now.args.left - now.row)
+            (drop now.row (take now.args.last_live now.args.drafts.now)) (drop now.row now.args.given.now)
+          ≡ accepted_count now.args.eos now.args.left (take now.args.last_live now.args.drafts.now) now.args.given.now)
       × (faulted now.args.eos (now.args.left - now.row)
             (drop now.row (take now.args.last_live now.args.drafts.now)) (drop now.row now.args.given.now)
           ≡ faulted now.args.eos now.args.left (take now.args.last_live now.args.drafts.now) now.args.given.now);

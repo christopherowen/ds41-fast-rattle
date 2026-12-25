@@ -96,23 +96,35 @@ pub fn run_for_world(all: &mut Loaded, work: &Work, world_size: u8, gate: GraphG
     if world_size > 1 {
         all.gpu.ring.check()?;
     }
-    all.passes.head.sent(rows)
+    let local = all.passes.head.sent(rows)?;
+    // On TP4 (`world_size == 4`), `choose_for_world` already gathered and ran GPU `reduce4_argmax`.
+    // On TP1 (`world_size == 1`), `local` is already the global winner with zero cross-rank I/O.
+    // On TP2 / TP3, avoid launching the 4-rank GPU `reduce4_argmax` kernel; reduce deterministically
+    // across `world_size` ranks via `best_by_host_for_world` (canonical rank order, NaN/Inf-symmetric).
+    if world_size == 2 || world_size == 3 {
+        super::head::best_by_host_for_world(all.gpu.on().ring, all.weights.rank, world_size as usize, &local)
+    } else {
+        Ok(local)
+    }
 }
 
 /// The end of the last graph: the best token of each row across `world_size` ranks.
-/// On TP1 (`world_size == 1`), skips cross-rank threshold sharing and gather/reduce completely.
+/// - TP4 (`world_size == 4`): full GPU threshold sharing + 4-rank GPU `gather` + `reduce4_argmax`.
+/// - TP1 (`world_size == 1`): pure local identity (zero cross-rank I/O).
+/// - TP2 / TP3: local G16 selection + pack (never launches 4-rank `gather`/`reduce4_argmax`);
+///   cross-rank reduction runs via `best_by_host_for_world` after `head.send`.
 fn choose_for_world(
     on: On<'_>, weights: &Weights, slots: &mut Slots, pass: &Pass, rows: &mut Rows, head: &mut Head, world_size: u8,
 ) -> Result<()> {
     let count = pass.rows();
     let early = count <= EARLY;
-    let share = world_size > 1;
+    let gpu_reduce4 = world_size as usize == crate::model::RANKS;
     states::keep_last(on, 0..count, rows, pass, slots, early)?;
     states::norm(on, &weights.norm, rows, 0..count, 0, early)?;
     rows.show_heads(on, 0..count)?;
-    head.choose(on, weights, &rows.input, pass, &slots.faults, count, share)?;
+    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, gpu_reduce4, world_size as usize)?;
     head.pack(on, pass, &slots.faults, count, Suspects::All, early)?;
-    if share {
+    if gpu_reduce4 {
         head.gather(on, count)?;
         head.reduce(on, count)?;
     }

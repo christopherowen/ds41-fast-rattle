@@ -1,8 +1,9 @@
 //! Formal verification of unified TP1–TP4 execution invariants for `ds41-fast` v0.19.0 parity:
 //!
 //! 1. Speculative verify / Cut / rollback / `DYNAMIC_K` / `DEAD_ROWS_TAU` / PLD losslessness:
-//!    accepted tokens, EOS handling, length truncation, and KV/state rollback are strictly
-//!    identical to `K=0` greedy target decode, with zero leaked tentative state across concurrent slots.
+//!    accepted tokens, accepted draft counts, EOS handling, length truncation, and KV/state
+//!    rollback are strictly identical to `K=0` greedy target decode, with zero leaked tentative
+//!    state across concurrent slots.
 //! 2. Chunked prefill & prefix-cache equivalence:
 //!    chunked batching (`PREFILL_EVEN_ROWS`), decoder tail-row trimming (`CED_TAIL_ROWS`),
 //!    and prefix-cache cone resume preserve exact token positions, 2:1 / 1:1 KV page mappings,
@@ -18,7 +19,7 @@
 ghost {
     from Rattle.tp_exec.specs use
         CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail,
-        dead_last_live, graph_eligible, kv_page, next_chunk, run, subpasses
+        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, run, subpasses
 };
 ghost { from native.List use get_elem?, get_or, length, take };
 ghost { from std.Bool use false, true };
@@ -53,6 +54,8 @@ pub const BINV_SMALL_MAX_M: u32 = 1024;
 pub const DEAD_ROW_SENTINEL: u32 = 4_294_967_295;
 /// Model vocabulary size.
 pub const VOCABULARY: u32 = 129_280;
+/// Engram BOS/pad token ID used before position 0.
+pub const ENGRAM_PAD: u32 = 2;
 
 /// Stop reason for a speculative verification step.
 #[derive(Clone, Copy, Drop)]
@@ -77,6 +80,17 @@ pub struct VerifyStep {
 pub struct ChunkSpan {
     pub start: u32,
     pub len: u32,
+}
+
+/// Exact position, KV page, and Engram 4-gram alignment of a token inside a chunked/restored pass.
+#[derive(Clone, Copy)]
+pub struct TokenAlign {
+    pub global_pos: u32,
+    pub kv_page_id: u32,
+    pub engram_0: u32,
+    pub engram_1: u32,
+    pub engram_2: u32,
+    pub engram_3: u32,
 }
 
 // ============================================================================
@@ -140,9 +154,9 @@ fn is_eos(eos: Option<u32>, token: u32) -> bool
 /// PLD up to K=8, `DYNAMIC_K`, and `DEAD_ROWS_TAU` clamping).
 ///
 /// On any reachable numerical fault (`None`, `DEAD_ROW_SENTINEL`, or `>= VOCABULARY`),
-/// discards the entire tentative step (`tokens = []`, `kept_rows = 0`, `reason = Some(Fault)`).
-/// Otherwise emits the exact `K=0` greedy target sequence up to mismatch, EOS, length cap,
-/// or bonus token at `last_live`.
+/// discards the entire tentative step (`tokens = []`, `kept_rows = 0`, `accepted_drafts = 0`,
+/// `reason = Some(Fault)`). Otherwise emits the exact `K=0` greedy target sequence with
+/// `accepted_drafts` matching `specs.accepted_count`.
 #[total]
 pub fn verify_greedy(
     drafts: &[u32],
@@ -159,7 +173,8 @@ pub fn verify_greedy(
         → result.tokens ≡ run model history (length result.tokens)
     }
     ensures rollback_zero {
-        result.reason ≡ Some VerifyReason.Fault → (result.kept_rows ≡ 0) × (result.tokens ≡ [])
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
     }
     ensures kept { (before : _) → KeptExact before drafts.now result }
 {
@@ -337,6 +352,24 @@ pub fn ced_dead_rows(rows: u32, live: u32) -> u32
     rows - keep
 }
 
+/// Front rows dropped by MoE experts at decoder `layer` (`20..40`) for a trailing chunk of
+/// `rows` rows of a prompt of length `total`.
+/// Proves that EVERY dropped front row `r < result` lies strictly outside the downstream
+/// SWA window cone `ced_tail(layer + 1)`, so no later layer `> layer` can ever read it.
+#[total]
+pub fn ced_layer_dead_rows(total: u32, rows: u32, layer: u32) -> u32
+    requires decoder_layer { (TRIMS_LAYER ≤ layer) × (layer < LAYERS) × (rows ≤ total) }
+    ensures exact { result ≡ ced_dead rows (min rows (ced_tail (layer + 1))) }
+    ensures keeps_one { 0 < rows → result < rows }
+    ensures unread_downstream {
+        (r : ℕ) → r < result → (total - rows) + r + ced_tail (layer + 1) < total
+    }
+{
+    let downstream = ced_tail_rows(layer + 1);
+    let live = if rows < downstream { rows } else { downstream };
+    ced_dead_rows(rows, live)
+}
+
 /// Balanced long-prompt chunk sizing (`DS41_PREFILL_EVEN_ROWS`):
 /// preserves exact 2:1 KV pairing (`result % 2 == 0`) on every non-final chunk.
 #[total]
@@ -368,6 +401,52 @@ pub fn kv_page_of(pos: u32, paired: bool) -> u32
 {
     let entry = if paired { pos / 2 } else { pos };
     entry / 64
+}
+
+/// Token at `pos - delta` in `tokens`, or `ENGRAM_PAD` (2) before position 0.
+#[total]
+fn engram_elem(tokens: &[u32], pos: usize, delta: usize) -> u32
+    ensures { result ≡ engram_tok tokens.now pos delta }
+{
+    if pos >= delta && pos - delta < tokens.len() {
+        tokens[pos - delta]
+    } else {
+        ENGRAM_PAD
+    }
+}
+
+/// Exact global position, KV page mapping, and Engram 4-gram window for `local_row` inside a
+/// chunk starting at `chunk_start` (including after prefix-cache restore at `chunk_start`).
+/// Proves strict identity with monolithic single-pass prefill at `global_pos = chunk_start + local_row`.
+#[total]
+pub fn chunked_token_align(
+    tokens: &[u32],
+    chunk_start: u32,
+    local_row: u32,
+    paired: bool,
+) -> TokenAlign
+    requires in_bounds { chunk_start + local_row < length tokens.now }
+    ensures pos_exact { result.global_pos ≡ chunk_start + local_row }
+    ensures kv_exact {
+        (global_pos : ℕ) → chunk_start + local_row ≡ global_pos
+        → result.kv_page_id ≡ kv_page global_pos paired
+    }
+    ensures engram_exact {
+        (global_pos : ℕ) → chunk_start + local_row ≡ global_pos
+        → (result.engram_0, result.engram_1, result.engram_2, result.engram_3)
+          ≡ engram_four tokens.now global_pos
+    }
+{
+    let gpos = chunk_start + local_row;
+    let p = gpos as usize;
+    TokenAlign {
+        global_pos: gpos,
+        kv_page_id: kv_page_of(gpos, paired),
+        engram_0: engram_elem(tokens, p, 0),
+        engram_1: engram_elem(tokens, p, 1),
+        engram_2: engram_elem(tokens, p, 2),
+        engram_3: engram_elem(tokens, p, 3),
+    }
 }
 
 /// Prefix-resume cone safety predicate (`DS41_PREFIX_RESUME`).

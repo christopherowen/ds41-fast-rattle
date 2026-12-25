@@ -141,7 +141,7 @@ pub const fn ced_tail(layer: u32) -> u32 {
     }
 }
 
-/// Front rows skipped by MoE experts (`ds41::ced_tail::dead_rows`), matching `tp_exec/src/prefill.rt`.
+/// Front rows skipped by MoE experts (`ds41::ced_tail::dead_rows`), matching `tp_exec/src/lib.rt::ced_dead_rows`.
 /// Always keeps at least 1 live row when `rows > 0`.
 #[inline]
 pub const fn ced_dead_rows(rows: u32, live: u32) -> u32 {
@@ -180,7 +180,7 @@ pub const fn first_pingpong_batch(rows: u32, world: WorldSize) -> u32 {
     (raw / tile) * tile
 }
 
-/// `ds41::next_long_chunk` (1:1 with `include/ds41_sched.hpp` & `tp_exec/src/prefill.rt`):
+/// `ds41::next_long_chunk` (1:1 with `include/ds41_sched.hpp` & `tp_exec/src/lib.rt::next_long_chunk`):
 /// Splits a long prompt into balanced chunks when the final tail would fall below
 /// `even_rows` (e.g. `24,576` with `chunk=16,384, even_rows=10,240` -> `12,288 + 12,288`).
 pub const fn next_long_chunk(remaining: u32, chunk: u32, even_rows: u32) -> u32 {
@@ -578,7 +578,7 @@ pub struct PrefixResumePlan {
     pub force_prefill_class: bool,
 }
 
-/// Check all safety invariants of a prefix-resume plan (1:1 with `tp_exec/src/prefill.rt`).
+/// Check all safety invariants of a prefix-resume plan (1:1 with `tp_exec/src/lib.rt::prefix_resume_valid`).
 pub const fn prefix_resume_valid(
     s: u32,
     w: u32,
