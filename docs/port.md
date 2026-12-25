@@ -545,6 +545,34 @@ one count and an estimate of a Spark's speed, not measured:
   part. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens took 1,250
   million instructions, 0.26 to 0.52 seconds, in which no other stream gets on.
 
+### Speed: must the GPUs wait for all three orders?
+
+This comes from reading both engines. Nothing of it was built or timed. The instructions are counted, in millions, in the
+middle of all passes of a run, so with 16 streams they are a little less than in the table above:
+
+| When the mover has answered | rank 0 writes | 1 | 8 | 16 | and needs from that answer |
+|---|---|---|---|---|---|
+| `Run` | `Shorten` | 0.8 | 1.4 | 2.2 | the tokens |
+| `Shorten` | `Draft` | 0.9 | 1.6 | 2.4 | nothing: it only says that all went well |
+| `Draft` | `Run` | 2.0 | 4.1 | 7.0 | the drafts, and how many each slot gets |
+
+- **`Draft` needn't wait for `Shorten`.** The mover starts the kernels for `Shorten` and answers without waiting for the GPU.
+  The original sends what is cut along with the next draft, unless `DS41_CTRL_COALESCE_TRUNC` is 0. Here `crew` gives an
+  order only once all ranks have answered the last one. Either one order would say both, or a second one could go out behind
+  one whose answer has nothing in it. That saves a message to the mover and to all ranks, and the way back, which nobody has
+  measured. In the second case the ranks also shorten while rank 0 writes the draft. It changes `orders` or `crew` with its
+  proofs, `stage`, `drive` and the mover.
+- **`Draft` can't go out before the tokens of the pass are there**, since it begins with the last one that was accepted. The
+  original has a way around this too, for one stream: with `DS41_C1_GPU_PIPELINE` the GPU itself compares the tokens and
+  starts the next draft, while rank 0 does its books. But it's off unless somebody asks for it. The comment there says that
+  a waiting draft of 5 tokens keeps the engine from going up to 7, and that each step pays for more kernels. So a
+  comparison with the original as it is by default has no draft that starts early in this way.
+- **`Run` needs the drafts**, and has the largest part. Which slots run, and which pages they have, is known while the GPUs
+  still draft. How many rows each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
+
+Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
+`Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.
+
 ### Speed: what grows with the requests
 
 These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes, the
