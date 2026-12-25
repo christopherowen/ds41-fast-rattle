@@ -1,6 +1,6 @@
 -- Formal specification of `WS_LOAN` ownership exclusivity and non-aliasing reclamation.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.paging.types use
     loan-Keep as Keep, loan-Lend as Lend, loan-LoanState as LoanState,
     loan-LoanStep as LoanStep, loan-TakeBack as TakeBack, residency-Entry as Entry
@@ -83,3 +83,24 @@ abbrev pub keep_base : (base_cap : ℕ) → List Entry → List Entry
 keep_base _ [] = []
 keep_base base_cap (one ∷ rest) =
     cond (ltb one.slot base_cap) (one ∷ keep_base base_cap rest) (keep_base base_cap rest)
+
+-- ## Byte-level WS_LOAN tail geometry (`kPadRows = 16`, 4096 B alignment)
+
+abbrev pub align_up_4096 : ℕ → ℕ
+align_up_4096 x = ((x + 4095) / 4096) * 4096
+
+abbrev pub align_down_4096 : ℕ → ℕ
+align_down_4096 x = (x / 4096) * 4096
+
+abbrev pub max_nat : ℕ → ℕ → ℕ
+max_nat a b = cond (ltb a b) b a
+
+-- Byte-level non-aliasing predicate for a loaned region `(first, slots)` inside `[base, base + rows * row_bytes)`:
+-- 1. Strictly behind the protected head + 16 pad rows: `base + (head_rows + 16) * row_bytes <= first`.
+-- 2. 4096-byte aligned: `first % 4096 == 0`.
+-- 3. Fits strictly within the buffer end: `first + slots * stride <= base + rows * row_bytes`.
+abbrev pub Tail_non_aliasing : (base rows row_bytes head_rows stride first slots : ℕ) → Type 0
+Tail_non_aliasing base rows row_bytes head_rows stride first slots =
+    (base + (head_rows + 16) * row_bytes ≤ first)
+      × (first % 4096 ≡ 0)
+      × (first + slots * stride ≤ base + rows * row_bytes)

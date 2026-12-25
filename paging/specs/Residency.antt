@@ -22,6 +22,12 @@ abbrev pub unused_slot : List Entry → (slot : ℕ) → Bool
 unused_slot [] _ = true
 unused_slot (one ∷ rest) slot = not (eqb one.slot slot) && unused_slot rest slot
 
+-- Number of slots in `0..bound` that are currently occupied by some entry in `entries`.
+abbrev pub count_used_below : (bound : ℕ) → List Entry → ℕ
+count_used_below zero _ = 0
+count_used_below (suc b) entries =
+    cond (unused_slot entries b) (count_used_below b entries) (suc (count_used_below b entries))
+
 -- Smallest unused slot in [start, room).
 abbrev pub first_free_fuel : (fuel room : ℕ) → List Entry → (start : ℕ) → ℕ
 first_free_fuel zero _ _ _ = 0

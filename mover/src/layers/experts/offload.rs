@@ -104,6 +104,10 @@ impl ResidencyMode {
 }
 
 /// Device-side resident indirection state & `WS_LOAN` guard for `PagedResident`.
+///
+/// Weight-identity invariant: a `(layer, expert)` is marked present in `hot_slots` ONLY AFTER
+/// its canonical shard has actually been materialized into GPU `resident_layers[layer]` via
+/// [`OffloadState::record_gpu_loaded`].
 pub struct OffloadState {
     mode: ResidencyMode,
     gpu_doorbell: bool,
@@ -111,8 +115,10 @@ pub struct OffloadState {
     loan_active: bool,
     ws_head_rows: u32,
     min_layer_cap: u32,
-    /// Persistent resident slot map `[layer][expert] -> Option<u16>`.
+    /// Persistent resident slot map `[layer][expert] -> Option<u16>` (ONLY populated after GPU upload).
     hot_slots: Vec<[Option<u16>; EXPERTS]>,
+    /// True iff `resident_layers[layer]` has had its resident shards materialized on GPU.
+    layer_materialized: [bool; LAYERS],
     /// Per-layer base capacities `[0..40]`.
     base_caps: [u32; LAYERS],
     /// Per-layer active loaned capacities `[0..40]`.
@@ -126,12 +132,6 @@ impl OffloadState {
         let min_cap = base_caps.iter().copied().min().unwrap_or(0);
         check!(min_cap >= mode.min_layer_cap(), "layer cap {min_cap} below mode floor {}", mode.min_layer_cap());
         check!(base_caps.iter().all(|&c| c <= EXPERTS as u32), "layer cap exceeds {EXPERTS}");
-        let mut hot_slots = vec![[None; EXPERTS]; LAYERS];
-        for (l, &cap) in base_caps.iter().enumerate() {
-            for s in 0..cap as usize {
-                hot_slots[l][s] = Some(s as u16);
-            }
-        }
         Ok(Self {
             mode,
             gpu_doorbell: gpu_doorbell && mode.uses_nvme_offload(),
@@ -139,7 +139,8 @@ impl OffloadState {
             loan_active: false,
             ws_head_rows: WS_LOAN_HEAD_ROWS,
             min_layer_cap: min_cap,
-            hot_slots,
+            hot_slots: vec![[None; EXPERTS]; LAYERS],
+            layer_materialized: [false; LAYERS],
             base_caps,
             loaned_caps: [0; LAYERS],
             inflight_pins: vec![[0; EXPERTS]; LAYERS],
@@ -150,12 +151,33 @@ impl OffloadState {
     pub const fn gpu_doorbell(&self) -> bool { self.gpu_doorbell }
     pub const fn cold_beside(&self) -> bool { self.cold_beside }
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
+    pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
 
-    /// Checks whether every expert in `active` is currently GPU-resident in `layer`.
+    /// Records that `(layer, eid)` was materialized into GPU resident slot `slot` of `resident_layers[layer]`.
+    pub fn record_gpu_loaded(&mut self, layer: usize, eid: u32, slot: u16) -> Result<()> {
+        check!(layer < LAYERS && (eid as usize) < EXPERTS, "out-of-range gpu load ({layer}, {eid})");
+        let eff = self.base_caps[layer] + self.loaned_caps[layer];
+        check!(u32::from(slot) < eff, "slot {slot} >= effective cap {eff} in layer {layer}");
+        self.hot_slots[layer][eid as usize] = Some(slot);
+        Ok(())
+    }
+
+    /// Marks `layer` as having its GPU resident `MatrixSlots` materialized and ready for zero-sync hits.
+    pub fn mark_layer_materialized(&mut self, layer: usize) -> Result<()> {
+        check!(layer < LAYERS, "layer {layer} out of range");
+        self.layer_materialized[layer] = true;
+        Ok(())
+    }
+
+    pub fn is_layer_materialized(&self, layer: usize) -> bool {
+        layer < LAYERS && self.layer_materialized[layer]
+    }
+
+    /// Checks whether every expert in `active` is materialized in GPU-resident memory for `layer`.
     pub fn is_all_resident_hit(&self, layer: usize, active: &[u32]) -> Result<bool> {
         check!(layer < LAYERS, "layer {layer} out of range");
-        if !self.mode.uses_nvme_offload() {
-            return Ok(true);
+        if !self.layer_materialized[layer] {
+            return Ok(false);
         }
         for &eid in active {
             check!((eid as usize) < EXPERTS, "expert {eid} out of range");

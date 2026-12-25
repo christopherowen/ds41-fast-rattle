@@ -110,7 +110,9 @@ pub fn tail_of(base: u64, rows: u64, row_bytes: u64, head_rows: u32) -> Option<S
 }
 
 /// Packs as many `stride`-byte slots as fit inside `[lo, hi)`, aligned to `SLOT_ALIGN` (4096 B),
-/// placed as far back toward `hi` as possible so the gap before `first` stays unused.
+/// placed as far back toward `hi` as possible while strictly maintaining:
+/// `lo <= aligned_lo <= first`, `first % SLOT_ALIGN == 0`, and `first + slots * stride <= hi`
+/// for EVERY positive `stride` (including `0 < stride < SLOT_ALIGN`).
 pub fn slots_in(lo: u64, hi: u64, stride: u64) -> Region {
     let aligned_lo = match lo.checked_add(SLOT_ALIGN - 1) {
         Some(v) => v & !(SLOT_ALIGN - 1),
@@ -124,17 +126,12 @@ pub fn slots_in(lo: u64, hi: u64, stride: u64) -> Region {
         return Region { first: 0, slots: 0 };
     }
     let raw_first = hi - (slots as u64) * stride;
-    let first = raw_first & !(SLOT_ALIGN - 1);
-    if first < aligned_lo {
-        // Rounding down crossed below aligned_lo: drop 1 slot to stay strictly inside [aligned_lo, hi).
-        let reduced = slots - 1;
-        if reduced == 0 {
-            return Region { first: 0, slots: 0 };
-        }
-        let f2 = (hi - (reduced as u64) * stride) & !(SLOT_ALIGN - 1);
-        return Region { first: f2, slots: reduced };
+    let first = (raw_first & !(SLOT_ALIGN - 1)).max(aligned_lo);
+    let fit_slots = ((hi - first) / stride).min(u32::MAX as u64) as u32;
+    if fit_slots == 0 {
+        return Region { first: 0, slots: 0 };
     }
-    Region { first, slots }
+    Region { first, slots: fit_slots }
 }
 
 pub fn cut_slots(tails: &[Span], stride: u64) -> Vec<Region> {

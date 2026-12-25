@@ -28,6 +28,10 @@ pub(super) struct Paged {
     inner: usize,
     max_rows: usize,
     pool: ExpertPool,
+    /// Per-layer persistent GPU-resident `MatrixSlots` (`resident_layers[layer]`), populated at load
+    /// so all-hit layers bind layer-specific resident slabs directly with ZERO host `stream.finish()`.
+    resident_layers: Vec<[MatrixSlots; 3]>,
+    /// Separate transient staging `MatrixSlots` for host cold-miss fallback (never clobbers `resident_layers`).
     matrices: [MatrixSlots; 3],
     offload: Option<OffloadState>,
 }
@@ -179,43 +183,72 @@ impl Experts<Paged> {
                 inner: INNER,
                 max_rows: most,
                 pool,
+                resident_layers: Vec::new(),
                 matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?],
                 offload: None,
             })
         })
     }
 
+    /// Allocates per-layer resident GPU `MatrixSlots` (`resident_layers[0..LAYERS]`) sized to
+    /// `offload.base_caps()[l]`, materializes every initial resident expert shard onto the GPU,
+    /// and allocates a separate cold-miss staging table `matrices` so cold staging NEVER clobbers
+    /// persistent resident slabs.
     pub(super) fn new_paged_resident(
         device: &Device,
-        pool: ExpertPool,
+        mut pool: ExpertPool,
         most: usize,
         inner: usize,
-        offload: OffloadState,
+        mut offload: OffloadState,
     ) -> Result<Self> {
         check!(matches!(inner, 576 | 768 | 1152 | 2304), "unsupported TP inner width {inner}");
-        let slot_count = if offload.mode().uses_nvme_offload() {
-            (most * CHOSEN).min(EXPERTS)
-        } else {
-            EXPERTS
-        };
-        let slots = |name| MatrixSlots::new(device, name, slot_count, HIDDEN * inner / 2, EXPERTS);
+        let bytes = HIDDEN * inner / 2;
+        let base_caps = *offload.base_caps();
+        let mut resident_layers = Vec::with_capacity(LAYERS);
+        for (layer, &cap) in base_caps.iter().enumerate() {
+            let cap_usize = cap as usize;
+            let mut layer_slots = [
+                MatrixSlots::new(device, &format!("resident.l{layer}.w1"), cap_usize, bytes, EXPERTS)?,
+                MatrixSlots::new(device, &format!("resident.l{layer}.w3"), cap_usize, bytes, EXPERTS)?,
+                MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
+            ];
+            let initial_ids: Vec<u32> = (0..cap).collect();
+            let batch = pool.load(layer, &initial_ids)?;
+            for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                slots.put(device, initial_ids.iter().copied().zip(batch.iter().map(|w| w[plane].as_slice())))?;
+            }
+            for (slot_idx, &eid) in initial_ids.iter().enumerate() {
+                offload.record_gpu_loaded(layer, eid, slot_idx as u16)?;
+            }
+            offload.mark_layer_materialized(layer)?;
+            resident_layers.push(layer_slots);
+        }
+        device.settle()?;
+
+        let stage_slots = (most * CHOSEN).min(EXPERTS);
+        let staging = [
+            MatrixSlots::new(device, "staging.w1", stage_slots, bytes, EXPERTS)?,
+            MatrixSlots::new(device, "staging.w3", stage_slots, bytes, EXPERTS)?,
+            MatrixSlots::new(device, "staging.w2", stage_slots, bytes, EXPERTS)?,
+        ];
         Self::allocate(device, most, || {
             Ok(Paged {
                 inner,
                 max_rows: most,
                 pool,
-                matrices: [slots("resident.w1")?, slots("resident.w3")?, slots("resident.w2")?],
+                resident_layers,
+                matrices: staging,
                 offload: Some(offload),
             })
         })
     }
 
     /// Unified fast-path execution:
-    /// - When `all_resident_hit` is true OR `gpu_doorbell` is active: launches MoE kernels
-    ///   directly against the device-resident `MatrixSlots` table with **ZERO host `stream.finish()`**,
-    ///   preserving CUDA graph capture compatibility.
-    /// - On host-managed cold misses: falls back to host readback + `ExpertPool` staging only
-    ///   for the cold subset (`COLD_BESIDE`).
+    /// - When `all_resident_hit` is true OR `is_all_resident_mode` (TP3/TP4): verifies fail-closed
+    ///   that `resident_layers[layer]` is materialized on GPU, then binds `resident_layers[layer]`
+    ///   directly with **ZERO host `stream.finish()`**, preserving weight identity and CUDA graph capture.
+    /// - On host-managed cold misses: stages active experts into the separate transient `matrices`
+    ///   staging buffer without clobbering `resident_layers[layer]`.
     pub(super) fn paged_with_fast_path(
         &mut self,
         on: On<'_>,
@@ -228,17 +261,24 @@ impl Experts<Paged> {
         let On { kernels, stream, .. } = on;
         let device = stream.device();
         check!((1..=self.few.max_rows).contains(&count), "invalid paged row count {count}");
+        check!(layer < LAYERS, "invalid layer {layer}");
         let pairs = count * CHOSEN;
         let p = &mut self.pairs;
 
-        // Only genuinely all-resident hits (or all-resident TP3/TP4) skip host readback cleanly here.
+        // Only genuinely materialized all-resident hits (or all-resident TP3/TP4) skip host readback.
         // GPU-doorbell cold-miss split kernels require SM121a CUDA 13.5 cubins (toolchain-gated).
         let is_all_resident_mode = self.few.offload.as_ref().is_some_and(|o| !o.mode().uses_nvme_offload());
         let gpu_hit_fast_path = all_resident_hit || is_all_resident_mode;
 
-        let telemetry = if gpu_hit_fast_path {
-            // ZERO host stream.finish(): device-side resident table holds every routed expert.
-            PagingTelemetry::from_counts(pairs as u32, 0)
+        let (use_resident_layer, telemetry) = if gpu_hit_fast_path {
+            let materialized = self.few.offload.as_ref().is_some_and(|o| o.is_layer_materialized(layer))
+                && layer < self.few.resident_layers.len();
+            check!(
+                materialized,
+                "fail-closed: layer {layer} resident GPU slabs are not materialized for all-hit fast path"
+            );
+            // ZERO host stream.finish(): per-layer resident table holds every routed expert.
+            (true, PagingTelemetry::from_counts(pairs as u32, 0))
         } else {
             if device.recording() {
                 return Err(Error::new(
@@ -254,21 +294,29 @@ impl Experts<Paged> {
                 Some(offload) => offload.classify_layer(layer, &active)?,
                 None => (Vec::new(), active.clone(), PagingTelemetry::from_counts(0, active.len() as u32)),
             };
-            // On host cold-miss fallback, stage active experts cleanly before compute so every
-            // routed expert address in `MatrixSlots` is populated with its canonical shard.
-            let to_stage = if cold.is_empty() { &[][..] } else { &active[..] };
-            if !to_stage.is_empty() {
-                let batch = self.few.pool.load(layer, to_stage)?;
+            if cold.is_empty() && layer < self.few.resident_layers.len()
+                && self.few.offload.as_ref().is_some_and(|o| o.is_layer_materialized(layer))
+            {
+                // All routed experts actually hit in layer's persistent resident table; no staging copy needed.
+                (true, tel)
+            } else {
+                // Stage active experts into the separate transient `matrices` buffer, leaving
+                // `resident_layers[layer]` completely untouched.
+                let batch = self.few.pool.load(layer, &active)?;
                 for (i, slots) in self.few.matrices.iter_mut().enumerate() {
-                    slots.put(device, to_stage.iter().copied().zip(batch.iter().map(|w| w[i].as_slice())))?;
+                    slots.put(device, active.iter().copied().zip(batch.iter().map(|w| w[i].as_slice())))?;
                 }
                 device.settle()?;
+                (false, tel)
             }
-            tel
         };
 
         let inner = self.few.inner;
-        let [w1, w3, w2] = &self.few.matrices;
+        let [w1, w3, w2] = if use_resident_layer {
+            &self.few.resident_layers[layer]
+        } else {
+            &self.few.matrices
+        };
         let program = &kernels.moe.up_tiles_16;
         let blocks = (pairs * (inner / 32)).min(192);
         program.up_tiles_16(

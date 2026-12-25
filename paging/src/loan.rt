@@ -14,8 +14,8 @@
 
 ghost {
     from Rattle.paging.specs.Loan use
-        Loan_valid, No_pinned_loan, Step_spec, claim_rows_spec, effective_cap, enter_state,
-        keep_base
+        Loan_valid, No_pinned_loan, Step_spec, Tail_non_aliasing, claim_rows_spec, effective_cap,
+        enter_state, keep_base
 };
 ghost { from Rattle.paging.specs.Residency use Below, Distinct, Fine, Right };
 ghost { from native.List use length };
@@ -170,4 +170,53 @@ pub fn reclaim_loan_entries(entries: &mut Vec<Entry>, base_cap: usize, room: usi
     }
     *entries = kept;
     true
+}
+
+/// Computes a 4096-byte aligned loaned slot region `(first, slots)` inside the tail behind
+/// `head_rows + 16` protected rows of `[base, base + rows * row_bytes)`.
+///
+/// Proves byte-level non-aliasing (`Tail_non_aliasing`):
+/// - `base + (head_rows + 16) * row_bytes <= first` (strictly disjoint from protected head + pad)
+/// - `first % 4096 == 0`
+/// - `first + slots * stride <= base + rows * row_bytes` (strictly inside workspace buffer).
+#[total]
+pub fn cut_tail_region(
+    base: u64,
+    rows: u64,
+    row_bytes: u64,
+    head_rows: u64,
+    stride: u64,
+) -> Option<(u64, u64)>
+    requires bounds {
+        (0 < stride)
+          × (rows * row_bytes ≤ 1_099_511_627_776)
+          × (base + rows * row_bytes ≤ 18_446_744_073_709_547_520)
+    }
+    ensures non_aliasing {
+        (first slots : ℕ) → result ≡ Some (first, slots)
+            → Tail_non_aliasing base rows row_bytes head_rows stride first slots
+    }
+{
+    let keep = head_rows + 16;
+    if rows <= keep || row_bytes == 0 {
+        return None;
+    }
+    let tail_begin = base + keep * row_bytes;
+    let tail_end = base + rows * row_bytes;
+    let aligned_lo = ((tail_begin + 4095) / 4096) * 4096;
+    if tail_end <= aligned_lo {
+        return None;
+    }
+    let raw_slots = (tail_end - aligned_lo) / stride;
+    if raw_slots == 0 {
+        return None;
+    }
+    let raw_first = tail_end - raw_slots * stride;
+    let down_first = (raw_first / 4096) * 4096;
+    let first = if down_first < aligned_lo { aligned_lo } else { down_first };
+    let fit_slots = (tail_end - first) / stride;
+    if fit_slots == 0 {
+        return None;
+    }
+    Some((first, fit_slots))
 }

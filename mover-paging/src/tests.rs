@@ -541,3 +541,61 @@ fn abort_recovery_wide_batch_fallback_idle_load_and_all_eviction_policies() {
     assert!(!idle_plan.is_empty());
     assert_eq!(idle_plan[0].expert_id, 370);
 }
+
+#[test]
+fn slots_in_small_and_unaligned_strides_never_alias_head() {
+    for &lo in &[0u64, 1, 13, 4095, 4096, 4097, 0x1000_0037] {
+        for &span in &[0u64, 1, 100, 4096, 8192, 65_536, 20 * 1024 * 1024] {
+            let hi = lo + span;
+            for &stride in &[0u64, 1, 17, 1024, 4095, 4096, 4097, 8192, TP2_COMPACT_SLOT_BYTES, TP1_RAW_SLOT_BYTES] {
+                let r = slots_in(lo, hi, stride);
+                if r.slots > 0 {
+                    assert!(stride > 0);
+                    assert_eq!(r.first % SLOT_ALIGN, 0, "unaligned first for lo={lo} hi={hi} stride={stride}");
+                    assert!(r.first >= lo, "first < lo (head aliasing!) for lo={lo} hi={hi} stride={stride}");
+                    assert!(
+                        r.first + (r.slots as u64) * stride <= hi,
+                        "overflowed hi for lo={lo} hi={hi} stride={stride}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tp3_unequal_engram_gather_pad_and_row_major_unpack_exact() {
+    const MADE: usize = 5 * HIDDEN; // 25_600 -> TP3 splits: 8544, 8544, 8512
+    for rows in [1usize, 4, 8] {
+        let mut expected = vec![0u16; rows * MADE];
+        for row in 0..rows {
+            for col in 0..MADE {
+                expected[row * MADE + col] = ((row * 31 + col) & 0xFFFF) as u16;
+            }
+        }
+        let max_cols = split_blocks(MADE, SCALE_BLOCK, 0, WorldSize::Three).unwrap().len();
+        assert_eq!(max_cols, 8544);
+        let padded_own = rows * max_cols;
+        let mut gathered = vec![0u16; 3 * padded_own];
+        for r in 0..3 {
+            let cols = split_blocks(MADE, SCALE_BLOCK, r, WorldSize::Three).unwrap();
+            let base = r * padded_own;
+            for row in 0..rows {
+                for (j, col) in cols.clone().enumerate() {
+                    gathered[base + row * cols.len() + j] = expected[row * MADE + col];
+                }
+            }
+        }
+        let mut unpacked = vec![0u16; rows * MADE];
+        for r in 0..3 {
+            let cols = split_blocks(MADE, SCALE_BLOCK, r, WorldSize::Three).unwrap();
+            let base = r * padded_own;
+            for row in 0..rows {
+                let src = base + row * cols.len();
+                let dst = row * MADE + cols.start;
+                unpacked[dst..dst + cols.len()].copy_from_slice(&gathered[src..src + cols.len()]);
+            }
+        }
+        assert_eq!(unpacked, expected, "TP3 unequal Engram unpack mismatch for rows={rows}");
+    }
+}

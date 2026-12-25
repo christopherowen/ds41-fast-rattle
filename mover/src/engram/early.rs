@@ -177,24 +177,48 @@ impl Early {
             return main.wait_for(&self.join);
         }
         let cols = owned_cols(rank, self.world_size);
-        let own = rows * cols.len() * size_of::<u16>();
+        let max_cols = owned_cols(0, self.world_size).len();
+        let actual_own = rows * cols.len() * size_of::<u16>();
+        let padded_own = rows * max_cols * size_of::<u16>();
         let total_bytes = rows * MADE * size_of::<u16>();
-        let to = stream.write_here(&mut self.own, ..own)?;
+        let to = stream.write_here(&mut self.own, ..actual_own)?;
         multiply_few_cols(on, table, cols, rows, &self.codes, &self.scales, to)?;
         stream.record(&self.out)?;
         stream.device().reach(&self.out)?;
-        let gathered = on.ring.gather_host(&self.own.values(..own)?)?;
+        // `gather_host` requires equal byte lengths from every rank (on TP3 rank 2 has 8512 cols vs 8544).
+        if actual_own < padded_own {
+            self.own.values_mut(actual_own..padded_own)?.fill(0);
+        }
+        let gathered = on.ring.gather_host(&self.own.values(..padded_own)?)?;
         check!(
-            gathered.len() == total_bytes,
-            "the ranks gathered {} bytes, and not {total_bytes}",
-            gathered.len()
+            gathered.len() == self.world_size * padded_own,
+            "the ranks gathered {} bytes, and not {}",
+            gathered.len(),
+            self.world_size * padded_own
         );
-        self.all.values_mut(..total_bytes)?.copy_from_slice(&gathered);
-        if rows == 1 {
-            stream.put(&mut self.made, 0, &self.all, ..total_bytes)?;
-        } else {
+        if self.world_size == RANKS && rows > 1 {
+            // TP4 equal-quarter fast path using GPU `join` kernel.
+            self.all.values_mut(..total_bytes)?.copy_from_slice(&gathered);
             let to = stream.write(&mut self.made, ..total_bytes)?;
             join(on, rows, stream.read_here(&self.all, ..total_bytes)?, to)?;
+        } else {
+            // Unified TP2/TP3/TP4(rows==1) exact row-major unpack handling unequal TP3 column widths
+            // (8544 / 8544 / 8512) without truncating or relying on equal-quarter GPU `join`.
+            let dst = self.all.values_mut(..total_bytes)?;
+            let row_stride = MADE * size_of::<u16>();
+            for r in 0..self.world_size {
+                let r_cols = owned_cols(r, self.world_size);
+                let r_row_bytes = r_cols.len() * size_of::<u16>();
+                let r_dst_off = r_cols.start * size_of::<u16>();
+                let r_src_base = r * padded_own;
+                for row in 0..rows {
+                    let src_start = r_src_base + row * r_row_bytes;
+                    let dst_start = row * row_stride + r_dst_off;
+                    dst[dst_start..dst_start + r_row_bytes]
+                        .copy_from_slice(&gathered[src_start..src_start + r_row_bytes]);
+                }
+            }
+            stream.put(&mut self.made, 0, &self.all, ..total_bytes)?;
         }
         stream.record(&self.join)?;
         main.wait_for(&self.join)

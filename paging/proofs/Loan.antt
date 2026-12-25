@@ -5,9 +5,10 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Loan {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.paging.specs.Loan use
-    Loan_valid, No_pinned_loan, Step_spec, claim_rows_spec, effective_cap, enter_state, keep_base, next_streak
+    Loan_valid, No_pinned_loan, Step_spec, Tail_non_aliasing, align_down_4096, align_up_4096,
+    claim_rows_spec, effective_cap, enter_state, keep_base, max_nat, next_streak
 from Rattle.paging.specs.Residency use Below, Distinct, Free, Right
 from Rattle.paging.types use loan-LoanState as LoanState, residency-Entry as Entry
 from RattleGenerated.Prelude use Some, cond, ⊤
@@ -132,3 +133,63 @@ pub keep-base-right : (memory : ℕ → ℕ) (base_cap : ℕ) (entries : List En
 keep-base-right memory base_cap entries right at one is =
     let (there, same) = among-keep-base base_cap entries at one is in
     right there one same
+
+-- ## Byte-Level Tail Non-Aliasing Proofs (`kPadRows = 16`, 4096 B Alignment)
+
+-- Non-linear division helper: for any `d > 0`, `(n / d) * d <= n`.
+pub div-mul-le : (n d : ℕ) → 0 < d → (n / d) * d ≤ n
+div-mul-le n d pos = grind only pos
+
+-- `align_up_4096 x = ((x + 4095) / 4096) * 4096` satisfies `x <= align_up_4096 x` and `align_up_4096 x % 4096 == 0`.
+pub align-up-props : (x : ℕ) → (x ≤ align_up_4096 x) × (align_up_4096 x % 4096 ≡ 0)
+align-up-props x = (omega only, omega only)
+
+-- `align_down_4096 x = (x / 4096) * 4096` satisfies `align_down_4096 x <= x` and `align_down_4096 x % 4096 == 0`.
+pub align-down-props : (x : ℕ) → (align_down_4096 x ≤ x) × (align_down_4096 x % 4096 ≡ 0)
+align-down-props x = (omega only, omega only)
+
+-- Theorem 6 (Byte-Level WS_LOAN Tail Non-Aliasing):
+-- For any `first = max_nat (align_down_4096 raw_first) (align_up_4096 tail_begin)` and
+-- `slots = (tail_end - first) / stride` with `stride > 0`, `raw_first <= tail_end`, and
+-- `align_up_4096 tail_begin <= tail_end`, the region `(first, slots)` satisfies `Tail_non_aliasing`:
+--   1. `base + (head_rows + 16) * row_bytes <= first` (strictly disjoint from protected head + 16 pad rows)
+--   2. `first % 4096 == 0`
+--   3. `first + slots * stride <= base + rows * row_bytes`.
+pub tail-region-non-aliasing :
+    (base rows row_bytes head_rows stride raw_first : ℕ)
+    → 0 < stride
+    → let tail_begin = base + (head_rows + 16) * row_bytes in
+      let tail_end = base + rows * row_bytes in
+      let aligned_lo = align_up_4096 tail_begin in
+      let down_first = align_down_4096 raw_first in
+      let first = max_nat down_first aligned_lo in
+      let slots = (tail_end - first) / stride in
+      raw_first ≤ tail_end → aligned_lo ≤ tail_end
+        → Tail_non_aliasing base rows row_bytes head_rows stride first slots
+tail-region-non-aliasing base rows row_bytes head_rows stride raw_first pos raw_le lo_le =
+    let tail_begin = base + (head_rows + 16) * row_bytes in
+    let tail_end = base + rows * row_bytes in
+    let aligned_lo = align_up_4096 tail_begin in
+    let down_first = align_down_4096 raw_first in
+    let (up_ge, up_mod) = align-up-props tail_begin in
+    let (dn_le, dn_mod) = align-down-props raw_first in
+    by_max (ltb down_first aligned_lo) refl up_ge up_mod dn_le dn_mod
+  where
+    by_max : (clamped : Bool) → ltb (align_down_4096 raw_first) (align_up_4096 (base + (head_rows + 16) * row_bytes)) ≡ clamped
+        → (base + (head_rows + 16) * row_bytes ≤ align_up_4096 (base + (head_rows + 16) * row_bytes))
+        → (align_up_4096 (base + (head_rows + 16) * row_bytes) % 4096 ≡ 0)
+        → (align_down_4096 raw_first ≤ raw_first)
+        → (align_down_4096 raw_first % 4096 ≡ 0)
+        → let first = cond clamped (align_up_4096 (base + (head_rows + 16) * row_bytes)) (align_down_4096 raw_first) in
+          let slots = ((base + rows * row_bytes) - first) / stride in
+          Tail_non_aliasing base rows row_bytes head_rows stride first slots
+    by_max true _ up_ge up_mod _ _ =
+        let first = align_up_4096 (base + (head_rows + 16) * row_bytes) in
+        let fit = div-mul-le ((base + rows * row_bytes) - first) stride pos in
+        (up_ge, up_mod, omega only (lo_le, fit))
+    by_max false ge_lo up_ge _ dn_le dn_mod =
+        let first = align_down_4096 raw_first in
+        let first_ge : base + (head_rows + 16) * row_bytes ≤ first = omega only (up_ge, grind only ge_lo) in
+        let first_le : first ≤ base + rows * row_bytes = omega only (dn_le, raw_le) in
+        let fit = div-mul-le ((base + rows * row_bytes) - first) stride pos in
+        (first_ge, dn_mod, omega only (first_le, fit))
