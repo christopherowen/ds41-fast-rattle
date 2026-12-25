@@ -180,9 +180,9 @@ unsafe fn add<const LIVE: usize>(
 }
 
 macro_rules! up_by_sm_kernel {
-    ($name:ident, $width:literal) => {
+    ($kernel:ident, $width:literal) => {
         #[cuda_module]
-        pub mod $name {
+        pub mod $kernel {
             use super::*;
 
             const WIDTH: usize = $width;
@@ -201,7 +201,7 @@ macro_rules! up_by_sm_kernel {
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 94720, requires = (
                 x_stride > 0, count.len() == 1, next.len() == 1, shares.len() == rows.len(), w1_maps.len() == w3_maps.len(),
             ))]
-            pub fn $name(
+            pub fn $kernel(
         w1_maps: &[TmaDescriptor], w3_maps: &[TmaDescriptor], x: &[Quad], x_second: &[Quad], x_third: &[Quad],
         x_fourth: &[Quad], x_ends: [u32; 3], x_stride: u32, rows: &[u32], shares: &[f32], starts: &[u32],
         active: &[u32], w1: &[&[u128]], w3: &[&[u128]], w1_scales: &[&[u8]], w1_offsets: &[&[u32]], w3_scales: &[&[u8]],
