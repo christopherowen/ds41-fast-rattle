@@ -269,6 +269,22 @@ pub trait Ring {
         missing("add up")
     }
 
+    /// Fused single-CTA TP2 decode all-reduce (`rank0 + rank1`) + residual add + RMSNorm -> BF16 with PDL early-launch.
+    /// Returns `Ok(true)` when executed on TP2 (`world_size == 2`, single-row `HIDDEN == 5120`), or `Ok(false)` when
+    /// unsupported so callers fall back cleanly to `sum` + separate epilogue.
+    fn sum_and_norm_tp2(
+        &self,
+        on: &Stream,
+        values: &Read<'_, f32>,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     /// The same for rows whose kernel has already put them into the ring's own memory. `halves` says that each rank
     /// adds up a part and the parts are gathered. `direct_mr_finish_allreduce_f32`.
     fn sum_placed(

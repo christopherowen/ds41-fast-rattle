@@ -336,6 +336,28 @@ impl Ring for Cluster {
         })
     }
 
+    fn sum_and_norm_tp2(
+        &self,
+        on: &Stream,
+        values: &Read<'_, f32>,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<bool> {
+        if self.topology.world != WorldSize::Tp2
+            || values.len() != HIDDEN
+            || residual.len() != HIDDEN
+            || gamma.len() != HIDDEN
+            || normed.len() != HIDDEN
+        {
+            return Ok(false);
+        }
+        self.together(|| self.add_up_residual_rmsnorm_tp2(on, values, residual, gamma, normed, epsilon, meanwhile))?;
+        Ok(true)
+    }
+
     fn sum_placed(
         &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
     ) -> Result<()> {
