@@ -391,9 +391,9 @@ five times each, and the least counts:
 
 ## What Rattle and its ARM64 backend still lack for this
 
-- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The proof about threads is for x86-64's memory
-  order, and ARM64's is weaker, so it needs a model of that first.
-- **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
+- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The backend has threads now, and a
+  theorem about ARM64's own, weaker memory. The engine doesn't use them yet.
+- **Floats.** The backend has them now. Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
 - **Pages of 4 KiB.** The theorem about whole executables is for Linux with pages of 64 KiB. Many Sparks run a kernel with
