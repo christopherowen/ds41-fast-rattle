@@ -326,9 +326,156 @@ pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u3
     }
 }
 
+/// Lockstep Prompt-Lookup Decoding (`PLD` K=1..8) + Adaptive 2-Branch `SpecTree` controller backed by
+/// our AnTT-proved `mover_exec::{spec, tree}` kernels.
+///
+/// Zero extra drafter GPU compute: proposes up to `K=5..8` speculative draft tokens from n-gram
+/// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
+/// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
+/// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
+pub struct PldSpecController {
+    world: mover_exec::WorldSize,
+    pld: mover_exec::spec::PldPlanner,
+    governor: mover_exec::spec::DynamicKGovernor,
+    tree_cfg: mover_exec::tree::SpecTreeConfig,
+}
+
+impl PldSpecController {
+    pub fn new(world_size: u8, avg_resident_cap: u32, min_layer_cap: u32) -> Result<Self> {
+        let world = mover_exec::WorldSize::from_u8(world_size)?;
+        let mut cfg = mover_exec::spec::DynamicKConfig::for_world(world);
+        cfg.avg_resident_cap = avg_resident_cap;
+        cfg.min_layer_cap = min_layer_cap;
+        Ok(Self {
+            world,
+            pld: mover_exec::spec::PldPlanner::new(world),
+            governor: mover_exec::spec::DynamicKGovernor::new(cfg),
+            tree_cfg: mover_exec::tree::SpecTreeConfig::for_world(world),
+        })
+    }
+
+    pub fn world(&self) -> mover_exec::WorldSize {
+        self.world
+    }
+
+    /// Feeds prompt or newly committed tokens into the lockstep PLD n-gram table.
+    pub fn append_tokens(&mut self, tokens: &[u32]) {
+        self.pld.append_slice(tokens);
+    }
+
+    /// Truncates the PLD history on slot rollback so zero rejected speculative tokens leak.
+    pub fn truncate_to(&mut self, len: usize) {
+        self.pld.truncate_to(len);
+    }
+
+    /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
+    pub fn update_resident_caps(&mut self, avg_cap: u32, min_layer_cap: u32) {
+        self.governor.update_resident_caps(avg_cap, min_layer_cap);
+    }
+
+    /// Proposes up to `K` speculative draft tokens via PLD, bounded by `DynamicKGovernor`,
+    /// single-pass residency cap, and remaining output room.
+    pub fn propose_pld(&mut self, active_reqs: u32, remaining_room: u32) -> Vec<u32> {
+        let cap = self.governor.choose_k(active_reqs, mover_exec::spec::MAX_SPEC_K).chosen_k;
+        let room = cap.min(remaining_room);
+        if room == 0 {
+            return Vec::new();
+        }
+        self.pld.propose(room).drafts
+    }
+
+    /// Plans a compact 2-branch speculative tree (`SpecTree`) using pure integer Q16 throughput
+    /// economics (`plan_spec_tree_q16`). Falls back to a linear chain whenever cold-miss rate is high
+    /// or the alt branch does not beat linear throughput by `min_gain_bps`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_tree(
+        &self,
+        primary: &[u32],
+        primary_confs_q16: &[u32],
+        fork_at: usize,
+        alt_candidate: &[u32],
+        alt_confs_q16: &[u32],
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> Result<(mover_exec::tree::SpecTree, mover_exec::tree::SpecTreePlanDecision)> {
+        let dk_cfg = self.governor.config();
+        mover_exec::tree::plan_spec_tree_q16(
+            primary,
+            primary_confs_q16,
+            fork_at,
+            alt_candidate,
+            alt_confs_q16,
+            self.tree_cfg,
+            &dk_cfg,
+            telemetry,
+        )
+    }
+
+    /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
+    /// AnTT-proved greedy `K=0` exactness, updates PLD & `DynamicKGovernor` state, and appends
+    /// committed tokens to the PLD history.
+    pub fn verify_linear_and_observe(
+        &mut self,
+        drafts: &[u32],
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> Result<mover_exec::spec::VerifyOutcome> {
+        let outcome = mover_exec::spec::verify_speculative_greedy(
+            drafts,
+            target_winners,
+            drafts.len() as u32,
+            eos,
+            max_left,
+        )?;
+        self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
+        self.governor.observe_step(drafts.len() as u32, outcome.accepted_drafts, telemetry);
+        self.pld.append_slice(&outcome.emitted);
+        Ok(outcome)
+    }
+
+    /// Verifies a 2-branch `SpecTree` against target winners with AnTT-proved greedy `K=0` exactness
+    /// and zero cross-branch state leakage, updating governor & PLD history.
+    pub fn verify_tree_and_observe(
+        &mut self,
+        tree: &mover_exec::tree::SpecTree,
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> mover_exec::tree::TreeVerifyOutcome {
+        let outcome = mover_exec::tree::verify_tree_greedy(tree, target_winners, eos, max_left);
+        let proposed = tree.primary.len() as u32;
+        self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.governor.observe_step(proposed, outcome.accepted_drafts as u32, telemetry);
+        self.pld.append_slice(&outcome.tokens);
+        outcome
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pld_spec_controller_proposes_and_verifies_losslessly() {
+        let mut ctrl = PldSpecController::new(2, 262, 231).unwrap();
+        ctrl.append_tokens(&[10, 20, 30, 40, 50, 60, 10, 20, 30]);
+        let drafts = ctrl.propose_pld(1, 8);
+        assert_eq!(drafts, vec![40, 50, 60]);
+        let tel = mover_exec::PagingTelemetry {
+            routed_hits: 240,
+            routed_misses: 0,
+            p_cold_q16: 0,
+            cold_experts_last_step: 0,
+        };
+        let out = ctrl
+            .verify_linear_and_observe(&drafts, &[Some(40), Some(50), Some(99), Some(100)], None, 16, tel)
+            .unwrap();
+        assert_eq!(out.emitted, vec![40, 50, 99]);
+        assert_eq!(out.accepted_drafts, 2);
+        assert_eq!(out.kept_rows, 3);
+    }
 
     fn choice(token: i32, second: i32, third: i32) -> Choice {
         Choice {

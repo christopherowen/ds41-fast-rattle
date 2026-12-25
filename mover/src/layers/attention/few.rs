@@ -185,6 +185,98 @@ impl Rows {
 }
 
 impl Attention {
+    /// Unified TP1–TP4 fast decode attention (`Form::Few`):
+    /// - TP4 (`world_size == 4`): delegates directly to `run_few` (bit-identical 4-rank QKV gather + 4-wave).
+    /// - TP1–TP3 (`world_size != 4`, `m <= TIGHT`): projects Q+KV locally via fused `project_twice_narrow`
+    ///   (zero extra RDMA RTT per layer!), runs sharded `queries_few` (`turned_*`) + `attend_few` (split-K
+    ///   flash-decode + fused KV window commit) + `join` (`coded_*`) + packed `wo_b` (`few_8_early`/`many_*`
+    ///   writing straight into the TP2 direct-MR ring TX buffer for `Sent::Placed` -> `take_sum_tp2`, or
+    ///   directly to `rows.output` on TP1), overlapping `rows.share_beside` on `side.mhc`.
+    pub fn run_few_for_world<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    ) -> Result<Sent> {
+        if weights.ranks == RANKS {
+            return self.run_few(on, half, weights, slots, pass, rows);
+        }
+        let On { kernels, stream, side, ring } = on;
+        let (m, number, rank, alike) = (half.rows(), half.layer, weights.rank, pass.alike()?);
+        check!(half.from == 0 && half.kept() == m && m == alike.rows, "only {m} of {} rows in a graph", alike.rows);
+        check!(m <= TIGHT, "non-TP4 fast decode attention requires m <= {TIGHT}, got {m}");
+        let layer = &weights.layers[number];
+        let (own, mix) = (&layer.attention, &layer.attention_mix);
+        let shard = Shard::of(rank, weights.ranks, own)?;
+        if layer.compressor.is_some() {
+            stream.record(&self.few.begins)?;
+            side.aux.wait_for(&self.few.begins)?;
+            self.compress_whole(On { stream: &side.aux, ..on }, layer, number, 0..m, 0, slots, pass, rows)?;
+            side.end_aux()?;
+        }
+        let most = rows.scale.len();
+        let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + m * 2 * QUERY;
+        let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
+        {
+            let ([], [to, to_keys]) = stream.parts(&mut rows.shared, [], [queries.clone(), keys.clone()])?;
+            let codes = stream.read(&rows.codes, ..m * HIDDEN)?;
+            let scales = stream.read(&rows.scales, ..m * HIDDEN / SCALED)?;
+            whole::down(on, own, codes, scales, to, to_keys)?;
+        }
+        let program = &kernels.attention.norm_window;
+        program.norm_window(
+            stream,
+            &*kernels.one(m, 256, |shape| program.prepare_norm_window(shape))?,
+            &mut *stream.write(&mut rows.shared, keys)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&own.key_norm, ..)?,
+            &*pass.read(stream, Part::Positions)?.of()?,
+            &*self.speeds_of(stream, number)?,
+            m as u32,
+            EPSILON,
+        )?;
+        let program = &kernels.attention.norm_and_fp8;
+        program.norm_and_fp8(
+            stream,
+            &*kernels.one(m, 256, |shape| program.prepare_norm_and_fp8(shape))?,
+            &mut *stream.write(&mut rows.shared, queries)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&own.query_norm, ..)?,
+            &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
+            m as u32,
+            EPSILON,
+        )?;
+        self.queries_few(on, own, shard, number, m, pass, rows)?;
+        rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
+        if layer.compressor.is_some() {
+            side.wait_for_aux(stream)?;
+        }
+        if let Some(chooser) = &layer.chooser {
+            self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
+        }
+        if m <= AHEAD {
+            stream.record(&self.few.begins)?;
+            side.aux.wait_for(&self.few.begins)?;
+            let join_cols = HEADS_ROW / GROUPS;
+            let group_bytes = (JOINED / GROUPS) * join_cols;
+            let start = shard.join_group_start * group_bytes;
+            let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
+            let (program, beside) = (&kernels.moe.beside, &side.aux);
+            program.prefetch_two(
+                beside,
+                &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
+                &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
+                &*beside.nothing()?,
+                PAUSE,
+                false,
+                false,
+                true,
+            )?;
+        }
+        self.attend_few(on, own, shard, number, alike, slots, pass, rows)?;
+        join(on, own, shard, m, rows)?;
+        self.few.layers[number].send_for_world(on, own, shard, weights.ranks, m, rows)?;
+        Sent::of(ring, m, false)
+    }
+
     /// From `rows.codes`, and from `rows.input` in layers that make entries or choose some. It finds the mixes after
     /// this half of the layer too. The sum is still on its way: `Sent` says how, so that the kernel that waits for it
     /// can go on with the streams.
@@ -658,14 +750,26 @@ struct Way {
 impl Layer {
     /// The second product, right into the ring's memory: at once, or in waves.
     fn send(&self, on: On<'_>, own: &weights::Attention, shard: Shard, m: usize, rows: &mut Rows) -> Result<()> {
+        self.send_for_world(on, own, shard, RANKS, m, rows)
+    }
+
+    /// World-size-aware packed `wo_b` send:
+    /// - TP1 (`world_size == 1`): writes packed `wo_b` directly to `rows.output` with zero ring calls.
+    /// - TP2/TP3 (`world_size in 2..=3`, `m <= TIGHT`): writes directly into ring TX slab (`direct = true`,
+    ///   1-wave direct MR) matching `Sent::of(ring, m, false)` (`Sent::Placed` -> `take_sum_tp2`/`take_sum_tp3`).
+    /// - TP4 (`world_size == 4`): bit-identical to original `send`.
+    fn send_for_world(
+        &self, on: On<'_>, own: &weights::Attention, shard: Shard, world_size: usize, m: usize, rows: &mut Rows,
+    ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
         let part = shard.part;
         let start = rows.scale.len() * SHARED_JOINED;
         let x = stream.read(&rows.shared, start..start + m * part)?;
         let x_scale = stream.read(&rows.shared, start + m * part..start + m * (part + part / SCALED))?;
-        let memory = ring.memory()?;
-        let (n, k, way) = (HIDDEN as u32, part as u32, ring.way(m * HIDDEN)?);
+        let (n, k) = (HIDDEN as u32, part as u32);
         if m > TIGHT {
+            check!(world_size == RANKS, "m > {TIGHT} packed send requires TP4");
+            let memory = ring.memory()?;
             let (k, columns) = ((part / SCALED) as u32, (shard.out_columns / SCALED) as u32);
             let w_col = (shard.out_col_start / SCALED) as u32;
             // The tiles of many rows go on in the direction in which the rows do.
@@ -707,10 +811,19 @@ impl Layer {
             Some(room) => (room, false),
             None => (CIRCLE, true),
         };
-        let way = match m {
-            ..=SHARES_MIXES => Way { layout: 0, op: way.op, flags: way.flags, direct: true },
-            _ => Way { layout: 1 + (way.op == op::SCATTER_THEN_GATHER) as u32, op: 0, flags: 0, direct: false },
+        let wired = world_size > 1;
+        let way = if !wired {
+            Way { layout: 0, op: 0, flags: 0, direct: false }
+        } else {
+            let ring_way = ring.way_for(m * HIDDEN, true)?;
+            match m {
+                ..=SHARES_MIXES => Way { layout: 0, op: ring_way.op, flags: ring_way.flags, direct: true },
+                _ if world_size < RANKS => Way { layout: 0, op: ring_way.op, flags: ring_way.flags, direct: true },
+                _ => Way { layout: 1 + (ring_way.op == op::SCATTER_THEN_GATHER) as u32, op: 0, flags: 0, direct: false },
+            }
         };
+        let memory = wired.then(|| ring.memory()).transpose()?;
+        let nothing = || stream.nothing_mut::<u8>()?.shared();
         macro_rules! launch {
             ($name:ident, $shape:expr $(, $last:expr)*) => {
                 kernels.moe.$name.$name(
@@ -727,7 +840,7 @@ impl Layer {
                     k,
                     1,
                     true,
-                    &mut *stream.nothing_mut()?,
+                    &mut *if wired { stream.nothing_mut()? } else { stream.write(&mut rows.output, ..m * HIDDEN)?.of()? },
                     false,
                     m as u32,
                     n,
@@ -737,10 +850,10 @@ impl Layer {
                     n,
                     room as u32,
                     turning,
-                    &*memory.control()?,
-                    &*memory.state()?,
-                    &*memory.waves()?,
-                    &*memory.slab()?,
+                    &*memory.as_ref().map_or_else(nothing, |m| m.control())?,
+                    &*memory.as_ref().map_or_else(nothing, |m| m.state())?,
+                    &*memory.as_ref().map_or_else(nothing, |m| m.waves())?,
+                    &*memory.as_ref().map_or_else(nothing, |m| m.slab())?,
                     way.layout,
                     way.op,
                     way.flags,
