@@ -42,7 +42,8 @@ pub fn take(pipes: Pipes) -> Option<Vec<u8>>
     always io { Own (specs.Reading pipes.answers io.old) io.log }
     ensures io { specs.Took pipes.answers io.old io.new result }
 {
-    let mut buffer = [0; 65536];
+    // All of this is set to 0 for each answer, which is why it isn't larger. Few answers have more bytes.
+    let mut buffer = [0; 4096];
     match io::read(pipes.answers, &mut buffer) {
         Ok(count) if count > 0 => {
             let mut bytes = Vec::new();
