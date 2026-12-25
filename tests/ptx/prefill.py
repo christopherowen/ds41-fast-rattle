@@ -378,12 +378,13 @@ def _(rng, rows, layer=1, layers=3):
         Call('commit_window', 128, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
-@test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)], pairs=ADDS_ZERO)
-def _(rng, wide, count, first=70):
+@test('pack_entries', cases=[dict(wide=0, count=11, ratio=1), dict(wide=1, count=3, ratio=2), dict(wide=1, count=24, ratio=1, first=690, close=True)], pairs=ADDS_ZERO)
+def _(rng, wide, count, ratio, first=70, close=False):
     b = dict(pooled=bf16(rng, (count, 512)), matrix=bf16(rng, (128, 512)), **norms(rng, 128, wide), speeds=speeds(), entries=junk(rng, (count, 356), np.uint8))
     b['pooled'][1, :256] = 0; b['pooled'][2] = bf16(rng, 512, -30, -9)
-    return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, 2]), \
-        Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6])
+    if close: close_turns(rng, b['pooled'], [(first + row) * ratio for row in range(count)], b['speeds'])
+    return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, ratio]), \
+        Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6, ratio])
 
 
 def entries(rng, n):
@@ -918,12 +919,13 @@ def _(rng, first, rows, skipped, share=5):
     return b, Call('rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel', rows, 128, [*b, first, rows, skipped, share]), Call('unpack_all_ranks', rows, 128, [*of_ranks(b), first, rows, skipped, share])
 
 
-@test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True)], flips=12, pairs=ADDS_ZERO)
-def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
+@test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True), dict(ratio=1, wide=0, at=70, close=True)], flips=12, pairs=ADDS_ZERO)
+def _(rng, ratio, wide, at, both=True, lost=False, close=False, n=21, pages=9):
     b = dict(latent=bf16(rng, (n, 512), -4, 3), matrix=bf16(rng, (128, 512), -8, 0), **norms(rng, 128, wide), slots=np.full(n, 1, np.int32), positions=i32(*range(at, at + n)), pages=rng.permutation(2 * 4 * 5)[:].reshape(2, 4, 5).astype(np.int32) % pages, speeds=speeds(),
              entries_bf16=junk(rng, (pages, 64, 512), np.uint16), entries=junk(rng, (pages, 64, 288), np.uint8), keys_bf16=junk(rng, (pages, 64, 128), np.uint16), keys=junk(rng, (pages, 4352), np.uint8))
     b['latent'][1, 32:64] = 0; b['latent'][3, 5] = 0x8000; b['pages'][1, 2] = 7, 3, 5, 1, 0
     if lost: b['pages'][1, 2, 0] = -1
+    if close: close_turns(rng, b['latent'], b['positions'], b['speeds'])
     some = lambda name: (name if both else None, Slice(name, b[name].size if both else 0)); e, k = some('entries_bf16'), some('keys_bf16'); blocks_ = blocks((n + (at & 1)) // 2 if ratio == 2 else n, 8)
     return b, Call('rt_prefill_csa2_write_compressed_pool_opt_kernel<ds41::runtime::PrefillIndexWriter>', blocks_, 128, ['latent', 'matrix', 'weights', KIND[wide], 'slots', 'positions', 'pages', 'speeds', e[0], 'entries', k[0], 'keys', n, 2, ratio, 5, 1e-6]), \
         Call('write_eight_entries', blocks_, 128, [*quarters(b, 'latent', 'matrix'), *either(wide), *[Slice(it) for it in ('slots', 'positions', 'pages', 'speeds')], e[1], Slice('entries', b['entries'].size), k[1], Slice('keys', b['keys'].size), n, 2, ratio, 5, 1e-6])

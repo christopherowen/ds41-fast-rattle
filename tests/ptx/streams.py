@@ -546,16 +546,18 @@ def by_rank(m, q, v):
     return [np.concatenate([q[:, k * 320:][:, :320].ravel(), v[:, k * 128:][:, :128].ravel()]) for k in range(4)]
 
 
-PROJECTED = [dict(m=5, way='gathered'), dict(m=4, way='own', kind='F32'), dict(m=6, way='ring', rank=0), dict(m=1, way='ring', rank=2, last=3, early=True), dict(m=4, way='ring', rank=3, last=2), dict(m=2, way='ring', failed=1), dict(m=4, way='gathered', early=True, kind='F32')]
+PROJECTED = [dict(m=5, way='gathered'), dict(m=4, way='own', kind='F32'), dict(m=6, way='ring', rank=0), dict(m=1, way='ring', rank=2, last=3, early=True), dict(m=4, way='ring', rank=3, last=2), dict(m=2, way='ring', failed=1), dict(m=4, way='gathered', early=True, kind='F32'), dict(m=4, way='gathered', close=True)]
 for name_, registers_ in ('norm_projections', True), ('norm_projections_shared', False):
     @test(name_, cases=PROJECTED)
-    def _(rng, m, way, kind='BF16', early=False, name=name_, registers=registers_, **how):
-        q, v = projections(rng, m, 1280), projections(rng, m, 512); parts = by_rank(m, q, v); bytes = 896 * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, **how)
+    def _(rng, m, way, kind='BF16', early=False, close=False, name=name_, registers=registers_, **how):
+        q, v, its, speeds = projections(rng, m, 1280), projections(rng, m, 512), turns(rng, m)['at'], turns(rng, 1)['speeds']
+        if close: its[-1] = 641; close_turns_of_one(rng, v, its, speeds)
+        parts = by_rank(m, q, v); bytes = 896 * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, **how)
         if way == 'ring':
             slot = r.slot(r.seq)
             for k in range(4): at = r.place(slot, 'send') if k == r.rank else r.place(slot, 'receive', (k ^ r.rank) - 1); r.slab[at:at + bytes] = parts[k].view(np.uint8)
         own = way == 'own'; norm = lambda n: bf16(rng, n) if kind == 'BF16' or n == 1280 else floats(rng, n)
-        b = r.buffers(gathered=np.concatenate(parts), queries=q if own else junk(rng, (m, 1280), np.uint16), values=v if own else junk(rng, (m, 512), np.uint16), qn=norm(1280), vn=norm(512), positions=turns(rng, m)['at'], speeds=turns(rng, 1)['speeds'], codes=junk(rng, (m, 1280), np.uint8), shifts=junk(rng, (m, 40), np.uint8))
+        b = r.buffers(gathered=np.concatenate(parts), queries=q if own else junk(rng, (m, 1280), np.uint16), values=v if own else junk(rng, (m, 512), np.uint16), qn=norm(1280), vn=np.full(512, 0x3F80, np.uint16) if close else norm(512), positions=its, speeds=speeds, codes=junk(rng, (m, 1280), np.uint8), shifts=junk(rng, (m, 40), np.uint8))
         given = 'gathered' if way == 'gathered' else None; ring = way == 'ring'
         return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
                        Call(name + soon(early), (2, m + 1), 256, [part('gathered', way == 'gathered'), Slice('state', int(ring)), SLAB, Slice('queries'), Slice('values'), Slice('qn')] + either('vn', kind) + [Slice('positions'), Slice('speeds'), Slice('codes'), Slice('shifts'), m, 1e-6]))

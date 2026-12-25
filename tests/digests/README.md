@@ -71,8 +71,9 @@ number that was rounded another way: there the compiler doesn't put a product an
 
 ## Building the patched ds41-fast on a Spark
 
-**This is untested on ARM64.** The steps are those of ds41-fast's `docs/running.md`, with the patch in between. They make
-`~/ds41-run/libds41_fast_digests.so`, and touch no other file there. First copy `tests/digests/ds41-fast.patch` from here into
+The steps are those of ds41-fast's `docs/running.md`, with the patch in between. They make
+`~/ds41-run/libds41_fast_digests.so`, and touch no other file there. **The `make` has run on a Spark** and took 11 minutes, with
+the nvcc 13.5.79 of an image that was there. So the `apt-get` lines are untested. First copy `tests/digests/ds41-fast.patch` from here into
 the home folder of one Spark. Then paste this there:
 
 ```sh
@@ -118,20 +119,11 @@ Then copy that file to the other three nodes, and compare the sums: all four nee
 - **While it runs** it needs `libcublasLt.so.13`. The block above brings 13.11.0.59 to
   `~/toolchains/ds41-cuda135/root/usr/local/cuda-13.5/targets/sbsa-linux/lib`. Copy that folder to the same place on the
   other nodes, and name it in `DS41_CUDA_LIB_DIR`. The mover needs the same version. CUDA's runtime is linked into the
-  library. ds41-fast was qualified with driver 595.91.07. Whether 580 takes these kernels isn't known.
+  library. ds41-fast was qualified with driver 595.91.07. Driver 580.196.07 takes all its kernels too.
 - **The server** is `ds41-serve`, which the patch doesn't change. One that is there already will do.
-- **What has been tried:** the same `make` for x86-64, with nvcc 13.5.79. Seven of the eight object files were made. The
-  eighth is `ds41_tp4_runtime.o`, which has nearly all of the patch and most of the kernels. There `cudafe++` and the front
-  of `cicc` took the patched file, and then it was stopped, after more than ten minutes of computing. So its machine code
-  wasn't made, and **the library as a whole has never been built with the patch**. For the stand-ins its host part was
-  compiled with g++, and runs. The patch changes no kernel.
-- **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has seen it end. It uses only the CPU, and
-  writes only into those three folders. But a build beside a measurement disturbs it.
-
-## Without the server
-
-The server is the least work: its launcher has all the settings, and `cache_salt` lets the same prompt come twice. But the
-library can be called directly, through `include/ds41_fast.h`: `ds41_engine_create`, `ds41_engine_submit_ex`, and
-`ds41_engine_step` until nothing is left, on all four ranks at the same time. The settings then have to come from the
-environment, as the launcher sets them, with the same `DS41_LAUNCH_GEN_ID` on each rank. `tests/test_tp4_engine_e2e.cpp` does so
-with `--mode mesh --existing-pack rankN.ds41`, but with prompts of its own. For these ones it would need a small program.
+- **With made-up weights** it needs `DS41_SKIP_BOOT_SHA256=1` in `DS41_ENV`, since it checks the sums of the real files.
+- **What has been compared:** four Sparks with made-up weights, prompts of 1 to 16,000 tokens, up to 200 tokens of answer, and up
+  to 8 clients. All digests and all answers were the same. Before that they showed three mistakes: a kernel that took
+  the other one of two products into an `fma`, a count that was wrong for some grids, and an end that a launch didn't give.
+- **How long it takes:** 11 minutes with `-j1`. It uses only the CPU, and writes only into those three folders. But a build
+  beside a measurement disturbs it.
