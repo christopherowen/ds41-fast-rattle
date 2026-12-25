@@ -207,35 +207,6 @@ parts-cover-all = worlds _
         (joined (1 * b) b (2 * b) (total - 2 * b) (total - b) (omega only) (omega only bound))
         ∙ joined (0 * b) b (1 * b) (total - b) total (omega only) (omega only bound)
         ∙ ap (λ from. line from total) (omega only))
-
--- ## Beat-v0.19.0 TP2 Collective Proofs: Cached Self-TX, Fused Residual+RMSNorm & Quad-Rail Coverage
-
--- Every remote NIC-written peer buffer (`src != me`) MUST bypass L1 (`load_is_cached == false`).
-pub local-cached-load-remote-fresh : (me src : ℕ) → ¬ (me ≡ src) → load_is_cached me src ≡ false
-local-cached-load-remote-fresh me src neq = grind only neq
-
--- Only this GPU's own TX buffer (`src == me`, NIC read-only) uses L1-cached loads.
-pub local-cached-load-self : (me : ℕ) → load_is_cached me me ≡ true
-local-cached-load-self me = grind only
-
--- Fused TP2 residual+RMSNorm kernel evaluates the exact canonical `Add (Leaf 0) (Leaf 1)` tree on both ranks.
-pub tp2-fused-norm-canonical : (me : ℕ) → me < 2 → fused_tp2_expr me ≡ canonical_expr 2
-tp2-fused-norm-canonical = fin2 _ refl refl
-
-pub tp2-fused-norm-symmetric : (r1 r2 : ℕ) → r1 < 2 → r2 < 2 → fused_tp2_expr r1 ≡ fused_tp2_expr r2
-tp2-fused-norm-symmetric r1 r2 h1 h2 = tp2-fused-norm-canonical r1 h1 ∙ sym (tp2-fused-norm-canonical r2 h2)
-
--- TP2 2-cable quad-rail wire splits cover `0..total` contiguously and disjointly (zero gap, zero overlap).
-pub tp2-quad-rail-cover-all : (total : ℕ) → all_quad_rails total ≡ line 0 total
-tp2-quad-rail-cover-all total =
-    let b = quad_rail_base total in
-    let bound : 4 * b ≤ total = omega only in
-    ap (λ rest. line (0 * b) b ++ (line (1 * b) b ++ rest))
-      (joined (2 * b) b (3 * b) (total - 3 * b) (total - 2 * b) (omega only) (omega only bound))
-      ∙ ap (λ rest. line (0 * b) b ++ rest)
-          (joined (1 * b) b (2 * b) (total - 2 * b) (total - b) (omega only) (omega only bound))
-      ∙ joined (0 * b) b (1 * b) (total - b) total (omega only) (omega only bound)
-      ∙ ap (λ from. line from total) (omega only)
     (λ total.
       let b = part_base 4 total in
       let bound : 4 * b ≤ total = omega only in

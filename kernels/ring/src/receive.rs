@@ -876,8 +876,9 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
         control.len() == 1,
         state.len() == 1,
-        residual.len() == gamma.len(),
-        normed.len() == gamma.len(),
+        residual.len() == 5120,
+        gamma.len() == 5120,
+        normed.len() == 5120,
     ))]
     pub fn wait_and_add_residual_rmsnorm_tp2(
         control: &[Control], state: &[State], slab: &[Word<u8>], mut residual: DisjointSlice<f32>, gamma: &[u16],
@@ -891,7 +892,6 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
         let me = thread::threadIdx_x() as usize;
-        let n = normed.len();
         let stop = unsafe { &STOP[0] };
         let fetches = first.len() + second.len() > 0;
         if fetches {
@@ -902,7 +902,7 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
         }
         if me < 32 {
             let wait = Wait { seq: 0, spins, decode: false, hints: Hints::none() };
-            let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * n as u64, n as u64, 0, wait);
+            let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * HIDDEN as u64, HIDDEN as u64, 0, wait);
             if me == 0 {
                 let slot = state.slot_of(state.seq.get());
                 let send = state.send[slot].get();
@@ -927,7 +927,7 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
         }
         thread::sync_threads();
         let (p0, p1, self_rank) = unsafe { (PARTS[0], PARTS[1], SELF_RANK[0]) };
-        if p0 == 0 || n == 0 {
+        if p0 == 0 {
             return;
         }
         let r0 = Slab(slab).at(p0).read().cast::<u32>();
@@ -938,36 +938,24 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
 
         let mut sq = 0.0f64;
         let mut reg = [0.0f32; HIDDEN / 512];
-        if n == HIDDEN {
-            let mut step = 0usize;
-            while step < HIDDEN / 512 {
-                let i = step * 512 + me;
-                let a = f32::from_bits(if self_rank == 0 { r0.get(i) } else { r0.fresh(i) });
-                let b = f32::from_bits(if self_rank == 1 { r1.get(i) } else { r1.fresh(i) });
-                let updated = res.get(i) + (a + b);
-                res.put(i, updated);
-                reg[step] = updated;
-                sq += (updated as f64) * (updated as f64);
-                step += 1;
-            }
-        } else {
-            let mut i = me;
-            while i < n {
-                let a = f32::from_bits(if self_rank == 0 { r0.get(i) } else { r0.fresh(i) });
-                let b = f32::from_bits(if self_rank == 1 { r1.get(i) } else { r1.fresh(i) });
-                let updated = res.get(i) + (a + b);
-                res.put(i, updated);
-                sq += (updated as f64) * (updated as f64);
-                i += 512;
-            }
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let i = step * 512 + me;
+            let a = f32::from_bits(if self_rank == 0 { r0.get(i) } else { r0.fresh(i) });
+            let b = f32::from_bits(if self_rank == 1 { r1.get(i) } else { r1.fresh(i) });
+            let updated = res.get(i) + (a + b);
+            res.put(i, updated);
+            reg[step] = updated;
+            sq += (updated as f64) * (updated as f64);
+            step += 1;
         }
 
         // Canonical warp reduction -> canonical 16-warp reduction (bit-identical across ranks 0 and 1).
-        sq += warp::shuffle_down_f64(sq, 16);
-        sq += warp::shuffle_down_f64(sq, 8);
-        sq += warp::shuffle_down_f64(sq, 4);
-        sq += warp::shuffle_down_f64(sq, 2);
-        sq += warp::shuffle_down_f64(sq, 1);
+        sq += warp::shuffle_xor_f64(sq, 16);
+        sq += warp::shuffle_xor_f64(sq, 8);
+        sq += warp::shuffle_xor_f64(sq, 4);
+        sq += warp::shuffle_xor_f64(sq, 2);
+        sq += warp::shuffle_xor_f64(sq, 1);
         if me % 32 == 0 {
             unsafe { WARP_SQ[me / 32] = sq };
         }
@@ -980,26 +968,17 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
                 w += 1;
             }
             unsafe {
-                INV_RMS[0] = (1.0 / (total / (n as f64) + epsilon as f64).sqrt()) as f32;
+                INV_RMS[0] = (1.0 / (total / (HIDDEN as f64) + epsilon as f64).sqrt()) as f32;
             }
         }
         thread::sync_threads();
         let inv = unsafe { INV_RMS[0] };
-        if n == HIDDEN {
-            let mut step = 0usize;
-            while step < HIDDEN / 512 {
-                let i = step * 512 + me;
-                let y = convert::bf16_to_f32(gam.get(i)) * (reg[step] * inv);
-                out.put(i, convert::f32_to_bf16_rne(y));
-                step += 1;
-            }
-        } else {
-            let mut i = me;
-            while i < n {
-                let y = convert::bf16_to_f32(gam.get(i)) * (res.get(i) * inv);
-                out.put(i, convert::f32_to_bf16_rne(y));
-                i += 512;
-            }
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let i = step * 512 + me;
+            let y = convert::bf16_to_f32(gam.get(i)) * (reg[step] * inv);
+            out.put(i, convert::f32_to_bf16_rne(y));
+            step += 1;
         }
     }
 }

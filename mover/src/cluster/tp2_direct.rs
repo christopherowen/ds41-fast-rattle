@@ -191,8 +191,11 @@ impl Cluster {
         check!(self.topology.world == WorldSize::Tp2, "add_up_residual_rmsnorm_tp2 called on {:?}", self.topology.world);
         let count = values.len();
         check!(
-            0 < count && count <= SINGLE_CTA_MAX && residual.len() == count && gamma.len() == count && normed.len() == count,
-            "TP2 fused residual+RMSNorm shape mismatch for {count} elements"
+            count == HIDDEN && residual.len() == HIDDEN && gamma.len() == HIDDEN && normed.len() == HIDDEN,
+            "TP2 fused residual+RMSNorm requires single-row HIDDEN={HIDDEN}, got values={count} residual={} gamma={} normed={}",
+            residual.len(),
+            gamma.len(),
+            normed.len(),
         );
         self.ensure_control_world_tp2();
         let flags = self.flags()? | if self.tp2_hooks.pdl_overlap { EARLY_READER } else { 0 };
