@@ -2,8 +2,7 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by };
-ghost { from Rattle.orders.specs use tokens_fit };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by, prompt_fits };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use length };
@@ -19,7 +18,7 @@ use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use forwards::flight::Flight;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
-use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
+use orders::{sample_fits, Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
 use serve::{Answer, Engine, Part};
@@ -30,6 +29,9 @@ use step::{Running, Stepper};
 
 /// So often slabs that nobody needs may lose their memory, in microseconds. `kv_vmm_shrink_tick_locked`.
 const SHRINK: u64 = 500000;
+
+/// A row of an image has this token.
+const IMAGE: u32 = 129_264;
 
 /// What doesn't change while the engine runs.
 #[derive(Drop)]
@@ -139,7 +141,8 @@ impl Books {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
-        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && sample_fits(&request.sample)
+            && are_tokens(request.prompt.as_slice())
     }
 
     /// A number for the request, unless it could never run, or all numbers are used up.
@@ -725,12 +728,14 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
     all
 }
 
+/// Whether these can be a prompt: tokens that the model has, and no rows of images, since no order says yet what is in
+/// an image.
 #[total]
 fn are_tokens(tokens: &[u32]) -> bool
-    ensures { result ≡ tokens_fit tokens.now }
+    ensures { result ≡ prompt_fits tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY {
+        if token >= VOCABULARY || token == IMAGE {
             return false;
         }
     }

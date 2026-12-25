@@ -141,6 +141,21 @@ mod compares {
         (asks && refused && rest.starts_with(&ours)).then_some(ours.len())
     }
 
+    // `intake` takes no token of an image in a list of tokens. How much of `rest` says that, if there is one.
+    fn imaged(req: &str, rest: &[u8]) -> Option<usize> {
+        let root = parse_json(req.split_once("\r\n\r\n")?.1).ok()?;
+        let Some(JsonVal::Arr(items)) = root.get("prompt") else {
+            return None;
+        };
+        let has = items.iter().any(|item| matches!(item, JsonVal::Num(number) if number.to_string() == "129264"));
+        let kind = r#"{"error":{"type":"invalid_request_error","param":"prompt","code":"invalid_parameter","#;
+        let body = &format!("{kind}{}", r#""message":"Token ID 129264 is reserved for images"}}"#);
+        let mut ours = Vec::new();
+        put(&mut ours, 0);
+        put_text(&mut ours, http_json_error("400 Bad Request", body).as_bytes());
+        (has && req.starts_with("POST /v1/completions") && rest.starts_with(&ours)).then_some(ours.len())
+    }
+
     #[test]
     fn compares() {
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
@@ -177,6 +192,11 @@ mod compares {
                 }
                 if let Some(size) = unscored(req, said, rest) {
                     *seen.entry("without probabilities").or_default() += 1;
+                    rest = &rest[size..];
+                    continue;
+                }
+                if let Some(size) = imaged(req, rest) {
+                    *seen.entry("with a token of an image").or_default() += 1;
                     rest = &rest[size..];
                     continue;
                 }

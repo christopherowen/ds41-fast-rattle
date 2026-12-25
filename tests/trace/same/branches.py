@@ -86,18 +86,20 @@ same.anywhere(r'^launch snapshot_win_ring |^copy-async d2d d_snap_carry|^copy-as
               r'^fill-async d_spec_even_pos\+864 ', "a slot has its branches before the pass that keeps what its "
               "drafts write over, and neither writes what the other reads", 'fork.*')
 
-# A slot that runs a part again: slot 8 from 3,840 to 4,096, whose first entries are those of slot 9.
-for source in range(4):
-    start, tokens = 4 * (8 * 4 + source) * 16384, 1 if source == 3 else 2
+# A slot that runs a part again, from 3,840 to 4,096: slot 8, whose first entries are those of slot 9, and slot 53 with
+# those of slot 52.
+for which in range(8):
+    slot, phase, source = (8, 'resume', which) if which < 4 else (53, 'resume_written', which - 4)
+    start, tokens = 4 * (slot * 4 + source) * 16384, 1 if source == 3 else 2
     first, end = 3840 // tokens // 64, 4096 // tokens // 64
     hidden, bytes = start + 4 * first, 4 * (end - first)
     why = "a list on the GPU has the pages that another slot reads, and as many -1"
-    same.only('cpp', rf'^copy-async d2d d_page_tables\+{hidden} <- device\d+(\+\d+)? {bytes} ', why, 'resume')
-    same.only('rust', rf'^fill-async d_page_tables\+{hidden} 255 {bytes} ', why, 'resume')
+    same.only('cpp', rf'^copy-async d2d d_page_tables\+{hidden} <- device\d+(\+\d+)? {bytes} ', why, phase)
+    same.only('rust', rf'^fill-async d_page_tables\+{hidden} 255 {bytes} ', why, phase)
 same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages "
-          "that another slot reads, and as many -1", 'resume')
+          "that another slot reads, and as many -1", 'resume(_written)?')
 # Only slots that had rows before wait. The prompts of all these phases are in the slots of others.
-for phases, until in (r'resume|prefill_(\d{1,3}|2x\d+|301_and_50|36100|24x64)|image(_\d+)?', '^launch '), \
-        ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'):
+AGAIN = r'resume(_written)?|prefill_(\d{1,3}|2x\d+|301_and_50|36100|24x64|.*_written)|image(_\d+)?'
+for phases, until in (AGAIN, '^launch '), ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'):
     same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", phases,
               until)
