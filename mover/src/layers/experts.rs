@@ -12,6 +12,7 @@ pub use paged::{PagedResident, PagedShort};
 pub mod shared;
 
 use super::{Form, Halves, PARTED, Rows};
+use crate::check;
 use crate::device::{Device, Event};
 use crate::error::{Error, Result};
 use crate::kernels::On;
@@ -65,6 +66,8 @@ pub struct Experts<F = Few> {
     /// `d_sh_pair_ctr`.
     halves: Buffer<u32>,
     arrived: Buffer<u32>,
+    /// Per-rank MoE inner width (`2304` for TP1, `1152` for TP2, `768` for TP3, `576` for TP4).
+    inner: usize,
     /// The input is there, for the shared product on another stream, and its output is. `ev_moe_in_ready` and
     /// `ev_shared_done`.
     pub(crate) begins: Event,
@@ -98,16 +101,33 @@ impl Experts {
 
 impl<F> Experts<F> {
     fn allocate(device: &Device, most: usize, few: impl FnOnce() -> Result<F>) -> Result<Self> {
+        Self::allocate_with_inner(device, most, INNER, few)
+    }
+
+    /// Allocates expert scratch buffers for a runtime per-rank MoE inner width (`576 | 768 | 1152 | 2304`).
+    /// Keeps TP4 (`INNER == 576`) allocations bit-identical and resizes `pairs.codes`/`pairs.scales`
+    /// plus `halves`/`arrived` for wider TP1/TP2/TP3 shards without touching `long/experts.rs`.
+    pub(super) fn allocate_with_inner(
+        device: &Device, most: usize, inner: usize, few: impl FnOnce() -> Result<F>,
+    ) -> Result<Self> {
+        check!(matches!(inner, 576 | 768 | 1152 | 2304), "unsupported TP MoE inner width {inner}");
+        let mut pairs = Pairs::new(device, most)?;
+        if inner != INNER {
+            let pair_count = (most + 3).next_multiple_of(4) * CHOSEN;
+            pairs.codes = device.zeros("d_moe_act_fp8", pair_count * inner)?;
+            pairs.scales = device.zeros("d_moe_act_sc", pair_count * inner / SCALED)?;
+        }
         Ok(Self {
-            pairs: Pairs::new(device, most)?,
+            pairs,
             places: device.zeros("d_tok_to_pairs", (most + 3).next_multiple_of(4) * CHOSEN)?,
             sparse: device.zeros("d_moe_sparse_ei", EXPERTS)?,
             sparses: device.zeros("d_moe_num_sparse", 1)?,
             dense_expert: device.zeros("d_moe_dense_tile_ei", TILES)?,
             dense_first: device.zeros("d_moe_dense_tile_moff", TILES)?,
             denses: device.zeros("d_moe_num_dense_tiles", 1)?,
-            halves: device.zeros("d_sh_pair_buf", 2 * PARTED * INNER)?,
-            arrived: device.zeros("d_sh_pair_ctr", RANKS * INNER / SCALED)?,
+            halves: device.zeros("d_sh_pair_buf", 2 * PARTED * inner)?,
+            arrived: device.zeros("d_sh_pair_ctr", (RANKS * INNER).max(inner) / SCALED)?,
+            inner,
             begins: device.event("ev_moe_in_ready")?,
             shared_made: device.event("ev_shared_done")?,
             few: few()?,
@@ -212,7 +232,11 @@ impl<F> Experts<F> {
         stream.record(&self.begins)?;
         side.aux.wait_for(&self.begins)?;
         let beside = On { stream: &side.aux, ..on };
-        self.gate_shared_narrow(beside, &weights.shared, count, rows)?;
+        if count <= PARTED {
+            self.gate_shared_narrow(beside, &weights.shared, count, rows)?;
+        } else {
+            self.gate_shared(beside, &weights.shared, count, rows)?;
+        }
         self.end_shared(beside, &weights.shared, count, rows)?;
         side.aux.record(&self.shared_made)?;
         self.score(on, weights, 0..count, rows)?;
@@ -587,22 +611,22 @@ impl<F> Experts<F> {
     fn gate_shared_narrow(&mut self, on: On<'_>, weights: &weights::Shared, count: usize, rows: &Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.attention.project_shared_narrow;
-        let steps = HIDDEN as u32 / 64;
+        let (inner, steps) = (self.inner, HIDDEN as u32 / 64);
         program.project_shared_narrow(
             stream,
-            &*kernels.one(INNER / 16, 256, |shape| program.prepare_project_shared_narrow(shape))?,
+            &*kernels.one(inner / 16, 256, |shape| program.prepare_project_shared_narrow(shape))?,
             &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
             &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
             &*stream.read(&weights.w1.weight, ..)?.of()?,
             &*stream.read(&weights.w1.scale, ..)?.of()?,
             &*stream.read(&weights.w3.weight, ..)?.of()?,
             &*stream.read(&weights.w3.scale, ..)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_codes, ..count * INNER)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_scales, ..count * INNER / SCALED)?,
-            &mut *stream.write(&mut self.halves, ..PARTED * INNER / 2)?,
-            &*stream.write(&mut self.arrived, ..INNER / SCALED)?.shared()?,
+            &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?.of()?,
+            &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
+            &mut *stream.write(&mut self.halves, ..PARTED * inner / 2)?,
+            &*stream.write(&mut self.arrived, ..inner / SCALED)?.shared()?,
             count as u32,
-            INNER as u32,
+            inner as u32,
             steps,
             steps,
             steps,
@@ -614,7 +638,8 @@ impl<F> Experts<F> {
     fn gate_shared(&mut self, on: On<'_>, weights: &weights::Shared, count: usize, rows: &Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.attention.project_shared;
-        let (blocks, steps) = ([INNER / 64, count.div_ceil(128)], HIDDEN as u32 / 64);
+        let inner = self.inner;
+        let (blocks, steps) = ([inner / 64, count.div_ceil(128)], HIDDEN as u32 / 64);
         program.project_shared(
             stream,
             &*kernels.two(blocks, [256, 1], |shape| program.prepare_project_shared(shape))?,
@@ -624,10 +649,10 @@ impl<F> Experts<F> {
             &*stream.read(&weights.w1.scale, ..)?.of()?,
             &*stream.read(&weights.w3.weight, ..)?.of()?,
             &*stream.read(&weights.w3.scale, ..)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_codes, ..count * INNER)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_scales, ..count * INNER / SCALED)?,
+            &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?.of()?,
+            &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
             count as u32,
-            INNER as u32,
+            inner as u32,
             steps,
             steps,
             steps,
@@ -639,7 +664,7 @@ impl<F> Experts<F> {
     /// `rt_linear_mxfp8_mma_tiled_kernel`.
     fn end_shared(&mut self, on: On<'_>, weights: &weights::Shared, count: usize, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let to = Parts::of(rows, count).shared;
+        let (inner, to) = (self.inner, Parts::of(rows, count).shared);
         macro_rules! launch {
             ($name:ident, $prepare:ident, $tile:literal) => {{
                 let program = &kernels.moe.$name;
@@ -647,18 +672,18 @@ impl<F> Experts<F> {
                 program.$name(
                     stream,
                     &*kernels.two(blocks, [256, 1], |shape| program.$prepare(shape))?,
-                    &*stream.read(&self.pairs.shared_codes, ..count * INNER)?.of()?,
-                    &*stream.read(&self.pairs.shared_scales, ..count * INNER / SCALED)?,
+                    &*stream.read(&self.pairs.shared_codes, ..count * inner)?.of()?,
+                    &*stream.read(&self.pairs.shared_scales, ..count * inner / SCALED)?,
                     &*stream.read(&weights.w2.weight, ..)?.of()?,
                     &*stream.read(&weights.w2.scale, ..)?,
                     &mut *stream.write(&mut rows.shared, to)?.of()?,
                     count as u32,
                     HIDDEN as u32,
-                    (INNER / SCALED) as u32,
+                    (inner / SCALED) as u32,
                     0,
                     0,
-                    (INNER / SCALED) as u32,
-                    (INNER / SCALED) as u32,
+                    (inner / SCALED) as u32,
+                    (inner / SCALED) as u32,
                     0,
                     HIDDEN as u32,
                     0,
