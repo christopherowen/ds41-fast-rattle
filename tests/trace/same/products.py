@@ -69,6 +69,7 @@ def fused(l):
     is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
+    if (heavy := same.heavy.get(l.arguments[2].removesuffix('.weight'))) and int(rows) <= 16: return stays_packed(l, *heavy)
     before, numbers, size = product(l, 8 if is_wide else 1)
     positions, turns, codes, scales, a, b, to = l.arguments[16:]
     assert (a, b) == ('0', '0')
@@ -92,13 +93,17 @@ def aligned(at):
 
 def packed(view):
     """The parts of a packed matrix, the exponents that it has most often, and its numbers of rows and columns."""
-    panels, _, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
+    panels, extra, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
     name, n, k = panels.removesuffix('.z2b+256'), int(n), int(k)
     at = aligned(256 + n * k // 512 * 96 * 4)
     then = aligned(at + 4 * (n // 2 + 1))
     assert (starts, bases, scales) == (f'{name}.z2b+{at}', f'{name}.z2b+{then}', f'{name}.z2b+{then}')
     assert how[:2] == ['1', '1']
-    return [f'{name}.panels', n * k // 512 * 96, '~', '~', f'{name}.starts', n // 2 + 1], [
+    # Without any other exponents ds41-fast gives a place that holds nothing. It never says how many words there are.
+    some = how[3] != '0'
+    assert not some or extra == f'{name}.z2b+{aligned(then + n * k // 1024)}', extra
+    extra = [f'{name}.extra', '~'] if some else ['~', '~']
+    return [f'{name}.panels', n * k // 512 * 96, *extra, f'{name}.starts', n // 2 + 1], [
         f'{name}.scales', n * k // 1024], int(frequent), (n, k)
 same.packed = packed
 
@@ -130,6 +135,41 @@ def tide(l):
     return name, [*unpacked(l, x, scales, view, out, m, sizes, int(room[:-1]) + 8, to),
                   *turned(positions, turns, m, head),
                   *same.nothing * 4]
+
+# The matrices of which eight rows have too many words of extra exponents for ds41-fast's packed kernels for up to 16
+# rows. It takes one for plain weights then, and here it stays the packed one, with more room and the same results.
+# `README.md` has that under "Different on purpose", and `as_plain` of `tests/ptx/moe.py` compares the bytes.
+same.heavy = {}
+
+def note_heavy(name, view):
+    most, is_shared = int(view.strip('{}').split()[11]), name.endswith('ffn.shared_experts.w2')
+    # The drafter's `w2` never comes to one of these kernels.
+    if name.startswith('layers.') and is_shared: limit, room = 320, 584
+    elif name.endswith('.wq_b'): limit, room = 640, 1288
+    else: return
+    assert most <= room - 8
+    if most > limit: same.heavy[name] = view, room
+
+def stays_packed(l, view, room):
+    x, scales, w, w_scale, out, m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group = l.arguments[:16]
+    positions, turns, *others = l.arguments[16:]
+    is_bf16, high, across, step, _, what, head, early, _, _, by_rows = l.template
+    *_, (made, looked) = packed(view)
+    # All of the matrix, or this rank's quarter of the drafter's.
+    first = same.rank * made if w.startswith('mtp.') else 0
+    assert w_scale == w.replace('.weight', '.scale') and by_rows == 'false' and not is_sent(others[-1])
+    assert set(others[:-1]) == {'0'} and (what == '1') == (is_bf16 == 'true') == (positions != '0')
+    assert [*map(int, (n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group))] == [
+        made, looked, first, 0, looked, looked, 0, made, 0, 0]
+    wide = 8 * int(across)
+    assert (l.grid, l.block) == (str(made // wide), '128' if wide == 32 else '64')
+    l.grid, l.block = str(made // 32), '128'
+    # The index has no kernel of its own for up to eight rows there, and starts late.
+    few = 8 if int(m) <= 8 and what == '1' else 16
+    if head == '128': l.marks = [*l.marks, *(['overlaps'] if 'overlaps' not in l.marks else [])]
+    return f'tide_{few}' + '_odd' * (looked // 64 % 2) + '_early', [
+        *unpacked(l, x, scales, view, out, m, (made, looked, looked, made, made), room, others[-1]),
+        *turned(positions, turns, m, head), *same.nothing * 4]
 
 @same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
 def many(l):
@@ -169,6 +209,7 @@ def compare_unpacked(l):
     view, weight, scale, wrong = l.arguments
     extra, small, frequent, (n, k) = packed(view)
     name = extra[0].removesuffix('.panels')
+    note_heavy(name, view)
     # Some columns of the matrix lie side by side in a buffer that has no name there.
     if weight.startswith('device'): weight, scale = f'{name}.columns', f'{name}.columns_scale'
     return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, k, 1, 1, weight, n * k // 4,

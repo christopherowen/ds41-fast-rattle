@@ -27,8 +27,10 @@ pub const MADE: usize = OWN_JOINED / GROUPS;
 pub const PACKED: usize = 48;
 /// Room in shared memory for the extra exponents of a tile, in words. The kernels leave eight more than a tile needs.
 const ROOMS: [usize; 2] = [648, 1608];
-/// The same for the queries of up to 16 rows, and for the way back.
-const TIDE_ROOMS: [usize; 3] = [264, 456, 648];
+/// The same for the queries of up to 16 rows, and for the way back. For the queries ds41-fast ends at 648, and takes a
+/// kernel for plain weights if a tile needs more, as two of the real matrices do. The last room here is enough for any
+/// matrix: a tile has 8 x 1280 exponents, and a word has eight of them.
+const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];
 const CODES_ROOMS: [usize; 3] = [648, 1288, 1608];
 /// Words of a block that goes around in less room, whatever a tile has. `kRingWords`.
 const CIRCLE: usize = 256;
@@ -55,8 +57,8 @@ impl Packs {
             out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, JOINED, own)?,
             shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, INNER)?,
         };
-        // The original goes on with the matrices as they were, and only this rank would.
-        check!(packs.up.most + 8 <= TIDE_ROOMS[2], "`{name}` has {} words of extra exponents in `wq_b`", packs.up.most);
+        check!(packs.up.most + 8 <= TIDE_ROOMS[3], "`{name}` has {} words of extra exponents in `wq_b`", packs.up.most);
+        // The original goes on with this matrix as it was, and only this rank would.
         check!(packs.join.most + 8 <= CODES_ROOMS[2], "`{name}` has {} of them in `wo_a`", packs.join.most);
         Ok(packs)
     }
@@ -229,7 +231,7 @@ pub fn room(of: &Packed) -> (usize, bool) {
 /// The same for the queries of up to 16 rows, and for the first matrix on the way back. `Packs::new` has seen that it
 /// is enough.
 pub fn tide_room(of: &Packed) -> (usize, bool) {
-    (TIDE_ROOMS.into_iter().find(|room| of.most + 8 <= *room).unwrap_or(TIDE_ROOMS[2]), false)
+    (TIDE_ROOMS.into_iter().find(|room| of.most + 8 <= *room).unwrap_or(TIDE_ROOMS[3]), false)
 }
 
 pub fn codes_room(of: &Packed) -> usize {
