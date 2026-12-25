@@ -154,19 +154,24 @@ def one_scale_plain():
     return lines[-3]
 
 def gates_of_a_real_pack(over=0):
-    """The gates of ds41-fast's converter: 512 rows, of which the mover wants one. The rest is judged all the same."""
+    """The gates of ds41-fast's converter: 512 rows, and 1 in the made-up packs. Both are right."""
     pack = made(); gates = [name for name in pack.table if name.endswith('.wgate.weight')]
     for name in gates:
         for at, value in (144, 512), (184, 512 * 10240), (192, 512 * 10240): pack.field(name, at, '<Q', value)
     pack.matrix('mtp.1.attn.wo_a', {255: (1600, over)}, rows=OWN, others=True); pack.file.close()
     said, lines = tried('--no-sums', FOLDER)
-    why = [line for line in lines if "is Bf16 of [512, 5120], and the mover wants [1, 5120]" in line]
-    assert said == 'NO' and len(gates) == len(why) == 3 and len(matrices(lines)) == 100, lines[-5:]
+    assert said == ('NO' if over else 'YES') and len(gates) == 3 and len(matrices(lines)) == 100, lines[-5:]
     assert any(line.startswith('closest to their limit of words: mtp.1.attn.wo_a') for line in lines), lines[-5:]
-    assert ('and' if over else 'only') + ' the 3 gates keep' in lines[-3], lines[-5:]
+    assert f'{over} of 100 matrices don\'t fit' in lines[-3], lines[-5:]
     return lines[-3]
 
 def gates_and_a_matrix(): return gates_of_a_real_pack(1)
+
+def another_gate():
+    def change(pack):
+        name = next(name for name in pack.table if name.endswith('.wgate.weight'))
+        for at, value in (144, 511), (184, 511 * 10240), (192, 511 * 10240): pack.field(name, at, '<Q', value)
+    return refused(change, 'invalid compressor gate')
 
 def another_type():
     return refused(lambda pack: (pack.field('norm.weight', 128, '<I', 0), pack.field('norm.weight', 144, '<Q', 2560)),
@@ -203,7 +208,7 @@ def nothing_there():
     return lines[0]
 
 CASES = [just_fit, just_too_much, gates_of_a_real_pack, gates_and_a_matrix, like_noise, all_scales_plain, one_scale_plain,
-         another_type, one_missing,
+         another_type, another_gate, one_missing,
          small_weights_of_the_engram, wrong_checksum, of_another_rank, cut_off, nothing_there]
 wrong = 0
 for case in CASES:

@@ -510,6 +510,29 @@ it. Each request has a thread of its own, so the others go on, with one core les
 
 A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
+## 39. After a fault of the ring, a long prompt can wait for good
+
+**Read, not seen.** Once the ring has a fault, its kernels return and leave the receive buffer as it is
+(`ds41_ring_unpack_allgather_bytes_wide_kernel`, `include/ds41_gpu_direct_ring.hpp:4963`). Prompts of 640 rows or more send each row's six
+experts that way. The buffer is `d_q_local`, which also holds queries of the attention. The kernels after the ring don't look at
+what is in it:
+
+- `rt_sp_unpack_moe_ag_kernel` (`src/runtime/03_device_mem_mma.cuh:277`) and `rt_cyclic4_unpack_moe_ag_kernel`
+  (`include/ds41_prefill_cyclic4_ced.cuh:508`) copy it.
+- From 7,168 rows on, `rt_moe_pack_csr_scatter_ab_packed_kernel` (`include/ds41_prefill_w1w3_warp_tma.cuh:271`) puts it into
+  the lists of the experts, and leaves out what is no expert (`:305`, `:322`).
+
+The second step of the experts then adds up a row's six parts one after the other, and each waits on the GPU until the
+one before it has been added (`include/ds41_prefill_w2_direct_mr.cuh:439`, `include/ds41_prefill_w2_l2reuse.cuh:710`,
+`include/ds41_prefill_opt.cuh:2389` and others). These loops have no time limit, and don't ask whether the ring has a fault.
+If the bytes say 384, or the same expert twice, a row lacks a part, and whoever needs it waits for good. The host only asks
+for the ring's fault after the pass, so it never gets there: the process has to be killed, and nobody learns the reason.
+
+A NaN can't cause this, since the router repairs its choice (`include/ds41_router_guard.cuh:53`).
+
+A fix: look at the six when they come. The port's kernels give a row with experts that no row can have the first six and
+weights of zero, and note it. So the pass ends, and then it fails with the ring's fault.
+
 ## Kernels that nothing launches
 
 This is dead code and no bug: it makes no output wrong. 117 of the kernels, with about 9,500 lines, are never launched

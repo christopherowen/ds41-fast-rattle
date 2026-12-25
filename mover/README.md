@@ -741,8 +741,8 @@ and each step of a batch is a function in `long/`:
 
 - Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
 - `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. The third
-  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
-  a word.
+  needs the scales of the experts in codes. A pack without them is refused at the start if passes can be that long, where
+  ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
 - A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
@@ -802,7 +802,9 @@ to do for it has the package's number:
   the head (`passes/draft_head.rs`), its packed matrices and its small head (`drafter/`), those of `wo_b`, `wq_b` and
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
-- **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **Weights** of another type or shape than the one that the kernels are for (`Pack::tensor`). The message has both.
+- **Scales of the experts that aren't coded** (5), if passes may have 14,336 rows or more. ds41-fast takes a slower kernel
+  then, and doesn't say so.
 - **The drafter's packed matrices** (4). A `wo_a` with more than 1600 words of extra exponents in a row of tiles has no
   kernel for few rows, and `Packs::new` refuses it. The real ones have up to 1312. ds41-fast takes another kernel then,
   on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and doesn't
@@ -828,6 +830,10 @@ to do for it has the package's number:
   has 8 x 1280 exponents, or 8 x 576, a word has eight of them, and the kernel wants eight words more. The results have
   the same bytes, also with the real matrices that have the most words (`as from plain weights` in `tests/ptx/moe.py`),
   and on the Sparks with all of them (`both_ways`).
+- From 640 rows on, the experts of most rows come through the ring. After a fault of it there may be old bytes instead,
+  and six experts that no row can have. Such a row gets the first six and weights of zero, and its number goes into
+  `h_broken_row`. So the pass ends, and then the mover does, with the ring's reason or with that row. In ds41-fast the
+  GPU would wait for a missing part for good (39 in [the list](../docs/ds41-fast-bugs.md)).
 - Checkpoints are in pinned memory, which is used again.
 - `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
 - A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.

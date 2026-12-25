@@ -1,9 +1,9 @@
 //! Whether the mover can start with a pack. It reads the pack as the mover does when it starts, but into this program,
 //! and needs neither a GPU nor its driver.
 //!
-//! The sources that judge are the mover's own: `file`, `weights` and `packed` are its files, as they are. `file` is its
-//! `pack.rs`, and `pack` here only lets it go on after the compressor's gates. What they ask of the GPU they get from
-//! `device`, `kernels` and `memory` here. `matrices` has the list of what is packed, and the limits. Those stand between launches in the mover, so they are written down again, and this doesn't compile once the
+//! The sources that judge are the mover's own: `pack`, `weights` and `packed` are its files, as they are. What they ask
+//! of the GPU they get from `device`, `kernels` and `memory` here. `matrices` has the list of what is packed, and the
+//! limits. Those stand between launches in the mover, so they are written down again, and this doesn't compile once the
 //! mover's lines read otherwise.
 
 #![deny(unsafe_code)]
@@ -13,15 +13,14 @@ pub mod error;
 pub mod kernels;
 pub mod matrices;
 pub mod memory;
-pub mod pack;
 
 #[path = "../../mover/src/model.rs"]
 #[allow(dead_code)]
 mod model;
 // It tells the system that the file needn't stay in memory.
 #[path = "../../mover/src/pack.rs"]
-#[allow(unsafe_code)]
-mod file;
+#[allow(unsafe_code, dead_code)]
+pub mod pack;
 #[path = "../../mover/src/packed.rs"]
 #[allow(dead_code)]
 mod packed;
@@ -30,6 +29,13 @@ mod sha256;
 #[path = "../../mover/src/weights.rs"]
 #[allow(dead_code)]
 pub mod weights;
+
+mod long {
+    pub mod experts {
+        /// From so many rows on, prompts need coded scales of the experts. `matrices` compares it with the mover's.
+        pub const PIPED: usize = 14336;
+    }
+}
 
 /// The GPU's copies into shared memory need descriptions of the experts' matrices. Nothing here copies any.
 mod tiles {

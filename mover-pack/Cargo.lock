@@ -3,9 +3,22 @@
 version = 4
 
 [[package]]
+name = "ds41-mover-common"
+version = "0.1.0"
+
+[[package]]
+name = "ds41-mover-disk"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
+ "libc",
+]
+
+[[package]]
 name = "ds41-mover-pack"
 version = "0.1.0"
 dependencies = [
+ "ds41-mover-disk",
  "libc",
 ]
 

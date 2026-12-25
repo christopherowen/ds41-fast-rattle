@@ -13,6 +13,7 @@ exclude = ["target"]
 name = "mover_pack"
 
 [dependencies]
+ds41-mover-disk = { path = "../mover-disk" }
 libc = "0.2"
 
 [lints.rust]

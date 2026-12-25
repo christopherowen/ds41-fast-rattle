@@ -134,6 +134,11 @@ impl<T: Plain> Buffer<T> {
         &self.name
     }
 
+    /// Where it begins in its allocation. That stands for an address, which the GPU would give an allocation.
+    pub fn address(&self) -> u64 {
+        self.start as u64
+    }
+
     pub fn fix(self) -> Result<Fixed<T>> {
         Ok(Fixed(self))
     }

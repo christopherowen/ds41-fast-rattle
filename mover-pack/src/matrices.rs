@@ -38,6 +38,7 @@ const fn holds(text: &str, line: &str) -> bool {
     false
 }
 
+as_in!("long/experts.rs": "pub const PIPED: usize = 14336;");
 as_in!("layers/attention.rs": "const JOINED: usize = 8192;");
 as_in!("layers/attention/few.rs":
     "const PART: usize = JOINED / RANKS;"
@@ -190,7 +191,7 @@ pub fn judge(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Ve
 }
 
 /// How many layers have experts whose scales are coded, and how many haven't. Prompts of 14336 rows and more go through
-/// a kernel that only reads coded ones, and the mover ends at the first such prompt if they aren't.
+/// a kernel that only reads coded ones, and the mover doesn't start for them if they aren't.
 pub fn coded(weights: &Weights) -> [usize; 2] {
     let layers = weights.layers.iter().map(|layer| layer.forward.experts.narrow_tiles.as_ref());
     let coded = layers.filter(|tiles| tiles.is_some_and(|tiles| tiles.len() == 2 * EXPERTS)).count();

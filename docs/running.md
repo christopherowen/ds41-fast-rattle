@@ -80,14 +80,12 @@ Then ask on each node whether a mover can start with its pack. This comes before
 ~/ds41-run/try_pack ~/models/ds41-pack-tp4; echo "ended with $?"
 ```
 
-The last line has to be `YES`, and the status 0. **With the real weights it is `NO` until a gate is repaired:** `only the 3
-gates keep the mover from starting with it` stands before that line then, and nothing else is wrong. When it starts, the mover
-packs 100 of the matrices once more, and it only starts if they get smaller and if some numbers of three of them fit into the
-room that the kernels have. With the real weights they do, on all four ranks: the largest keeps 92.67 % of its bytes, where 96
-are too many. `try_pack` does the same with the mover's own code, needs neither the GPU nor its driver, and changes nothing. But
-it reads all of the pack and uses up to 16 processors for a minute or more, so nobody may measure anything on that Spark
-meanwhile. If it says `NO`, the lines before it have `DOES NOT FIT` or say why the mover can't start. [Its
-guide](../mover-pack/README.md) says what that means.
+The last line has to be `YES`, and the status 0. When it starts, the mover packs 100 of the matrices once more, and it only
+starts if they get smaller and if some numbers of three of them fit into the room that the kernels have. With the real
+weights they do, on all four ranks: the largest keeps 92.67 % of its bytes, where 96 are too many. `try_pack` does the same
+with the mover's own code, needs neither the GPU nor its driver, and changes nothing. But it reads all of the pack and uses
+up to 16 processors for a minute or more, so nobody may measure anything on that Spark meanwhile. If it says `NO`, the lines
+before it have `DOES NOT FIT` or say why the mover can't start. [Its guide](../mover-pack/README.md) says what that means.
 
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
 writes as much again, which slows down anything else that uses the disk.

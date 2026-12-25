@@ -5,8 +5,8 @@
 
 use crate::experts::{ONES, ask_box, wait_for};
 use crate::prim::{
-    evict_first, evict_last, four_scales, fp8_pair, fp8x4, inverse, inverse_pair, largest_of_32, load2,
-    mma_codes_of, scale_for_fp8, sin_cos, store2, store4, store4_cg,
+    evict_first, evict_last, four_scales, fp8x4, inverse_pair, largest_of_32, load2, mma_codes_of,
+    scale_for_fp8, sin_cos, store2, store4, store4_cg,
 };
 use crate::{each, place};
 use cuda_device::barrier::{
