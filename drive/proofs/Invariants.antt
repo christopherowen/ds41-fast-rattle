@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, prompt_fits
+from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
 from Rattle.lead.specs use Knows
 from Rattle.orders.types use Asked
@@ -39,7 +40,9 @@ books-impl-Books-mapped = record {
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
 books-impl-Books-shrink = record {
   loop-left = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
+    × Knows now.args.self.old.others now.stepper.old.inner.engine
+    × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-left-measure = λ now. length now.left;
 }
 

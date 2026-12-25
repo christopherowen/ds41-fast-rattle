@@ -61,8 +61,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
         return program, steps + [[f'{made}/diff', count(asked), seed, *(['100'] if name == 'images' else []), program]]
     if name in CHECKS:
         folders, asked = CHECKS[name]
-        # The schedule in which nobody got a token any more, since slabs got memory and lost it for ever.
-        once = [[f'{made}/diff', '1', '40', '1000487', program]] if name == 'drive' else []
+        # The schedule in which nobody got a token any more, since slabs got memory and lost it for ever, and two in
+        # which a slab lost its memory although a page of it was still to be copied.
+        fixed = ['1000487', '2002553', '2003334'] if name == 'drive' else []
+        once = [[f'{made}/diff', '1', '40', schedule, program] for schedule in fixed]
         return program, [['g++', '-std=c++17', '-O2', '-w', '-pthread', *(f'-I{ds41 / f}' for f in folders), f'{tests}/{name}_check.cpp', '-o',
                           f'{made}/diff'], *once, [f'{made}/diff', count(int(asked[0])), *asked[1:], seed, program]]
     if name in CU:

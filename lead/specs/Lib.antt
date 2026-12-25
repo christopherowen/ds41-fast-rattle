@@ -1,5 +1,6 @@
--- The work of a pass, as `serve` planned it.
+-- The work of a pass, as `serve` planned it. `Owed` has what the copies mean that wait for it.
 
+pub mod Owed
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.lead.types use Others, Span
 from Rattle.pool.types use Copied
