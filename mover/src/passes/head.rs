@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::faults::Faults;
 use crate::kernels::On;
 use crate::memory::{Buffer, Pinned};
-use crate::model::{HEAD_ROWS, HIDDEN, RANKS};
+use crate::model::{HIDDEN, RANKS, SCALED, VOCABULARY};
 use crate::pass::{FEW, Part, Pass};
 use crate::ring::Ring;
 use crate::weights::Weights;
@@ -27,14 +27,65 @@ const NARROW: usize = 16;
 /// How many likely tokens a scan finds for each row.
 const LIKELY: usize = 768;
 
-/// Where things are in `lists`. Both lists have room for all tokens.
-const MASKS: usize = 0;
-const MASKS_LEFT: usize = 2 * HEAD_ROWS;
-const FOUND: usize = 4 * HEAD_ROWS;
-const LIST: usize = FOUND + 2 * LIKELY * WIDEST;
-const LEFT: usize = LIST + HEAD_ROWS;
+/// Per-rank vocabulary row count for `world_size in 1..=4`, aligned to `SCALED = 32` (`ds41_tp_layout.hpp`).
+pub const fn head_rows_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    let blocks = VOCABULARY / SCALED;
+    let base = blocks / world_size;
+    let spare = blocks % world_size;
+    let owned_blocks = base + if rank < spare { 1 } else { 0 };
+    Some(owned_blocks * SCALED)
+}
+
+/// First vocabulary token ID owned by `rank` for `world_size in 1..=4` (prefix sum of `head_rows_for_world`).
+pub const fn head_row_offset_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    let mut offset = 0usize;
+    let mut r = 0usize;
+    while r < rank {
+        if let Some(rows) = head_rows_for_world(r, world_size) {
+            offset += rows;
+        }
+        r += 1;
+    }
+    Some(offset)
+}
+
+/// Dynamic offsets into `lists` for a rank owning `head_rows` vocabulary rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ListLayout {
+    masks: usize,
+    masks_left: usize,
+    found: usize,
+    list: usize,
+    left: usize,
+}
+
+impl ListLayout {
+    const fn of(head_rows: usize) -> Self {
+        let masks = 0;
+        let masks_left = 2 * head_rows;
+        let found = 4 * head_rows;
+        let list = found + 2 * LIKELY * WIDEST;
+        let left = list + head_rows;
+        Self { masks, masks_left, found, list, left }
+    }
+
+    const fn total(head_rows: usize) -> usize {
+        let l = Self::of(head_rows);
+        let needed = l.left + head_rows;
+        let base = MOST * head_rows / 4;
+        if base >= needed { base } else { needed }
+    }
+}
 
 pub struct Head {
+    head_rows: usize,
+    world_size: usize,
     /// The coarse logit of each token for each row, and after these how large its score can be. Then the exact scores
     /// take their place. `d_cert_coarse`.
     scores: Buffer<f32>,
@@ -87,18 +138,27 @@ macro_rules! by_rows {
 
 impl Head {
     pub fn new(device: &Device) -> Result<Self> {
+        Self::new_for_world(device, 0, RANKS)
+    }
+
+    /// Allocates head scratch buffers sized for `(rank, world_size)` across TP1–TP4.
+    pub fn new_for_world(device: &Device, rank: usize, world_size: usize) -> Result<Self> {
+        let head_rows = head_rows_for_world(rank, world_size)
+            .ok_or_else(|| Error::new(format!("unsupported head (rank={rank}, world_size={world_size})")))?;
         Ok(Self {
-            scores: device.zeros("d_cert_coarse", FEW * HEAD_ROWS)?,
-            lists: device.zeros("d_cert_surv_ids", MOST * HEAD_ROWS / 4)?,
+            head_rows,
+            world_size,
+            scores: device.zeros("d_cert_coarse", FEW * head_rows)?,
+            lists: device.zeros("d_cert_surv_ids", ListLayout::total(head_rows))?,
             counts: device.zeros("d_cert_n_surv", WIDEST)?,
             norms: device.zeros("d_cert_x_norms", WIDEST)?,
             bounds: device.zeros("d_cert_best_lb", WIDEST)?,
             seeds: device.zeros("d_cert_seed_v", WIDEST)?,
-            sent: device.zeros("d_g16_thresholds", MOST * (1 + RANKS))?,
+            sent: device.zeros("d_g16_thresholds", MOST * (1 + world_size))?,
             best: device.zeros("d_arg_scores", FEW)?,
             tokens: device.zeros("d_arg_ids", FEW)?,
             own: device.zeros("d_lm_arg_local", FEW)?,
-            gathered: device.zeros("d_lm_arg_gather", FEW * RANKS)?,
+            gathered: device.zeros("d_lm_arg_gather", FEW * world_size)?,
             here: device.pinned("h_lm_arg_out", FEW)?,
         })
     }
@@ -109,47 +169,82 @@ impl Head {
         &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
         share: bool,
     ) -> Result<()> {
-        self.choose_for_world(on, weights, input, pass, faults, count, share, RANKS)
+        self.choose_for_world(on, weights, input, pass, faults, count, share, self.world_size)
     }
 
-    /// Unified TP1–TP4 entry point for certified G16 head selection.
+    /// Unified TP1–TP4 entry point for certified G16 head selection using world-parameterized
+    /// `kernels/head` (`scan_*`, `scan_rests_*`, `join_bounds_*`) and `kernels/core` (`best_of_ranks`).
     ///
-    /// **Toolchain-gated seam:** the compiled `kernels/head` cubins in this repo hardcode `HEAD_ROWS == 32_320`
-    /// (TP4 quarter shard) and `RANKS == 4` threshold gather. For TP4 (`world_size == 4`) this runs the shipped
-    /// GPU kernels directly; for TP1–TP3 (`world_size in 1..=3`), fail closed if `weights.head` is not the
-    /// compiled shard size or if `share` requests a 4-rank GPU threshold gather, rather than silently launching
-    /// out-of-bounds 4-rank CUDA kernels.
+    /// Fails closed on any invalid `(rank, world_size)` or mismatched weight/scratch buffer shapes.
     #[allow(clippy::too_many_arguments)]
     pub fn choose_for_world(
         &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults, count: usize,
         share: bool, world_size: usize,
     ) -> Result<()> {
-        check!((1..=RANKS).contains(&world_size), "unsupported head world_size {world_size}");
+        let head_rows = head_rows_for_world(weights.rank, world_size).ok_or_else(|| {
+            Error::new(format!("unsupported head (rank={}, world_size={world_size})", weights.rank))
+        })?;
         check!(0 < count && count <= FEW, "tokens for {count} rows");
-        if world_size != RANKS {
-            check!(!share, "GPU 4-rank threshold sharing is unavailable for TP{world_size}");
+        check!(
+            weights.head.len() == head_rows * HIDDEN,
+            "head weight shape mismatch for TP{world_size} rank {}: got {} elems, expected {}",
+            weights.rank,
+            weights.head.len(),
+            head_rows * HIDDEN
+        );
+        check!(
+            head_rows <= self.head_rows,
+            "Head scratch sized for {} rows but TP{world_size} rank {} requires {head_rows} (use Head::new_for_world)",
+            self.head_rows,
+            weights.rank
+        );
+        let planes = &weights.packed_head;
+        check!(
+            planes.bounds.len() == head_rows
+                && planes.finer.len() == head_rows
+                && planes.coarse.len() == head_rows * 1440
+                && planes.rest.len() == head_rows * 1440,
+            "packed head planes mismatch for TP{world_size} rank {} (expected {head_rows} rows)",
+            weights.rank
+        );
+        if share && world_size > 1 {
             check!(
-                weights.head.len() == HEAD_ROWS * HIDDEN,
-                "TP{world_size} wider head shard ({} rows) requires CUDA 13.5 / SM121a world-parameterized head cubins (compiled HEAD_ROWS={HEAD_ROWS})",
-                weights.head.len() / HIDDEN
+                self.sent.len() >= MOST * (1 + world_size),
+                "Head threshold buffer sized for {} elems, need {} for TP{world_size} sharing",
+                self.sent.len(),
+                MOST * (1 + world_size)
             );
         }
         let each = count.div_ceil(count.div_ceil(MOST));
         for from in (0..count).step_by(each) {
-            self.choose_some(on, weights, input, pass, faults, from..(from + each).min(count), share)?;
+            self.choose_some(
+                on,
+                weights,
+                input,
+                pass,
+                faults,
+                from..(from + each).min(count),
+                share,
+                world_size,
+                head_rows,
+            )?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn choose_some(
         &mut self, on: On<'_>, weights: &Weights, input: &Buffer<u16>, pass: &Pass, faults: &Faults,
-        which: Range<usize>, share: bool,
+        which: Range<usize>, share: bool, world_size: usize, head_rows: usize,
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
         let (program, planes, rows) = (&kernels.head, &weights.packed_head, which.len());
-        let first = (weights.rank * HEAD_ROWS) as u32;
-        let numbers = rows * HEAD_ROWS;
+        let first = head_row_offset_for_world(weights.rank, world_size)
+            .ok_or_else(|| Error::new(format!("invalid head offset for rank {} world {world_size}", weights.rank)))?
+            as u32;
+        let numbers = rows * head_rows;
         let wide = if rows <= NARROW { 1 } else { 2 };
+        let layout = ListLayout::of(head_rows);
         let input = stream.read(input, which.start * HIDDEN..which.end * HIDDEN)?;
 
         let begin = &program.start_rows_chained;
@@ -174,11 +269,11 @@ impl Head {
         let bounds = stream.read(&planes.bounds, ..)?;
         let finer = stream.read(&planes.finer, ..)?;
         let norms = stream.read(&self.norms, ..rows)?;
-        let found = FOUND..FOUND + 2 * LIKELY * rows;
+        let found = layout.found..layout.found + 2 * LIKELY * rows;
 
         // How large each token's score can be, and the likely ones.
         let ([], [mut logits, mut most]) =
-            stream.parts(&mut self.scores, [], [0..numbers, MOST * HEAD_ROWS..MOST * HEAD_ROWS + numbers])?;
+            stream.parts(&mut self.scores, [], [0..numbers, MOST * head_rows..MOST * head_rows + numbers])?;
         let mut likely = stream.write(&mut self.lists, found.clone())?.of()?;
         by_rows!(on, rows, 48 of 512, launch => [
             8 scan_8_16w prepare_scan_8_16w 81920
@@ -211,10 +306,10 @@ impl Head {
             1,
             first,
         )?;
-        if share {
-            let ([own], [all]) = stream.parts(&mut self.sent, [0..rows], [MOST..MOST + RANKS * rows])?;
+        if share && world_size > 1 {
+            let ([own], [all]) = stream.parts(&mut self.sent, [0..rows], [MOST..MOST + world_size * rows])?;
             ring.gather_small(stream, &own.of()?, &mut all.of()?)?;
-            let all = stream.read(&self.sent, MOST..MOST + RANKS * rows)?;
+            let all = stream.read(&self.sent, MOST..MOST + world_size * rows)?;
             let mut bounds = stream.write(&mut self.bounds, ..rows)?;
             if rows <= NARROW {
                 let join = &program.join_bounds_16;
@@ -229,26 +324,29 @@ impl Head {
 
         // The tokens that may still win, and for which rows.
         let best = stream.read(&self.bounds, ..rows)?;
-        let most = stream.read(&self.scores, MOST * HEAD_ROWS..MOST * HEAD_ROWS + numbers)?;
-        let (masks, masks_left) = (MASKS..MASKS + wide * HEAD_ROWS, MASKS_LEFT..MASKS_LEFT + wide * HEAD_ROWS);
-        let (list, left) = (LIST..LIST + HEAD_ROWS, LEFT..LEFT + HEAD_ROWS);
+        let most = stream.read(&self.scores, MOST * head_rows..MOST * head_rows + numbers)?;
+        let (masks, masks_left) = (
+            layout.masks..layout.masks + wide * head_rows,
+            layout.masks_left..layout.masks_left + wide * head_rows,
+        );
+        let (list, left) = (layout.list..layout.list + head_rows, layout.left..layout.left + head_rows);
         {
             let ([], [mut ids, masks]) = stream.parts(&mut self.lists, [], [list.clone(), masks.clone()])?;
             let count = stream.write(&mut self.counts, ..1)?.shared()?;
-            let blocks = HEAD_ROWS.div_ceil(256);
+            let blocks = head_rows.div_ceil(256);
             if rows <= NARROW {
                 let keep = &program.keep_tokens_16_chained;
                 let launch = kernels.one(blocks, 256, |shape| keep.prepare_keep_tokens_16_chained(shape))?;
                 let mut masks = masks.of()?;
                 keep.keep_tokens_16_chained(
-                    stream, &launch, &most, &best, &mut ids, &mut masks, &count, HEAD_ROWS as u32,
+                    stream, &launch, &most, &best, &mut ids, &mut masks, &count, head_rows as u32,
                 )?;
             } else {
                 let keep = &program.keep_tokens_64_chained;
                 let launch = kernels.one(blocks, 256, |shape| keep.prepare_keep_tokens_64_chained(shape))?;
                 let mut masks = masks.of()?;
                 keep.keep_tokens_64_chained(
-                    stream, &launch, &most, &best, &mut ids, &mut masks, &count, HEAD_ROWS as u32,
+                    stream, &launch, &most, &best, &mut ids, &mut masks, &count, head_rows as u32,
                 )?;
             }
         }
@@ -280,7 +378,7 @@ impl Head {
         let room = if rows <= NARROW { NARROW } else { MOST };
         {
             let masks = stream.read(&self.lists, masks_left)?;
-            let mut scores = stream.write(&mut self.scores, ..2 * room * HEAD_ROWS)?.of()?;
+            let mut scores = stream.write(&mut self.scores, ..2 * room * head_rows)?.of()?;
             by_rows!(on, rows, 48 of 256, launch => [
                 16 score_list_16 prepare_score_list_16 61696
                 32 score_list_32 prepare_score_list_32 51456
@@ -295,7 +393,7 @@ impl Head {
         last.best_of_list(
             stream,
             &*kernels.one(rows, 256, |shape| last.prepare_best_of_list(shape))?,
-            &*stream.read(&self.scores, ..2 * room * HEAD_ROWS)?.of()?,
+            &*stream.read(&self.scores, ..2 * room * head_rows)?.of()?,
             &ids,
             &count,
             &norms,
@@ -360,18 +458,49 @@ impl Head {
 
     /// Gets the candidates of all ranks for the first `count` rows.
     pub fn gather(&mut self, on: On<'_>, count: usize) -> Result<()> {
+        self.gather_for_world(on, count, self.world_size)
+    }
+
+    /// World-parameterized candidate gather across `world_size in 1..=4` (no-op on TP1).
+    pub fn gather_for_world(&mut self, on: On<'_>, count: usize, world_size: usize) -> Result<()> {
+        check!((1..=RANKS).contains(&world_size) && count <= FEW, "bad gather count={count} world={world_size}");
+        if world_size == 1 {
+            return Ok(());
+        }
+        check!(
+            self.gathered.len() >= count * world_size,
+            "Head gather buffer too small ({} < {}) for TP{world_size}",
+            self.gathered.len(),
+            count * world_size
+        );
         let own = on.stream.read(&self.own, ..count)?.of()?;
-        on.ring.gather_small(on.stream, &own, &mut on.stream.write(&mut self.gathered, ..count * RANKS)?.of()?)
+        on.ring
+            .gather_small(on.stream, &own, &mut on.stream.write(&mut self.gathered, ..count * world_size)?.of()?)
     }
 
     /// Finds the best of them on the GPU. `rt_lm_head_reduce4_argmax_kernel`.
     pub fn reduce(&mut self, on: On<'_>, count: usize) -> Result<()> {
+        self.reduce_for_world(on, count, self.world_size)
+    }
+
+    /// World-parameterized GPU candidate argmax reduction across `world_size in 1..=4` (no-op on TP1).
+    pub fn reduce_for_world(&mut self, on: On<'_>, count: usize, world_size: usize) -> Result<()> {
+        check!((1..=RANKS).contains(&world_size) && count <= FEW, "bad reduce count={count} world={world_size}");
+        if world_size == 1 {
+            return Ok(());
+        }
+        check!(
+            self.gathered.len() >= count * world_size,
+            "Head gather buffer too small ({} < {}) for TP{world_size}",
+            self.gathered.len(),
+            count * world_size
+        );
         let On { kernels, stream, .. } = on;
         let program = &kernels.core.head;
         program.best_of_ranks(
             stream,
             &*kernels.one(count.div_ceil(32), 32, |shape| program.prepare_best_of_ranks(shape))?,
-            &*stream.read(&self.gathered, ..count * RANKS)?.of()?,
+            &*stream.read(&self.gathered, ..count * world_size)?.of()?,
             &mut *stream.write(&mut self.own, ..count)?.of()?,
         )?;
         Ok(())
@@ -383,12 +512,25 @@ impl Head {
     }
 
     pub fn send_gathered(&mut self, on: On<'_>) -> Result<()> {
-        on.stream.get(&mut self.here, 0, &self.gathered, ..RANKS)
+        self.send_gathered_for_world(on, self.world_size)
+    }
+
+    pub fn send_gathered_for_world(&mut self, on: On<'_>, world_size: usize) -> Result<()> {
+        check!((1..=RANKS).contains(&world_size), "bad world_size {world_size}");
+        if world_size == 1 {
+            return on.stream.get(&mut self.here, 0, &self.own, ..1);
+        }
+        on.stream.get(&mut self.here, 0, &self.gathered, ..world_size)
     }
 
     pub fn sent_gathered(&self) -> Result<[Candidate; RANKS]> {
         let here = self.here.values(..RANKS)?;
         Ok(std::array::from_fn(|rank| here[rank]))
+    }
+
+    pub fn sent_gathered_for_world(&self, world_size: usize) -> Result<Vec<Candidate>> {
+        check!((1..=RANKS).contains(&world_size), "bad world_size {world_size}");
+        Ok(self.here.values(..world_size)?.to_vec())
     }
 
     /// What has come, after the stream has ended.
@@ -517,6 +659,61 @@ mod tests {
                 assert_eq!(token(&best(all, rank)), Some(17));
                 all[winner] = of(f64::INFINITY, 31);
                 assert_eq!(token(&best(all, rank)), None);
+            }
+        }
+    }
+
+    #[test]
+    fn head_rows_and_layouts_partition_vocab_across_tp1_to_tp4() {
+        for world in 1..=RANKS {
+            let mut sum = 0usize;
+            for rank in 0..world {
+                let rows = head_rows_for_world(rank, world).unwrap();
+                let off = head_row_offset_for_world(rank, world).unwrap();
+                assert_eq!(off, sum, "world={world} rank={rank}");
+                assert_eq!(rows % SCALED, 0, "aligned to SCALED=32");
+                assert_eq!(rows % 8, 0, "aligned to 8-token coarse tile");
+                let layout = ListLayout::of(rows);
+                assert_eq!(layout.masks, 0);
+                assert!(layout.masks + 2 * rows <= layout.masks_left);
+                assert!(layout.masks_left + 2 * rows <= layout.found);
+                assert!(layout.found + 2 * LIKELY * WIDEST <= layout.list);
+                assert!(layout.list + rows <= layout.left);
+                assert!(layout.left + rows <= ListLayout::total(rows));
+                sum += rows;
+            }
+            assert_eq!(sum, VOCABULARY, "world={world}");
+            assert_eq!(head_rows_for_world(world, world), None);
+        }
+        assert_eq!(head_rows_for_world(0, 1), Some(129_280));
+        assert_eq!(head_rows_for_world(0, 2), Some(64_640));
+        assert_eq!(head_rows_for_world(1, 2), Some(64_640));
+        assert_eq!(head_row_offset_for_world(1, 2), Some(64_640));
+        assert_eq!(head_rows_for_world(0, 3), Some(43_104));
+        assert_eq!(head_rows_for_world(1, 3), Some(43_104));
+        assert_eq!(head_rows_for_world(2, 3), Some(43_072));
+        assert_eq!(head_row_offset_for_world(2, 3), Some(86_208));
+        assert_eq!(head_rows_for_world(3, 4), Some(32_320));
+        assert_eq!(head_row_offset_for_world(3, 4), Some(96_960));
+    }
+
+    #[test]
+    fn best_for_world_is_rank_and_nan_symmetric() {
+        let of = |score: f64, token| Candidate(score.to_bits(), token, 0);
+        for world in 1..=RANKS {
+            let clean: Vec<Candidate> = (0..world).map(|r| of(r as f64, (r * 100 + 7) as u32)).collect();
+            let expected = clean[world - 1];
+            for rank in 0..world {
+                assert_eq!(best_for_world(&clean, rank, world).unwrap(), expected);
+            }
+            for nan_rank in 0..world {
+                let mut with_nan = clean.clone();
+                with_nan[nan_rank] = of(f64::NAN, 999);
+                for rank in 0..world {
+                    let out = best_for_world(&with_nan, rank, world).unwrap();
+                    assert_eq!(token(&out), None);
+                    assert_eq!(out, Candidate(f64::INFINITY.to_bits(), 0, 0));
+                }
             }
         }
     }
