@@ -38,7 +38,8 @@ def _(rng, wide, near=False, n=6):
     return b, Call('rt_kv_win_norm_rope_fp8qdq_kernel', n + 1, 256, ['x', *cpp, 'at', 'speeds', n, 1e-6]), Call('norm_window', n + 1, 256, [Slice('x'), *rust, Slice('at'), Slice('speeds'), n, 1e-6])
 
 
-@test('norm_in_place', cases=[dict(d=512, told='all'), dict(d=512, told='pairs'), dict(d=512, told='slot'), dict(d=5120, told=None), dict(d=512, told=None, wide=True)])
+# The flag only says that a row has a NaN or an infinity, and the least position with one comes before it. In C++ it isn't volatile.
+@test('norm_in_place', cases=[dict(d=512, told='all'), dict(d=512, told='pairs'), dict(d=512, told='slot'), dict(d=5120, told=None), dict(d=512, told=None, wide=True)], later=('x',))
 def _(rng, d, told, wide=False, n=5):
     w, cpp, rust = weights(rng, 'weight', d, wide)
     b = dict(x=bf16(rng, (n, d), -12, 3), faults=junk(rng, 64, np.uint32), first=np.full(64, 2**31, np.uint32), slots=i32(3, 60, 3, 9, 64), pairs=i32(0, 1, 2, 3, 5), at=i32(8, 9, 10, -1, 12), mark=i32(77), **w)

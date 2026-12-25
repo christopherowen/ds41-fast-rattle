@@ -255,8 +255,8 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), by_grid=()):
-        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says what blocks hand on to others, for `one_block.py`. `over` names the buffers in which blocks write over each other's results in turn, where the C++ of the test has other buffers. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), later=(), by_grid=()):
+        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says what blocks hand on to others, for `one_block.py`. `over` names the buffers in which blocks write over each other's results in turn, where the C++ of the test has other buffers. `later` names those that a flag for the CPU says nothing about, so that they may come after it. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
@@ -283,7 +283,7 @@ class Pair:
             if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.stills[1]: raise Wrong('the Rust kernel writes what it also reads with .nc, which sees no write for sure\n  ' + '\n  '.join(sorted(self.stills[1])))
             if self.races[1]: raise Wrong('nothing orders this in the Rust kernel\n  ' + '\n  '.join(sorted(self.races[1])))
-            if more := self.unsent[1] - self.unsent[0]: raise Wrong(f'the Rust kernel rings for the network card, and what it wrote to {", ".join(sorted(more))} may come later. In C++ it can\'t')
+            if more := self.unsent[1] - self.unsent[0] - set(later): raise Wrong(f'the Rust kernel rings for the network card, and what it wrote to {", ".join(sorted(more))} may come later. In C++ it can\'t')
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
         for it in sorted(self.races[0]): print(f'     {name}, in C++: {it}')

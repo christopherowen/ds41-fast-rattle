@@ -83,6 +83,7 @@ What a test does, for each of its cases:
   for the C++ it is printed. Lanes of one warp count too: **a shuffle or a vote orders nothing**, though both make lanes wait.
 - The same run looks at each flag for the CPU or the network card. If a byte that the kernel wrote before isn't ordered before the
   flag, the card may send the old one. That fails if it isn't so in the C++ as well.
+  `later=(...)` names the buffers that the flag says nothing about.
 - The same run looks for loads with `.nc` from a place that the launch also writes to. NVIDIA's memory model leaves these loads
   out, so nothing makes them see the new value, no barrier and no flag either. In ours that fails, and in the C++ it is printed.
   The compiler chooses these loads, so this has to be looked at again when it changes. A kernel that starts before the one before it
