@@ -23,6 +23,9 @@ git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
+An image for containers that has these packages already does as well. The programs need no network then, and the checkpoint
+can be mounted so that nothing can write to it.
+
 The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
@@ -33,7 +36,9 @@ cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
 python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
 ```
 
-ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+On a Spark with the checkpoint on its own disk, the packs of all four ranks took 5 minutes, and the tables as long. The
+programs needed less than 400 MiB of memory and no GPU. Together it is 530 GB, and what one node needs is 132 GB. ds41-fast
+plans with 600 GB, and 150 GB on each of the other nodes. Every node needs
 `pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
@@ -55,6 +60,8 @@ for rank in 0 1 2 3; do
     "$PACK"/{rank$rank.ds41,engram_L1_rank$rank.bin,engram_L14_rank$rank.bin} "${hosts[$rank]}:models/ds41-pack-tp4/"
 done
 ```
+
+From one Spark to the three others at once, over the fast network, copying took 4 minutes, and reading back 1.5 minutes.
 
 Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
 in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
@@ -87,6 +94,9 @@ once, all kernels take half an hour to an hour, and the mover without new kernel
 export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
 ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
 ```
+
+The toolkit there needs `ptxas` 13.5.79. The script asks the finished programs which one assembled their kernels, and deletes
+them if it was another. `tools/ptxas.py` says why.
 
 The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
@@ -429,6 +439,34 @@ since a prompt of that length takes too long where the kernels are interpreted. 
 No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
 doesn't make any yet.
 
+### Large requests and the memory
+
+One request may be 32 MB long, and rank 0's engine needs memory of its own to read it. Of the kinds that we tried, these need
+the most, measured on x86-64. The original's server needs 0.2 to 2.4 GB for the same ones:
+
+| A request of 32 MB | The most memory at once |
+| :--- | :--- |
+| A text in English | 0.4 GB |
+| Many small messages | 1.2 GB |
+| One word without a blank | 2.4 GB |
+| Lists in lists, as the argument of a call | 3.8 GB |
+
+The memory is only needed while the request is read. Shorter requests need less, about in proportion. Several requests
+can come at once, but rank 0 reads one after the other.
+
+- **What is free:** with all weights loaded and 4 slots, a Spark had 9.8 GB free at the least, and 10.0 to 10.5 GB while
+  it ran. With more slots and more tokens (`DS41_KV_TOKENS`) it is less: the engine takes memory for tokens until
+  `DS41_KV_FLOOR_MIB` are left, 4,096 by default.
+- **What happens if it isn't enough:** if less than `DS41_MIN_FREE_MIB`, 3,072 by default, are free for three seconds in a
+  row, the script ends that rank, and so all of them. All clients lose their answers. With 9.8 GB free, about 6.8 GB are
+  there for requests. With only 4,096 MiB free, a request of the last kinds can end the engine.
+- **How to see it:** `awk '/MemAvailable/' /proc/meminfo` on rank 0 while it runs, and in its log afterwards
+  `only … MiB of memory are free, and 3072 have to be`.
+- **What helps:** fewer slots, fewer tokens, or a larger `DS41_KV_FLOOR_MIB`. Nobody has tried such a request on a Spark.
+
+This is a known gap. Two processes of their own are to read the requests later, each with a limit for its memory. Then the
+engine goes on, and only the client of that request gets an error.
+
 ## If it ends by itself
 
 A client only gets the original's words, `engine step failed (rc=-6)`, whatever the reason is. **The reason is in rank 0's log**,
@@ -445,6 +483,7 @@ gone.
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
 | `the network cards of rank 2 can't be used`, `… don't fit to the others` | The cards, their names or the map | [Trying the network](#trying-the-network-before-the-engine) |
+| `only … MiB of memory are free, and 3072 have to be`, from the keeper | Too little memory was free for three seconds, and the keeper ended the rank | [Large requests and the memory](#large-requests-and-the-memory). Something else that runs on that Spark can be the reason too: `ps aux --sort=-rss` |
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
