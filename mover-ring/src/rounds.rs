@@ -237,3 +237,463 @@ pub fn host_block(me: u32, step: u32) -> (u32, u32, u32) {
 pub fn quarter_sent(me: u32, step: u32) -> u32 {
     me ^ [1, 3, 2][step as usize]
 }
+
+// ============================================================================
+// Unified TP1..TP4 collective schedules (`ds41-fast` v0.19.0 parity)
+// ============================================================================
+
+use crate::topology::{WorldSize, op_is_bulk, op_root, peer_rank, remote_peer_index, uses_rx_credit_for_op};
+
+/// Extended op codes matching `ds41::comm::GpuDirectRingOp` in v0.19.0.
+pub mod world_op {
+    pub const IDENTITY: u32 = 0;
+    pub const ALLREDUCE_F32_1HOP: u32 = 1;
+    pub const ALLREDUCE_BF16_1HOP: u32 = 2;
+    pub const RS_F32_AG_BF16_2ROUND: u32 = 3;
+    pub const ALLTOALL_FP8_1HOP: u32 = 4;
+    pub const ALLGATHER_FP8_1HOP: u32 = 5;
+    pub const PREFILL_RS_F32_TO_BF16: u32 = 6;
+    pub const ALLGATHER_BF16_1HOP: u32 = 7;
+    pub const ALLGATHER_BYTES_1HOP: u32 = 8;
+    pub const ALLTOALL_VAR_BYTES_1HOP: u32 = 9;
+    pub const WORMHOLE_LOW_M_1HOP_AR: u32 = 10;
+    pub const WORMHOLE_HIGH_M_RS_F32_AG_BF16: u32 = 11;
+    pub const WORMHOLE_2WAVE_RS_F32_AG_BF16: u32 = 12;
+    pub const BCAST_ROOT0_BYTES_1HOP: u32 = 13;
+    /// TP3 rank-2 Q-tail BF16 broadcast (`QTAIL_ROOT2_BF16`).
+    pub const QTAIL_ROOT2_BF16: u32 = 14;
+    /// TP3 2-wave MoE FP32 all-reduce (`MESH3_2WAVE_F32_1HOP`).
+    pub const MESH3_2WAVE_F32_1HOP: u32 = 15;
+}
+
+/// Default TP3 prefill all-gather chunk cap (`DS41_TP3_AG_CHUNK_KB = 4096`).
+pub const TP3_DEFAULT_AG_CHUNK_BYTES: u64 = 4 << 20;
+/// TP2 RS+AG threshold (`8 * 5120 = 40_960` f32 elements).
+pub const TP2_RSAG_MIN_ELEMS: u64 = 40_960;
+/// TP3 attention RS+AG threshold (`DS41_DECODE_RSAG_MIN_BYTES_ATTN = 327_680` B = 81_920 f32).
+pub const TP3_RSAG_MIN_ELEMS_ATTN: u64 = 81_920;
+/// TP3 MoE RS+AG threshold (`DS41_DECODE_RSAG_MIN_BYTES = 524_288` B = 131_072 f32).
+pub const TP3_RSAG_MIN_ELEMS_MOE: u64 = 131_072;
+/// TP4 switchless `ring4` BF16 all-gather relay-free threshold (`DS41_RING4_BF16_AG_MIN_BYTES`).
+pub const RING4_BF16_AG_MIN_BYTES: u64 = 65_536;
+/// TP4 switchless `ring4` native 2-way byte all-gather threshold (`DS41_RING4_AG_MIN_BYTES`).
+pub const RING4_AG_MIN_BYTES: u64 = 131_072;
+
+/// Alignment unit for RS+AG rank partitions: 64 elements for TP2/TP3, 4 elements for TP4.
+pub const fn partition_align(world: WorldSize) -> u64 {
+    match world {
+        WorldSize::Tp1 => 1,
+        WorldSize::Tp2 | WorldSize::Tp3 => 64,
+        WorldSize::Tp4 => 4,
+    }
+}
+
+/// Per-rank partition `(offset, len)` of `count` elements across `world` ranks
+/// (`ds41::comm::ring_make_partition`).
+///
+/// Every rank `0..world-1` gets `base = (count / world) & !(align - 1)` elements, and the last
+/// rank `world - 1` gets `count - (world - 1) * base`. All partitions cover `0..count` contiguously
+/// and disjointly.
+pub const fn partition_share(world: WorldSize, count: u64, rank: u32) -> (u64, u64) {
+    let w = world.as_u32() as u64;
+    if rank >= world.as_u32() {
+        return (0, 0);
+    }
+    if matches!(world, WorldSize::Tp1) {
+        return (0, count);
+    }
+    let align = partition_align(world);
+    let base = (count / w) / align * align;
+    let offset = rank as u64 * base;
+    let len = if rank + 1 == world.as_u32() { count - offset } else { base };
+    (offset, len)
+}
+
+/// Unified TP1..TP4 work descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldWork {
+    /// TP1 local identity: zero wire transfers.
+    Identity { bytes: u64 },
+    /// Broadcast / all-exchange of `len` bytes per wave (`1..=4` waves).
+    Whole { waves: u32, len: u64 },
+    /// Pre-partitioned peer slices indexed by local peer index `k in 0..world.peers()`.
+    Partners { len: u64 },
+    /// All-to-all slices indexed by destination rank `0..world`.
+    Ranks { len: u64 },
+    /// 2-round FP32 reduce-scatter + BF16 all-gather over `count` floats.
+    Sum { count: u64 },
+    /// Multi-wave 2-round FP32 reduce-scatter + BF16 all-gather (TP4 Wormhole).
+    Sums { waves: u32, len: u64 },
+    /// Rooted 1-to-all broadcast from `root` (`BCAST_ROOT0` or `QTAIL_ROOT2`).
+    Rooted { root: u32, len: u64 },
+}
+
+/// Validated TP1..TP4 collective job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldJob {
+    pub world: WorldSize,
+    pub op: u32,
+    pub work: WorldWork,
+    pub in_phases: bool,
+    pub needs_rx_credit: bool,
+}
+
+/// Validates an operation descriptor for `world in {1, 2, 3, 4}` without silent integer truncation.
+pub fn check_world(world: WorldSize, op: u32, items: u64, width: u32, extra: u32) -> Option<WorldJob> {
+    if items == 0 || items > ROOM {
+        return None;
+    }
+    if matches!(world, WorldSize::Tp1) {
+        let elem_bytes = match width {
+            0 => 4u64,
+            w => u64::from(w),
+        };
+        let bytes = items.checked_mul(elem_bytes)?;
+        return Some(WorldJob {
+            world,
+            op: world_op::IDENTITY,
+            work: WorldWork::Identity { bytes },
+            in_phases: false,
+            needs_rx_credit: false,
+        });
+    }
+
+    // Reject world-incompatible ops explicitly (fail-closed).
+    let needs_four = matches!(
+        op,
+        world_op::WORMHOLE_LOW_M_1HOP_AR
+            | world_op::WORMHOLE_HIGH_M_RS_F32_AG_BF16
+            | world_op::WORMHOLE_2WAVE_RS_F32_AG_BF16
+    );
+    let needs_three = matches!(op, world_op::QTAIL_ROOT2_BF16 | world_op::MESH3_2WAVE_F32_1HOP);
+    if (needs_four && !matches!(world, WorldSize::Tp4)) || (needs_three && !matches!(world, WorldSize::Tp3)) {
+        return None;
+    }
+
+    let floats = width == 0 || width == 4;
+    let halves_w = width == 0 || width == 2;
+    let bytes_w = width <= 1;
+    let w_u64 = u64::from(world.as_u32());
+    let peers_u64 = world.peers() as u64;
+
+    let work = match op {
+        world_op::ALLREDUCE_F32_1HOP if floats => WorldWork::Whole { waves: 1, len: items.checked_mul(4)? },
+        world_op::RS_F32_AG_BF16_2ROUND if floats => WorldWork::Sum { count: items },
+        world_op::ALLTOALL_FP8_1HOP if width != 0 => WorldWork::Ranks { len: items.checked_mul(u64::from(width))? },
+        world_op::PREFILL_RS_F32_TO_BF16 if floats => WorldWork::Partners { len: items.checked_mul(4)? },
+        world_op::ALLGATHER_BF16_1HOP if halves_w => WorldWork::Whole { waves: 1, len: items.checked_mul(2)? },
+        world_op::ALLGATHER_BYTES_1HOP if bytes_w => WorldWork::Whole { waves: 1, len: items },
+        world_op::WORMHOLE_LOW_M_1HOP_AR if floats && items == 5120 * u64::from(extra) => {
+            WorldWork::Whole { waves: 4, len: items }
+        }
+        world_op::WORMHOLE_HIGH_M_RS_F32_AG_BF16 if floats && items == 5120 * u64::from(extra) => {
+            WorldWork::Sums { waves: 4, len: items / 4 }
+        }
+        world_op::WORMHOLE_2WAVE_RS_F32_AG_BF16
+            if floats && matches!(extra / 65536, 0 | 2560) && items == 5120 * u64::from(extra % 65536) =>
+        {
+            WorldWork::Sums { waves: 2, len: items / 2 }
+        }
+        world_op::BCAST_ROOT0_BYTES_1HOP if bytes_w => WorldWork::Rooted { root: 0, len: items },
+        world_op::QTAIL_ROOT2_BF16 if halves_w => WorldWork::Rooted { root: 2, len: items.checked_mul(2)? },
+        world_op::MESH3_2WAVE_F32_1HOP if floats && (17..=64).contains(&extra) && items == 5120 * u64::from(extra) => {
+            // 2 equal waves of 2560 FP32 cols per row = 10_240 bytes/row/wave.
+            WorldWork::Whole { waves: 2, len: items.checked_mul(2)? }
+        }
+        _ => return None,
+    };
+
+    let fits = match work {
+        WorldWork::Identity { .. } => true,
+        WorldWork::Whole { waves, len } => {
+            (1..=4).contains(&waves)
+                && len > 0
+                && len <= AREA
+                && u64::from(waves).checked_mul(len).is_some_and(|tot| tot <= AREA && tot <= ROOM)
+        }
+        WorldWork::Partners { len } => {
+            len > 0 && len <= AREA && peers_u64.checked_mul(len).is_some_and(|tot| tot <= ROOM)
+        }
+        WorldWork::Ranks { len } => len > 0 && len <= AREA && w_u64.checked_mul(len).is_some_and(|tot| tot <= ROOM),
+        WorldWork::Sum { count } => {
+            let last_rank = world.as_u32() - 1;
+            let (_, last_len) = partition_share(world, count, last_rank);
+            count >= world.rsag_floor_elems()
+                && count.checked_mul(4).is_some_and(|b| b <= ROOM)
+                && last_len.checked_mul(4).is_some_and(|b| b <= HALF)
+                && last_len.checked_mul(2).is_some_and(|b| b <= crate::layout::SUMMED as u64)
+        }
+        WorldWork::Sums { waves, len } => {
+            (1..=4).contains(&waves)
+                && len > 0
+                && len.is_multiple_of(4)
+                && len <= HALF
+                && u64::from(waves).checked_mul(len).is_some_and(|tot| tot <= HALF)
+                && u64::from(waves).checked_mul(len).and_then(|t| t.checked_mul(4)).is_some_and(|tot| tot <= ROOM)
+        }
+        WorldWork::Rooted { root, len } => world.valid_rank(root) && len > 0 && len <= AREA && len <= ROOM,
+    };
+    if !fits {
+        return None;
+    }
+
+    let peer_bytes = match work {
+        WorldWork::Identity { .. } => 0,
+        WorldWork::Whole { len, .. } | WorldWork::Partners { len } | WorldWork::Ranks { len } => len,
+        WorldWork::Rooted { len, .. } => len,
+        WorldWork::Sum { count } => partition_share(world, count, world.as_u32() - 1).1 * 4,
+        WorldWork::Sums { len, .. } => len,
+    };
+
+    let in_phases = match world {
+        WorldSize::Tp4 => match work {
+            WorldWork::Whole { len, .. } => op == world_op::ALLGATHER_BYTES_1HOP && len > ONE_PHASE,
+            WorldWork::Partners { len } | WorldWork::Ranks { len } => len > ONE_PHASE,
+            _ => false,
+        },
+        WorldSize::Tp3 | WorldSize::Tp2 => op_is_bulk(op) && peer_bytes > ONE_PHASE,
+        WorldSize::Tp1 => false,
+    };
+
+    let needs_rx_credit = uses_rx_credit_for_op(world, op, peer_bytes, ONE_PHASE);
+    Some(WorldJob { world, op, work, in_phases, needs_rx_credit })
+}
+
+impl WorldJob {
+    pub const fn waves(&self) -> u32 {
+        match self.work {
+            WorldWork::Whole { waves, .. } | WorldWork::Sums { waves, .. } => waves,
+            _ => 1,
+        }
+    }
+
+    pub const fn has_sum(&self) -> bool {
+        matches!(self.work, WorldWork::Sum { .. } | WorldWork::Sums { .. })
+    }
+
+    /// What `sender` writes to `to` in round 1 of `wave` (`local_area` is `sender`'s peer index for `to`).
+    pub fn first(&self, wave: u32, to: u32, local_area: u32) -> Piece {
+        let wave_u64 = u64::from(wave);
+        match self.work {
+            WorldWork::Identity { .. } => Piece { from: 0, at: 0, len: 0 },
+            WorldWork::Whole { len, .. } => Piece { from: wave_u64 * len, at: wave_u64 * len, len },
+            WorldWork::Partners { len } => Piece { from: u64::from(local_area) * len, at: 0, len },
+            WorldWork::Ranks { len } => Piece { from: u64::from(to) * len, at: 0, len },
+            WorldWork::Sum { count } => {
+                let (off, len) = partition_share(self.world, count, to);
+                Piece { from: 4 * off, at: HALF, len: 4 * len }
+            }
+            WorldWork::Sums { len, .. } => {
+                Piece { from: (4 * wave_u64 + u64::from(to)) * len, at: HALF + wave_u64 * len, len }
+            }
+            WorldWork::Rooted { len, .. } => Piece { from: 0, at: 0, len },
+        }
+    }
+
+    /// What `me` broadcasts from its `aux` buffer in round 2 of a sum.
+    pub fn second(&self, wave: u32, me: u32) -> Piece {
+        match self.work {
+            WorldWork::Sum { count } => {
+                let (_, len) = partition_share(self.world, count, me);
+                Piece { from: 0, at: 0, len: 2 * len }
+            }
+            WorldWork::Sums { len, .. } => {
+                Piece { from: u64::from(wave) * (len / 2), at: u64::from(wave) * (len / 2), len: len / 2 }
+            }
+            _ => Piece { from: 0, at: 0, len: 0 },
+        }
+    }
+
+    /// Remote RX area on `peer` where `me`'s write lands (handles TP3 asymmetry `1 - k`!).
+    pub fn remote_area(&self, me: u32, local_area: u32) -> Option<(u32, u32)> {
+        let to = peer_rank(me, local_area, self.world)?;
+        let remote = remote_peer_index(me, local_area, self.world)?;
+        Some((to, remote))
+    }
+
+    /// Whether `sender` participates as a sender in a rooted op (all ranks send for non-rooted ops).
+    pub const fn rank_sends(&self, sender: u32) -> bool {
+        match op_root(self.op) {
+            Some(root) => sender == root,
+            None => !matches!(self.world, WorldSize::Tp1),
+        }
+    }
+}
+
+/// Selects the decode/prefill all-reduce op across TP1..TP4 (`select_ring_direct_mode`):
+/// - `TP1`: `IDENTITY` (0, zero wire traffic, zero sync)
+/// - `TP2`: `RS_F32_AG_BF16` (3) when `rounded && all >= 40_960 && count >= 128`, else `ALLREDUCE_F32_1HOP` (1)
+/// - `TP3`: `RS_F32_AG_BF16` (3) when `rounded && all >= threshold && count >= 192`
+///   (`threshold = 81_920` for attention, `131_072` for MoE), else `ALLREDUCE_F32_1HOP` (1)
+/// - `TP4`: matches `op_for_sum(all, count, rounded)` identically
+pub const fn op_for_sum_world(world: WorldSize, all: u64, count: u64, rounded: bool, is_attn: bool) -> u32 {
+    match world {
+        WorldSize::Tp1 => world_op::IDENTITY,
+        WorldSize::Tp2 => {
+            if rounded && all >= TP2_RSAG_MIN_ELEMS && count >= 128 {
+                world_op::RS_F32_AG_BF16_2ROUND
+            } else {
+                world_op::ALLREDUCE_F32_1HOP
+            }
+        }
+        WorldSize::Tp3 => {
+            let min_all = if is_attn { TP3_RSAG_MIN_ELEMS_ATTN } else { TP3_RSAG_MIN_ELEMS_MOE };
+            if rounded && all >= min_all && count >= 192 {
+                world_op::RS_F32_AG_BF16_2ROUND
+            } else {
+                world_op::ALLREDUCE_F32_1HOP
+            }
+        }
+        WorldSize::Tp4 => {
+            if rounded && all >= 16_384 && count >= 16 {
+                world_op::RS_F32_AG_BF16_2ROUND
+            } else {
+                world_op::ALLREDUCE_F32_1HOP
+            }
+        }
+    }
+}
+
+/// Equal-round chunk sizing for TP3 long prefill all-gathers (`DS41_TP3_AG_CHUNK_KB = 4096`):
+/// splits `total_bytes` into `ceil(total_bytes / max_chunk)` nearly equal rounds (aligned to 16 B).
+pub fn tp3_ag_chunk_bytes(total_bytes: u64, max_chunk: u64) -> u64 {
+    if total_bytes == 0 || max_chunk == 0 || total_bytes <= max_chunk {
+        return total_bytes;
+    }
+    let rounds = total_bytes.div_ceil(max_chunk);
+    total_bytes.div_ceil(rounds).next_multiple_of(16).min(max_chunk)
+}
+
+/// Relay-free TP4 `ring4` Paired Reduce-Scatter stage partners (`DS41_RING4_PAIRED_RS=1`):
+/// - Stage 1 exchanges raw FP32 operands along direct cables `0 <-> 1` and `2 <-> 3` (`me ^ 1`)
+///   so each pair forms exact FP32 pair sums `p01 = r0 + r1` and `p23 = r2 + r3`.
+/// - Stage 2 exchanges the FP32 pair sums along direct cables `0 <-> 3` and `1 <-> 2` (`me ^ 3`)
+///   so every rank forms exact canonical `(p01 + p23)` -> single RNE BF16 rounding with ZERO CPU relay!
+pub const fn ring4_paired_rs_stage_partner(me: u32, stage: u32) -> Option<u32> {
+    if me >= 4 {
+        return None;
+    }
+    match stage {
+        0 => Some(me ^ 1), // 0 <-> 1, 2 <-> 3 (both direct ring4 neighbors!)
+        1 => Some(me ^ 3), // 0 <-> 3, 1 <-> 2 (both direct ring4 neighbors!)
+        _ => None,
+    }
+}
+
+/// Relay-free TP4 `ring4` Sparse SWA directed edges (`DS41_RING4_SPARSE_SWA=1`):
+/// transfers only what is read (`0->1`, `1->2`, `2->3`, `3->0`, `3->2`, and `3`'s rows forwarded `2->1`).
+pub const RING4_SPARSE_SWA_EDGES: [(u32, u32, u32); 6] = [
+    (0, 1, 0), // 0 -> 1 (origin 0)
+    (1, 2, 1), // 1 -> 2 (origin 1)
+    (2, 3, 2), // 2 -> 3 (origin 2)
+    (3, 0, 3), // 3 -> 0 (origin 3)
+    (3, 2, 3), // 3 -> 2 (origin 3)
+    (2, 1, 3), // 2 -> 1 (forwarded origin 3)
+];
+
+/// Injective work-request tag encoding `(slot_idx, seq)` into 64 bits (`encode_direct_wr_id`):
+/// high 4 bits carry `slot_idx < 3`, low 60 bits carry `seq < 2^60`.
+pub const WR_SEQ_BITS: u32 = 60;
+pub const WR_SEQ_MASK: u64 = (1u64 << WR_SEQ_BITS) - 1;
+
+pub const fn encode_wr_id(slot: u32, seq: u64) -> Option<u64> {
+    if slot >= 3 || seq > WR_SEQ_MASK {
+        return None;
+    }
+    Some(((slot as u64) << WR_SEQ_BITS) | seq)
+}
+
+pub const fn decode_wr_id(wr_id: u64) -> (u32, u64) {
+    ((wr_id >> WR_SEQ_BITS) as u32, wr_id & WR_SEQ_MASK)
+}
+
+/// Host collective step count for `world in {1, 2, 3, 4}`:
+/// - `TP1`: 0 (local identity)
+/// - `TP2`: 1 (direct pair exchange)
+/// - `TP3`: 2 (1-hop triangle to both peers)
+/// - `TP4`: 2 (2-step hypercube)
+pub const fn host_steps_world(world: WorldSize, me: u32) -> u32 {
+    if !world.valid_rank(me) {
+        return 0;
+    }
+    match world {
+        WorldSize::Tp1 => 0,
+        WorldSize::Tp2 => 1,
+        WorldSize::Tp3 | WorldSize::Tp4 => 2,
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+
+    #[test]
+    fn partitions_cover_exact_and_align_for_all_worlds() {
+        for world in WorldSize::ALL {
+            for count in [1u64, 15, 16, 63, 64, 128, 192, 5120, 40_960, 81_920, 131_072, 262_144] {
+                let mut cursor = 0u64;
+                for rank in 0..world.as_u32() {
+                    let (off, len) = partition_share(world, count, rank);
+                    assert_eq!(off, cursor, "world={world:?} count={count} rank={rank}");
+                    if rank + 1 < world.as_u32() {
+                        assert_eq!(len % partition_align(world), 0);
+                    }
+                    cursor += len;
+                }
+                assert_eq!(cursor, count);
+            }
+        }
+    }
+
+    #[test]
+    fn check_world_enforces_world_specific_ops_and_bounds() {
+        // TP1 always yields identity with zero wire traffic.
+        let j1 = check_world(WorldSize::Tp1, world_op::ALLREDUCE_F32_1HOP, 5120, 4, 0).unwrap();
+        assert_eq!(j1.work, WorldWork::Identity { bytes: 20_480 });
+        assert!(!j1.in_phases && !j1.needs_rx_credit);
+
+        // TP2 rejects 4-rank Wormhole and 3-rank QTAIL/2wave.
+        assert!(check_world(WorldSize::Tp2, world_op::WORMHOLE_LOW_M_1HOP_AR, 5120, 4, 1).is_none());
+        assert!(check_world(WorldSize::Tp2, world_op::QTAIL_ROOT2_BF16, 1024, 2, 0).is_none());
+        let j2_small = check_world(WorldSize::Tp2, world_op::ALLREDUCE_F32_1HOP, 5120, 4, 0).unwrap();
+        assert!(!j2_small.needs_rx_credit); // lockstep decode skips phase_ready_flag RTT!
+        let j2_bulk = check_world(WorldSize::Tp2, world_op::ALLGATHER_BYTES_1HOP, ONE_PHASE + 16, 1, 0).unwrap();
+        assert!(j2_bulk.needs_rx_credit && j2_bulk.in_phases);
+
+        // TP3 accepts MESH3_2WAVE and QTAIL_ROOT2, rejects TP4 Wormhole, enforces RX credit.
+        assert!(check_world(WorldSize::Tp3, world_op::WORMHOLE_2WAVE_RS_F32_AG_BF16, 5120 * 16, 4, 16).is_none());
+        let j3_2w = check_world(WorldSize::Tp3, world_op::MESH3_2WAVE_F32_1HOP, 5120 * 24, 4, 24).unwrap();
+        assert_eq!(j3_2w.waves(), 2);
+        assert!(j3_2w.needs_rx_credit);
+        let j3_qt = check_world(WorldSize::Tp3, world_op::QTAIL_ROOT2_BF16, 6 * 512, 2, 0).unwrap();
+        assert!(j3_qt.rank_sends(2) && !j3_qt.rank_sends(0) && !j3_qt.rank_sends(1));
+
+        // TP4 rejects TP3-only ops, accepts TP4 Wormhole.
+        assert!(check_world(WorldSize::Tp4, world_op::QTAIL_ROOT2_BF16, 512, 2, 0).is_none());
+        assert!(check_world(WorldSize::Tp4, world_op::WORMHOLE_LOW_M_1HOP_AR, 5120 * 4, 4, 4).is_some());
+    }
+
+    #[test]
+    fn ring4_paired_rs_uses_only_direct_ring_neighbors() {
+        for me in 0..4u32 {
+            for stage in 0..2u32 {
+                let partner = ring4_paired_rs_stage_partner(me, stage).unwrap();
+                let is_neighbor = (me + 1) % 4 == partner || (partner + 1) % 4 == me;
+                assert!(is_neighbor, "me={me} stage={stage} partner={partner} must be a direct cable neighbor");
+                assert_eq!(ring4_paired_rs_stage_partner(partner, stage), Some(me));
+            }
+        }
+    }
+
+    #[test]
+    fn wr_id_encoding_is_injective() {
+        for slot in 0..3u32 {
+            for seq in [0u64, 1, 2, 42, (1 << 40) + 7, WR_SEQ_MASK] {
+                let id = encode_wr_id(slot, seq).unwrap();
+                assert_eq!(decode_wr_id(id), (slot, seq));
+            }
+        }
+        assert!(encode_wr_id(3, 1).is_none());
+        assert!(encode_wr_id(0, WR_SEQ_MASK + 1).is_none());
+    }
+}

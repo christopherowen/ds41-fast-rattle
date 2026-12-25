@@ -24,6 +24,7 @@ use crate::error::{Error, Result};
 use crate::order::Order;
 use ds41_ring::state::op;
 use mover_ring::rounds;
+use mover_ring::topology::WorldSize;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
@@ -45,18 +46,18 @@ impl What {
         Self { op, count, width }
     }
 
-    fn job(self) -> Option<rounds::Job> {
-        rounds::check(self.op, self.count as u64, self.width, 0)
+    fn job(self, world: WorldSize) -> Option<rounds::WorldJob> {
+        rounds::check_world(world, self.op, self.count as u64, self.width, 0)
     }
 
-    /// Whether both sides first say that they have begun.
-    fn in_phases(self) -> bool {
-        self.job().is_some_and(|job| job.in_phases)
+    /// Whether both sides first say that they have begun (phases or explicit RX credit).
+    fn in_phases(self, world: WorldSize) -> bool {
+        self.job(world).is_some_and(|job| job.in_phases || job.needs_rx_credit)
     }
 
     /// Whether the ring's thread is done with it only when all ranks have begun it. Else it sends the next one at once.
-    fn needs_all(self) -> bool {
-        self.job().is_some_and(|job| job.in_phases || job.has_sum())
+    fn needs_all(self, world: WorldSize) -> bool {
+        self.job(world).is_some_and(|job| job.in_phases || job.needs_rx_credit || job.has_sum())
     }
 
     /// Whether the kernels that take it read this rank's own part where it went out from.
@@ -117,8 +118,9 @@ struct Place {
     readers: Vec<Mark>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Slots {
+    world: WorldSize,
     /// The number of the last operation.
     last: u64,
     /// The last operations, not more than there are slots.
@@ -128,7 +130,23 @@ pub struct Slots {
     places: [Place; BANDS],
 }
 
+impl Default for Slots {
+    fn default() -> Self {
+        Self::for_world(WorldSize::Tp4)
+    }
+}
+
 impl Slots {
+    pub fn for_world(world: WorldSize) -> Self {
+        Self {
+            world,
+            last: 0,
+            sent: VecDeque::new(),
+            readers: Vec::new(),
+            places: std::array::from_fn(|_| Place::default()),
+        }
+    }
+
     fn find(&self, number: u64) -> Option<&Sent> {
         self.sent.iter().find(|sent| sent.number == number)
     }
@@ -183,10 +201,11 @@ impl Slots {
                 old.number,
                 old.what
             );
-            let between =
-                |it: &Sent| it.after.contains(&old.number) && (after.contains(&it.number) || it.what.needs_all());
+            let between = |it: &Sent| {
+                it.after.contains(&old.number) && (after.contains(&it.number) || it.what.needs_all(self.world))
+            };
             crate::check!(
-                what.in_phases() || self.sent.iter().any(between),
+                what.in_phases(self.world) || self.sent.iter().any(between),
                 "operation {number} on the ring, {what}, would come into the slot of operation {}, {}, which another \
                  rank may still read: {name} has waited for nothing that was sent after that was taken",
                 old.number,
@@ -297,6 +316,10 @@ pub struct Watch {
 }
 
 impl Watch {
+    pub fn for_world(world: WorldSize) -> Self {
+        Self { now: RefCell::new(Slots::for_world(world)), before: RefCell::new(None) }
+    }
+
     fn turn_to(&self, recording: Option<u64>) {
         let mut before = self.before.borrow_mut();
         if before.as_ref().map(|(number, _)| *number) != recording {

@@ -1,0 +1,78 @@
+-- Formal proofs of non-aliasing 3-slot rotation, epoch monotonicity, injective 64-bit WR tags,
+-- Round-1/Round-2 buffer disjointness, and causal happens-before slot-reuse safety across TP2/TP3/TP4.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Monotonicity ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tp_collective.specs use
+    Before_in, WR_BASE, asked, asked_next, asks, begins, begun, credit_grant, credit_wait,
+    decode_wr_id, encode_wr_id, ends, has_read, in_phases, in_turn, lands, next_seq,
+    round1_disjoint_round2, sent, slot_of, valid_world, waited
+from RattleGenerated.Prelude use Some
+from std.Bool use Bool, false, true
+from std.Path use refl, subst, ◌≡◌
+
+-- ## 3-Slot Rotation Non-Aliasing
+
+pub slot-in-bounds : (seq : ℕ) → 0 < seq → slot_of seq < 3
+slot-in-bounds seq pos = omega only pos
+
+pub adjacent-slots-distinct : (seq : ℕ) → 0 < seq
+    → (¬ (slot_of seq ≡ slot_of (seq + 1)))
+        × (¬ (slot_of seq ≡ slot_of (seq + 2)))
+        × (¬ (slot_of (seq + 1) ≡ slot_of (seq + 2)))
+adjacent-slots-distinct seq pos =
+    (λ same. omega only (pos, same), λ same. omega only (pos, same), λ same. omega only (pos, same))
+
+pub slot-period-three : (seq : ℕ) → 0 < seq → slot_of (seq + 3) ≡ slot_of seq
+slot-period-three seq pos = omega only pos
+
+-- ## Epoch Monotonicity
+
+pub epoch-strictly-increases : (seq : ℕ) → seq < next_seq seq
+epoch-strictly-increases seq = omega only
+
+-- ## Injective 64-Bit Work-Request Tag Encoding (No Crossed Tags)
+
+pub wr-id-roundtrip : (slot seq id : ℕ) → encode_wr_id slot seq ≡ Some id
+    → ((decode_wr_id id).0 ≡ slot) × ((decode_wr_id id).1 ≡ seq)
+wr-id-roundtrip slot seq id is =
+    let bounds : (slot < 3) × (seq < WR_BASE) × (id ≡ slot * WR_BASE + seq) = grind only is in
+    (omega only bounds, omega only bounds)
+
+pub wr-id-injective : (s1 s2 q1 q2 id : ℕ) → encode_wr_id s1 q1 ≡ Some id → encode_wr_id s2 q2 ≡ Some id
+    → (s1 ≡ s2) × (q1 ≡ q2)
+wr-id-injective s1 s2 q1 q2 id is1 is2 =
+    let b1 : (s1 < 3) × (q1 < WR_BASE) × (id ≡ s1 * WR_BASE + q1) = grind only is1 in
+    let b2 : (s2 < 3) × (q2 < WR_BASE) × (id ≡ s2 * WR_BASE + q2) = grind only is2 in
+    (omega only (b1, b2), omega only (b1, b2))
+
+-- ## Round-1 FP32 (`at >= HALF`) vs Round-2 BF16 (`at + len <= HALF`) Disjointness
+
+pub rounds-disjoint : (r1_len r2_len : ℕ) → r1_len ≤ 6291456 → r2_len ≤ 6291456 → round1_disjoint_round2 r1_len r2_len
+rounds-disjoint r1_len r2_len h1 h2 = (h2, omega only h1)
+
+-- ## Causal Happens-Before: No Unread Peer Partial Is Ever Overwritten Across W in {2, 3, 4}
+
+-- Phased / lockstep path (works for every world >= 2, identical to `rounds/proofs/Order.antt`).
+by-phase : (w : ℕ) (phased : ℕ → Bool) (from to op : ℕ) (kind : Bool) → phased (2 + op) ≡ kind
+    → Before_in w phased (has_read to op) (begins from (1 + (2 + op)))
+by-phase w phased from to op true is =
+    then (asked to op) (then (begun to (2 + op)) (then (in_phases to from (2 + op) is) (in_turn from (2 + op))))
+by-phase w phased from to op false is =
+    then (asked to op) (then (begun to (2 + op)) (then (sent to from (2 + op)) (then (waited to from (2 + op))
+      (then (asked_next from (2 + op) is) (begun from (1 + (2 + op)))))))
+
+-- Explicit RX-credit path for TP3 (`world == 3`): `has_read to op -> rx_credit to from op -> begins from (3 + op) -> lands from to (3 + op)`.
+pub tp3-rx-credit-safe : (phased : ℕ → Bool) (from to op : ℕ)
+    → Before_in 3 phased (has_read to op) (lands from to (3 + op))
+tp3-rx-credit-safe phased from to op =
+    then (credit_grant from to op refl) (then (credit_wait from to op refl) (sent from to (3 + op)))
+
+-- Unified theorem for all multi-rank worlds `w in {2, 3, 4}`!
+pub no-overwrite-unread : (w : ℕ) → valid_world w ≡ true → 1 < w
+    → (phased : ℕ → Bool) (from to op : ℕ) → Before_in w phased (has_read to op) (lands from to (3 + op))
+no-overwrite-unread w _ _ phased from to op =
+    let three : 1 + (2 + op) ≡ 3 + op = omega only in
+    subst (λ op'. Before_in w phased (has_read to op) (lands from to op')) three
+      (then (by-phase w phased from to op (phased (2 + op)) refl) (sent from to (1 + (2 + op))))

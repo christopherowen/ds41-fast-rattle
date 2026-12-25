@@ -10,13 +10,14 @@
 use crate::cables;
 use crate::error::{During, Error, Result};
 use crate::hosts::{Hosts, Pairs};
-use crate::layout::{PEERS, RANKS, SLAB, checksum, fault};
+use crate::layout::{PEERS, RANKS, SLAB, checksum, checksum_for, fault};
 use crate::link::{self, Card, Cards, Gid, Link, PATIENCE, Patience};
 use crate::memory::Memory;
 use crate::rounds::{BOTH_RAILS, ONE_PHASE, partner};
 use crate::serve::{Counts, Cpus, Server, Wires};
 use crate::slab::Slab;
 use crate::sparknet::{self, Host, Writer};
+use crate::topology::{WorldSize, ring_slab_bytes};
 use crate::{check, drive};
 use std::sync::Arc;
 
@@ -39,6 +40,17 @@ impl Sizes {
             checksum: checksum(),
             slab: SLAB as u64,
             both_rails: BOTH_RAILS,
+            one_phase: ONE_PHASE,
+            most: drive::most::SUM,
+        }
+    }
+
+    /// World-aware wire sizes (`TP1..TP4`). Identical to `Sizes::ours()` for TP4 switched.
+    pub fn for_world(world: WorldSize, cables: bool) -> Self {
+        Self {
+            checksum: checksum_for(world),
+            slab: ring_slab_bytes(world) as u64,
+            both_rails: world.default_rsbal_min_bytes(cables),
             one_phase: ONE_PHASE,
             most: drive::most::SUM,
         }
@@ -67,8 +79,15 @@ pub struct Offer {
 impl Offer {
     /// Fails if `me` can't connect with the rank that made this. That rank should have the number `rank`.
     fn suits(&self, me: u32, rank: u32) -> Result<()> {
+        self.suits_world(me, rank, WorldSize::Tp4, &Sizes::ours())
+    }
+
+    /// World-aware offer validation for `world in {2, 3, 4}`.
+    pub fn suits_world(&self, me: u32, rank: u32, world: WorldSize, expected: &Sizes) -> Result<()> {
+        check!(world.uses_ring(), "TP1 does not exchange RDMA offers");
+        check!(world.valid_rank(me) && world.valid_rank(rank) && me != rank, "invalid rank pair ({me}, {rank})");
         check!(self.rank == rank, "this is from rank {}", self.rank);
-        check!(self.sizes == Sizes::ours(), "it was built with other sizes");
+        check!(self.sizes == *expected, "it was built with other sizes");
         check!(self.slab != 0 && self.slab.is_multiple_of(4096), "its slab doesn't start at a page");
         for card in &self.ways[me as usize].cards {
             check!(card.exchange.0 != 0 && card.direct.0 != 0 && card.address != 0, "a queue pair is missing");

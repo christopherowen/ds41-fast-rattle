@@ -1,0 +1,274 @@
+-- Formal specification of unified TP1..TP4 collective determinism, non-aliasing, and fail-closed agreement.
+
+from Prim.Native.Nat use bit_and, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tp_collective.types use World
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## World & Peer Routing (TP1..TP4)
+
+abbrev pub valid_world : (world : ℕ) → Bool
+valid_world world = ltb 0 world && leb world 4
+
+abbrev pub world_num : World → ℕ
+world_num World.Tp1 = 1
+world_num World.Tp2 = 2
+world_num World.Tp3 = 3
+world_num World.Tp4 = 4
+
+abbrev pub world_of : (count : ℕ) → Option World
+world_of count =
+    cond (eqb count 1) (Some World.Tp1)
+      (cond (eqb count 2) (Some World.Tp2)
+      (cond (eqb count 3) (Some World.Tp3)
+      (cond (eqb count 4) (Some World.Tp4) None)))
+
+abbrev pub num_peers : (world : ℕ) → ℕ
+num_peers world = world - 1
+
+abbrev pub tp1_wire_ops : ℕ
+tp1_wire_ops = 0
+
+-- Remote peer rank for local peer index `k < world - 1`.
+abbrev pub peer_rank : (world me k : ℕ) → ℕ
+peer_rank world me k =
+    cond (eqb world 2) (bit_xor me 1)
+      (cond (eqb world 3) ((me + 1 + k) % 3) (bit_xor me (k + 1)))
+
+-- Local RX area index where `me` receives from `peer`.
+abbrev pub peer_index : (world me peer : ℕ) → Option ℕ
+peer_index world me peer =
+    cond (eqb me peer) None
+      (cond (eqb world 2) (Some 0)
+        (cond (eqb world 3) (Some ((peer + 3 - me) % 3 - 1)) (Some (bit_xor me peer - 1))))
+
+-- Remote RX area index on `peer_rank world me k` belonging to `me` (`1 - k` for TP3, `k` for TP2/TP4).
+abbrev pub remote_peer_index : (world k : ℕ) → ℕ
+remote_peer_index world k = cond (eqb world 3) (1 - k) k
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count one (other ∷ rest) = cond (eqb one other) 1 0 + count one rest
+
+-- All ranks whose partial enters `me`'s reduction (self + all peers).
+abbrev pub sources : (world me : ℕ) → List ℕ
+sources world me =
+    cond (eqb world 1) (me ∷ [])
+      (cond (eqb world 2) (me ∷ peer_rank 2 me 0 ∷ [])
+        (cond (eqb world 3) (me ∷ peer_rank 3 me 0 ∷ peer_rank 3 me 1 ∷ [])
+          (me ∷ peer_rank 4 me 0 ∷ peer_rank 4 me 1 ∷ peer_rank 4 me 2 ∷ [])))
+
+-- ## Non-Associative Reduction Tree (Exact IEEE-754 FP32 Rank-Order Determinism)
+
+-- Explicit binary expression tree over rank leaves: captures non-associative FP32 addition exactly.
+pub data Expr : Type 0 where
+  Leaf : (rank : ℕ) → Expr
+  Add : Expr → Expr → Expr
+
+-- Which rank's operand `me` reads from its local TX (None) or peer RX area (Some k).
+abbrev pub operand_from : (world me : ℕ) → Option ℕ → Expr
+operand_from _ me None = Expr.Leaf me
+operand_from world me (Some k) = Expr.Leaf (peer_rank world me k)
+
+abbrev pub operand_at : (world me src : ℕ) → Expr
+operand_at world me src = operand_from world me (peer_index world me src)
+
+-- Canonical parenthesization for `world in {1, 2, 3, 4}`:
+--   W=1: r0
+--   W=2: r0 + r1
+--   W=3: (r0 + r1) + r2
+--   W=4: (r0 + r1) + (r2 + r3)
+abbrev pub canonical_expr : (world : ℕ) → Expr
+canonical_expr world =
+    cond (eqb world 1) (Expr.Leaf 0)
+      (cond (eqb world 2) (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1))
+        (cond (eqb world 3) (Expr.Add (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1)) (Expr.Leaf 2))
+          (Expr.Add (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1)) (Expr.Add (Expr.Leaf 2) (Expr.Leaf 3)))))
+
+-- Reduction expression actually assembled by rank `me` from its local TX + peer RX buffers.
+abbrev pub reduce_expr_at : (world me : ℕ) → Expr
+reduce_expr_at world me =
+    cond (eqb world 1) (operand_at 1 me 0)
+      (cond (eqb world 2) (Expr.Add (operand_at 2 me 0) (operand_at 2 me 1))
+        (cond (eqb world 3)
+          (Expr.Add (Expr.Add (operand_at 3 me 0) (operand_at 3 me 1)) (operand_at 3 me 2))
+          (Expr.Add (Expr.Add (operand_at 4 me 0) (operand_at 4 me 1))
+            (Expr.Add (operand_at 4 me 2) (operand_at 4 me 3)))))
+
+-- TP4 switchless `ring4` relay-free Paired-RS expression assembled at rank `me`:
+-- Stage 1 (cable `me ^ 1`): ranks 0,1 form `Add (Leaf 0) (Leaf 1)`; ranks 2,3 form `Add (Leaf 2) (Leaf 3)`.
+-- Stage 2 (cable `me ^ 3`): combines pair01 on the left and pair23 on the right!
+abbrev pub paired_rs_pair : (me : ℕ) → Expr
+paired_rs_pair me =
+    cond (ltb me 2) (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1)) (Expr.Add (Expr.Leaf 2) (Expr.Leaf 3))
+
+abbrev pub paired_rs_expr : (me : ℕ) → Expr
+paired_rs_expr me =
+    let own = paired_rs_pair me in
+    let cross = paired_rs_pair (bit_xor me 3) in
+    cond (ltb me 2) (Expr.Add own cross) (Expr.Add cross own)
+
+-- ## Per-Rank Partition Coverage
+
+abbrev pub line : (from count : ℕ) → List ℕ
+line _ zero = []
+line from (suc count) = from ∷ line (suc from) count
+
+abbrev pub part_align : (world : ℕ) → ℕ
+part_align world = cond (eqb world 1) 1 (cond (eqb world 2 || eqb world 3) 64 4)
+
+abbrev pub part_base : (world total : ℕ) → ℕ
+part_base world total = (total / world) / part_align world * part_align world
+
+abbrev pub part_offset : (world total rank : ℕ) → ℕ
+part_offset world total rank = cond (eqb world 1) 0 (rank * part_base world total)
+
+abbrev pub part_len : (world total rank : ℕ) → ℕ
+part_len world total rank =
+    cond (eqb world 1) total
+      (cond (eqb (rank + 1) world) (total - rank * part_base world total) (part_base world total))
+
+abbrev pub part_span : (world total rank : ℕ) → List ℕ
+part_span world total rank = line (part_offset world total rank) (part_len world total rank)
+
+abbrev pub all_parts : (world total : ℕ) → List ℕ
+all_parts world total =
+    cond (eqb world 1) (part_span 1 total 0)
+      (cond (eqb world 2) (part_span 2 total 0 ++ part_span 2 total 1)
+        (cond (eqb world 3) (part_span 3 total 0 ++ (part_span 3 total 1 ++ part_span 3 total 2))
+          (part_span 4 total 0 ++ (part_span 4 total 1 ++ (part_span 4 total 2 ++ part_span 4 total 3)))))
+
+-- ## Slot Rotation, Epoch Monotonicity, Tag Injectivity & Causal Non-Aliasing
+
+abbrev pub slot_of : (seq : ℕ) → ℕ
+slot_of seq = (seq - 1) % 3
+
+abbrev pub next_seq : (seq : ℕ) → ℕ
+next_seq seq = seq + 1
+
+abbrev pub seq_gt : (a b : ℕ) → Bool
+seq_gt a b = ltb b a
+
+abbrev pub WR_BASE : ℕ
+WR_BASE = 1152921504606846976
+
+abbrev pub encode_wr_id : (slot seq : ℕ) → Option ℕ
+encode_wr_id slot seq = cond (ltb slot 3 && ltb seq WR_BASE) (Some (slot * WR_BASE + seq)) None
+
+abbrev pub decode_wr_id : (id : ℕ) → ℕ × ℕ
+decode_wr_id id = (id / WR_BASE, id % WR_BASE)
+
+abbrev pub wire_tag_key : (seq phase rail : ℕ) → ℕ × ℕ × ℕ
+wire_tag_key seq phase rail = (seq, phase, rail)
+
+abbrev pub op_is_bulk : (op : ℕ) → Bool
+op_is_bulk op = eqb op 4 || (eqb op 6 || (eqb op 8 || eqb op 9))
+
+abbrev pub op_root : (op : ℕ) → Bool
+op_root op = eqb op 13 || eqb op 14
+
+abbrev pub uses_rx_credit : (world op peer_bytes one_phase : ℕ) → Bool
+uses_rx_credit world op peer_bytes one_phase =
+    cond (eqb world 3) true
+      (cond (eqb world 2) (op_root op || (op_is_bulk op || ltb one_phase peer_bytes))
+        (op_root op || (op_is_bulk op && ltb one_phase peer_bytes)))
+
+-- Round-1 FP32 lands at `[HALF, HALF + r1_len)` and Round-2 BF16 lands at `[0, r2_len)`.
+abbrev pub round1_disjoint_round2 : (r1_len r2_len : ℕ) → Type 0
+round1_disjoint_round2 r1_len r2_len = (r2_len ≤ 6291456) × (6291456 + r1_len ≤ 12582912)
+
+abbrev pub band_fits : (band : ℕ) → Bool
+band_fits band = ltb band 8
+
+-- Events in a multi-rank collective timeline.
+pub data Event : Type 0 where
+  asks : (rank op : ℕ) → Event
+  has_read : (rank op : ℕ) → Event
+  rx_credit : (from to op : ℕ) → Event
+  begins : (rank op : ℕ) → Event
+  ends : (rank op : ℕ) → Event
+  lands : (from to op : ℕ) → Event
+
+-- Causal happens-before order parameterized by `world` and `phased`.
+-- For `world == 3`: explicit RX-credit (`rx_credit`) is emitted after `has_read to op` and required
+-- before `from` begins `3 + op`.
+-- For `world == 2` and `world == 4`: phased ops synchronize at `ends`, and non-phased lockstep ops
+-- require `has_read` before asking `1 + op`, which likewise guarantees `has_read to op < lands from to (3 + op)`.
+pub data Before_in (world : ℕ) (phased : ℕ → Bool) : Event → Event → Type 0 where
+  then : {a b c : Event} → Before_in world phased a b → Before_in world phased b c → Before_in world phased a c
+  asked : (rank op : ℕ) → Before_in world phased (has_read rank op) (asks rank (2 + op))
+  asked_next : (rank op : ℕ) → phased op ≡ false → Before_in world phased (has_read rank op) (asks rank (1 + op))
+  begun : (rank op : ℕ) → Before_in world phased (asks rank op) (begins rank op)
+  sent : (from to op : ℕ) → Before_in world phased (begins from op) (lands from to op)
+  waited : (from to op : ℕ) → Before_in world phased (lands from to op) (has_read to op)
+  begun_first : (rank op : ℕ) → Before_in world phased (begins rank op) (ends rank op)
+  in_turn : (rank op : ℕ) → Before_in world phased (ends rank op) (begins rank (1 + op))
+  in_phases : (one other op : ℕ) → phased op ≡ true → Before_in world phased (begins one op) (ends other op)
+  credit_grant : (from to op : ℕ) → world ≡ 3 → Before_in world phased (has_read to op) (rx_credit to from op)
+  credit_wait : (from to op : ℕ) → world ≡ 3 → Before_in world phased (rx_credit to from op) (begins from (3 + op))
+
+-- ## Fail-Closed Fault Latching, Commit/Rollback, and Startup Capability Agreement
+
+abbrev pub latch_fault : (current code : ℕ) → ℕ
+latch_fault current code = cond (eqb current 0) code current
+
+pub data CommitState : Type 0 where
+  Committed : (epoch : ℕ) → CommitState
+  Aborted : (prev_epoch : ℕ) → CommitState
+
+abbrev pub is_committed : CommitState → Bool
+is_committed (CommitState.Committed _) = true
+is_committed (CommitState.Aborted _) = false
+
+abbrev pub epoch_of : CommitState → ℕ
+epoch_of (CommitState.Committed e) = e
+epoch_of (CommitState.Aborted e) = e
+
+abbrev pub collective_step : (fault : ℕ) → (all_arrived seq_matched : Bool) → (prev_epoch seq : ℕ) → CommitState
+collective_step fault all_arrived seq_matched prev_epoch seq =
+    cond (eqb fault 0 && (all_arrived && seq_matched))
+      (CommitState.Committed seq)
+      (CommitState.Aborted prev_epoch)
+
+abbrev pub VALID_MASK : ℕ
+VALID_MASK = 1048575
+
+abbrev pub RING_DIRECT : ℕ
+RING_DIRECT = 1
+
+abbrev pub RING_ZERO_COPY : ℕ
+RING_ZERO_COPY = 128
+
+abbrev pub RING_PREFILL_RS : ℕ
+RING_PREFILL_RS = 256
+
+abbrev pub WORMHOLE_ROCE : ℕ
+WORMHOLE_ROCE = 4096
+
+abbrev pub close_ring_deps : (flags max_elems : ℕ) → ℕ × ℕ
+close_ring_deps flags max_elems =
+    let off = eqb (bit_and flags RING_DIRECT) 0 || eqb max_elems 0 in
+    let f1 = cond off (bit_and flags (VALID_MASK - RING_DIRECT - RING_ZERO_COPY - RING_PREFILL_RS - WORMHOLE_ROCE)) flags in
+    let m1 = cond off 0 max_elems in
+    let f2 = cond (eqb (bit_and f1 RING_ZERO_COPY) 0) (bit_and f1 (VALID_MASK - WORMHOLE_ROCE)) f1 in
+    (f2, m1)
+
+abbrev pub agree_caps : (magic_ok world_ok checksum_ok : Bool) → (flags_a flags_b max_a max_b thresh_a thresh_b : ℕ)
+    → Option (ℕ × ℕ × ℕ)
+agree_caps magic_ok world_ok checksum_ok flags_a flags_b max_a max_b thresh_a thresh_b =
+    let ok = magic_ok && (world_ok && (checksum_ok && (leb flags_a VALID_MASK && leb flags_b VALID_MASK))) in
+    let (f, m) = close_ring_deps (bit_and flags_a flags_b) (min max_a max_b) in
+    cond ok (Some (f, m, max thresh_a thresh_b)) None
+
+pub record Caps : Type 0 where
+  pub flags : ℕ
+  pub max_elems : ℕ
+  pub thresh : ℕ
+
+pub record Agreed : Type 0 where
+  pub flags : ℕ
+  pub max_elems : ℕ
+  pub thresh : ℕ

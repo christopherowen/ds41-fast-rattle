@@ -1,0 +1,120 @@
+-- Connects every `ensures` obligation generated from `tp_collective/src/lib.rt`
+-- directly to the proved theorems in `Determinism`, `Monotonicity`, and `Agreement`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+use Rattle.tp_collective.crate.needs {𝓁} as goal
+from Rattle.tp_collective.crate.proofs.Agreement use
+    agree-bounds, agree-dependency-closed, agree-fail-closed, commits-iff-clean,
+    fail-closed-abort, fault-never-clears, first-fault-sticky
+from Rattle.tp_collective.crate.proofs.Determinism use
+    each-source-once, paired-rs-canonical, parts-cover-all, peer-index-from, peer-rank-in-bounds,
+    peer-rank-not-self, peer-roundtrip, reduce-matches-canonical, reduce-symmetric,
+    remote-involutive, remote-matches, tp1-zero
+from Rattle.tp_collective.crate.proofs.Monotonicity use
+    adjacent-slots-distinct, epoch-strictly-increases, no-overwrite-unread, rounds-disjoint,
+    slot-in-bounds, slot-period-three, wr-id-injective, wr-id-roundtrip
+from std.Bool use false, true
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub num_peers-returns-clause-tp1_zero : goal.num_peers-returns-clause-tp1_zero-goal
+num_peers-returns-clause-tp1_zero it is = subst (λ w. (w - 1 ≡ 0) × (0 ≡ 0)) (sym is) tp1-zero
+
+pub peer_rank-returns-clause-in_bounds : goal.peer_rank-returns-clause-in_bounds-goal
+peer_rank-returns-clause-in_bounds it =
+    peer-rank-in-bounds it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.k it.requires.inside.2
+
+pub peer_rank-returns-clause-not_self : goal.peer_rank-returns-clause-not_self-goal
+peer_rank-returns-clause-not_self it =
+    peer-rank-not-self it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.k it.requires.inside.2
+
+pub peer_rank-returns-clause-roundtrip : goal.peer_rank-returns-clause-roundtrip-goal
+peer_rank-returns-clause-roundtrip it =
+    peer-roundtrip it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.k it.requires.inside.2
+
+pub peer_rank-returns-clause-remote_matches : goal.peer_rank-returns-clause-remote_matches-goal
+peer_rank-returns-clause-remote_matches it =
+    remote-matches it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.k it.requires.inside.2
+
+pub peer_index-returns-clause-from_peer : goal.peer_index-returns-clause-from_peer-goal
+peer_index-returns-clause-from_peer it k is =
+    peer-index-from it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 it.args.peer it.requires.inside.2 k is
+
+pub remote_peer_index-returns-clause-involutive : goal.remote_peer_index-returns-clause-involutive-goal
+remote_peer_index-returns-clause-involutive it =
+    remote-involutive it.args.world it.requires.inside.0 it.args.k it.requires.inside.1
+
+pub canonical_rank_order_ok-returns-clause-exact_tree : goal.canonical_rank_order_ok-returns-clause-exact_tree-goal
+canonical_rank_order_ok-returns-clause-exact_tree it =
+    reduce-matches-canonical it.args.world it.requires.inside.0 it.args.me it.requires.inside.1
+
+pub canonical_rank_order_ok-returns-clause-symmetric : goal.canonical_rank_order_ok-returns-clause-symmetric-goal
+canonical_rank_order_ok-returns-clause-symmetric it other h =
+    reduce-symmetric it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 other h
+
+pub canonical_rank_order_ok-returns-clause-each_source_once : goal.canonical_rank_order_ok-returns-clause-each_source_once-goal
+canonical_rank_order_ok-returns-clause-each_source_once it r h =
+    each-source-once it.args.world it.requires.inside.0 it.args.me it.requires.inside.1 r h
+
+pub canonical_rank_order_ok-returns-clause-paired_rs_exact : goal.canonical_rank_order_ok-returns-clause-paired_rs_exact-goal
+canonical_rank_order_ok-returns-clause-paired_rs_exact it w4 =
+    paired-rs-canonical it.args.me (subst (λ w. it.args.me < w) w4 it.requires.inside.1)
+
+pub partition_share-returns-clause-full_coverage : goal.partition_share-returns-clause-full_coverage-goal
+partition_share-returns-clause-full_coverage it =
+    parts-cover-all it.args.world it.requires.inside.0 it.args.total
+
+pub slot_of-returns-clause-in_bounds : goal.slot_of-returns-clause-in_bounds-goal
+slot_of-returns-clause-in_bounds it = slot-in-bounds it.args.seq it.requires.positive
+
+pub slot_of-returns-clause-adjacent_distinct : goal.slot_of-returns-clause-adjacent_distinct-goal
+slot_of-returns-clause-adjacent_distinct it = adjacent-slots-distinct it.args.seq it.requires.positive
+
+pub slot_of-returns-clause-period_three : goal.slot_of-returns-clause-period_three-goal
+slot_of-returns-clause-period_three it = slot-period-three it.args.seq it.requires.positive
+
+pub next_seq-returns-clause-strictly_greater : goal.next_seq-returns-clause-strictly_greater-goal
+next_seq-returns-clause-strictly_greater it = epoch-strictly-increases it.args.seq
+
+pub encode_wr_id-returns-clause-injective : goal.encode_wr_id-returns-clause-injective-goal
+encode_wr_id-returns-clause-injective it id is = wr-id-roundtrip it.args.slot it.args.seq id is
+
+pub encode_wr_id-returns-clause-no_crossed_tags : goal.encode_wr_id-returns-clause-no_crossed_tags-goal
+encode_wr_id-returns-clause-no_crossed_tags it s1 s2 q1 q2 id is1 is2 = wr-id-injective s1 s2 q1 q2 id is1 is2
+
+pub slot_reuse_safe-returns-clause-no_overwrite_unread : goal.slot_reuse_safe-returns-clause-no_overwrite_unread-goal
+slot_reuse_safe-returns-clause-no_overwrite_unread it =
+    no-overwrite-unread it.args.world it.requires.valid.0 it.requires.valid.1
+
+pub slot_reuse_safe-returns-clause-rounds_disjoint : goal.slot_reuse_safe-returns-clause-rounds_disjoint-goal
+slot_reuse_safe-returns-clause-rounds_disjoint it = rounds-disjoint
+
+pub latch_fault-returns-clause-sticky : goal.latch_fault-returns-clause-sticky-goal
+latch_fault-returns-clause-sticky it = first-fault-sticky it.args.current it.args.code
+
+pub latch_fault-returns-clause-never_clears : goal.latch_fault-returns-clause-never_clears-goal
+latch_fault-returns-clause-never_clears it = fault-never-clears it.args.current it.args.code
+
+pub commit_or_abort-returns-clause-fail_closed : goal.commit_or_abort-returns-clause-fail_closed-goal
+commit_or_abort-returns-clause-fail_closed it =
+    fail-closed-abort it.args.fault it.args.all_arrived it.args.seq_matched it.args.prev_epoch it.args.seq
+
+pub commit_or_abort-returns-clause-commits_iff_clean : goal.commit_or_abort-returns-clause-commits_iff_clean-goal
+commit_or_abort-returns-clause-commits_iff_clean it =
+    commits-iff-clean it.args.fault it.args.all_arrived it.args.seq_matched it.args.prev_epoch it.args.seq
+
+pub agree_pair-returns-clause-fail_closed : goal.agree_pair-returns-clause-fail_closed-goal
+agree_pair-returns-clause-fail_closed it =
+    agree-fail-closed it.args.magic_ok it.args.world_ok it.args.checksum_ok
+      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b
+
+pub agree_pair-returns-clause-agreed_bounds : goal.agree_pair-returns-clause-agreed_bounds-goal
+agree_pair-returns-clause-agreed_bounds it f m t =
+    agree-bounds it.args.magic_ok it.args.world_ok it.args.checksum_ok
+      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b f m t
+
+pub agree_pair-returns-clause-dependency_closed : goal.agree_pair-returns-clause-dependency_closed-goal
+agree_pair-returns-clause-dependency_closed it f m t =
+    agree-dependency-closed it.args.magic_ok it.args.world_ok it.args.checksum_ok
+      it.args.flags_a it.args.flags_b it.args.max_a it.args.max_b it.args.thresh_a it.args.thresh_b f m t

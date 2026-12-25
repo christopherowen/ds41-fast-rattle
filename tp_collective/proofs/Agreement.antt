@@ -1,0 +1,52 @@
+-- Formal proofs of fail-closed startup capability agreement, sticky first-fault latching,
+-- and atomic commit / rollback safety across all ranks.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Agreement ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, max, min, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.tp_collective.specs use
+    CommitState, RING_DIRECT, RING_PREFILL_RS, RING_ZERO_COPY, VALID_MASK, WORMHOLE_ROCE,
+    agree_caps, close_ring_deps, collective_step, epoch_of, is_committed, latch_fault
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.Path use refl, ◌≡◌
+
+-- ## Sticky First-Fault Latching
+
+pub first-fault-sticky : (cur code : ℕ) → 0 < cur → latch_fault cur code ≡ cur
+first-fault-sticky cur code pos = grind only pos
+
+pub fault-never-clears : (cur code : ℕ) → (ltb 0 cur || ltb 0 code) ≡ true → 0 < latch_fault cur code
+fault-never-clears cur code some = grind only some
+
+-- ## Fail-Closed Commit & Atomic Rollback Safety
+
+pub fail-closed-abort : (fault : ℕ) (arrived matched : Bool) (prev seq : ℕ)
+    → (ltb 0 fault || (not arrived || not matched)) ≡ true
+    → (is_committed (collective_step fault arrived matched prev seq) ≡ false)
+        × (epoch_of (collective_step fault arrived matched prev seq) ≡ prev)
+fail-closed-abort fault arrived matched prev seq bad = grind only bad
+
+pub commits-iff-clean : (fault : ℕ) (arrived matched : Bool) (prev seq : ℕ)
+    → is_committed (collective_step fault arrived matched prev seq) ≡ true
+    → (fault ≡ 0) × (arrived ≡ true) × (matched ≡ true) × (epoch_of (collective_step fault arrived matched prev seq) ≡ seq)
+commits-iff-clean fault arrived matched prev seq ok = grind only ok
+
+-- ## Fail-Closed Startup Capability Agreement & Dependency Closure
+
+pub agree-fail-closed : (m_ok w_ok c_ok : Bool) (fa fb ma mb ta tb : ℕ)
+    → (not m_ok || (not w_ok || (not c_ok || (ltb VALID_MASK fa || ltb VALID_MASK fb)))) ≡ true
+    → agree_caps m_ok w_ok c_ok fa fb ma mb ta tb ≡ None
+agree-fail-closed m_ok w_ok c_ok fa fb ma mb ta tb bad = grind only bad
+
+pub agree-bounds : (m_ok w_ok c_ok : Bool) (fa fb ma mb ta tb f m t : ℕ)
+    → agree_caps m_ok w_ok c_ok fa fb ma mb ta tb ≡ Some (f, m, t)
+    → (m ≤ ma) × (m ≤ mb) × (ta ≤ t) × (tb ≤ t) × (f ≤ VALID_MASK)
+agree-bounds m_ok w_ok c_ok fa fb ma mb ta tb f m t is = grind only is
+
+pub agree-dependency-closed : (m_ok w_ok c_ok : Bool) (fa fb ma mb ta tb f m t : ℕ)
+    → agree_caps m_ok w_ok c_ok fa fb ma mb ta tb ≡ Some (f, m, t)
+    → (eqb m 0 || eqb (bit_and f RING_DIRECT) 0) ≡ true
+    → (m ≡ 0) × (bit_and f RING_ZERO_COPY ≡ 0) × (bit_and f WORMHOLE_ROCE ≡ 0)
+agree-dependency-closed m_ok w_ok c_ok fa fb ma mb ta tb f m t is off = grind only (is, off)

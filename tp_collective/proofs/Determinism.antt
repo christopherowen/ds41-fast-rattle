@@ -1,0 +1,193 @@
+-- Formal proofs of rank-order determinism, peer-routing bijection (including TP3 asymmetric 1 - k),
+-- TP4 switchless Paired-RS canonical equivalence, and exact partition coverage across world_size in {1, 2, 3, 4}.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Determinism ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tp_collective.specs use
+    Expr, all_parts, canonical_expr, count, line, num_peers, paired_rs_expr, part_align, part_base,
+    part_len, part_offset, part_span, peer_index, peer_rank, reduce_expr_at, remote_peer_index,
+    sources, tp1_wire_ops, valid_world
+from RattleGenerated.Prelude use None, Some
+from std.Bool use true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Finite-Domain Eliminators
+
+pub fin1 : (P : ℕ → Type 0) → P 0 → (x : ℕ) → x < 1 → P x
+fin1 _ p0 zero _ = p0
+fin1 _ _ (suc _) never = absurd (omega only never)
+
+pub fin2 : (P : ℕ → Type 0) → P 0 → P 1 → (x : ℕ) → x < 2 → P x
+fin2 _ p0 _ zero _ = p0
+fin2 _ _ p1 (suc zero) _ = p1
+fin2 _ _ _ (suc (suc _)) never = absurd (omega only never)
+
+pub fin3 : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → (x : ℕ) → x < 3 → P x
+fin3 _ p0 _ _ zero _ = p0
+fin3 _ _ p1 _ (suc zero) _ = p1
+fin3 _ _ _ p2 (suc (suc zero)) _ = p2
+fin3 _ _ _ _ (suc (suc (suc _))) never = absurd (omega only never)
+
+pub fin4 : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → (x : ℕ) → x < 4 → P x
+fin4 _ p0 _ _ _ zero _ = p0
+fin4 _ _ p1 _ _ (suc zero) _ = p1
+fin4 _ _ _ p2 _ (suc (suc zero)) _ = p2
+fin4 _ _ _ _ p3 (suc (suc (suc zero))) _ = p3
+fin4 _ _ _ _ _ (suc (suc (suc (suc _)))) never = absurd (omega only never)
+
+pub worlds : (P : ℕ → Type 0) → P 1 → P 2 → P 3 → P 4 → (w : ℕ) → valid_world w ≡ true → P w
+worlds _ p1 _ _ _ (suc zero) _ = p1
+worlds _ _ p2 _ _ (suc (suc zero)) _ = p2
+worlds _ _ _ p3 _ (suc (suc (suc zero))) _ = p3
+worlds _ _ _ _ p4 (suc (suc (suc (suc zero)))) _ = p4
+worlds _ _ _ _ _ zero never = absurd (grind only never)
+worlds _ _ _ _ _ (suc (suc (suc (suc (suc _))))) never = absurd (grind only never)
+
+-- ## TP1 Zero-Wire Identity
+
+pub tp1-zero : (num_peers 1 ≡ 0) × (tp1_wire_ops ≡ 0)
+tp1-zero = (refl, refl)
+
+-- ## Peer Routing Bijection & Remote Area Mapping Across W in {1, 2, 3, 4}
+
+pub peer-rank-in-bounds : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
+    → peer_rank w me k < w
+peer-rank-in-bounds = worlds _
+    (λ me _ k never. absurd (omega only never))
+    (fin2 _ (fin1 _ (omega only)) (fin1 _ (omega only)))
+    (fin3 _
+      (fin2 _ (omega only) (omega only))
+      (fin2 _ (omega only) (omega only))
+      (fin2 _ (omega only) (omega only)))
+    (fin4 _
+      (fin3 _ (omega only) (omega only) (omega only))
+      (fin3 _ (omega only) (omega only) (omega only))
+      (fin3 _ (omega only) (omega only) (omega only))
+      (fin3 _ (omega only) (omega only) (omega only)))
+
+pub peer-rank-not-self : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
+    → ¬ (peer_rank w me k ≡ me)
+peer-rank-not-self = worlds _
+    (λ me _ k never. absurd (omega only never))
+    (fin2 _ (fin1 _ (λ same. omega only same)) (fin1 _ (λ same. omega only same)))
+    (fin3 _
+      (fin2 _ (λ same. omega only same) (λ same. omega only same))
+      (fin2 _ (λ same. omega only same) (λ same. omega only same))
+      (fin2 _ (λ same. omega only same) (λ same. omega only same)))
+    (fin4 _
+      (fin3 _ (λ same. omega only same) (λ same. omega only same) (λ same. omega only same))
+      (fin3 _ (λ same. omega only same) (λ same. omega only same) (λ same. omega only same))
+      (fin3 _ (λ same. omega only same) (λ same. omega only same) (λ same. omega only same))
+      (fin3 _ (λ same. omega only same) (λ same. omega only same) (λ same. omega only same)))
+
+pub peer-roundtrip : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
+    → peer_index w me (peer_rank w me k) ≡ Some k
+peer-roundtrip = worlds _
+    (λ _ _ _ never. absurd (omega only never))
+    (fin2 _ (fin1 _ refl) (fin1 _ refl))
+    (fin3 _ (fin2 _ refl refl) (fin2 _ refl refl) (fin2 _ refl refl))
+    (fin4 _ (fin3 _ refl refl refl) (fin3 _ refl refl refl) (fin3 _ refl refl refl) (fin3 _ refl refl refl))
+
+pub remote-matches : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (k : ℕ) → k < num_peers w
+    → peer_rank w (peer_rank w me k) (remote_peer_index w k) ≡ me
+remote-matches = worlds _
+    (λ _ _ _ never. absurd (omega only never))
+    (fin2 _ (fin1 _ refl) (fin1 _ refl))
+    (fin3 _ (fin2 _ refl refl) (fin2 _ refl refl) (fin2 _ refl refl))
+    (fin4 _ (fin3 _ refl refl refl) (fin3 _ refl refl refl) (fin3 _ refl refl refl) (fin3 _ refl refl refl))
+
+pub remote-involutive : (w : ℕ) → valid_world w ≡ true → (k : ℕ) → k < num_peers w
+    → remote_peer_index w (remote_peer_index w k) ≡ k
+remote-involutive = worlds _
+    (λ _ never. absurd (omega only never))
+    (fin1 _ refl)
+    (fin2 _ refl refl)
+    (fin3 _ refl refl refl)
+
+pub peer-index-from : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (peer : ℕ) → peer < w → (k : ℕ)
+    → peer_index w me peer ≡ Some k → (k < num_peers w) × (peer_rank w me k ≡ peer)
+peer-index-from = worlds _
+    (fin1 _ (fin1 _ (λ _ never. absurd (grind only never))))
+    (fin2 _ (fin2 _ (λ _ never. absurd (grind only never)) (λ _ is. grind only is))
+            (fin2 _ (λ _ is. grind only is) (λ _ never. absurd (grind only never))))
+    (fin3 _
+      (fin3 _ (λ _ never. absurd (grind only never)) (λ _ is. grind only is) (λ _ is. grind only is))
+      (fin3 _ (λ _ is. grind only is) (λ _ never. absurd (grind only never)) (λ _ is. grind only is))
+      (fin3 _ (λ _ is. grind only is) (λ _ is. grind only is) (λ _ never. absurd (grind only never))))
+    (fin4 _
+      (fin4 _ (λ _ never. absurd (grind only never)) (λ _ is. grind only is) (λ _ is. grind only is) (λ _ is. grind only is))
+      (fin4 _ (λ _ is. grind only is) (λ _ never. absurd (grind only never)) (λ _ is. grind only is) (λ _ is. grind only is))
+      (fin4 _ (λ _ is. grind only is) (λ _ is. grind only is) (λ _ never. absurd (grind only never)) (λ _ is. grind only is))
+      (fin4 _ (λ _ is. grind only is) (λ _ is. grind only is) (λ _ is. grind only is) (λ _ never. absurd (grind only never))))
+
+-- ## Exact Rank-Order Determinism & Multiplicity-1 Sources
+
+pub reduce-matches-canonical : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w
+    → reduce_expr_at w me ≡ canonical_expr w
+reduce-matches-canonical = worlds _
+    (fin1 _ refl)
+    (fin2 _ refl refl)
+    (fin3 _ refl refl refl)
+    (fin4 _ refl refl refl refl)
+
+pub reduce-symmetric : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (other : ℕ) → other < w
+    → reduce_expr_at w me ≡ reduce_expr_at w other
+reduce-symmetric w valid me h1 other h2 =
+    reduce-matches-canonical w valid me h1 ∙ sym (reduce-matches-canonical w valid other h2)
+
+pub each-source-once : (w : ℕ) → valid_world w ≡ true → (me : ℕ) → me < w → (r : ℕ) → r < w
+    → count r (sources w me) ≡ 1
+each-source-once = worlds _
+    (fin1 _ (fin1 _ refl))
+    (fin2 _ (fin2 _ refl refl) (fin2 _ refl refl))
+    (fin3 _ (fin3 _ refl refl refl) (fin3 _ refl refl refl) (fin3 _ refl refl refl))
+    (fin4 _
+      (fin4 _ refl refl refl refl)
+      (fin4 _ refl refl refl refl)
+      (fin4 _ refl refl refl refl)
+      (fin4 _ refl refl refl refl))
+
+-- TP4 switchless `ring4` relay-free Paired-RS computes the EXACT same parenthesized FP32 tree!
+pub paired-rs-canonical : (me : ℕ) → me < 4 → paired_rs_expr me ≡ canonical_expr 4
+paired-rs-canonical = fin4 _ refl refl refl refl
+
+-- ## Exact Lossless Partition Coverage Across W in {1, 2, 3, 4}
+
+line-on : (from some more : ℕ) → line from some ++ line (from + some) more ≡ line from (some + more)
+line-on from zero more = grind only
+line-on from (suc some) more =
+    let left : suc from + some ≡ from + suc some = omega only in
+    let longer : suc (some + more) ≡ suc some + more = omega only in
+    ap (λ rest. from ∷ rest) (sym (ap (λ a. line (suc from) some ++ line a more) left) ∙ line-on (suc from) some more)
+      ∙ ap (line from) longer
+
+joined : (from some next more all : ℕ) → next ≡ from + some → all ≡ some + more
+    → line from some ++ line next more ≡ line from all
+joined from some next more all is whole =
+    ap (λ a. line from some ++ line a more) is ∙ line-on from some more ∙ sym (ap (line from) whole)
+
+pub parts-cover-all : (w : ℕ) → valid_world w ≡ true → (total : ℕ) → all_parts w total ≡ line 0 total
+parts-cover-all = worlds _
+    (λ total. refl)
+    (λ total.
+      let b = part_base 2 total in
+      let bound : 2 * b ≤ total = omega only in
+      joined 0 b (1 * b) (total - 1 * b) total (omega only) (omega only bound))
+    (λ total.
+      let b = part_base 3 total in
+      let bound : 3 * b ≤ total = omega only in
+      ap (λ rest. line (0 * b) b ++ rest)
+        (joined (1 * b) b (2 * b) (total - 2 * b) (total - b) (omega only) (omega only bound))
+        ∙ joined (0 * b) b (1 * b) (total - b) total (omega only) (omega only bound)
+        ∙ ap (λ from. line from total) (omega only))
+    (λ total.
+      let b = part_base 4 total in
+      let bound : 4 * b ≤ total = omega only in
+      ap (λ rest. line (0 * b) b ++ (line (1 * b) b ++ rest))
+        (joined (2 * b) b (3 * b) (total - 3 * b) (total - 2 * b) (omega only) (omega only bound))
+        ∙ ap (λ rest. line (0 * b) b ++ rest)
+            (joined (1 * b) b (2 * b) (total - 2 * b) (total - b) (omega only) (omega only bound))
+        ∙ joined (0 * b) b (1 * b) (total - b) total (omega only) (omega only bound)
+        ∙ ap (λ from. line from total) (omega only))

@@ -1,5 +1,6 @@
 //! Adds up the parts of four ranks and rounds the sums to BF16: `ds41_ring_add4_f32_to_bf16_rn` and `RsagPool`.
 
+use crate::topology::{WorldSize, canonical_sum_bf16, canonical_sum_f32};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex};
@@ -30,6 +31,77 @@ fn add(parts: [f32; 4]) -> u16 {
     let bits = sum.to_bits();
     let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
     if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
+/// Canonical rank-ordered FP32 sum across `world in {1, 2, 3, 4}`, matching `ds41_ring_add_ranks_f32_to_bf16_rn`:
+/// - `TP1`: `r0`
+/// - `TP2`: `r0 + r1`
+/// - `TP3`: `(r0 + r1) + r2`
+/// - `TP4`: `(r0 + r1) + (r2 + r3)`
+pub fn add_world_f32_slice(world: WorldSize, parts: &[&[f32]], out: &mut [f32]) {
+    let w = world.as_usize();
+    assert!(parts.len() == w, "expected {w} rank slices, got {}", parts.len());
+    let n = out.len();
+    for p in parts {
+        assert!(p.len() >= n, "rank slice too short: {} < {n}", p.len());
+    }
+    match world {
+        WorldSize::Tp1 => out.copy_from_slice(&parts[0][..n]),
+        WorldSize::Tp2 => {
+            let (r0, r1) = (parts[0], parts[1]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp2, &[r0[i], r1[i]]);
+            }
+        }
+        WorldSize::Tp3 => {
+            let (r0, r1, r2) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp3, &[r0[i], r1[i], r2[i]]);
+            }
+        }
+        WorldSize::Tp4 => {
+            let (r0, r1, r2, r3) = (parts[0], parts[1], parts[2], parts[3]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp4, &[r0[i], r1[i], r2[i], r3[i]]);
+            }
+        }
+    }
+}
+
+/// Canonical rank-ordered FP32 sum -> single RNE BF16 pack across `world in {1, 2, 3, 4}`.
+pub fn add_world_bf16_slice(world: WorldSize, parts: &[&[f32]], out: &mut [u16]) {
+    let w = world.as_usize();
+    assert!(parts.len() == w, "expected {w} rank slices, got {}", parts.len());
+    let n = out.len();
+    for p in parts {
+        assert!(p.len() >= n, "rank slice too short: {} < {n}", p.len());
+    }
+    match world {
+        WorldSize::Tp1 => {
+            let r0 = parts[0];
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp1, &[r0[i]]);
+            }
+        }
+        WorldSize::Tp2 => {
+            let (r0, r1) = (parts[0], parts[1]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp2, &[r0[i], r1[i]]);
+            }
+        }
+        WorldSize::Tp3 => {
+            let (r0, r1, r2) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp3, &[r0[i], r1[i], r2[i]]);
+            }
+        }
+        WorldSize::Tp4 => {
+            let (r0, r1, r2, r3) = (parts[0], parts[1], parts[2], parts[3]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp4, &[r0[i], r1[i], r2[i], r3[i]]);
+            }
+        }
+    }
 }
 
 /// Adds up numbers `from..to` of a sum.

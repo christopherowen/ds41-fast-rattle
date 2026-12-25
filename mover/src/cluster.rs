@@ -17,6 +17,9 @@ mod launches;
 mod moves;
 mod slots;
 mod sums;
+pub mod topology;
+pub mod tp2_direct;
+pub mod tp3_ring;
 
 use crate::cards::{Answer, Order};
 use crate::check;
@@ -25,7 +28,10 @@ use crate::error::{Error, Result};
 use crate::kernels::Kernels;
 use crate::memory::{Read, Write};
 use crate::model::{HIDDEN, RANKS};
-use crate::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Way};
+use crate::ring::{
+    Band, CollectiveCapabilities, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, TransportMode, Way,
+    WorldSize,
+};
 use crate::slab;
 use ahead::Ahead;
 use ds41_ring::state::{BALANCE, op};
@@ -44,6 +50,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Acquire;
+use topology::WorldTopology;
+use tp2_direct::Tp2Hooks;
 
 /// `kRingFlagInlineHint`, which only the CPU looks at.
 const INLINE_HINT: u32 = 1 << 2;
@@ -79,6 +87,8 @@ impl Stage {
 
 pub struct Cluster {
     rank: u32,
+    topology: WorldTopology,
+    tp2_hooks: Tp2Hooks,
     device: Device,
     kernels: Rc<Kernels>,
     memory: Memory,
@@ -91,19 +101,33 @@ pub struct Cluster {
 }
 
 impl Cluster {
-    /// Makes the memory. Nothing can be sent before `meet` has connected the ranks.
+    /// Makes the memory for a 4-rank cluster (default TP4). Nothing can be sent before `meet` connects the ranks.
     pub fn new(device: &Device, kernels: &Rc<Kernels>, rank: u32) -> Result<Self> {
+        Self::for_mode(device, kernels, TransportMode::SwitchedTp4, rank)
+    }
+
+    /// Makes the memory for any ring topology (`TP2`, `TP3`, or `TP4`).
+    /// For `TP1`, use `crate::ring::LocalIdentity` directly (zero slab allocation, zero RDMA).
+    pub fn for_mode(device: &Device, kernels: &Rc<Kernels>, mode: TransportMode, rank: u32) -> Result<Self> {
+        let topology = WorldTopology::new(mode, rank)?;
+        check!(topology.world.uses_ring(), "TP1 uses LocalIdentity without a Cluster ring slab");
         let (slab, open) = slab::slab(device, rank)?;
         let state = slab::state(device, &slab, rank)?;
+        let mut tp2_hooks = Tp2Hooks::default();
+        if let TransportMode::DirectPair { quad_rail } = mode {
+            tp2_hooks.quad_rail = quad_rail;
+        }
         Ok(Self {
             rank,
+            topology,
+            tp2_hooks,
             device: device.clone(),
             kernels: Rc::clone(kernels),
             memory: Memory::new(device, open, state)?,
             slab,
             stage: RefCell::new(Stage::Closed),
             ahead: Ahead::new(device)?,
-            watch: Rc::default(),
+            watch: Rc::new(Watch::for_world(topology.world)),
             waits: Cell::new(false),
         })
     }
@@ -185,6 +209,18 @@ impl Cluster {
 }
 
 impl Ring for Cluster {
+    fn capabilities(&self) -> CollectiveCapabilities {
+        self.topology.capabilities()
+    }
+
+    fn world_size(&self) -> u8 {
+        self.topology.world.as_u8()
+    }
+
+    fn rank(&self) -> u32 {
+        self.rank
+    }
+
     fn meet(&self, order: Order) -> Result<Answer> {
         // After an error it has ended: nobody tries again.
         let before = self.stage.replace(Stage::Ended);
@@ -249,8 +285,17 @@ impl Ring for Cluster {
 
     fn way(&self, values: usize) -> Result<Way> {
         check!(0 < values && values <= MOST_ROWS * HIDDEN, "a sum of {values} numbers");
-        let op = if values >= SCATTER_FROM { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
-        Ok(Way { op, flags: self.flags()? })
+        let ring_op = match self.topology.world {
+            WorldSize::Tp4 => {
+                if values >= SCATTER_FROM {
+                    op::SCATTER_THEN_GATHER
+                } else {
+                    op::SUM_FLOATS
+                }
+            }
+            _ => self.topology.select_sum_op(values, values, true, true),
+        };
+        Ok(Way { op: ring_op, flags: self.flags()? })
     }
 
     fn flags(&self) -> Result<u32> {
@@ -258,7 +303,12 @@ impl Ring for Cluster {
     }
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
-        self.together(|| self.add_up(on, values, meanwhile))
+        self.together(|| match self.topology.world {
+            WorldSize::Tp1 => meanwhile.map_or(Ok(()), |run| run(on)),
+            WorldSize::Tp2 => self.add_up_tp2(on, values, meanwhile, self.tp2_hooks),
+            WorldSize::Tp3 => self.add_up_tp3(on, values, meanwhile, false),
+            WorldSize::Tp4 => self.add_up(on, values, meanwhile),
+        })
     }
 
     fn sum_placed(
