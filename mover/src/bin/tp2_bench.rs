@@ -45,6 +45,8 @@ struct Args {
     tp3_switched: bool,
     prefill_len: usize,
     decode_steps: usize,
+    warmup_steps: usize,
+    verify_golden: bool,
     max_rows: u32,
     pages: u32,
     slab: u32,
@@ -68,6 +70,8 @@ impl Args {
         let mut tp3_switched = false;
         let mut prefill_len: usize = 128;
         let mut decode_steps: usize = 64;
+        let mut warmup_steps: usize = 0;
+        let mut verify_golden = false;
         let mut max_rows: u32 = 4096;
         let mut pages: u32 = 512;
         let mut slab: u32 = 64;
@@ -94,6 +98,8 @@ impl Args {
                 "--tp3-switched" => tp3_switched = true,
                 "--prefill-len" => prefill_len = parse_num("--prefill-len", &next("--prefill-len", &mut it)?)?,
                 "--decode-steps" => decode_steps = parse_num("--decode-steps", &next("--decode-steps", &mut it)?)?,
+                "--warmup-steps" => warmup_steps = parse_num("--warmup-steps", &next("--warmup-steps", &mut it)?)?,
+                "--verify-golden" => verify_golden = true,
                 "--max-rows" => max_rows = parse_num("--max-rows", &next("--max-rows", &mut it)?)?,
                 "--pages" => pages = parse_num("--pages", &next("--pages", &mut it)?)?,
                 "--slab" => slab = parse_num("--slab", &next("--slab", &mut it)?)?,
@@ -142,6 +148,8 @@ impl Args {
             tp3_switched,
             prefill_len,
             decode_steps,
+            warmup_steps,
+            verify_golden,
             max_rows,
             pages,
             slab,
@@ -354,6 +362,15 @@ impl PageAlloc {
     }
 }
 
+/// Golden greedy full-Engram TP2 sequence for `"The capital of France is"`
+/// (`[0, 671, 6102, 294, 8760, 344]`, verified live on Odin + Mimir at `cfecdf0d`):
+/// `" Paris. In the course of history, the French capital has been the unique centre of the country's political, economic and cultural life for a long time. Paris is"`
+const GOLDEN_FRANCE_PROMPT: [u32; 6] = [0, 671, 6102, 294, 8760, 344];
+const GOLDEN_FRANCE_TOKENS: [u32; 33] = [
+    11111, 16, 660, 270, 3584, 294, 3980, 14, 270, 7213, 6102, 769, 1047, 270, 5463, 14092, 294, 270, 3924, 734, 5218,
+    14, 5389, 305, 7267, 1988, 362, 260, 1606, 1014, 16, 11111, 344,
+];
+
 fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xBF58_476D_1CE4_E5B9;
     let mut out = Vec::with_capacity(len);
@@ -440,8 +457,13 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let prompt = args.prompt_tokens.clone().unwrap_or_else(|| seeded_prompt(args.seed, args.prefill_len));
-    let total_tokens = prompt.len() + args.decode_steps + 2;
+    let prompt = if args.verify_golden && args.prompt_tokens.is_none() {
+        GOLDEN_FRANCE_PROMPT.to_vec()
+    } else {
+        args.prompt_tokens.clone().unwrap_or_else(|| seeded_prompt(args.seed, args.prefill_len))
+    };
+    let total_decode = args.warmup_steps + args.decode_steps;
+    let total_tokens = prompt.len() + total_decode + 2;
     let mut page_alloc = PageAlloc::new(args.pages);
     page_alloc.ensure_for_tokens(total_tokens)?;
     let slabs_needed = page_alloc.pages_used().div_ceil(args.slab).max(1);
@@ -503,8 +525,14 @@ fn run() -> Result<()> {
     let mut pos = prompt.len() as u32;
 
     ctrl.barrier(300)?;
-    let t_decode = Instant::now();
-    for step in 0..args.decode_steps {
+    let mut step_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
+    let mut t_decode = Instant::now();
+    for step in 0..total_decode {
+        if step == args.warmup_steps {
+            ctrl.barrier(350)?;
+            t_decode = Instant::now();
+        }
+        let t_step = Instant::now();
         alloc.ensure_for_tokens(pos as usize + 1)?;
         let decode_work = Work {
             copies: Vec::new(),
@@ -538,6 +566,9 @@ fn run() -> Result<()> {
         } else {
             ctrl.broadcast_u32(0)?
         };
+        if step >= args.warmup_steps {
+            step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
+        }
         generated.push(cur_tok);
         pos += 1;
     }
@@ -550,18 +581,42 @@ fn run() -> Result<()> {
     if args.rank == 0 {
         let prefill_tok_s = prompt.len() as f64 / prefill_secs.max(1e-9);
         let decode_tok_s = args.decode_steps as f64 / decode_secs.max(1e-9);
+        let (p50_ms, mean_ms, min_ms, max_ms) = if step_ms.is_empty() {
+            (0.0, 0.0, 0.0, 0.0)
+        } else {
+            let mut sorted = step_ms.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let mean = step_ms.iter().sum::<f64>() / step_ms.len() as f64;
+            (sorted[sorted.len() / 2], mean, sorted[0], *sorted.last().unwrap())
+        };
         println!(
             "BENCH_RESULT world_size={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             decode_steps={} decode_s={:.4} decode_tok_s={:.2} tokens={:?}",
+             warmup_steps={} decode_steps={} decode_s={:.4} decode_tok_s={:.2} \
+             step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} tokens={:?}",
             args.world_size,
             prompt.len(),
             prefill_secs,
             prefill_tok_s,
+            args.warmup_steps,
             args.decode_steps,
             decode_secs,
             decode_tok_s,
+            p50_ms,
+            mean_ms,
+            min_ms,
+            max_ms,
             generated
         );
+        if args.verify_golden {
+            let check_len = generated.len().min(GOLDEN_FRANCE_TOKENS.len());
+            check!(
+                generated[..check_len] == GOLDEN_FRANCE_TOKENS[..check_len],
+                "GOLDEN MISMATCH! expected {:?}, got {:?}",
+                &GOLDEN_FRANCE_TOKENS[..check_len],
+                &generated[..check_len]
+            );
+            println!("GOLDEN_EXACT PASS ({check_len}/{} tokens bit-exact)", GOLDEN_FRANCE_TOKENS.len());
+        }
     }
     Ok(())
 }
