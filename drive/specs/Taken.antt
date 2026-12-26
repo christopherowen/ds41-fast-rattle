@@ -1,29 +1,40 @@
--- `stage` takes the order that goes out next. For some orders that isn't proved yet (`Unsure` in `begin/specs/Settled.antt`).
--- Start at `Taken_so`.
+-- `stage` and `shown` take the order that goes out next. For some orders that isn't proved yet (`Unsure` in
+-- `begin/specs/Settled.antt`). Start at `Taken_so`.
 
 from Prim.Native.Nat use ◌<◌
 from Rattle.begin.specs.Settled use Gets_out
 from Rattle.drive.types use Doing, Sent
 from Rattle.orders.types use Order
+from Rattle.shown.specs use no_shares, only
+from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use ⊤
+from std.Bool use true
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
+-- The mover doesn't draft for a slot that has a picture to come.
+abbrev pub Shows : Order → Shown → Type 0
+Shows (Order.Draft _ slots) shown = no_shares (only (λ one. one.slot) slots) shown.places ≡ true
+Shows _ _ = ⊤
+
+abbrev pub Both_take : Order → Stage → Shown → Type 0
+Both_take order stage shown = Gets_out order stage × Shows order shown
+
 -- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, but no order waits
 -- like this then.
-abbrev pub If_held : Stage → (held : Option Order) → Type 0
-If_held _ none = ⊤
-If_held stage (some order) = Gets_out order stage
+abbrev pub If_held : Stage → Shown → (held : Option Order) → Type 0
+If_held _ _ none = ⊤
+If_held stage shown (some order) = Both_take order stage shown
 
-abbrev pub Held_taken : Sent → Stage → (held : Option Order) → Type 0
-Held_taken Sent.Map _ held = held ≡ none
-Held_taken _ stage held = If_held stage held
+abbrev pub Held_taken : Sent → Stage → Shown → (held : Option Order) → Type 0
+Held_taken Sent.Map _ _ held = held ≡ none
+Held_taken _ stage shown held = If_held stage shown held
 
 -- The mover only knows which experts a turn had while that is the last thing it did.
 abbrev pub Can_ask : Doing → Stage → Type 0
 Can_ask (Doing.Asks _ _ _ _ _) stage = 0 < stage.routed
 Can_ask _ _ = ⊤
 
-abbrev pub Taken_so : Doing → Sent → Stage → (held : Option Order) → Type 0
-Taken_so doing sent stage held = Held_taken sent stage held × Can_ask doing stage
+abbrev pub Taken_so : Doing → Sent → Stage → Shown → (held : Option Order) → Type 0
+Taken_so doing sent stage shown held = Held_taken sent stage shown held × Can_ask doing stage

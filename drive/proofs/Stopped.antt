@@ -2,19 +2,21 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Stopped {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
 from Rattle.admit.specs.Memory use Evicted
 from Rattle.begin.specs use Stopped, Stops_some
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use beside-then, untouched-same, untouched-then
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Limits use Heard, sessions_in
+from Rattle.drive.types use books-Books as Books
 from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some
-from native.List use drop, get_elem?, get_or
+from native.List use drop, get_elem?, get_or, length
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], append-nil, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -96,6 +98,20 @@ evicted {is = true} {slot = slot} {before = before} {after = after} _ did nobody
     (record { text = ap (λ texts. get_or texts slot []) texts; left = inr (empty, job) }, beside)
 evicted {is = false} {slot = slot} {before = before} same _ _ _ beside =
     (subst (λ (stepper : Stepper). Stopped slot before.inner.engine stepper.inner.engine) (sym (same refl)) nothing-stopped, beside)
+
+none-there : {A : Type 0} (all : List A) → length all < 1 → all ≡ []
+none-there [] _ = refl
+none-there (_ ∷ rest) few = absurd (grind only few)
+
+-- Nobody has an answer, so there is no news.
+pub books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9 : goal.books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9-goal
+books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9 it _ =
+    let old = it.args.self.old in
+    let words = old.forms.vocabulary.words in
+    ([], it.end-told ∙ sym (append-nil it.args.told.old),
+      subst (λ answers. Heard words old.forms.vocabulary.end (sessions_in old.forms.all) (sessions_in it.args.self.new.forms.all) answers [])
+        (sym (none-there it.args.answers.now it.if-len-ge1.is))
+        (refl, λ id. ap (λ (books : Books). sessions_in books.forms.all id) it.end-self))
 
 pub books-impl-Books-tell-returns-clause-stops : goal.books-impl-Books-tell-returns-clause-stops-goal
 books-impl-Books-tell-returns-clause-stops it =

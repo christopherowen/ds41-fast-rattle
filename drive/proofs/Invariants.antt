@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
+from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.types use Sent
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
@@ -340,7 +341,9 @@ flying-copy_parts = record { loop-part = λ now. now.all ++ now.part-iterator �
 
 abbrev pub writing-writers {𝓁} : given.writing-writers-given {𝓁, _}
 writing-writers = record {
-  loop-slot = λ now. (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count) × (length now.all ≤ now.slot);
+  loop-slot = λ now.
+      (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count) × (length now.all ≤ now.slot)
+        × All_write now.engine.now now.stage.now now.shown.now now.all;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 

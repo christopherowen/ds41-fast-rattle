@@ -11,6 +11,7 @@ pub mod Branching
 pub mod Choosing
 pub mod Cuts
 pub mod Departing
+pub mod Drafting
 pub mod Ending
 pub mod Fitting
 pub mod Flying
@@ -39,7 +40,9 @@ pub mod Turned
 pub mod Turning
 pub mod Waits
 pub mod Wants
+pub mod Writing
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from native.List use get_elem?-eq-get_or, get_or-eq_default
 from std.List use append-nil, append_assoc
-pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default, wait-in-both)

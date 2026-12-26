@@ -12,7 +12,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Preparing {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Agrees use Agrees
-from Rattle.begin.specs.Lemmas.Told use told-both, told-neutral, told-none
+from Rattle.begin.specs.Lemmas.Told use neutral-waits, told-both, told-neutral, told-none
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use All_neutral, Told
 from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, nothing-counted, nothing-said, tidy-matches
@@ -25,6 +25,8 @@ from Rattle.drive.specs use Whole, unmaps
 from Rattle.drive.specs.Matches use Counted, Matches, Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.types use books-Books as Books
 from Rattle.guesses.specs use Right
+from Rattle.orders.specs use All_wait
+from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order
 from Rattle.serve.types use Engine
 from Rattle.stage.types use Stage
@@ -103,14 +105,14 @@ pub books-impl-Books-prepare-loop-self-init : goal.books-impl-Books-prepare-loop
 books-impl-Books-prepare-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.requires.size, it.requires.knows, refl,
       nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl)
 
 pub books-impl-Books-prepare-loop-self-preserved : goal.books-impl-Books-prepare-loop-self-preserved-goal
 books-impl-Books-prepare-loop-self-preserved it =
     let whole = it.ranges-returned-self.self-invariant in
     let (_, _, _, settings, says, slabs) = it.loop-self.invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known), it.end_one.ensures.size, it.end_one.ensures.knows,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.end_one.ensures.size, it.end_one.ensures.knows,
       it.end_one.ensures.same ∙ settings,
       counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says,
       same-then it.args.self.old it.loop-self.self it.borrow-end_one.new slabs it.end_one.ensures.slabs)
@@ -125,7 +127,7 @@ books-impl-Books-prepare-loop-self-2-init it =
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
           (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties) in
     let three = agreed-then stage old it.borrow-tidy.new it.borrow-go_on-2.new two it.go_on.ensures.says in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known), whole.right, whole.some, it.admit.ensures.size,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some, it.admit.ensures.size,
       it.admit.ensures.knows, it.admit.ensures.same ∙ it.go_on.ensures.same ∙ it.tidy.ensures.same ∙ settings,
       agreed-then stage old it.borrow-go_on-2.new it.borrow-admit-2.new three it.admit.ensures.says,
       may-waits old it.borrow-admit-2.new
@@ -215,10 +217,13 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     keeps = elim it.match-pictures.branch [
       | inl way ↦
           let whole = it.ranges-returned-self-4.self-invariant in
-          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known), whole.right, whole.some)
+          let order = way.in-Order.field-0 in
+          let waits = subst All_wait (sym way.push.ensures.value) (wait-in-both it.borrow-pictures.new.orders [ order ] whole.waits
+              (neutral-waits order (it.pictures.ensures.neutral order way.in-Order.is), tt)) in
+          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known, waits), whole.right, whole.some)
       | inr way ↦
           let whole = way.ranges-if-len-eq0-in-Refuse.self-invariant in
-          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known), whole.right, whole.some)
+          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some)
     ]
 
     old : Books

@@ -84,6 +84,8 @@ and `heads` for how many the mover gives chances.
    sampling, how many tokens may still come, whether it may draft now, and its whole text. `held` is how many requests
    the engine has, also those that wait: with one, its own rules decide, and with up to two, text may follow the
    drafter's tokens. `free` says that a slot that writes alone may have a branch. If there is an order, the mover gets it.
+   Only slots that may draft are in it (`ensures able`), each with a depth above zero and within its room, so the mover
+   never refuses it (`drive/proofs/Drafting.antt`).
 2. `heard(answer)` with the answer to that order. If it is false, no slot has drafts. Then `follow()`: if it has an
    order, `followed(answer)` gets the answer.
 3. `ready(writers)` has the drafts of each slot number, whenever the pass runs. It may be asked more than once, and

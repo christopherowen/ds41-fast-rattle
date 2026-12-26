@@ -1,0 +1,39 @@
+-- The drafter only works for a request that can take what it makes, and never for nothing.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Works ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.drafts.specs use Works, lesser, room_of, source_of, the_copy, uncopied
+from Rattle.drafts.types use Request, Source
+from Rattle.habits.specs use choose
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+
+pub either : {places : ℕ} {request : Request} (a : Bool) {one two : Source} → Works places request one → Works places request two
+    → Works places request (cond a one two)
+either true one _ = one
+either false _ two = two
+
+pub or-nothing : {places : ℕ} {request : Request} (a : Bool) {some : Source} → (a ≡ false → Works places request some)
+    → Works places request (cond a Source.Nothing some)
+or-nothing true _ = tt
+or-nothing false works = works refl
+
+pub source-works : (places depth most : ℕ) (request : Request) → depth ≤ room_of places request
+    → Works places request (source_of depth most request)
+source-works places depth most request room =
+    let copy = the_copy most request in
+    let count = choose request.copying copy.count most request.at in
+    or-nothing {places = places} {request = request} (eqb depth 0) (λ some.
+      either {places = places} {request = request} (eqb count 0)
+        {one = uncopied depth request}
+        {two = Source.Copy (record { from = copy.from; count = count; matched = copy.matched; })}
+        (made (lesser (length request.certain) depth) (grind only some)) tt)
+  where
+    made : (certain : ℕ) → 0 < depth
+        → Works places request (cond (ltb certain 4) (Source.Drafter depth) (Source.Table certain))
+    made certain some = either {places = places} {request = request} (ltb certain 4)
+      {one = Source.Drafter depth} {two = Source.Table certain} (some, room) tt

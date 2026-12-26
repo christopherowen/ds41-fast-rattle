@@ -8,11 +8,12 @@ from Rattle.copies.types use Copy
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.chances.types use Heat
 from Rattle.drafts.specs use
-    All_there, Each_few, Each_most, Inside, Whole, added, all_chances, block, chances_for, chances_from, count_of,
+    All_there, All_work, Each_few, Each_most, Inside, Whole, Works, added, all_chances, block, chances_for, chances_from, count_of,
     deepest, depth_left, depth_of, depths, depths_from, drafting, drafts_of, equal_part, filled, flat, flat_all,
     flat_one, greater, is_drafter, is_ready, lesser, matched_of, means_of, most_of, narrow, next_chance, next_source,
     own_chance, own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy,
     uncopied
+from Rattle.drafts.specs.Lemmas.Works use or-nothing, source-works
 from Rattle.drafts.types use Limits, Request, Source
 from Rattle.habits.specs use
     best_of, cap_of, chance_at, chances_of, choose, is_better, part_of, takes_all, time_at, tokens_at
@@ -341,6 +342,18 @@ sources-good limits slots used (depth ∷ rest) (request ∷ requests) (room, se
         (omega only long) (omega only small) in
     (ap suc as-long, omega only rows, (in-room limits.places count request own, inside), (eight, few))
 
+sources-work : (limits : Limits) (slots used : ℕ) (depths : List ℕ) (requests : List Request)
+    → Rooms limits.places requests depths → All_work limits.places requests (sources_from limits slots used depths requests)
+sources-work limits slots used [] [] _ = tt
+sources-work limits slots used [] (_ ∷ _) _ = tt
+sources-work limits slots used (_ ∷ _) [] _ = tt
+sources-work limits slots used (depth ∷ rest) (request ∷ requests) (room, _, others) =
+    let limit = lesser 192 limits.rows in
+    let own = depth_left limit used depth rest in
+    let less : own ≤ depth = grind only in
+    (source-works limits.places own (most_of limits slots used own rest request) request (omega only (less, room)),
+      sources-work limits slots (used + (count_of (next_source limits slots used depth rest request) + 1)) rest requests others)
+
 -- ## Loops over the slots
 
 pub length-both : {A : Type 0} (one two : List A) → length (one ++ two) ≡ length one + length two
@@ -470,6 +483,40 @@ flat-good places most (request ∷ requests) (source ∷ rest) (own, inside) (fe
       (λ some. let (before, left) = own (omega only (one, some)) in (omega only (one, before), omega only (one, left)),
         in-all),
       (omega only (one, few), all))
+
+flat-works : (places most : ℕ) (request : Request) (source : Source) → Works places request source
+    → Works places request (flat_one most source)
+flat-works places most request Source.Nothing _ = tt
+flat-works places most request (Source.Copy _) _ = tt
+flat-works places most request (Source.Table _) _ = tt
+flat-works places most request (Source.Drafter depth) (some, room) =
+    or-nothing {places = places} {request = request} (eqb most 0) {some = Source.Drafter (lesser depth most)} (λ more.
+      let both : (0 < lesser depth most) × (lesser depth most ≤ depth) = grind only (some, more) in
+      (both.0, omega only (both.1, room)))
+
+flat-all-work : (places most : ℕ) (requests : List Request) (sources : List Source) → All_work places requests sources
+    → All_work places requests (flat_all most sources)
+flat-all-work places most [] [] _ = tt
+flat-all-work places most [] (_ ∷ _) _ = tt
+flat-all-work places most (_ ∷ _) [] _ = tt
+flat-all-work places most (request ∷ requests) (source ∷ rest) (one, others) =
+    (flat-works places most request source one, flat-all-work places most requests rest others)
+
+pub plan-works : (all : List Request) (who : List ℕ) (limits : Limits) (turn : ℕ)
+    → All_work limits.places (picked all who) (Rattle.drafts.specs.plan all who limits turn)
+plan-works all who limits turn =
+    let requests = picked all who in
+    let found = depths all who limits turn in
+    let first = sources_from limits (length who) 0 found requests in
+    let work = sources-work limits (length who) 0 found requests
+        (depths-room (length who) (means_of requests) limits turn 0 requests) in
+    let most = lesser (lesser 8 (cond (eqb limits.heads 0) 1 limits.heads)) (lesser limits.rows 512 / drafting first) in
+    pick (eqb (drafting first) 0) work (flat-all-work limits.places most requests first work)
+  where
+    pick : (a : Bool) {places : ℕ} {requests : List Request} {one two : List Source} → All_work places requests one
+        → All_work places requests two → All_work places requests (cond a one two)
+    pick true one _ = one
+    pick false _ two = two
 
 -- ## The rows of a pass
 

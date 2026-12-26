@@ -8,7 +8,6 @@ from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-more, settled-now
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use No_map, Settled, Unsure
-from Rattle.begin.specs.Told use Neutral, Told
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Matches use Matches, Says, Says_agreed
 from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in
@@ -68,12 +67,6 @@ turn-fits {pasts} {inner} {run} {world} same goes_on matches = record {
     ]);
   short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
 }
-
--- This order changes nothing that the records are about.
-pub settled-neutral : {Good : World → Type 0} {stage : Stage} (order : Order) → Neutral order → Settled Good stage []
-    → Settled Good stage [ order ]
-settled-neutral order neutral settled =
-    settled-more [ order ] (λ world good. (world, Told.neutral order neutral Told.nothing_more, good)) settled
 
 -- `stage` has seen all that went out, and nothing waited. Then more orders do.
 pub settled-agreed : {old new : Books} {inner inner' : Loop} {stage : Stage} → Says_agreed stage old new inner inner'

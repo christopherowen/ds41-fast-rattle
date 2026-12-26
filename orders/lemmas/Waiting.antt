@@ -1,0 +1,9 @@
+-- Orders that may wait behind others.
+
+from Rattle.orders.specs use All_wait
+from Rattle.orders.types use Order
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub wait-in-both : (first second : List Order) → All_wait first → All_wait second → All_wait (first ++ second)
+wait-in-both [] _ _ later = later
+wait-in-both (_ ∷ rest) second (here, more) later = (here, wait-in-both rest second more later)

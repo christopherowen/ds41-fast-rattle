@@ -5,6 +5,7 @@ ghost { from Rattle.admit.specs.Memory use must };
 ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, Unused, nobody, past_at, way_at, way_end };
 ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
+ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.begin.specs.Told use All_neutral, Neutral };
 ghost {
@@ -16,13 +17,14 @@ ghost {
     from Rattle.drive.specs.Memory use May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
+ghost { from Rattle.drive.specs.Taken use Shows };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.gallery.specs use Ordered };
-ghost { from Rattle.orders.specs use No_memory, Not_memory };
-ghost { from Rattle.orders.types use Cut, Order };
+ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
+ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
@@ -159,6 +161,8 @@ pub struct Books {
     ghost some: { 0 < settings.slab },
     ghost right: { Right guesses },
     ghost known: { Sized others settings.slots },
+    /// No order waits here that only fits one moment, such as `Draft`, `Fork` or `Run`.
+    ghost waits: { All_wait orders },
 }
 
 impl Books {
@@ -812,18 +816,21 @@ impl Books {
     /// Before a pass in which slots may write: what the drafter has to do first, if anything. It is asked once, and what it
     /// guessed holds until the next one of these passes, whatever comes between.
     #[total]
-    pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
+    pub fn guess(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Option<Order>
         ensures plain { (self.new.mapping ≡ self.old.mapping) × ((order : _) → result ≡ Some order → Not_memory order) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
         ensures pasts { self.new.pasts ≡ self.old.pasts }
-        ensures neutral { (order : _) → result ≡ Some order → Neutral order }
+        ensures drafts {
+            (order : _) → result ≡ Some order → (count : ℕ) × (slots : List Drafting) × (order ≡ Order.Draft count slots)
+        }
+        ensures takes { (order : _) → result ≡ Some order → Taken order stage.now × Shows order shown.now }
         ensures others { self.new.others ≡ self.old.others }
     {
         if self.guessed {
             return None;
         }
-        let writers = writers(engine, self.lines.as_slice(), stage);
+        let writers = writers(engine, self.lines.as_slice(), stage, shown);
         if writers.len() == 0 {
             return None;
         }
@@ -853,7 +860,7 @@ impl Books {
     /// If the next pass is to have a branch and there is no slot for it, the slot that was parked first goes. Before a pass
     /// without a branch none has to. `can_try_spec_fork` gives slots up before it knows whether there is one.
     #[total]
-    pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage)
+    pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -862,7 +869,7 @@ impl Books {
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
-        if has_idle(stepper.engine()) || !self.has_side(stepper.engine(), stage) {
+        if has_idle(stepper.engine()) || !self.has_side(stepper.engine(), stage, shown) {
             return;
         }
         let parked = stepper.engine().memory().parked();
@@ -877,8 +884,8 @@ impl Books {
 
     /// Whether the next pass is to have a branch.
     #[total]
-    fn has_side(&self, engine: &Engine, stage: &Stage) -> bool {
-        let writers = writers(engine, self.lines.as_slice(), stage);
+    fn has_side(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> bool {
+        let writers = writers(engine, self.lines.as_slice(), stage, shown);
         let [writer] = writers.as_slice() else {
             return false;
         };
@@ -898,7 +905,7 @@ impl Books {
         let ([part], [row]) = (run.parts(), rows) else {
             return Vec::new();
         };
-        let writers = writers(run.engine(), self.lines.as_slice(), stage);
+        let writers = writers(run.engine(), self.lines.as_slice(), stage, shown);
         let [writer] = writers.as_slice() else {
             return Vec::new();
         };
@@ -943,8 +950,8 @@ impl Books {
     /// The drafts of each slot for the next pass. Where a text has to follow a grammar, these end before one that may not
     /// come, and before one that ends the text.
     #[total]
-    pub fn drafts(&self, engine: &Engine, stage: &Stage) -> Vec<Vec<u32>> {
-        let all = self.guesses.ready(writers(engine, self.lines.as_slice(), stage).as_slice());
+    pub fn drafts(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> Vec<Vec<u32>> {
+        let all = self.guesses.ready(writers(engine, self.lines.as_slice(), stage, shown).as_slice());
         let (mut fitting, mut slot) = (Vec::new(), 0);
         for one in all {
             let mut drafts = one;

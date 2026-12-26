@@ -1,0 +1,27 @@
+-- What is known of the slots that write. It makes `stage` take the order for their drafts. Start at `All_write`.
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.drive.specs use can_draft
+from Rattle.guesses.types use Writer
+from Rattle.serve.specs use text_of
+from Rattle.serve.types use Engine
+from Rattle.shown.specs use no_places
+from Rattle.shown.types use Shown
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Where the slot may have drafts, the drafter can go on from its last row, that of the last token but one, and it has no
+-- picture to come.
+abbrev pub Writes : Engine → Stage → Shown → Writer → Type 0
+Writes engine stage shown writer =
+    (writer.text.now ≡ text_of writer.slot engine)
+      × (writer.can ≡ true → length writer.text.now ≤ 4294967295
+        → (can_draft stage writer.slot (length writer.text.now - 1) ≡ true) × (no_places writer.slot shown.places ≡ true))
+
+abbrev pub All_write : Engine → Stage → Shown → List Writer → Type 0
+All_write _ _ _ [] = ⊤
+All_write engine stage shown (writer ∷ rest) = Writes engine stage shown writer × All_write engine stage shown rest

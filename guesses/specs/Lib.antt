@@ -172,6 +172,23 @@ All_served writers old new =
       → get_elem? old.beside at ≡ Some old_beside → get_elem? new.beside at ≡ Some new_beside
       → Served_at (writer_at at writers) old_request old_beside new_request new_beside
 
+-- What a slot's request may still get is what its writer says.
+abbrev pub Left_so : Option Writer → Option Request → Type 0
+Left_so (Some writer) (Some request) = request.left ≡ use_of writer
+Left_so _ _ = ⊤
+
+abbrev pub All_left : List Writer → List Request → Type 0
+All_left writers requests = (at : ℕ) → Left_so (writer_at at writers) (get_elem? requests at)
+
+-- The drafter only works for slots that may have drafts, and never for nothing.
+abbrev pub Able : Option Writer → Source → Type 0
+Able (Some writer) (Source.Drafter depth) = (writer.can ≡ true) × (0 < depth)
+Able _ _ = ⊤
+
+abbrev pub All_able : (all writers : List Writer) → List Source → Type 0
+All_able all (writer ∷ writers) (source ∷ rest) = Able (writer_at writer.slot all) source × All_able all writers rest
+All_able _ _ _ = ⊤
+
 abbrev pub All_below : List ℕ → Type 0
 All_below [] = ⊤
 All_below (slot ∷ rest) = (slot < 64) × All_below rest

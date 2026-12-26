@@ -1,0 +1,50 @@
+-- The slots that write.
+
+from RattleGenerated.Prelude use Some, ThisTarget
+mod Writing {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.drive.crate.proofs.Drafting use all-write-on, plan-taken
+from Rattle.drive.specs.Drafting use All_write
+from Rattle.guesses.specs use All_able, Plans, slots_fit, sources_of
+from Rattle.guesses.types use Writer
+from Rattle.serve.types use Engine
+from Rattle.shown.types use Shown
+from Rattle.stage.types use Stage
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+length-push : (all : List Writer) (one : Writer) → length (all ++ [ one ]) ≡ length all + 1
+length-push [] _ = refl
+length-push (_ ∷ rest) one = omega only (length-push rest one)
+
+pub writing-writers-loop-slot-preserved : goal.writing-writers-loop-slot-preserved-goal
+writing-writers-loop-slot-preserved it =
+    let (count, _, few, write) = it.loop-slot.invariant in
+    let (engine, stage, shown) : Engine × Stage × Shown = (it.args.engine.now, it.args.stage.now, it.args.shown.now) in
+    let more : (length it.after-match-writer.all ≤ it.slot.result) × All_write engine stage shown it.after-match-writer.all =
+      elim it.after-match-writer.branch [
+        | inl way ↦
+            let is = way.all-is ∙ way.push.ensures.value in
+            (omega only (ap length is, length-push it.loop-slot.all way.in-Some.field-0, few, it.slot.is),
+              subst (All_write engine stage shown) (sym is)
+                (all-write-on engine stage shown it.loop-slot.all write (it.writer.ensures.value way.in-Some.field-0 way.in-Some.is)))
+        | inr way ↦ (omega only (ap length way.all-is, few, it.slot.is), subst (All_write engine stage shown) (sym way.all-is) write)
+      ] in
+    (count, omega only (it.slot.is, it.loop-slot-test.is), more.0, more.1)
+
+pub books-impl-Books-guess-returns-clause-takes : goal.books-impl-Books-guess-returns-clause-takes-goal
+books-impl-Books-guess-returns-clause-takes it order is =
+    let old = it.args.self.old in
+    let writers = it.writers-writers.result in
+    let same : it.as_slice-3.result.now ≡ writers = it.as_slice-3.ensures.value in
+    plan-taken it.args.engine.now it.args.stage.now it.args.shown.now writers it.held.result it.has_room-free.result
+      old.guesses it.borrow-plan.new it.writers-writers.ensures.write
+      (subst (λ writers. Plans writers it.held.result it.has_room-free.result old.guesses it.borrow-plan.new (Some order)) same
+        (subst (Plans it.as_slice-3.result.now it.held.result it.has_room-free.result old.guesses it.borrow-plan.new) is
+          it.plan.ensures.is))
+      (subst (λ writers. slots_fit writers old.guesses.limits ≡ true
+          → All_able writers writers (sources_of it.borrow-plan.new writers it.held.result)) same it.plan.ensures.able)

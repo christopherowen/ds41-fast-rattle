@@ -18,7 +18,7 @@ ghost { from Rattle.orders.types use Order as OrderOf };
 ghost { from Rattle.routes.specs use Right as Known };
 ghost {
     from Rattle.guesses.specs use
-        All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, New_beside, Plans, Question_there, Ran,
+        All_able, All_left, All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, New_beside, Plans, Question_there, Ran,
         Right, Served, Was_open, all_of, as_planned, base_of, by_chance, certain_of, chosen_of, counted_of,
         drafting_of, drawn, ends_same, first_source, fits, flat, follow_of, followed_of, guessed, heard_of,
         is_there_tree, known, last_of,
@@ -1060,6 +1060,10 @@ impl Guesses {
         ensures right { Right self.new }
         ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
         ensures is { Plans writers.now held free self.old self.new result }
+        ensures able {
+            slots_fit writers.now self.old.limits ≡ true
+              → All_able writers.now writers.now (sources_of self.new writers.now held)
+        }
         ensures fits { (order : OrderOf) → result ≡ Some order → message_fits order ≡ true }
     {
         self.plans = Vec::new();
@@ -1112,10 +1116,12 @@ impl Guesses {
     fn sources(&self, writers: &[Writer], who: &[usize], held: u32) -> Vec<Source>
         requires {
             Right self.now × (who.now ≡ slots_of writers.now) × (slots_fit writers.now self.now.limits ≡ true)
+              × All_left writers.now self.now.requests
         }
         ensures is { result ≡ sources_of self.now writers.now held }
         ensures count { length result ≡ length writers.now }
         ensures few { Each_few result }
+        ensures able { All_able writers.now writers.now result }
     {
         if held == 1 && let [writer] = writers && let [slot] = who {
             let mut one = Vec::new();

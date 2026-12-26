@@ -1,0 +1,189 @@
+-- `stage` and `shown` take the order for the drafts.
+
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Drafting ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.begin.specs.Settled use Taken
+from Rattle.drafts.specs use deepest
+from Rattle.drafts.types use Source
+from Rattle.drive.specs use can_draft
+from Rattle.drive.specs.Drafting use All_write, Writes
+from Rattle.drive.specs.Taken use Shows
+from Rattle.guesses.specs use
+    Able, All_able, Plans, all_fit, asked_for, drafting_of, drafting_one, lesser, not, order_for, slots_fit, sources_of, writer_at, writer_fits
+from Rattle.guesses.types use Guesses, Writer
+from Rattle.orders.specs use message_fits
+from Rattle.orders.types use Drafting, Order
+from Rattle.serve.specs use text_of
+from Rattle.serve.types use Engine
+from Rattle.shown.specs use no_places, no_shares, only
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.specs use drafts_of, has_all, if_so, is_whole, known_of, may_draft, used
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use None, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub all-write-on : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer) {one : Writer} → All_write engine stage shown all
+    → Writes engine stage shown one → All_write engine stage shown (all ++ [ one ])
+all-write-on _ _ _ [] _ own = (own, tt)
+all-write-on engine stage shown (_ ∷ rest) (here, more) own = (here, all-write-on engine stage shown rest more own)
+
+-- ## The writer of a slot
+
+abbrev Found : (all : List Writer) → (slot : ℕ) → Type 0
+Found all slot = (writer : Writer) × (writer_at slot all ≡ Some writer)
+
+abbrev All_found : (all writers : List Writer) → Type 0
+All_found all [] = ⊤
+All_found all (writer ∷ rest) = Found all writer.slot × All_found all rest
+
+found-more : (first : Writer) (all : List Writer) (slot : ℕ) → Found all slot → Found (first ∷ all) slot
+found-more first all slot (writer, is) = pick (eqb first.slot slot)
+  where
+    pick : (a : Bool) → (found : Writer) × (cond a (Some first) (writer_at slot all) ≡ Some found)
+    pick true = (first, refl)
+    pick false = (writer, is)
+
+all-found-more : (first : Writer) (all writers : List Writer) → All_found all writers → All_found (first ∷ all) writers
+all-found-more first all [] _ = tt
+all-found-more first all (writer ∷ rest) (here, more) =
+    (found-more first all writer.slot here, all-found-more first all rest more)
+
+all-found : (all : List Writer) → All_found all all
+all-found [] = tt
+all-found (first ∷ rest) =
+    let same : eqb first.slot first.slot ≡ true = grind only in
+    ((first, ap (λ test. cond test (Some first) (writer_at first.slot rest)) same), all-found-more first rest rest (all-found rest))
+
+at-writes : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer) (slot : ℕ) {writer : Writer} → All_write engine stage shown all
+    → writer_at slot all ≡ Some writer → (writer.slot ≡ slot) × Writes engine stage shown writer
+at-writes _ _ _ [] _ _ never = absurd (grind only never)
+at-writes engine stage shown (first ∷ rest) slot {writer} (here, more) is =
+    pick (at-writes engine stage shown rest slot more) (eqb first.slot slot) refl is
+  where
+    pick : (writer_at slot rest ≡ Some writer → (writer.slot ≡ slot) × Writes engine stage shown writer) → (a : Bool) → eqb first.slot slot ≡ a → cond a (Some first) (writer_at slot rest) ≡ Some writer
+        → (writer.slot ≡ slot) × Writes engine stage shown writer
+    pick _ true same is =
+        let one : first ≡ writer = grind only is in
+        subst (λ writer. (writer.slot ≡ slot) × Writes engine stage shown writer) one (grind only same, here)
+    pick later false _ is = later is
+
+-- ## What `stage` checks
+
+both : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true is = (refl, is)
+both false never = absurd (grind only never)
+
+one-may : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer) (writer : Writer) (source : Source) → All_write engine stage shown all
+    → Writes engine stage shown writer → Found all writer.slot → writer_fits writer ≡ true → Able (writer_at writer.slot all) source
+    → may_draft (used stage) (drafting_one writer source) ≡ true
+one-may engine stage shown all writer Source.Nothing _ _ _ _ _ = refl
+one-may engine stage shown all writer (Source.Copy _) _ _ _ _ _ = refl
+one-may engine stage shown all writer (Source.Table _) _ _ _ _ _ = refl
+one-may engine stage shown all writer (Source.Drafter depth) write (text, _) (found, is) fits able =
+    let long = length writer.text.now in
+    let (can, some) = subst (λ found. Able found (Source.Drafter depth)) is able in
+    let (same, (words, goes_on)) = at-writes engine stage shown all writer.slot write is in
+    let equal : found.text.now ≡ writer.text.now = words ∙ ap (λ slot. text_of slot engine) same ∙ sym text in
+    let (_, sized) = both (ltb writer.slot 64) fits in
+    let few : long ≤ 4294967295 = grind only sized in
+    let go : can_draft stage writer.slot (long - 1) ≡ true =
+        subst (λ slot. can_draft stage slot (long - 1) ≡ true) same
+          (subst (λ text. can_draft stage found.slot (length text - 1) ≡ true) equal
+            (goes_on can (subst (λ text. length text ≤ 4294967295) (sym equal) few)).0) in
+    grind only (go, some, few)
+
+both-may : (stage : Stage) (one two : List Drafting) → may_draft stage one ≡ true → may_draft stage two ≡ true
+    → may_draft stage (one ++ two) ≡ true
+both-may _ [] _ _ two = two
+both-may stage (first ∷ rest) others one two =
+    let known = known_of stage first.slot in
+    let (own, more) = both (is_whole stage first.slot && ((has_all known && known.end)
+      && (eqb first.position known.length && (ltb 0 first.depth && ltb 0 first.position)))) one in
+    ap (λ a. a && may_draft stage (rest ++ others)) own ∙ both-may stage rest others more two
+
+all-may : (engine : Engine) (stage : Stage) (shown : Shown) (all writers : List Writer) (sources : List Source) → All_write engine stage shown all
+    → All_write engine stage shown writers → All_found all writers → all_fit writers ≡ true → All_able all writers sources
+    → may_draft (used stage) (drafting_of writers sources) ≡ true
+all-may _ _ _ _ [] _ _ _ _ _ _ = refl
+all-may _ _ _ _ (_ ∷ _) [] _ _ _ _ _ = refl
+all-may engine stage shown all (writer ∷ writers) (source ∷ rest) write (own, more) (here, others) fits (able, later) =
+    let (fit, fit-rest) = both (writer_fits writer) fits in
+    both-may (used stage) (drafting_one writer source) (drafting_of writers rest)
+      (one-may engine stage shown all writer source write own here fit able)
+      (all-may engine stage shown all writers rest write more others fit-rest later)
+
+-- ## What `shown` checks
+
+one-shows : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer) (writer : Writer) (source : Source)
+    → All_write engine stage shown all → Writes engine stage shown writer → Found all writer.slot → writer_fits writer ≡ true
+    → Able (writer_at writer.slot all) source
+    → no_shares (only (λ one. one.slot) (drafting_one writer source)) shown.places ≡ true
+one-shows engine stage shown all writer Source.Nothing _ _ _ _ _ = refl
+one-shows engine stage shown all writer (Source.Copy _) _ _ _ _ _ = refl
+one-shows engine stage shown all writer (Source.Table _) _ _ _ _ _ = refl
+one-shows engine stage shown all writer (Source.Drafter depth) write (text, _) (found, is) fits able =
+    let (can, _) = subst (λ found. Able found (Source.Drafter depth)) is able in
+    let (same, (words, goes_on)) = at-writes engine stage shown all writer.slot write is in
+    let equal : found.text.now ≡ writer.text.now = words ∙ ap (λ slot. text_of slot engine) same ∙ sym text in
+    let (_, sized) = both (ltb writer.slot 64) fits in
+    let few : length writer.text.now ≤ 4294967295 = grind only sized in
+    let none : no_places writer.slot shown.places ≡ true = subst (λ slot. no_places slot shown.places ≡ true) same
+        (goes_on can (subst (λ text. length text ≤ 4294967295) (sym equal) few)).1 in
+    pick (ltb 0 (length writer.text.now)) none
+  where
+    pick : (a : Bool) {one : Drafting} → no_places one.slot shown.places ≡ true
+        → no_shares (only (λ one. one.slot) (cond a [ one ] [])) shown.places ≡ true
+    pick true none = ap (λ a. a && true) none
+    pick false _ = refl
+
+both-show : (places : List Place) (one two : List Drafting) → no_shares (only (λ one. one.slot) one) places ≡ true
+    → no_shares (only (λ one. one.slot) two) places ≡ true → no_shares (only (λ one. one.slot) (one ++ two)) places ≡ true
+both-show _ [] _ _ two = two
+both-show places (first ∷ rest) others one two =
+    let (own, more) = both (no_places first.slot places) one in
+    ap (λ a. a && no_shares (only (λ one. one.slot) (rest ++ others)) places) own ∙ both-show places rest others more two
+
+all-show : (engine : Engine) (stage : Stage) (shown : Shown) (all writers : List Writer) (sources : List Source)
+    → All_write engine stage shown all → All_write engine stage shown writers → All_found all writers
+    → all_fit writers ≡ true → All_able all writers sources
+    → no_shares (only (λ one. one.slot) (drafting_of writers sources)) shown.places ≡ true
+all-show _ _ _ _ [] _ _ _ _ _ _ = refl
+all-show _ _ _ _ (_ ∷ _) [] _ _ _ _ _ = refl
+all-show engine stage shown all (writer ∷ writers) (source ∷ rest) write (own, more) (here, others) fits (able, later) =
+    let (fit, fit-rest) = both (writer_fits writer) fits in
+    both-show shown.places (drafting_one writer source) (drafting_of writers rest)
+      (one-shows engine stage shown all writer source write own here fit able)
+      (all-show engine stage shown all writers rest write more others fit-rest later)
+
+-- The order that `plan` gives.
+pub drafts-taken : (engine : Engine) (stage : Stage) (shown : Shown) (writers : List Writer) (count : ℕ) (sources : List Source)
+    → All_write engine stage shown writers → all_fit writers ≡ true → All_able writers writers sources
+    → Taken (Order.Draft count (drafting_of writers sources)) stage × Shows (Order.Draft count (drafting_of writers sources)) shown
+drafts-taken engine stage shown writers count sources write fits able =
+    let slots = drafting_of writers sources in
+    ((_, ap (λ may. if_so may (record (used stage) { drafted = drafts_of count (length slots) }))
+        (all-may engine stage shown writers writers sources write write (all-found writers) fits able)),
+      all-show engine stage shown writers writers sources write write (all-found writers) fits able)
+
+-- `plan` only gives an order if it is the one that the plan says, and its writers can be.
+if-given : (good : Bool) {one order : Order} → cond good (Some one) None ≡ Some order → (good ≡ true) × (one ≡ order)
+if-given true is = (refl, grind only is)
+if-given false never = absurd (grind only never)
+
+pub plan-taken : (engine : Engine) (stage : Stage) (shown : Shown) (writers : List Writer) (held : ℕ) (free : Bool)
+    (old new : Guesses) {order : Order} → All_write engine stage shown writers → Plans writers held free old new (Some order)
+    → (slots_fit writers old.limits ≡ true → All_able writers writers (sources_of new writers held))
+    → Taken order stage × Shows order shown
+plan-taken engine stage shown writers held free old new {order} write (_, _, _, _, _, _, given) able =
+    let asked = asked_for new writers held free in
+    let fits = slots_fit writers old.limits in
+    let (good, is) = if-given (fits && (not (eqb (deepest asked.sources) 0) && message_fits (order_for writers asked))) (sym given) in
+    let (fit, _) = both fits good in
+    let (_, all) = both (leb (length writers) (lesser 64 old.limits.rows)) fit in
+    subst (λ order. Taken order stage × Shows order shown) is
+      (drafts-taken engine stage shown writers (deepest asked.sources) asked.sources write all (able fit))

@@ -1,0 +1,160 @@
+-- The drafter only works for slots that may have drafts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Able ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.alone.specs as alone-specs
+from Rattle.alone.types use Alone
+from Rattle.copies.specs use copied
+from Rattle.drafts.specs use
+    All_there, All_work, One_there, Works, picked, room_of, source_of, uncopied, with_certain, with_left, with_picked
+from Rattle.drafts.specs.Lemmas.Works use either, or-nothing, source-works
+from Rattle.drafts.types use Limits, Request, Source
+from Rattle.guesses.crate.proofs.Steps use inside, there, true_or_not
+from Rattle.guesses.specs use
+    Able, All_able, All_left, All_served, Left_so, Served, Served_at, certain_of, first_copy, first_depth, first_most,
+    first_source, fits, lesser, plain, slots_of, studies, use_of, writer_at
+from Rattle.guesses.types use Beside, Guesses, Writer
+from Rattle.orders.types use Sample
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## What may still come
+
+studied-left : (a : Bool) (begun : Request) (certain : List ℕ) → (cond a (with_certain begun certain) begun).left ≡ begun.left
+studied-left true _ _ = refl
+studied-left false _ _ = refl
+
+served-one : (writer : Writer) (old : Request) (old_beside : Beside) (new : Request) (new_beside : Beside)
+    → Served writer old old_beside new new_beside → new.left ≡ use_of writer
+served-one writer old old_beside new new_beside (keeps, begins) = elim (true_or_not (fits old old_beside writer)) [
+    | inl same ↦
+        let (_, is) = keeps same in
+        ap (λ request. request.left) is
+          ∙ studied-left (studies writer) (with_left old (use_of writer)) (certain_of new_beside writer.text.now)
+    | inr other ↦
+        let (begun, _, fresh, _, _, (_, is)) = begins other in
+        ap (λ request. request.left) is ∙ studied-left (studies writer) begun (certain_of new_beside writer.text.now)
+          ∙ ap (λ request. request.left) fresh
+  ]
+
+pub served-left : (writers : List Writer) (old new : Guesses) → length old.requests ≡ 64 → length old.beside ≡ 64
+    → length new.requests ≡ 64 → length new.beside ≡ 64 → All_served writers old new → All_left writers new.requests
+served-left writers old new one two three four served at =
+    on (writer_at at writers) (get_elem? new.requests at) refl refl
+  where
+    on : (writer : Option Writer) (request : Option Request) → writer_at at writers ≡ writer
+        → get_elem? new.requests at ≡ request → Left_so writer request
+    on None _ _ _ = tt
+    on (Some _) None _ _ = tt
+    on (Some writer) (Some request) here found =
+        let less : at < 64 = omega only (inside new.requests at found, three) in
+        let (before, had) = there old.requests at (omega only (less, one)) in
+        let (beside, by) = there old.beside at (omega only (less, two)) in
+        let (after, gets) = there new.beside at (omega only (less, four)) in
+        served-one writer before beside request after
+          (subst (λ writer. Served_at writer before beside request after) here
+            (served at before request beside after had found by gets))
+
+-- ## Who is asked for
+
+works-able : (places : ℕ) (request : Request) (writer : Option Writer) (source : Source) → Works places request source
+    → Left_so writer (Some request) → Able writer source
+works-able places request None Source.Nothing _ _ = tt
+works-able places request None (Source.Copy _) _ _ = tt
+works-able places request None (Source.Table _) _ _ = tt
+works-able places request None (Source.Drafter _) _ _ = tt
+works-able places request (Some writer) Source.Nothing _ _ = tt
+works-able places request (Some writer) (Source.Copy _) _ _ = tt
+works-able places request (Some writer) (Source.Table _) _ _ = tt
+works-able places request (Some writer) (Source.Drafter depth) (some, room) left =
+    let more : 0 < request.left = has-left (omega only (some, room)) in
+    (may writer.can (subst (λ n. 0 < n) left more), some)
+  where
+    has-left : 0 < room_of places request → 0 < request.left
+    has-left some = grind only some
+    may : (can : Bool) → 0 < cond can writer.left 0 → can ≡ true
+    may true _ = refl
+    may false never = absurd (omega only never)
+
+pub all-able : (places : ℕ) (all writers : List Writer) (requests : List Request) (sources : List Source)
+    → All_left all requests → All_there requests (slots_of writers)
+    → All_work places (picked requests (slots_of writers)) sources → All_able all writers sources
+all-able places all [] requests [] _ _ _ = tt
+all-able places all [] requests (_ ∷ _) _ _ _ = tt
+all-able places all (_ ∷ _) requests [] _ _ _ = tt
+all-able places all (writer ∷ writers) requests (source ∷ rest) left (one, others) work =
+    on (all-able places all writers requests rest left others) (get_elem? requests writer.slot) refl
+  where
+    on : (All_work places (picked requests (slots_of writers)) rest → All_able all writers rest) → (request : Option Request)
+        → get_elem? requests writer.slot ≡ request → All_able all (writer ∷ writers) (source ∷ rest)
+    on _ None never = absurd (subst One_there never one)
+    on later (Some request) found =
+        let (own, more) = subst (λ request. All_work places (with_picked request (picked requests (slots_of writers))) (source ∷ rest))
+            found work in
+        (works-able places request (writer_at writer.slot all) source own
+            (subst (Left_so (writer_at writer.slot all)) found (left writer.slot)),
+          later more)
+
+-- ## One that writes alone
+
+alone-few : (alone : Alone) (most extra : ℕ) → alone-specs.depth alone most extra ≤ most
+alone-few alone most extra = grind only
+
+first-few : (request : Request) (alone : Alone) (limits : Limits) → first_depth request alone limits ≤ room_of limits.places request
+first-few request alone limits =
+    let few = alone-few alone (lesser (first_most request limits) limits.heads) (alone-specs.extra_of request.at) in
+    least (room_of limits.places request) (lesser 192 limits.rows - 1) limits.heads few
+  where
+    least : (room rows heads : ℕ) {depth : ℕ} → depth ≤ lesser (lesser 8 (lesser room rows)) heads → depth ≤ room
+    least room rows heads few = grind only few
+
+first-works : (request : Request) (alone : Alone) (sample : Sample) (limits : Limits)
+    → Works limits.places request (first_source request alone sample limits)
+first-works request alone sample limits =
+    let depth = first_depth request alone limits in
+    let few = first-few request alone limits in
+    or-nothing {places = limits.places} {request = request} (eqb depth 0) (λ some.
+      either {places = limits.places} {request = request} (plain sample)
+        {one = first_copy request alone depth} {two = source_of depth (first_most request limits) request}
+        (copied-works depth (grind only some) few) (source-works limits.places depth (first_most request limits) request few))
+  where
+    copied-works : (depth : ℕ) → 0 < depth → depth ≤ room_of limits.places request
+        → Works limits.places request (first_copy request alone depth)
+    copied-works depth some few =
+        let copy = copied request.text.tokens (drop (length request.text.tokens - 64) request.text.tokens) depth in
+        let count = alone-specs.copy alone copy.count copy.matched depth (alone-specs.extra_of request.at) in
+        let certain = lesser (length request.certain) depth in
+        either {places = limits.places} {request = request} (eqb count 0) {one = uncopied depth request}
+          {two = Source.Copy (record { from = copy.from; count = count; matched = copy.matched; })}
+          (either {places = limits.places} {request = request} (ltb certain 4)
+            {one = Source.Drafter depth} {two = Source.Table certain} (some, few) tt)
+          tt
+
+pub first-able : (writers : List Writer) (slot : ℕ) {all : List Request} (request : Request) (alone : Alone) (sample : Sample)
+    (limits : Limits) → All_left writers all → get_elem? all slot ≡ Some request
+    → Able (writer_at slot writers) (first_source request alone sample limits)
+first-able writers slot {all} request alone sample limits left found =
+    works-able limits.places request (writer_at slot writers) (first_source request alone sample limits)
+      (first-works request alone sample limits) (subst (Left_so (writer_at slot writers)) found (left slot))
+
+pub one-able : (writers : List Writer) {writer : Writer} {source : Source} → get_elem? writers 0 ≡ Some writer
+    → Able (writer_at writer.slot writers) source → All_able writers writers [ source ]
+one-able [] never _ = absurd (grind only never)
+one-able (first ∷ rest) {writer} {source} is able =
+    let same : first ≡ writer = grind only is in
+    (subst (λ writer. Able (writer_at writer.slot (first ∷ rest)) source) (sym same) able, none rest)
+  where
+    none : (others : List Writer) → All_able (first ∷ rest) others []
+    none [] = tt
+    none (_ ∷ _) = tt
+
+pub first-slot : (writers : List Writer) {writer : Writer} {slot : ℕ} → get_elem? writers 0 ≡ Some writer
+    → get_elem? (slots_of writers) 0 ≡ Some slot → slot ≡ writer.slot
+first-slot [] never _ = absurd (grind only never)
+first-slot (first ∷ rest) one other = grind only (one, other)

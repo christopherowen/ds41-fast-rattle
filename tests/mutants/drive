@@ -648,3 +648,19 @@ slots.push(Sampling { slot, position: prompt, sample: one.request.sample });
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
 =>
     if books.wants_experts(run.engine(), run.parts()) {
+----
+    let can = can_draft(stage, slot, held) && !shown.has_places(slot);
+=>
+    let can = can_draft(stage, slot, held);
+----
+    let can = can_draft(stage, slot, held) && !shown.has_places(slot);
+=>
+    let can = (can_draft(stage, slot, held) || line.salt > 0) && !shown.has_places(slot);
+----
+            self.orders.push(Order::Shorten { slots });
+        }
+        let mut ended
+=>
+            self.orders.push(Order::Experts);
+        }
+        let mut ended

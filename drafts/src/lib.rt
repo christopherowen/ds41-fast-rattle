@@ -9,9 +9,9 @@
 
 ghost {
     from Rattle.drafts.specs use
-        All_there, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
+        All_there, All_work, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
         cut, deepest, depths, drafting, drafts_of, equal_part, fits, fixed_price, flat, fresh, lesser, matched_in,
-        next_chance, narrow, number, own_chance, own_depth, pass_time, place_price, plan, room_of, source_of, uncopied,
+        next_chance, narrow, number, own_chance, own_depth, pass_time, picked, place_price, plan, room_of, source_of, uncopied,
         with_certain, with_left
 };
 ghost { from Rattle.chances.specs use Within };
@@ -310,6 +310,7 @@ pub fn plan(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<So
     ensures rows { length result + drafts_of result ≤ lesser 192 limits.rows }
     ensures inside { Each_inside limits.places all.now who.now result }
     ensures few { Each_few result }
+    ensures work { All_work limits.places (picked all.now who.now) result }
 {
     let slots = who.len() as u32;
     let limit = lesser(ROWS, limits.rows);

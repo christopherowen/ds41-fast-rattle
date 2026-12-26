@@ -658,3 +658,21 @@ Not_memory _ = ⊤
 abbrev pub No_memory : List Order → Type 0
 No_memory [] = ⊤
 No_memory (order ∷ rest) = Not_memory order × No_memory rest
+
+-- ## Waiting
+
+-- These never wait behind another order: either nothing else is to go out before them, or they aren't given like this at all.
+abbrev pub Can_wait : Order → Type 0
+Can_wait (Order.Draft _ _) = ⊥
+Can_wait (Order.Fork _ _ _) = ⊥
+Can_wait (Order.Follow _ _ _) = ⊥
+Can_wait Order.Experts = ⊥
+Can_wait (Order.Load _ _ _ _ _ _) = ⊥
+Can_wait (Order.Run _ _ _) = ⊥
+Can_wait (Order.RunScored _ _ _) = ⊥
+Can_wait (Order.Row _) = ⊥
+Can_wait _ = ⊤
+
+abbrev pub All_wait : List Order → Type 0
+All_wait [] = ⊤
+All_wait (order ∷ rest) = Can_wait order × All_wait rest

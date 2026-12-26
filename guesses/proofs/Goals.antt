@@ -7,11 +7,11 @@ from Rattle.alone.types use Alone
 from Rattle.copies.specs use copied as found_by
 from Rattle.copies.types use Copy, Text
 use Rattle.drafts.specs as drafts-specs
-from Rattle.drafts.specs use
-    All_there, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of, uncopied
+from Rattle.drafts.specs use All_there, All_work, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of, uncopied
 from Rattle.drafts.types use Cut, Limits, Request, Source
 use Rattle.guess.specs as guess-specs
 from Rattle.guess.types use Learner
+from Rattle.guesses.crate.proofs.Able use all-able, first-able, first-slot, one-able, served-left
 from Rattle.guesses.crate.proofs.Steps use
     after, all-more, all-there, and-false, append-on, both-true, done-next, drafting-next, drafting-on,
     drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
@@ -23,13 +23,7 @@ from Rattle.guesses.crate.proofs.Steps use
 from Rattle.guesses.crate.proofs.Trees use
     change-first, change-none, found-or, last-false, mine, others, past-or, side-here, side-is, side-there, without-plan
 from Rattle.guesses.specs use
-    All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
-    Right_beside, Served_at, all_of, base_of, change, closed, drafting_of, drafting_one, first_depth, first_most,
-    fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching,
-    certain_of, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from,
-    ready_from, studied, tables_or_new,
-    replanned, routes_of, same_back, side_with, slots_of, tail_from, tail_of, taught, tree_at, tree_from,
-    tree_without, with_answer, without, writer_at
+    Able, All_able, All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right, Right_beside, Served_at, all_of, base_of, certain_of, change, closed, drafting_of, drafting_one, first_depth, first_most, fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from, ready_from, replanned, routes_of, same_back, side_with, slots_fit, slots_of, sources_of, studied, tables_or_new, tail_from, tail_of, taught, tree_at, tree_from, tree_without, with_answer, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Tree, Writer
 from Rattle.limbs.specs use answered, learned_rows
 from Rattle.limbs.types use Choice, Side
@@ -723,6 +717,26 @@ impl-Guesses-plan-settle-settled-requires it =
       omega only (ap length who-is, long, most-writers {rows = it.args.self.old.limits.rows} few),
       it.sources-sources.ensures.few))
 
+pub impl-Guesses-plan-returns-clause-able : goal.impl-Guesses-plan-returns-clause-able-goal
+impl-Guesses-plan-returns-clause-able it _ =
+    let writers = it.args.writers.now in
+    subst (λ self. All_able writers writers (sources_of self writers it.args.held)) (sym it.end-self)
+      (subst (All_able writers writers) it.sources-sources.ensures.is it.sources-sources.ensures.able)
+
+pub impl-Guesses-plan-sources-sources-requires : goal.impl-Guesses-plan-sources-sources-requires-goal
+impl-Guesses-plan-sources-sources-requires it =
+    let old = it.args.self.old in
+    let writers = it.args.writers.now in
+    let fits : slots_fit writers old.limits ≡ true = sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is in
+    let (many, wide, _, _, _, _) = it.requires in
+    let (many-new, wide-new, _, _, _, _) = it.serve.ensures.right in
+    let begun : Guesses = record old {
+      turn = it.wrapping_add-turn.result; plans = it.new-plans.result; tree = None; asked = None; opened = None;
+    } in
+    (it.serve.ensures.right, it.as_slice.ensures.value ∙ it.slots_of-who.ensures.value,
+      subst (λ limits. slots_fit writers limits ≡ true) (sym it.serve.ensures.others.0) fits,
+      served-left writers begun it.borrow-serve.new many wide many-new wide-new it.serve.ensures.is)
+
 pub impl-Guesses-plan-returns-clause-right : goal.impl-Guesses-plan-returns-clause-right-goal
 impl-Guesses-plan-returns-clause-right it =
     let writers = it.args.writers.now in
@@ -743,10 +757,38 @@ impl-Guesses-sources-returns-then-len-eq1-clause-few it =
     let is = it.push.ensures.value ∙ ap (λ l. l ++ (it.first_source.result ∷ [])) it.new-one.ensures.value in
     subst Each_few (sym is) (it.first_source.ensures.few, tt)
 
+pub impl-Guesses-sources-returns-then-len-eq1-clause-able
+    : goal.impl-Guesses-sources-returns-then-len-eq1-clause-able-goal
+impl-Guesses-sources-returns-then-len-eq1-clause-able it =
+    let writers = it.args.writers.now in
+    let (writer, slot) : Writer × ℕ = (it.element-writers.value, it.element-who.value) in
+    let is = it.push.ensures.value ∙ ap (λ l. l ++ [ it.first_source.result ]) it.new-one.ensures.value in
+    subst (All_able writers writers) (sym is) (one-able writers it.element-writers.is
+      (subst (λ slot. Able (writer_at slot writers) it.first_source.result)
+        (first-slot writers it.element-writers.is
+          (ap (λ who. get_elem? who 0) (sym it.requires.1) ∙ it.element-who.is))
+        (subst (Able (writer_at slot writers)) (sym it.first_source.ensures.is)
+          (first-able writers slot {all = it.args.self.now.requests} it.element-value.value it.element-value-2.value.alone
+            writer.sample it.args.self.now.limits
+            it.requires.3 (ap (λ all. get_elem? all slot) (sym it.deref.ensures.value) ∙ it.element-value.is)))))
+
+pub impl-Guesses-sources-returns-clause-able : goal.impl-Guesses-sources-returns-clause-able-goal
+impl-Guesses-sources-returns-clause-able it =
+    let (requests, writers, who) : List Request × List Writer × List ℕ =
+        (it.args.self.now.requests, it.args.writers.now, it.args.who.now) in
+    let (right, who-is, good, left) = it.requires in
+    let (_, _, each, _, _, _) = right in
+    let (_, all) = split-true (leb (length writers) (lesser 64 it.args.self.now.limits.rows)) good in
+    all-able it.args.self.now.limits.places writers writers requests it.plan.result left
+      (all-there requests (slots_of writers) each (slots-few writers all))
+      (subst (λ who. All_work it.args.self.now.limits.places (picked requests who) it.plan.result) who-is
+        (subst (λ all. All_work it.args.self.now.limits.places (picked all who) it.plan.result) it.as_slice.ensures.value
+          it.plan.ensures.work))
+
 pub impl-Guesses-sources-plan-requires : goal.impl-Guesses-sources-plan-requires-goal
 impl-Guesses-sources-plan-requires it =
     let (writers, who) : List Writer × List ℕ = (it.args.writers.now, it.args.who.now) in
-    let (right, who-is, good) = it.requires in
+    let (right, who-is, good, _) = it.requires in
     let (_, _, each, _, _, _) = right in
     let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.now.limits.rows)) good in
     (subst (λ l. All_there l who) (sym it.as_slice.ensures.value)
@@ -756,7 +798,7 @@ impl-Guesses-sources-plan-requires it =
 
 pub impl-Guesses-sources-returns-clause-count : goal.impl-Guesses-sources-returns-clause-count-goal
 impl-Guesses-sources-returns-clause-count it =
-    let (_, who-is, _) = it.requires in
+    let (_, who-is, _, _) = it.requires in
     it.plan.ensures.count ∙ ap length who-is ∙ slots-length it.args.writers.now
 
 pub impl-Guesses-counted-cut-counts-requires : goal.impl-Guesses-counted-cut-counts-requires-goal

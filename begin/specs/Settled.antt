@@ -21,7 +21,6 @@ No_map (_ ∷ rest) = No_map rest
 
 -- It isn't proved yet that the mover can take these whenever they come. `stage` says that, and of those with pictures `shown`.
 abbrev pub Unsure : Order → Type 0
-Unsure (Order.Draft _ _) = ⊤
 Unsure (Order.Shorten _) = ⊤
 Unsure (Order.Fork _ _ _) = ⊤
 Unsure (Order.Join _ _ _) = ⊤

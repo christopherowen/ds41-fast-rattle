@@ -9,7 +9,8 @@ from Rattle.begin.specs.Lemmas.Runs use cuts-agree, first-step, if-some
 from Rattle.begin.specs.Mover use Obeys, World, admitted, after, does
 from Rattle.begin.specs.Runs use one_cut, shorter
 from Rattle.begin.specs.Told use All_neutral, Neutral, Told
-from Rattle.orders.types use Cut, Order, Sampling
+from Rattle.orders.specs use Can_wait
+from Rattle.orders.types use Cut, Drafting, Order, Sampling
 from Rattle.stage.specs use
     all_below, draft, drafts_of, each, give, if_so, is_whole, map_one, may_choose, may_draft, unmap_one, used
 from Rattle.stage.types use Stage
@@ -112,16 +113,19 @@ unmaps-agree (slab ∷ rest) {world} {stage} {last} is agrees =
 same-some : {one other : Stage} → some one ≡ some other → one ≡ other
 same-some is = grind only is
 
+pub draft-agrees : (count : ℕ) (slots : List Drafting) {world : World} {stage last : Stage}
+    → give (Order.Draft count slots) stage ≡ some last → Agrees world stage → Agrees world last
+draft-agrees count slots {world} {stage} is agrees =
+    let (_, made) = if-some (may_draft (used stage) slots) is in
+    subst (Agrees world) made
+      (beside-agrees stage.mapped (drafts_of count (length slots)) stage.routed {world = world} {stage = used stage}
+        (used-agrees agrees))
+
 pub neutral-agrees : (order : Order) {world : World} {stage last : Stage} → Neutral order → give order stage ≡ some last
     → Agrees world stage → Agrees world last
 neutral-agrees (Order.Map slabs) _ is agrees = maps-agree slabs is agrees
 neutral-agrees (Order.Unmap slabs) _ is agrees = unmaps-agree slabs is agrees
 neutral-agrees Order.Warm _ is agrees = subst (Agrees _) (same-some is) (used-agrees agrees)
-neutral-agrees (Order.Draft count slots) {world} {stage} _ is agrees =
-    let (_, made) = if-some (may_draft (used stage) slots) is in
-    subst (Agrees world) made
-      (beside-agrees stage.mapped (drafts_of count (length slots)) stage.routed {world = world} {stage = used stage}
-        (used-agrees agrees))
 neutral-agrees (Order.Look _ _ _ _) _ is agrees = subst (Agrees _) (same-some is) (used-agrees agrees)
 neutral-agrees (Order.Place slot _ _) {stage = stage} _ is agrees =
     let (_, made) = if-some (is_whole stage slot) is in subst (Agrees _) made (used-agrees agrees)
@@ -129,6 +133,7 @@ neutral-agrees (Order.Discard _) _ is agrees = subst (Agrees _) (same-some is) (
 neutral-agrees (Order.Load _ _ _ _ _ _) never _ _ = absurd never
 neutral-agrees (Order.Run _ _ _) never _ _ = absurd never
 neutral-agrees (Order.RunScored _ _ _) never _ _ = absurd never
+neutral-agrees (Order.Draft _ _) never _ _ = absurd never
 neutral-agrees (Order.Shorten _) never _ _ = absurd never
 neutral-agrees (Order.Fork _ _ _) never _ _ = absurd never
 neutral-agrees (Order.Join _ _ _) never _ _ = absurd never
@@ -198,3 +203,30 @@ told-agrees {before = before} {stage = stage} {last = last} (Told.shortened {res
 told-agrees {before = before} {stage = stage} {last = last} (Told.gets start slot salt later) is agrees =
     told-agrees {before = admitted start slot salt before} {stage = stage} {last = last} later is
       (gets-agrees start slot salt {world = before} {stage = stage} agrees)
+
+pub neutral-waits : (order : Order) → Neutral order → Can_wait order
+neutral-waits (Order.Map _) _ = tt
+neutral-waits (Order.Unmap _) _ = tt
+neutral-waits Order.Warm _ = tt
+neutral-waits (Order.Look _ _ _ _) _ = tt
+neutral-waits (Order.Place _ _ _) _ = tt
+neutral-waits (Order.Discard _) _ = tt
+neutral-waits (Order.Draft _ _) never = absurd never
+neutral-waits (Order.Load _ _ _ _ _ _) never = absurd never
+neutral-waits (Order.Run _ _ _) never = absurd never
+neutral-waits (Order.RunScored _ _ _) never = absurd never
+neutral-waits (Order.Shorten _) never = absurd never
+neutral-waits (Order.Fork _ _ _) never = absurd never
+neutral-waits (Order.Join _ _ _) never = absurd never
+neutral-waits (Order.Keep _ _ _) never = absurd never
+neutral-waits (Order.Restore _ _ _) never = absurd never
+neutral-waits (Order.Forget _) never = absurd never
+neutral-waits (Order.Reset _) never = absurd never
+neutral-waits (Order.Replay _ _ _) never = absurd never
+neutral-waits (Order.Ahead _ _ _) never = absurd never
+neutral-waits (Order.Choose _) never = absurd never
+neutral-waits Order.Stop never = absurd never
+neutral-waits Order.Experts never = absurd never
+neutral-waits (Order.Follow _ _ _) never = absurd never
+neutral-waits (Order.Mask _ _) never = absurd never
+neutral-waits (Order.Row _) never = absurd never

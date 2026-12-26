@@ -6,9 +6,9 @@ from Rattle.chances.specs use read
 from Rattle.drafts.crate.proofs.Steps use
     added-none, ahead-few, append-on, deepest-few, depth-few, drop-all, drop-next, fair-most, for-length,
     length-both, length-drop, length-next, most-rows, next-few, or-found, own-fits, pick-one, pick-two, picked-end,
-    picked-length, picked-on, plan-end, plan-good, push-on, slot-inside, some-same, true_or_not, whole-at
+    picked-length, picked-on, plan-end, plan-good, plan-works, push-on, slot-inside, some-same, true_or_not, whole-at
 from Rattle.drafts.specs use
-    Each_few, Inside, Learnt, added, all_chances, block, chances_for, chances_from, count_of, deepest, depth_left,
+    All_work, Each_few, Inside, Learnt, added, all_chances, block, chances_for, chances_from, count_of, deepest, depth_left,
     depth_of, depths_from, drafting, drafts_of, equal_part, filled, flat_all, flat_one, greater, is_copy, is_drafter,
     is_table, lesser, mean_after, means_of, most_of, narrow, next_source, own_depth, pass_time, picked, places_of,
     room_of, rows_of, source_of, sources_from
@@ -340,6 +340,15 @@ plan-returns-clause-few it =
         (omega only (it.loop-index-2-test.is, it.len-3.ensures.value)) it.loop-index-2.invariant.4 in
     let is = it.flat.ensures.value ∙ ap (λ l. Rattle.drafts.specs.flat l it.args.limits) all-there in
     subst Each_few (sym is) (plan-good all who it.args.limits it.args.turn it.requires.0 it.requires.1).3
+
+pub plan-returns-clause-work : goal.plan-returns-clause-work-goal
+plan-returns-clause-work it =
+    let (all, who) : List Request × List ℕ = (it.args.all.now, it.args.who.now) in
+    let all-there = plan-end all who it.args.limits it.args.turn it.loop-index-2.used
+        it.loop-index-2.index it.depths-depths.ensures.is it.depths-depths.ensures.count
+        (omega only (it.loop-index-2-test.is, it.len-3.ensures.value)) it.loop-index-2.invariant.4 in
+    let is = it.flat.ensures.value ∙ ap (λ l. Rattle.drafts.specs.flat l it.args.limits) all-there in
+    subst (All_work it.args.limits.places (picked all who)) (sym is) (plan-works all who it.args.limits it.args.turn)
 
 -- ## The drafter's rectangle
 

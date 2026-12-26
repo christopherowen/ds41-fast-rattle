@@ -1,5 +1,7 @@
 -- Which drafts a pass has when several slots decode.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.chances.specs use accept, read
 from Rattle.chances.types use Heat
@@ -227,6 +229,15 @@ Inside places (request ∷ requests) (source ∷ rest) =
 
 abbrev pub Each_inside : (places : ℕ) → List Request → List ℕ → List Source → Type 0
 Each_inside places all who sources = Inside places (picked all who) sources
+
+-- The drafter never works for a request that can't take what it makes, and never makes nothing.
+abbrev pub Works : (places : ℕ) → Request → Source → Type 0
+Works places request (Source.Drafter depth) = (0 < depth) × (depth ≤ room_of places request)
+Works _ _ _ = ⊤
+
+abbrev pub All_work : (places : ℕ) → List Request → List Source → Type 0
+All_work places (request ∷ requests) (source ∷ rest) = Works places request source × All_work places requests rest
+All_work _ _ _ = ⊤
 
 -- ## How many are checked
 

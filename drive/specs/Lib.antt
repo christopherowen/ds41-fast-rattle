@@ -3,6 +3,7 @@
 pub mod Branches
 pub mod Counts
 pub mod Cuts
+pub mod Drafting
 pub mod Fitting
 pub mod Follows
 pub mod Limits
@@ -30,7 +31,7 @@ from Rattle.images.types use spans-Span as Span
 from Rattle.lead.specs use Sized
 from Rattle.lead.types use Others
 from Rattle.lead.specs.Owed use Besides, Owes
-from Rattle.orders.specs use sample_fits
+from Rattle.orders.specs use All_wait, sample_fits
 from Rattle.orders.types use Asked, How, Order
 from Rattle.pool.specs use UsedSlab
 from Rattle.pool.specs.Cells use Cells, Rows
@@ -180,7 +181,7 @@ Few gone free = length gone * length free ≤ 500000 + length free
 abbrev pub Whole : Books → Type 0
 Whole books = (length books.pasts.slots ≡ books.settings.slots)
     × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))
-    × (length books.limits ≡ books.settings.slots) × Sized books.others books.settings.slots
+    × (length books.limits ≡ books.settings.slots) × Sized books.others books.settings.slots × All_wait books.orders
 
 -- Whether the mover's drafter can go on from the last of the `held` tokens of a slot.
 abbrev pub can_draft : Stage → (slot held : ℕ) → Bool

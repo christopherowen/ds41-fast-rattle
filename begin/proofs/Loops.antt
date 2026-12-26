@@ -16,8 +16,9 @@ from Rattle.begin.specs use
 from Rattle.begin.types use Past, Pasts, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.gallery.types use prefix_image-Mark as Mark
-from Rattle.orders.specs use No_memory
+from Rattle.orders.specs use All_wait, No_memory
 from Rattle.orders.specs.Lemmas.Memory use none-in-both
+from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -208,7 +209,7 @@ impl-Pasts-ran-loop-at-preserved it =
     let held = held_by part.slot engine in
     let next = past_after rules runs held (get_or alone at false) part past in
     let rest = drop (at + 1) all in
-    let (_, _, long, slots, orders, origins, plain) = it.loop-at.invariant in
+    let (_, _, long, slots, orders, origins, plain, waits) = it.loop-at.invariant in
     let parts = drop-found all at it.element-parts.is in
     let is_alone : get_or (drop at alone) 0 false ≡ get_or alone at false = first-of alone at in
     let others : drop 1 (drop at alone) ≡ drop (at + 1) alone = drop-more alone at in
@@ -247,7 +248,9 @@ impl-Pasts-ran-loop-at-preserved it =
           ∙ orders,
         origins,
         subst No_memory (sym it.push_after.ensures.value)
-          (none-in-both it.loop-at.orders _ plain it.push_after.ensures.plain))
+          (none-in-both it.loop-at.orders _ plain it.push_after.ensures.plain),
+        subst All_wait (sym it.push_after.ensures.value)
+          (wait-in-both it.loop-at.orders _ waits it.push_after.ensures.waits))
 
 pub impl-Pasts-ran-returns-clause-goes_by : goal.impl-Pasts-ran-returns-clause-goes_by-goal
 impl-Pasts-ran-returns-clause-goes_by it =
@@ -257,7 +260,7 @@ impl-Pasts-ran-returns-clause-goes_by it =
     let all = it.args.parts.now in
     let alone = it.args.alone.now in
     let now = it.loop-at.self-slots in
-    let (_, _, _, slots, orders, _, _) = it.loop-at.invariant in
+    let (_, _, _, slots, orders, _, _, _) = it.loop-at.invariant in
     let none = no-more all (omega only (it.loop-at-test.is, it.len.ensures.value)) in
     let is : now ≡ slots_after rules engine all alone first =
       sym (ap (λ those. slots_after rules engine those (drop it.loop-at.at alone) now) none) ∙ slots in
@@ -277,9 +280,15 @@ impl-Pasts-ran-returns-clause-goes_by it =
 
 pub impl-Pasts-ran-returns-clause-plain : goal.impl-Pasts-ran-returns-clause-plain-goal
 impl-Pasts-ran-returns-clause-plain it =
-    let (_, _, _, _, _, _, plain) = it.loop-at.invariant in
+    let (_, _, _, _, _, _, plain, _) = it.loop-at.invariant in
     subst No_memory (sym it.append.ensures.elements)
       (none-in-both it.loop-at.orders it.sweep-last.result plain it.sweep-last.ensures.plain)
+
+pub impl-Pasts-ran-returns-clause-waits : goal.impl-Pasts-ran-returns-clause-waits-goal
+impl-Pasts-ran-returns-clause-waits it =
+    let (_, _, _, _, _, _, _, waits) = it.loop-at.invariant in
+    subst All_wait (sym it.append.ensures.elements)
+      (wait-in-both it.loop-at.orders it.sweep-last.result waits it.sweep-last.ensures.waits)
 
 -- ## The searches through what is parked
 

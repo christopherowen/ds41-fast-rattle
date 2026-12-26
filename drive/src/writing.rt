@@ -2,22 +2,25 @@
 
 ghost { from native.List use length };
 ghost { from Rattle.drive.specs use can_draft };
+ghost { from Rattle.drive.specs.Drafting use All_write, Writes };
 
 use crate::flying::line_of;
 use crate::request::Line;
 use guesses::Writer;
 use serve::{Engine, Part};
+use shown::Shown;
 use stage::Stage;
 use std::vec::Vec;
 
 /// All slots that write. `stage` says for which ones the drafter can guess.
 #[total]
-pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage) -> Vec<Writer<'a>>
+pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Shown) -> Vec<Writer<'a>>
     ensures few { length result ≤ engine.now.memory.count }
+    ensures write { All_write engine.now stage.now shown.now result }
 {
     let (count, mut all, mut slot) = (engine.memory().count(), Vec::new(), 0);
     while slot < count {
-        if let Some(one) = writer(engine, lines, stage, slot) {
+        if let Some(one) = writer(engine, lines, stage, shown, slot) {
             all.push(one);
         }
         slot += 1;
@@ -27,8 +30,9 @@ pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage) -> Vec<Wri
 
 /// The slot, if it writes: all of its text but the last token has run, and that one isn't of the prompt.
 #[total]
-fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, slot: u32) -> Option<Writer<'a>>
+fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Shown, slot: u32) -> Option<Writer<'a>>
     requires { slot < engine.now.memory.count }
+    ensures { (one : _) → result ≡ Some one → Writes engine.now stage.now shown.now one }
 {
     let job = engine.job(slot)?;
     let (text, held) = (engine.text(slot), engine.held(slot));
@@ -37,7 +41,9 @@ fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, slot: u32) -> O
         return None;
     }
     let line = line_of(lines, job.id)?;
-    Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can: can_draft(stage, slot, held), text })
+    // The mover wouldn't take a slot that has a picture to come.
+    let can = can_draft(stage, slot, held) && !shown.has_places(slot);
+    Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can, text })
 }
 
 /// Whether the drafter can go on from the last row of a slot, which has `held` tokens. Then `stage` lets the order through.
