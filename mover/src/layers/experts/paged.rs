@@ -38,7 +38,7 @@ use mover_paging::prefill_reads::{
     GUESS_ROWS, PrefillRoutes, guess_retained, promotion_split, resume_after_hit, routed_only, speculative_layers,
     stage_misses,
 };
-use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
+use mover_paging::read_prefix::{ReadPrefix, demand_planes, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -680,82 +680,60 @@ impl DoorbellUring {
             let mut total_sqes = 0usize;
             let mut resumed = None;
             let mut ready_planes = 0;
+            // Resolve and validate every file range before adding any SQE.
+            let mut regions = [(0u64, 0u64, 0usize); DOORBELL_DMA_CHUNK];
             for local in 0..sub_len {
                 let eid = miss_eids[base_idx + local];
                 let base = file.expb_entry_offset(layer, eid as usize)?;
                 let (w2_first, w2_len, w2_skip) = self.w2_covering(base)?;
+                regions[local] = (base, w2_first, w2_len);
                 w2_skips[local] = w2_skip;
                 let prefix = ReadPrefix::take_matching(&mut self.pending, layer, eid);
-                let (slot_start, slot_off, buffer) = if prefix != 0 {
+                if prefix != 0 {
                     check!(
                         prefix < 2 * w_bytes + w2_len && prefix.is_multiple_of(4096),
                         "invalid lookahead prefix"
                     );
                     resumed = Some(local);
                     reused = prefix;
-
-                    (self.prefetch_buf.start(), 0, 2)
-                } else {
-                    (self.slot_buf.as_memory().start(), local * self.slot_io_bytes, 0)
-                };
-                // Plane 0 (`W1`) & Plane 1 (`W3`): contiguous 64 KiB-aligned regions in 128 KiB MDTS chunks.
-                for plane in 0..2usize {
-                    let p_base = plane * w_bytes;
-                    let mut off = plane_prefix_skip(prefix, p_base, w_bytes);
-                    if off == w_bytes {
-                        ready_planes += 1;
-                    }
-                    let mut cnt = 0u32;
-                    while off < w_bytes {
-                        let len = URING_MDTS_BYTES.min(w_bytes - off);
-                        let to = unsafe { slot_start.add(slot_off + p_base + off) };
-                        let name = ((local as u64) << 34) | ((plane as u64) << 32) | (len as u64);
-                        // SAFETY: The suffix is disjoint from the prefix and from every other slot.
-                        let ok = unsafe {
-                            self.uring.push(
-                                Work::Read {
-                                    file: fd,
-                                    from: base + (p_base + off) as u64,
-                                    to,
-                                    len: len as u32,
-                                    buffer: Some(buffer),
-                                },
-                                name,
-                            )
-                        };
-                        check!(ok, "io_uring SQ full pushing W1/W3 demand read");
-                        cnt += 1;
-                        total_sqes += 1;
-                        off += len;
-                    }
-                    rem_plane[local][plane] = cnt;
                 }
-                // W2 includes the leading and trailing alignment bytes in both paths.
-                let mut off = plane_prefix_skip(prefix, 2 * w_bytes, w2_len);
-                let mut cnt = 0u32;
-                while off < w2_len {
-                    let len = URING_MDTS_BYTES.min(w2_len - off);
-                    let to = unsafe { slot_start.add(slot_off + 2 * w_bytes + off) };
-                    let name = ((local as u64) << 34) | (2u64 << 32) | (len as u64);
-                    // SAFETY: The W2 covering read fits this registered slot after W1/W3.
+            }
+            let role_major = try_publish_w13.is_some() && sub_len == miss_eids.len();
+            for (local, plane) in demand_planes(sub_len, role_major) {
+                let (base, w2_first, w2_len) = regions[local];
+                let offset = plane * w_bytes;
+                let (from, size) = if plane == 2 { (w2_first, w2_len) } else { (base + offset as u64, w_bytes) };
+                let (slot, slot_off, buffer, prefix) = if resumed == Some(local) {
+                    (self.prefetch_buf.start(), 0, 2, reused)
+                } else {
+                    (self.slot_buf.as_memory().start(), local * self.slot_io_bytes, 0, 0)
+                };
+                let mut off = plane_prefix_skip(prefix, offset, size);
+                if plane < 2 && off == size {
+                    ready_planes += 1;
+                }
+                while off < size {
+                    let len = URING_MDTS_BYTES.min(size - off);
+                    let name = ((local as u64) << 34) | ((plane as u64) << 32) | (len as u64);
+                    // SAFETY: each (slot, plane) occurs once. The suffix and prefix are disjoint.
+                    // Slot capacity includes the leading and trailing W2 covering bytes.
                     let ok = unsafe {
                         self.uring.push(
                             Work::Read {
                                 file: fd,
-                                from: w2_first + off as u64,
-                                to,
+                                from: from + off as u64,
+                                to: slot.add(slot_off + offset + off),
                                 len: len as u32,
                                 buffer: Some(buffer),
                             },
                             name,
                         )
                     };
-                    check!(ok, "io_uring SQ full pushing W2 demand read");
-                    cnt += 1;
+                    check!(ok, "io_uring SQ full pushing demand plane {plane}");
+                    rem_plane[local][plane] += 1;
                     total_sqes += 1;
                     off += len;
                 }
-                rem_plane[local][2] = cnt;
             }
             // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
             let pad_needed = (8 - (total_sqes % 8)) % 8;

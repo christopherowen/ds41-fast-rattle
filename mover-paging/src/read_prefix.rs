@@ -28,9 +28,42 @@ pub fn plane_prefix_skip(completed: usize, start: usize, len: usize) -> usize {
     completed.saturating_sub(start).min(len)
 }
 
+/// The completion tag always names the original (slot, plane). Only the
+/// submission order changes, so W2 for the first miss need not delay W1/W3
+/// for later misses when the GPU can consume the up projection separately.
+pub fn demand_planes(slots: usize, early_w13: bool) -> impl Iterator<Item = (usize, usize)> {
+    (0..slots * 3).map(move |index| {
+        if !early_w13 {
+            (index / 3, index % 3)
+        } else if index < slots * 2 {
+            (index / 2, index % 2)
+        } else {
+            (index - slots * 2, 2)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_up_reads_permute_the_same_planes_ahead_of_every_w2() {
+        for n in 0..=8 {
+            let ordinary: Vec<_> = demand_planes(n, false).collect();
+            let mut early: Vec<_> = demand_planes(n, true).collect();
+            assert_eq!(
+                ordinary,
+                (0..n)
+                    .flat_map(|i| [(i, 0), (i, 1), (i, 2)])
+                    .collect::<Vec<_>>()
+            );
+            assert!(early[..n * 2].iter().all(|&(_, plane)| plane < 2));
+            assert!(early[n * 2..].iter().all(|&(_, plane)| plane == 2));
+            early.sort_unstable();
+            assert_eq!(ordinary, early);
+        }
+    }
 
     #[test]
     fn unrelated_demand_preserves_prefix_and_exact_demand_consumes_it_once() {
