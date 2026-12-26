@@ -55,9 +55,9 @@ impl PrefillStreamWorker {
 
 /// Keep the source alive through partial copies, event errors and unwinding.
 /// On a failed drain there is no proof that the GPU has stopped reading it.
-struct Upload<'a> {
-    stream: &'a crate::device::Stream,
-    bank: Option<PrefillStreamBank>,
+pub(super) struct Upload<'a> {
+    pub(super) stream: &'a crate::device::Stream,
+    pub(super) bank: Option<PrefillStreamBank>,
 }
 
 impl Drop for Upload<'_> {

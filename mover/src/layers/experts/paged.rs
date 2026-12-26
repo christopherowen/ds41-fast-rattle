@@ -7,6 +7,7 @@
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
 mod hits;
+mod paired_delta;
 mod predict;
 mod refill;
 mod route_trace;
@@ -5560,37 +5561,45 @@ impl Experts<Paged> {
                             } else {
                                 None
                             };
-                            let t_nvme = Instant::now();
-                            let loaded = self.few.pool.read_uncached_many(layer, &missing_cold)?;
-                            nvme_us = t_nvme.elapsed().as_micros() as u64;
-                            let mut extra_map: HashMap<u32, [Vec<u8>; 3]> =
-                                HashMap::with_capacity(missing_cold.len());
-                            for (&eid, w) in missing_cold.iter().zip(loaded.into_iter()) {
-                                extra_map.insert(eid, w);
-                            }
-                            self.few.timeline.mark(stream, layer, "bank_gap");
-                            let t_put = Instant::now();
-                            let append_res: Result<()> = (|| {
-                                for plane in 0..3 {
-                                    let items = missing_cold
-                                        .iter()
-                                        .copied()
-                                        .map(|eid| (eid, extra_map[&eid][plane].as_slice()));
-                                    self.few.matrices[plane].append_cold_on_stream(stream, start_slot, items)?;
+                            if let Some((read, put)) =
+                                self.few
+                                    .try_paired_delta(stream, layer, start_slot, &missing_cold, split.is_some())?
+                            {
+                                nvme_us = read;
+                                put_us = put;
+                            } else {
+                                let t_nvme = Instant::now();
+                                let loaded = self.few.pool.read_uncached_many(layer, &missing_cold)?;
+                                nvme_us = t_nvme.elapsed().as_micros() as u64;
+                                let mut extra_map: HashMap<u32, [Vec<u8>; 3]> =
+                                    HashMap::with_capacity(missing_cold.len());
+                                for (&eid, w) in missing_cold.iter().zip(loaded.into_iter()) {
+                                    extra_map.insert(eid, w);
                                 }
-                                Ok(())
-                            })();
-                            if let Err(err) = append_res {
-                                let _ = stream.finish();
-                                return Err(err);
+                                self.few.timeline.mark(stream, layer, "bank_gap");
+                                let t_put = Instant::now();
+                                let append_res: Result<()> = (|| {
+                                    for plane in 0..3 {
+                                        let items = missing_cold
+                                            .iter()
+                                            .copied()
+                                            .map(|eid| (eid, extra_map[&eid][plane].as_slice()));
+                                        self.few.matrices[plane].append_cold_on_stream(stream, start_slot, items)?;
+                                    }
+                                    Ok(())
+                                })();
+                                if let Err(err) = append_res {
+                                    let _ = stream.finish();
+                                    return Err(err);
+                                }
+                                if let Err(err) = stream.record(&self.few.upload_done) {
+                                    let _ = stream.finish();
+                                    return Err(err);
+                                }
+                                put_us = t_put.elapsed().as_micros() as u64;
+                                self.few.timeline.mark(stream, layer, "upload");
+                                pending_upload = Some((None, extra_map));
                             }
-                            if let Err(err) = stream.record(&self.few.upload_done) {
-                                let _ = stream.finish();
-                                return Err(err);
-                            }
-                            put_us = t_put.elapsed().as_micros() as u64;
-                            self.few.timeline.mark(stream, layer, "upload");
-                            pending_upload = Some((None, extra_map));
                             if let Some((mask, ready)) = split {
                                 if let Err(err) = self.few.launch_prefill_subset(
                                     on,
