@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -32,6 +33,7 @@
 #include "ds41_ctrl_fastpath.hpp"
 #include "ds41_engram_draft_prefetch.hpp"
 #include "ds41_gpu_direct_ring.hpp"
+#include "ds41_mesh3.hpp"
 #include "ds41_rdma.hpp"
 #include "ds41_ring4_opt.hpp"
 #include "ds41_ring4_paired_rs.hpp"
@@ -60,6 +62,7 @@ struct Mesh {
     int rank_ = 0, world_size_ = 4, rank0_ctrl_fd_ = -1;
     std::array<int, 4> worker_ctrl_fds_{-1, -1, -1, -1};
     std::array<std::unique_ptr<DualRailRoceLink>, 4> peer_links_;
+    std::unique_ptr<DualRailRoceLink> aux_peer_link_;  // Only two ranks have one.
     GpuDirectRingAllocator ring_alloc_;
     RdmaDirect4MeshT<DualRailRoceLink> ring_mesh_;
 #ifdef DS41_HAS_SPARKNET
@@ -75,6 +78,9 @@ struct Mesh {
     uint32_t engram_seq_ = 0x70000000u;
     bool drain_legacy_qp_gpu_reads() { return check_ring_fault(false); }
     bool retire_ar_gpu_read() { return true; }
+    // Only three ranks ask for these two.
+    std::pair<DualRailRoceLink*, DualRailRoceLink*> ring3_links() const { return {}; }
+    bool ring3_exchange(DualRailRoceLink&, DualRailRoceLink&, size_t, uint32_t) { return false; }
     bool check_ring_fault(bool) { return ring_host_load_acquire_u32(&ring_alloc_.control_host()->fault) == 0u; }
 #include "mesh.inc"
 };
@@ -298,18 +304,14 @@ int main(int argc, char** argv) {
     std::vector<PeerEndpoint> peers(4, PeerEndpoint{"127.0.0.1", port});
 #ifdef DS41_HAS_SPARKNET
     // The part of `connect` for `sparknet_requested`.
-    if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, 1)) stop("no control sockets", 3);
+    if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, CtrlTransport::Sparknet)) stop("no control sockets", 3);
     GpuDirectRingSlabConfig slab;
     slab.rank = g_rank; slab.prefer_cu_mem_host_numa = false; slab.allow_cuda_mapped_fallback = false;
     if (!mesh.ring_alloc_.allocate_ring_slab(slab)) stop("no slab", 3);
     const auto share = [&](const void* mine, void* all, size_t bytes) {
         auto* to = static_cast<uint8_t*>(all);
-        if (g_rank != 0) return send_all(mesh.rank0_ctrl_fd_, mine, bytes)
-            && recv_all(mesh.rank0_ctrl_fd_, to, 4 * bytes);
-        memcpy(to, mine, bytes);
-        for (size_t r = 1; r < 4; ++r) if (!recv_all(mesh.worker_ctrl_fds_[r], to + r * bytes, bytes)) return false;
-        for (size_t r = 1; r < 4; ++r) if (!send_all(mesh.worker_ctrl_fds_[r], to, 4 * bytes)) return false;
-        return true;
+        return star_allgather_deadline(g_rank, 4, mesh.rank0_ctrl_fd_, mesh.worker_ctrl_fds_.data(), mine, to, bytes,
+            std::chrono::steady_clock::now() + std::chrono::seconds(kSparknetStartupExchangeSec));
     };
     std::string why;
     if (!mesh.sparknet_.init(g_rank, 4, mesh.ring_alloc_.slab_host_ptr(), mesh.ring_alloc_.slab_bytes(), share, why))
@@ -319,7 +321,7 @@ int main(int argc, char** argv) {
     if (!mesh.exchange_and_agree_wire_thresholds()) stop("no agreement", 3);
     IRingTransport* const ring = mesh.sparknet_.ring_mesh();
 #else
-    if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, 0)) stop("no control sockets", 3);
+    if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, CtrlTransport::Roce)) stop("no control sockets", 3);
     for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) {
         if (a != g_rank && b != g_rank) continue;
         DualRailConfig config;

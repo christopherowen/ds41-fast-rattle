@@ -14,7 +14,7 @@ use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, laun
 use ds41_common::{HIDDEN, Quad};
 
 /// The four ranks' parts of a collective.
-type Parts = [Span<u8>; 4];
+pub type Parts = [Span<u8>; 4];
 
 /// What the ranks sent, with this rank's own part from elsewhere.
 #[inline(always)]
@@ -37,18 +37,26 @@ fn whole(from: &Parts) -> bool {
     from[0].aligned(16) && from[1].aligned(16) && from[2].aligned(16) && from[3].aligned(16)
 }
 
-/// The sums of four floats of each rank.
+/// The sums of four floats of each rank. With `PAIRS`, the third part has the sums of two ranks, and the last isn't used.
 #[inline(always)]
-fn four_sums(from: &[Span<Quad>; 4], i: usize) -> Quad {
-    let (a, b, c, d) = (from[0].fresh(i), from[1].fresh(i), from[2].fresh(i), from[3].fresh(i));
+fn four_sums<const PAIRS: bool>(from: &[Span<Quad>; 4], i: usize) -> Quad {
+    let (a, b, c) = (from[0].fresh(i), from[1].fresh(i), from[2].fresh(i));
+    if PAIRS {
+        return add(add(a, b), c);
+    }
+    let d = from[3].fresh(i);
     add(add(a, b), add(c, d))
 }
 
-/// The sum of a float of each rank.
+/// The sum of a float of each rank, as `four_sums`.
 #[inline(always)]
-fn one_sum(from: &[Span<u32>; 4], i: usize) -> f32 {
+fn one_sum<const PAIRS: bool>(from: &[Span<u32>; 4], i: usize) -> f32 {
     let one = |k: usize| f32::from_bits(from[k].fresh(i));
-    let (a, b, c, d) = (one(0), one(1), one(2), one(3));
+    let (a, b, c) = (one(0), one(1), one(2));
+    if PAIRS {
+        return (a + b) + c;
+    }
+    let d = one(3);
     (a + b) + (c + d)
 }
 
@@ -66,14 +74,14 @@ fn add_ranks(from: &Parts, out: Sink<u32>, first: usize, stride: usize) {
     if whole(from) && out.aligned(16) {
         let (from, to) = (cast(from), out.cast::<Quad>());
         while i < n / 4 {
-            to.put(i, four_sums(&from, i));
+            to.put(i, four_sums::<false>(&from, i));
             i += stride;
         }
         i = n / 4 * 4 + first;
     }
     let from = cast(from);
     while i < n {
-        out.put(i, one_sum(&from, i).to_bits());
+        out.put(i, one_sum::<false>(&from, i).to_bits());
         i += stride;
     }
 }
@@ -81,11 +89,11 @@ fn add_ranks(from: &Parts, out: Sink<u32>, first: usize, stride: usize) {
 /// Where the sums of a rank's quarter go: one after another, or as `columns` of each row from `first` on. If there is a
 /// second output, it has the rows from `split` on.
 #[derive(Clone, Copy)]
-struct Rows {
-    stride: usize,
-    columns: usize,
-    first: usize,
-    split: i32,
+pub struct Rows {
+    pub stride: usize,
+    pub columns: usize,
+    pub first: usize,
+    pub split: i32,
 }
 
 impl Rows {
@@ -107,18 +115,19 @@ impl Rows {
     }
 }
 
-/// The sums of the ranks' `count` floats, rounded to bf16. `ds41_ring_reduce_rs_f32_to_bf16_direct_body` (:3710).
+/// The sums of the ranks' `count` floats, rounded to bf16. `PAIRS` is as in `four_sums`.
+/// `ds41_ring_reduce_rs_f32_to_bf16_direct_body` (:3710).
 #[inline(always)]
-fn add_quarter(from: &Parts, count: usize, a: Sink<u16>, b: Sink<u16>, rows: Rows) {
+pub fn add_quarter<const PAIRS: bool>(from: &Parts, count: usize, a: Sink<u16>, b: Sink<u16>, rows: Rows) {
     let split = rows.stride > 0 && rows.columns > 0;
     if whole(from) && a.aligned(8) && b.aligned(8) && count % 4 == 0
         && (!split || (rows.columns | rows.first | rows.stride) % 4 == 0)
     {
         let (from, a, b) = (cast(from), a.cast::<u64>(), b.cast::<u64>());
-        deal!(i in 0, count / 4 => { rows.put(i, narrow(four_sums(&from, i)), 4, a, b) });
+        deal!(i in 0, count / 4 => { rows.put(i, narrow(four_sums::<PAIRS>(&from, i)), 4, a, b) });
     } else {
         let from = cast(from);
-        deal!(i in 0, count => { rows.put(i, convert::f32_to_bf16_rne(one_sum(&from, i)), 1, a, b) });
+        deal!(i in 0, count => { rows.put(i, convert::f32_to_bf16_rne(one_sum::<PAIRS>(&from, i)), 1, a, b) });
     }
 }
 
@@ -184,10 +193,10 @@ pub mod kernels {
         let (out, count) = (Sink::of(&mut out).from(at as usize), count as usize);
         if whole(&from) && out.aligned(16) && count % 4 == 0 {
             let (from, to) = (cast(&from), out.cast::<u64>());
-            deal!(i in 0, count / 4 => { to.put(i, narrow(four_sums(&from, i))) });
+            deal!(i in 0, count / 4 => { to.put(i, narrow(four_sums::<false>(&from, i))) });
         } else {
             let from = cast(&from);
-            deal!(i in 0, count => { out.put(i, convert::f32_to_bf16_rne(one_sum(&from, i))) });
+            deal!(i in 0, count => { out.put(i, convert::f32_to_bf16_rne(one_sum::<false>(&from, i))) });
         }
     }
 
@@ -208,7 +217,7 @@ pub mod kernels {
             let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
             let from = parts(slab, state, slot, Span::of(own).cast());
             let rows = Rows { stride: row_stride as usize, columns: columns as usize, first: column as usize, split };
-            add_quarter(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows);
+            add_quarter::<false>(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows);
         }
     }
 
@@ -228,7 +237,7 @@ pub mod kernels {
             let slot = state.slot_of(state.band_seq[band].get());
             let from = parts(slab, state, slot, Span::of(own).cast());
             let rows = Rows { stride: row_stride as usize, columns: columns as usize, first: column as usize, split };
-            add_quarter(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows);
+            add_quarter::<false>(&from, own.len(), Sink::of(&mut out), Sink::of(&mut out_b), rows);
         }
     }
 

@@ -54,6 +54,9 @@ const RING: c_int = 1;
 const TRAFFIC_CLASS: c_int = 0;
 /// The version of the library: `SPARKNET_VERSION_NUMBER`.
 pub const VERSION: c_int = 800;
+/// The versions of its two layouts: `SPARKNET_ROCE_ABI_VERSION` and `SPARKNET_ROCE_MESH_ABI_VERSION`.
+pub const HOST_LAYOUT: c_int = 10;
+pub const MESH_LAYOUT: c_int = 1;
 
 /// Bits that go with the length of an exchange, and a place among the words that the library shares with its caller.
 mod bits {
@@ -131,7 +134,7 @@ fn the_right_one(name: &CStr) -> std::result::Result<Library, String> {
             (library.host_card)(),
         )
     };
-    let wanted = (VERSION, 10, 1, MESH_CARD as c_int, HOST_CARD as u64);
+    let wanted = (VERSION, HOST_LAYOUT, MESH_LAYOUT, MESH_CARD as c_int, HOST_CARD as u64);
     if is != wanted {
         return Err(format!(
             "libsparknet_roce.so isn't v0.8.0 of dgx-spark-networking: its version, layouts and sizes are {is:?} \

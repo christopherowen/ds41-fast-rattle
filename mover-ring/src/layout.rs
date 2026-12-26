@@ -156,6 +156,10 @@ pub fn checksum() -> u64 {
         pages(AREA as usize),
         pages(SUMMED),
         SLAB,
+        ROOM as usize,
+        AREA as usize,
+        SUMMED,
+        RANKS,
     ];
     checksum_of(14695981039346656037, &sizes.map(|size| size as u64))
 }

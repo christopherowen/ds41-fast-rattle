@@ -17,18 +17,23 @@ def struct(text, name):
     start = text.index(f"struct {name} {{")
     return text[start:text.index("};\n", start) + 3]
 
+def between(text, first, last):
+    """From the line that begins with `first` to the one that begins with `last`, without that one."""
+    start, end = (re.search(rf"^{re.escape(each)}", text, re.M) for each in (first, last))
+    if not start or not end or start.start() >= end.start(): sys.exit(f"{first}: not found before {last}")
+    return text[start.start():end.start()]
+
 mesh, net, wire = (read(f"src/engine/{f}") for f
     in ("06_cluster_mesh.cuh", "04_net_helpers.cuh", "05_ctrl_protocol.cuh"))
 print("#ifdef DS41_CUT_HELPERS")
 print(struct(net, "PeerEndpoint"))
-for name in ("set_tcp_nodelay", "send_all", "recv_all"): print("inline " + function(net, name, ""))
-for name in ("kCtrlHandshakeMagic", "kCtrlHandshakeSparknetMagic", "kCtrlMeshReadyMagic"):
-    print(re.search(rf"^constexpr uint32_t {name}\b.*$", wire, re.M).group(0))
+print("inline " + between(net, "bool set_tcp_nodelay(", "inline uint64_t fnv1a_update("))
+print(between(wire, "constexpr uint32_t kCtrlHandshakeMagic ", "enum StepCmdOp "))
 print(struct(wire, "HandshakePacket"))
 print("#else")
 for name in (
-    "connect_control_sockets", "control_ready_barrier", "deregister_all_direct_slabs", "exchange_and_bind_direct_slabs",
-    "exchange_and_agree_wire_thresholds", "hypercube_gather_disjoint_bf16", "hypercube_reducescatter_disjoint_bf16",
+    "connect_control_sockets", "control_ready_barrier", "startup_recv", "startup_send", "deregister_all_direct_slabs",
+    "exchange_and_bind_direct_slabs", "exchange_and_agree_wire_thresholds", "hypercube_gather_disjoint_bf16", "hypercube_reducescatter_disjoint_bf16",
     "exchange_engram_sparse_a2a_268b", "hypercube_allgather_compact_268b", "hypercube_allreduce_argmax",
     "hypercube_allgather_host_small"):
     print(function(mesh, name, "    "))

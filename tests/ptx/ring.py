@@ -372,6 +372,60 @@ def _(rng, rank, rows=5, width=1280, bands=2):
                    [Call('add_quarter_to_rows_of_band', blocks(n // bands, 48), 256, [STATE, SLAB, Slice(f'own{band}'), Slice('out'), Slice('more', 0), width, columns, band * columns, 0, band]) for band in range(bands)])
 
 
+def of_band(r, band, ago=0, sent=1, there=1):
+    """Notes in the state which collective a band of a prefill is, and whether it was sent and received. Returns the band for the original, which takes -1 for none, and for ours."""
+    if band is None: return -1, 8
+    r.write(r.state, 480 + 8 * band, r.seq - ago); r.write(r.state, 544 + 4 * band, sent, dtype=np.uint32); r.write(r.state, 576 + 4 * band, there, dtype=np.uint32); return band, band
+
+
+# The partner's floats for the first part come as the first wave of the peer 1, and those for the second as the last that it sends. `wave` leaves out only the first.
+PARTNER = [dict(), dict(land=dict(but=(1, 0))), dict(land=dict(but=(1, 0, 1))), dict(land=dict(but=(1, 1))), dict(land=dict(but=(1, 1)), flags=0), dict(land=dict(but=(1, 1)), flags=2, balance=0), dict(land=dict(but=(1, 1)), quarter=256), dict(land=dict(but=(1, 1)), quarter=255), dict(land=dict(but=(0, 0))), dict(land=dict(but=(2, 0))), dict(wave=False),
+           dict(fault=2), dict(rank=3, first_seq=2 ** 64 - 3)]
+
+
+@test('wait_for_partner', module='cables', cases=[it | dict(part=part) | band for it in PARTNER for part in range(3) for band in (dict(), dict(band=5, ago=1))] + [dict(failed=1), dict(failed=1, part=2)] + [dict(band=0, part=part) | it for part in range(3) for it in (dict(sent=0), dict(there=0), dict(sent=0, there=0), dict(failed=1))])
+def _(rng, part=0, quarter=5120, band=None, ago=0, flags=1, wave=True, sent=1, there=1, **how):
+    r = waiting(rng, 'prefill', ago, dict(flags=flags), **how); theirs, ours = of_band(r, band, ago, sent, there)
+    if not wave: r.write(r.control, r.at(r.slot(r.seq - ago), 3584 + 128 * 8), r.seq - ago - 1)
+    return r.sides(r.buffers(), Call('ds41_ring4_paired_step_kernel', 1, 32, ['control', quarter, part, theirs, 40, 'state']), Call('wait_for_partner', 1, 32, [CONTROL, STATE, quarter, part, ours, 40]))
+
+
+def pairs_of(rng, quarter, extra=0, **how): return Ring(rng, send=12 * quarter + 1024, receive=4 * quarter + 128 + extra, data=floats, **how)
+
+
+@test('add_partner', module='cables', cases=[dict(rank=rank, part=part, last=rank + 2) for rank in range(4) for part in (0, 1)] + [dict(quarter=1601, part=part) for part in (0, 1)] + [dict(extra=4), dict(quarter=64, part=0), dict(quarter=64), dict(band=6, ago=2), dict(band=1, there=0), dict(failed=1), dict(quarter=LONG)])
+def _(rng, quarter=2048, part=1, band=None, ago=0, there=1, extra=0, **how):
+    r = pairs_of(rng, quarter, extra, **how); theirs, ours = of_band(r, band, ago, there=there); grid = blocks(quarter // 2, 48)
+    return r.sides(r.buffers(), Call('ds41_ring4_paired_partial_kernel', grid, 256, [quarter, part, theirs, 'state']), Call('add_partner', grid, 256, [STATE, SLAB, quarter, part, ours]))
+
+
+@test('add_pairs_to_rows', module='cables', cases=RANKS + [it | band for it in STRIDED for band in (dict(), dict(band=4, ago=1))] + [dict(n=1601), dict(failed=1), dict(band=2, there=0)])
+def _(rng, lag=0, band=None, ago=0, there=1, **how):
+    r, b, grid, cpp, port = strided(rng, **how); theirs, ours = of_band(r, band, ago, there=there)
+    return r.sides(b, Call('ds41_ring4_paired_reduce_kernel', grid, 256, [*cpp, lag, theirs, 'state']), Call('add_pairs_to_rows', grid, 256, [*port, lag, ours]))
+
+
+@test('add_pairs_to_rows, all steps', module='cables', cases=[dict(rank=rank, band=band) for rank in range(4) for band in (None, rank)])
+def _(rng, band, quarter=1600, **how):
+    r = pairs_of(rng, quarter, **how); r.begin(OPS['prefill']); r.land(); theirs, ours = of_band(r, band, there=0); grid = blocks(quarter, 48); b = r.buffers(a=floats(rng, quarter), out=junk(rng, quarter, np.uint16), more=junk(rng, 4, np.uint16))
+    step = lambda part: (Call('ds41_ring4_paired_step_kernel', 1, 32, ['control', quarter, part, theirs, 40, 'state']), Call('wait_for_partner', 1, 32, [CONTROL, STATE, quarter, part, ours, 40]))
+    add = lambda part: (Call('ds41_ring4_paired_partial_kernel', 1, 256, [quarter, part, theirs, 'state']), Call('add_partner', 1, 256, [STATE, SLAB, quarter, part, ours]))
+    rest = (Call('ds41_ring_wait_ready_1thread_kernel', 1, 32, ['control', quarter, 40, 0, 'state']), Call('wait_for_floats', 1, 32, [CONTROL, STATE, quarter, 0, 40])) if band is None else (Call('ds41_ring_wait_ready_band_kernel', 1, 32, ['control', quarter, band, 40, 'state']), Call('wait_for_band', 1, 32, [CONTROL, STATE, quarter, band, 40]))
+    last = Call('ds41_ring4_paired_reduce_kernel', grid, 256, ['a', 'out', None, quarter, 0, 0, 0, 0, 0, theirs, 'state']), Call('add_pairs_to_rows', grid, 256, [STATE, SLAB, Slice('a'), Slice('out'), Slice('more', 0), 0, 0, 0, 0, 0, ours])
+    cpp, port = map(list, zip(step(0), add(0), step(1), add(1), step(2), rest, last)); return r.sides(b, cpp, port)
+
+
+@test('add_pairs_to_rows, as at a switch', cases=[dict(rank=rank) for rank in range(4)])
+def _(rng, rank, n=1600):
+    """The sums in pairs have the same bits as those that a rank adds up from all four."""
+    r = received(rng, 4 * n, data=floats, rank=rank); sent = floats(rng, (4, n)); pair = lambda of: sent[of & 2] + sent[of & 2 | 1]
+    for seq, its in (r.seq, [sent[rank ^ 1], sent[rank ^ 2], sent[rank ^ 3]]), (r.seq - 1, [sent[rank ^ 1], None, pair(rank ^ 2)]):
+        for k, it in enumerate(its):
+            if it is not None: at = r.place(r.slot(seq), 'receive', k); r.slab[at:at + 4 * n] = it.view(np.uint8).reshape(-1)
+    b = r.buffers(a=sent[rank].copy(), out=junk(rng, n, np.uint16), more=junk(rng, 4, np.uint16)); grid = blocks(n, 48)
+    return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', grid, 256, ['control', 'a', 'out', None, n, 0, 0, 0, 0, 0, 'state']), Call('add_pairs_to_rows', grid, 256, [STATE, SLAB, Slice('a'), Slice('out'), Slice('more', 0), 0, 0, 0, 0, 1, 8]))
+
+
 SUMS = [it for it in RANKS if 'lag' not in it] + [dict(rank=3), dict(n=1023), dict(n=700, extra=4), dict(n=700, off=4), dict(failed=1)]
 
 

@@ -6,4 +6,6 @@ nvcc $flags src/ds41_engine.cu -o "$out/engine.ptx" &
 nvcc $flags src/ds41_tp4_runtime.cu -o "$out/runtime.ptx" &
 nvcc $flags vision/ds41_vision_kernels.cu -o "$out/vision.ptx" &
 nvcc $flags kernels/ds41_glp.cu -o "$out/glp.ptx" &
+# The engine has these only if it's built with SparkNet.
+nvcc $flags -x cu include/ds41_ring4_paired_rs.hpp -o "$out/cables.ptx" &
 for job in $(jobs -p); do wait "$job"; done

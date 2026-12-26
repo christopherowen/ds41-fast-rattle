@@ -42,9 +42,9 @@ include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_1thread_kernel ported wait
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_band_kernel ported wait::wait_for_band
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_send_credit_1thread_kernel ported send::wait_for_credit
 include/ds41_gpu_direct_ring.hpp ds41_ring_root_release_kernel off a cluster of three nodes
-include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_partial_kernel todo (a ring of cables, since v0.17.0)
-include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_reduce_kernel todo (a ring of cables, since v0.17.0)
-include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_step_kernel todo (a ring of cables, since v0.17.0)
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_partial_kernel ported pairs::add_partner
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_reduce_kernel ported pairs::add_pairs_to_rows
+include/ds41_ring4_paired_rs.hpp ds41_ring4_paired_step_kernel ported pairs::wait_for_partner
 include/ds41_sharded_reads.cuh rt_fused_qkv_shard_mxfp8_kernel ported shards::multiply_q_and_kv_16 <1, 1, 16>, shards::multiply_q_and_kv_16_wide <1, 2, 16>, shards::multiply_q_and_kv_32 <2, 2, 8>; attention uses it with DS41_DECODE_FUSED=0
 include/ds41_sharded_reads.cuh rt_pack_qkv_shard_bf16 never
 include/ds41_sharded_reads.cuh rt_unpack_qkv_ag_bf16 ported shards::join_q_and_kv

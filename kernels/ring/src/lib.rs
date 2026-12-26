@@ -4,6 +4,7 @@
 //! - `send` has the kernels that put data into a send buffer of the ring and tell the CPU.
 //! - `wait` has those that wait for the data of the other ranks, and `arrive` what they share.
 //! - `receive` has those that read them, and `waves` those for the sums that go over the ring in waves.
+//! - `pairs` has what else is needed where no rank sends to the opposite one: the ranks then add up in pairs first.
 //! - `swap` has the all-to-all, where each rank has something else for each other.
 //! - `marks` notes when things happened.
 //! - `shards` puts the ranks' parts of a gathered matrix next to each other.
@@ -16,6 +17,7 @@ pub mod span;
 pub mod arrive;
 pub mod link;
 pub mod marks;
+pub mod pairs;
 pub mod receive;
 pub mod send;
 pub mod shards;
@@ -27,6 +29,7 @@ pub mod waves;
 ds41_common::programs! {
     link = link::kernels,
     marks = marks::kernels,
+    pairs = pairs::kernels,
     receive = receive::kernels,
     wait_and_gather_bf16_512 = receive::wait_and_gather_bf16_512,
     wait_and_gather_bytes_32 = receive::wait_and_gather_bytes_32,

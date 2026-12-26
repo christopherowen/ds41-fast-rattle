@@ -4,7 +4,8 @@
 # writes down the calls to it, and ds41-fast's ring of cables get built too.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); orig=$1; out=$2; sparknet=$3
-flags="-std=c++17 -O2 -g -Wall -Wextra -I$here"
+# The stand-in's cards have no thread domains, and ds41-fast then uses plain queue pairs.
+flags="-std=c++17 -O2 -g -Wall -Wextra -DDS41_ROCE_DISABLE_TD_VERBS -I$here"
 mkdir -p "$out"
 g++ $flags -shared -fPIC -Wl,-soname,libibverbs.so.1 "$here/standin.cpp" -o "$out/libibverbs.so.1" -lpthread
 python3 "$here/cut_mesh.py" "$orig" > "$out/mesh.inc"
