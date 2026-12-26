@@ -227,7 +227,12 @@ impl PagedLoaded {
         let (draft_head, drafter) = if enable_drafter {
             let head_rows = head_rows_for_world(rank as usize, world_size as usize)
                 .ok_or_else(|| Error::new(format!("invalid head_rows for rank={rank} world={world_size}")))?;
-            let dh = DraftHead::with_rows(&device, &kernels, &resident.weights().head, head_rows)?;
+            let dh = DraftHead::for_world(&device, &kernels, &resident.weights().head, head_rows, world_size as usize)?;
+            eprintln!(
+                "[tp{world_size}_drafter r{rank}] DraftHead mode={} extra_mib={:.1}",
+                if dh.is_shared_g16() { "shared_g16_bf16" } else { "packed_draft5_7b" },
+                dh.memory_bytes() as f64 / (1024.0 * 1024.0)
+            );
             let dr = Drafter::new(&device, on, resident.weights())?;
             (Some(dh), Some(dr))
         } else {
