@@ -112,21 +112,25 @@ def without_it(why):
     if trouble := check(words): return f"UNSURE, without the bug too: {trouble}"
     return f"{why}, and without the bug: {took[words]}"
 
-caught = 0
-if trouble := build() or twice(): sys.exit(f"it fails without any bug: {trouble}")
-print("without a bug:", ", ".join(took.values()), flush=True)
-for number in map(int, some):
+def place(number):
+    """The file that a bug goes into, the line that it replaces and what it puts there."""
     old, new = bugs[number - 1]
-    new = new.removeprefix("\n")
     found = [file for file in sorted((root / crate / "src").rglob("*.rs")) if old in file.read_text()]
     if len(found) != 1 or found[0].read_text().count(old) != 1:
         sys.exit(f"{number}: {crate} has this in {found}: {old}")
-    text = found[0].read_text()
+    return found[0], old, new.removeprefix("\n")
+
+caught = 0
+places = {number: place(number) for number in map(int, some)}
+if trouble := build() or twice(): sys.exit(f"it fails without any bug: {trouble}")
+print("without a bug:", ", ".join(took.values()), flush=True)
+for number, (file, old, new) in places.items():
+    text = file.read_text()
     try:
-        found[0].write_text(text.replace(old, new))
+        file.write_text(text.replace(old, new))
         if trouble := build(): sys.exit(f"{number}: this doesn't compile: {trouble}")
         why = twice()
-    finally: found[0].write_text(text)
+    finally: file.write_text(text)
     if why and why.endswith(NEVER) and not why.startswith("UNSURE"): why = without_it(why)
     unsure = bool(why) and why.startswith("UNSURE"); caught += bool(why) and not unsure
     print(number, "unsure" if unsure else "caught" if why else "MISSED", "|", " / ".join(line.strip() for line in new.splitlines())[:90]

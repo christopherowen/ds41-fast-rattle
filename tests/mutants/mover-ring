@@ -16,9 +16,9 @@
 =>
         if sends.pending == 0 && self.slab.fault() == fault::NONE {
 ----
-            Some(second) => self.write(at, seq, area, 1, Some(second), &raised[1]),
+            Some(second) => self.write(at, seq, area, 1, Some(second), raised[1]),
 =>
-            Some(second) => self.write(at, seq, area, 1, Some(second), &raised[0]),
+            Some(second) => self.write(at, seq, area, 1, Some(second), raised[0]),
 ----
             let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
 =>
@@ -119,21 +119,23 @@
         }
         Ok([keys[0]; 2])
 ----
-            let ready = is_up(&slot.phase[0].0, seq) && is_up(&slot.phase[2].0, seq);
+        self.wait_for_flags(areas, [&slot.phase[0], &slot.phase[2]], seq)
 =>
-            let ready = is_up(&slot.phase[0].0, seq);
+        self.wait_for_flags(areas, [&slot.phase[0], &slot.phase[0]], seq)
 ----
-                    let has_come = near.iter().all(|area| came(&slot.came[*area as usize], seq, both));
+                    let has_come = near.iter().all(|area| came(slot.came[*area as usize].each_ref(), seq, both));
 =>
-                    let has_come = near.iter().any(|area| came(&slot.came[*area as usize], seq, both));
+                    let has_come = near.iter().any(|area| came(slot.came[*area as usize].each_ref(), seq, both));
 ----
                     Ok(has_come && near.iter().all(|area| it.pending[*area as usize] == [0; 2]))
 =>
                     Ok(near.iter().all(|area| it.pending[*area as usize] == [0; 2]))
 ----
         self.post_flag(at, seq, areas[1], &slot.phase[2])?;
+        self.wait_for_flags(
 =>
         self.post_flag(at, seq, areas[1], &slot.phase[1])?;
+        self.wait_for_flags(
 ----
         let ways = [false, true];
 =>

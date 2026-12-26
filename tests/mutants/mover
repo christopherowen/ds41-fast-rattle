@@ -88,9 +88,9 @@ const EARLY: usize = 15;
 =>
                     gather_bytes_wide(&state, &slab, &mut out, n, apart, at, lag, 0, peer + 1));
 ----
-        let flags = self.flags()? | TO_HALVES;
+        let flags = self.flags()? | TO_HALVES | self.flags_in_pairs(values);
 =>
-        let flags = self.flags()?;
+        let flags = self.flags()? | self.flags_in_pairs(values);
 ----
             ..=512 => with!(
 =>
