@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SYMBOL = b"split_experts_1152_early"
 DECLS = {
     "tp_exec/proofs/Equivalence.antt": [
+        "tp2-block-origin", "tp2-window-local",
         "w2-strip-fits", "w2-strip-unique", "tp2-clock-slot-unique",
         "tp2-hit-word-fits", "tp2-hit-pass-unique",
         "tp2-group4-ticket-unique", "tp2-group4-tail-disjoint",

@@ -326,6 +326,26 @@ pub ced-dropped-unread : (total rows layer r : ℕ)
 ced-dropped-unread total rows layer r ge20 lt40 le_tot lt_dead =
     grind only (ge20, lt40, le_tot, lt_dead)
 
+-- Each leave_out advances the cursor by the newly discarded prefix.
+-- A batch with no prefix instead starts with io = 0. In either layout
+-- the first gathered key is at the chunk base plus the block offset.
+pub tp2-block-origin : (base old io start : ℕ)
+    → old ≤ io → io ≤ start
+    → base + old + (io - old) + (start - io) ≡ base + start
+tp2-block-origin base old io start h k = omega only (h, k)
+
+-- CED keeps the 127 predecessor keys of the first live query. A key in
+-- any retained query's 128-token window must address this gather and
+-- its absolute position must round-trip through the local key index.
+pub tp2-window-local : (base trim query key rows origin : ℕ)
+    → trim + 127 ≤ query → query < rows
+    → key ≤ query → query ≤ key + 127 → origin ≡ base + trim
+    → (origin ≤ base + key) ×
+      (((base + key) - origin < rows - trim) × (origin + ((base + key) - origin) ≡ base + key))
+tp2-window-local base trim query key rows origin hq hr hk hw ho =
+    (omega only (hq, hw, ho),
+      (omega only (hq, hr, hk, hw, ho), omega only (hq, hw, ho)))
+
 pub chunk-pos-kv-engram-equiv : (tokens : List ℕ) (chunk_start local_row global_pos : ℕ) (paired : Bool)
     → chunk_start + local_row ≡ global_pos
     → (kv_page (chunk_start + local_row) paired ≡ kv_page global_pos paired)
