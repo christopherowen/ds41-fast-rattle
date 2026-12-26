@@ -3,7 +3,7 @@ import contextlib
 import io
 import unittest
 
-from tp2_timing import report, samples
+from tp2_timing import paired_report, report, samples
 
 
 def line(rank=0, rows=6, captures=0, mode="eager=0 stamped=1", phases="moe_hot_ms=3 cold_wait_ms=1"):
@@ -36,6 +36,20 @@ class TimingTests(unittest.TestCase):
         phases = "attn_qkv_ms=1 attn_wqb_ms=1 attn_window_ms=0.5 attn_woa_ms=0.25 attn_wob_ms=0.25 cold_wait_ms=1"
         _, values = next(samples([line(phases=phases)]))
         self.assertEqual(values["attn_ms"], 3)
+
+    def test_first_peer_delta_preserves_partition_and_units(self):
+        a = line(phases="roce_wait_ms=3 moe_hot_ms=1 first_wait_layer=0 first_wait_us=2510")
+        b = line(1, phases="roce_wait_ms=1 moe_hot_ms=3 first_wait_layer=0 first_wait_us=510")
+        c = line(phases="draft_first_sum_ms=2.5 draft_body_ms=1.5").replace("verify", "draft")
+        d = line(1, phases="draft_first_sum_ms=0.25 draft_body_ms=3.75").replace("verify", "draft")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            paired_report([a, c], [b, d])
+        self.assertIn("first_ms=+2.000 rest_ms=-2.000", out.getvalue())
+        self.assertIn("first_ms=+2.250 rest_ms=-2.250", out.getvalue())
+        for other in [[b, b], [a], [b.replace("layer=0", "layer=1")], [line(1)]]:
+            with self.assertRaises(ValueError), contextlib.redirect_stdout(io.StringIO()):
+                paired_report([a], other)
 
     def test_corrupt_traces_are_rejected(self):
         for invalid in ["TP2_DECODE_TIMING failed reading clock", line(phases="clock_ms=nan"),

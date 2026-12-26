@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize DS41_TP2_DECODE_TIMING=1 logs, separating ranks, draft and verify widths."""
+"""Summarize TP2 decode logs by case and width. Use --pair rank0.log rank1.log for one run."""
 import argparse
 from collections import defaultdict
 from math import isfinite
@@ -50,6 +50,44 @@ def samples(lines, include_warmup=False):
         yield key, values
 
 
+def paired_report(left, right, skip=0, include_warmup=False):
+    """Compare first rendezvous times on the same replay steps without adding overlapping timers."""
+    def groups(lines, rank):
+        by_key = defaultdict(list)
+        for (case, path, r, kind, depth, width), sample in samples(lines, include_warmup):
+            if r != rank:
+                raise ValueError(f"expected rank {rank} log, got rank {r}")
+            by_key[case, path, kind, depth, width].append(sample)
+        return by_key
+
+    a, b = groups(left, 0), groups(right, 1)
+    printed = False
+    for key in sorted(a.keys() | b.keys()):
+        case, path, kind, depth, width = key
+        x, y = a[key][skip:], b[key][skip:]
+        if not x and not y:
+            continue
+        if len(x) != len(y):
+            print(f"unpaired {key} n0={len(x)} n1={len(y)}")
+            continue
+        edge, scale = ("draft_first_sum_ms", 1) if kind == "draft" else ("first_wait_us", .001)
+        if any(edge not in r for r in x + y):
+            continue
+        if kind == "verify" and any(l.get("first_wait_layer") != r.get("first_wait_layer")
+                                     for l, r in zip(x, y)):
+            print(f"unpaired {key} different first wait layers")
+            continue
+        total = [l["total_ms"] - r["total_ms"] for l, r in zip(x, y)]
+        first = [(l[edge] - r[edge]) * scale for l, r in zip(x, y)]
+        rest = [t - f for t, f in zip(total, first)]
+        print(f"r0-r1 case={case} path={path} kind={kind} rows={width} depth={depth} n={len(x)} "
+              f"edge={edge} total_ms={fmean(total):+.3f} first_ms={fmean(first):+.3f} "
+              f"rest_ms={fmean(rest):+.3f} median_first_ms={median(first):+.3f}")
+        printed = True
+    if not printed:
+        raise ValueError("no matching groups with first peer timings")
+
+
 def report(lines, skip, include_warmup=False):
     groups = defaultdict(list)
     for key, sample in samples(lines, include_warmup):
@@ -84,9 +122,18 @@ if __name__ == "__main__":
     parser.add_argument("logs", nargs="*", type=argparse.FileType("r"), default=[sys.stdin])
     parser.add_argument("--skip", type=int, default=0, help="discard this many warm samples per group")
     parser.add_argument("--include-warmup", action="store_true", help="show labeled warmup groups separately")
+    parser.add_argument("--pair", action="store_true", help="compare ranks 0 and 1 from the same run")
     args = parser.parse_args()
     if args.skip < 0:
         parser.error("--skip must be nonnegative")
+    if args.pair:
+        if len(args.logs) != 2:
+            parser.error("--pair requires rank0.log rank1.log")
+        try:
+            paired_report(*args.logs, args.skip, args.include_warmup)
+        except (ValueError, KeyError) as error:
+            parser.error(str(error))
+        sys.exit(0)
     for log in args.logs:
         print(log.name)
         try:
