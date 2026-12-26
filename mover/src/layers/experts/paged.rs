@@ -980,12 +980,199 @@ struct PrefillReady {
     nvme_us: u64,
 }
 
-/// Cancellable background `O_DIRECT` next-layer cold-expert prefetcher (`DS41_PREFILL_STREAM=1`).
-///
-/// Reads predicted cold experts in `PREFILL_STREAM_CHUNK` (`16`-expert, `~22 ms`) zero-copy
-/// `O_DIRECT` sub-batches, checking `cancel` before every chunk so that as soon as layer `L`'s
-/// router finishes, speculative unrouted reads stop immediately and the main thread fetches ONLY
-/// the actually-routed `missing_needed` cold experts directly into the free tail of `bank`!
+/// Enable double-buffered `PrefillStreamBank` ping-pong (`DS41_PREFILL_DOUBLE_BANK`, auto-enabled
+/// when `>= 5.5 GiB` RAM is free, `=0` forces single bank) so `PrefillStreamWorker` starts reading
+/// layer `L+1` the microsecond `take_layer(L)` pops `bank_a`, eliminating the `upload_done` SSD gap!
+fn prefill_double_bank_enabled() -> bool {
+    match std::env::var("DS41_PREFILL_DOUBLE_BANK").ok().as_deref().map(str::trim) {
+        Some("0" | "false" | "FALSE" | "no" | "NO") => false,
+        Some("1" | "true" | "TRUE" | "yes" | "YES") => true,
+        _ => read_mem_available_mib().is_some_and(|avail| avail >= 5500),
+    }
+}
+
+/// Enable `io_uring` `O_DIRECT` `128 KiB` MDTS streaming inside `PrefillStreamWorker`
+/// (`DS41_PREFILL_URING=1` default ON on Linux; automatic fallback to `pread` on macOS/error).
+fn prefill_uring_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_PREFILL_URING").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Pure-Rust Linux `io_uring` `O_DIRECT` `128 KiB` MDTS + mod-8 pad prefill streamer owned by
+/// `PrefillStreamWorker`: eliminates 5,120 OS thread spawns (`std::thread::scope`) per 16K chunk
+/// and streams `W1`/`W3`/`W2` directly into `HostNumaVmm` `PrefillStreamBank` planes at 6.4+ GB/s!
+struct PrefillUring {
+    uring: Uring,
+    pad_buf: Pages,
+    w2_scratch: Pages,
+    io: ExpbIoInfo,
+    w2_max_aligned: usize,
+    max_batch: usize,
+    last_io: Instant,
+    faulted: bool,
+}
+
+impl PrefillUring {
+    fn try_new(file: &ExpertFile, w_bytes: usize) -> Option<Self> {
+        if !prefill_uring_enabled_env() {
+            return None;
+        }
+        let io = file.expb_io_info()?;
+        if io.w_bytes != w_bytes || w_bytes == 0 || !w_bytes.is_multiple_of(4096) || io.off_w1 != 0 || io.off_w3 != w_bytes {
+            return None;
+        }
+        let uring = Uring::new(1024).ok()?;
+        let pad_buf = Pages::new(4096, 0).ok()?;
+        let w2_max_aligned = (io.w_bytes + 4096).next_multiple_of(4096);
+        let sqes_per_expert = 2 * io.w_bytes.div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
+        let max_batch = (960 / sqes_per_expert.max(1)).clamp(1, 12);
+        let w2_scratch_bytes = if io.off_w2.is_multiple_of(4096) { 4096 } else { max_batch * w2_max_aligned };
+        let w2_scratch = Pages::new(w2_scratch_bytes, 0).ok()?;
+        Some(Self {
+            uring,
+            pad_buf,
+            w2_scratch,
+            io,
+            w2_max_aligned,
+            max_batch,
+            last_io: Instant::now(),
+            faulted: false,
+        })
+    }
+
+    fn read_chunk_into_planes(
+        &mut self,
+        file: &ExpertFile,
+        layer: usize,
+        eids: &[u32],
+        planes: &mut [&mut [u8]; 3],
+    ) -> Result<()> {
+        check!(!self.faulted, "PrefillUring is faulted");
+        let w_bytes = self.io.w_bytes;
+        let fd = self.io.fd;
+        let direct_w2 = self.io.off_w2.is_multiple_of(4096)
+            && (planes[2].as_ptr() as usize).is_multiple_of(4096);
+        check!(
+            (planes[0].as_ptr() as usize).is_multiple_of(4096)
+                && (planes[1].as_ptr() as usize).is_multiple_of(4096),
+            "PrefillUring requires 4K-aligned plane slices"
+        );
+        let mut base_idx = 0usize;
+        while base_idx < eids.len() {
+            let sub_end = (base_idx + self.max_batch).min(eids.len());
+            let sub_len = sub_end - base_idx;
+            let mut w2_skips = [0usize; 12];
+            let mut total_sqes = 0usize;
+            for local in 0..sub_len {
+                let global = base_idx + local;
+                let eid = eids[global];
+                let base = file.expb_entry_offset(layer, eid as usize)?;
+                let dst_off = global * w_bytes;
+                // Plane 0 (`W1`) & Plane 1 (`W3`): direct 4K-aligned `IORING_OP_READ` in 128 KiB MDTS chunks.
+                for plane in 0..2usize {
+                    let f_base = base + (plane * w_bytes) as u64;
+                    let p_ptr = unsafe { planes[plane].as_mut_ptr().add(dst_off) };
+                    let mut off = 0usize;
+                    while off < w_bytes {
+                        let len = URING_MDTS_BYTES.min(w_bytes - off);
+                        let ok = unsafe {
+                            self.uring.push(
+                                Work::Read {
+                                    file: fd,
+                                    from: f_base + off as u64,
+                                    to: p_ptr.add(off),
+                                    len: len as u32,
+                                    buffer: None,
+                                },
+                                len as u64,
+                            )
+                        };
+                        check!(ok, "PrefillUring SQ full pushing W1/W3");
+                        total_sqes += 1;
+                        off += len;
+                    }
+                }
+                // Plane 2 (`W2`): direct when 4K-aligned, else via aligned `w2_scratch`.
+                let w2_start = base + self.io.off_w2 as u64;
+                let (w2_first, w2_len, w2_skip) = if direct_w2 {
+                    (w2_start, w_bytes, 0usize)
+                } else {
+                    let skip = (w2_start % 4096) as usize;
+                    let first = w2_start - skip as u64;
+                    let len = (skip + w_bytes).next_multiple_of(4096);
+                    check!(
+                        len <= self.w2_max_aligned && first + len as u64 <= self.io.total_file_bytes,
+                        "PrefillUring W2 covering out of bounds"
+                    );
+                    (first, len, skip)
+                };
+                w2_skips[local] = w2_skip;
+                let w2_dst = if direct_w2 {
+                    unsafe { planes[2].as_mut_ptr().add(dst_off) }
+                } else {
+                    unsafe { self.w2_scratch.start().add(local * self.w2_max_aligned) }
+                };
+                let mut off = 0usize;
+                while off < w2_len {
+                    let len = URING_MDTS_BYTES.min(w2_len - off);
+                    let ok = unsafe {
+                        self.uring.push(
+                            Work::Read {
+                                file: fd,
+                                from: w2_first + off as u64,
+                                to: unsafe { w2_dst.add(off) },
+                                len: len as u32,
+                                buffer: None,
+                            },
+                            len as u64,
+                        )
+                    };
+                    check!(ok, "PrefillUring SQ full pushing W2");
+                    total_sqes += 1;
+                    off += len;
+                }
+            }
+            // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
+            let pad_needed = (8 - (total_sqes % 8)) % 8;
+            for _ in 0..pad_needed {
+                let ok = unsafe {
+                    self.uring.push(
+                        Work::Read { file: fd, from: 0, to: self.pad_buf.start(), len: 4096, buffer: None },
+                        URING_PAD_TAG,
+                    )
+                };
+                check!(ok, "PrefillUring SQ full pushing mod-8 pad");
+                total_sqes += 1;
+            }
+            submit_uring_all(&mut self.uring, total_sqes, &mut self.faulted)?;
+            reap_uring_batch(&mut self.uring, &mut self.last_io, &mut self.faulted, total_sqes, |name, got| {
+                if name == URING_PAD_TAG {
+                    check!(got as i32 == 4096, "PrefillUring mod-8 pad failed: {}", got as i32);
+                    return Ok(());
+                }
+                check!(got as i32 == name as i32, "PrefillUring read failed: got={} expected={}", got as i32, name);
+                Ok(())
+            })?;
+            if !direct_w2 {
+                let scratch_mem: &dyn Memory = &self.w2_scratch;
+                for local in 0..sub_len {
+                    let dst_off = (base_idx + local) * w_bytes;
+                    let src_off = local * self.w2_max_aligned + w2_skips[local];
+                    let src = unsafe { disk_bytes(scratch_mem, src_off..src_off + w_bytes) };
+                    planes[2][dst_off..dst_off + w_bytes].copy_from_slice(src);
+                }
+            }
+            base_idx = sub_end;
+        }
+        Ok(())
+    }
+}
+
+/// Cancellable background `O_DIRECT` next-layer cold-expert prefetcher (`DS41_PREFILL_STREAM=1`)
+/// with double-buffered `PrefillStreamBank` ping-pong (`bank` + `spare_bank`) and zero-spawn
+/// `PrefillUring` (`io_uring` `128 KiB` MDTS + mod-8 pad directly into `HostNumaVmm`).
 struct PrefillStreamWorker {
     ctx: Arc<CudaContext>,
     tx: Option<mpsc::Sender<PrefillJob>>,
@@ -993,6 +1180,7 @@ struct PrefillStreamWorker {
     thread: Option<JoinHandle<()>>,
     cancel: Arc<AtomicBool>,
     bank: Option<PrefillStreamBank>,
+    spare_bank: Option<PrefillStreamBank>,
     in_flight_layer: Option<usize>,
     staging_seen: bool,
     plan: Vec<Vec<u32>>,
@@ -1013,6 +1201,7 @@ impl PrefillStreamWorker {
             .name(format!("tp{world_size}-r{rank}-prefill-stream"))
             .spawn(move || {
                 let _ = ctx_bg.bind_to_thread();
+                let mut pf_uring = PrefillUring::try_new(&file, w_bytes);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
                 while let Ok(job) = job_rx.recv() {
                     match job {
@@ -1029,9 +1218,12 @@ impl PrefillStreamWorker {
                                     let chunk_end = (done + PREFILL_STREAM_CHUNK).min(cold_ids.len());
                                     let chunk = &cold_ids[done..chunk_end];
                                     let mut slices = bank.aligned_slices_at_mut(done, chunk.len());
-                                    if let Err(err) =
+                                    let step_res = if let Some(u) = pf_uring.as_mut() {
+                                        u.read_chunk_into_planes(&file, layer, chunk, &mut slices)
+                                    } else {
                                         file.read_many_into_planes(layer, chunk, &mut slices, &mut scratch, true)
-                                    {
+                                    };
+                                    if let Err(err) = step_res {
                                         result = Err(err);
                                         break;
                                     }
@@ -1052,6 +1244,7 @@ impl PrefillStreamWorker {
                         }
                     }
                 }
+                drop(pf_uring);
             })
             .during("spawn PrefillStreamWorker")?;
         Ok(Self {
@@ -1060,7 +1253,8 @@ impl PrefillStreamWorker {
             rx: done_rx,
             thread: Some(handle),
             cancel,
-            bank: Some(PrefillStreamBank::new(Some(ctx), w_bytes)),
+            bank: Some(PrefillStreamBank::new(Some(Arc::clone(&ctx)), w_bytes)),
+            spare_bank: None,
             in_flight_layer: None,
             staging_seen: false,
             plan: Vec::new(),
@@ -1081,21 +1275,39 @@ impl PrefillStreamWorker {
     }
 
     fn release_bank_if_idle(&mut self) {
-        if self.in_flight_layer.is_none()
-            && let Some(bank) = &mut self.bank
-        {
-            bank.release();
+        if self.in_flight_layer.is_none() {
+            if let Some(bank) = &mut self.bank {
+                bank.release();
+            }
+            if let Some(spare) = &mut self.spare_bank {
+                spare.release();
+            }
+            self.spare_bank = None;
         }
     }
 
     fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>) {
         self.drain();
+        let max_cold = cold_by_layer.iter().map(Vec::len).max().unwrap_or(0);
         self.plan = cold_by_layer;
         self.staging_seen = false;
-        let bank = self
+        let mut bank = self
             .bank
             .take()
             .unwrap_or_else(|| PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
+        // Pre-size `bank` ONCE to `max_cold` so `HostNumaVmm` avoids 6-8 mid-prefill hugepage reallocs!
+        let _ = bank.ensure_experts(max_cold);
+        if prefill_double_bank_enabled() && max_cold > 0 {
+            let mut spare = self
+                .spare_bank
+                .take()
+                .unwrap_or_else(|| PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
+            if spare.ensure_experts(max_cold).is_ok() {
+                self.spare_bank = Some(spare);
+            }
+        } else if let Some(mut spare) = self.spare_bank.take() {
+            spare.release();
+        }
         self.kick_from(0, bank);
     }
 
@@ -1120,22 +1332,31 @@ impl PrefillStreamWorker {
         self.in_flight_layer = None;
     }
 
+    /// Returns `bank` after layer `completed_layer`'s GPU DMA (`upload_done`) finishes:
+    /// in 2-bank ping-pong mode layer `completed_layer + 1` is ALREADY reading in `spare_bank`, so
+    /// `bank` parks cleanly as the next `spare_bank`; in 1-bank mode it immediately kicks `L+1`.
     fn kick_after(&mut self, completed_layer: usize, bank: PrefillStreamBank) {
         self.staging_seen = true;
-        self.kick_from(completed_layer + 1, bank);
+        if self.in_flight_layer.is_some() || completed_layer + 1 >= self.plan.len() {
+            self.spare_bank = Some(bank);
+        } else {
+            self.kick_from(completed_layer + 1, bank);
+        }
     }
 
-    /// Cancels any remaining speculative unrouted reads for `layer` (stopping after the current
-    /// `<= PREFILL_STREAM_CHUNK`-expert sub-batch) and returns `Some((already_read_eids, bank, bg_nvme_us, wait_us))`.
-    /// Caller reads ONLY `missing_needed` routed experts into `bank` and returns `bank` via
-    /// `kick_after(layer, bank)` once GPU upload completes!
-    fn take_layer(&mut self, layer: usize) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
+    /// Receives layer `layer`'s prefetched bank. When `cancel_spec == true` (short prompts `< 4096`),
+    /// cancels unrouted speculative reads immediately; on wide prefills (`>= 4096`) where ~99-100%
+    /// of experts are routed, lets `PrefillUring` finish in-place at full 6.4+ GB/s with zero cancel
+    /// churn. In 2-bank mode, IMMEDIATELY kicks layer `layer + 1` into `spare_bank` BEFORE returning!
+    fn take_layer(&mut self, layer: usize, cancel_spec: bool) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
         self.staging_seen = true;
         while let Some(in_flight) = self.in_flight_layer {
             if in_flight > layer {
                 return Ok(None);
             }
-            self.cancel.store(true, Ordering::Release);
+            if cancel_spec || in_flight < layer {
+                self.cancel.store(true, Ordering::Release);
+            }
             let t_wait = Instant::now();
             let ready = self
                 .rx
@@ -1147,6 +1368,9 @@ impl PrefillStreamWorker {
                 if let Err(err) = ready.result {
                     self.bank = Some(ready.bank);
                     return Err(err);
+                }
+                if let Some(spare) = self.spare_bank.take() {
+                    self.kick_from(layer + 1, spare);
                 }
                 return Ok(Some((ready.cold_ids, ready.bank, ready.nvme_us, wait_us)));
             }
@@ -3180,7 +3404,7 @@ impl Experts<Paged> {
                     // prefills (`rows >= 128`, where 29/40 layers at 1K hit `PromoteInPlace`!),
                     // uploading directly from `bank` and immediately kicking layer `L+1` before GPU MoE!
                     let streamed = match &mut self.few.prefill_stream {
-                        Some(pf) => pf.take_layer(layer)?,
+                        Some(pf) => pf.take_layer(layer, count < 4096)?,
                         None => None,
                     };
                     if let Some((ready_eids, mut bank, bg_us, wait_us)) = streamed {
@@ -3384,7 +3608,7 @@ impl Experts<Paged> {
                         active.clone()
                     };
                     let streamed = match &mut self.few.prefill_stream {
-                        Some(pf) => pf.take_layer(layer)?,
+                        Some(pf) => pf.take_layer(layer, count < 4096)?,
                         None => None,
                     };
                     let (mut nvme_us, bg_nvme_us, streamed_bank, stream_pos, fallback_batch) =
