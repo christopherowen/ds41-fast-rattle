@@ -100,14 +100,25 @@ fn prefill_stream_enabled_env() -> bool {
     )
 }
 
-/// Parallel `O_DIRECT` pread worker count for `PrefillStreamWorker` (`DS41_PREFILL_IO_WORKERS`, default 24
-/// matching Odin's measured 5.8–6.4 GB/s sweet spot in `#212`).
+/// Minimum row count to activate background `DS41_PREFILL_STREAM=1` (`DS41_PREFILL_STREAM_MIN_ROWS`,
+/// default 128 so `rows * 6 = 768` reliably enters `StagingFallback` and `C=1..8` batched decode
+/// up to `48` rows never triggers wasted NVMe prefetch).
+fn prefill_stream_min_rows_env() -> usize {
+    std::env::var("DS41_PREFILL_STREAM_MIN_ROWS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.max(32))
+        .unwrap_or(128)
+}
+
+/// Parallel `O_DIRECT` pread worker count for `PrefillStreamWorker` (`DS41_PREFILL_IO_WORKERS`, default 16
+/// for ~152 MiB scratch RAM and ~5.4–6.0 GB/s NVMe throughput; raise to 24..32 if desired).
 fn prefill_io_workers_env() -> usize {
     std::env::var("DS41_PREFILL_IO_WORKERS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .map(|n| n.clamp(1, 32))
-        .unwrap_or(24)
+        .unwrap_or(16)
 }
 
 /// Enable compiled SM121a prefill MoE kernels (`copied_64`/`copied_128` W1+W3 and
@@ -173,6 +184,7 @@ struct PrefillStreamWorker {
     thread: Option<JoinHandle<()>>,
     bank: Option<PrefillStreamBank>,
     in_flight_layer: Option<usize>,
+    staging_seen: bool,
     plan: Vec<Vec<u32>>,
     w_bytes: usize,
 }
@@ -215,6 +227,7 @@ impl PrefillStreamWorker {
             thread: Some(handle),
             bank: Some(PrefillStreamBank::new(w_bytes)),
             in_flight_layer: None,
+            staging_seen: false,
             plan: Vec::new(),
             w_bytes,
         })
@@ -226,15 +239,16 @@ impl PrefillStreamWorker {
         {
             self.bank = Some(ready.bank);
         }
+        self.staging_seen = false;
         self.plan.clear();
     }
 
     fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>) {
         self.drain();
         self.plan = cold_by_layer;
-        if let Some(bank) = self.bank.take() {
-            self.kick_from(0, bank);
-        }
+        self.staging_seen = false;
+        let bank = self.bank.take().unwrap_or_else(|| PrefillStreamBank::new(self.w_bytes));
+        self.kick_from(0, bank);
     }
 
     fn kick_from(&mut self, start_layer: usize, bank: PrefillStreamBank) {
@@ -258,6 +272,7 @@ impl PrefillStreamWorker {
     }
 
     fn kick_after(&mut self, completed_layer: usize, bank: PrefillStreamBank) {
+        self.staging_seen = true;
         self.kick_from(completed_layer + 1, bank);
     }
 
@@ -265,6 +280,7 @@ impl PrefillStreamWorker {
     /// `Some((cold_ids, bank, bg_nvme_us, exposed_wait_us))`. Caller MUST return `bank` via
     /// `kick_after(layer, bank)` once GPU upload completes!
     fn take_layer(&mut self, layer: usize) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
+        self.staging_seen = true;
         while let Some(in_flight) = self.in_flight_layer {
             if in_flight > layer {
                 return Ok(None);
@@ -283,22 +299,31 @@ impl PrefillStreamWorker {
                 }
                 return Ok(Some((ready.cold_ids, ready.bank, ready.nvme_us, wait_us)));
             }
-            // Stale earlier layer (e.g. skipped because layer took AllResidentHit/PromoteInPlace):
-            // reclaim bank and loop (no further in-flight).
+            // Stale earlier layer: reclaim bank and loop (no further in-flight).
             self.bank = Some(ready.bank);
         }
         Ok(None)
     }
 
     /// Called when `layer` did not consume its prefetched batch (e.g. `AllResidentHit` or
-    /// `PromoteInPlace`): reclaims any stale job for `<= layer` and immediately kicks `layer + 1`.
+    /// `PromoteInPlace`): if this pass has not entered `StagingFallback`, stop streaming without
+    /// eagerly kicking `layer + 1` (preventing any blocking NVMe storm on resident/promote passes);
+    /// if a previous layer already used `StagingFallback` and an earlier layer was still in flight,
+    /// advance cleanly.
     fn advance_if_skipped(&mut self, layer: usize) {
         if let Some(in_flight) = self.in_flight_layer
             && in_flight <= layer
-            && let Ok(ready) = self.rx.recv()
         {
-            self.in_flight_layer = None;
-            self.kick_after(layer, ready.bank);
+            if self.staging_seen {
+                if let Ok(ready) = self.rx.recv() {
+                    self.in_flight_layer = None;
+                    self.kick_from(layer + 1, ready.bank);
+                }
+            } else {
+                // Pass is executing via AllResidentHit / PromoteInPlace: cancel further prefetching
+                // without kicking layer+1 so we never pay a 40-layer blocking NVMe storm!
+                self.drain();
+            }
         }
     }
 }
@@ -314,10 +339,11 @@ impl Drop for PrefillStreamWorker {
     }
 }
 
-/// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
-/// `Head`, `DraftHead`, `PrefillStreamBank`, and `142 MiB` capped Engram row cache (`262,144`
-/// rows/table on TP1/TP2, freeing ~768 MiB -> ~90+ extra GPU-resident experts/node vs 3072 MiB).
-const RUNTIME_RESERVE_MIB: u64 = 2304;
+/// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows(8192)`,
+/// `Attention`, `Head`, `DraftHead`, `PrefillStreamBank` (~1.1 GiB), worker scratch (~152 MiB),
+/// and `142 MiB` capped Engram row cache (`262,144` rows/table on TP1/TP2). Kept at 3072 MiB so
+/// 8K single-chunk prefill + DSpark + Engram stays strictly OOM-safe on 128 GiB GB10!
+const RUNTIME_RESERVE_MIB: u64 = 3072;
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
 pub(crate) fn parse_mem_available_mib(meminfo: &str) -> Option<u64> {
@@ -1166,9 +1192,13 @@ impl PagedResident {
                     device.settle()?;
                 }
             }
-            // Kick `DS41_PREFILL_STREAM=1` BEFORE layer 0 Attention/Router so layer 0's cold experts
-            // start streaming from NVMe immediately (100% overlapped with embed + L0 Attention)!
-            if (rows as usize) >= 32
+            // Kick `DS41_PREFILL_STREAM=1` BEFORE layer 0 Attention/Router ONLY when the pass is wide
+            // enough to trigger `StagingFallback` (`rows >= prefill_stream_min_rows_env()` AND
+            // `rows * CHOSEN > min_cap`) so `C=1..8` batched decode (`<= 48` rows) and short prompts
+            // never pay a wasted NVMe prefetch storm!
+            let min_cap = guard.offload.base_caps().iter().copied().min().unwrap_or(EXPERTS as u32) as usize;
+            if (rows as usize) >= prefill_stream_min_rows_env()
+                && (rows as usize).saturating_mul(CHOSEN) > min_cap
                 && prefill_stream_enabled_env()
                 && guard.offload.mode().uses_nvme_offload()
                 && self.experts.few.prefill_stream.is_some()
