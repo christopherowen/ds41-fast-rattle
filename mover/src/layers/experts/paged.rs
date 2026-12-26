@@ -1185,9 +1185,8 @@ fn prefill_uring_enabled_env() -> bool {
     )
 }
 
-/// Pure-Rust Linux `io_uring` `O_DIRECT` `128 KiB` MDTS + mod-8 pad prefill streamer owned by
-/// `PrefillStreamWorker`: eliminates 5,120 OS thread spawns (`std::thread::scope`) per 16K chunk
-/// and streams `W1`/`W3`/`W2` directly into `HostNumaVmm` `PrefillStreamBank` planes at 6.4+ GB/s!
+/// Prefill has its own stripe policy so decode A/Bs keep identical prompt I/O.
+/// Keep the existing sub-batch cap, including the unaligned W2 scratch space.
 struct PrefillUring {
     uring: Uring,
     pad_buf: Pages,
@@ -1195,12 +1194,13 @@ struct PrefillUring {
     io: ExpbIoInfo,
     w2_max_aligned: usize,
     max_batch: usize,
+    large: bool,
     last_io: Instant,
     faulted: bool,
 }
 
 impl PrefillUring {
-    fn try_new(file: &ExpertFile, w_bytes: usize) -> Option<Self> {
+    fn try_new(file: &ExpertFile, w_bytes: usize, world_size: u8) -> Option<Self> {
         if !prefill_uring_enabled_env() {
             return None;
         }
@@ -1222,6 +1222,8 @@ impl PrefillUring {
             io,
             w2_max_aligned,
             max_batch,
+            large: world_size == 2
+                && std::env::var("DS41_TP2_PREFILL_STRIPE_POLICY").as_deref() == Ok("large"),
             last_io: Instant::now(),
             faulted: false,
         })
@@ -1237,31 +1239,35 @@ impl PrefillUring {
         check!(!self.faulted, "PrefillUring is faulted");
         let w_bytes = self.io.w_bytes;
         let fd = self.io.fd;
-        let direct_w2 = self.io.off_w2.is_multiple_of(4096)
-            && (planes[2].as_ptr() as usize).is_multiple_of(4096);
+        let direct_w2 = self.io.off_w2.is_multiple_of(4096);
+        // Aligned packs only allocate a dummy scratch page. Never use it
+        // as a fallback for a misaligned destination.
         check!(
-            (planes[0].as_ptr() as usize).is_multiple_of(4096)
-                && (planes[1].as_ptr() as usize).is_multiple_of(4096),
-            "PrefillUring requires 4K-aligned plane slices"
+            planes.iter().all(|p| p.len() / w_bytes >= eids.len())
+                && planes[..if direct_w2 { 3 } else { 2 }].iter()
+                    .all(|p| (p.as_ptr() as usize).is_multiple_of(4096)),
+            "PrefillUring requires sufficiently large, aligned plane slices"
         );
         let mut base_idx = 0usize;
         while base_idx < eids.len() {
             let sub_end = (base_idx + self.max_batch).min(eids.len());
             let sub_len = sub_end - base_idx;
             let mut w2_skips = [0usize; 12];
+            let mut commands = 0usize;
             let mut total_sqes = 0usize;
             for local in 0..sub_len {
                 let global = base_idx + local;
                 let eid = eids[global];
                 let base = file.expb_entry_offset(layer, eid as usize)?;
                 let dst_off = global * w_bytes;
-                // Plane 0 (`W1`) & Plane 1 (`W3`): direct 4K-aligned `IORING_OP_READ` in 128 KiB MDTS chunks.
+                // Plane 0 (`W1`) & Plane 1 (`W3`): direct 4K-aligned `IORING_OP_READ`.
                 for plane in 0..2usize {
                     let f_base = base + (plane * w_bytes) as u64;
                     let p_ptr = unsafe { planes[plane].as_mut_ptr().add(dst_off) };
                     let mut off = 0usize;
                     while off < w_bytes {
-                        let len = URING_MDTS_BYTES.min(w_bytes - off);
+                        let len = demand_read_bytes(self.large, false, w_bytes - off, URING_MDTS_BYTES);
+                        commands += len.div_ceil(URING_MDTS_BYTES);
                         let ok = unsafe {
                             self.uring.push(
                                 Work::Read {
@@ -1301,7 +1307,8 @@ impl PrefillUring {
                 };
                 let mut off = 0usize;
                 while off < w2_len {
-                    let len = URING_MDTS_BYTES.min(w2_len - off);
+                    let len = demand_read_bytes(self.large, false, w2_len - off, URING_MDTS_BYTES);
+                    commands += len.div_ceil(URING_MDTS_BYTES);
                     let ok = unsafe {
                         self.uring.push(
                             Work::Read {
@@ -1319,8 +1326,7 @@ impl PrefillUring {
                     off += len;
                 }
             }
-            // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
-            let pad_needed = (8 - (total_sqes % 8)) % 8;
+            let pad_needed = irq_padding(commands);
             for _ in 0..pad_needed {
                 let ok = unsafe {
                     self.uring.push(
@@ -1430,7 +1436,15 @@ impl PrefillStreamWorker {
             .name(format!("tp{world_size}-r{rank}-prefill-stream"))
             .spawn(move || {
                 let _ = ctx_bg.bind_to_thread();
-                let mut pf_uring = PrefillUring::try_new(&file, w_bytes);
+                let mut pf_uring = PrefillUring::try_new(&file, w_bytes, world_size);
+                if world_size == 2 {
+                    let stripe = match &pf_uring {
+                        Some(u) if u.large => "large",
+                        Some(_) => "mdts128k",
+                        None => "pread",
+                    };
+                    eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe}");
+                }
                 let idle_only = mover_engram::store::idle_lookahead(world_size as u32);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
                 while let Ok(job) = job_rx.recv() {
