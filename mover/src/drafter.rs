@@ -257,7 +257,7 @@ impl Drafter {
         }
         crate::decode_timing::mark(on.stream, 0, "draft_fetch_seam")?;
         on.stream.finish()?;
-        trace.report(weights.rank, "draft", shape.rows(), graphs.stats().2 - captures);
+        trace.report(weights.rank, "draft", shape.rows(), graphs.stats().2 - captures, None);
         if weights.ranks > 1 {
             on.ring.check()?;
         }

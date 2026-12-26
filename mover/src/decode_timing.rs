@@ -4,6 +4,7 @@
 //! for these nodes before reporting. Markers can affect PDL overlap.
 use crate::device::Stream;
 use crate::error::Result;
+use crate::layers::experts::PagedResident;
 use cuda_core::{CudaEvent, IntoResult, sys};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::OnceLock};
 
@@ -50,7 +51,14 @@ impl Trace {
     }
 
     /// Read only after the normal head-ready or rollout-ready synchronization.
-    pub(crate) fn report(self, rank: usize, kind: &str, rows: usize, captures: u64) {
+    pub(crate) fn report(
+        self,
+        rank: usize,
+        kind: &str,
+        rows: usize,
+        captures: u64,
+        resident: Option<&PagedResident>,
+    ) {
         if !self.0 {
             return;
         }
@@ -87,8 +95,23 @@ impl Trace {
             .map(|(k, v)| format!("{k}_ms={v:.3}"))
             .collect::<Vec<_>>()
             .join(" ");
+        // Service can overlap hot compute. These counters are deliberately
+        // outside the partition of main-stream elapsed time.
+        let paging = resident.map_or_else(String::new, |resident| {
+            let p = resident.last_pass_stats();
+            format!(
+                " hot={} cold={} pf_hits={} resumed_bytes={} proxy_us={} put_us={} early_w13={}",
+                p.hot_experts,
+                p.cold_experts,
+                p.prefetch_hits,
+                p.resumed_bytes,
+                p.nvme_us,
+                p.gpu_put_us,
+                p.w13_early_layers
+            )
+        });
         eprintln!(
-            "TP2_DECODE_TIMING rank={rank} kind={kind} rows={rows} captures={captures} total_ms={total:.3} {fields}"
+            "TP2_DECODE_TIMING rank={rank} kind={kind} rows={rows} captures={captures} total_ms={total:.3} {fields}{paging}"
         );
     }
 }

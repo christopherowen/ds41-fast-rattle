@@ -310,7 +310,7 @@ impl PagedDecode {
         if world_size > 1 {
             on.ring.check()?;
         }
-        trace.report(rank, "verify", m, self.graphs.stats().2 - captures);
+        trace.report(rank, "verify", m, self.graphs.stats().2 - captures, Some(resident));
         // Note: `engram.begin(..., Form::Few, None)` does not populate `engram.many` (`engram.rs:161-166`),
         // so `Form::Few` decode passes never call `engram.end()` (matching `passes/decode.rs`).
         // When `head_gpu_reduce_enabled()` is on (default), `choose_paged_for_world` already ran GPU

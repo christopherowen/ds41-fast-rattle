@@ -1970,6 +1970,7 @@ pub struct PassPagingStats {
     pub cold_experts: u32,
     pub prefetch_hits: u32,
     pub resumed_bytes: u64,
+    pub w13_early_layers: u32,
     pub prefill_seeded: u32,
     pub prefill_pruned: usize,
     pub staged_hits: u32,
@@ -2005,6 +2006,7 @@ struct AtomicPassPagingStats {
     cold_experts: AtomicU32,
     prefetch_hits: AtomicU32,
     resumed_bytes: AtomicU64,
+    w13_early_layers: AtomicU32,
     prefill_seeded: AtomicU32,
     staged_hits: AtomicU32,
     direct_w2_layers: AtomicU32,
@@ -2027,6 +2029,7 @@ impl AtomicPassPagingStats {
         self.cold_experts.store(0, Ordering::Relaxed);
         self.prefetch_hits.store(0, Ordering::Relaxed);
         self.resumed_bytes.store(0, Ordering::Relaxed);
+        self.w13_early_layers.store(0, Ordering::Relaxed);
         self.prefill_seeded.store(0, Ordering::Relaxed);
         self.staged_hits.store(0, Ordering::Relaxed);
         self.direct_w2_layers.store(0, Ordering::Relaxed);
@@ -2056,6 +2059,7 @@ impl AtomicPassPagingStats {
             cold_experts: self.cold_experts.load(Ordering::Relaxed),
             prefetch_hits: self.prefetch_hits.load(Ordering::Relaxed),
             resumed_bytes: self.resumed_bytes.load(Ordering::Relaxed),
+            w13_early_layers: self.w13_early_layers.load(Ordering::Relaxed),
             prefill_seeded: self.prefill_seeded.load(Ordering::Relaxed),
             prefill_pruned: 0,
             staged_hits: self.staged_hits.load(Ordering::Relaxed),
@@ -2739,6 +2743,7 @@ fn service_doorbell_miss(
         Ok(())
     };
     let mut w13_queued = false;
+    let mut w13_published = false;
 
     // Stream chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB) directly from `O_DIRECT` NVMe
     // (reusing persistent `proxy_scratch`, ZERO per-expert `Vec` allocs!) straight into pinned
@@ -2812,6 +2817,7 @@ fn service_doorbell_miss(
                     },
                     early.map(|(ready, req)| {
                         let queued = &mut w13_queued;
+                        let published = &mut w13_published;
                         let publish = &publish_addresses;
                         move || -> Result<bool> {
                             if !*queued {
@@ -2824,6 +2830,7 @@ fn service_doorbell_miss(
                                 sys::cudaError_enum_CUDA_SUCCESS => {
                                     host_to_gpu_dma_fence();
                                     ready.store(req, Ordering::Release);
+                                    *published = true;
                                     Ok(true)
                                 }
                                 sys::cudaError_enum_CUDA_ERROR_NOT_READY => Ok(false),
@@ -2904,6 +2911,9 @@ fn service_doorbell_miss(
     guard.atomic_stats.hot_experts.fetch_add(telemetry.layer_hits, Ordering::Relaxed);
     guard.atomic_stats.cold_experts.fetch_add(k_total as u32, Ordering::Relaxed);
     guard.atomic_stats.nvme_us.fetch_add(nvme_us, Ordering::Relaxed);
+    if w13_published {
+        guard.atomic_stats.w13_early_layers.fetch_add(1, Ordering::Relaxed);
+    }
     if resumed_bytes != 0 {
         guard.atomic_stats.resumed_bytes.fetch_add(resumed_bytes, Ordering::Relaxed);
     }
