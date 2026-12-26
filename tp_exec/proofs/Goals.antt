@@ -288,3 +288,24 @@ c1_streak_draft_depth-returns-clause-c2_capped it is_two = omega only is_two
 
 pub c1_streak_draft_depth-returns-clause-high_batch_capped : goal.c1_streak_draft_depth-returns-clause-high_batch_capped-goal
 c1_streak_draft_depth-returns-clause-high_batch_capped it gt = omega only gt
+
+-- Each rank packs its own rows in order. One row of a 256-column FP32 band is 1024 bytes.
+pub tp2_w2_owner_row-returns-clause-packed : goal.tp2_w2_owner_row-returns-clause-packed-goal
+tp2_w2_owner_row-returns-clause-packed it =
+    omega only (it.requires.valid_row, it.requires.fits)
+
+pub tp2_w2_owner_row-returns-clause-in_part : goal.tp2_w2_owner_row-returns-clause-in_part-goal
+tp2_w2_owner_row-returns-clause-in_part it =
+    omega only (it.requires.valid_row, it.requires.fits)
+
+pub tp2_w2_owner_row-returns-clause-rank_zero : goal.tp2_w2_owner_row-returns-clause-rank_zero-goal
+tp2_w2_owner_row-returns-clause-rank_zero it left =
+    omega only (it.requires.valid_row, it.requires.fits, left)
+
+pub tp2_w2_owner_row-returns-clause-rank_one : goal.tp2_w2_owner_row-returns-clause-rank_one-goal
+tp2_w2_owner_row-returns-clause-rank_one it right =
+    omega only (it.requires.valid_row, it.requires.fits, right)
+
+pub tp2_w2_owner_row-returns-clause-slot : goal.tp2_w2_owner_row-returns-clause-slot-goal
+tp2_w2_owner_row-returns-clause-slot it =
+    omega only (it.requires.valid_row, it.requires.fits)

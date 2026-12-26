@@ -921,3 +921,20 @@ pub fn c1_streak_draft_depth(active_reqs: u32, streak: u32, max_k: u32) -> u32
     };
     if target < max_k { target } else { max_k }
 }
+
+/// Split::of on one TP2 gather. A row in the second ping-pong half is relative
+/// to that half and follows 'prior' packed rows per rank. Single gathers and
+/// the first ping-pong half start at zero. Width is per rank in this gather.
+#[total]
+pub fn tp2_w2_owner_row(row: u32, width: u32, prior: u32) -> u32
+    requires valid_row { row < width + width }
+    requires fits { prior + width ≤ 8192 }
+    ensures packed { prior ≤ result }
+    ensures in_part { result < prior + width }
+    ensures rank_zero { row < width → result ≡ prior + row }
+    ensures rank_one { width ≤ row → result + width ≡ prior + row }
+    ensures slot { (result + 1) * 1024 ≤ 8388608 }
+{
+    let local = if row < width { row } else { row - width };
+    prior + local
+}
