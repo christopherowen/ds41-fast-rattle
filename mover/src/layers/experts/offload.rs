@@ -242,6 +242,38 @@ pub(crate) fn short_seed_limit(rows: usize, kept: usize, enabled: bool, max_seed
     }
 }
 
+/// A short prompt is already read into staging, but only routed experts with
+/// repeated support are plausible seeds on prompts with fewer than 128 rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum ShortSeed {
+    Off = 0,
+    Legacy = 1,
+    Repeat = 2,
+}
+
+impl ShortSeed {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("1") => Self::Legacy,
+            Some("repeat") => Self::Repeat,
+            _ => Self::Off,
+        }
+    }
+
+    pub(super) fn get() -> Self {
+        static MODE: std::sync::OnceLock<ShortSeed> = std::sync::OnceLock::new();
+        *MODE.get_or_init(|| Self::parse(std::env::var("DS41_TP2_SHORT_SEED").ok().as_deref()))
+    }
+
+    pub(super) fn limit(self, rows: usize, kept: usize, max_seed: usize) -> usize {
+        match self {
+            Self::Repeat if (32..512).contains(&rows) && (32..=rows).contains(&kept) => max_seed.min(16),
+            _ => short_seed_limit(rows, kept, self == Self::Legacy, max_seed),
+        }
+    }
+}
+
 /// Computes deterministic per-layer `WS_LOAN` slot distribution across `0..LAYERS` from `pool_slots`
 /// idle staging GPU slots, weighted by `CapProfile::Routed`, respecting `base_caps[l] + loan[l] <= 384`.
 pub fn plan_ws_loan_caps(base_caps: &[u32; LAYERS], pool_slots: usize) -> ([u32; LAYERS], [usize; LAYERS]) {
@@ -484,7 +516,7 @@ impl OffloadState {
 
     fn advance_decode(&mut self, layer: usize) -> u64 {
         self.step_clock = self.step_clock.wrapping_add(1);
-        if self.prefill_seed_only {
+        if self.prefill_seed_only || (self.mode == ResidencyMode::Tp2Offload && ShortSeed::get() == ShortSeed::Repeat) {
             let window = &mut self.seed_protected[layer];
             window.rotate_right(1);
             window[0] = self.step_clock;
@@ -705,6 +737,16 @@ impl OffloadState {
         active_counts: &[(u32, u32)],
         max_seed: usize,
     ) -> Result<Vec<SlotReplacement>> {
+        self.plan_staged_seed(layer, active_counts, max_seed, false)
+    }
+
+    pub(super) fn plan_staged_seed(
+        &mut self,
+        layer: usize,
+        active_counts: &[(u32, u32)],
+        max_seed: usize,
+        repeat: bool,
+    ) -> Result<Vec<SlotReplacement>> {
         check!(layer < LAYERS, "layer {layer} out of range");
         if max_seed == 0 || !self.mode.uses_nvme_offload() || !self.layer_materialized[layer] {
             return Ok(Vec::new());
@@ -714,6 +756,9 @@ impl OffloadState {
         if !self.prefill_seed_only {
             self.step_clock = self.step_clock.wrapping_add(1);
         }
+        // Repeated short-prompt admissions never train the decode co-routing
+        // graph, even if ordinary long prompts still record their histograms.
+        let seed_only = self.prefill_seed_only || repeat;
         let now = self.step_clock;
         let cap = self.base_caps[layer] as usize;
         let mut counts = [0u32; EXPERTS];
@@ -723,7 +768,7 @@ impl OffloadState {
         for &(eid, cnt) in active_counts {
             check!((eid as usize) < EXPERTS, "prefill seed expert {eid} out of range");
             counts[eid as usize] = cnt;
-            if !self.prefill_seed_only && cnt > 0 {
+            if !seed_only && cnt > 0 {
                 active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
                 let f = &mut self.freq[layer][eid as usize];
                 *f = f.saturating_add(cnt.min(64));
@@ -732,10 +777,10 @@ impl OffloadState {
                 }
             }
             if let Some(slot) = self.hot_slots[layer][eid as usize] {
-                if !self.prefill_seed_only && cnt > 0 && (slot as usize) < cap {
+                if !seed_only && cnt > 0 && (slot as usize) < cap {
                     self.last_used[layer][slot as usize] = now;
                 }
-            } else if cnt > 0 {
+            } else if cnt > u32::from(repeat) {
                 cold_candidates.push((cnt, eid));
             }
         }
@@ -744,7 +789,7 @@ impl OffloadState {
                 *f >>= 1;
             }
         }
-        if !self.prefill_seed_only {
+        if !seed_only {
             if matches!(
                 self.eviction_policy,
                 EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext
@@ -760,8 +805,7 @@ impl OffloadState {
         cold_candidates.sort_unstable_by(|&(c1, e1), &(c2, e2)| c2.cmp(&c1).then_with(|| e1.cmp(&e2)));
         cold_candidates.truncate(max_seed);
 
-        // Candidate victim slots in 0..cap: empty first, then lowest prompt token count -> lowest
-        // `corouted-next` keep_score -> lowest frequency tier -> oldest LRU -> canonical slot.
+        // Require a strictly smaller prompt count, then use the decode victim order.
         let use_corouted = matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext);
         let keep_scores = if use_corouted {
             self.corouting[layer].keep_scores(&[0u64; BITMAP_WORDS])
@@ -778,7 +822,7 @@ impl OffloadState {
             let key = old.map(|eid| self.victim_key(layer, slot, eid, keep_scores[eid as usize]));
             victims.push((count, key, slot, old));
         }
-        if self.prefill_seed_only && use_corouted {
+        if (seed_only && use_corouted) || repeat {
             // The prompt gates admission. Rank eligible victims by decode value.
             victims.retain(|&(_, _, slot, _)| {
                 let used = self.last_used[layer][slot];
@@ -1197,6 +1241,68 @@ mod tests {
         for (rows, kept) in [(127, 127), (256, 127), (512, 511), (16384, 256)] {
             assert_eq!(short_seed_limit(rows, kept, true, 32), 0);
         }
+    }
+
+    #[test]
+    fn repeated_short_mode_has_its_own_wire_value_and_excludes_trimmed_long_prompts() {
+        assert_eq!(ShortSeed::parse(None), ShortSeed::Off);
+        assert_eq!(ShortSeed::parse(Some("1")), ShortSeed::Legacy);
+        assert_eq!(ShortSeed::parse(Some("true")), ShortSeed::Off);
+        assert_eq!(ShortSeed::parse(Some("repeat")), ShortSeed::Repeat);
+        for (value, mode) in [ShortSeed::Off, ShortSeed::Legacy, ShortSeed::Repeat]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!((mode as u32) << 6, (value as u32) * 64);
+        }
+        for rows in [32, 45, 124, 128, 152, 511] {
+            assert_eq!(ShortSeed::Repeat.limit(rows, rows, 32), 16);
+            assert_eq!(ShortSeed::Repeat.limit(rows, 32, 4), 4);
+            assert_eq!(ShortSeed::Repeat.limit(rows, rows, 0), 0);
+            assert_eq!(ShortSeed::Off.limit(rows, rows, 16), 0);
+            assert_eq!(
+                ShortSeed::Legacy.limit(rows, rows, 16),
+                if rows >= 128 { 16 } else { 0 }
+            );
+        }
+        for (rows, kept) in [(6, 6), (31, 31), (32, 33), (124, 31), (512, 55), (16384, 152)] {
+            assert_eq!(ShortSeed::Repeat.limit(rows, kept, 32), 0);
+        }
+    }
+
+    #[test]
+    fn repeated_short_admissions_leave_decode_history_and_singletons_alone() {
+        let mut state = boot_cache(false);
+        state.prefill_seed_only = false;
+        state.inflight_pins[0][0] = 1;
+        state.last_used[0][1] = 9;
+        state.seed_protected[0][0] = 9;
+        state.step_clock = 9;
+        let before = (state.freq[0], state.last_used[0], state.layer_misses);
+        let mut expected = state.corouting[0].clone();
+        // Only slots 0..3 have a smaller count than any eligible candidate.
+        let mut counts: Vec<_> = state.slot_owner[0][4..192]
+            .iter()
+            .map(|eid| (eid.unwrap(), 3))
+            .collect();
+        counts.extend([(194, 1), (193, 3), (192, 2), (195, 0)]);
+        let plan = state.plan_staged_seed(0, &counts, 16, true).unwrap();
+        assert_eq!(
+            plan.iter().map(|s| (s.slot, s.new_eid)).collect::<Vec<_>>(),
+            [(2, 193), (3, 192)]
+        );
+        assert_eq!(before, (state.freq[0], state.last_used[0], state.layer_misses));
+        assert_eq!(state.corouting[0], expected);
+        assert!(!state.is_resident(0, 193));
+        state.commit_prefill_seed(0, &plan).unwrap();
+        for seed in plan {
+            assert_eq!(state.hot_slots[0][seed.new_eid as usize], Some(seed.slot as u16));
+            assert!(!state.is_resident(0, seed.old_eid.unwrap() as u16));
+            expected.record_seed(seed.new_eid as u16);
+        }
+        assert!(!state.is_resident(0, 194));
+        assert_eq!(state.corouting[0], expected);
+        assert!(state.plan_staged_seed(0, &counts, 16, true).unwrap().is_empty());
     }
 
     #[test]

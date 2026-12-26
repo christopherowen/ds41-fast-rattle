@@ -17,7 +17,7 @@ mod waves;
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
-    prefill_seed_enabled_env, prefill_seed_max_env, short_seed_limit, ws_loan_enabled_env,
+    ShortSeed, prefill_seed_enabled_env, prefill_seed_max_env, ws_loan_enabled_env,
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
@@ -3746,8 +3746,14 @@ impl Paged {
         };
         let seed_repls = {
             let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
-            g.offload
-                .plan_prefill_seed(pending.layer, &pending.active_counts, pending.max_seed)?
+            let rows = self.atomic_stats.rows.load(Ordering::Relaxed) as usize;
+            if routed_only(self.tp2_prefill, rows) && ShortSeed::get() == ShortSeed::Repeat {
+                g.offload
+                    .plan_staged_seed(pending.layer, &pending.active_counts, pending.max_seed, true)?
+            } else {
+                g.offload
+                    .plan_prefill_seed(pending.layer, &pending.active_counts, pending.max_seed)?
+            }
         };
         if !seed_repls.is_empty() {
             let repl_slots: Vec<(usize, Option<u32>, u32, usize)> = seed_repls
@@ -3959,6 +3965,7 @@ impl PagedResident {
             | (u32::from(ordered) << 3)
             | (u32::from(proxy.is_some()) << 4)
             | (u32::from(waves::enabled()) << 5)
+            | ((ShortSeed::get() as u32) << 6)
             | (read_mode << 8)
             | (u32::from(promotion) << 16)
     }
@@ -4646,7 +4653,10 @@ impl Experts<Paged> {
             };
             offload.set_ranked_boot(ranked);
             let eviction = offload.eviction_policy();
-            eprintln!("TP2_EVICTION rank={rank} policy={eviction:?} sorted={sorted} ranked_boot={ranked}");
+            let short_seed = ShortSeed::get();
+            eprintln!(
+                "TP2_EVICTION rank={rank} policy={eviction:?} sorted={sorted} ranked_boot={ranked} short_seed={short_seed:?}"
+            );
         }
         let route_trace = if world_size == 2
             && let Some(path) = std::env::var_os("DS41_TP2_ROUTE_TRACE")
@@ -5861,10 +5871,9 @@ impl Experts<Paged> {
                             if !cold_ids.is_empty() && self.few.shared.is_some() && prefill_seed_enabled_env() {
                                 let mut max_seed = prefill_seed_max_env();
                                 if short_prefill {
-                                    max_seed = short_seed_limit(
+                                    max_seed = ShortSeed::get().limit(
                                         self.few.atomic_stats.rows.load(Ordering::Relaxed) as usize,
                                         count,
-                                        std::env::var("DS41_TP2_SHORT_SEED").as_deref() == Ok("1"),
                                         max_seed,
                                     );
                                 }
