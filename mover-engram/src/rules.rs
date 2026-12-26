@@ -481,7 +481,7 @@ pub const OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE: u64 = 262_144;
 /// Total MiB for `2 * OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE` rows (`2 * 262_144 * (264 + 20) / 2^20 = 142`).
 pub const OFFLOAD_ENGRAM_CACHE_MIB: u64 = 142;
 /// Minimum free host RAM (MiB) preserved when sizing the TP1/TP2 Engram row cache.
-pub const OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB: u64 = 1024;
+pub const OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB: u64 = 512;
 
 /// How large the caches of both layers may be together, in MiB: `compute_safe_engram_cache_mib`.
 ///
@@ -551,11 +551,11 @@ mod tests {
         assert_eq!(budget_for_world(5_500, 12_288, 2, None), OFFLOAD_ENGRAM_CACHE_MIB);
         // Explicit DS41_ENGRAM_CACHE_MIB=384 override works within safe spare.
         assert_eq!(budget_for_world(5_500, 12_288, 2, Some(384)), 384);
-        // Under tight memory (<= 1024 MiB free), fails safe to 0 MiB.
-        assert_eq!(budget_for_world(1_024, 0, 2, None), 0);
-        assert_eq!(budget_for_world(1_076, 0, 2, None), 52);
-        // Even at 1,500 MiB free post-load (after Rows(8192) + DraftHead), grants full 142 MiB.
-        assert_eq!(budget_for_world(1_500, 12_288, 2, None), OFFLOAD_ENGRAM_CACHE_MIB);
+        // Under tight memory (<= 512 MiB free), fails safe to 0 MiB.
+        assert_eq!(budget_for_world(512, 0, 2, None), 0);
+        assert_eq!(budget_for_world(564, 0, 2, None), 52);
+        // Even at 900 MiB free post-load (after Rows(8192) + DraftHead on Mimir), grants full 142 MiB.
+        assert_eq!(budget_for_world(900, 12_288, 2, None), OFFLOAD_ENGRAM_CACHE_MIB);
         // TP4 remains bit-identical to `budget`.
         assert_eq!(budget_for_world(40_000, 12_288, 4, None), budget(40_000, 12_288));
         assert_eq!(budget_for_world(40_000, 12_288, 4, Some(512)), 512);
