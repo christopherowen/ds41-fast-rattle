@@ -23,6 +23,7 @@ use crate::ring::{Band, Columns, Sent};
 use crate::tiles::Tile;
 use crate::weights::{FeedForward, PagedExperts, Weights};
 use cuda_core::{CudaContext, IntoResult, sys};
+use ds41_ring::state::SLOTS as RING_SLOTS;
 use mover_disk::memory::{Memory, Pages, bytes as disk_bytes};
 use mover_disk::rules::outside;
 use mover_disk::uring::{Uring, Work};
@@ -2813,6 +2814,8 @@ pub(super) struct Paged {
     /// layer `L` GPU MoE launches IMMEDIATELY without `stream.finish()`, and host waits ONLY on
     /// `upload_done` before returning `PrefillStreamBank` to `PrefillStreamWorker` for layer `L+1`!
     upload_done: Event,
+    /// Sender and consumer completion events, reused only after the corresponding slot is free.
+    w2_events: Vec<(Event, Event)>,
     /// Same-layer `staging` reuse cache for `2×16K L0..L19` Layer-Major Prefill (`0.00 ms` Chunk 1!).
     staged_cache: Option<StagedLayerCache>,
     /// Deferred post-MoE GPU-to-GPU `prefill_seed` flushed before `staging` is overwritten by `L+1`.
@@ -3466,6 +3469,7 @@ impl Experts<Paged> {
                 tp2_prefill: false,
                 paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
+                w2_events: Vec::new(),
                 staged_cache: None,
                 pending_seed: None,
                 pass_index: 0,
@@ -3664,6 +3668,7 @@ impl Experts<Paged> {
                 tp2_prefill: false,
                 paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
+                w2_events: Vec::new(),
                 staged_cache: None,
                 pending_seed: None,
                 pass_index: 0,
@@ -5233,6 +5238,21 @@ impl Experts<Paged> {
                 let p24a_band_range = parts.pairs.start..parts.pairs.start + p24a_band_bytes;
                 let program = &kernels.prefill.down_1152;
                 let direct = owner.is_some();
+                // Match long::bands::send_from_main. A TP2 band is 6 to 8 MiB per peer,
+                // so it always uses explicit receive credit. Each send stores its own
+                // sequence for the side stream instead of looking up the latest one.
+                let overlap = direct && std::env::var("DS41_TP2_PREFILL_W2_OVERLAP").as_deref() != Ok("0");
+                let events = &mut self.few.w2_events;
+                if overlap && events.is_empty() {
+                    *events = (0..RING_SLOTS)
+                        .map(|i| {
+                            Ok((
+                                device.event(&format!("tp2_w2_sent[{i}]"))?,
+                                device.event(&format!("tp2_w2_taken[{i}]"))?,
+                            ))
+                        })
+                        .collect::<Result<_>>()?;
+                }
                 let hints = direct && std::env::var("DS41_TP2_PREFILL_W2_HINTS").as_deref() != Ok("0");
                 let (launches, tiles, stride, values, split) = if let Some(out) = &owner {
                     check!(
@@ -5252,6 +5272,14 @@ impl Experts<Paged> {
                 // list_tiles_in_order zeroed all 32 counters. Each direct launch
                 // finishes one band, returning the per-row turns to zero.
                 for tile in 0..launches {
+                    let slot = tile % RING_SLOTS;
+                    // The local buffers match the ring's lifetime. Neither the
+                    // producer nor the consumer can alias a still-live band.
+                    let offset = if overlap { slot * values } else { 0 };
+                    let own = offset..offset + values;
+                    if overlap && tile >= RING_SLOTS {
+                        stream.wait_for(&events[slot].1)?;
+                    }
                     let (reserved, mut slab) = if direct {
                         let band = Band {
                             at: 0,
@@ -5261,18 +5289,20 @@ impl Experts<Paged> {
                             ranks: 0,
                             ahead: 1,
                         };
-                        ring.reserve_band(stream, band, &mut stream.write(&mut rows.output, ..values)?)?;
-                        // SAFETY: only this launch uses reservation 0. The same
-                        // stream sends and consumes it before reusing the slot.
+                        ring.reserve_band(stream, band, &mut stream.write(&mut rows.output, own.clone())?)?;
+                        // SAFETY: reservation 0 is signaled by the same stream.
+                        // A side-stream consumer has its own saved sequence.
                         unsafe { ring.memory()?.for_a_band() }?
                     } else {
                         (stream.nothing()?, stream.nothing_mut()?)
                     };
                     let ([outside], [band]) =
                         stream.parts(&mut rows.shared, [parts.shared.clone()], [p24a_band_range.clone()])?;
+                    // Leave two SMs for the concurrent receive and reduction.
+                    let blocks = if overlap && tile > 0 { PROCESSORS - 2 } else { PROCESSORS };
                     program.down_1152(
                         stream,
-                        &*kernels.one_sharing(PROCESSORS, 512, 65536, |s| program.prepare_down_1152(s))?,
+                        &*kernels.one_sharing(blocks, 512, 65536, |s| program.prepare_down_1152(s))?,
                         &*stream.read(&p.codes, ..pairs * inner)?.of()?,
                         &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
                         &*stream.read(&p.rows, ..pairs)?,
@@ -5291,7 +5321,7 @@ impl Experts<Paged> {
                         false,
                         &mut *band.of()?,
                         &*stream.write(&mut p.turns, ..count * group)?.shared()?,
-                        &mut *stream.write(&mut rows.output, ..values)?.of()?,
+                        &mut *stream.write(&mut rows.output, own.clone())?.of()?,
                         false,
                         &*stream.write(&mut p.next, tile..tile + 1)?.shared()?,
                         tile as u32,
@@ -5324,20 +5354,39 @@ impl Experts<Paged> {
                         &mut *stream.nothing_mut()?,
                     )?;
                     if let Some(out) = &owner {
-                        ring.send_band(stream, values, 0)?;
-                        ring.sum_band(
-                            stream,
-                            &stream.read(&rows.output, ..values)?,
-                            values,
-                            &mut stream.write(&mut rows.next, out.destination.clone())?,
-                            Columns {
-                                row: HIDDEN,
-                                count: 256,
-                                from: tile * 256,
-                                split: 0,
-                                lag: 0,
-                            },
-                        )?;
+                        let columns = Columns { row: HIDDEN, count: 256, from: tile * 256, split: 0, lag: 0 };
+                        if overlap {
+                            let comm = &on.side.comm;
+                            let (sent, taken) = &events[slot];
+                            // The first operation after the final band may be small.
+                            // Ensure one intervening send after freeing its slot.
+                            if tile + 1 == launches {
+                                stream.wait_for(&events[(slot + 1) % RING_SLOTS].1)?;
+                            }
+                            ring.send_band_in(stream, values, 0, slot)?;
+                            stream.record(sent)?;
+                            comm.wait_for(sent)?;
+                            ring.sum_band_in(
+                                comm,
+                                &comm.read(&rows.output, own)?,
+                                &mut comm.write(&mut rows.next, out.destination.clone())?,
+                                columns,
+                                slot,
+                            )?;
+                            comm.record(taken)?;
+                            if tile + 1 == launches {
+                                stream.wait_for(taken)?;
+                            }
+                        } else {
+                            ring.send_band(stream, values, 0)?;
+                            ring.sum_band(
+                                stream,
+                                &stream.read(&rows.output, own)?,
+                                values,
+                                &mut stream.write(&mut rows.next, out.destination.clone())?,
+                                columns,
+                            )?;
+                        }
                     }
                 }
                 if let Some(out) = owner {

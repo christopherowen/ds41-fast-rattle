@@ -499,6 +499,32 @@ mod tests {
         says(it.take(it.comm, Which::Band(8)), "no place 8");
     }
 
+    #[test]
+    fn tp2_w2_twenty_bands_then_a_small_collective() {
+        for rows in [12_288, 16_384] {
+            let mut it = Try::new();
+            it.slots = Slots::for_world(WorldSize::Tp2);
+            let band = What::new(op::PREFILL_SCATTER, rows / 2 * 256, 4);
+            assert!(band.in_phases(WorldSize::Tp2));
+            let mut taken = Vec::new();
+            for i in 0..20 {
+                if i >= 3 {
+                    it.order.wait(it.main, &taken[i - 3]);
+                }
+                it.slots.fills(&it.order, it.main, 1).unwrap();
+                if i == 19 {
+                    it.order.wait(it.main, &taken[i - 2]);
+                }
+                it.send_in(it.main, band, i % 3).unwrap();
+                it.wait(it.comm, it.main);
+                it.take(it.comm, Which::Band(i % 3)).unwrap();
+                taken.push(it.order.moment(it.comm));
+            }
+            it.wait(it.main, it.comm);
+            it.send(it.main, SMALL).unwrap();
+        }
+    }
+
     /// Kernels of the layers send these. Some of them also take them.
     #[test]
     fn placed_rows_count_when_somebody_waits_for_them() {
