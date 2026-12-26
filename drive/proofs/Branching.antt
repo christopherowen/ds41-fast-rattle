@@ -1,5 +1,7 @@
 -- What the slots have after a pass with branches.
 
+from Rattle.orders.specs use No_memory
+from Rattle.orders.specs.Lemmas.Memory use none-in-both
 from RattleGenerated.Prelude use ThisTarget
 mod Branching {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
@@ -69,6 +71,30 @@ branching-apart-returns-clause-theirs it own forked is =
 long : {A : Type 0} (all : List A) → all ≢ [] → 0 < length all
 long [] none = absurd (none refl)
 long (_ ∷ _) _ = omega
+
+pub books-impl-Books-settle-returns-clause-plain : goal.books-impl-Books-settle-returns-clause-plain-goal
+books-impl-Books-settle-returns-clause-plain it =
+    let old = it.args.self.old.orders in
+    let first : (some : List Order) × (it.after-if-len-gt0.self-orders ≡ old ++ some) × No_memory some =
+      elim it.after-if-len-gt0.branch [
+        | inl way ↦ ([ _ ], way.self-orders-is ∙ way.push.ensures.value, (tt, tt))
+        | inr way ↦ ([], way.self-orders-is ∙ sym (append-nil old), tt)
+      ] in
+    let new : it.args.self.new.orders ≡ it.after-match-won-2.self-orders = ap (λ (books : Books). books.orders) it.end-self in
+    let same : it.after-match-won-2.self-orders ≡ it.after-if-len-gt0.self-orders
+        → (all : List Order) × (it.args.self.new.orders ≡ old ++ all) × No_memory all =
+      λ is. (first.0, new ∙ is ∙ first.1, first.2) in
+    elim it.after-match-won-2.branch [
+      | inl way ↦ elim way.if-len-gt0-in-None.branch [
+          | inl more ↦
+              let cut : Order = Order.Shorten way.shortened-slots.result in
+              (first.0 ++ [ cut ], new ∙ way.self-orders-is ∙ more.self-orders-is ∙ more.push-then-len-gt0.ensures.value
+                  ∙ ap (◌++ [ cut ]) first.1 ∙ append_assoc old first.0 [ cut ],
+                none-in-both first.0 [ cut ] first.2 (tt, tt))
+          | inr more ↦ same (way.self-orders-is ∙ more.self-orders-is)
+        ]
+      | inr way ↦ same way.self-orders-is
+    ]
 
 -- `Join` is the first order after a pass.
 pub books-impl-Books-settle-returns-clause-joined : goal.books-impl-Books-settle-returns-clause-joined-goal

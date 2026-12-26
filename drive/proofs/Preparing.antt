@@ -1,6 +1,13 @@
 -- All that is done between two turns: requests that nobody wants go, others come, and memory is given back. Start at `then`,
 -- `agreed-then` and `agreed-counted`.
 
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.drive.crate.proofs.Waits use
+    may-waits, none-same, one-more, same-may, same-slabs, same-then, unmap-waits, waits-none
+from Rattle.drive.specs.Memory use None_waits, Only, Same_slabs, Then_waits, mapped_in
+from Rattle.pool.types use Backing
+from Rattle.serve.specs use backing_of
+from Rattle.slabs.specs use Each_turns
 from RattleGenerated.Prelude use ThisTarget
 mod Preparing {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌
@@ -24,6 +31,7 @@ from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
+from std.Bool use Bool, false
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -96,33 +104,39 @@ books-impl-Books-prepare-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl,
-      nothing-counted it.args.stage.now old old refl refl refl)
+      nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl)
 
 pub books-impl-Books-prepare-loop-self-preserved : goal.books-impl-Books-prepare-loop-self-preserved-goal
 books-impl-Books-prepare-loop-self-preserved it =
     let whole = it.ranges-returned-self.self-invariant in
-    let (_, _, _, settings, says) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs) = it.loop-self.invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), it.end_one.ensures.size, it.end_one.ensures.knows,
       it.end_one.ensures.same ∙ settings,
-      counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says)
+      counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says,
+      same-then it.args.self.old it.loop-self.self it.borrow-end_one.new slabs it.end_one.ensures.slabs)
 
 pub books-impl-Books-prepare-loop-self-2-init : goal.books-impl-Books-prepare-loop-self-2-init-goal
 books-impl-Books-prepare-loop-self-2-init it =
     let whole = it.ranges-returned-self-3.self-invariant in
     let stage = it.args.stage.now in
     let old = it.args.self.old in
-    let (_, _, _, settings, says) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs) = it.loop-self.invariant in
     let one = agreed-first stage old it.loop-self.self says in
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
           (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties) in
     let three = agreed-then stage old it.borrow-tidy.new it.borrow-go_on-2.new two it.go_on.ensures.says in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), whole.right, whole.some, it.admit.ensures.size,
       it.admit.ensures.knows, it.admit.ensures.same ∙ it.go_on.ensures.same ∙ it.tidy.ensures.same ∙ settings,
-      agreed-then stage old it.borrow-go_on-2.new it.borrow-admit-2.new three it.admit.ensures.says)
+      agreed-then stage old it.borrow-go_on-2.new it.borrow-admit-2.new three it.admit.ensures.says,
+      may-waits old it.borrow-admit-2.new
+        (same-may old it.borrow-go_on-2.new it.borrow-admit-2.new
+          (same-then old it.borrow-tidy.new it.borrow-go_on-2.new
+            (same-then old it.loop-self.self it.borrow-tidy.new slabs it.tidy.ensures.slabs) it.go_on.ensures.slabs)
+          it.admit.ensures.slabs))
 
 pub books-impl-Books-prepare-returns-in-Nothing-clause-says : goal.books-impl-Books-prepare-returns-in-Nothing-clause-says-goal
 books-impl-Books-prepare-returns-in-Nothing-clause-says it =
-    let (_, _, _, _, _, _, says) = it.loop-self-2.invariant in
+    let (_, _, _, _, _, _, says, _) = it.loop-self-2.invariant in
     let old = it.args.self.old in
     let same : Says it.loop-self-2.self it.borrow-pictures.new it.loop-self-2.stepper.inner it.loop-self-2.stepper.inner =
       nothing-said it.loop-self-2.self it.borrow-pictures.new
@@ -133,7 +147,7 @@ books-impl-Books-prepare-returns-in-Nothing-clause-says it =
 
 pub books-impl-Books-prepare-loop-self-2-preserved : goal.books-impl-Books-prepare-loop-self-2-preserved-goal
 books-impl-Books-prepare-loop-self-2-preserved it =
-    let (_, _, _, size, knows, settings, says) = it.loop-self-2.invariant in
+    let (_, _, _, size, knows, settings, says, slabs) = it.loop-self-2.invariant in
     let looked = it.pictures.ensures.same in
     let now : Now it.match-pictures.self it.match-pictures.stepper = elim it.match-pictures.branch [
       | inl way ↦
@@ -150,7 +164,11 @@ books-impl-Books-prepare-loop-self-2-preserved it =
               , subst (λ others. Follows others it.loop-self-2.stepper.inner.engine)
                   (sym (ap (λ (books : Books). books.others) looked)) knows
               , ap (λ (books : Books). books.settings) looked ∙ settings
-              , agreed-then stage old before pushed says pushes ))
+              , agreed-then stage old before pushed says pushes
+              , λ mapped none. inl (none-same before pushed mapped
+                  (one-more before pushed order (way.push.ensures.value ∙ ap (λ (books : Books). books.orders ++ [ order ]) looked)
+                    (it.pictures.ensures.plain order way.in-Order.is) (ap (λ (books : Books). books.mapping) looked) refl)
+                  (nothing_waits mapped none)) ))
       | inr way ↦
           let none : it.borrow-pictures.new.orders ≡ [] =
             ap (λ (books : Books). books.orders) looked ∙ grind (it.len-3.ensures.value, it.if-len-eq0.is) in
@@ -160,6 +178,10 @@ books-impl-Books-prepare-loop-self-2-preserved it =
                 (ap (λ (books : Books). books.pasts) looked) refl) in
           let ended = way.borrow-end_one-in-Refuse.new in
           let kept = way.end_one-in-Refuse.ensures.same ∙ ap (λ (books : Books). books.settings) looked ∙ settings in
+          let end_none : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
+              → None_waits ended.mapping (mapped_in way.borrow-end_one-in-Refuse-2.new.inner.engine) mapped ended.orders =
+            λ mapped none. none-same it.borrow-pictures.new ended mapped way.end_one-in-Refuse.ensures.slabs
+              (none-same before it.borrow-pictures.new mapped same_books (nothing_waits mapped none)) in
           let ends = agreed-again stage old it.borrow-pictures.new ended shown none way.end_one-in-Refuse.ensures.says in
           subst (λ books. Now books it.match-pictures.stepper) (sym way.self-is)
             (subst (Now way.if-len-eq0-in-Refuse.self) (sym way.stepper-is) (elim way.if-len-eq0-in-Refuse.branch [
@@ -173,14 +195,18 @@ books-impl-Books-prepare-loop-self-2-preserved it =
                       , then.admit-then-len-eq0.ensures.same ∙ then.go_on-then-len-eq0.ensures.same ∙ kept
                       , agreed-then stage old gone_on admitted
                           (agreed-then stage old ended gone_on ends then.go_on-then-len-eq0.ensures.says)
-                          then.admit-then-len-eq0.ensures.says ))
+                          then.admit-then-len-eq0.ensures.says
+                      , λ mapped none. may-waits ended admitted
+                          (same-may ended gone_on admitted then.go_on-then-len-eq0.ensures.slabs then.admit-then-len-eq0.ensures.slabs)
+                          mapped (end_none mapped none) ))
               | inr then ↦
                   subst (λ books. Now books way.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
                     (subst (Now ended) (sym then.stepper-is)
-                      (way.end_one-in-Refuse.ensures.size, way.end_one-in-Refuse.ensures.knows, kept, ends))
+                      (way.end_one-in-Refuse.ensures.size, way.end_one-in-Refuse.ensures.knows, kept, ends,
+                        λ mapped none. inl (end_none mapped none)))
             ]))
     ] in
-    (keeps.0, keeps.1, keeps.2, now.0, now.1, now.2, now.3)
+    (keeps.0, keeps.1, keeps.2, now.0, now.1, now.2, now.3, now.4)
   where
     Keeps : Books → Type 0
     Keeps books = Whole books × Right books.guesses × (0 < books.settings.slab)
@@ -207,8 +233,56 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     Now : Books → Stepper → Type 0
     Now books stepper = (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.others stepper.inner.engine
         × (books.settings ≡ old.settings) × Says_agreed it.args.stage.now old books it.args.stepper.old.inner stepper.inner
+        × Then_waits old books (mapped_in it.args.stepper.old.inner.engine) (mapped_in stepper.inner.engine)
+
+    -- Nothing waits here, or the pass would be next.
+    nothing_waits : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
+        → None_waits before.mapping (mapped_in it.loop-self-2.stepper.inner.engine) mapped before.orders
+    nothing_waits mapped none =
+        waits-none before.orders (grind (it.len-3.ensures.value, it.if-len-eq0.is)) (it.loop-self-2.invariant.7 mapped none)
+
+    same_books : Same_slabs before it.borrow-pictures.new (mapped_in it.loop-self-2.stepper.inner.engine)
+        (mapped_in it.loop-self-2.stepper.inner.engine)
+    same_books = same-slabs before it.borrow-pictures.new (ap (λ (books : Books). books.orders) it.pictures.ensures.same)
+        (ap (λ (books : Books). books.mapping) it.pictures.ensures.same) refl
+
+pub books-impl-Books-prepare-returns-in-Nothing-clause-slabs : goal.books-impl-Books-prepare-returns-in-Nothing-clause-slabs-goal
+books-impl-Books-prepare-returns-in-Nothing-clause-slabs it mapped none =
+    let before = it.loop-self-2.self in
+    let looked = it.pictures.ensures.same in
+    let still = waits-none before.orders (grind (it.len-3.ensures.value, it.if-len-eq0.is)) (it.loop-self-2.invariant.7 mapped none) in
+    unmap-waits it.borrow-pictures.new it.args.self.new mapped it.shrink.ensures.slabs
+      (none-same before it.borrow-pictures.new mapped (same-slabs before it.borrow-pictures.new
+        (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.mapping) looked) refl) still)
 
 -- ## `open` and `shrink`
+
+pub books-impl-Books-open-returns-clause-slabs : goal.books-impl-Books-open-returns-clause-slabs-goal
+books-impl-Books-open-returns-clause-slabs it mapped (none, before, is) =
+    let first = it.args.self.old in
+    let slabs = it.first-slabs.result in
+    let backing : it.backing-backing.result.now ≡ backing_of it.args.stepper.now.inner.engine =
+      it.backing-backing.ensures.is ∙ ap (λ (memory : Memory). memory.slots.pool.backing) it.memory.ensures.value
+        ∙ ap backing_of it.engine.ensures.value in
+    let mapping : it.args.self.new.mapping ≡ it.if-len-gt0.self.mapping = ap (λ (books : Books). books.mapping) it.end-self in
+    let orders : it.args.self.new.orders ≡ it.if-len-gt0.self.orders ++ [ Order.Warm ] =
+      ap (λ (books : Books). books.orders) it.end-self ∙ it.push.ensures.value in
+    elim it.if-len-gt0.branch [
+      | inl way ↦
+          let now : it.args.self.new.mapping ≡ slabs = mapping ∙ ap (λ (books : Books). books.mapping) way.self-is ∙ way.map.ensures.slabs in
+          let only : Only (Order.Map slabs) it.args.self.new.orders =
+            (first.orders, [ Order.Warm ], orders ∙ ap (λ (books : Books). books.orders ++ [ Order.Warm ]) way.self-is
+                ∙ ap (◌++ [ Order.Warm ]) way.map.ensures.says.0 ∙ append_assoc first.orders [ Order.Map slabs ] [ Order.Warm ],
+              before, (tt, tt)) in
+          inr (inl (subst (λ those. Only (Order.Map those) it.args.self.new.orders) (sym now) only, is,
+            subst (λ those. Each_turns false those (mapped_in it.args.stepper.now.inner.engine)) (sym now)
+              (subst (λ (backing : Backing). Each_turns false slabs backing.mapped) backing it.first-slabs.ensures.lack)))
+      | inr way ↦
+          inl (none-same first it.args.self.new mapped
+            (one-more first it.args.self.new Order.Warm
+              (orders ∙ ap (λ (books : Books). books.orders ++ [ Order.Warm ]) way.self-is) tt
+              (mapping ∙ ap (λ (books : Books). books.mapping) way.self-is) refl) (none, before, is))
+    ]
 
 pub books-impl-Books-open-returns-clause-says : goal.books-impl-Books-open-returns-clause-says-goal
 books-impl-Books-open-returns-clause-says it =

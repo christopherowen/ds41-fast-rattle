@@ -1,0 +1,56 @@
+-- Slabs that lose their memory one after the other, and in which order.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Turned ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.slabs.specs use Each_turns, turned
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set, set-get_or, set-set
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+swap : (mapped : List Bool) (one other : ℕ) (a b : Bool) → one ≢ other
+    → set (set mapped one a) other b ≡ set (set mapped other b) one a
+swap [] _ _ _ _ _ = refl
+swap (_ ∷ _) zero zero _ _ differs = absurd (differs refl)
+swap (_ ∷ _) zero (suc _) _ _ _ = refl
+swap (_ ∷ _) (suc _) zero _ _ _ = refl
+swap (head ∷ rest) (suc one) (suc other) a b differs =
+    ap (head ∷◌) (swap rest one other a b (λ same. differs (ap (λ n. suc n) same)))
+
+-- A slab that still has its memory after the others could as well have been the first of them.
+pub one-before : (slab : ℕ) (others : List ℕ) (mapped : List Bool) → Each_turns true others mapped → slab < length mapped
+    → get_or (turned true others mapped) slab false ≡ true
+    → Each_turns true (slab ∷ others) mapped × (turned true (slab ∷ others) mapped ≡ set (turned true others mapped) slab false)
+one-before slab [] mapped _ below has = ((below, has, tt), refl)
+one-before slab (other ∷ rest) mapped (inside, is, more) below has =
+    let next = set mapped other false in
+    let ((below', had, later), same) = one-before slab rest next more (subst (slab <◌) (sym (length-set mapped other false)) below) has in
+    let differs : other ≢ slab = λ alike.
+      absurd (grind only (had, get_or-set_same mapped other false false inside, alike)) in
+    let swaps = swap mapped other slab false false differs in
+    ((below, sym (get_or-set-ne mapped other slab false false differs) ∙ had,
+        (subst (other <◌) (sym (length-set mapped slab false)) inside,
+          get_or-set-ne mapped slab other false false (λ alike. differs (sym alike)) ∙ is,
+          subst (Each_turns true rest) swaps later)),
+      ap (turned true rest) (sym swaps) ∙ same)
+
+pub length-turned : (was : Bool) (slabs : List ℕ) (mapped : List Bool) → length (turned was slabs mapped) ≡ length mapped
+length-turned _ [] _ = refl
+length-turned was (slab ∷ rest) mapped = length-turned was rest (set mapped slab (not was)) ∙ length-set mapped slab (not was)
+
+-- What has just got memory can lose it again, and then all is as before.
+pub and-back : (slabs : List ℕ) (mapped : List Bool) → Each_turns false slabs mapped
+    → Each_turns true slabs (turned false slabs mapped) × (turned true slabs (turned false slabs mapped) ≡ mapped)
+and-back [] _ _ = (tt, refl)
+and-back (slab ∷ rest) mapped (inside, is, more) =
+    let next = set mapped slab true in
+    let after = turned false rest next in
+    let (lose, back) = and-back rest next more in
+    let there : slab < length after = subst (slab <◌) (sym (length-turned false rest next)) (subst (slab <◌) (sym (length-set mapped slab true)) inside) in
+    let (all, now) = one-before slab rest after lose there
+          (ap (λ mapped. get_or mapped slab false) back ∙ get_or-set_same mapped slab true false inside) in
+    (all, now ∙ ap (λ mapped. set mapped slab false) back ∙ set-set mapped slab true false
+      ∙ ap (set mapped slab) (sym is) ∙ set-get_or mapped slab false)

@@ -1,5 +1,8 @@
 -- The goals that the tactic leaves.
 
+from Rattle.drive.crate.proofs.Turned use length-turned, one-before
+from Rattle.drive.specs.Memory use mapped_in
+from Rattle.slabs.specs use Each_turns, turned
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -166,10 +169,11 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far, fewer, only) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer, only, lose, has) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
+    let first_has = mapped_in first in
     let So : List ℕ → Engine → Type 0 = λ gone now. SoFar owed gone first now in
     let They : Stepper → Type 0 = λ stepper. Follows it.args.self.old.others stepper.inner.engine in
     elim it.after-if-not-owes.branch [
@@ -185,6 +189,9 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             ap (λ size. is_owed slab size owed) (sym size) ∙ sym it.owes.ensures.value ∙ way.if-not-owes.is in
           let grown : it.after-if-not-owes.slabs ≡ slab ∷ it.loop-slabs.slabs =
             way.slabs-is ∙ way.insert.ensures.value in
+          let front = one-before slab it.loop-slabs.slabs first_has lose
+                (subst (slab <◌) (ap (λ mapped. length mapped) has ∙ length-turned true it.loop-slabs.slabs first_has) taken.was.0)
+                (ap (λ mapped. get_or mapped slab false) (sym has) ∙ taken.was.1) in
           let more : So (slab ∷ it.loop-slabs.slabs) way.borrow-take_slab.new.inner.engine =
             one-gone slab so_far free taken.same.size (way.take_slab.ensures.right way.if-take_slab.is) in
           (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) way.stepper-is
@@ -200,7 +207,10 @@ books-impl-Books-shrink-loop-slabs-preserved it =
               (omega only (it.if-len-most.is, it.len-2.ensures.value)),
             subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym way.stepper-is)
               (alike-then only.0 (unmoved-alike way.take_slab.ensures.same way.take_slab.ensures.same_texts.0
-                  way.take_slab.ensures.same_texts.1), way.take_slab.ensures.begun.0 ∙ only.1))
+                  way.take_slab.ensures.same_texts.1), way.take_slab.ensures.begun.0 ∙ only.1),
+            subst (λ gone. Each_turns true gone first_has) (sym grown) front.0,
+            ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) way.stepper-is ∙ taken.mapped
+              ∙ ap (λ mapped. set mapped slab false) has ∙ sym front.1 ∙ ap (λ gone. turned true gone first_has) (sym grown))
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -212,7 +222,10 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym way.slabs-is)
               (subst (λ (stepper : Stepper). So it.loop-slabs.slabs stepper.inner.engine) (sym same) so_far),
             subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym way.slabs-is) fewer,
-            subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym same) only)
+            subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym same) only,
+            subst (λ gone. Each_turns true gone first_has) (sym way.slabs-is) lose,
+            ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) same ∙ has
+              ∙ ap (λ gone. turned true gone first_has) (sym way.slabs-is))
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs

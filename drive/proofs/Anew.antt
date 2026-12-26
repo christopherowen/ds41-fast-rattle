@@ -1,5 +1,7 @@
 -- Requests that have waited for another one begin anew. The lemmas are in `Gets.antt`.
 
+from Rattle.drive.crate.proofs.Waits use same-slabs, same-then
+from Rattle.drive.specs.Memory use Same_slabs, mapped_in
 from RattleGenerated.Prelude use ThisTarget
 mod Anew {𝓁} ⦃this_target : ThisTarget⦄ where
 from Rattle.admit.types use memory-Memory as Memory
@@ -105,6 +107,7 @@ abbrev pub Kept : (first : Books) → (start : Loop) → Books → Stepper → T
 Kept first start books stepper =
     (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.others stepper.inner.engine
       × (books.settings ≡ first.settings) × Says first books start stepper.inner
+      × Same_slabs first books (mapped_in start.engine) (mapped_in stepper.inner.engine)
 
 pub books-impl-Books-go_on-loop-slot-init : goal.books-impl-Books-go_on-loop-slot-init-goal
 books-impl-Books-go_on-loop-slot-init it =
@@ -114,25 +117,26 @@ books-impl-Books-go_on-loop-slot-init it =
       it.count.ensures.value ∙ ap (λ (memory : Memory). memory.count) (it.memory.ensures.value
         ∙ ap (λ (engine : Engine). engine.memory) it.engine.ensures.value) ∙ it.requires.size in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl, count, omega,
-      nothing-said old old refl refl refl)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl)
 
 pub books-impl-Books-go_on-loop-slot-preserved : goal.books-impl-Books-go_on-loop-slot-preserved-goal
 books-impl-Books-go_on-loop-slot-preserved it =
     let first = it.args.self.old in
     let start = it.args.stepper.old.inner in
     let whole = it.ranges-if-has_waited.self-invariant in
-    let (_, size, knows, settings, count, _, says) = it.loop-slot.invariant in
-    let (size', knows', settings', says') : Kept first start it.if-has_waited.self it.if-has_waited.stepper =
+    let (_, size, knows, settings, count, _, says, slabs) = it.loop-slot.invariant in
+    let (size', knows', settings', says', slabs') : Kept first start it.if-has_waited.self it.if-has_waited.stepper =
       elim it.if-has_waited.branch [
         | inl way ↦
             subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
               (subst (Kept first start way.borrow-restart-then-has_waited.new) (sym way.stepper-is)
                 (way.restart.ensures.size, way.restart.ensures.knows, way.restart.ensures.same ∙ settings,
-                  says-then first it.loop-slot.self way.borrow-restart-then-has_waited.new says way.restart.ensures.says))
+                  says-then first it.loop-slot.self way.borrow-restart-then-has_waited.new says way.restart.ensures.says,
+                  same-then first it.loop-slot.self way.borrow-restart-then-has_waited.new slabs way.restart.ensures.slabs))
         | inr way ↦
             subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
-              (subst (Kept first start it.loop-slot.self) (sym way.stepper-is) (size, knows, settings, says))
+              (subst (Kept first start it.loop-slot.self) (sym way.stepper-is) (size, knows, settings, says, slabs))
       ] in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), size', knows', settings',
       count ∙ ap (λ (settings : Settings). settings.slots) (settings ∙ sym settings'),
-      omega only (it.slot.is, it.loop-slot-test.is), says')
+      omega only (it.slot.is, it.loop-slot-test.is), says', slabs')

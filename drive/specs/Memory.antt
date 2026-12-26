@@ -46,14 +46,26 @@ Memory_so _ = Waits_so
 abbrev pub mapped_in : Engine → List Bool
 mapped_in engine = (backing_of engine).mapped
 
--- More orders wait, and none of them is for memory.
-abbrev pub Same_slabs : (old new : Books) → (before after : Engine) → Type 0
-Same_slabs old new before after =
-    (orders : List Order) × (new.orders ≡ old.orders ++ orders) × No_memory orders × (new.mapping ≡ old.mapping)
-      × (mapped_in after ≡ mapped_in before)
+-- More orders wait, and none of them is for memory. `has` are the slabs with memory before, and `has'` those after.
+abbrev pub Same_slabs : (old new : Books) → (has has' : List Bool) → Type 0
+Same_slabs old new has has' =
+    (orders : List Order) × (new.orders ≡ old.orders ++ orders) × No_memory orders × (new.mapping ≡ old.mapping) × (has' ≡ has)
+
+-- As `Same_slabs`, or behind the other orders waits one that gives some slabs memory.
+abbrev pub May_map : (old new : Books) → (has has' : List Bool) → Type 0
+May_map old new has has' =
+    Same_slabs old new has has'
+    ⊎ ((orders : List Order) × (slabs : List ℕ) × (new.orders ≡ old.orders ++ (orders ++ [ Order.Map slabs ])) × No_memory orders
+      × (new.mapping ≡ slabs) × (has' ≡ has) × Each_turns false slabs has)
+
+-- One order that takes the memory of some slabs, or none.
+abbrev pub May_unmap : (old new : Books) → (has has' : List Bool) → Type 0
+May_unmap old new has has' =
+    (new.mapping ≡ old.mapping)
+    × (((new.orders ≡ old.orders) × (has' ≡ has))
+      ⊎ ((gone : List ℕ) × (new.orders ≡ old.orders ++ [ Order.Unmap gone ]) × (has' ≡ turned true gone has) × Each_turns true gone has))
 
 -- If nothing was to be done about memory before, at most one order for it waits now.
-abbrev pub Then_waits : (old new : Books) → (before after : Engine) → Type 0
-Then_waits old new before after =
-    None_waits old.mapping (mapped_in before) (mapped_in before) old.orders
-    → Waits_so new.mapping (mapped_in after) (mapped_in before) new.orders
+abbrev pub Then_waits : (old new : Books) → (has has' : List Bool) → Type 0
+Then_waits old new has has' =
+    (mapped : List Bool) → None_waits old.mapping has mapped old.orders → Waits_so new.mapping has' mapped new.orders

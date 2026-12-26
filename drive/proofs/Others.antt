@@ -1,5 +1,7 @@
 -- The goals about what the other ranks know.
 
+from Rattle.drive.specs.Memory use mapped_in
+from Rattle.slabs.specs use Each_turns, turned
 from RattleGenerated.Prelude use ThisTarget
 mod Others {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌≤◌
@@ -25,8 +27,9 @@ from Rattle.serve.types use Engine, Job
 from Rattle.share.specs use parts_fit
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some
+from native.List use set
 from std.Bool use Bool, false, true
-from std.List use [], ◌++◌
+from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -91,7 +94,7 @@ either false = inr refl
 
 pub books-impl-Books-mapped-loop-slab-preserved : goal.books-impl-Books-mapped-loop-slab-preserved-goal
 books-impl-Books-mapped-loop-slab-preserved it =
-    let (count, follows, only) = it.loop-slab.invariant in
+    let (count, follows, only, turns) = it.loop-slab.invariant in
     let (knows, backed) = follows in
     let others = it.args.self.old.others in
     let before = it.loop-slab.stepper.inner.engine in
@@ -108,7 +111,21 @@ books-impl-Books-mapped-loop-slab-preserved it =
         (unmoved {before = before} {after = after} it.add_slab.ensures.same it.add_slab.ensures.same_texts.1) knows,
         still),
       (alike-then only.0 (unmoved-alike it.add_slab.ensures.same it.add_slab.ensures.same_texts.0 it.add_slab.ensures.same_texts.1),
-        it.add_slab.ensures.begun.0 ∙ only.1))
+        it.add_slab.ensures.begun.0 ∙ only.1),
+      λ all.
+        let (these, end) = turns all in
+        let is : it.loop-slab.slab-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+        let (inside, bare, rest) = subst (λ slabs. Each_turns false slabs (mapped_in before)) is these in
+        let now : mapped_in after ≡ set (mapped_in before) it.in-Some.field-0.now true = elim (either it.add_slab.result) [
+            | inl added ↦ (it.add_slab.ensures.added added).mapped
+            | inr refused ↦ absurd (elim (it.add_slab.ensures.refused refused).1 [
+                | inl beyond ↦ omega only (beyond, inside)
+                | inr has ↦ grind only (has, bare)
+              ])
+          ] in
+        (subst (Each_turns false it.borrow-next.new) (sym now) rest,
+          ap (turned false it.borrow-next.new) now
+            ∙ ap (λ slabs. turned false slabs (mapped_in before)) (sym is) ∙ end))
 
 -- What the mover has before its first order.
 nothing_yet : World

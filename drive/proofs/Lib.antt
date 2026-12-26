@@ -34,7 +34,9 @@ pub mod Split
 pub mod Stepping
 pub mod Stopped
 pub mod Telling
+pub mod Turned
 pub mod Turning
+pub mod Waits
 pub mod Wants
 from Rattle.core.specs.Lemmas.Auto use auto
 from native.List use get_elem?-eq-get_or, get_or-eq_default

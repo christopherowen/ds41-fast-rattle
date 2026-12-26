@@ -1,5 +1,10 @@
 -- Requests that wait get slots. The lemmas are in `Gets.antt`.
 
+from Rattle.drive.crate.proofs.Waits use same-slabs, same-then
+from Rattle.drive.specs.Memory use mapped_in
+from Rattle.orders.specs use No_memory
+from Rattle.orders.specs.Lemmas.Memory use none-in-both
+from Rattle.pool.types use Backing
 from RattleGenerated.Prelude use ThisTarget
 mod Admitting {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
@@ -39,7 +44,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -52,7 +57,11 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let now = both {𝓁} {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
     (grind (auto, whole, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), count, now, settings,
-      says-then it.args.self.old was_books now_books says given)
+      says-then it.args.self.old was_books now_books says given,
+      same-then it.args.self.old was_books now_books slabs
+        (it.begins-begun.result.orders, it.append-2.ensures.elements, it.begins-begun.ensures.plain, refl,
+          ap (λ (inner : Loop). mapped_in inner.engine) same
+            ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing))
   where
     old : Books
     old = it.args.self.old
@@ -173,7 +182,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =
@@ -241,3 +250,28 @@ books-impl-Books-admit-returns-in-Some-clause-says it =
 
     tail : List Order
     tail = chosen.0
+
+pub books-impl-Books-admit-returns-in-Some-clause-slabs : goal.books-impl-Books-admit-returns-in-Some-clause-slabs-goal
+books-impl-Books-admit-returns-in-Some-clause-slabs it =
+    let old = it.args.self.old in
+    let was : Books = record old { orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; } in
+    let first = it.in-Some-whole.field-0.orders in
+    let choose : Order = Order.Choose it.borrow-push-in-Some.new in
+    let more : (tail : List Order) × (it.if-len-gt0-in-Some.self-orders ≡ (it.loop-self.self-orders ++ first) ++ tail) × No_memory tail =
+      elim it.if-len-gt0-in-Some.branch [
+        | inl way ↦
+            ([ Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words ],
+              way.self-orders-is ∙ way.push-then-len-gt0.ensures.value
+                ∙ ap (◌++ [ Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words ]) it.append.ensures.elements,
+              (tt, tt))
+        | inr way ↦ ([], way.self-orders-is ∙ it.append.ensures.elements ∙ sym (append-nil _), tt)
+      ] in
+    let plain = it.whole.ensures.plain it.in-Some-whole.field-0 it.in-Some-whole.is in
+    inl (same-then old was it.args.self.new it.loop-self.invariant.5
+      ( first ++ (more.0 ++ [ choose ])
+      , ap (λ (books : Books). books.orders) it.end-self ∙ it.push-in-Some-2.ensures.value ∙ ap (◌++ [ choose ]) more.1
+          ∙ append_assoc (it.loop-self.self-orders ++ first) more.0 [ choose ]
+          ∙ append_assoc it.loop-self.self-orders first (more.0 ++ [ choose ])
+      , none-in-both first (more.0 ++ [ choose ]) plain (none-in-both more.0 [ choose ] more.2 (tt, tt))
+      , ap (λ (books : Books). books.mapping) it.end-self
+      , ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) it.end-stepper ))

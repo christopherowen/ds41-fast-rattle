@@ -12,12 +12,16 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
+ghost {
+    from Rattle.drive.specs.Memory use May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
+};
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.gallery.specs use Ordered };
+ghost { from Rattle.orders.specs use No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
@@ -26,10 +30,10 @@ ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
-ghost { from Rattle.slabs.specs use spare_in, wants_in };
+ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use Bool };
+ghost { from std.Bool use Bool, false };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌≢◌ };
 
@@ -229,6 +233,7 @@ impl Books {
         ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
         ensures others { self.new.others ≡ self.old.others }
         ensures steps { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
+        ensures mapping { self.new.mapping ≡ self.old.mapping }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -251,6 +256,7 @@ impl Books {
     /// Lets requests go and come, before the next pass.
     #[total]
     pub fn prepare(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
+        ensures slabs { Then_waits self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says_agreed stage.now self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -289,6 +295,7 @@ impl Books {
     /// Those that have waited for another request begin again, now that it has got far enough or is gone.
     #[total]
     fn go_on(&mut self, stepper: &mut Stepper)
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -308,6 +315,7 @@ impl Books {
     /// What the mover gets so that the requests in the slots have their pictures.
     #[total]
     fn pictures(&mut self, engine: &Engine, shown: &Shown) -> Step
+        ensures plain { (order : _) → result ≡ Then.Order order → Not_memory order }
         ensures same { self.new ≡ record self.old { album = self.new.album } }
         ensures fewer {
             (id : ℕ) → result ≡ Then.Refuse id → length self.new.album.owing < length self.old.album.owing
@@ -320,6 +328,7 @@ impl Books {
     /// These slabs are to get memory. `mapped` or `refused` says what came of it.
     #[total]
     fn map(&mut self, slabs: Vec<u32>)
+        ensures slabs { self.new.mapping ≡ slabs }
         ensures says { (self.new.orders ≡ self.old.orders ++ [ Order.Map slabs ]) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
@@ -331,6 +340,10 @@ impl Books {
     /// The first slabs, before any request.
     #[total]
     pub fn open(&mut self, stepper: &Stepper)
+        ensures slabs {
+            (mapped : List Bool) → None_waits self.old.mapping (mapped_in stepper.now.inner.engine) mapped self.old.orders
+            → Waits_so self.new.mapping (mapped_in stepper.now.inner.engine) mapped self.new.orders
+        }
         ensures says {
             (orders : _) × (self.new.orders ≡ self.old.orders ++ orders) × All_neutral orders × (self.new.pasts ≡ self.old.pasts)
         }
@@ -349,6 +362,10 @@ impl Books {
     /// The last slabs have their memory, `us` microseconds after the order.
     #[total]
     pub fn mapped(&mut self, stepper: &mut Stepper, us: u32)
+        ensures slabs {
+            Each_turns false self.old.mapping (mapped_in stepper.old.inner.engine)
+            → (self.new.mapping ≡ []) × (mapped_in stepper.new.inner.engine ≡ turned false self.old.mapping (mapped_in stepper.old.inner.engine))
+        }
         ensures says { (self.new.orders ≡ self.old.orders) × Says_same self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -366,6 +383,7 @@ impl Books {
     /// Some rank had no memory for the last slabs, and no rank has them now. The answer took so many microseconds.
     #[total]
     pub fn refused(&mut self, us: u32) -> Vec<u32>
+        ensures slabs { (self.new.mapping ≡ []) × (result ≡ self.old.mapping) }
         ensures says { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
@@ -387,6 +405,7 @@ impl Books {
     /// `kv_copy_page` puts each on the GPU's stream at once.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
+        ensures slabs { May_unmap self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -459,6 +478,7 @@ impl Books {
     /// Before each pass a request that waits comes by here. So nobody looks at its text if no slab can be had anyway.
     #[total]
     fn wants(&self, engine: &Engine) -> Wants
+        ensures lack { Each_turns false result.slabs (mapped_in engine.now) }
         ensures slabs {
             (one : _) (rest : _) → self.now.waiting ≡ one ∷ rest
             → (lacks : ℕ) × (must (length one.request.prompt + one.request.most) engine.now.memory ≤ lacks)
@@ -513,6 +533,7 @@ impl Books {
     /// A slot that had a picture to come forgets that, or it would keep the memory of a picture that nobody shows.
     #[total]
     fn end_one(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown, id: u64, end: End)
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says_counted stage.now self.old self.new stepper.old.inner stepper.new.inner }
         ensures left { self.new.unwanted ≡ self.old.unwanted }
         ensures album { self.new.album ≡ self.old.album }
@@ -579,6 +600,7 @@ impl Books {
     /// and those that are too many now. Then the mover forgets what nobody can use any more.
     #[total]
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures left { self.new.unwanted ≡ self.old.unwanted }
         ensures album { self.new.album ≡ self.old.album }
         ensures orders {
@@ -612,6 +634,7 @@ impl Books {
     /// and others don't wait.
     #[total]
     fn restart(&mut self, stepper: &mut Stepper, slot: u32)
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires there { slot < self.old.settings.slots }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -657,6 +680,7 @@ impl Books {
     /// refused. Later there may be memory, so it says if that was all that it lacked.
     #[total]
     fn admit(&mut self, stepper: &mut Stepper)
+        ensures slabs { May_map self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -750,6 +774,7 @@ impl Books {
     /// numbers that aren't any, the request ends.
     #[total]
     pub fn first(&mut self, token: Option<u32>)
+        ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
         ensures right {
@@ -787,6 +812,7 @@ impl Books {
     /// guessed holds until the next one of these passes, whatever comes between.
     #[total]
     pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
+        ensures plain { (self.new.mapping ≡ self.old.mapping) × ((order : _) → result ≡ Some order → Not_memory order) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
         ensures pasts { self.new.pasts ≡ self.old.pasts }
@@ -827,6 +853,7 @@ impl Books {
     /// without a branch none has to. `can_try_spec_fork` gives slots up before it knows whether there is one.
     #[total]
     pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage)
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -1041,6 +1068,7 @@ impl Books {
         ensures limits { self.new.limits ≡ self.old.limits }
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
         ensures guesses { self.new.guesses ≡ self.old.guesses }
+        ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
         ensures others { self.new.others ≡ self.old.others }
         ensures orders { self.new.orders ≡ self.old.orders }
@@ -1070,6 +1098,7 @@ impl Books {
         ensures knows { Follows self.new.others stepper.new.inner.engine }
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
         ensures vocabulary { self.new.forms.vocabulary ≡ self.old.forms.vocabulary }
+        ensures slabs { mapped_in stepper.new.inner.engine ≡ mapped_in stepper.old.inner.engine }
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
         ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
         ensures begun { Still_begun stepper.old.inner.begun stepper.new.inner }
@@ -1108,6 +1137,7 @@ impl Books {
     /// behind it, and otherwise `Shorten` says how many of them are right. `wrote` says which parts are of slots that write.
     #[total]
     fn settle(&mut self, engine: &Engine, parts: &[Part], wrote: &[bool], forks: &[Fork], won: Option<Won>)
+        ensures plain { (orders : List Order) × (self.new.orders ≡ self.old.orders ++ orders) × No_memory orders }
         ensures rest { self.new ≡ record self.old { orders = self.new.orders } }
         ensures joined {
             (part : _) → forks.now ≢ [] → parts.now ≡ [ part ]
@@ -1140,6 +1170,7 @@ impl Books {
     pub fn land(
         &mut self, run: Running, flight: Flight, forks: &[Fork], forked: &[Vec<Option<u32>>], experts: &[Option<u32>], us: u64,
     ) -> Option<Stepper>
+        ensures slabs { (it : _) → result ≡ Some it → Same_slabs self.old self.new (mapped_in run.step.pass.engine) (mapped_in it.inner.engine) }
         requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
         requires all { length forked.now ≡ length forks.now }
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
@@ -1220,7 +1251,9 @@ impl Books {
 }
 
 #[total]
-fn copy(slabs: &[u32]) -> Vec<u32> {
+fn copy(slabs: &[u32]) -> Vec<u32>
+    ensures { result ≡ slabs.now }
+{
     let mut all = Vec::new();
     all.extend_from_copies(slabs);
     all
