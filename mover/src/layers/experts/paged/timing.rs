@@ -15,6 +15,7 @@ struct Stamp {
 pub(super) struct Timeline {
     stamps: Option<RefCell<Vec<Stamp>>>,
     by_layer: bool,
+    pipe_launches: usize,
 }
 
 impl Timeline {
@@ -25,7 +26,12 @@ impl Timeline {
         Self {
             stamps: enabled.then(|| RefCell::new(Vec::with_capacity(800))),
             by_layer,
+            pipe_launches: 0,
         }
+    }
+
+    pub fn pipelined(&mut self) {
+        self.pipe_launches += 1;
     }
 
     pub fn mark(&self, stream: &Stream, layer: usize, phase: &'static str) {
@@ -59,6 +65,9 @@ impl Timeline {
             .map(|(k, v)| format!("{k}_ms={v:.2}"))
             .collect::<Vec<_>>()
             .join(" ");
-        eprintln!("TP2_PREFILL_TIMING rank={rank} pass={pass} paired={paired} {fields}");
+        eprintln!(
+            "TP2_PREFILL_TIMING rank={rank} pass={pass} paired={paired} pipe_launches={} {fields}",
+            self.pipe_launches
+        );
     }
 }

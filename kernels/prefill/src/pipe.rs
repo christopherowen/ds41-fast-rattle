@@ -18,9 +18,36 @@ use cuda_device::{
 };
 use ds41_common::{BOXES, HIDDEN, Quad, inverse};
 
-/// A tile, and the default TP4 columns of an expert.
+/// A tile of an expert.
 const TILE: usize = 96;
 const WIDE: usize = 192;
+
+/// Panels of an M tile divide its 96 row hints among them. A result >= TILE
+/// means the lane has no hint (lanes 16..32 at width 1152).
+#[inline(always)]
+fn hint_row(width: usize, first_column: usize, lane: usize) -> usize {
+    lane * (width / WIDE) + first_column / WIDE
+}
+
+/// A packet needs at least CODES + SCALES quads. At TP2 the shorter
+/// stride CODES denotes one contiguous code plane and one scale plane.
+#[inline(always)]
+fn separate_scales(width: usize, ends: [u32; 3], stride: u32, lengths: [usize; 4]) -> bool {
+    let [a, b, c] = ends;
+    let [codes, second, third, scales] = lengths;
+    width == 1152 && stride as usize == CODES && a == u32::MAX && b == u32::MAX && c == u32::MAX
+        && second == 0 && third == 0 && codes > 0 && codes % CODES == 0 && scales == codes / 32
+}
+
+const _: () = assert!(CODES == 32 * SCALES && size_of::<Quad>() == 16);
+
+/// `row` was checked by `Rows::of`. For separate planes each 32 bytes of
+/// codes have one scale byte. No extra pointers need to live in shared memory.
+#[inline(always)]
+fn scale_address(separate: bool, row: u64, codes: u64, scales: u64) -> u64 {
+    if separate { scales + ((row - codes) >> 5) } else { row + CODES as u64 * 16 }
+}
+
 /// 64 of the inner elements make a step, and eight steps a run, whose scales come together.
 const STEPS: usize = HIDDEN / 64;
 const RUN: usize = 8;
@@ -195,6 +222,10 @@ macro_rules! up_by_sm_kernel {
             /// steps, of which four can be in shared memory, also of the next tile. `tasks` has the tiles: the first
             /// row, and the expert's place in `active` with the number of the 192 columns above it. All blocks count
             /// in `next` who takes which.
+            ///
+            /// Normally each row is a packet (codes then scales). For width 1152 and a stride of 320 quads,
+            /// pass exactly 320 quads per row in `x` and 10 quads per row in `x_fourth`, leave the middle two
+            /// inputs empty and set every `x_ends` to u32::MAX. One task covers exactly one 96-row tile.
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
             // Any grid: a block takes tasks until there are none.
@@ -246,6 +277,10 @@ macro_rules! up_by_sm_kernel {
         }
         if thread >= WORKERS + 32 * LOADERS as usize {
             // The warp that looks for the tiles.
+            let separate = separate_scales(
+                WIDTH, x_ends, x_stride, [x.len(), x_second.len(), x_third.len(), x_fourth.len()],
+            );
+            assert!(WIDTH != 1152 || separate || x_stride as usize >= CODES + SCALES);
             let mut run = 0u32;
             let mut nth = 0u32;
             loop {
@@ -288,8 +323,9 @@ macro_rules! up_by_sm_kernel {
                     while row < TILE {
                         let (mut its, mut share) = (0, 0.0);
                         if row < here {
-                            let parts = [x, x_second, x_third, x_fourth];
-                            let input = Rows { parts, scales: &[], ends: x_ends, stride: x_stride };
+                            let parts = [x, x_second, x_third, if separate { &[] } else { x_fourth }];
+                            let scales = if separate { x_fourth } else { &[] };
+                            let input = Rows { parts, scales, ends: x_ends, stride: x_stride };
                             (its, _) = input.of(rows[first_pair + row]);
                             share = shares[first_pair + row];
                         }
@@ -318,8 +354,8 @@ macro_rules! up_by_sm_kernel {
                     return;
                 }
                 let policy = evict_first();
-                // The three tiles of the same rows share the hints for them.
-                let hinted = unsafe { (*room).rows[slot][lane * 3 + first_column / WIDE] };
+                let row = hint_row(WIDTH, first_column, lane);
+                let hinted = if row < TILE { unsafe { (*room).rows[slot][row] } } else { 0 };
                 let mut weights = [0u64; 2];
                 let is_first = unsafe { (*job).flags } & FIRST != 0;
                 if is_first {
@@ -354,12 +390,13 @@ macro_rules! up_by_sm_kernel {
                     }
                     each!(I in [0 1 2] {
                         let row = lane + I * 32;
-                        // SAFETY: `Rows` has checked the ten quads of scales behind the row's codes.
+                        // SAFETY: `Rows` checked all ten quads, in the packet or in the separate scale plane.
                         unsafe {
                             let its = (*room).rows[slot][row];
                             let to = &raw mut (*room).of_x[at][row];
                             if its != 0 {
-                                copy4(to, &*(its as *const Quad).add(CODES + part), policy);
+                                let base = scale_address(separate, its, x.as_ptr() as u64, x_fourth.as_ptr() as u64);
+                                copy4(to, &*(base as *const Quad).add(part), policy);
                             } else {
                                 *to = Quad(ONES, ONES, ONES, ONES);
                             }
@@ -636,3 +673,78 @@ macro_rules! up_by_sm_kernel {
 }
 up_by_sm_kernel!(up_by_sm, 576);
 up_by_sm_kernel!(up_by_sm_1152, 1152);
+
+#[cfg(test)]
+mod tests {
+    use super::{CODES, Quad, Rows, SCALES, TILE, WIDE, hint_row, scale_address, separate_scales};
+
+    #[test]
+    fn separate_requires_one_complete_tp2_input() {
+        for width in [576, 1152] {
+            for stride in 0..=336u32 {
+                for flags in 0..32 {
+                    let ends = [flags & 1, flags & 2, flags & 4].map(|bit| if bit != 0 { 1 } else { u32::MAX });
+                    for codes in [0, CODES - 1, CODES, CODES + 1, 16384 * CODES] {
+                        for scales in [0, SCALES - 1, SCALES, SCALES + 1, 16384 * SCALES] {
+                            let lengths = [codes, flags & 8, flags & 16, scales];
+                            let valid = width == 1152 && stride == 320 && flags == 0 &&
+                                ((codes == 320 && scales == 10) || (codes == 16384 * 320 && scales == 16384 * 10));
+                            assert_eq!(separate_scales(width, ends, stride, lengths), valid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packet_and_separate_scale_addresses_cover_every_run() {
+        let (codes, scales) = (0x120_0000_0100u64, 0x100_0000_0200u64);
+        for row in 0..16_384 {
+            for stride in [320, 330, 336] {
+                let at = codes + 16 * row * stride;
+                let base = scale_address(stride == 320, at, codes, scales);
+                for run in 0..10 {
+                    let expected = if stride == 320 { scales + row * 160 } else { at + 5120 };
+                    assert_eq!(base + run * 16, expected + run * 16);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scale_pointer_agrees_with_checked_row_lookup() {
+        let zero = Quad(0, 0, 0, 0);
+        let codes = [zero; 3 * CODES];
+        let scales = [zero; 3 * SCALES];
+        let packet = [zero; 336];
+        let ends = [u32::MAX; 3];
+        let split = Rows { parts: [&codes, &[], &[], &[]], scales: &scales, ends, stride: 320 };
+        let packed = Rows { parts: [&packet; 4], scales: &[], ends: [1, 2, 3], stride: 336 };
+        for (input, separate, count) in [(split, true, 3), (packed, false, 4)] {
+            for r in 0..count {
+                let (row, expected) = input.of(r);
+                assert_eq!(scale_address(separate, row, codes.as_ptr() as u64, scales.as_ptr() as u64), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn panels_hint_every_input_row_once() {
+        for width in [576, 1152] {
+            let panels = width / WIDE;
+            let mut seen = [0; TILE];
+            for panel in 0..panels {
+                for lane in 0..32 {
+                    let row = hint_row(width, panel * WIDE, lane);
+                    assert_eq!(row < TILE, lane < TILE / panels);
+                    if row < TILE {
+                        seen[row] += 1;
+                        assert_eq!(row % panels, panel);
+                    }
+                }
+            }
+            assert_eq!(seen, [1; TILE]);
+        }
+    }
+}

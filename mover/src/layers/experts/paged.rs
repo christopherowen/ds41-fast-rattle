@@ -11,6 +11,7 @@ mod predict;
 mod refill;
 mod route_trace;
 mod timing;
+mod up_pipe;
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
@@ -362,11 +363,11 @@ fn fill_tma_descs_cached(
     for ((d, &[addr, len]), c) in dst.iter_mut().zip(addrs.iter()).zip(cache.iter_mut()) {
         if len == 0 {
             *d = [0u64; 16];
-        } else if c.0 == addr {
+        } else if c.0 == up_pipe::cache_key(addr, tile_desc) {
             *d = c.1;
         } else {
             let desc = tile_desc.of(addr, inner, HIDDEN / 2)?;
-            *c = (addr, desc);
+            *c = (up_pipe::cache_key(addr, tile_desc), desc);
             *d = desc;
         }
     }
@@ -3471,7 +3472,8 @@ impl Paged {
         };
         let pairs = count * CHOSEN;
         let inner = self.inner;
-        let group = if count >= 4096 { 3 } else { 1 };
+        let up = up_pipe::Plan::new(self.world_size, inner, count);
+        let room = if up.persistent { up_pipe::ROOM } else { TASKS };
         let mut tasks = Vec::with_capacity(2 * 4096);
         // Allow one extra task to detect overflow instead of silently truncating.
         let n = build_up_tasks_for_subset(
@@ -3479,11 +3481,11 @@ impl Paged {
             active_counts,
             |eid| cold_mask[eid as usize] == cold,
             inner / 192,
-            group,
-            TASKS + 1 - offset,
+            up.group,
+            room + 1 - offset,
             &mut tasks,
         );
-        check!(offset + n <= TASKS, "prefill task overflow: {offset} + {n} > {TASKS}");
+        check!(offset + n <= room, "prefill task overflow: {offset} + {n} > {room}");
         if n == 0 {
             return Ok(0);
         }
@@ -3492,7 +3494,7 @@ impl Paged {
         let weights = if staged { &self.matrices } else { resident };
         let slot = usize::from(cold);
         let desc = slot * EXPERTS..(slot + 1) * EXPERTS;
-        let tile_desc = Tile { columns: 64, rows: 96, fetch: 128 };
+        let tile_desc = up.descriptor;
         let tma_w1 = self.tma_w1.as_mut().expect("checked is_some");
         let tma_w3 = self.tma_w3.as_mut().expect("checked is_some");
         let h_w1 = self.h_tma_w1.as_mut().expect("checked is_some");
@@ -3525,7 +3527,21 @@ impl Paged {
         stream.put(pf_count, slot, h_pf_count, slot..slot + 1)?;
         let _w1_track = weights[0].read_with_loan(stream, staged.then_some(&resident[0]))?;
         let _w3_track = weights[1].read_with_loan(stream, staged.then_some(&resident[1]))?;
-        if count >= 4096 {
+        if up.persistent {
+            up_pipe::launch(
+                on,
+                p,
+                rows,
+                count,
+                experts,
+                [tma_w1, tma_w3],
+                desc,
+                [&_w1_track, &_w3_track],
+                task_words,
+                Some((pf_count, slot)),
+            )?;
+            self.timeline.pipelined();
+        } else if count >= 4096 {
             let program = &kernels.prefill.up_team;
             program.up_team(
                 stream,
@@ -5990,7 +6006,8 @@ impl Experts<Paged> {
         } else if use_prefill_w1w3_tma {
             // SM121a hardware-TMA warp-specialized prefill W1+W3 (`up_96` for `512..4096` rows,
             // `up_team` for `>= 4096` rows — 192-column tiles halve `x` HBM traffic vs `copied_128`!).
-            let tile_desc = Tile { columns: 64, rows: 96, fetch: 128 };
+            let up = up_pipe::Plan::new(self.few.world_size, inner, count);
+            let tile_desc = up.descriptor;
             let (tma_w1, tma_w3, h_tma_w1, h_tma_w3) = (
                 self.few.tma_w1.as_mut().expect("checked is_some"),
                 self.few.tma_w3.as_mut().expect("checked is_some"),
@@ -6047,14 +6064,15 @@ impl Experts<Paged> {
             let _w3_track = w3_t.read_with_loan(stream, aux_t.map(|m| &m[1]))?;
 
             let cols_192 = inner / 192;
-            let group_tiles: usize = if count >= 4096 { 3 } else { 1 };
+            let group_tiles = up.group;
+            let room = if up.persistent { up_pipe::ROOM } else { TASKS };
             let list = &kernels.prefill.lists;
             list.list_tiles_of_96(
                 stream,
                 &*kernels.one(1, 384, |s| list.prepare_list_tiles_of_96(s))?,
                 &*stream.read(&p.starts, ..)?,
                 &*stream.read(&p.actives, ..)?,
-                &mut *stream.write(&mut p.tasks, ..2 * TASKS)?.of()?,
+                &mut *stream.write(&mut p.tasks, ..2 * room)?.of()?,
                 &mut *stream.write(&mut p.count, ..)?,
                 &mut *stream.nothing_mut()?,
                 &mut *stream.nothing_mut()?,
@@ -6064,10 +6082,24 @@ impl Experts<Paged> {
                 false,
                 -1,
                 group_tiles as u32,
-                false,
+                up.persistent,
             )?;
-            let blocks = ((pairs.div_ceil(96 * group_tiles) + EXPERTS) * cols_192).min(TASKS);
-            if count >= 4096 {
+            let blocks = ((pairs.div_ceil(96 * group_tiles) + EXPERTS) * cols_192).min(room);
+            if up.persistent {
+                up_pipe::launch(
+                    on,
+                    p,
+                    rows,
+                    count,
+                    experts,
+                    [tma_w1, tma_w3],
+                    0..EXPERTS,
+                    [&_w1_track, &_w3_track],
+                    0..2 * room,
+                    None,
+                )?;
+                self.few.timeline.pipelined();
+            } else if count >= 4096 {
                 let program = &kernels.prefill.up_team;
                 program.up_team(
                     stream,
