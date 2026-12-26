@@ -55,6 +55,14 @@ class QuickReport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sb30_code_29.*159"):
             compare(base, other)
 
+    def test_all_divergent_prompts_report_replay_index(self):
+        base = read_run(self.lines, self.cases)
+        other = read_run(self.lines, self.cases)
+        other["sb30_code_04"]["tokens"][83:85] = [3, 4]
+        other["sb30_code_29"]["tokens"][0] = 5
+        with self.assertRaisesRegex(ValueError, "3 different IDs across 2 prompts.*83.*replay 4.*replay 29"):
+            compare(base, other)
+
     def test_bad_run_rejected(self):
         for old, new in [("65/65", "64/65"), ("source=file", "source=synthetic"),
                          ("prefill_len=2", "prefill_len=3"), ("33.25", "nan"),

@@ -124,7 +124,7 @@ impl StepControl {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Proposal {
     Direct,
     Local,

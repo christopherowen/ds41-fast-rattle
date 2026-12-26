@@ -120,6 +120,7 @@ struct Args {
     warmup_prompts: Option<Vec<Vec<u32>>>,
     eval_suite: bool,
     speedbench_30: bool,
+    speedbench_replay: Option<usize>,
     speedbench_prompts: Option<Vec<(String, Vec<u32>)>>,
     code_prompt_tokens: Option<Vec<u32>>,
     prose_prompt_tokens: Option<Vec<u32>>,
@@ -166,6 +167,7 @@ impl Args {
         let mut warmup_prompts: Option<Vec<Vec<u32>>> = None;
         let mut eval_suite = false;
         let mut speedbench_30 = false;
+        let mut speedbench_replay: Option<usize> = None;
         let mut speedbench_prompts: Option<Vec<(String, Vec<u32>)>> = None;
         let mut code_prompt_tokens: Option<Vec<u32>> = None;
         let mut prose_prompt_tokens: Option<Vec<u32>> = None;
@@ -224,6 +226,7 @@ impl Args {
                 }
                 "--eval-suite" => eval_suite = true,
                 "--speedbench-30" => speedbench_30 = true,
+                "--speedbench-replay" => speedbench_replay = Some(parse_num(&arg, &next(&arg, &mut it)?)?),
                 "--speedbench-prompts" => {
                     let path = next("--speedbench-prompts", &mut it)?;
                     let raw = std::fs::read_to_string(&path)
@@ -280,7 +283,7 @@ impl Args {
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
-                         [--speedbench-30] [--speedbench-prompts PATH] \
+                         [--speedbench-30] [--speedbench-prompts PATH] [--speedbench-replay ZERO_BASED_INDEX] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
                          [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--no-corpus-sam] [--no-early-stop-draft] [--c1-tree] \
@@ -307,6 +310,14 @@ impl Args {
         // the separate speculative golden sentinel at the end of the suite.
         let spec_k = spec_k.unwrap_or(if eval_suite || speedbench_30 { mover_exec::spec::MAX_SPEC_K } else { 0 });
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
+        if let Some(index) = speedbench_replay {
+            check!(
+                speedbench_30 && !eval_suite && spec_k > 0,
+                "--speedbench-replay requires --speedbench-30 and K>0 without --eval-suite"
+            );
+            let count = speedbench_prompts.as_ref().map_or(30, Vec::len);
+            check!(index < count, "--speedbench-replay index {index} outside 0..{count}");
+        }
         check!(prefill_len > 0, "--prefill-len must be > 0");
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
@@ -349,6 +360,7 @@ impl Args {
             warmup_prompts,
             eval_suite,
             speedbench_30,
+            speedbench_replay,
             speedbench_prompts,
             code_prompt_tokens,
             prose_prompt_tokens,
@@ -1239,8 +1251,12 @@ fn run() -> Result<()> {
     let mut suite_prose_tok_s: Option<f64> = None;
     let mut sb30_by_cat: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
     let mut sb30_all: Vec<f64> = Vec::new();
-    let eval_case_count = eval_cases.len();
-    for (case_idx, eval_case) in eval_cases.into_iter().enumerate() {
+    // Size slabs for the full suite above. Keep the original corpus, slot resets and
+    // residency history up to the selected prompt, then stop before scoring the suite.
+    let eval_case_count = args.speedbench_replay.map_or(eval_cases.len(), |index| index + 1);
+    for (case_idx, eval_case) in eval_cases.into_iter().take(eval_case_count).enumerate() {
+        let targeted = args.speedbench_replay == Some(case_idx);
+        let mut replay_steps = Vec::new();
         timing_case(&eval_case.label, if args.warmup_steps > 0 { "warmup" } else { "measure" });
         let case_concurrency = eval_case.prompts.len();
         let total_decode = args.warmup_steps + eval_case.decode_steps;
@@ -1960,6 +1976,10 @@ fn run() -> Result<()> {
             let cut_ans = mover.obey(Order::Cut { slots: cuts })?;
             check!(cut_ans == Answer::Done, "unexpected Cut answer: {cut_ans:?}");
         }
+        if targeted && args.rank == 0 {
+            let end = slots[0].generated.len();
+            replay_steps.push((end - batch_emitted, end, source, total_verify_rows, batch_accepted));
+        }
         let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
         if timed_started {
             let elapsed = t_step.elapsed().as_secs_f64() * 1000.0;
@@ -1987,7 +2007,7 @@ fn run() -> Result<()> {
 
     // Optional live bit-exactness proof: reset slot 0 and replay slot 0's exact prompt at K=0,
     // asserting every speculative token matches K=0 greedy output 100% bit-for-bit on live GPUs!
-    if eval_case.verify_spec_vs_k0 && case_spec_k > 0 {
+    if (targeted || eval_case.verify_spec_vs_k0) && case_spec_k > 0 {
         timing_case(&eval_case.label, "k0");
         let all_slots: Vec<u32> = (0..case_concurrency as u32).collect();
         let reset_ans = mover.obey(Order::Reset { slots: all_slots })?;
@@ -2076,13 +2096,27 @@ fn run() -> Result<()> {
             k0_pos += 1;
         }
         ctrl.barrier(410 + (case_idx as u32) * 100)?;
+        // Both ranks have the same broadcast winners. Fail together before the
+        // next control operation, even if only rank 0 writes the transcript.
+        let spec = &slots[0].generated;
+        if targeted && args.rank == 0 {
+            for (start, end, source, rows, accepted) in replay_steps {
+                println!(
+                    "TP2_REPLAY_STEP name={} start={start} end_exclusive={end} source={source:?} rows={rows} accepted={accepted}",
+                    eval_case.label
+                );
+            }
+            println!("TP2_REPLAY_IDS name={} spec={spec:?} k0={k0_gen:?}", eval_case.label);
+        }
+        if spec != &k0_gen {
+            let at = spec.iter().zip(&k0_gen).position(|(a, b)| a != b).unwrap_or(spec.len().min(k0_gen.len()));
+            return Err(Error(format!(
+                "SPEC VS K=0 MISMATCH! name={} zero_based_token={at} spec_id={:?} k0_id={:?} spec={spec:?} k0={k0_gen:?}",
+                eval_case.label, spec.get(at), k0_gen.get(at)
+            )));
+        }
         if args.rank == 0 {
-            check!(
-                slots[0].generated == k0_gen,
-                "SPEC VS K=0 MISMATCH! spec={:?} k0={k0_gen:?}",
-                slots[0].generated
-            );
-            println!("SPEC_EXACT_VS_K0 PASS ({}/{} tokens bit-exact)", slots[0].generated.len(), k0_gen.len());
+            println!("SPEC_EXACT_VS_K0 PASS ({}/{} tokens bit-exact) name={}", spec.len(), k0_gen.len(), eval_case.label);
         }
     }
 
@@ -2263,7 +2297,7 @@ fn run() -> Result<()> {
     }
     }
 
-    if args.speedbench_30 && args.rank == 0 {
+    if args.speedbench_30 && args.speedbench_replay.is_none() && args.rank == 0 {
         let geomean_of = |xs: &[f64]| -> f64 {
             let valid: Vec<f64> = xs.iter().copied().filter(|&x| x > 0.0).collect();
             if valid.is_empty() {

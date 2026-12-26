@@ -94,10 +94,19 @@ def read_run(lines, cases):
 
 
 def compare(base, other):
-    for name in base:
-        for i, (a, b) in enumerate(zip(base[name]["tokens"], other[name]["tokens"], strict=True)):
-            if a != b:
-                raise ValueError(f"{name} first mismatch at zero-based token {i}, {a} vs {b}")
+    failures = []
+    different = 0
+    for index, name in enumerate(base):
+        pairs = zip(base[name]["tokens"], other[name]["tokens"], strict=True)
+        changes = [(i, a, b) for i, (a, b) in enumerate(pairs) if a != b]
+        if changes:
+            i, a, b = changes[0]
+            failures.append(f"{name} first mismatch at zero-based token {i}, {a} vs {b} "
+                            f"({len(changes)} different IDs, --speedbench-replay {index})")
+            different += len(changes)
+    if failures:
+        noun = "prompt" if len(failures) == 1 else "prompts"
+        raise ValueError(f"{different} different IDs across {len(failures)} {noun}. " + " | ".join(failures))
 
 
 def report(records):
