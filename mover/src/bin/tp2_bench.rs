@@ -453,13 +453,13 @@ fn parse_verbs(spec: &str) -> Result<Cards> {
 
 fn write_words(stream: &mut TcpStream, words: &[u32]) -> Result<()> {
     let len = u32::try_from(words.len()).map_err(|_| Error::new("control frame too large"))?;
-    stream.write_all(&len.to_le_bytes()).map_err(|e| Error(format!("tcp write len failed: {e}")))?;
-    let mut bytes = Vec::with_capacity(words.len() * 4);
+    // Coalesce 4-byte length prefix + payload into a single TCP write (1 segment under TCP_NODELAY).
+    let mut bytes = Vec::with_capacity(4 + words.len() * 4);
+    bytes.extend_from_slice(&len.to_le_bytes());
     for &w in words {
         bytes.extend_from_slice(&w.to_le_bytes());
     }
-    stream.write_all(&bytes).map_err(|e| Error(format!("tcp write body failed: {e}")))?;
-    stream.flush().map_err(|e| Error(format!("tcp flush failed: {e}")))?;
+    stream.write_all(&bytes).map_err(|e| Error(format!("tcp write frame failed: {e}")))?;
     Ok(())
 }
 
@@ -1148,10 +1148,10 @@ fn run() -> Result<()> {
                     }
                     other => return Err(Error(format!("unexpected warmup decode answer: {other:?}"))),
                 };
-                let ps = mover.last_paging_stats().unwrap_or_default();
-                frame.push(ps.hot_experts);
-                frame.push(ps.cold_experts);
                 let synced = if args.rank == 0 {
+                    let ps = mover.last_paging_stats().unwrap_or_default();
+                    frame.push(ps.hot_experts);
+                    frame.push(ps.cold_experts);
                     ctrl.broadcast_words(&frame)?
                 } else {
                     ctrl.broadcast_words(&[])?
@@ -1712,12 +1712,14 @@ fn run() -> Result<()> {
         };
         // Piggyback rank-0 per-step `[hot_experts, cold_experts, nvme_us, gpu_put_us]` onto the winner
         // broadcast frame so all ranks feed identical live `DYNAMIC_K` telemetry with zero extra RTT.
-        let pstats = mover.last_paging_stats().unwrap_or_default();
-        local_frame.push(pstats.hot_experts);
-        local_frame.push(pstats.cold_experts);
-        local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
-        local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
+        // Only rank 0 queries `last_paging_stats()` so follower ranks never contend on `DoorbellProxy`'s
+        // `ProxyShared` mutex between `Order::Run` and `Order::Draft`.
         let synced_frame = if args.rank == 0 {
+            let pstats = mover.last_paging_stats().unwrap_or_default();
+            local_frame.push(pstats.hot_experts);
+            local_frame.push(pstats.cold_experts);
+            local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
+            local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
             ctrl.broadcast_words(&local_frame)?
         } else {
             ctrl.broadcast_words(&[])?
@@ -1963,8 +1965,8 @@ fn run() -> Result<()> {
             (sorted[sorted.len() / 2], mean, sorted[0], *sorted.last().unwrap())
         };
         let (p50_ms, mean_ms, min_ms, max_ms) = stats_of(&step_ms);
-        let (draft_p50_ms, draft_mean_ms, _, _) = stats_of(&draft_ms);
-        let (draft_gpu_p50_ms, _, _, _) = stats_of(&draft_gpu_ms);
+        let (draft_p50_ms, draft_mean_ms, _, draft_max_ms) = stats_of(&draft_ms);
+        let (draft_gpu_p50_ms, draft_gpu_mean_ms, _, draft_gpu_max_ms) = stats_of(&draft_gpu_ms);
         let (verify_p50_ms, verify_mean_ms, _, _) = stats_of(&verify_ms);
         let (_, cut_mean_ms, _, _) = stats_of(&cut_ms);
         let batches_f = timed_batches.max(1) as f64;
@@ -2012,7 +2014,7 @@ fn run() -> Result<()> {
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
-             draft_ms_mean={:.2} draft_ms_p50={:.2} draft_gpu_p50={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
+             draft_ms_mean={:.2} draft_ms_p50={:.2} draft_ms_max={:.2} draft_gpu_mean={:.2} draft_gpu_p50={:.2} draft_gpu_max={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
              avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
              p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
@@ -2052,7 +2054,10 @@ fn run() -> Result<()> {
             max_ms,
             draft_mean_ms,
             draft_p50_ms,
+            draft_max_ms,
+            draft_gpu_mean_ms,
             draft_gpu_p50_ms,
+            draft_gpu_max_ms,
             verify_mean_ms,
             verify_p50_ms,
             cut_mean_ms,
