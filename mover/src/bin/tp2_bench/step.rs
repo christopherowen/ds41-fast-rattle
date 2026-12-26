@@ -209,6 +209,17 @@ pub(super) fn may_chain(priced: bool, fixed: bool, active: u32, raw: usize, kept
     kept > 0 && !(priced && active == 1 && !fixed && kept < raw)
 }
 
+/// PagedDecode stages the whole batch when any slot has a draft. Even slots
+/// with just an anchor must then commit their one staged row to DSpark.
+/// All-anchor passes have already seeded every window.
+pub(super) fn linear_cut(batch_has_drafts: bool, slot: u32, from: u32, end: u32) -> Option<super::Cut> {
+    batch_has_drafts.then_some(super::Cut {
+        slot,
+        length: end,
+        rows: end - from,
+    })
+}
+
 /// Only linear single-stream neural proposals. A tail can earn credit only
 /// after every kept neural row matched the target. Exclude the bonus token.
 #[derive(Default)]
@@ -266,6 +277,27 @@ impl ChainStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_decode_commits_the_anchor_of_each_non_speculative_slot_once() {
+        for slots in 1..=8 {
+            for drafted in 0..1u32 << slots {
+                let cuts = (0..slots)
+                    .filter_map(|i| {
+                        let from = 123 + i;
+                        let kept = if drafted & (1 << i) == 0 { 1 } else { 3 };
+                        linear_cut(drafted != 0, i, from, from + kept)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(cuts.len(), if drafted == 0 { 0 } else { slots as usize });
+                for (i, cut) in cuts.iter().enumerate() {
+                    assert_eq!(cut.slot, i as u32);
+                    assert_eq!(cut.rows, if drafted & (1 << i) == 0 { 1 } else { 3 });
+                    assert_eq!(cut.length - cut.rows, 123 + cut.slot);
+                }
+            }
+        }
+    }
 
     #[test]
     fn pricing_caps_only_shortened_dynamic_single_stream_steps() {

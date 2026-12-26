@@ -1949,6 +1949,7 @@ fn run() -> Result<()> {
                 win_off += v_rows;
                 let phase_left = target_limit - slots[slot_idx].emitted;
                 let s = &mut slots[slot_idx];
+                let from = s.pos;
                 if drafts.is_empty() {
                     let next_tok = slot_winners[0].ok_or_else(|| Error::new("decode step produced no token"))?;
                     s.cur_tok = next_tok;
@@ -1967,7 +1968,6 @@ fn run() -> Result<()> {
                         s.slot,
                         outcome.reason
                     );
-                    cuts.push(Cut { slot: s.slot, length: s.pos + outcome.kept_rows, rows: outcome.kept_rows });
                     batch_accepted += outcome.accepted_drafts as usize;
                     let n = outcome.emitted.len();
                     s.generated.extend_from_slice(&outcome.emitted);
@@ -1976,6 +1976,7 @@ fn run() -> Result<()> {
                     s.emitted += n;
                     batch_emitted += n;
                 }
+                cuts.extend(step::linear_cut(batch_pruned_k != 0, s.slot, from, s.pos));
             }
         }
         if !cuts.is_empty() {
