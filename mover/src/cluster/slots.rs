@@ -500,6 +500,24 @@ mod tests {
     }
 
     #[test]
+    fn tp2_immediate_w2_reservation_checks_the_next_slot() {
+        let mut it = Try::new();
+        it.slots = Slots::for_world(WorldSize::Tp2);
+        it.send(it.main, FEW).unwrap();
+        for _ in 0..2 {
+            it.send(it.main, LARGE).unwrap();
+            it.take(it.main, Which::Last(0)).unwrap();
+        }
+        // The next send reuses the gather's slot. Looking one farther ahead misses the live reader.
+        it.slots.fills(&it.order, it.main, 1).unwrap();
+        says(it.slots.fills(&it.order, it.main, 0), "main fills the slot of operation 1");
+        it.wait(it.comm, it.main);
+        it.take(it.comm, Which::Last(2)).unwrap();
+        it.wait(it.main, it.comm);
+        it.slots.fills(&it.order, it.main, 0).unwrap();
+    }
+
+    #[test]
     fn tp2_w2_twenty_bands_then_a_small_collective() {
         for rows in [12_288, 16_384] {
             let mut it = Try::new();
@@ -511,7 +529,7 @@ mod tests {
                 if i >= 3 {
                     it.order.wait(it.main, &taken[i - 3]);
                 }
-                it.slots.fills(&it.order, it.main, 1).unwrap();
+                it.slots.fills(&it.order, it.main, 0).unwrap();
                 if i == 19 {
                     it.order.wait(it.main, &taken[i - 2]);
                 }

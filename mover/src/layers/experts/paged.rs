@@ -5346,7 +5346,8 @@ impl Experts<Paged> {
                             empty: values,
                             empties: 0,
                             ranks: 0,
-                            ahead: 1,
+                            // Slots counts from the next send. GPU reserve maps zero to seq + 1.
+                            ahead: 0,
                         };
                         ring.reserve_band(stream, band, &mut stream.write(&mut rows.output, own.clone())?)?;
                         // SAFETY: reservation 0 is signaled by the same stream.
