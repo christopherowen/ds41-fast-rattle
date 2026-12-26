@@ -15,6 +15,7 @@ mod timing;
 mod up_pipe;
 mod waves;
 
+use super::packed_sp;
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
     ShortSeed, prefill_seed_enabled_env, prefill_seed_max_env, ws_loan_enabled_env,
@@ -3908,11 +3909,29 @@ impl Paged {
 /// blocker whenever all routed experts hit in GPU-resident slots (or use the GPU doorbell
 /// cold-beside path), and enforces strict `WS_LOAN` reclamation before prefill workspace use.
 pub struct PagedResident {
+    // An invalid packet is replaced with safe sentinels by unpack_activations
+    // and must fail the request after the stream drains, even on all-hot ranks.
+    packed_bad: Option<Words>,
+    packed_rows_sent: usize,
     weights: Weights<PagedExperts>,
     experts: Experts<Paged>,
 }
 
 impl PagedResident {
+    fn packed_bad_word(device: &Device, world_size: u8, max_rows: usize) -> Result<Option<Words>> {
+        (world_size == 2 && max_rows >= packed_sp::MIN && packed_sp::enabled())
+            .then(|| device.words("h_tp2_prefill_bad_packet", 1))
+            .transpose()
+    }
+
+    pub(crate) fn check_packed_rows(&self) -> Result<()> {
+        if let Some(bad) = &self.packed_bad {
+            let row = bad[0].swap(0, Ordering::Acquire);
+            check!(row == 0, "invalid TP2 prefill packet at one-based row {row}");
+        }
+        Ok(())
+    }
+
     /// Default per-layer GPU-resident expert capacities backed by `mover_paging::budget`
     /// (`routed` profile + live `/proc/meminfo` `MemAvailable` auto-budgeting, or explicit
     /// `DS41_TP2_RESIDENT_CAP=<N>` / `DS41_TP2_AVG_CAP=<N>` overrides; all 384 on TP3/TP4).
@@ -3998,8 +4017,14 @@ impl PagedResident {
         let pool = ExpertPool::new(file, EXPERTS)?;
         let experts =
             Experts::new_paged_resident(device, pool, path, rank, world_size, max_rows, mode.inner_per_rank(), offload)?;
+        let packed_bad = Self::packed_bad_word(device, world_size, max_rows)?;
         device.settle()?;
-        Ok(Self { weights, experts })
+        Ok(Self {
+            weights,
+            experts,
+            packed_bad,
+            packed_rows_sent: 0,
+        })
     }
 
     pub fn load(
@@ -4021,8 +4046,14 @@ impl PagedResident {
         let pool = ExpertPool::new(file, EXPERTS)?;
         let experts =
             Experts::new_paged_resident(device, pool, path, rank, world_size, max_rows, mode.inner_per_rank(), offload)?;
+        let packed_bad = Self::packed_bad_word(device, world_size, max_rows)?;
         device.settle()?;
-        Ok(Self { weights, experts })
+        Ok(Self {
+            weights,
+            experts,
+            packed_bad,
+            packed_rows_sent: 0,
+        })
     }
 
     pub fn weights(&self) -> &Weights<PagedExperts> {
@@ -4218,6 +4249,15 @@ impl PagedResident {
     }
 
     pub(crate) fn report_prefill(&mut self) {
+        let sent = std::mem::take(&mut self.packed_rows_sent);
+        if sent != 0 {
+            eprintln!(
+                "TP2_PREFILL_PACKED rank={} rows_sent={sent} bytes_per_row={} saved_tx_bytes={}",
+                self.weights.rank,
+                super::PACKED,
+                sent * (HIDDEN * size_of::<u16>() - super::PACKED)
+            );
+        }
         let few = &mut self.experts.few;
         few.timeline.report(self.weights.rank, few.paired_prefill, few.pass_index);
     }
@@ -4225,6 +4265,7 @@ impl PagedResident {
     /// Pass kind is explicit: a short prompt must reclaim WS_LOAN just like a long one.
     pub fn before_prefill(&mut self, rows: u32, halves: &[Halves], paired: bool) -> Result<()> {
         let tp2 = self.experts.few.world_size == 2;
+        self.packed_rows_sent = 0;
         self.experts.few.timeline = timing::Timeline::begin(tp2);
         self.experts.few.tp2_prefill = tp2;
         self.experts.few.paired_prefill = paired;
@@ -4432,7 +4473,7 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
     ) -> Result<Option<Sent>> {
-        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
+        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None, None)?;
         crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_finish")?;
         self.log_pass_stats_if_last(on, half.layer);
         Ok(sent)
@@ -4448,7 +4489,7 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
     ) -> Result<PagingTelemetry> {
-        let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
+        let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None, None)?;
         crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_finish")?;
         let layer = &self.weights.layers[half.layer];
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
@@ -4477,6 +4518,25 @@ impl PagedResident {
         destination: std::ops::Range<usize>,
         ping_pong: bool,
     ) -> Result<bool> {
+        self.run_layer_sp_packet(on, half, images, rows, all_resident_hit, destination, ping_pong, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_layer_sp_packet(
+        &mut self,
+        on: On<'_>,
+        half: Halves,
+        images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
+        all_resident_hit: bool,
+        destination: std::ops::Range<usize>,
+        ping_pong: bool,
+        packet: Option<packed_sp::Layout>,
+    ) -> Result<bool> {
+        check!(
+            packet.is_none() || (!ping_pong && images.is_none()),
+            "packed FFN requires single-batch text SP"
+        );
         let mut output = mover_exec::prefill::tp2_w2_split(half.kept(), ping_pong)
             .filter(|_| {
                 self.prefill_one_w2_enabled() && on.ring.world_size() == 2 && on.ring.capabilities().gpu_direct
@@ -4486,7 +4546,7 @@ impl PagedResident {
                 split,
                 complete: false,
             });
-        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, output.as_mut())?;
+        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, output.as_mut(), packet)?;
         check!(
             sent.is_none(),
             "unexpected direct-MR Sent on full-SP prefill layer {}",
@@ -4496,6 +4556,7 @@ impl PagedResident {
         Ok(output.is_some_and(|out| out.complete))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_layer_inner(
         &mut self,
         on: On<'_>,
@@ -4504,6 +4565,7 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
         owner: Option<&mut OwnerOutput>,
+        packet: Option<packed_sp::Layout>,
     ) -> Result<(PagingTelemetry, Option<Sent>)> {
         self.prefill_mark(on, half.layer, "pre_moe");
         let elig = self.graph_eligibility(all_resident_hit);
@@ -4518,7 +4580,20 @@ impl PagedResident {
         let images = images.filter(|_| weights.image_bias.is_some());
         let count = half.kept();
         let mut deferred_shared = None;
-        if images.is_none()
+        if let Some(packet) = packet {
+            let bad = self
+                .packed_bad
+                .as_ref()
+                .ok_or_else(|| Error::new("missing packed FFN status"))?;
+            check!(
+                self.experts.few.tp2_prefill
+                    && packet.rows().len() * 2 == count
+                    && packet.rows().start == self.weights.rank * (count / 2),
+                "inconsistent packed FFN owner"
+            );
+            self.experts.begin_packed_sp(on, weights, rows, count, packet, bad)?;
+            self.packed_rows_sent += packet.rows().len();
+        } else if images.is_none()
             && count <= 16
             && fused_shared_router_enabled_env()
             && self.experts.few.shared_sums.is_some()
@@ -4577,13 +4652,22 @@ impl PagedResident {
             && let Some(next) = self.weights.layers.get(half.layer + 1)
         {
             let mut at = 0;
-            for range in guess_retained_with_budget(count, kept, budget) {
+            let available = packed_sp::forecast_window(count, kept, packet);
+            for sample in guess_retained_with_budget(available.len(), available.len(), budget) {
+                let range = available.start + sample.start..available.start + sample.end;
                 let end = at + range.len();
                 self.experts.score(on, &next.forward, range, rows)?;
                 self.experts.pick(on, &next.forward, at..end, None, None)?;
                 at = end;
             }
-            if let Some(guess) = self.experts.few.prefill_stream.as_mut().and_then(|pf| pf.guess.as_mut()) {
+            if at != 0
+                && let Some(guess) = self
+                    .experts
+                    .few
+                    .prefill_stream
+                    .as_mut()
+                    .and_then(|pf| pf.guess.as_mut())
+            {
                 let n = at * CHOSEN;
                 on.stream.get(&mut guess.ids, 0, &self.experts.pairs.ids, ..n)?;
                 guess.queued = Some((half.layer + 1, n));
@@ -5154,6 +5238,63 @@ impl Experts<Paged> {
             aux.record(&self.shared_made)?;
         }
         Ok(())
+    }
+
+    /// p21b left the normalized BF16 rows and the first 330 quads of each
+    /// local packet. Score only those BF16 rows, then append the exact six
+    /// IDs and shares. Reconstruct both halves before scratch can be reused
+    /// by the shared expert or CSR. No BF16 peer row is valid on this path.
+    fn begin_packed_sp(
+        &mut self,
+        on: On<'_>,
+        weights: &FeedForward<PagedExperts>,
+        rows: &mut Rows,
+        count: usize,
+        layout: packed_sp::Layout,
+        bad: &Words,
+    ) -> Result<()> {
+        let On {
+            kernels,
+            stream,
+            side,
+            ring,
+            ..
+        } = on;
+        self.score(on, weights, layout.rows(), rows)?;
+        self.pick(
+            on,
+            weights,
+            layout.rows(),
+            None,
+            Some((&mut rows.shared, layout.packet())),
+        )?;
+        ring.gather(stream, &mut stream.write(&mut rows.shared, layout.all())?)?;
+        let words = packed_sp::QUADS;
+        let program = &kernels.streams.rows;
+        program.unpack_activations(
+            stream,
+            &*kernels.one((count * words).div_ceil(256), 256, |shape| program.prepare_unpack_activations(shape))?,
+            &*stream.read(&rows.shared, layout.all())?.of()?,
+            &mut *stream.write(&mut rows.codes, ..count * HIDDEN)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+            &mut *stream.write(&mut self.pairs.ids, ..count * CHOSEN)?,
+            &mut *stream.write(&mut self.pairs.shares, ..count * CHOSEN)?.of()?,
+            &*bad.read(..)?,
+            count as u32,
+            words as u32,
+            (count / 2) as u32,
+            u32::MAX, // p21b wrote only the packet, so unpack local codes too
+        )?;
+        stream.record(&self.begins)?;
+        side.aux.wait_for(&self.begins)?;
+        let beside = On {
+            stream: &side.aux,
+            ..on
+        };
+        self.gate_shared(beside, &weights.shared, count, rows)?;
+        self.end_shared(beside, &weights.shared, count, rows)?;
+        side.aux.record(&self.shared_made)?;
+        self.list(on, count, 0, rows)
     }
 
     /// Unified fast-path execution:

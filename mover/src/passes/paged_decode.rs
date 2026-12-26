@@ -23,7 +23,7 @@ use crate::error::Result;
 use crate::kernels::{Kernels, On};
 use crate::layers::ahead;
 use crate::layers::attention::Attention;
-use crate::layers::experts::PagedResident;
+use crate::layers::experts::{PagedResident, packed_sp};
 use crate::layers::mixes::Half;
 use crate::layers::plan::{self, Form, TRIMS};
 use crate::layers::{EPSILON, Rows};
@@ -384,6 +384,7 @@ struct Tp2PrefillModes {
     engram: bool,
     raw_wob_only: bool,
     engram_batch: bool,
+    packed: bool,
 }
 
 impl Tp2PrefillModes {
@@ -397,7 +398,8 @@ impl Tp2PrefillModes {
             | (u32::from(direct) << 5)
             | (u32::from(self.engram) << 6)
             | (u32::from(self.raw_wob_only) << 7)
-            | (u32::from(self.engram && self.engram_batch) << 8);
+            | (u32::from(self.engram && self.engram_batch) << 8)
+            | (u32::from(self.packed && (self.full || self.layer_major) && limit >= packed_sp::MIN as u32) << 9);
         (u64::from(limit) | (u64::from(flags) << 32)).to_le_bytes()
     }
 }
@@ -420,6 +422,7 @@ impl PagedPrefill {
             engram,
             raw_wob_only,
             engram_batch,
+            packed: packed_sp::enabled(),
         }
         .frame(limit)
     }
@@ -592,6 +595,17 @@ impl PagedPrefill {
                     attention.swap_layer_major_state(&mut attn_c1);
                     states::keep_means(on, half, tail, rank, rows, pass_cur, slots)?;
                 }
+                // C1's streams live in the peer half, but its FFN input and
+                // the outbound packet are always in this rank's logical half.
+                let packet = packed_sp::Layout::select(
+                    packed_sp::enabled(),
+                    world_size,
+                    rank,
+                    l,
+                    rows0,
+                    half.alone && pass_cur.images().is_none(),
+                    rows.shared.len(),
+                );
                 {
                     let weights = resident.weights();
                     let layer = &weights.layers[l];
@@ -639,20 +653,21 @@ impl PagedPrefill {
                         ffn_shares.clone(),
                         attn_crossed.clone(),
                         ffn_crossed.clone(),
+                        packet,
                     )?;
-                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows0 * HIDDEN)?.of()?)?;
-                    let program = &on.kernels.head.taps;
-                    let numbers = rows0 * HIDDEN;
-                    program.quantize_rows(
-                        on.stream,
-                        &*on.kernels.one(numbers / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
-                        &*on.stream.read(&rows.input, ..numbers)?.of()?,
-                        &mut *on.stream.write(&mut rows.codes, ..numbers)?.of()?,
-                        &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
-                    )?;
+                    if packet.is_none() {
+                        gather_ffn_bf16(on, rows, rows0, rows0)?;
+                    }
                 }
-                if !resident.run_layer_sp(
-                    on, half, pass_cur.images(), rows, all_resident_hit, made_range.clone(), false,
+                if !resident.run_layer_sp_packet(
+                    on,
+                    half,
+                    pass_cur.images(),
+                    rows,
+                    all_resident_hit,
+                    made_range.clone(),
+                    false,
+                    packet,
                 )? {
                     let sums = on.stream.read(&rows.output, ..rows0 * HIDDEN)?;
                     let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
@@ -711,6 +726,7 @@ impl PagedPrefill {
             on.stream.finish()?;
             resident.report_prefill();
             on.ring.check()?;
+            resident.check_packed_rows()?;
             if engram_active {
                 engram.end()?;
             }
@@ -823,6 +839,7 @@ impl PagedPrefill {
             on.stream.finish()?;
             resident.report_prefill();
             on.ring.check()?;
+            resident.check_packed_rows()?;
             if engram_active {
                 engram.end()?;
             }
@@ -844,6 +861,7 @@ impl PagedPrefill {
         on.stream.finish()?;
         resident.report_prefill();
         on.ring.check()?;
+        resident.check_packed_rows()?;
         let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
         if engram_active {
             engram.end()?;
@@ -1069,6 +1087,7 @@ impl PagedPrefill {
                             ffn_shares[b].clone(),
                             attn_crossed[b].clone(),
                             ffn_crossed[b].clone(),
+                            None,
                         )?;
                         on.stream.record(&rows.fork)?;
                         on.side.comm.wait_for(&rows.fork)?;
@@ -1146,6 +1165,15 @@ impl PagedPrefill {
                 continue;
             }
             if use_full_sp {
+                let packet = packed_sp::Layout::select(
+                    packed_sp::enabled() && aligned,
+                    world_size,
+                    rank,
+                    number,
+                    count,
+                    half.alone && pass.images().is_none(),
+                    rows.shared.len(),
+                );
                 let own_elems = sp_own_len * HIDDEN;
                 // Reserve a whole stride for the RS receive on both ranks.
                 // The p21b kernels consume only the live prefix on the last rank.
@@ -1182,24 +1210,21 @@ impl PagedPrefill {
                     resident.prefill_mark(on, half.layer, "attention");
                     p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
                     p21b_between_halves(
-                        on, &layer.forward_mix, rows, sp_own.clone(), attended_range.clone(), split_range.clone(),
-                        attn_shares.clone(), ffn_shares.clone(), attn_crossed.clone(), ffn_crossed.clone(),
+                        on,
+                        &layer.forward_mix,
+                        rows,
+                        sp_own.clone(),
+                        attended_range.clone(),
+                        split_range.clone(),
+                        attn_shares.clone(),
+                        ffn_shares.clone(),
+                        attn_crossed.clone(),
+                        ffn_crossed.clone(),
+                        packet,
                     )?;
-                    // Gather FFN `rows.input` across ranks (`83.9 MiB`/rank at 16K, `lag = 1` pipelined)
-                    // and quantize all `count` rows identically from the gathered BF16 activations.
-                    if padded {
-                        on.stream.fill(&mut rows.input, count * HIDDEN..wire_rows * HIDDEN, 0)?;
+                    if packet.is_none() {
+                        gather_ffn_bf16(on, rows, count, wire_rows)?;
                     }
-                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..wire_rows * HIDDEN)?.of()?)?;
-                    let program = &on.kernels.head.taps;
-                    let numbers = count * HIDDEN;
-                    program.quantize_rows(
-                        on.stream,
-                        &*on.kernels.one(numbers / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
-                        &*on.stream.read(&rows.input, ..numbers)?.of()?,
-                        &mut *on.stream.write(&mut rows.codes, ..numbers)?.of()?,
-                        &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
-                    )?;
                 }
                 let direct = if padded {
                     // Direct W2 splits at count/2, which would move a real
@@ -1209,7 +1234,16 @@ impl PagedPrefill {
                     on.stream.fill(&mut rows.output, count * HIDDEN..wire_rows * HIDDEN, 0)?;
                     false
                 } else {
-                    resident.run_layer_sp(on, *half, pass.images(), rows, all_resident_hit, made_range.clone(), false)?
+                    resident.run_layer_sp_packet(
+                        on,
+                        *half,
+                        pass.images(),
+                        rows,
+                        all_resident_hit,
+                        made_range.clone(),
+                        false,
+                        packet,
+                    )?
                 };
                 if !direct {
                     let sums = on.stream.read(&rows.output, ..wire_rows * HIDDEN)?;
@@ -1379,6 +1413,7 @@ impl PagedPrefill {
             if world_size > 1 {
                 on.ring.check()?;
             }
+            resident.check_packed_rows()?;
             if engram_active {
                 engram.end()?;
             }
@@ -1407,6 +1442,7 @@ impl PagedPrefill {
         if world_size > 1 {
             on.ring.check()?;
         }
+        resident.check_packed_rows()?;
         let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
         if engram_active {
             engram.end()?;
@@ -1634,6 +1670,28 @@ fn p21b_start_layer_at(
     Ok(())
 }
 
+/// The replicated BF16 FFN input remains the default, including the CED transition.
+fn gather_ffn_bf16(on: On<'_>, rows: &mut Rows, count: usize, wire_rows: usize) -> Result<()> {
+    if count < wire_rows {
+        on.stream.fill(&mut rows.input, count * HIDDEN..wire_rows * HIDDEN, 0)?;
+    }
+    on.ring.gather(
+        on.stream,
+        &mut on.stream.write(&mut rows.input, ..wire_rows * HIDDEN)?.of()?,
+    )?;
+    let program = &on.kernels.head.taps;
+    let numbers = count * HIDDEN;
+    program.quantize_rows(
+        on.stream,
+        &*on.kernels
+            .one(numbers / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+        &*on.stream.read(&rows.input, ..numbers)?.of()?,
+        &mut *on.stream.write(&mut rows.codes, ..numbers)?.of()?,
+        &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
+    )?;
+    Ok(())
+}
+
 /// In-place `p21b` `between_halves` reading BF16 `rows.next[attended]` directly (zero `h4_b` write,
 /// zero `bf16_to_floats`, zero `balance`, writing normalized BF16 FFN input to `rows.input[own]`).
 #[allow(clippy::too_many_arguments)]
@@ -1641,6 +1699,7 @@ fn p21b_between_halves(
     on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, own: std::ops::Range<usize>,
     attended: std::ops::Range<usize>, split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>,
     ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>, ffn_crossed: std::ops::Range<usize>,
+    packet: Option<packed_sp::Layout>,
 ) -> Result<()> {
     p21b_between_halves_at(
         on,
@@ -1654,6 +1713,7 @@ fn p21b_between_halves(
         ffn_shares,
         attn_crossed,
         ffn_crossed,
+        packet,
     )
 }
 
@@ -1664,6 +1724,7 @@ fn p21b_between_halves_at(
     pass_own: std::ops::Range<usize>, attended: std::ops::Range<usize>, split_range: std::ops::Range<usize>,
     attn_shares: std::ops::Range<usize>, ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>,
     ffn_crossed: std::ops::Range<usize>,
+    packet: Option<packed_sp::Layout>,
 ) -> Result<()> {
     let On { kernels, stream, .. } = on;
     let count = pass_own.len();
@@ -1672,6 +1733,17 @@ fn p21b_between_halves_at(
     let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
     let ([], [mut shares, mut second_shares]) = stream.parts(&mut rows.shares, [], [attn_shares, ffn_shares])?;
     let ([], [mut crossed, mut second_crossed]) = stream.parts(&mut rows.crossed, [], [attn_crossed, ffn_crossed])?;
+    let (mut scratch, mut packed, stride) = if let Some(layout) = packet {
+        check!(pass_own == layout.rows(), "p21b packed rows do not match the SP owner");
+        let ([], [work, bytes]) = stream.parts(&mut rows.shared, [], [scratch, layout.packet()])?;
+        (work.of::<Quad>()?, bytes.of::<Quad>()?, packed_sp::QUADS as u32)
+    } else {
+        (
+            stream.write(&mut rows.shared, scratch)?.of::<Quad>()?,
+            stream.nothing_mut::<Quad>()?,
+            0,
+        )
+    };
     let program = &kernels.prefill.between_halves;
     program.between_halves(
         stream,
@@ -1689,12 +1761,12 @@ fn p21b_between_halves_at(
         &mut *stream.write(&mut rows.weighed, stream_own.start * 4..stream_own.end * 4)?,
         &mut *second_shares,
         &mut *second_crossed,
-        &mut *stream.write(&mut rows.shared, scratch)?.of()?,
+        &mut *scratch,
         &mut *stream.write(&mut rows.input, pass_own.start * HIDDEN..pass_own.end * HIDDEN)?.of()?,
         &mut *stream.nothing_mut()?,
         &mut *stream.nothing_mut()?,
-        &mut *stream.nothing_mut()?,
-        0,
+        &mut *packed,
+        stride,
         &mut *stream.nothing_mut()?,
         count as u32,
         EPSILON,
@@ -2064,11 +2136,13 @@ mod tests {
             engram: true,
             raw_wob_only: true,
             engram_batch: true,
+            packed: true,
         };
         let expected = modes.frame(16_384);
         assert_ne!(modes.frame(16_383), expected);
         for other in [
             Tp2PrefillModes { attention: false, ..modes },
+            Tp2PrefillModes { packed: false, ..modes },
             Tp2PrefillModes { full: false, ..modes },
             Tp2PrefillModes { uneven: false, ..modes },
             Tp2PrefillModes { ping_pong: false, ..modes },
@@ -2106,6 +2180,37 @@ mod tests {
         let no_full = Tp2PrefillModes { full: false, ..modes };
         let no_pair = Tp2PrefillModes { layer_major: false, ..no_full };
         assert_eq!(no_full.frame(16_384), Tp2PrefillModes { uneven: false, ping_pong: false, ..no_full }.frame(16_384));
+        let unpacketized = Tp2PrefillModes { packed: false, ..modes };
+        assert_eq!(modes.frame(1023), unpacketized.frame(1023));
+        assert_eq!(
+            no_pair.frame(16384),
+            Tp2PrefillModes {
+                packed: false,
+                ..no_pair
+            }
+            .frame(16384)
+        );
+        assert_ne!(
+            no_full.frame(16384),
+            Tp2PrefillModes {
+                packed: false,
+                ..no_full
+            }
+            .frame(16384)
+        );
+        let serial = Tp2PrefillModes {
+            ping_pong: false,
+            layer_major: false,
+            ..modes
+        };
+        assert_ne!(
+            serial.frame(1024),
+            Tp2PrefillModes {
+                packed: false,
+                ..serial
+            }
+            .frame(1024)
+        );
         // Paired prefill uses direct W2 even if ordinary full-SP was disabled.
         assert_ne!(no_full.frame(16_384), Tp2PrefillModes { one_w2: false, ..no_full }.frame(16_384));
         assert_eq!(no_pair.frame(16_384), Tp2PrefillModes { one_w2: false, ..no_pair }.frame(16_384));

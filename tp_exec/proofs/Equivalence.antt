@@ -997,3 +997,20 @@ pub tp2-replay-branch-source : (base fork offset kept rows i : ℕ)
       × (base + offset + i < base + rows))
 tp2-replay-branch-source base fork offset kept rows i hf hr hi =
     (omega, (omega only hf, omega only (hr, hi)))
+
+-- A packed TP2 row has 320 code quads, ten scale quads, then three
+-- route quads. Both the scratch prefix and the next row are disjoint.
+pub tp2-packet-bound : (rows r i : ℕ)
+    → r < rows → i < 333 → rows ≤ 16384
+    → (983040 ≤ 983040 + r * 333 + i)
+      × ((983040 + r * 333 + i < 983040 + rows * 333)
+      × (983040 + rows * 333 ≤ 6438912))
+tp2-packet-bound rows r i hr hi hn =
+    (omega, (omega only (hr, hi), omega only hn))
+
+pub tp2-packet-partition : (half a b i j : ℕ)
+    → a < half → b < half → i < 333 → j < 333
+    → (a * 333 + i < (half + b) * 333 + j)
+      × ((half + b) * 333 + j < (2 * half) * 333)
+tp2-packet-partition half a b i j ha hb hi hj =
+    (omega only (ha, hi), omega only (hb, hj))

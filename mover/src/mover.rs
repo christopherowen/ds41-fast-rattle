@@ -381,7 +381,8 @@ impl PagedLoaded {
         check!(
             tp2_prefill_agrees(local, &all),
             "TP2 prefill settings disagree: check max_rows, SP_PREFILL, FULL_SP_PREFILL, UNALIGNED_SP, \
-             PINGPONG_PREFILL, PREFILL_LAYER_MAJOR, PREFILL_ONE_W2, Engram, ENGRAM_BATCH and RAW_WOB=all. \
+             PINGPONG_PREFILL, PREFILL_LAYER_MAJOR, PREFILL_ONE_W2, PREFILL_PACKED, \
+             Engram, ENGRAM_BATCH and RAW_WOB=all. \
              Rank frames: {all:?}"
         );
         Ok(())

@@ -7,6 +7,7 @@
 
 mod few;
 pub mod offload;
+pub(crate) mod packed_sp;
 mod paged;
 pub use paged::{PagedResident, PagedShort};
 pub mod shared;
