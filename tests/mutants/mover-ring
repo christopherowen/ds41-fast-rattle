@@ -311,3 +311,15 @@ return first_gap([ready.to_vec(), given.collect()]);
             if ended {
 =>
             if ended {
+----
+        let alone = matches!(route, Route::Around | Route::InPairs
+=>
+        let alone = matches!(route, Route::InPairs
+----
+!(alone && (it.total > 0 || it.last_still_comes(seq)))
+=>
+!(alone && it.last_still_comes(seq))
+----
+!(alone && (it.total > 0 || it.last_still_comes(seq)))
+=>
+!(alone && it.total > 0)

@@ -11,7 +11,10 @@ use serve::{Server, Wires};
 use slab::{Slab, is_up, raise};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+// There is no switch here.
+#[allow(dead_code)]
 #[path = "../src/serve.rs"]
 mod serve;
 
@@ -31,12 +34,17 @@ mod cpu {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
-    use super::{Arc, Event, SEQ, Slab, layout};
+    use super::{Arc, Event, Relaxed, SEQ, Slab, Watched, layout};
 
     // Only the worker's polls bring the next event. The test thread also calls pause while draining, but it has none.
     thread_local! {
         static NEXT: RefCell<Option<(Arc<Slab>, VecDeque<Event>)>> = const { RefCell::new(None) };
         static HAPPENED: Cell<usize> = const { Cell::new(0) };
+        static WATCHED: RefCell<Option<Arc<Watched>>> = const { RefCell::new(None) };
+    }
+
+    pub fn watch(watched: &Arc<Watched>) {
+        WATCHED.set(Some(watched.clone()));
     }
 
     pub fn schedule(slab: Arc<Slab>, events: &[Event]) {
@@ -57,12 +65,24 @@ mod cpu {
                 HAPPENED.set(HAPPENED.get() + 1);
             }
         });
+        WATCHED.with_borrow(|watched| watched.iter().for_each(|watched| _ = watched.paused.fetch_add(1, Relaxed)));
         mover_ring::cpu::pause();
     }
 }
 
+/// What a test knows of two operations in a row, while they run.
+#[derive(Default)]
+struct Watched {
+    /// How many writes each operation has had, by its number.
+    writes: [AtomicUsize; 3],
+    /// The cards say of no write that it has ended.
+    slow: AtomicBool,
+    /// How often the worker has found nothing to do, since its first write.
+    paused: AtomicUsize,
+}
+
 mod sparknet {
-    use super::{Arc, Event, SEQ, Slab, cpu, error::Result, rounds::Piece};
+    use super::{Arc, Event, Relaxed, SEQ, Slab, Watched, cpu, error::Result, rounds::Piece};
 
     pub struct Writer {
         slab: Arc<Slab>,
@@ -73,22 +93,36 @@ mod sparknet {
         events: Vec<Event>,
         /// To whom, whether it is more than a flag, and after how many events.
         pub posts: Vec<(u32, bool, usize)>,
+        watched: Option<Arc<Watched>>,
     }
 
     impl Writer {
         pub fn new(slab: Arc<Slab>, first: usize, events: Vec<Event>) -> Self {
-            Self { slab, first, events, pending: Default::default(), finished: 0, posts: Vec::new() }
+            Self { slab, first, events, pending: Default::default(), finished: 0, posts: Vec::new(), watched: None }
+        }
+
+        pub fn watched(slab: Arc<Slab>, watched: Arc<Watched>) -> Self {
+            Self { watched: Some(watched), ..Self::new(slab, usize::MAX, Vec::new()) }
         }
 
         pub fn write(&mut self, to: u32, rail: usize, piece: Option<Piece>, _: u64, seq: u64, name: u64) -> Result<()> {
-            assert_eq!((rail, seq), (0, SEQ));
+            if let Some(watched) = &self.watched {
+                cpu::watch(watched);
+                watched.writes[seq as usize].fetch_add(1, Relaxed);
+            } else {
+                assert_eq!((rail, seq), (0, SEQ));
+            }
             self.posts.push((to, piece.is_some(), cpu::happened()));
             self.pending[to as usize].push(name);
             Ok(())
         }
 
         pub fn written(&mut self, to: u32, rail: usize, names: &mut [u64; 16]) -> Result<usize> {
-            assert_eq!(rail, 0);
+            if let Some(watched) = &self.watched
+                && (watched.slow.load(Relaxed) || rail > 0)
+            {
+                return Ok(0);
+            }
             let completed = &mut self.pending[to as usize];
             let count = completed.len();
             names[..count].copy_from_slice(completed);
@@ -107,16 +141,22 @@ type Posts = Vec<(u32, bool, usize)>;
 /// The kind of an operation, its numbers and their width, and its flags.
 type Asked = (u32, u64, u32, u32);
 
-/// What rank `me` posts for this operation, with one rail for each piece, and what goes wrong.
-fn runs(me: u32, (op, items, width, flags): Asked, first: usize, events: &[Event]) -> (Posts, u32) {
-    let slab = Arc::new(Slab::ordinary(me).unwrap());
-    let slot = slab.slot(layout::slot_of(SEQ));
+/// What a kernel writes to begin operation `seq`.
+fn begin(slab: &Slab, seq: u64, (op, items, width, flags): Asked) {
+    let slot = slab.slot(layout::slot_of(seq));
     slot.request.op.store(op, Relaxed);
     slot.request.items.store(items, Relaxed);
     slot.request.width.store(width, Relaxed);
     slot.request.flags.store(flags, Relaxed);
-    raise(&slab.control().begun, SEQ);
-    raise(&slot.ready.0, SEQ);
+    raise(&slab.control().begun, seq);
+    raise(&slot.ready.0, seq);
+}
+
+/// What rank `me` posts for this operation, with one rail for each piece, and what goes wrong.
+fn runs(me: u32, asked: Asked, first: usize, events: &[Event]) -> (Posts, u32) {
+    let slab = Arc::new(Slab::ordinary(me).unwrap());
+    let slot = slab.slot(layout::slot_of(SEQ));
+    begin(&slab, SEQ, asked);
 
     let wires = Wires::Cables(sparknet::Writer::new(slab.clone(), first, events.to_vec()));
     let server = Server::start(me, slab.clone(), wires, None).unwrap();
@@ -201,6 +241,50 @@ fn sums_in_pairs_that_never_come_are_only_late_on_this_rank_if_the_partner_sent(
             });
         }
     });
+}
+
+/// Begins two operations of rank 0. Of the first one all has come that `comes` says, and the second one needs the wires
+/// for itself. It may not begin while the writes of the first are on their way, if `slow`, nor before `last` has come.
+fn second_waits(first: Asked, comes: Event, slow: bool, last: Event) {
+    // In pairs, around, and in phases.
+    for second in [(6, 600_000, 4, 0), (8, 200_000, 1, 1), (4, rounds::ONE_PHASE / 4 + 1, 4, 0)] {
+        let slab = Arc::new(Slab::ordinary(0).unwrap());
+        let watched = Arc::new(Watched { slow: slow.into(), ..Default::default() });
+        comes(slab.slot(layout::slot_of(SEQ)));
+        begin(&slab, SEQ, first);
+        begin(&slab, SEQ + 1, second);
+        let wires = Wires::Cables(sparknet::Writer::watched(slab.clone(), watched.clone()));
+        let server = Server::start(0, slab.clone(), wires, None).unwrap();
+        let until = |what: &dyn Fn() -> bool| {
+            while !what() {
+                assert_eq!(slab.fault(), layout::fault::NONE);
+                std::thread::yield_now();
+            }
+        };
+        until(&|| server.counts().operations == 1);
+        // If it doesn't wait for that, then it writes before it waits for anything else.
+        let before = watched.paused.load(Relaxed);
+        until(&|| watched.paused.load(Relaxed) > before + 1000);
+        assert!(watched.writes[1].load(Relaxed) > 0);
+        assert_eq!(watched.writes[2].load(Relaxed), 0, "{second:?} didn't wait");
+        watched.slow.store(false, Relaxed);
+        last(slab.slot(layout::slot_of(SEQ)));
+        until(&|| watched.writes[2].load(Relaxed) > 0);
+        server.stop();
+    }
+}
+
+#[test]
+fn who_needs_the_wires_alone_waits_for_the_writes_before() {
+    second_waits((8, 100, 1, 0), |_| {}, true, |_| {});
+}
+
+#[test]
+fn who_needs_the_wires_alone_waits_for_the_last_piece_of_the_phases_before() {
+    // The opposite rank's piece comes last.
+    let comes: Event =
+        |slot| [&slot.phase[0], &slot.phase[2], &slot.came[0][0], &slot.came[2][0]].into_iter().for_each(up);
+    second_waits((4, rounds::ONE_PHASE / 4 + 1, 4, 0), comes, false, |slot| up(&slot.came[1][0]));
 }
 
 #[test]
