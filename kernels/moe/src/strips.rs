@@ -195,8 +195,11 @@ pub mod split_experts_1152_early {
         let place = Place::here();
         let Place { thread, warp, lane, g, t } = place;
         let (first, last) = (evict_first(), evict_last());
-        let dyn_ptr = DynamicSharedArray::<u8, 128>::get();
+        let dyn_ptr = DynamicSharedArray::<u128, 16>::get();
         let sm13 = dyn_ptr as *mut SharedW13;
+        let partials_ptr = partials.as_mut_ptr();
+        let codes_ptr = codes.as_mut_ptr();
+        let scales_ptr = scales.as_mut_ptr();
 
         // Grab first W13 task before the group-table barriers so every active CTA claims work
         // dynamically (never stranding tasks on an unscheduled block).
@@ -320,7 +323,7 @@ pub mod split_experts_1152_early {
                 }
             };
 
-            let mut publish_tile = |done_task: usize| {
+            let publish_tile = |done_task: usize| {
                 let group = done_task / W13_STRIPS;
                 let tile = (done_task % W13_STRIPS) / 4;
                 let p0 = unsafe { GROUP_P0[group] } as usize;
@@ -340,13 +343,13 @@ pub mod split_experts_1152_early {
                 let mut r = 0usize;
                 while r < g_rows {
                     let pair = p0 + r;
-                    let v = unsafe { load_past_l1(&*partials.as_ptr().add(pair * HIDDEN + tile * 32 + lane)) };
+                    let v = unsafe { load_past_l1(&*(partials_ptr.add(pair * HIDDEN + tile * 32 + lane) as *const f32)) };
                     let scale = scale_for(most_of_warp(v.abs()));
                     let q = code(v * inverse(scale));
                     unsafe {
-                        store_byte(&mut *codes.as_mut_ptr().add(pair * INNER_1152 + tile * 32 + lane), q, last);
+                        store_byte(&mut *codes_ptr.add(pair * INNER_1152 + tile * 32 + lane), q, last);
                         if lane == 0 {
-                            store_byte(&mut *scales.as_mut_ptr().add(pair * W13_TILES + tile), scale, last);
+                            store_byte(&mut *scales_ptr.add(pair * W13_TILES + tile), scale, last);
                         }
                     }
                     r += 1;
@@ -425,7 +428,7 @@ pub mod split_experts_1152_early {
                     let a1 = unsafe { (*sm13).acc[0][lane][1] };
                     let b0 = unsafe { (*sm13).acc[1][lane][0] };
                     let b1 = unsafe { (*sm13).acc[1][lane][1] };
-                    let out_ptr = unsafe { partials.as_mut_ptr().add((cur_p0 + g) * HIDDEN + cur_col + 2 * t) };
+                    let out_ptr = unsafe { partials_ptr.add((cur_p0 + g) * HIDDEN + cur_col + 2 * t) };
                     store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, gated(a0, b0, rw), gated(a1, b1, rw), last);
                 }
                 done = cur;
@@ -487,8 +490,8 @@ pub mod split_experts_1152_early {
                 }
                 let p0 = unsafe { GROUP_P0[group] } as usize;
                 let g_rows = unsafe { ROWS_AT[p0] } as usize;
-                let codes_base = codes.as_ptr() as *const u128;
-                let scales_base = scales.as_ptr() as *const u32;
+                let codes_base = codes_ptr as *const u128;
+                let scales_base = scales_ptr as *const u32;
                 let mut u = thread;
                 while u < g_rows * (W2_BLKS * 2) {
                     let r = u / (W2_BLKS * 2);
@@ -551,14 +554,15 @@ pub mod split_experts_1152_early {
                     )
                 };
                 if g < g_rows {
-                    let out_ptr = unsafe { partials.as_mut_ptr().add((p0 + g) * HIDDEN + col + 2 * t) };
+                    let out_ptr = unsafe { partials_ptr.add((p0 + g) * HIDDEN + col + 2 * t) };
                     store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, acc[0], acc[1], last);
                 }
-                // Self-reset `ready[cur_group]` and `w2_done[cur_group]` once all 160 W2 tasks of
-                // `cur_group` have passed `stage_w2_rows` + `multiply` (zero `memset` kernel!).
+                // Self-reset `ready[cur_group]` and `w2_done[cur_group]` with Release ordering once
+                // all 160 W2 tasks of `cur_group` have passed `stage_w2_rows` + `multiply` (zero
+                // `memset` kernel and safe across back-to-back PDL launches!).
                 if thread == 0 && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32 {
-                    ready[cur_group].store(0, Relaxed);
-                    w2_done[cur_group].store(0, Relaxed);
+                    ready[cur_group].store(0, Release);
+                    w2_done[cur_group].store(0, Release);
                 }
                 if !more {
                     break;
