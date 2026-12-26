@@ -409,9 +409,6 @@ impl OffloadState {
         if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
             self.corouting[layer].record_step(&active_bitmap);
         }
-        if !cold_candidates.is_empty() {
-            self.layer_misses[layer] = self.layer_misses[layer].saturating_add(cold_candidates.len() as u64);
-        }
     }
 
     /// Clamps logical resident capacities down to a cross-rank agreed `[u32; LAYERS]` vector
