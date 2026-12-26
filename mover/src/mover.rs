@@ -258,6 +258,7 @@ pub struct PagedLoaded {
     pub head: Head,
     // Pass::most() includes padding. Keep the exact chunk limit for agreement.
     prefill_limit: u32,
+    layout_agreed: bool,
     decode: PagedDecode,
     draft_head: Option<DraftHead>,
     drafter: Option<Drafter>,
@@ -347,6 +348,7 @@ impl PagedLoaded {
             engram,
             head,
             prefill_limit: rows,
+            layout_agreed: false,
             decode: PagedDecode::new(),
             draft_head,
             drafter,
@@ -373,14 +375,26 @@ impl PagedLoaded {
         Ok(())
     }
 
-    fn warm(&mut self) -> Result<Answer> {
+    /// Clamp once before any request can borrow slots, including --no-warm.
+    /// All backing allocations used here are created by Load. Mapping KV
+    /// pages does not alter the page geometry or the resident slot tables.
+    fn agree_layout(&mut self) -> Result<()> {
+        if self.layout_agreed {
+            return Ok(());
+        }
         let world_size = self.world_size();
         if world_size > 1 {
+            let draft = match self.draft_head.as_ref() {
+                None => 0,
+                Some(DraftHead::Packed(_)) => 1,
+                Some(DraftHead::SharedG16(p)) => 2 + u64::from(p.requantize_int8),
+            };
             let own = [
                 self.pass.most() as u64,
                 self.slots.pages.count() as u64,
                 self.slots.pages.slab() as u64,
                 self.rows.large.chosen(),
+                draft,
             ];
             let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
             let said = self.gpu.ring.gather_host(&bytes)?;
@@ -388,7 +402,7 @@ impl PagedLoaded {
             for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
                 check!(
                     theirs == bytes,
-                    "rank {rank} has other room for rows and pages, or another cuBLASLt, than {own:?}"
+                    "rank {rank} disagrees on rows, pages, cuBLASLt or loaded draft head, local={own:?}"
                 );
             }
             // Exchange per-layer resident capacities across ranks and clamp to exact element-wise
@@ -451,6 +465,15 @@ impl PagedLoaded {
                 self.resident.weights().rank,
                 f64::from(agreed_total) / LAYERS as f64
             );
+        }
+        self.layout_agreed = true;
+        Ok(())
+    }
+
+    fn warm(&mut self) -> Result<Answer> {
+        let world_size = self.world_size();
+        if world_size > 1 {
+            self.agree_layout()?;
             self.engram.agree()?;
         }
         self.gpu.stream.finish()?;
@@ -813,6 +836,7 @@ impl Obey for Mover {
                 let answer = paged.gpu.ring.meet(order)?;
                 if answer == cards::Answer::Started && paged.world_size() == 2 {
                     paged.agree_tp2_prefill()?;
+                    paged.agree_layout()?;
                 }
                 Ok(answer)
             }

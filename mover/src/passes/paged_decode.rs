@@ -370,7 +370,7 @@ fn unaligned_sp_enabled() -> bool {
 }
 
 /// All ranks must choose the same host exchanges and GPU collectives. Keep
-/// this separate from the paging policy, which is checked later at Warm.
+/// this separate from the paging policy, which is checked after this frame.
 #[derive(Clone, Copy)]
 struct Tp2PrefillModes {
     attention: bool,

@@ -3071,7 +3071,7 @@ fn service_doorbell_miss(
     };
 
     let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
-    // Warm can shrink the logical base without reallocating the three device slabs.
+    // Startup agreement can shrink the logical base without reallocating the three device slabs.
     // Promotion and reclaim must agree on the very first workspace-backed slot.
     let (mut next_hosts, agreed_base, workspace, w13) = {
         let guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
@@ -3866,7 +3866,7 @@ impl PagedResident {
         Ok(guard.workspace.len())
     }
 
-    /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
+    /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` at startup
     /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
     /// in-place promotions maintain exact 1:1 bijection.
     pub fn agree_lockstep_caps(&mut self, device: &Device, agreed: &[u32; LAYERS]) -> Result<()> {
