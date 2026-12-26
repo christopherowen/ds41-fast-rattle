@@ -5,12 +5,12 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 use Rattle.tp_exec.crate.needs {𝓁} as goal
 from Rattle.tp_exec.crate.proofs.Equivalence use
-    ced-dropped-unread, chunk-pos-kv-engram-equiv, dead-loop-bounds, dead-loop-keeps-min,
+    batch-depth-fast-graph-fit, ced-dropped-unread, chunk-pos-kv-engram-equiv, dead-loop-bounds, dead-loop-keeps-min,
     div-ge-one, dynamic-k-cap-safe, next-chunk-even, next-chunk-progress, subpasses-cover,
-    verify-k0-equiv, verify-kept-exact
+    verify-accepted-le-live, verify-k0-equiv, verify-kept-exact
 from Rattle.tp_exec.specs use
-    CoversRange, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail, dead_last_live, dead_loop,
-    ends, engram_four, faulted, graph_eligible, kv_page, next_chunk, stop_reason, subpasses, walked
+    CoversRange, PrefixConeSafe, VerifyWhole, batch_draft_depth, ced_dead, ced_tail, dead_last_live, dead_loop,
+    ends, engram_four, faulted, graph_eligible, kv_page, next_chunk, pld_copy_cap, stop_reason, subpasses, walked
 from Rattle.tp_exec.types use VerifyReason, VerifyStep, End, Fault, Length
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, min, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
 from native.List use drop, take
@@ -64,6 +64,46 @@ k0_probe_step-returns-clause-bounded it = omega only it.requires.valid
 pub k0_probe_step-returns-clause-live : goal.k0_probe_step-returns-clause-live-goal
 k0_probe_step-returns-clause-live it max_pos period_pos reached =
     omega only (max_pos, period_pos, reached)
+
+pub batch_gated_draft_depth-returns-clause-bounded_max : goal.batch_gated_draft_depth-returns-clause-bounded_max-goal
+batch_gated_draft_depth-returns-clause-bounded_max it = omega
+
+pub batch_gated_draft_depth-returns-clause-high_batch_capped : goal.batch_gated_draft_depth-returns-clause-high_batch_capped-goal
+batch_gated_draft_depth-returns-clause-high_batch_capped it gt = omega only gt
+
+pub batch_gated_draft_depth-returns-clause-fast_graph_tier_fit : goal.batch_gated_draft_depth-returns-clause-fast_graph_tier_fit-goal
+batch_gated_draft_depth-returns-clause-fast_graph_tier_fit it (ge1, le8, le7) =
+    let fit = batch-depth-fast-graph-fit it.args.active_reqs it.args.consecutive_full_accepts it.args.max_k ge1 le8 le7 in
+    subst (λ d. it.args.active_reqs * (d + 1) ≤ 48) (sym it.ensures-exact) fit
+
+pub pld_copy_max_drafts-returns-clause-bounded : goal.pld_copy_max_drafts-returns-clause-bounded-goal
+pld_copy_max_drafts-returns-clause-bounded it = omega
+
+pub pld_copy_max_drafts-returns-clause-tp1_bounded : goal.pld_copy_max_drafts-returns-clause-tp1_bounded-goal
+pld_copy_max_drafts-returns-clause-tp1_bounded it is_one = omega only is_one
+
+pub dead_rows_default_tau-returns-clause-bounded_tau : goal.dead_rows_default_tau-returns-clause-bounded_tau-goal
+dead_rows_default_tau-returns-clause-bounded_tau it = omega
+
+pub dead_rows_default_tau-returns-clause-tp2_exact : goal.dead_rows_default_tau-returns-clause-tp2_exact-goal
+dead_rows_default_tau-returns-clause-tp2_exact it is_two = omega only is_two
+
+pub dead_rows_default_tau-returns-clause-tp1_exact : goal.dead_rows_default_tau-returns-clause-tp1_exact-goal
+dead_rows_default_tau-returns-clause-tp1_exact it is_one = omega only is_one
+
+pub verify_batch_gated_greedy-returns-clause-high_batch_capped : goal.verify_batch_gated_greedy-returns-clause-high_batch_capped-goal
+verify_batch_gated_greedy-returns-clause-high_batch_capped it gt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let depth_le = it.batch_gated_draft_depth.ensures.high_batch_capped gt in
+    omega only (acc_le, depth_le)
+
+pub verify_batch_gated_greedy-returns-clause-exact_k0 : goal.verify_batch_gated_greedy-returns-clause-exact_k0-goal
+verify_batch_gated_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_batch_gated_greedy-returns-clause-rollback_zero : goal.verify_batch_gated_greedy-returns-clause-rollback_zero-goal
+verify_batch_gated_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
 
 pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
 ced_tail_rows-returns-clause-monotone it next le = omega only le

@@ -25,10 +25,31 @@ use mover_common::error::Result;
 pub const Q16_ONE: u32 = 65_536;
 /// Fixed-point 0.99 cap in Q16 (`floor(0.99 * 65536) == 64_880`).
 pub const Q16_MAX_TAU: u32 = 64_880;
-/// Maximum speculative draft depth (`kMaxSpecK`).
+/// Maximum neural speculative draft depth (`kMaxSpecK`).
 pub const MAX_SPEC_K: u32 = 8;
-/// Nominal DSpark speculative depth (`DS41_SPEC_K`).
+/// Nominal DSpark speculative depth (`DS41_SPEC_K`, Candidate 90 `usual_drafts = 5`).
 pub const DEFAULT_SPEC_K: u32 = 5;
+/// Nominal DSpark speculative depth (`usual_drafts = 5`).
+pub const USUAL_DRAFT_DEPTH: u32 = 5;
+/// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= MAX_LONG_REQUESTS`
+/// after `LONG_PROMOTE_STREAK` consecutive full accepts (Candidate 90 `r10h`–`r10k`).
+pub const LONG_DRAFT_DEPTH: u32 = 7;
+/// Maximum active requests eligible for promoted depth 7 (`MAX_LONG_REQUESTS = 2`).
+pub const MAX_LONG_REQUESTS: u32 = 2;
+/// Consecutive full `USUAL_DRAFT_DEPTH`-draft accepts required before promoting to `LONG_DRAFT_DEPTH`.
+pub const LONG_PROMOTE_STREAK: u32 = 2;
+/// Default Q16 dead-row survival threshold on TP2 (`0.25 * 65536 = 16_384`, Candidate 90).
+pub const TP2_DEAD_ROWS_TAU_Q16: u32 = 16_384;
+/// Default Q16 dead-row survival threshold on TP1 (`round(0.30 * 65536) = 19_661`, Candidate 90).
+pub const TP1_DEAD_ROWS_TAU_Q16: u32 = 19_661;
+/// Maximum PLD copy-drafts on TP2–TP4 (`copy_drafts_max_drafts = 23`, Candidate 90).
+pub const TP2_COPY_DRAFTS_MAX: u32 = 23;
+/// Maximum PLD copy-drafts on TP1 (`copy_drafts_max_drafts = 15`, Candidate 90).
+pub const TP1_COPY_DRAFTS_MAX: u32 = 15;
+/// Maximum concurrent decode slots in the fast captured CUDA-graph regime (`C = 1..=8`).
+pub const MAX_CONCURRENT_FAST_SLOTS: u32 = 8;
+/// Maximum verify rows inside the fast captured CUDA-graph regime (`8 * 6 = 48`).
+pub const MAX_FAST_DECODE_ROWS: u32 = 48;
 /// Sentinel stamped onto pruned dead verification rows (`0xFFFF_FFFF`).
 pub const DEAD_ROW_SENTINEL: u32 = 0xFFFF_FFFF;
 /// Discrete K ladder from highest to lowest.
@@ -67,22 +88,28 @@ pub struct DeadRowsConfig {
 
 impl DeadRowsConfig {
     pub const fn for_world(world: WorldSize) -> Self {
-        if world.uses_nvme_offload() {
-            Self {
+        match world {
+            WorldSize::One => Self {
                 enabled: true,
-                tau_q16: 13_107, // 0.20 * 65536
+                tau_q16: TP1_DEAD_ROWS_TAU_Q16, // 0.30 * 65536
                 min_live_drafts: 0,
                 nvme_slope_q16: 13_107, // rises up to +0.20 under cold-miss pressure
                 from_user: false,
-            }
-        } else {
-            Self {
+            },
+            WorldSize::Two => Self {
+                enabled: true,
+                tau_q16: TP2_DEAD_ROWS_TAU_Q16, // 0.25 * 65536
+                min_live_drafts: 0,
+                nvme_slope_q16: 13_107, // rises up to +0.20 under cold-miss pressure
+                from_user: false,
+            },
+            WorldSize::Three | WorldSize::Four => Self {
                 enabled: false,
                 tau_q16: 0,
                 min_live_drafts: 0,
                 nvme_slope_q16: 0,
                 from_user: false,
-            }
+            },
         }
     }
 
@@ -418,6 +445,69 @@ pub const fn expected_emit_q16(accept_q16: u32, k: u32) -> u64 {
     emit
 }
 
+/// Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+/// promotes from `USUAL_DRAFT_DEPTH` (5) to `LONG_DRAFT_DEPTH` (7) ONLY after
+/// `LONG_PROMOTE_STREAK` (2) consecutive full accepts AND `active_reqs <= MAX_LONG_REQUESTS` (2).
+///
+/// Mirrors `tp_exec/src/lib.rt::batch_gated_draft_depth` 1:1:
+/// - Guarantees `active_reqs > 2 -> result <= 5`, keeping `C = 3..=8` batches inside the
+///   `8 * 6 = 48`-row CUDA-graph / MoE tier (avoiding C4 24-row tier spillover).
+/// - Guarantees `1 <= active_reqs <= 8 && max_k <= 7 -> active_reqs * (result + 1) <= 48`.
+#[inline]
+pub const fn batch_gated_draft_depth(
+    active_reqs: u32,
+    consecutive_full_accepts: u32,
+    max_k: u32,
+) -> u32 {
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs <= MAX_LONG_REQUESTS
+        && consecutive_full_accepts >= LONG_PROMOTE_STREAK
+    {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
+}
+
+/// Pure-integer lockstep per-slot streak tracker for Candidate-90 `5 <-> 7` draft depth gating.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotDraftDepthTracker {
+    consecutive_full_accepts: u32,
+}
+
+impl SlotDraftDepthTracker {
+    pub const fn new() -> Self {
+        Self { consecutive_full_accepts: 0 }
+    }
+
+    pub const fn consecutive_full_accepts(&self) -> u32 {
+        self.consecutive_full_accepts
+    }
+
+    /// Computes next speculative depth for this slot given active batch size and upper ceiling.
+    pub const fn next_depth(&self, active_reqs: u32, max_k: u32) -> u32 {
+        batch_gated_draft_depth(active_reqs, self.consecutive_full_accepts, max_k)
+    }
+
+    /// Updates the full-accept streak deterministically across all ranks.
+    /// Increments only when at least `USUAL_DRAFT_DEPTH` drafts were proposed and 100% accepted;
+    /// resets to `0` on any rejection or partial accept.
+    pub fn observe(&mut self, proposed: u32, accepted: u32) {
+        if proposed >= USUAL_DRAFT_DEPTH && accepted >= proposed {
+            self.consecutive_full_accepts = self.consecutive_full_accepts.saturating_add(1);
+        } else {
+            self.consecutive_full_accepts = 0;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.consecutive_full_accepts = 0;
+    }
+}
+
 /// Single-pass capacity cap matching `tp_exec/src/lib.rt::dynamic_k_cap`.
 /// Guarantees `active_reqs * (result + 1) * 6 <= min_layer_cap` whenever `active_reqs * 6 <= min_layer_cap`.
 pub const fn single_pass_k_cap(active_reqs: u32, min_layer_cap: u32, ceiling_k: u32) -> (u32, bool, bool) {
@@ -602,6 +692,30 @@ impl DynamicKGovernor {
 
     /// Deterministically select speculative depth `K` for the next decode step.
     pub fn choose_k(&mut self, active_reqs: u32, req_max_k: u32) -> DynamicKDecision {
+        let ceiling_k = self.cfg.base_max_k.min(req_max_k).min(MAX_SPEC_K);
+        self.choose_k_with_ceiling(active_reqs, ceiling_k)
+    }
+
+    /// Candidate-90 batch-gated dynamic depth selection (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+    /// - When `active_reqs > 2`, caps ceiling strictly at `USUAL_DRAFT_DEPTH` (`<= 5`), keeping
+    ///   `C = 3..=8` inside the 24..48-row CUDA-graph / MoE tiers.
+    /// - When `active_reqs <= 2` and `consecutive_full_accepts >= 2`, unlocks `LONG_DRAFT_DEPTH`
+    ///   (`7`, subject to `req_max_k`, `single_pass_k_cap`, and cold-miss economics).
+    pub fn choose_k_batch_gated(
+        &mut self,
+        active_reqs: u32,
+        consecutive_full_accepts: u32,
+        req_max_k: u32,
+    ) -> DynamicKDecision {
+        let gated_ceiling = batch_gated_draft_depth(
+            active_reqs,
+            consecutive_full_accepts,
+            req_max_k.min(MAX_SPEC_K),
+        );
+        self.choose_k_with_ceiling(active_reqs, gated_ceiling)
+    }
+
+    fn choose_k_with_ceiling(&mut self, active_reqs: u32, ceiling_k: u32) -> DynamicKDecision {
         let max_m = self.cfg.min_layer_cap / TOP_K;
         if active_reqs == 0 {
             return DynamicKDecision {
@@ -619,7 +733,6 @@ impl DynamicKGovernor {
             };
         }
 
-        let ceiling_k = self.cfg.base_max_k.min(req_max_k).min(MAX_SPEC_K);
         let (max_allowed_k, clamped_cap, needs_subpass) = if self.cfg.enforce_single_pass_cap {
             single_pass_k_cap(active_reqs, self.cfg.min_layer_cap, ceiling_k)
         } else {
@@ -949,7 +1062,20 @@ pub struct PldProposal {
     pub match_len: u32,
 }
 
-/// Per-request Prompt-Lookup Decoding index supporting `DS41_C1_PLD_MAX_K=8`.
+/// Candidate-90 PLD copy-draft cap by world size (`tp_exec/src/lib.rt::pld_copy_max_drafts`):
+/// `5` initially, unlocking up to `23` on TP2–TP4 (`15` on TP1) once the previous copy held 100%.
+pub const fn pld_copy_max_drafts(world: WorldSize, prev_copy_full_hit: bool) -> u32 {
+    if !prev_copy_full_hit {
+        return USUAL_DRAFT_DEPTH;
+    }
+    match world {
+        WorldSize::One => TP1_COPY_DRAFTS_MAX,
+        WorldSize::Two | WorldSize::Three | WorldSize::Four => TP2_COPY_DRAFTS_MAX,
+    }
+}
+
+/// Per-request Prompt-Lookup Decoding index supporting Candidate-90 copy caps
+/// (`copy_drafts_max_drafts = 23` on TP2–TP4, `15` on TP1).
 #[derive(Clone, Debug)]
 pub struct PldPlanner {
     history: Vec<u32>,
@@ -985,14 +1111,9 @@ impl PldPlanner {
         self.prev_copy_full_hit = proposed > 0 && accepted >= proposed;
     }
 
-    /// Current PLD K cap: `5` normally, up to `8` on TP2/TP3/TP4 when previous copy held 100%.
+    /// Current PLD K cap: `5` normally, up to `23` on TP2/TP3/TP4 (`15` on TP1) when previous copy held 100%.
     pub const fn max_k(&self) -> u32 {
-        match self.world {
-            WorldSize::One => 5,
-            WorldSize::Two | WorldSize::Three | WorldSize::Four => {
-                if self.prev_copy_full_hit { 8 } else { 5 }
-            }
-        }
+        pld_copy_max_drafts(self.world, self.prev_copy_full_hit)
     }
 
     /// Propose up to `room.min(self.max_k())` continuation tokens matching the latest 4-gram
@@ -1361,22 +1482,173 @@ mod tests {
     }
 
     #[test]
-    fn pld_reaches_k8_on_tp2_tp3_tp4_and_caps_at_k5_on_tp1() {
+    fn pld_copy_drafts_max_23_tp2_and_15_tp1() {
         for world in WorldSize::ALL {
             let mut pld = PldPlanner::new(world);
-            // Repeating 16-token pattern so 4-gram suffix matches earlier occurrence.
-            let pattern: Vec<u32> = (1000..1016).collect();
+            // Repeating 32-token pattern so 4-gram suffix matches with >= 24 continuation tokens.
+            let pattern: Vec<u32> = (1000..1032).collect();
             pld.append_slice(&pattern);
             pld.append_slice(&pattern[..4]);
-            let p1 = pld.propose(8);
+            let p1 = pld.propose(24);
             assert_eq!(p1.tokens.len(), 5);
             assert_eq!(p1.tokens, pattern[4..9]);
 
             pld.observe_pld_outcome(5, 5);
-            let p2 = pld.propose(8);
-            let expected_len = if world == WorldSize::One { 5 } else { 8 };
+            let p2 = pld.propose(24);
+            let expected_len = if world == WorldSize::One {
+                TP1_COPY_DRAFTS_MAX as usize
+            } else {
+                TP2_COPY_DRAFTS_MAX as usize
+            };
             assert_eq!(p2.tokens.len(), expected_len);
             assert_eq!(p2.tokens, pattern[4..4 + expected_len]);
+
+            // Caller-supplied room=8 still clamps cleanly (e.g., slot UNSURE-1 cap).
+            let p_clamped = pld.propose(8);
+            assert_eq!(p_clamped.tokens.len(), 8);
+            assert_eq!(p_clamped.tokens, pattern[4..12]);
+        }
+    }
+
+    #[test]
+    fn dead_rows_default_tau_is_025_tp2_and_030_tp1() {
+        let tp2 = DeadRowsConfig::for_world(WorldSize::Two);
+        assert!(tp2.enabled);
+        assert_eq!(tp2.tau_q16, TP2_DEAD_ROWS_TAU_Q16);
+        assert_eq!(tp2.tau_q16, 16_384);
+
+        let tp1 = DeadRowsConfig::for_world(WorldSize::One);
+        assert!(tp1.enabled);
+        assert_eq!(tp1.tau_q16, TP1_DEAD_ROWS_TAU_Q16);
+        assert_eq!(tp1.tau_q16, 19_661);
+
+        for w in [WorldSize::Three, WorldSize::Four] {
+            let c = DeadRowsConfig::for_world(w);
+            assert!(!c.enabled);
+            assert_eq!(c.tau_q16, 0);
+        }
+    }
+
+    #[test]
+    fn batch_gated_draft_depth_promotes_5_to_7_only_for_low_batch_and_fits_48_rows() {
+        let mut tracker = SlotDraftDepthTracker::new();
+        // Before 2 full accepts, stays at 5 even at C=1.
+        assert_eq!(tracker.next_depth(1, 7), 5);
+        tracker.observe(5, 5);
+        assert_eq!(tracker.consecutive_full_accepts(), 1);
+        assert_eq!(tracker.next_depth(1, 7), 5);
+        // After 2 consecutive full accepts, promotes to 7 for C=1..=2, stays <=5 for C>=3!
+        tracker.observe(5, 5);
+        assert_eq!(tracker.consecutive_full_accepts(), 2);
+        assert_eq!(tracker.next_depth(1, 7), 7);
+        assert_eq!(tracker.next_depth(2, 7), 7);
+        for c in 3..=16u32 {
+            assert_eq!(tracker.next_depth(c, 7), 5, "C={c} must stay capped at 5");
+        }
+        // Exhaustively verify fast 48-row graph fit for all C=1..=8 and all streaks.
+        for c in 1..=MAX_CONCURRENT_FAST_SLOTS {
+            for streak in 0..=4u32 {
+                let d = batch_gated_draft_depth(c, streak, LONG_DRAFT_DEPTH);
+                assert!(c * (d + 1) <= MAX_FAST_DECODE_ROWS, "C={c} depth={d} exceeded 48 rows");
+            }
+        }
+        // Any partial accept resets the streak immediately.
+        tracker.observe(7, 6);
+        assert_eq!(tracker.consecutive_full_accepts(), 0);
+        assert_eq!(tracker.next_depth(1, 7), 5);
+
+        // Governor integration: promotes to 7 at C=1..=2 when warm, strictly <=5 at C=3..=8.
+        let mut g = DynamicKGovernor::new(DynamicKConfig::for_world(WorldSize::Two));
+        // Warm acceptance (~95%) so 7 beats 5 on throughput.
+        for _ in 0..10 {
+            g.observe_step(PagingTelemetry::from_counts(40, 0), 5, 5, 1, Some(0));
+        }
+        let d_c1 = g.choose_k_batch_gated(1, 2, 7);
+        assert_eq!(d_c1.chosen_k, 7);
+        let d_c2 = g.choose_k_batch_gated(2, 2, 7);
+        assert_eq!(d_c2.chosen_k, 7);
+        for c in 3..=8u32 {
+            let d = g.choose_k_batch_gated(c, 5, 7);
+            assert!(d.chosen_k <= USUAL_DRAFT_DEPTH, "C={c} promoted to {}", d.chosen_k);
+            assert!(d.verify_rows_m <= MAX_FAST_DECODE_ROWS);
+        }
+    }
+
+    #[test]
+    fn differential_batch_gated_and_pld_23_match_k0_greedy() {
+        let target_model = |hist: &[u32]| -> Option<u32> {
+            let mut h = FNV_OFFSET;
+            for &t in hist {
+                h = fnv_u32(h, t);
+            }
+            Some(((h % 16) + 100) as u32)
+        };
+        let eos = Some(115u32);
+        let max_tokens = 64usize;
+        for active_reqs in [1u32, 2, 4, 8] {
+            let prompt: Vec<u32> = (0..28u32).map(|i| 100 + (active_reqs * 5 + i) % 16).collect();
+            let (ref_tokens, ref_reason) = run_k0_reference(&target_model, &prompt, eos, max_tokens);
+            let mut history = prompt.clone();
+            let mut emitted_all = Vec::new();
+            let mut stop_reason = None;
+            let mut tracker = SlotDraftDepthTracker::new();
+            let mut pld = PldPlanner::new(WorldSize::Two);
+            pld.append_slice(&prompt);
+
+            let mut step = 0u32;
+            while emitted_all.len() < max_tokens && stop_reason.is_none() {
+                let left = max_tokens - emitted_all.len();
+                let drafts: Vec<u32> = if step % 2 == 0 {
+                    // Up to 23 PLD copy-drafts!
+                    let p = pld.propose(TP2_COPY_DRAFTS_MAX);
+                    if !p.tokens.is_empty() {
+                        p.tokens
+                    } else {
+                        let k = tracker.next_depth(active_reqs, LONG_DRAFT_DEPTH);
+                        if active_reqs > MAX_LONG_REQUESTS {
+                            assert!(k <= USUAL_DRAFT_DEPTH);
+                        }
+                        (0..k).map(|j| 100 + (step + j) % 16).collect()
+                    }
+                } else {
+                    let k = tracker.next_depth(active_reqs, LONG_DRAFT_DEPTH);
+                    if active_reqs > MAX_LONG_REQUESTS {
+                        assert!(k <= USUAL_DRAFT_DEPTH);
+                    }
+                    let mut tmp = history.clone();
+                    let mut ds = Vec::with_capacity(k as usize);
+                    for j in 0..k {
+                        let tok = if j < 5 || active_reqs <= 2 {
+                            target_model(&tmp).unwrap()
+                        } else {
+                            100 + (step + j) % 16
+                        };
+                        ds.push(tok);
+                        tmp.push(tok);
+                    }
+                    ds
+                };
+                let mut winners = Vec::with_capacity(drafts.len() + 1);
+                let mut eval_hist = history.clone();
+                for r in 0..=drafts.len() {
+                    winners.push(target_model(&eval_hist));
+                    if r < drafts.len() {
+                        eval_hist.push(drafts[r]);
+                    }
+                }
+                let out = verify_speculative_greedy(&drafts, &winners, drafts.len() as u32, eos, left).unwrap();
+                tracker.observe(drafts.len() as u32, out.accepted_drafts);
+                pld.observe_pld_outcome(drafts.len() as u32, out.accepted_drafts);
+                for &tok in &out.emitted {
+                    history.push(tok);
+                    pld.append(tok);
+                    emitted_all.push(tok);
+                }
+                stop_reason = out.reason;
+                step += 1;
+            }
+            assert_eq!(emitted_all, ref_tokens, "mismatch at active_reqs={active_reqs}");
+            assert_eq!(stop_reason, ref_reason, "reason mismatch at active_reqs={active_reqs}");
         }
     }
 

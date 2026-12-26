@@ -18,8 +18,8 @@
 
 ghost {
     from Rattle.tp_exec.specs use
-        CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail,
-        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, run, subpasses
+        CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, batch_draft_depth, ced_dead, ced_tail,
+        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, pld_copy_cap, run, subpasses
 };
 ghost { from native.List use get_elem?, get_or, length, take };
 ghost { from std.Bool use false, true };
@@ -56,6 +56,22 @@ pub const DEAD_ROW_SENTINEL: u32 = 4_294_967_295;
 pub const VOCABULARY: u32 = 129_280;
 /// Engram BOS/pad token ID used before position 0.
 pub const ENGRAM_PAD: u32 = 2;
+/// Nominal DSpark speculative depth (`usual_drafts = 5`).
+pub const USUAL_DRAFT_DEPTH: u32 = 5;
+/// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= 2` after 2 full accepts.
+pub const LONG_DRAFT_DEPTH: u32 = 7;
+/// Maximum active requests eligible for promoted depth 7 (`MAX_LONG_REQUESTS = 2`).
+pub const MAX_LONG_REQUESTS: u32 = 2;
+/// Consecutive full 5-draft accepts required before promoting to depth 7.
+pub const LONG_PROMOTE_STREAK: u32 = 2;
+/// Maximum PLD copy-drafts on TP2–TP4 (`copy_drafts_max_drafts = 23`).
+pub const TP2_COPY_DRAFTS_MAX: u32 = 23;
+/// Maximum PLD copy-drafts on TP1 (`copy_drafts_max_drafts = 15`).
+pub const TP1_COPY_DRAFTS_MAX: u32 = 15;
+/// Default Q16 dead-row threshold on TP2 (`0.25 * 65536 = 16384`).
+pub const TP2_DEAD_ROWS_TAU_Q16: u32 = 16_384;
+/// Default Q16 dead-row threshold on TP1 (`round(0.30 * 65536) = 19661`).
+pub const TP1_DEAD_ROWS_TAU_Q16: u32 = 19_661;
 
 /// Stop reason for a speculative verification step.
 #[derive(Clone, Copy, Drop)]
@@ -311,6 +327,94 @@ pub fn k0_probe_step(chosen_k: u32, max_allowed_k: u32, steps_since_draft: u32, 
     } else {
         chosen_k
     }
+}
+
+/// Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+/// promotes from 5 to 7 ONLY after 2 consecutive full accepts AND `active_reqs <= 2`.
+/// Guarantees `active_reqs > 2 -> result <= 5` and `1 <= active_reqs <= 8 && max_k <= 7 -> active_reqs * (result + 1) <= 48`.
+#[total]
+pub fn batch_gated_draft_depth(
+    active_reqs: u32,
+    consecutive_full_accepts: u32,
+    max_k: u32,
+) -> u32
+    ensures exact { result ≡ batch_draft_depth active_reqs consecutive_full_accepts max_k }
+    ensures bounded_max { result ≤ max_k }
+    ensures high_batch_capped { 2 < active_reqs → result ≤ 5 }
+    ensures fast_graph_tier_fit {
+        (1 ≤ active_reqs) × (active_reqs ≤ 8) × (max_k ≤ 7)
+        → active_reqs * (result + 1) ≤ 48
+    }
+{
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs <= MAX_LONG_REQUESTS && consecutive_full_accepts >= LONG_PROMOTE_STREAK {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
+}
+
+/// Candidate-90 PLD copy-draft cap (`23` on TP2–TP4, `15` on TP1 once previous copy held 100%, else `5`).
+#[total]
+pub fn pld_copy_max_drafts(world_size: u32, prev_copy_full_hit: bool) -> u32
+    ensures exact { result ≡ pld_copy_cap world_size prev_copy_full_hit }
+    ensures bounded { result ≤ 23 }
+    ensures tp1_bounded { world_size ≡ 1 → result ≤ 15 }
+{
+    if world_size == 0 || world_size > 4 {
+        return 0;
+    }
+    if !prev_copy_full_hit {
+        return USUAL_DRAFT_DEPTH;
+    }
+    if world_size == 1 { TP1_COPY_DRAFTS_MAX } else { TP2_COPY_DRAFTS_MAX }
+}
+
+/// Default Q16 dead-row survival threshold (`0.25 = 16384` on TP2, `0.30 = 19661` on TP1, `0` on TP3/TP4).
+#[total]
+pub fn dead_rows_default_tau(world_size: u32) -> u32
+    ensures bounded_tau { result ≤ 64880 }
+    ensures tp2_exact { world_size ≡ 2 → result ≡ 16384 }
+    ensures tp1_exact { world_size ≡ 1 → result ≡ 19661 }
+{
+    if world_size == 1 {
+        TP1_DEAD_ROWS_TAU_Q16
+    } else if world_size == 2 {
+        TP2_DEAD_ROWS_TAU_Q16
+    } else {
+        0
+    }
+}
+
+/// End-to-end Candidate-90 batch-gated greedy verification:
+/// preserves both `active_reqs > 2 -> accepted_drafts <= 5` AND exact `K=0` greedy equivalence.
+#[total]
+pub fn verify_batch_gated_greedy(
+    active_reqs: u32,
+    streak: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 23 }
+    ensures high_batch_capped { 2 < active_reqs → result.accepted_drafts ≤ 5 }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let k = drafts.len() as u32;
+    let depth = batch_gated_draft_depth(active_reqs, streak, k);
+    verify_greedy(drafts, given, depth as usize, eos, left)
 }
 
 // ============================================================================

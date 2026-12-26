@@ -15,9 +15,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Equivalence ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.specs use
-    CoversRange, Follows, FollowsAlt, FollowsTree, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
-    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, stop_reason, subpasses, subpasses_go,
-    tree_takes_alt, tree_walked, walked
+    CoversRange, Follows, FollowsAlt, FollowsTree, KeptExact, Model, VerifyWhole, accepted_count, batch_draft_depth,
+    ced_dead, ced_tail, dead_loop, ends, engram_four, faulted, kv_page, next_chunk, pld_copy_cap, run, stop_reason,
+    subpasses, subpasses_go, tree_takes_alt, tree_walked, walked
 from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -608,3 +608,53 @@ tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) (suc f) alt (Some t
     go true true _ _ _ = refl
     go true false false _ _ = refl
     go true false true h ih = ap (λ rest. tok ∷ rest) (ih h)
+
+-- ## 10. Candidate-90 batch-gated draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`) & 48-row graph fit
+
+pub length-take-le : {A : Type 0} (n : ℕ) (xs : List A) → length (take n xs) ≤ n
+length-take-le zero _ = omega
+length-take-le (suc _) [] = omega
+length-take-le (suc n) (_ ∷ xs) = omega only (length-take-le n xs)
+
+pub accepted-count-le-len : (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → accepted_count eos left drafts given ≤ length drafts
+accepted-count-le-len _ zero _ _ = omega
+accepted-count-le-len _ (suc _) _ [] = omega
+accepted-count-le-len _ (suc _) _ (None ∷ _) = omega
+accepted-count-le-len _ (suc _) [] _ = omega
+accepted-count-le-len eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    go (ltb tok 129280) (ends eos tok || eqb left 0 || not (eqb draft tok))
+      (accepted-count-le-len eos left drafts given)
+  where
+    go : (v stop : Bool) → accepted_count eos left drafts given ≤ length drafts
+        → cond v (cond stop 0 (suc (accepted_count eos left drafts given))) 0 ≤ suc (length drafts)
+    go false _ _ = omega
+    go true true _ = omega
+    go true false ih = omega only ih
+
+pub verify-accepted-le-live : {drafts : List ℕ} {given : List (Option ℕ)} {last_live : ℕ}
+    {eos : Option ℕ} {left : ℕ} {it : VerifyStep}
+    → VerifyWhole drafts given last_live eos left it
+    → it.accepted_drafts ≤ last_live
+verify-accepted-le-live {drafts} {given} {last_live} {eos} {left} {it} whole =
+    go (faulted eos left (take last_live drafts) given) whole
+  where
+    go : (b : Bool)
+        → cond b
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ walked eos left (take last_live drafts) given)
+                × (it.kept_rows ≡ length (walked eos left (take last_live drafts) given))
+                × (it.accepted_drafts ≡ accepted_count eos left (take last_live drafts) given)
+                × (it.reason ≡ stop_reason false eos left (walked eos left (take last_live drafts) given)))
+        → it.accepted_drafts ≤ last_live
+    go true (_, _, is_zero, _) = omega only is_zero
+    go false (_, _, is_acc, _) =
+        let le_take = accepted-count-le-len eos left (take last_live drafts) given in
+        let take_le = length-take-le last_live drafts in
+        omega only (is_acc, le_take, take_le)
+
+pub batch-depth-fast-graph-fit : (active_reqs streak max_k : ℕ)
+    → 1 ≤ active_reqs → active_reqs ≤ 8 → max_k ≤ 7
+    → active_reqs * (batch_draft_depth active_reqs streak max_k + 1) ≤ 48
+batch-depth-fast-graph-fit active_reqs streak max_k ge1 le8 le7 =
+    grind only (ge1, le8, le7)

@@ -91,6 +91,15 @@ impl GraphGate {
 }
 
 impl Graphs {
+    /// Number of captured decode graphs currently cached.
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
     /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give`
     /// isn't called. `exec_decode_segment`.
     ///
@@ -136,10 +145,36 @@ impl Graphs {
 }
 
 /// Whether many passes have such a width. `is_canonical_decode_bucket` and `hot_bucket`.
-fn is_usual(key: &Key) -> bool {
-    match key.alike.rows {
+/// Every `C = 1..=8` speculative decode verify width (`1..=48` rows) and every `C = 1..=8` K=0 width (`1..=8` rows)
+/// is canonical and captures on the 1st run without rare-width warmup delay.
+pub const fn is_usual_width(rows: usize, has_drafts: bool) -> bool {
+    match rows {
         ..=8 | 12 | 16 | 20 | 24 | 28 | 32 | 36 | 40 | 48 | 56 | 64 | 80 | 96 | 128 | 160 | 192 => true,
-        9..=48 => key.alike.drafts != Drafts::No,
+        9..=48 => has_drafts,
         _ => false,
+    }
+}
+
+fn is_usual(key: &Key) -> bool {
+    is_usual_width(key.alike.rows, key.alike.drafts != Drafts::No)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c1_to_c8_up_to_48_verify_rows_are_canonical_hot_buckets() {
+        for c in 1..=8usize {
+            assert!(is_usual_width(c, false), "C={c} K=0 must be canonical");
+            let max_k = if c <= 2 { 7 } else { 5 };
+            for k in 1..=max_k {
+                let rows = c * (k + 1);
+                assert!(rows <= 48);
+                assert!(is_usual_width(rows, true), "C={c} K={k} (rows={rows}) must be canonical");
+            }
+        }
+        assert!(is_usual_width(48, false));
+        assert!(is_usual_width(48, true));
     }
 }

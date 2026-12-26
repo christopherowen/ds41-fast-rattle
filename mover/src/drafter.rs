@@ -491,19 +491,36 @@ pub fn dead_rows_last_live_q16(confs_q16: &[u32], tau_q16: u32, min_live: u32) -
     last_live
 }
 
-/// Maximum PLD copy depth by world size (`DS41_C1_PLD_MAX_K=8` on TP2/TP3/TP4 when previous copy held 100%).
-pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u32 {
+/// Default Q16 dead-row survival threshold by world size (`0.25 = 16_384` on TP2, `0.30 = 19_661` on TP1).
+pub const fn default_dead_rows_tau_q16(world_size: u8) -> u32 {
     match world_size {
-        2..=4 if prev_copy_full_hit => 8,
-        1..=4 => 5,
+        1 => mover_exec::spec::TP1_DEAD_ROWS_TAU_Q16,
+        2 => mover_exec::spec::TP2_DEAD_ROWS_TAU_Q16,
         _ => 0,
     }
 }
 
-/// Lockstep Prompt-Lookup Decoding (`PLD` K=1..8) + Adaptive 2-Branch `SpecTree` controller backed by
-/// our AnTT-proved `mover_exec::{spec, tree}` kernels.
+/// Maximum PLD copy depth by world size (Candidate 90 `copy_drafts_max_drafts`: `23` on TP2–TP4,
+/// `15` on TP1 when previous copy held 100%, `5` otherwise).
+pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u32 {
+    match world_size {
+        1 if prev_copy_full_hit => mover_exec::spec::TP1_COPY_DRAFTS_MAX,
+        2..=4 if prev_copy_full_hit => mover_exec::spec::TP2_COPY_DRAFTS_MAX,
+        1..=4 => mover_exec::spec::USUAL_DRAFT_DEPTH,
+        _ => 0,
+    }
+}
+
+/// Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`).
+pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts: u32, max_k: u32) -> u32 {
+    mover_exec::spec::batch_gated_draft_depth(active_reqs, consecutive_full_accepts, max_k)
+}
+
+/// Lockstep Prompt-Lookup Decoding (`PLD`, up to `23` copy-drafts on TP2–TP4 / `15` on TP1)
+/// + Candidate-90 batch-gated DSpark depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`, `dead_rows_tau = 0.25` TP2)
+/// + Adaptive 2-Branch `SpecTree` controller backed by our AnTT-proved `mover_exec::{spec, tree}` kernels.
 ///
-/// Zero extra drafter GPU compute: proposes up to `K=5..8` speculative draft tokens from n-gram
+/// Zero extra drafter GPU compute for PLD: proposes speculative draft tokens from n-gram
 /// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
 /// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
 /// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
@@ -511,6 +528,8 @@ pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
     governor: mover_exec::spec::DynamicKGovernor,
+    depth_tracker: mover_exec::spec::SlotDraftDepthTracker,
+    dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
     tree_cfg: mover_exec::tree::SpecTreeConfig,
 }
 
@@ -525,12 +544,31 @@ impl PldSpecController {
             world,
             pld: mover_exec::spec::PldPlanner::new(world),
             governor: mover_exec::spec::DynamicKGovernor::new(cfg),
+            depth_tracker: mover_exec::spec::SlotDraftDepthTracker::new(),
+            dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
             tree_cfg: mover_exec::tree::SpecTreeConfig::for_world(world),
         })
     }
 
     pub fn world(&self) -> mover_exec::WorldSize {
         self.world
+    }
+
+    pub fn dead_rows_config(&self) -> mover_exec::spec::DeadRowsConfig {
+        self.dead_rows_cfg
+    }
+
+    pub fn consecutive_full_accepts(&self) -> u32 {
+        self.depth_tracker.consecutive_full_accepts()
+    }
+
+    pub fn p_cold_ewma_q16(&self) -> u32 {
+        self.governor.p_cold_ewma_q16()
+    }
+
+    /// Resets the per-slot full-accept promotion streak (e.g. on slot reset or fault).
+    pub fn reset_streak(&mut self) {
+        self.depth_tracker.reset();
     }
 
     /// Feeds prompt or newly committed tokens into the lockstep PLD n-gram table.
@@ -548,17 +586,71 @@ impl PldSpecController {
         self.governor.update_resident_caps(avg_cap, min_layer_cap);
     }
 
+    /// Computes strictly causal pre-L0 dead verification row cutoff using the world's default
+    /// Candidate-90 threshold (`0.25` TP2, `0.30` TP1) adjusted by `p_cold_q16`.
+    pub fn dead_rows_last_live(&self, confs_q16: &[u32], p_cold_q16: u32) -> usize {
+        mover_exec::spec::compute_dead_rows_plan_q16(confs_q16, self.dead_rows_cfg, p_cold_q16, false)
+            .last_live_k as usize
+    }
+
+    /// Prunes low-survival tail drafts from a neural `DSpark` proposal (`Drafts::tokens` +
+    /// `Drafts::seen` f32 probability bits) BEFORE launching the 40-layer target verify pass,
+    /// eliminating wasted cold NVMe misses on dead tail rows while preserving `K=0` exactness.
+    pub fn prune_dspark_drafts(&self, drafts: &Drafts, p_cold_q16: u32) -> Vec<u32> {
+        let mut tokens = Vec::with_capacity(drafts.tokens.len());
+        let mut confs_q16 = Vec::with_capacity(drafts.tokens.len());
+        for (idx, tok) in drafts.tokens.iter().enumerate() {
+            let Some(id) = *tok else { break };
+            tokens.push(id);
+            let p = drafts.seen.get(idx).map(|&bits| f32::from_bits(bits)).unwrap_or(1.0);
+            let q16 = if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                mover_exec::spec::Q16_ONE + 1 // invalid sentinel -> fail-safe keeps all rows alive
+            };
+            confs_q16.push(q16);
+        }
+        let last_live = self.dead_rows_last_live(&confs_q16, p_cold_q16);
+        tokens.truncate(last_live);
+        tokens
+    }
+
     /// Returns the lockstep `DynamicKGovernor` speculative depth `K` for this step, bounded by
     /// single-pass residency cap and cold-miss pressure.
     pub fn choose_k(&mut self, active_reqs: u32, max_k: u32) -> u32 {
         self.governor.choose_k(active_reqs, max_k).chosen_k
     }
 
-    /// Proposes up to `K` speculative draft tokens via PLD, bounded by `DynamicKGovernor`,
-    /// single-pass residency cap, and remaining output room.
+    /// Returns the Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+    /// promotes to `7` only after 2 consecutive full accepts AND `active_reqs <= 2`, keeping
+    /// `C = 3..=8` strictly `<= 5` so multi-stream decode fits inside the 48-row CUDA-graph tier.
+    pub fn choose_batch_gated_k(&mut self, active_reqs: u32, max_k: u32) -> u32 {
+        let streak = self.depth_tracker.consecutive_full_accepts();
+        self.governor.choose_k_batch_gated(active_reqs, streak, max_k).chosen_k
+    }
+
+    /// Proposes up to `K` speculative draft tokens via PLD:
+    /// - For `active_reqs == 1`: unlocks Candidate-90 `copy_drafts_max_drafts` (`23` TP2–TP4, `15` TP1)
+    ///   when the previous copy held 100%, bounded by single-pass residency cap and `remaining_room`.
+    /// - For `active_reqs >= 2`: bounded by `DynamicKGovernor` and the 48-row fast CUDA-graph tier.
     pub fn propose_pld(&mut self, active_reqs: u32, remaining_room: u32) -> Vec<u32> {
-        let cap = self.choose_k(active_reqs, mover_exec::spec::MAX_SPEC_K);
-        let room = cap.min(remaining_room);
+        if active_reqs == 0 || remaining_room == 0 {
+            return Vec::new();
+        }
+        let room = if active_reqs == 1 {
+            let cfg = self.governor.config();
+            let copy_cap = self.pld.max_k();
+            let (layer_cap, _, _) = if cfg.enforce_single_pass_cap {
+                mover_exec::spec::single_pass_k_cap(1, cfg.min_layer_cap, copy_cap)
+            } else {
+                (copy_cap, false, false)
+            };
+            layer_cap.min(remaining_room)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            let cap = self.choose_k(active_reqs, mover_exec::spec::USUAL_DRAFT_DEPTH).min(graph_cap);
+            cap.min(remaining_room)
+        };
         if room == 0 {
             return Vec::new();
         }
@@ -612,6 +704,7 @@ impl PldSpecController {
         )
         .map_err(|e| crate::error::Error(e.0))?;
         self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
+        self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
         self.pld.append_slice(&outcome.emitted);
         Ok(outcome)
@@ -630,6 +723,7 @@ impl PldSpecController {
         let outcome = mover_exec::tree::verify_tree_greedy(tree, target_winners, eos, max_left);
         let proposed = tree.primary.len() as u32;
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
         self.pld.append_slice(&outcome.tokens);
         outcome
@@ -657,6 +751,42 @@ mod tests {
         assert_eq!(out.emitted, vec![40, 50, 99]);
         assert_eq!(out.accepted_drafts, 2);
         assert_eq!(out.kept_rows, 3);
+    }
+
+    #[test]
+    fn pld_spec_controller_candidate90_policies() {
+        assert_eq!(default_dead_rows_tau_q16(2), 16_384);
+        assert_eq!(default_dead_rows_tau_q16(1), 19_661);
+        assert_eq!(pld_max_k_for_world(2, false), 5);
+        assert_eq!(pld_max_k_for_world(2, true), 23);
+        assert_eq!(pld_max_k_for_world(1, true), 15);
+
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        let tel = mover_exec::PagingTelemetry { layer_hits: 40, layer_misses: 0, p_cold_q16: 0 };
+        // Two consecutive full 5-draft accepts unlock depth 7 for C<=2 while keeping C>=3 at <=5.
+        for _ in 0..2 {
+            let d = [10u32, 11, 12, 13, 14];
+            let w = [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15)];
+            let out = ctrl.verify_linear_and_observe(&d, &w, None, 32, tel).unwrap();
+            assert_eq!(out.accepted_drafts, 5);
+        }
+        assert_eq!(ctrl.consecutive_full_accepts(), 2);
+        assert_eq!(ctrl.choose_batch_gated_k(1, 7), 7);
+        assert_eq!(ctrl.choose_batch_gated_k(2, 7), 7);
+        for c in 3..=8u32 {
+            assert!(ctrl.choose_batch_gated_k(c, 7) <= 5);
+        }
+
+        // Pre-L0 dead-row pruning truncates low-survival tail drafts (tau = 0.25 on TP2).
+        let prop = Drafts {
+            tokens: vec![Some(10), Some(11), Some(12), Some(13), Some(14)],
+            sure: vec![],
+            seen: [0.9f32, 0.8, 0.2, 0.9, 0.9].map(f32::to_bits).to_vec(),
+            other: vec![],
+            after: vec![],
+        };
+        // surv[1]=0.9 >= 0.25, surv[2]=0.72 >= 0.25, surv[3]=0.144 < 0.25 -> prunes to 2 drafts!
+        assert_eq!(ctrl.prune_dspark_drafts(&prop, 0), vec![10, 11]);
     }
 
     fn choice(token: i32, second: i32, third: i32) -> Choice {
