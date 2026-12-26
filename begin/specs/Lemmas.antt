@@ -7,3 +7,4 @@ pub mod Turns
 pub mod Tried
 pub mod Told
 pub mod Slots
+pub mod Settled

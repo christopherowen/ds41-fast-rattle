@@ -112,7 +112,7 @@ unmaps-agree (slab ∷ rest) {world} {stage} {last} is agrees =
 same-some : {one other : Stage} → some one ≡ some other → one ≡ other
 same-some is = grind only is
 
-neutral-agrees : (order : Order) {world : World} {stage last : Stage} → Neutral order → give order stage ≡ some last
+pub neutral-agrees : (order : Order) {world : World} {stage last : Stage} → Neutral order → give order stage ≡ some last
     → Agrees world stage → Agrees world last
 neutral-agrees (Order.Map slabs) _ is agrees = maps-agree slabs is agrees
 neutral-agrees (Order.Unmap slabs) _ is agrees = unmaps-agree slabs is agrees
@@ -152,7 +152,7 @@ neutral-agrees (Order.Row _) never _ _ = absurd never
 -- ## All of it
 
 -- `Agrees` says nothing of the salts and the runs, and a request that gets a slot changes only these.
-gets-agrees : (start : Start) (slot salt : ℕ) {world : World} {stage : Stage} → Agrees world stage
+pub gets-agrees : (start : Start) (slot salt : ℕ) {world : World} {stage : Stage} → Agrees world stage
     → Agrees (admitted start slot salt world) stage
 gets-agrees Start.Cold slot salt agrees = record {
   size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;

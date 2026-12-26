@@ -1,0 +1,34 @@
+-- What holds at any moment while orders wait: after all of them the mover has the world that the records speak of. `stage`
+-- knows only of those that have gone out. Start at `Settled`.
+
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Told use Told
+from Rattle.orders.types use Order
+from Rattle.stage.specs use each, give
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Slabs don't get memory by any of these.
+abbrev pub No_map : List Order → Type 0
+No_map [] = ⊤
+No_map (Order.Map _ ∷ _) = ⊥
+No_map (_ ∷ rest) = No_map rest
+
+-- `stage` may be about to agree, and not agree yet: a mask has gone out and the choice hasn't, or a turn has run and nobody
+-- has said what stays of it. So `first` has the orders that have to go out before it does. If it takes them all, it agrees.
+pub record Settled (stage : Stage) (orders : List Order) (last : World) : Type 0 where
+  pub first : List Order
+  pub rest : List Order
+  pub now : World
+  pub are : orders ≡ first ++ rest
+  pub no_map : No_map first
+  pub agrees : (next : Stage) → each give first (some stage) ≡ some next → Agrees now next
+  pub told : Told rest now last
+
+-- It agrees already.
+abbrev pub Plain : Stage → List Order → World → Type 0
+Plain stage orders last = (now : World) × Agrees now stage × Told orders now last
