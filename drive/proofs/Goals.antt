@@ -166,9 +166,9 @@ books-impl-Books-admit-begins-requires-clause-separate it =
     subst Separate (sym it.as_slice-8.ensures.value)
       (submitted-separate (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is))
 
-pub books-impl-Books-shrink-loop-left-preserved : goal.books-impl-Books-shrink-loop-left-preserved-goal
-books-impl-Books-shrink-loop-left-preserved it =
-    let (count, knows, so_far) = it.loop-left.invariant in
+pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
+books-impl-Books-shrink-loop-slabs-preserved it =
+    let (count, knows, so_far) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
@@ -176,7 +176,7 @@ books-impl-Books-shrink-loop-left-preserved it =
     let They : Stepper → Type 0 = λ stepper. Knows it.args.self.old.others stepper.inner.engine in
     elim it.after-if-not-owes.branch [
       | inl way ↦
-          let now = it.loop-left.stepper.inner.engine in
+          let now = it.loop-slabs.stepper.inner.engine in
           let then = way.borrow-take_slab.new.inner.engine in
           let taken = way.take_slab.ensures.taken way.if-take_slab.is in
           let size : it.backing-size.result.now.slab ≡ first.memory.slots.pool.backing.slab =
@@ -185,9 +185,9 @@ books-impl-Books-shrink-loop-left-preserved it =
               ∙ ap (λ (engine : Engine). engine.memory.slots.pool.backing.slab) it.engine-2.ensures.value in
           let free : is_owed slab first.memory.slots.pool.backing.slab owed ≡ false =
             ap (λ size. is_owed slab size owed) (sym size) ∙ sym it.owes.ensures.value ∙ way.if-not-owes.is in
-          let grown : it.after-if-not-owes.slabs ≡ slab ∷ it.loop-left.slabs =
+          let grown : it.after-if-not-owes.slabs ≡ slab ∷ it.loop-slabs.slabs =
             way.slabs-is ∙ way.insert.ensures.value in
-          let more : So (slab ∷ it.loop-left.slabs) way.borrow-take_slab.new.inner.engine =
+          let more : So (slab ∷ it.loop-slabs.slabs) way.borrow-take_slab.new.inner.engine =
             one-gone slab so_far free taken.same.size (way.take_slab.ensures.right way.if-take_slab.is) in
           (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) way.stepper-is
               ∙ way.take_slab.ensures.same.limits.0 ∙ count,
@@ -195,10 +195,10 @@ books-impl-Books-shrink-loop-left-preserved it =
               (still-knows {others = it.args.self.old.others} {before = now} {after = then}
                 (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym grown)
-              (subst (λ (stepper : Stepper). So (slab ∷ it.loop-left.slabs) stepper.inner.engine)
+              (subst (λ (stepper : Stepper). So (slab ∷ it.loop-slabs.slabs) stepper.inner.engine)
                 (sym way.stepper-is) more))
       | inr way ↦
-          let same : it.after-if-not-owes.stepper ≡ it.loop-left.stepper =
+          let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
               | inl owed ↦ owed.stepper-is
               | inr kept ↦ kept.stepper-is ∙ (kept.take_slab.ensures.refused kept.if-take_slab.is).0
@@ -206,7 +206,7 @@ books-impl-Books-shrink-loop-left-preserved it =
           (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) same ∙ count,
             subst They (sym same) knows,
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym way.slabs-is)
-              (subst (λ (stepper : Stepper). So it.loop-left.slabs stepper.inner.engine) (sym same) so_far))
+              (subst (λ (stepper : Stepper). So it.loop-slabs.slabs stepper.inner.engine) (sym same) so_far))
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs
@@ -219,17 +219,17 @@ none-unmapped (_ ∷ _) some = absurd (omega only some)
 
 pub books-impl-Books-shrink-returns-clause-loses : goal.books-impl-Books-shrink-returns-clause-loses-goal
 books-impl-Books-shrink-returns-clause-loses it =
-    let gone = it.loop-left.slabs in
+    let gone = it.loop-slabs.slabs in
     let orders : it.if-len-gt0-2.self-orders ≡ it.args.self.old.orders ++ unmaps gone =
       elim it.if-len-gt0-2.branch [
         | inl way ↦ way.self-orders-is ∙ way.push.ensures.value
             ∙ ap (it.args.self.old.orders ++◌)
-                (some-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-2.ensures.value)))
+                (some-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-3.ensures.value)))
         | inr way ↦ way.self-orders-is ∙ sym (append-nil it.args.self.old.orders)
             ∙ ap (it.args.self.old.orders ++◌)
-                (sym (none-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-2.ensures.value))))
+                (sym (none-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-3.ensures.value))))
       ] in
-    rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-left.invariant.2)
+    rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-slabs.invariant.2)
 
 -- ## Pictures
 

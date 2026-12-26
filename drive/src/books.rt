@@ -55,6 +55,10 @@ use crate::writing::{is_drawn, that_write, writers};
 
 /// So often slabs that nobody needs may lose their memory, in microseconds. `kv_vmm_shrink_tick_locked`.
 const SHRINK: u64 = 500000;
+/// To take a slab from the pool is a walk through all of its free pages, and no request gets on meanwhile. So all that lose
+/// their memory together may take about so many steps, a tenth of a second or two. The next look goes on with the others.
+/// With 819,200 free pages that is one slab at a time, and with 10,000 it is 51. The C++ has a bit for each page, and no walk.
+const STEPS: usize = 500000;
 /// For so many rows of a pass the mover gives chances: `logits_buf_rows` for 64 slots.
 const HEADS: u32 = 512;
 
@@ -386,8 +390,10 @@ impl Books {
         self.looked = now;
         let size = stepper.engine().memory().backing().slab;
         let mut left = self.spare(stepper.engine());
+        let free = stepper.engine().memory().slots().free_pages();
+        let most = if free == 0 { STEPS } else { STEPS / free + 1 };
         let mut slabs = Vec::new();
-        while let Some(slab) = left.pop() {
+        while slabs.len() < most && let Some(slab) = left.pop() {
             // A page may be in no slot any more, and still a copy of it is to be made.
             if !self.others.owes(slab, size) && stepper.take_slab(slab) {
                 slabs.insert(0, slab);
