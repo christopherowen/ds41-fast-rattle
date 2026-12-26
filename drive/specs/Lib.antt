@@ -7,6 +7,7 @@ pub mod Fitting
 pub mod Follows
 pub mod Limits
 pub mod Matches
+pub mod Memory
 pub mod More
 pub mod Pictures
 pub mod Queue

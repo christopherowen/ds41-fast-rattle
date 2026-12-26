@@ -1,0 +1,195 @@
+-- `stage` takes an order for memory if its slabs are as they should be, and no other order changes which slabs have memory.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Mapped ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.begin.specs.Lemmas.Runs use first-step, if-some
+from Rattle.drive.specs.Memory use Not_memory
+from Rattle.orders.types use Asked, Branch, Cut, Order
+from Rattle.share.types use Rows, Work
+from Rattle.slabs.specs use Each_turns, turned
+from Rattle.stage.specs use
+    ahead, begin_fork, branches_ran, chosen, cut, each, end_fork, end_one, forget, fork, give, is_branch, join, keep, known_of, leaves_out,
+    length_of, lesser, map_one, may_run, part_known, part_one, part_takes, point_of, prompt_of, put, replay, reset, restore, restore_point,
+    routed_by, run, split, split_one, unless, unmap_one, win, without_rows
+from Rattle.stage.types use Forked, Half, Known, Point, Stage
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev with_slabs : List Bool → Stage → Stage
+with_slabs mapped stage = record stage { mapped = mapped; }
+
+pub maps : (slabs : List ℕ) (stage : Stage) → Each_turns false slabs stage.mapped
+    → each map_one slabs (some stage) ≡ some (with_slabs (turned false slabs stage.mapped) stage)
+maps [] _ _ = refl
+maps (slab ∷ rest) stage (inside, is, later) =
+    let next = with_slabs (set stage.mapped slab true) stage in
+    let step : map_one slab stage ≡ some next = grind only (inside, is) in
+    ap (each map_one rest) step ∙ maps rest next later
+
+pub unmaps : (slabs : List ℕ) (stage : Stage) → Each_turns true slabs stage.mapped
+    → each unmap_one slabs (some stage) ≡ some (with_slabs (turned true slabs stage.mapped) stage)
+unmaps [] _ _ = refl
+unmaps (slab ∷ rest) stage (inside, is, later) =
+    let next = with_slabs (set stage.mapped slab false) stage in
+    let step : unmap_one slab stage ≡ some next = grind only (inside, is) in
+    ap (each unmap_one rest) step ∙ unmaps rest next later
+
+abbrev Keeps : {A : Type 0} → (A → Stage → Option Stage) → Type 0
+Keeps {A} step = (one : A) (stage next : Stage) → step one stage ≡ some next → next.mapped ≡ stage.mapped
+
+each-keeps : {A : Type 0} (step : A → Stage → Option Stage) → Keeps step → (list : List A) (stage last : Stage)
+    → each step list (some stage) ≡ some last → last.mapped ≡ stage.mapped
+each-keeps _ _ [] _ _ is = grind only is
+each-keeps step keeps (one ∷ rest) stage last is =
+    let (next, stepped, later) = first-step step one rest stage last is in
+    each-keeps step keeps rest next last later ∙ keeps one stage next stepped
+
+cut-keeps : Keeps cut
+cut-keeps one stage next is = grind
+
+reset-keeps : Keeps reset
+reset-keeps one stage next is = grind
+
+forget-keeps : Keeps forget
+forget-keeps one stage next is = grind
+
+end-keeps : Keeps end_one
+end-keeps one stage next is = grind
+
+split-one-keeps : (slot base last most : ℕ) → Keeps (split_one slot base last most)
+split-one-keeps slot base last most one stage next is = grind
+
+split-on : (slot base last most : ℕ) (one : Branch) (rest : List Branch) (stage next : Stage)
+    → ((middle : Stage) → split slot base last 1 rest (some middle) ≡ some next → next.mapped ≡ middle.mapped)
+    → (middle : Option Stage) → split_one slot base last most one stage ≡ middle → split slot base last 1 rest middle ≡ some next
+    → next.mapped ≡ stage.mapped
+split-on _ _ _ _ _ _ _ _ _ none _ never = absurd (grind only never)
+split-on slot base last most one _ stage _ more (some middle) step later =
+    more middle later ∙ split-one-keeps slot base last most one stage middle step
+
+split-keeps : (slot base last most : ℕ) (branches : List Branch) (stage next : Stage)
+    → split slot base last most branches (some stage) ≡ some next → next.mapped ≡ stage.mapped
+split-keeps _ _ _ _ [] _ _ is = grind only is
+split-keeps slot base last most (one ∷ rest) stage next is =
+    split-on slot base last most one rest stage next (λ middle. split-keeps slot base last 1 rest middle next)
+      (split_one slot base last most one stage) refl is
+
+if-then : (test : Bool) (then : Option Stage) {next : Stage} → cond test then none ≡ some next → then ≡ some next
+if-then true _ is = is
+if-then false _ never = absurd (grind only never)
+
+begun-keeps : (forked : Forked) (middle : Option Stage) (mapped : List Bool) (next : Stage)
+    → ((stage : Stage) → middle ≡ some stage → stage.mapped ≡ mapped) → begin_fork forked middle ≡ some next → next.mapped ≡ mapped
+begun-keeps _ none _ _ _ never = absurd (grind only never)
+begun-keeps _ (some stage) _ next keeps is =
+    let same : next.mapped ≡ stage.mapped = grind only is in
+    same ∙ keeps stage refl
+
+unless-then : (forked : Option Forked) (then : Option Stage) {next : Stage} → unless forked then ≡ some next → then ≡ some next
+unless-then none _ is = is
+unless-then (some _) _ never = absurd (grind only never)
+
+fork-keeps : (slot base : ℕ) (branches : List Branch) → (stage next : Stage) → fork slot base branches stage ≡ some next
+    → next.mapped ≡ stage.mapped
+fork-keeps slot base branches stage next is =
+    let known = known_of stage slot in
+    let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
+    let middle = split slot base (lesser 16 known.last) 3 branches (some stage) in
+    let begun = if-then _ (begin_fork forked middle) (unless-then stage.forked _ is) in
+    begun-keeps forked middle stage.mapped next (split-keeps slot base (lesser 16 known.last) 3 branches stage) begun
+
+win-keeps : (slot winner kept : ℕ) (ran : Bool) (count : Option ℕ) (stage next : Stage) → win slot winner kept ran count stage ≡ some next
+    → next.mapped ≡ stage.mapped
+win-keeps _ _ _ _ none _ _ never = absurd (grind only never)
+win-keeps slot winner kept ran (some count) stage next is = grind
+
+chosen-keeps : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (forked : Forked) (stage next : Stage)
+    → chosen slot winner kept forked stage ≡ some next → next.mapped ≡ stage.mapped
+chosen-keeps _ none _ _ _ _ is = grind only is
+chosen-keeps slot (some winner) kept forked stage next is =
+    win-keeps slot winner kept forked.ran (length_of winner forked.branches) stage next is
+
+ended-keeps : (branches : List Branch) (middle : Option Stage) (mapped : List Bool) (next : Stage)
+    → ((stage : Stage) → middle ≡ some stage → stage.mapped ≡ mapped) → each end_one branches middle ≡ some next → next.mapped ≡ mapped
+ended-keeps _ none _ _ _ never = absurd (grind only never)
+ended-keeps branches (some stage) _ next keeps is = each-keeps end_one end-keeps branches stage next is ∙ keeps stage refl
+
+end-fork-keeps : (forked : Option Forked) (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (stage next : Stage)
+    → end_fork forked slot winner kept stage ≡ some next → next.mapped ≡ stage.mapped
+end-fork-keeps none _ _ _ _ _ never = absurd (grind only never)
+end-fork-keeps (some forked) slot winner kept stage next is =
+    let middle = chosen slot winner kept forked stage in
+    ended-keeps forked.branches middle stage.mapped next (chosen-keeps slot winner kept forked stage)
+      (if-then (eqb forked.slot slot) (each end_one forked.branches middle) is)
+
+join-keeps : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) → (stage next : Stage) → join slot winner kept stage ≡ some next
+    → next.mapped ≡ stage.mapped
+join-keeps slot winner kept stage next is =
+    end-fork-keeps stage.forked slot winner kept (record stage { forked = none }) next is
+
+restore-keeps : (slot count : ℕ) (stage next : Stage) (point : Option Point) → restore_point slot count stage point ≡ some next
+    → next.mapped ≡ stage.mapped
+restore-keeps _ _ _ _ none never = absurd (grind only never)
+restore-keeps slot count stage next (some point) is = grind
+
+pub others-keep : (order : Order) (stage next : Stage) → Not_memory order → give order stage ≡ some next → next.mapped ≡ stage.mapped
+others-keep (Order.Load _ _ _ _ _ _) _ _ _ is = absurd (grind only is)
+others-keep (Order.Map _) _ _ never _ = absurd never
+others-keep (Order.Unmap _) _ _ never _ = absurd never
+others-keep Order.Warm _ _ _ is = grind only is
+others-keep (Order.Run _ _ _) _ _ _ is = absurd (grind only is)
+others-keep (Order.RunScored _ _ _) _ _ _ is = absurd (grind only is)
+others-keep (Order.Draft count slots) stage next _ is = grind
+others-keep (Order.Shorten slots) stage next _ is = each-keeps cut cut-keeps slots _ next is
+others-keep (Order.Fork slot base branches) stage next _ is = fork-keeps slot base branches _ next is
+others-keep (Order.Join slot winner kept) stage next _ is = join-keeps slot winner kept _ next is
+others-keep (Order.Keep slot length_ number) stage next _ is = grind
+others-keep (Order.Restore slot length_ number) stage next _ is =
+    restore-keeps slot length_ _ next (point_of number stage.points) is
+others-keep (Order.Forget numbers) stage next _ is = each-keeps forget forget-keeps numbers _ next is
+others-keep (Order.Reset slots) stage next _ is = each-keeps reset reset-keeps slots _ next is
+others-keep (Order.Replay slot from_ kept) stage next _ is = grind
+others-keep (Order.Choose slots) stage next _ is = grind
+others-keep (Order.Ahead slot from_ tokens) stage next _ is = grind
+others-keep Order.Stop _ _ _ is = grind only is
+others-keep Order.Experts stage next _ is = grind
+others-keep (Order.Follow before token wanted) stage next _ is = grind
+others-keep (Order.Look _ _ _ _) _ _ _ is = grind only is
+others-keep (Order.Place slot from_ number) stage next _ is = grind
+others-keep (Order.Discard _) _ _ _ is = grind only is
+others-keep (Order.Mask _ _) _ _ _ is = grind only is
+others-keep (Order.Row _) _ _ _ is = absurd (grind only is)
+
+put-keeps : (stops : Bool) (part : Rows) (one other : Known) (half : Option Half) (stage next : Stage)
+    → cond stops (record (put part.slot one stage) { half = half }) (put part.slot other stage) ≡ next → next.mapped ≡ stage.mapped
+put-keeps true _ _ _ _ _ _ is = grind only is
+put-keeps false _ _ _ _ _ _ is = grind only is
+
+parts-keep : (kind from_ to prompt whole : ℕ) → Keeps (part_one kind from_ to prompt whole)
+parts-keep kind from_ to prompt whole part stage next is =
+    let known = known_of stage part.slot in
+    let (_, made) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) is in
+    put-keeps (ltb to 40) part (record known { rows = 0 }) (part_known kind whole (is_branch stage.forked part.slot) part known)
+      (some (record { part = part; kind = kind; prompt = prompt; layer = to; })) stage next made
+
+ran-keeps : (middle : Option Stage) (mapped : List Bool) (next : Stage) → ((stage : Stage) → middle ≡ some stage → stage.mapped ≡ mapped)
+    → branches_ran middle ≡ some next → next.mapped ≡ mapped
+ran-keeps none _ _ _ never = absurd (grind only never)
+ran-keeps (some stage) _ next keeps is =
+    let same : next.mapped ≡ stage.mapped = grind only is in
+    same ∙ keeps stage refl
+
+pub run-keeps : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → next.mapped ≡ stage.mapped
+run-keeps asked work stage next is =
+    let step = part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) in
+    let first = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; } in
+    let middle = each step work.parts (some first) in
+    ran-keeps middle stage.mapped next
+      (each-keeps step (parts-keep work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts)) work.parts first)
+      (if-then (may_run stage asked work) (branches_ran middle) is)

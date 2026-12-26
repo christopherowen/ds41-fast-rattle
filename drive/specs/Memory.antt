@@ -1,0 +1,68 @@
+-- Which slabs have memory. `stage` and the pool agree on them the whole time, but for the slabs of one order that waits or is on
+-- its way. At most one such order is there at any moment. So `stage` takes each of them. Start at `Memory_so`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.drive.types use Doing, Sent, books-Books as Books
+from Rattle.orders.types use Order
+from Rattle.serve.specs use backing_of
+from Rattle.serve.types use Engine
+from Rattle.slabs.specs use Each_turns, turned
+from RattleGenerated.Prelude use ⊤
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Neither gives slabs memory nor takes it.
+abbrev pub Not_memory : Order → Type 0
+Not_memory (Order.Map _) = ⊥
+Not_memory (Order.Unmap _) = ⊥
+Not_memory _ = ⊤
+
+abbrev pub No_memory : List Order → Type 0
+No_memory [] = ⊤
+No_memory (order ∷ rest) = Not_memory order × No_memory rest
+
+-- The only order for memory is this one.
+abbrev pub Only : Order → List Order → Type 0
+Only order orders =
+    (first : List Order) × (rest : List Order) × (orders ≡ first ++ order ∷ rest) × No_memory first × No_memory rest
+
+-- `mapping` are the slabs that are to get memory, `has` says which ones have it for the pool, and `mapped` for `stage`.
+abbrev pub None_waits : (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+None_waits mapping has mapped orders = (mapping ≡ []) × No_memory orders × (mapped ≡ has)
+
+abbrev pub Map_waits : (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+Map_waits mapping has mapped orders = Only (Order.Map mapping) orders × (mapped ≡ has) × Each_turns false mapping has
+
+-- The pool lets go of a slab before the mover does, so nobody gets a page of it meanwhile.
+abbrev pub Unmap_waits : (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+Unmap_waits mapping has mapped orders =
+    (mapping ≡ []) × (gone : List ℕ) × Only (Order.Unmap gone) orders × (has ≡ turned true gone mapped) × Each_turns true gone mapped
+
+abbrev pub Waits_so : (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+Waits_so mapping has mapped orders =
+    None_waits mapping has mapped orders ⊎ (Map_waits mapping has mapped orders ⊎ Unmap_waits mapping has mapped orders)
+
+-- The `Map` has gone out, and the pool gets the slabs once all ranks have them.
+abbrev pub Maps_now : (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+Maps_now mapping has mapped orders = No_memory orders × (mapped ≡ turned false mapping has) × Each_turns false mapping has
+
+abbrev pub Memory_so : Sent → (mapping : List ℕ) → (has mapped : List Bool) → List Order → Type 0
+Memory_so Sent.Map = Maps_now
+Memory_so _ = Waits_so
+
+abbrev pub mapped_in : Engine → List Bool
+mapped_in engine = (backing_of engine).mapped
+
+-- More orders wait, and none of them is for memory.
+abbrev pub Same_slabs : (old new : Books) → (before after : Engine) → Type 0
+Same_slabs old new before after =
+    (orders : List Order) × (new.orders ≡ old.orders ++ orders) × No_memory orders × (new.mapping ≡ old.mapping)
+      × (mapped_in after ≡ mapped_in before)
+
+-- If nothing was to be done about memory before, at most one order for it waits now.
+abbrev pub Then_waits : (old new : Books) → (before after : Engine) → Type 0
+Then_waits old new before after =
+    None_waits old.mapping (mapped_in before) (mapped_in before) old.orders
+    → Waits_so new.mapping (mapped_in after) (mapped_in before) new.orders
