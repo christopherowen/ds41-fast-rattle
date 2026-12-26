@@ -63,8 +63,12 @@ pub const GUESS_ROWS: usize = 4096;
 /// Four runs of 1024 rows spanning the input, including its beginning and end.
 /// For smaller batches a single projection covers every row.
 pub fn guess_slices(rows: usize) -> impl Iterator<Item = Range<usize>> {
-    let runs = if rows <= GUESS_ROWS { 1 } else { 4 };
-    let width = rows.min(GUESS_ROWS) / runs;
+    sampled_ranges(rows, GUESS_ROWS)
+}
+
+fn sampled_ranges(rows: usize, budget: usize) -> impl Iterator<Item = Range<usize>> {
+    let runs = if rows <= budget { 1 } else { 4 };
+    let width = rows.min(budget) / runs;
     (0..runs).map(move |i| {
         let first = (rows - width) * i / 3;
         first..first + width
@@ -74,8 +78,19 @@ pub fn guess_slices(rows: usize) -> impl Iterator<Item = Range<usize>> {
 /// CED keeps a suffix of the current packed input. Sample only that suffix,
 /// falling back to the whole input if the next layer is not shorter.
 pub fn guess_retained(rows: usize, kept: usize) -> impl Iterator<Item = Range<usize>> {
+    guess_retained_with_budget(rows, kept, GUESS_ROWS)
+}
+
+/// Spend extra router work on the retained suffix only. Full coverage uses
+/// one projection. Larger prompts keep four disjoint runs. A partial run
+/// rounds its width down so even a nonmultiple of four fits the host buffer.
+pub fn guess_retained_with_budget(
+    rows: usize,
+    kept: usize,
+    budget: usize,
+) -> impl Iterator<Item = Range<usize>> {
     let start = rows.saturating_sub(kept);
-    guess_slices(rows - start)
+    sampled_ranges(rows - start, budget)
         .filter(|range| !range.is_empty())
         .map(move |range| start + range.start..start + range.end)
 }
@@ -222,6 +237,31 @@ mod tests {
                 }
                 assert_eq!(end, rows);
                 assert_eq!(total, kept.min(rows).min(GUESS_ROWS));
+            }
+        }
+    }
+
+    #[test]
+    fn wide_samples_fit_the_pinned_buffer_and_only_touch_retained_rows() {
+        for budget in [4096, 8192, 8193, 16384] {
+            for kept in [0, 511, 4096, 8201, 16384, 65536] {
+                for rows in 0usize..=32768 {
+                    let start = rows.saturating_sub(kept);
+                    let mut end = start;
+                    let mut sampled = 0;
+                    for r in guess_retained_with_budget(rows, kept, budget) {
+                        assert!(end <= r.start && r.start < r.end && r.end <= rows);
+                        end = r.end;
+                        sampled += r.len();
+                    }
+                    assert_eq!(end, rows);
+                    assert!(sampled <= budget);
+                    if rows - start <= budget {
+                        assert_eq!(sampled, rows - start);
+                    } else {
+                        assert_eq!(sampled, budget / 4 * 4);
+                    }
+                }
             }
         }
     }

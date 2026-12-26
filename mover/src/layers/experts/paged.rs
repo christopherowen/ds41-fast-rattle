@@ -35,7 +35,7 @@ use mover_paging::budget::{
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
-    GUESS_ROWS, PrefillRoutes, guess_retained, promotion_split, resume_after_hit, routed_only, speculative_layers,
+    GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only, speculative_layers,
     stage_misses,
 };
 use mover_paging::read_prefix::{ReadPrefix, demand_planes, plane_prefix_skip};
@@ -1351,6 +1351,7 @@ impl PrefillUring {
 struct PrefillGuess {
     kept: [usize; LAYERS],
     threshold: usize,
+    budget: usize,
     ids: Pinned<u32>,
     /// Layer and length of the D2H copy queued alongside the current CSR.
     queued: Option<(usize, usize)>,
@@ -1396,10 +1397,18 @@ impl PrefillStreamWorker {
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(0);
         let guess = if prune_enabled && threshold > 0 {
+            // Only scratch after the exact CSR has been built. Bound host
+            // storage to one 16K chunk, even when the input is longer.
+            let budget = std::env::var("DS41_TP2_GUESS_ROWS")
+                .ok()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(GUESS_ROWS)
+                .clamp(GUESS_ROWS, 16_384);
             Some(PrefillGuess {
+                budget,
                 kept: [0; LAYERS],
                 threshold,
-                ids: device.pinned("h_prefill_guess_ids", GUESS_ROWS * CHOSEN)?,
+                ids: device.pinned("h_prefill_guess_ids", budget * CHOSEN)?,
                 queued: None,
                 next: None,
             })
@@ -1529,9 +1538,11 @@ impl PrefillStreamWorker {
         }
     }
 
-    fn guess_rows(&self, layer: usize) -> Option<usize> {
-        let kept = *self.guess.as_ref()?.kept.get(layer + 1)?;
-        (kept != 0 && self.in_flight_layer == Some(layer) && !self.plan.get(layer + 1)?.is_empty()).then_some(kept)
+    fn guess_rows(&self, layer: usize) -> Option<(usize, usize)> {
+        let guess = self.guess.as_ref()?;
+        let kept = *guess.kept.get(layer + 1)?;
+        (kept != 0 && self.in_flight_layer == Some(layer) && !self.plan.get(layer + 1)?.is_empty())
+            .then_some((kept, guess.budget))
     }
 
     /// Called after the existing CSR synchronization, before either bank
@@ -3703,12 +3714,12 @@ impl PagedResident {
             && count >= 512
             && !all_resident_hit
             && !on.stream.device().recording()
-            && let Some(kept) = self.experts.few.prefill_stream.as_ref().and_then(|pf| pf.guess_rows(half.layer))
+            && let Some((kept, budget)) = self.experts.few.prefill_stream.as_ref().and_then(|pf| pf.guess_rows(half.layer))
             && !verify_experts_list_env()
             && let Some(next) = self.weights.layers.get(half.layer + 1)
         {
             let mut at = 0;
-            for range in guess_retained(count, kept) {
+            for range in guess_retained_with_budget(count, kept, budget) {
                 let end = at + range.len();
                 self.experts.score(on, &next.forward, range, rows)?;
                 self.experts.pick(on, &next.forward, at..end, None, None)?;
