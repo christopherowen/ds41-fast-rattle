@@ -150,7 +150,7 @@ impl PrefillUring {
         bank: &mut PrefillStreamBank,
         routes: &mut Option<Arc<PrefillRoutes>>,
         cancel: &AtomicBool,
-        idle_only: bool,
+        track_reads: bool,
         done: &mut usize,
         before_exact: &mut Option<usize>,
         pruned: &mut usize,
@@ -195,8 +195,8 @@ impl PrefillUring {
             );
             match action {
                 Action::Submit(slots) => {
-                    if idle_only && reading.is_none() {
-                        reading = Some(mover_engram::store::BankRead::begin());
+                    if track_reads && reading.is_none() {
+                        reading = Some(mover_engram::store::BankRead::begin_at(layer));
                     }
                     if let Err(error) = flight.submit(slots, cold, &bases) {
                         flight.engine.faulted = true;

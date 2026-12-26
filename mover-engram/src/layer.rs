@@ -184,6 +184,18 @@ impl Layer {
         out: &mut Entries,
         beat: impl Fn(),
     ) -> Result<(usize, usize)> {
+        self.fetch_with_gate(lists, out, beat, |_, _| ())
+    }
+
+    /// The optional L14 gate only schedules I/O. It never receives the plan,
+    /// row destinations, or cache state, and runs outside the store lock.
+    pub(crate) fn fetch_with_gate(
+        &mut self,
+        lists: &Lists,
+        out: &mut Entries,
+        beat: impl Fn(),
+        gate: impl FnMut(usize, usize),
+    ) -> Result<(usize, usize)> {
         let asked: Vec<u64> = lists.iter().flatten().map(|&(_, local)| local).collect();
         check!(asked.iter().all(|&local| local < self.own), "a row that this rank doesn't have");
         // The bytes of each row in `out`, in the order of `asked`.
@@ -238,7 +250,7 @@ impl Layer {
                 })
                 .during(self.table.path.display())?;
         } else {
-            self.read(&missing.rows, |which, row| *to[first[which]] = *row, beat)?;
+            self.read(&missing.rows, |which, row| *to[first[which]] = *row, beat, gate)?;
         }
         for (&index, &which) in gaps.iter().zip(&missing.which) {
             if index != first[which] {
@@ -254,18 +266,32 @@ impl Layer {
     }
 
     /// Reads rows that differ, and gives each to `take` with its place in `rows`.
-    fn read(&mut self, rows: &[u64], mut take: impl FnMut(usize, &[u8; ROW]), beat: impl Fn()) -> Result<()> {
+    fn read(
+        &mut self,
+        rows: &[u64],
+        mut take: impl FnMut(usize, &[u8; ROW]),
+        beat: impl Fn(),
+        mut gate: impl FnMut(usize, usize),
+    ) -> Result<()> {
         let place = |which: usize| at(self.table.start, rows[which]);
         let mut order: Vec<usize> = (0..rows.len()).collect();
         order.sort_unstable_by_key(|&which| rows[which]);
         let pages: Vec<u64> = order.iter().map(|&which| place(which) / PAGE).collect();
         check!(is_ordered(&pages), "the pages aren't in order");
         let mut order = order.into_iter().peekable();
-        for load in loads(&runs(&pages), BUFFER as u64) {
+        let runs = runs(&pages);
+        let mut done_runs = 0;
+        for load in loads(&runs, BUFFER as u64) {
             let read = |&(run, to): &(Run, u64)| Read { from: run.page * PAGE, to, len: (run.pages * PAGE) as u32 };
             let reads: Vec<Read> = load.iter().map(read).collect();
             let done = match &mut self.disk {
-                Disk::One(reader) => reader.read(&reads, &self.buffer),
+                Disk::One(reader) => {
+                    if rows.len() >= MANY {
+                        gate(done_runs, runs.len());
+                        done_runs += load.len();
+                    }
+                    reader.read(&reads, &self.buffer)
+                }
                 Disk::Several(readers, cpus, _) => {
                     let parts = if rows.len() < MANY { 1 } else { readers.count() };
                     let parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
@@ -348,6 +374,7 @@ mod tests {
         drop(file);
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0).unwrap());
         let readers = Readers::open(&path, &buffer).unwrap();
+        let single = Reader::open(&path, &buffer).unwrap();
         std::fs::remove_file(&path).unwrap(); // The readers hold open descriptors.
         assert_eq!(readers.count(), READERS);
         let own = pages as u64 * 15;
@@ -362,7 +389,7 @@ mod tests {
             }
         }
         let mut expected = Entries::default();
-        layer.fetch(&lists, &mut expected, || ()).unwrap();
+        layer.fetch_with_gate(&lists, &mut expected, || (), |_, _| panic!("L1 yielded")).unwrap();
         for (list, entries) in lists.iter().zip(&expected) {
             for (&(number, local), entry) in list.iter().zip(entries.as_chunks::<ENTRY>().0) {
                 let start = (1 + local as usize / 15) * 4096 + local as usize % 15 * 264;
@@ -380,6 +407,25 @@ mod tests {
                 let misses = if room > 0 && repeat > 0 { 0 } else { 2 * pages };
                 assert_eq!(layer.fetch_counted(&lists, &mut out, || ()).unwrap(), (3 * pages, misses));
                 assert!(out == expected, "lane bytes changed at cache size {room}, pass {repeat}");
+            }
+        }
+        // L14 uses one reader. Count physical coalesced runs, including
+        // multiple rows per page, instead of counting the requested IDs.
+        layer.disk = Disk::One(Box::new(single));
+        layer.keep(pages * 2).unwrap();
+        for repeat in 0..2 {
+            let mut calls = Vec::new();
+            let gate = |done, total| calls.push((done, total));
+            out.iter_mut().for_each(|entries| entries.fill(0xFF));
+            let got = layer.fetch_with_gate(&lists, &mut out, || (), gate).unwrap();
+            assert_eq!(got, (3 * pages, if repeat == 0 { 2 * pages } else { 0 }));
+            assert!(out == expected, "L14 bytes changed on pass {repeat}");
+            if repeat == 0 {
+                let total = pages.div_ceil(crate::rules::LONGEST as usize);
+                let first = BUFFER / PAGE as usize / crate::rules::LONGEST as usize;
+                assert_eq!(calls, [(0, total), (first, total)]);
+            } else {
+                assert!(calls.is_empty());
             }
         }
     }

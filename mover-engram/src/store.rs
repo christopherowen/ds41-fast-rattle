@@ -20,16 +20,26 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Advisory only. Separate rank processes each read a local SSD. Count concurrent
 /// prefill bank reads, never the time they spend parked waiting for router IDs.
 static BANK_READS: AtomicUsize = AtomicUsize::new(0);
+static BANK_LAYER: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 pub fn idle_lookahead(ranks: u32) -> bool {
     ranks == 2 && std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref() == Ok("idle")
+}
+
+fn pace_l14(ranks: u32) -> bool {
+    ranks == 2 && std::env::var("DS41_TP2_ENGRAM_PACE").as_deref() == Ok("1")
+}
+
+/// Tracking demand traffic does not request any speculative Engram work.
+pub fn track_bank_reads(ranks: u32) -> bool {
+    idle_lookahead(ranks) || pace_l14(ranks)
 }
 
 #[must_use]
@@ -37,7 +47,12 @@ pub struct BankRead(());
 
 impl BankRead {
     pub fn begin() -> Self {
-        BANK_READS.fetch_add(1, Ordering::Relaxed);
+        Self::begin_at(usize::MAX)
+    }
+
+    pub fn begin_at(layer: usize) -> Self {
+        BANK_LAYER.store(layer, Ordering::Relaxed);
+        BANK_READS.fetch_add(1, Ordering::Release);
         Self(())
     }
 }
@@ -50,6 +65,28 @@ impl Drop for BankRead {
 
 fn defer_bulk(idle_only: bool, next: Turn) -> bool {
     idle_only && next == Turn::Later && BANK_READS.load(Ordering::Relaxed) != 0
+}
+
+// Match may_wait_for_experts in ds41_engram_read_rings.hpp. Give each of
+// layers 1..12 a twelfth of the runs. A late ticket must catch up immediately.
+fn may_yield(done: usize, total: usize, layer: usize) -> bool {
+    layer <= 12 && done * 12 >= total * layer
+}
+
+// Budget per ticket, not per slab. A stalled bank cannot hold the worker for
+// another interval every time the 16 MiB slab is refilled.
+const PACE_BUDGET: Duration = Duration::from_millis(300);
+
+fn yield_to_bank(parked: &mut Duration, should_wait: impl Fn() -> bool) {
+    if *parked >= PACE_BUDGET || !should_wait() {
+        return;
+    }
+    let start = Instant::now();
+    let left = PACE_BUDGET - *parked;
+    while start.elapsed() < left && should_wait() {
+        std::thread::sleep(Duration::from_micros(50));
+    }
+    *parked += start.elapsed();
 }
 
 /// A token and the three before it, the nearest one first.
@@ -195,6 +232,9 @@ struct State {
 #[derive(Default)]
 struct Shared {
     idle_only: bool,
+    pace_l14: bool,
+    /// Only this L14 prompt ticket may yield. Cleared when its consumer arrives.
+    paced_ticket: AtomicU64,
     timing: bool,
     state: Mutex<State>,
     changed: Condvar,
@@ -238,11 +278,28 @@ impl Shared {
                     own.busy = true;
                     drop(state);
                     let start = self.timing.then(Instant::now);
-                    let read = layer.fetch_counted(&lists, &mut entries, beat).map(|rows| Loaded {
+                    let mut parked = Duration::ZERO;
+                    let paced = late == 1 && self.pace_l14 && self.paced_ticket.load(Ordering::Acquire) == ticket;
+                    let read = if paced {
+                        let gate = |done, total| {
+                            yield_to_bank(&mut parked, || {
+                                self.paced_ticket.load(Ordering::Acquire) == ticket
+                                    && BANK_READS.load(Ordering::Acquire) != 0
+                                    && may_yield(done, total, BANK_LAYER.load(Ordering::Relaxed))
+                            });
+                        };
+                        layer.fetch_with_gate(&lists, &mut entries, beat, gate)
+                    } else {
+                        layer.fetch_counted(&lists, &mut entries, beat)
+                    };
+                    let read = read.map(|rows| Loaded {
                         entries,
                         rows,
                         worker: start.map_or(Duration::ZERO, |start| start.elapsed()),
                     });
+                    if paced && self.timing {
+                        eprintln!("TP2_ENGRAM_PACE rank={me} layer=14 ticket={ticket} parked_us={}", parked.as_micros());
+                    }
                     state = self.lock();
                     let own = &mut state.layers[late];
                     own.busy = false;
@@ -397,7 +454,12 @@ impl Store {
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
         let timing = ranks == 2 && std::env::var("DS41_TP2_ENGRAM_TIMING").as_deref() == Ok("1");
-        let shared = Arc::new(Shared { timing, idle_only: idle_lookahead(ranks), ..Shared::default() });
+        let shared = Arc::new(Shared {
+            timing,
+            idle_only: idle_lookahead(ranks),
+            pace_l14: pace_l14(ranks),
+            ..Shared::default()
+        });
         let mut store = Self {
             me,
             ranks,
@@ -517,14 +579,21 @@ impl Store {
     }
 
     /// Lets a thread read rows for a pass. The ticket is for `wait`.
-    fn read(&mut self, late: bool, lists: Lists) -> u64 {
+    fn read(&mut self, late: bool, lists: Lists, wide_prompt: bool) -> u64 {
         self.tickets += 1;
+        if late && wide_prompt && self.shared.pace_l14 {
+            self.shared.paced_ticket.store(self.tickets, Ordering::Release);
+        }
         self.shared.lock().layers[usize::from(late)].passes.push_back((self.tickets, lists));
         self.shared.changed.notify_all();
         self.tickets
     }
 
     fn wait(&self, late: bool, ticket: u64, prompt: bool) -> Result<Entries> {
+        // Also let a queued decode through if it arrives during a prompt.
+        if late && self.shared.pace_l14 {
+            self.shared.paced_ticket.store(0, Ordering::Release);
+        }
         let start = self.shared.timing.then(Instant::now);
         let mut state = self.shared.lock();
         let (mut beats, mut since) = (state.beats, Instant::now());
@@ -600,7 +669,7 @@ impl Store {
         check!(self.passes.begin(tokens), "a prompt's pass begins, and the last one hasn't ended");
         let layers = [false, true].map(|late| {
             let (lists, share) = split(&places[usize::from(late)], &pass, self.me, self.ranks);
-            Share { ticket: self.read(late, lists), ..share }
+            Share { ticket: self.read(late, lists, tokens >= 512), ..share }
         });
         self.prompt = Some(Prompt { fours: fours.to_vec(), pass, layers });
         Ok(())
@@ -670,7 +739,7 @@ impl Store {
         let tokens = fours.len() as u32;
         let (lists, _) =
             split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me, self.ranks);
-        let ticket = self.read(late, lists);
+        let ticket = self.read(late, lists, false);
         let entries = self.wait(late, ticket, false)?;
         self.had = Some(SystemTime::now());
         let stage = self.shared.timing.then(Instant::now);
@@ -726,6 +795,9 @@ impl Store {
 
     /// The prompt's pass has ended, or nobody wants the rest of it.
     pub fn end(&mut self) -> Result<()> {
+        if self.shared.pace_l14 {
+            self.shared.paced_ticket.store(0, Ordering::Release);
+        }
         check!(self.passes.end(), "a prompt's pass ends that hasn't begun");
         let Some(prompt) = self.prompt.take() else { return Ok(()) };
         let mut state = self.shared.lock();
@@ -740,6 +812,7 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
+        self.shared.paced_ticket.store(0, Ordering::Release);
         self.shared.lock().stops = true;
         self.shared.changed.notify_all();
         for thread in self.threads.drain(..) {
@@ -763,9 +836,42 @@ mod tests {
     use crate::rules::sent;
 
     #[test]
+    fn l14_only_yields_while_ahead_of_its_share() {
+        for total in [1, 11, 12, 13, 196_608, 393_216] {
+            for layer in 0..=12 {
+                let enough = (total * layer + 11) / 12;
+                if enough > 0 {
+                    assert!(!may_yield(enough - 1, total, layer));
+                }
+                assert!(may_yield(enough, total, layer));
+            }
+            for layer in [13, 14, 39, usize::MAX] {
+                assert!(!may_yield(total, total, layer));
+            }
+        }
+    }
+
+    #[test]
+    fn l14_wait_budget_is_shared_across_loads_and_consumer_can_stop_it() {
+        let mut parked = PACE_BUDGET - Duration::from_micros(100);
+        yield_to_bank(&mut parked, || true);
+        assert!(parked >= PACE_BUDGET);
+        yield_to_bank(&mut parked, || panic!("stalled bank was polled again"));
+
+        let ticket = AtomicU64::new(1);
+        let mut parked = Duration::ZERO;
+        yield_to_bank(&mut parked, || ticket.swap(0, Ordering::AcqRel) == 1);
+        assert_eq!(ticket.load(Ordering::Acquire), 0);
+        let before = parked;
+        yield_to_bank(&mut parked, || ticket.load(Ordering::Acquire) == 1);
+        assert_eq!(parked, before);
+    }
+
+    #[test]
     fn only_speculative_bulk_yields_until_the_last_bank_read_finishes() {
         let first = BankRead::begin();
-        let second = BankRead::begin();
+        let second = BankRead::begin_at(8);
+        assert_eq!(BANK_LAYER.load(Ordering::Relaxed), 8);
         assert!(!defer_bulk(false, Turn::Later));
         for next in [Turn::Pass, Turn::Ahead, Turn::Wait] {
             assert!(!defer_bulk(true, next));

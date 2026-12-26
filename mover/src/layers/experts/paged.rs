@@ -1456,7 +1456,7 @@ impl PrefillStreamWorker {
                     };
                     eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe} refill={refill}");
                 }
-                let idle_only = mover_engram::store::idle_lookahead(world_size as u32);
+                let track_reads = mover_engram::store::track_bank_reads(world_size as u32);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
                 while let Ok(job) = job_rx.recv() {
                     match job {
@@ -1475,7 +1475,7 @@ impl PrefillStreamWorker {
                             let mut result = bank.ensure_experts(cold_ids.len());
                             if result.is_ok() && refill {
                                 result = pf_uring.as_mut().expect("refill requires uring").read_replenished(
-                                    &file, layer, &mut cold_ids, &mut bank, &mut routes, &cancel_bg, idle_only,
+                                    &file, layer, &mut cold_ids, &mut bank, &mut routes, &cancel_bg, track_reads,
                                     &mut done, &mut before_exact, &mut pruned, &mut parked,
                                 );
                             } else if result.is_ok() {
@@ -1507,7 +1507,7 @@ impl PrefillStreamWorker {
                                     let chunk_end = (done + batch).min(cold_ids.len());
                                     let chunk = &cold_ids[done..chunk_end];
                                     let mut slices = bank.aligned_slices_at_mut(done, chunk.len());
-                                    let reading = idle_only.then(mover_engram::store::BankRead::begin);
+                                    let reading = track_reads.then(|| mover_engram::store::BankRead::begin_at(layer));
                                     let step_res = if let Some(u) = pf_uring.as_mut() {
                                         u.read_chunk_into_planes(&file, layer, chunk, &mut slices)
                                     } else {
