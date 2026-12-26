@@ -12,7 +12,7 @@ use super::offload::{
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
-use crate::device::Device;
+use crate::device::{Device, Event};
 use crate::error::{During, Error, Result};
 use crate::experts::ExpertPool;
 use crate::long::experts::{PROCESSORS, TASKS, TILES};
@@ -689,8 +689,26 @@ impl DoorbellUring {
         for (file_start, buf_start, region_len) in regions {
             let mut off = 0usize;
             while off < region_len {
-                if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
+                if stop.load(Ordering::Acquire) {
                     return Ok(false);
+                }
+                if doorbell_host[0].load(Ordering::Acquire) != last_req {
+                    // Check whether the arriving GPU demand miss ACTUALLY wants THIS `(layer, eid)`!
+                    // If so, finish the last 1-2 MiB instead of throwing away 70-85% already read!
+                    let req_layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
+                    let mut wanted_now = false;
+                    if req_layer == layer {
+                        let req_n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
+                        for k in 0..req_n {
+                            if doorbell_host[8 + k].load(Ordering::Relaxed) == eid {
+                                wanted_now = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !wanted_now {
+                        return Ok(false);
+                    }
                 }
                 let q_len = URING_LOOKAHEAD_QUANTUM_BYTES.min(region_len - off);
                 let mut sqes = 0usize;
@@ -1521,6 +1539,25 @@ impl DoorbellProxy {
                     if req != last_req {
                         idle_spins = 0;
                         let layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
+                        // Drain any preceding all-hit layer hint (`h_layer < layer`) BEFORE servicing
+                        // `layer`'s miss so `prev_layer + 1 == layer` holds across `Hit(L) -> Miss(L+1)`
+                        // transitions and `MultiHopPrefetcher` actually learns & scores those misses!
+                        let hit = doorbell_host[7].load(Ordering::Acquire);
+                        if hit != last_hit {
+                            let h_layer = doorbell_host[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
+                            if h_layer < layer && h_layer < LAYERS {
+                                last_hit = hit;
+                                let h_n = (doorbell_host[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
+                                let mut h_active = Vec::with_capacity(h_n);
+                                for k in 0..h_n {
+                                    h_active.push(doorbell_host[DOORBELL_HINT_EIDS_BASE + k].load(Ordering::Relaxed));
+                                }
+                                if let Ok(mut g) = shared_bg.lock() {
+                                    g.offload.touch_all_hit(h_layer, &h_active);
+                                    let _ = g.plan_lookahead(h_layer, &h_active, &[]);
+                                }
+                            }
+                        }
                         let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
                         let mut active = Vec::with_capacity(n);
                         for k in 0..n {
@@ -2118,6 +2155,10 @@ pub(super) struct Paged {
     prefill_delta_scratch: Vec<Vec<u8>>,
     /// Background zero-alloc `O_DIRECT` next-layer cold prefetcher (`DS41_PREFILL_STREAM=1`).
     prefill_stream: Option<PrefillStreamWorker>,
+    /// Event recorded right after prefill cold-expert uploads (`replace_slots`/`put_merged`) so
+    /// layer `L` GPU MoE launches IMMEDIATELY without `stream.finish()`, and host waits ONLY on
+    /// `upload_done` before returning `PrefillStreamBank` to `PrefillStreamWorker` for layer `L+1`!
+    upload_done: Event,
     pass_index: u64,
 }
 
@@ -2676,6 +2717,7 @@ impl Experts<Paged> {
                 h_tma_w3: None,
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream: None,
+                upload_done: device.event("ev_paged_upload_done")?,
                 pass_index: 0,
             })
         })
@@ -2851,6 +2893,7 @@ impl Experts<Paged> {
                 h_tma_w3,
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream,
+                upload_done: device.event("ev_paged_upload_done")?,
                 pass_index: 0,
             })
         })
@@ -2978,6 +3021,8 @@ impl Experts<Paged> {
             && self.few.hot_indices.is_some()
             && self.few.cold_indices.is_some();
 
+        let mut pending_upload: Option<(Option<PrefillStreamBank>, HashMap<u32, [Vec<u8>; 3]>, Vec<[Vec<u8>; 3]>)> =
+            None;
         let (use_resident_layer, telemetry) = if gpu_hit_fast_path {
             check!(
                 materialized && layer < self.few.resident_layers.len(),
@@ -3174,13 +3219,16 @@ impl Experts<Paged> {
                             }
                             Ok(())
                         })();
-                        let finish_res = stream.finish();
-                        upload_res?;
-                        finish_res?;
-                        let put_us = t_put.elapsed().as_micros() as u64;
-                        if let Some(pf) = &mut self.few.prefill_stream {
-                            pf.kick_after(layer, bank);
+                        if let Err(err) = upload_res {
+                            let _ = stream.finish();
+                            return Err(err);
                         }
+                        if let Err(err) = stream.record(&self.few.upload_done) {
+                            let _ = stream.finish();
+                            return Err(err);
+                        }
+                        let put_us = t_put.elapsed().as_micros() as u64;
+                        pending_upload = Some((Some(bank), HashMap::new(), Vec::new()));
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
                         {
@@ -3442,7 +3490,15 @@ impl Experts<Paged> {
                         Vec::new()
                     } else {
                         let t_e = Instant::now();
-                        let loaded = self.few.pool.read_uncached_many(layer, &stage_extra_ids)?;
+                        let loaded = match self.few.pool.read_uncached_many(layer, &stage_extra_ids) {
+                            Ok(v) => v,
+                            Err(err) => {
+                                if seeded_count > 0 {
+                                    let _ = stream.finish();
+                                }
+                                return Err(err);
+                            }
+                        };
                         nvme_us += t_e.elapsed().as_micros() as u64;
                         loaded
                     };
@@ -3473,11 +3529,19 @@ impl Experts<Paged> {
                                 Ok(())
                             })()
                         };
-                        // Always drain ALL queued async D2D/H2D copies (both `prefill_seed` and
-                        // `staging` merge) BEFORE `streamed_bank` can be released or dropped!
-                        let finish_res = stream.finish();
-                        upload_res?;
-                        finish_res?;
+                        if let Err(err) = upload_res {
+                            let _ = stream.finish();
+                            return Err(err);
+                        }
+                        // Record `upload_done` WITHOUT blocking on `stream.finish()` so layer `L`
+                        // GPU MoE launches immediately with ZERO host-to-GPU pipeline drain!
+                        // `pending_upload` keeps `streamed_bank`, `fallback_batch`, and `extra_batch`
+                        // alive until `device.reach(&self.few.upload_done)` right after MoE launch.
+                        if let Err(err) = stream.record(&self.few.upload_done) {
+                            let _ = stream.finish();
+                            return Err(err);
+                        }
+                        pending_upload = Some((streamed_bank, fallback_batch, extra_batch));
                     } else {
                         pending_seed_res?;
                         for (plane, slots) in self.few.matrices.iter_mut().enumerate() {
@@ -3487,14 +3551,11 @@ impl Experts<Paged> {
                             )?;
                         }
                         device.settle()?;
+                        if let (Some(pf), Some(bank)) = (&mut self.few.prefill_stream, streamed_bank) {
+                            pf.kick_after(layer, bank);
+                        }
                     }
                     let put_us = t_put.elapsed().as_micros() as u64;
-
-                    // Immediately release `streamed_bank` back to `PrefillStreamWorker` to start reading
-                    // layer `L+1`'s cold experts IN PARALLEL with layer `L`'s GPU MoE W1/W3 + W2 + RoCE!
-                    if let (Some(pf), Some(bank)) = (&mut self.few.prefill_stream, streamed_bank) {
-                        pf.kick_after(layer, bank);
-                    }
 
                     if let Some(shared) = &self.few.shared
                         && let Ok(mut g) = shared.lock()
@@ -3515,7 +3576,9 @@ impl Experts<Paged> {
             }
         };
 
-        let inner = self.few.inner;
+        let launch_res: Result<(PagingTelemetry, Option<Sent>)> = (|| {
+            let p = &mut self.pairs;
+            let inner = self.few.inner;
         let [w1, w3, w2] = if use_resident_layer {
             &self.few.resident_layers[layer]
         } else {
@@ -4190,17 +4253,39 @@ impl Experts<Paged> {
             )?;
             return Ok((telemetry, Some(Sent::placed(way))));
         }
-        program.add_experts(
-            stream,
-            &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts(shape))?,
-            &*stream.read(&rows.shared, parts.pairs)?.of()?,
-            &*stream.read(&self.places, ..pairs)?,
-            &*stream.read(&rows.shared, parts.shared)?.of()?,
-            &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
-            count as u32,
-            pairs as u32,
-        )?;
-        Ok((telemetry, None))
+            program.add_experts(
+                stream,
+                &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts(shape))?,
+                &*stream.read(&rows.shared, parts.pairs)?.of()?,
+                &*stream.read(&self.places, ..pairs)?,
+                &*stream.read(&rows.shared, parts.shared)?.of()?,
+                &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
+                count as u32,
+                pairs as u32,
+            )?;
+            Ok((telemetry, None))
+        })();
+
+        // Wait ONLY for the `upload_done` event (NOT `stream.finish()`, so layer `L` GPU MoE keeps
+        // running uninterrupted!) before handing `bank` back to `PrefillStreamWorker` for layer `L+1`
+        // or dropping `fallback_batch`/`extra_batch`.
+        if let Some((bank_opt, _fallback_batch, _extra_batch)) = pending_upload {
+            let t_wait = Instant::now();
+            let reach_res = device.reach(&self.few.upload_done);
+            let wait_us = t_wait.elapsed().as_micros() as u64;
+            if let Some(shared) = &self.few.shared
+                && let Ok(mut g) = shared.lock()
+            {
+                g.pass_stats.gpu_put_us += wait_us;
+            }
+            if let (Some(pf), Some(bank)) = (&mut self.few.prefill_stream, bank_opt)
+                && reach_res.is_ok()
+            {
+                pf.kick_after(layer, bank);
+            }
+            reach_res?;
+        }
+        launch_res
     }
 
     /// The list kernel has cleared next[0..2]. Use the original expert numbers in all nine tables,

@@ -756,3 +756,43 @@ fn fast_warmup_lookahead_gates_cold_start_and_activates_within_few_verified_hits
     }
     assert!(unlocked, "fast warmup EMA must unlock lookahead within <= 6 verified transitions");
 }
+
+#[test]
+fn c1_sparse_cold_lookahead_produces_prefetch_hits() {
+    // Realistic C=1 sparse cold stream (~12.5% hit rate when layer 0 hits and layer 1 sparsely
+    // misses on a cold expert every 8th step): previously crushed below MIN_PRECISION=20%
+    // causing pf_hits=0 forever; with 6.25% break-even gate for 80 us preemptible reads,
+    // cold-start stays strictly gated yet verified sparse hits unlock planned_right > 0!
+    let res = ExpertResidency::new(ResidencyConfig::default_for_world(WorldSize::Two)).unwrap();
+    let cold_e = (0..EXPERTS as u16).find(|&e| !res.layer(1).is_resident(e)).expect("cold expert in L1");
+    let mut pf = MultiHopPrefetcher::new();
+    let mut bm0 = [0u64; BITMAP_WORDS];
+    for e in [10usize, 11, 12, 13, 14, 15] {
+        bm0[e >> 6] |= 1u64 << (e & 63);
+    }
+    let mut bm1_hit = [0u64; BITMAP_WORDS];
+    for e in [20usize, 21, 22, 23, 24, 25] {
+        bm1_hit[e >> 6] |= 1u64 << (e & 63);
+    }
+    let mut bm1_miss = bm1_hit;
+    bm1_miss[(cold_e as usize) >> 6] |= 1u64 << ((cold_e as usize) & 63);
+
+    // Step 0 must emit zero blind prefetches.
+    let p0 = pf.on_request_fused(0, &bm0, &[], &[], &res, LOOKAHEAD_MAX_EXPERTS);
+    assert_eq!(p0.hop1.count, 0);
+    assert_eq!(p0.hop2.count, 0);
+
+    for step in 0..160usize {
+        let _ = pf.on_request_fused(0, &bm0, &[], &[], &res, LOOKAHEAD_MAX_EXPERTS);
+        if step % 8 == 0 {
+            let _ = pf.on_request_fused(1, &bm1_miss, &[cold_e], &[], &res, LOOKAHEAD_MAX_EXPERTS);
+        } else {
+            let _ = pf.on_request_fused(1, &bm1_hit, &[], &[], &res, LOOKAHEAD_MAX_EXPERTS);
+        }
+    }
+    let st = pf.hop1_stats();
+    assert!(
+        st.planned > 0 && st.planned_right > 0,
+        "C=1 sparse cold stream (~12.5%) must unlock real prefetch hits, got {st:?}"
+    );
+}

@@ -60,14 +60,15 @@ const GATHER_ONCE_TILES: usize = 16;
 const GATHER_ONCE_EACH: usize = 64;
 const GATHER_ONCE_ALL: usize = RANKS * GATHER_ONCE_EACH;
 
-/// Whether single-stream linear DSpark rollout uses 1-AllGather shortlist (`DS41_DSPARK_1AG=0` opt-out,
-/// default ON for TP1/TP2/TP4): replaces `K` separate 16.5 MiB Markov vocab scans + `K` RoCE `gather_small`
-/// RTTs with ONE `ring.gather_from` (`~170 KiB`) + `K` 256-candidate `score_listed`/`pack_listed` passes,
-/// while preserving `confidence` (`Drafts::sure`) and `choose_drafts` (`Drafts::other` top-2/top-3).
+/// Whether single-stream linear DSpark rollout uses 1-AllGather shortlist (`DS41_DSPARK_1AG=1` opt-in,
+/// default OFF matching `ds41-fast` v0.19.0 `ds41_dspark_gumbel_1ag.hpp:28`): truncating unconditioned
+/// parallel-block base logits (`[tok_0, NOISE, ...]`) to top-64/shard before adding the Markov head
+/// drops Markov-promoted continuations on `at >= 1`, reducing acceptance (`golden 2.00 -> 1.12`,
+/// `code 2.96 -> 2.35`, `prose 2.32 -> 2.11`). Keep opt-in for A/B studies only.
 fn dspark_1ag_enabled() -> bool {
-    !matches!(
+    matches!(
         std::env::var("DS41_DSPARK_1AG").ok().as_deref().map(str::trim),
-        Some("0" | "false" | "FALSE" | "no" | "NO")
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
 }
 
@@ -162,7 +163,9 @@ impl Rollout {
             head_rows as u32,
             NARROW as u32,
         )?;
-        let gather_once = if head_rows.is_multiple_of(GATHER_ONCE_SHARD_VOCAB)
+        let gather_once = if dspark_1ag_enabled()
+            && world_size != RANKS
+            && head_rows.is_multiple_of(GATHER_ONCE_SHARD_VOCAB)
             && (head_rows / GATHER_ONCE_SHARD_VOCAB) * world_size == RANKS
         {
             Some(GatherOnce::new(device, head_rows / GATHER_ONCE_SHARD_VOCAB, world_size)?)

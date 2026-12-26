@@ -172,8 +172,11 @@ impl Default for NextLayerPredictor {
 impl NextLayerPredictor {
     pub const CONFIDENCE_BINS: usize = 16;
     pub const ONE: u32 = 1 << 16;
-    pub const MIN_PRECISION: u32 = Self::ONE / 5; // 20% hit-rate gate
-    pub const INIT_HIT_RATE: u32 = Self::MIN_PRECISION / 2; // 10% prior (< MIN_PRECISION -> zero blind cold-start!)
+    /// 6.25% hit-rate gate: break-even for `512 KiB` (`~80 us`) preemptible `DoorbellUring` reads
+    /// (`0.08 ms` preemption tail / `1.35 ms` hit savings = `5.9%`), unlocking real `C=1` prefetch
+    /// hits (`8-15%` sparse cold precision) while still rejecting noisy cold bins.
+    pub const MIN_PRECISION: u32 = Self::ONE / 16;
+    pub const INIT_HIT_RATE: u32 = Self::MIN_PRECISION / 2; // 3.125% prior (< MIN_PRECISION -> zero blind cold-start!)
     pub const WARMUP_SAMPLES: u32 = 16;
     pub const WARMUP_RATE_SHIFT: u32 = 3; // 1/8 fast EMA during first 16 observations/bin
     pub const RATE_SHIFT: u32 = 6; // 1/64 steady-state EMA
