@@ -5,7 +5,7 @@
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Fixed;
-use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
+use crate::model::{ENGRAM_LAYERS, QUERY, RANKS, wqb_rows};
 use crate::weights::{Layer, Weights};
 use std::ops::Range;
 
@@ -69,11 +69,8 @@ pub fn before_next_for_world<E>(
             0..matrix.len().min(PART)
         }
     };
-    let own_up = {
-        let ranks = weights.ranks.max(1);
-        let bytes = up.len() / ranks;
-        weights.rank * bytes..((weights.rank + 1) * bytes).min(up.len())
-    };
+    let up_rows = wqb_rows(weights.rank, weights.ranks, up.len());
+    let own_up = up_rows.start * QUERY..up_rows.end * QUERY;
     let down = stream.read(down, slice_qkv(down))?;
     if rows > QUARTERS {
         ring.read_ahead(&down, Some(&stream.read(up, own_up.start..own_up.end.min(own_up.start + PART))?))?;
@@ -99,8 +96,7 @@ pub fn before_next_for_world<E>(
         _ => {
             ring.read_ahead(&down, Some(&keys))?;
             if has_third {
-                let row = 4 * HIDDEN / 16;
-                let tail = (END / row * row).min(own_up.len());
+                let tail = (END / QUERY * QUERY).min(own_up.len());
                 ring.read_ahead_too(&stream.read(up, own_up.end - tail..own_up.end)?)?;
             }
             Ok(())

@@ -8,7 +8,7 @@ use crate::device::{Device, Event, Stream};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::{Buffer, Fixed, Pinned, Signal};
-use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HEADS, HIDDEN, RANKS};
+use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HIDDEN, QUERY, RANKS, wqb_rows};
 use crate::weights::Weights;
 use ds41_streams::early::Heads;
 use std::ops::Range;
@@ -16,7 +16,7 @@ use std::ops::Range;
 /// The most rows of a pass whose layer 14 is made early. `ew::kMaxRows`.
 pub const EARLY: usize = 16;
 /// How many numbers attention makes of a row on the way to its queries.
-const INWARD: usize = 1280;
+const INWARD: usize = QUERY;
 /// How much of layer 1's table is read into the cache before its rows are there. `kL1GapBytes`.
 const READ: usize = 12 << 20;
 
@@ -229,7 +229,7 @@ impl Early {
 fn seam_rows(rank: usize, world: usize, up_bytes: usize) -> [Range<usize>; 3] {
     let shard = |count: usize| rank * count / world..(rank + 1) * count / world;
     let project = |count| if world == RANKS { shard(count) } else { 0..count };
-    let up = if up_bytes == HEADS * HEAD_WIDTH * INWARD { shard(HEADS * HEAD_WIDTH) } else { 0..up_bytes / INWARD };
+    let up = wqb_rows(rank, world, up_bytes);
     [project(INWARD), project(HEAD_WIDTH), up]
 }
 
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn seam_matches_tp2_local_projection_and_both_wqb_pack_layouts() {
-        let rows = HEADS * HEAD_WIDTH / 2;
+        let rows = crate::model::HEADS * HEAD_WIDTH / 2;
         for rank in 0..2 {
             assert_eq!(seam_rows(rank, 2, rows * INWARD), [0..INWARD, 0..HEAD_WIDTH, 0..rows]);
             assert_eq!(
