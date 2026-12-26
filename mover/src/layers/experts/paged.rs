@@ -839,6 +839,18 @@ impl DoorbellUring {
                     }
                 }
             }
+            // All W1/W3 payloads can already be queued when every miss is
+            // prefetched. In that case start the address DMA before W2 CQEs.
+            if ready_error.is_none()
+                && let Some(poll) = try_publish_w13.as_mut()
+                && w13_has_tail(&rem_plane[..sub_len], miss_eids.len())
+            {
+                match poll() {
+                    Ok(true) => try_publish_w13 = None,
+                    Ok(false) => {}
+                    Err(err) => ready_error = Some(err),
+                }
+            }
             reap_uring_batch(
                 &mut self.uring,
                 &mut self.last_io,
@@ -907,6 +919,14 @@ impl DoorbellUring {
         stop: &AtomicBool,
     ) -> Result<()> {
         check!(!self.faulted, "faulted W1/W3 forecast reader");
+        // Starting an invalidated job would evict a useful future slot even
+        // if the first submission were already too late.
+        if doorbell[0].load(Ordering::Acquire) != req
+            || stop.load(Ordering::Acquire)
+            || hits::reached(doorbell, layer)
+        {
+            return Ok(());
+        }
         let start = file.expb_entry_offset(layer, eid as usize)?;
         let len = self.io.w_bytes * 2;
         let up = self.up_slots.as_mut().expect("W1/W3 lane configured");
