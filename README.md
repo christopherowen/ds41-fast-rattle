@@ -450,7 +450,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
   One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
-  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way. Since rank 0 reads requests on threads, 41 of 42 did.
+  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way. Since rank 0 reads requests on threads, all 42 did.
   In one of them, huge requests come beside a stream and small ones, which all go on. An engine without the threads fails that one.
   - Two of these tests hold rank 0 for 30 ms before each `ppoll`, so that the movers' next answer is always there already.
     Five streams run. With the repair, another client had its first word after one pass, 4 times of 4, and rank 0 heard the
@@ -531,7 +531,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
     contract would notice if somebody changed that order again.
 - The ARM64 engine 60cb666d…, with threads for the requests, has all proofs, and the backend compiles each of its functions. In
   QEMU's user mode a huge request took 48 seconds. Beside it a stream stood still for 0.17 s at most, and 173 small requests got their
-  answers. On a Spark it hasn't run yet.
+  answers. On a Spark it hasn't run yet. With rank 0 halted for a second after each 20 ms while long requests came, no answer of
+  another rank lay in its sockets for more than a second in 12 minutes. Before, one lay there for 35.
+  - Of the 42 whole-engine tests, 33 passed there. Eight were left out, since they need `strace` or the program for pictures.
+  - The one for the memory failed: rank 0 grew by 42 KiB with each request. That was QEMU. A small C program that starts and ends
+    4,000 threads grew by 40 KiB for each of them there, and natively by nothing. So the test is left out in user mode now.
+  - In the emulated computer with the Sparks' kernel and its pages of 64 KiB, that test passed: rank 0 had 39,808 KiB after 768
+    requests and 39,872 after 1,024. The other ranks had 4,864 to 4,928 after both.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for

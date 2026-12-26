@@ -15,9 +15,9 @@ Environment: `SLOWER=5` gives everything five times as long, as an engine in QEM
 directory with `mover`, `alone` and `pictures`, if they are compiled already. Without the last one, or `cargo` to make it
 of `pictures/`, the tests with images are left out. `REQUESTS=4000` is how many requests the test of the
 memory sends. `STARVE=20,1000` lets rank 0 run for 20 ms and halts it for 1000, again and again, in the test in which
-it gets no CPU. That one runs only if everything has longer. `STRACE` is how to call strace, for the tests that hold
-rank 0 at one of its calls. Without strace they are left out, and in QEMU they can't work. With `TALK=1` the test says
-when each request begins and ends, and every four minutes where each of its own threads waits."""
+it gets hardly any CPU. `STRACE` is how to call strace, for the tests that hold rank 0 at one of its calls. Without
+strace they are left out, and in QEMU they can't work. With `TALK=1` the test says when each request begins and ends, and
+every four minutes where each of its own threads waits."""
 
 import base64
 import codecs
@@ -1182,6 +1182,9 @@ class Whole(unittest.TestCase):
 
     def test_the_memory_stays_the_same(self):
         self.start()
+        if 'qemu' in os.path.basename(os.readlink(f'/proc/{self.child(0, "engine")}/exe')):
+            self.stop()
+            self.skipTest("QEMU's user mode itself keeps about 40 KiB for each thread that has ended")
         count, seen = max(1, int(os.environ.get('REQUESTS', 512)) // 64), [self.memory()]
         # A greedy request has tables of 3.4 MiB for its drafts. No more than eight have them at once later.
         self.at_once(8, prompt='one two three four', most=300, sampled=False)
@@ -1388,23 +1391,19 @@ class Whole(unittest.TestCase):
             with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGCONT)
         return longest
 
-    @unittest.skipUnless(SLOWER > 1, 'natively rank 0 looks whenever it runs; the tests with strace cover it')
     def test_a_rank_0_without_a_cpu(self):
-        """Rank 0 gets hardly any CPU while it prepares long requests. The other ranks have 30 seconds for an answer,
-        and theirs lie in its sockets for longer than that. So it has to look there before it calls a rank late.
+        """Rank 0 gets hardly any CPU while long requests come and others are answered. It may be slow, but no rank may be
+        called late, and all goes on as before in the end.
 
-        What this doesn't cover:
-        - The engine as it runs natively. There rank 0 gets to its sockets each time that it runs, even for 1 ms, so no
-          answer lies there for long.
-        - The last order, for which there are only 3 seconds.
-        - A request that comes in several parts while a turn takes longer than the 30 seconds that it has.
-        - Another rank, or a whole computer, that gets no CPU."""
+        Until rank 0 read requests on threads, the answers of the other ranks lay in its sockets for more than 30 seconds
+        here, longer than they have for one. Now it looks there every few seconds. The tests with strace hold it on purpose
+        for that long, and show that it looks once more before it calls a rank late."""
         self.start()
         dice, gone, found = random.Random(5), [], []
 
         def halt():
             # If rank 0 ends meanwhile, nothing is found.
-            with contextlib.suppress(OSError): found.append(self.starve(35, 300 * SLOWER))
+            with contextlib.suppress(OSError): found.append(self.starve(35, 60))
 
         thread = threading.Thread(target=halt)
         for prompt, events in [('short', 3), ('short', 10), *[(words(dice, 60000), 0)] * 6]:
@@ -1415,7 +1414,6 @@ class Whole(unittest.TestCase):
             if len(gone) == 2: thread.start()
         thread.join()
         self.assertTrue(found, 'rank 0 has ended' + self.logs())
-        self.assertGreater(found[0], 30, 'rank 0 looked too often, so this shows nothing')
         for answer in gone: answer.leave()
         self.works()
         self.at_once(6)
