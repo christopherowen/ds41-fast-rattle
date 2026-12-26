@@ -269,8 +269,9 @@ pub trait Ring {
         missing("add up")
     }
 
-    /// Fused single-CTA TP2 decode all-reduce (`rank0 + rank1`) + residual add + RMSNorm -> BF16 with PDL early-launch.
-    /// Returns `Ok(true)` when executed on TP2 (`world_size == 2`, single-row `HIDDEN == 5120`), or `Ok(false)` when
+    /// Fused TP2 decode/speculative-decode all-reduce (`rank0 + rank1`) + residual add + RMSNorm -> BF16 with PDL
+    /// early-launch (`M = 1..=8` rows, `HIDDEN == 5120`).
+    /// Returns `Ok(true)` when executed on TP2 (`world_size == 2`, `1 <= rows <= 8`), or `Ok(false)` when
     /// unsupported so callers fall back cleanly to `sum` + separate epilogue.
     fn sum_and_norm_tp2(
         &self,
