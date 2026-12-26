@@ -23,6 +23,15 @@ pub type Lists = [Vec<(u32, u64)>; 4];
 /// The same with their bytes, as they are sent: the number, and the row.
 pub type Entries = [Vec<u8>; 4];
 
+/// Compare the complete entries in rank order after a host I/O trial.
+pub fn entry_digest(entries: &Entries) -> [u8; 32] {
+    let mut sha = crate::sha256::Sha256::default();
+    for bytes in entries {
+        sha.add(bytes);
+    }
+    sha.end()
+}
+
 /// First occurrence of each distinct miss in the flattened peer lists. These
 /// vectors already exist during scatter. No row bytes are duplicated here.
 pub(crate) struct Admission {
@@ -205,7 +214,16 @@ impl Layer {
         Self::open_for_worker(table, me, several, false, false)
     }
 
-    pub(crate) fn open_for_worker(
+    /// Read-only access to reader capabilities and physical submission counters.
+    pub fn readers(&self) -> &[Reader] {
+        match &self.disk {
+            Disk::One(r) => std::slice::from_ref(r.as_ref()),
+            Disk::Several(rs, ..) => rs.all(),
+        }
+    }
+
+    /// Also used to reproduce the worker's I/O in the standalone TP2 probe.
+    pub fn open_for_worker(
         table: Arc<Table>,
         me: u32,
         several: bool,
@@ -220,10 +238,13 @@ impl Layer {
             Disk::Several(Readers::open(&table.path, &buffer)?, cpus, mode)
         } else if foreground {
             // Same 16 MiB slab, ordinary synchronous slab boundaries. No L1
-            // lane or helper-CPU setting applies to this L14 worker.
+            // lane or L1 helper setting applies to this L14 worker.
             let readers = Readers::open(&table.path, &buffer)?;
             eprintln!("TP2_ENGRAM_FOREGROUND rank={me} layer=14 readers={}", readers.count());
-            Disk::Several(readers, None, Parallel::Foreground)
+            // The foreground branch uses helper threads only after the
+            // consumer arrives. Unpinned threads inherit the L14 worker's CPU.
+            let cpus = std::env::var("DS41_TP2_ENGRAM_FOREGROUND_CPUS").ok().and_then(|s| helper_cpus(&s));
+            Disk::Several(readers, cpus, Parallel::Foreground)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
@@ -269,7 +290,7 @@ impl Layer {
     }
 
     /// Returns the local lookup count and the distinct rows that needed a disk read.
-    pub(crate) fn fetch_counted(
+    pub fn fetch_counted(
         &mut self,
         lists: &Lists,
         out: &mut Entries,

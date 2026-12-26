@@ -210,6 +210,11 @@ impl Reader {
         self.len == 0
     }
 
+    /// Whether this reader registered its staging slab with io_uring.
+    pub fn registered(&self) -> bool {
+        self.room.is_some()
+    }
+
     pub fn counts(&self) -> Counts {
         self.counts
     }
@@ -692,6 +697,11 @@ impl Readers {
     /// What holds for one reader holds for all: it's the same file.
     pub fn any(&self) -> &Reader {
         &self.readers[0]
+    }
+
+    /// Read-only inspection of the available submitters and their counters.
+    pub fn all(&self) -> &[Reader] {
+        &self.readers
     }
 
     /// The first reader, for what doesn't need several.
