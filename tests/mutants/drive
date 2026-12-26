@@ -549,7 +549,7 @@ return masked.len() <= 1 };
 ----
         while self.orders.len() == 0 && tries > 0 {
 =>
-        while tries > 0 {
+        while self.orders.len() <= 1 && tries > 0 {
 ----
         if !self.pasts.past(slot).waits {
 =>
