@@ -180,12 +180,13 @@ abbrev pub has_word : (word : List ℕ) → List (List ℕ) → Bool
 has_word _ [] = false
 has_word word (value ∷ rest) = is_word word value || has_word word rest
 
--- The head is there, the body isn't yet, and the sender waits for a word before it sends the body.
+-- The head is there, the body isn't yet, and the sender waits for a word before it sends the body. One of HTTP/1.0 gets
+-- none.
 abbrev pub waits : Reader → Bool
 waits reader = go reader.found
   where
     go : RattleGenerated.Prelude.Option Head → Bool
-    go (Some head) = not (is_over reader.stage) && has_word hundred (named expect head.fields)
+    go (Some head) = not (is_over reader.stage) && (head.newer && has_word hundred (named expect head.fields))
     go None = false
 
 -- What the reader's numbers are held to.

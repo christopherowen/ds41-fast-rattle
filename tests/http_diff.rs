@@ -217,7 +217,7 @@ fn main() {
         }
     }
     let mut answers = Answers::to(&program, input);
-    let (mut same, mut both_refuse, mut stricter, mut limits) = (0, 0, [0; 13], 0);
+    let (mut same, mut both_refuse, mut stricter) = (0, 0, [0; 13]);
     for (most, pieces) in &all {
         let bytes = pieces.concat();
         let shown = String::from_utf8_lossy(&bytes).into_owned();
@@ -227,15 +227,6 @@ fn main() {
         if answers.number() == 0 {
             let used = answers.number();
             let request = [answers.frame(), answers.frame()].concat();
-            // The original's limit also counts what comes with the head: bytes behind the request, and chunks with their sizes.
-            // So the same request passes or not by how it is cut. It passes if it comes in single bytes and nothing follows it.
-            if matches!(found, Err(HttpReadError::PayloadTooLarge)) {
-                let single: Vec<&[u8]> = bytes[..used].chunks(1).collect();
-                let alone = original(&single, *most).0;
-                assert!(alone.as_ref().is_ok_and(|it| it.as_bytes() == request), "{used} bytes alone, most {most}: {shown:?}: {alone:?}");
-                limits += 1;
-                continue;
-            }
             assert!(found.as_ref().is_ok_and(|it| it.as_bytes() == request), "most {most}: {shown:?}: {found:?} and not {:?}", String::from_utf8_lossy(&request));
             assert!(ours == told, "told {told} and {ours}: {shown:?}");
             same += 1;
@@ -250,7 +241,7 @@ fn main() {
         }
     }
     answers.end();
-    println!("{count} requests: {same} the same, {both_refuse} refused by both, {limits} refused by the original only for how they were cut");
+    println!("{count} requests: {same} the same, {both_refuse} refused by both");
     let more: Vec<String> = WHYS.iter().zip(stricter).filter(|it| it.1 > 0).map(|it| format!("{} {}", it.0, it.1)).collect();
     println!("refused on purpose: {}", more.join(", "));
 }
