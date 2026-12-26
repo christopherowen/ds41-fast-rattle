@@ -209,6 +209,30 @@ impl Drafter {
         self.window.forget(slot, from);
         Ok(())
     }
+
+    /// Stages keys for a speculative verify pass before acceptance is known (`stage_dspark_seed`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, slots: &mut Slots, pass: &Pass, rows: &mut Rows,
+        attention: &Attention, work: &Work,
+    ) -> Result<()> {
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        self.window.stage(&mut tools, slots, pass)?;
+        self.window.has_staged(rows_of(work).map(|row| row.position));
+        Ok(())
+    }
+
+    /// Commits accepted rows from the last speculative pass into the drafter's 128-row window (`Order::Cut`).
+    pub fn take_rows_for_world(
+        &mut self, on: On<'_>, slots: &mut Slots, rows: &[(u32, u32, u32, u32)],
+    ) -> Result<()> {
+        check!(rows.iter().all(|&(slot, ..)| (slot as usize) < SLOTS), "there is no such slot");
+        let rows = rows.iter().flat_map(|&(slot, first, from, count)| {
+            (0..count).map(move |at| (Row { slot, position: from + at }, first + at))
+        });
+        self.window.take(on, slots, rows)
+    }
 }
 
 /// `Order::Draft`. `draft_dspark_block`.
