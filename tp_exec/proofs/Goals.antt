@@ -105,6 +105,32 @@ pub verify_batch_gated_greedy-returns-clause-rollback_zero : goal.verify_batch_g
 verify_batch_gated_greedy-returns-clause-rollback_zero it is_fault =
     it.verify_greedy.ensures.rollback_zero is_fault
 
+pub sam_chain_total_k-returns-clause-bounded_total_out : goal.sam_chain_total_k-returns-clause-bounded_total_out-goal
+sam_chain_total_k-returns-clause-bounded_total_out it = omega
+
+pub sam_chain_total_k-returns-clause-high_batch_neural_only : goal.sam_chain_total_k-returns-clause-high_batch_neural_only-goal
+sam_chain_total_k-returns-clause-high_batch_neural_only it gt = omega only gt
+
+pub sam_chain_total_k-returns-clause-high_cold_neural_only : goal.sam_chain_total_k-returns-clause-high_cold_neural_only-goal
+sam_chain_total_k-returns-clause-high_cold_neural_only it gt = omega only gt
+
+pub sam_chain_total_k-returns-clause-bounded_extra : goal.sam_chain_total_k-returns-clause-bounded_extra-goal
+sam_chain_total_k-returns-clause-bounded_extra it = omega
+
+pub verify_sam_chained_greedy-returns-clause-high_batch_neural_only : goal.verify_sam_chained_greedy-returns-clause-high_batch_neural_only-goal
+verify_sam_chained_greedy-returns-clause-high_batch_neural_only it gt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let live_eq = it.sam_chain_total_k.ensures.high_batch_neural_only gt in
+    omega only (acc_le, live_eq)
+
+pub verify_sam_chained_greedy-returns-clause-exact_k0 : goal.verify_sam_chained_greedy-returns-clause-exact_k0-goal
+verify_sam_chained_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_sam_chained_greedy-returns-clause-rollback_zero : goal.verify_sam_chained_greedy-returns-clause-rollback_zero-goal
+verify_sam_chained_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
 pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
 ced_tail_rows-returns-clause-monotone it next le = omega only le
 

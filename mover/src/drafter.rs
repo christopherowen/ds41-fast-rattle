@@ -547,6 +547,7 @@ pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts:
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
+    sam: mover_exec::sam::SamChainDrafter,
     governor: mover_exec::spec::DynamicKGovernor,
     depth_tracker: mover_exec::spec::SlotDraftDepthTracker,
     dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
@@ -563,6 +564,7 @@ impl PldSpecController {
         Ok(Self {
             world,
             pld: mover_exec::spec::PldPlanner::new(world),
+            sam: mover_exec::sam::SamChainDrafter::new(),
             governor: mover_exec::spec::DynamicKGovernor::new(cfg),
             depth_tracker: mover_exec::spec::SlotDraftDepthTracker::new(),
             dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
@@ -591,14 +593,29 @@ impl PldSpecController {
         self.depth_tracker.reset();
     }
 
-    /// Feeds prompt or newly committed tokens into the lockstep PLD n-gram table.
+    /// Feeds prompt or newly committed tokens into the lockstep PLD & SAM indices.
     pub fn append_tokens(&mut self, tokens: &[u32]) {
         self.pld.append_slice(tokens);
+        self.sam.append_slice(tokens);
     }
 
-    /// Truncates the PLD history on slot rollback so zero rejected speculative tokens leak.
+    /// Truncates the PLD & SAM history on slot rollback so zero rejected speculative tokens leak.
     pub fn truncate_to(&mut self, len: usize) {
         self.pld.truncate_to(len);
+        self.sam.truncate_to(len);
+    }
+
+    /// Read-only post-DSpark SAM tail chaining (`DS41_SAM_CHAIN=1`, `sam_chain_max=4`, `sam_chain_max_b=2`):
+    /// appends up to 4 free suffix continuation tokens onto pruned DSpark drafts using the committed
+    /// `SuffixAutomaton` + `SkeletonSam` without mutating any state or running extra GPU draft passes.
+    pub fn chain_sam_after_dspark(
+        &self,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        self.sam
+            .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
     }
 
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
@@ -674,7 +691,90 @@ impl PldSpecController {
         if room == 0 {
             return Vec::new();
         }
+        let sam_toks = self.sam.propose_standalone(room as usize);
+        if !sam_toks.is_empty() {
+            return sam_toks;
+        }
         self.pld.propose(room).tokens
+    }
+
+    /// Proposes a zero-extra-draft-pass 2-branch `c1_tree` (`SpecTree`) using DSpark's already-computed
+    /// 2nd-best candidate (`Drafts::other`) at the first uncertain depth (`p1 <= 0.80`, `p2 >= 0.15`),
+    /// optionally extended to `1..=3` tokens via read-only `SamChainDrafter`, and gated by pure-integer
+    /// Q16 throughput economics (`plan_spec_tree_q16`).
+    pub fn propose_c1_tree_alt(
+        &self,
+        raw_drafts: &Drafts,
+        pruned_primary: &[u32],
+        telemetry: mover_exec::PagingTelemetry,
+        max_total_rows: usize,
+    ) -> Result<Option<(mover_exec::tree::SpecTree, mover_exec::tree::SpecTreePlanDecision)>> {
+        if pruned_primary.is_empty() || 1 + pruned_primary.len() + 1 > max_total_rows {
+            return Ok(None);
+        }
+        let to_q16 = |bits: u32| -> u32 {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                0
+            }
+        };
+        let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        for idx in 0..pruned_primary.len() {
+            let q16 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(45_875);
+            primary_confs_q16.push(q16);
+        }
+        // Find the first uncertain depth where DSpark's 2nd-best token is competitive.
+        let mut best_fork: Option<(usize, u32, u32)> = None;
+        for fork_at in 0..pruned_primary.len() {
+            let p1 = primary_confs_q16[fork_at];
+            if p1 > 52_429 {
+                continue; // primary already > 0.80 confidence
+            }
+            let Some(second) = raw_drafts.other.get(2 * fork_at) else {
+                continue;
+            };
+            let Some(alt0) = second.token else {
+                continue;
+            };
+            if alt0 == pruned_primary[fork_at] {
+                continue;
+            }
+            let p2 = to_q16(second.chance);
+            if p2 >= 9_830 {
+                best_fork = Some((fork_at, alt0, p2));
+                break;
+            }
+        }
+        let Some((fork_at, alt0, p2_q16)) = best_fork else {
+            return Ok(None);
+        };
+        let alt_room = (max_total_rows.saturating_sub(1 + pruned_primary.len())).min(crate::branches::BRANCH as usize);
+        if alt_room == 0 {
+            return Ok(None);
+        }
+        let mut alt_tokens = vec![alt0];
+        let mut alt_confs_q16 = vec![p2_q16];
+        if alt_room > 1 {
+            // Walk read-only SAM along `[...history, primary[..fork_at], alt0]` for up to 2 free alt tokens.
+            let mut prefix = Vec::with_capacity(fork_at + 1);
+            prefix.extend_from_slice(&pruned_primary[..fork_at]);
+            prefix.push(alt0);
+            let max_total = (prefix.len() + alt_room - 1) as u32;
+            let ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+            for tok in ext.into_iter().take(alt_room - 1) {
+                alt_tokens.push(tok);
+                alt_confs_q16.push(42_598); // conservative 0.65 continuation prior
+            }
+        }
+        let (tree, decision) =
+            self.plan_tree(pruned_primary, &primary_confs_q16, fork_at, &alt_tokens, &alt_confs_q16, telemetry)?;
+        if decision.use_fork && tree.has_fork() && tree.alt.len() <= crate::branches::BRANCH as usize {
+            Ok(Some((tree, decision)))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Plans a compact 2-branch speculative tree (`SpecTree`) using pure integer Q16 throughput
@@ -733,6 +833,7 @@ impl PldSpecController {
         self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
         self.pld.append_slice(&outcome.emitted);
+        self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
     }
 
@@ -752,6 +853,7 @@ impl PldSpecController {
         self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
         self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
         outcome
     }
 }
