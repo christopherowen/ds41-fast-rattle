@@ -3412,6 +3412,16 @@ impl PagedResident {
         self.experts.few.timeline.mark(on.stream, layer, phase);
     }
 
+    /// A sequential non-final CED chunk stops at L19. There is no L20
+    /// MoE call to flush its last seed before the next pass resets staging.
+    pub(crate) fn finish_encoder_chunk(&mut self, on: On<'_>) -> Result<()> {
+        let few = &mut self.experts.few;
+        if few.tp2_prefill && !few.paired_prefill && few.pending_seed.is_some() {
+            few.flush_pending_seed(on.stream)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn report_prefill(&mut self) {
         let few = &mut self.experts.few;
         few.timeline.report(self.weights.rank, few.paired_prefill, few.pass_index);

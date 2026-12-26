@@ -1194,6 +1194,7 @@ impl PagedPrefill {
         }
 
         if halves.len() == TRIMS {
+            resident.finish_encoder_chunk(on)?;
             let weights = resident.weights();
             let before = halves[TRIMS - 1];
             let own = before.from..before.end;
