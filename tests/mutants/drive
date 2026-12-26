@@ -599,3 +599,11 @@ Next::Rest(drive) } else { out(drive, row, Sent::Map) }
         Order::Map { .. } => Sent::Map,
 =>
         Order::Map { .. } => Sent::Plain,
+----
+    stepper.engine().memory().active().len() > 0
+=>
+    stepper.engine().memory().active().len() < 65
+----
+    if !runs_any(&stepper) {
+=>
+    if !runs_any(&stepper) && stage.masked.len() > 0 {

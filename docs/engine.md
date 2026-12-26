@@ -275,10 +275,14 @@ remembered, and that `stage` agrees with it, whatever the driver is doing:
 | The pass of a turn with branches (`Tries`) | The `Fork` waits, or it has gone out, and the `Run` behind it has the same branches |
 | The question for the experts (`Asks`) | All passes of the turn have run, and nothing but this question comes before the turn ends |
 
+While a slot has a request, something can always run. A planned turn has a part for somebody, a chunk that has stopped is still
+there, and a turn with passes left has a next one (`Has_more` in `drive/specs/More.antt`, `ghost more` in `Drive`). The driver
+once had a message for the other case, that requests were left and nothing could run. No such message is needed any more.
+
 What it doesn't say:
 
-- That the driver never stops with an error. If `stage` doesn't take an order, the engine ends. The theorem is about the orders
-  that it takes.
+- That the driver never stops with an error. Two are left. If `stage` doesn't take an order, the engine ends, and the theorem is
+  about the orders that it takes. If the mover's answer doesn't fit its order, the engine ends too.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
