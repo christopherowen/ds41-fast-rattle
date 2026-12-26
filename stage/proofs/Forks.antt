@@ -1,0 +1,79 @@
+-- What `may_fork` allows, `give` takes.
+
+from RattleGenerated.Prelude use ThisTarget, cond
+mod Forks {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+use Rattle.stage.crate.needs {𝓁} as goal
+from Rattle.orders.types use Branch
+from Rattle.stage.specs use
+    begin_fork, fork, fresh, give, is_half, known_of, lesser, may_begin, may_fork, may_split, may_split_all, nobody, put, split, unless, used
+from Rattle.stage.types use Forked, Known, Stage
+from native.List use length, length-set
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+both : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true more = (refl, more)
+both false never = absurd (grind only never)
+
+-- A branch says nothing of the slots of the others.
+alike : (slot most : ℕ) (branches : List Branch) (a b : Stage) → length a.slots ≡ length b.slots → a.half ≡ b.half
+    → may_split_all slot most branches a ≡ may_split_all slot most branches b
+alike _ _ [] _ _ _ _ = refl
+alike slot most (one ∷ rest) a b long half =
+    let first : may_split slot most one a ≡ may_split slot most one b = rw (long, half) refl in
+    rw (first, alike slot 1 rest a b long half) refl
+
+put-half : (slot : ℕ) (known : Known) (stage : Stage) → is_half stage.half slot ≡ false → (put slot known stage).half ≡ stage.half
+put-half slot known stage isnt = grind only (isnt, put)
+
+isnt-half : (slot most : ℕ) (one : Branch) (stage : Stage) → may_split slot most one stage ≡ true → is_half stage.half one.slot ≡ false
+isnt-half slot most one stage may = grind only (may, may_split)
+
+splits : (slot base last most : ℕ) (branches : List Branch) (stage : Stage) → may_split_all slot most branches stage ≡ true
+    → (next : Stage) × (split slot base last most branches (some stage) ≡ some next)
+splits _ _ _ _ [] stage _ = (stage, refl)
+splits slot base last most (one ∷ rest) stage may =
+    let (fits, more) = both (may_split slot most one stage) may in
+    let known : Known = record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); } in
+    let next = put one.slot known stage in
+    let same = alike slot 1 rest next stage (length-set stage.slots one.slot known)
+        (put-half one.slot known stage (isnt-half slot most one stage fits)) in
+    let (last_one, goes) = splits slot base last 1 rest next (same ∙ more) in
+    (last_one, ap (λ may. split slot base last 1 rest (cond may (some next) none)) fits ∙ goes)
+
+all-so : (a b : Bool) {c : Bool} → a ≡ true → b ≡ true → c ≡ true → (a && (b && c)) ≡ true
+all-so true true _ _ is = is
+all-so false _ never _ _ = absurd (grind only never)
+all-so true false _ never _ = absurd (grind only never)
+
+no-fork : (forked : Option Forked) → nobody forked ≡ true → forked ≡ none
+no-fork none _ = refl
+no-fork (some _) never = absurd (grind only never)
+
+forks : (slot base : ℕ) (branches : List Branch) (stage : Stage) → may_fork slot base branches stage ≡ true
+    → (next : Stage) × (fork slot base branches stage ≡ some next)
+forks slot base branches stage may =
+    let (free, more) = both (nobody stage.forked) may in
+    let (begins, all) = both (may_begin slot base (length branches) stage) more in
+    let last = lesser 16 (known_of stage slot).last in
+    let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
+    let (next, goes) = splits slot base last 3 branches stage all in
+    (record next { forked = some forked },
+      ap (λ now. unless now (cond (may_begin slot base (length branches) stage)
+          (begin_fork forked (split slot base last 3 branches (some stage))) none)) (no-fork stage.forked free)
+        ∙ ap (λ may. cond may (begin_fork forked (split slot base last 3 branches (some stage))) none) begins
+        ∙ ap (begin_fork forked) goes)
+
+pub impl-Stage-may_fork-returns-clause-goes : goal.impl-Stage-may_fork-returns-clause-goes-goal
+impl-Stage-may_fork-returns-clause-goes it so =
+    let (slot, base, branches, stage) : ℕ × ℕ × List Branch × Stage = (it.args.slot, it.args.base, it.args.branches.now, it.args.self.now) in
+    let all : may_split_all slot 3 branches stage ≡ true = grind (it.loop-one.invariant, it.next.ensures, it.in-None.is) in
+    forks it.args.slot it.args.base it.args.branches.now (used it.args.self.now)
+      (all-so (nobody stage.forked) (may_begin slot base (length branches) stage) {c = may_split_all slot 3 branches (used stage)}
+        (grind (it.is_some.ensures, it.if-is_some.is))
+        (subst (λ count. may_begin slot base count stage ≡ true) it.len.ensures.value
+          (sym it.may_begin.ensures.value ∙ grind only it.if-not-may_begin.is))
+        (alike slot 3 branches (used stage) stage refl refl ∙ all))

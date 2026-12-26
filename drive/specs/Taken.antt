@@ -1,34 +1,45 @@
 -- `stage` and `shown` take the order that goes out next. For some orders that isn't proved yet (`Unsure` in
 -- `begin/specs/Settled.antt`). Start at `Taken_so`.
 
-from Prim.Native.Nat use ◌<◌
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Settled use Gets_out
 from Rattle.drive.types use Doing, Sent
 from Rattle.orders.types use Order
-from Rattle.shown.specs use no_shares, only
+use Rattle.shown.specs as shown-specs
 from Rattle.shown.types use Shown
+from Rattle.stage.specs use known_of
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use ⊤
-from std.Bool use true
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
--- The mover doesn't draft for a slot that has a picture to come.
-abbrev pub Shows : Order → Shown → Type 0
-Shows (Order.Draft _ slots) shown = no_shares (only (λ one. one.slot) slots) shown.places ≡ true
-Shows _ _ = ⊤
+-- These say nothing about the texts of the slots, so `World` has nothing of them.
+abbrev pub About_pictures : Order → Type 0
+About_pictures (Order.Look _ _ _ _) = ⊤
+About_pictures (Order.Place _ _ _) = ⊤
+About_pictures (Order.Discard _) = ⊤
+About_pictures _ = ⊥
+
+-- How many tokens the slot of a `Place` has.
+abbrev pub length_for : Order → Stage → ℕ
+length_for (Order.Place slot _ _) stage = (known_of stage slot).length
+length_for _ _ = 0
+
+abbrev pub Shows : Order → Stage → Shown → Type 0
+Shows order stage shown = (next : Shown) × (shown-specs.give order (length_for order stage) shown ≡ some next)
 
 abbrev pub Both_take : Order → Stage → Shown → Type 0
-Both_take order stage shown = Gets_out order stage × Shows order shown
+Both_take order stage shown = Gets_out order stage × Shows order stage shown
 
--- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, but no order waits
--- like this then.
+-- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, and that to a
+-- `Look` may change `shown`, but no order waits like this then.
 abbrev pub If_held : Stage → Shown → (held : Option Order) → Type 0
 If_held _ _ none = ⊤
 If_held stage shown (some order) = Both_take order stage shown
 
 abbrev pub Held_taken : Sent → Stage → Shown → (held : Option Order) → Type 0
 Held_taken Sent.Map _ _ held = held ≡ none
+Held_taken (Sent.Look _) _ _ held = held ≡ none
 Held_taken _ stage shown held = If_held stage shown held
 
 -- The mover only knows which experts a turn had while that is the last thing it did.

@@ -206,7 +206,8 @@ a copy or a grammar, and at most one at a time. `guesses` chooses it, `Running::
 `drive` runs the pass:
 
 1. `Draft`, and `heard`. If `follow` has an order, it goes to the mover right after that, before any other pass: `stage`
-   allows `Follow` only as long as the last `Draft` still stands.
+   allows `Follow` only as long as the last `Draft` still stands. `Books::follow` asks it, and if it says no, the plan stays
+   as it is.
 2. If a branch is wanted and all slots without a request still have what one left, the one that has waited longest is
    given up (`make_room`). ds41-fast does the same with at most two requests (2839 to 2866), but before it knows if there
    will be a branch.
@@ -214,7 +215,8 @@ a copy or a grammar, and at most one at a time. `guesses` chooses it, `Running::
    to `Running::branch`. It gives a fork, or none if there is no slot or page. Nothing has to be given back later.
 4. `Fork` with the slot, where its rows begin, and the branch. The pages that `Fork::copies` names are copied before the
    pass, as those of any other pass. Then `Run`, with the part of the fork behind the slot's own. A pass with a branch
-   isn't cut into pieces. The branch's tokens are drawn like those of its slot.
+   isn't cut into pieces. The branch's tokens are drawn like those of its slot. If `stage` or `shown` wouldn't take the
+   `Fork`, for instance since a picture is still to come in that slot, the pass has no branch (`branch_off`).
 5. For any slot that writes alone at a temperature above 0, `Experts`, before anything else runs. They are what `routes`
    learns from.
 6. `Running::take_branched` in place of `take`, with the tokens of the slot's rows and of the branch. It says if it won.

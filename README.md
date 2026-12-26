@@ -358,13 +358,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 77 of 77 | |
 | `share` | 32 of 32 | |
 | `forwards` | 44 of 44 | |
-| `drive` | 144 of 144 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else. Seven are about what is on its way: the driver waits for another answer than comes, or sends an order that can't come there. Two begin a turn though no slot has a request. Seven let the driver and `stage` differ about which slabs have memory, or name the wrong ones in an order. Five ask for a first token, for drafts or for the experts, when `stage` or `shown` wouldn't allow it. One puts an order in the queue that may not wait |
+| `drive` | 153 of 153 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else. Seven are about what is on its way: the driver waits for another answer than comes, or sends an order that can't come there. Two begin a turn though no slot has a request. Seven let the driver and `stage` differ about which slabs have memory, or name the wrong ones in an order. Five ask for a first token, for drafts or for the experts, when `stage` or `shown` wouldn't allow it. Seven do the same for branches and pictures, and one has a request that can't get its pictures ask forever. Two put an order in the queue that may not wait |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 107 of 107 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 14 of 14 | |
 | `lead` | 29 of 29 | |
-| `stage` | 82 of 82 | |
+| `stage` | 84 of 84 | |
 | `orders` | 72 of 72 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 29 of 29 | |

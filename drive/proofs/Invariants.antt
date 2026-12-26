@@ -1,8 +1,8 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
-from Rattle.drive.types use Sent
+from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts
@@ -20,6 +20,7 @@ from Rattle.begin.specs.Mover use World
 from Rattle.drive.specs.Fitting use Empties
 from Rattle.drive.specs.Matches use Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.specs.Memory use Same_slabs, Then_waits, mapped_in
+from Rattle.shown.specs use has_picture, has_place
 from Rattle.slabs.specs use Each_turns, turned
 from Rattle.serve.types use Engine
 from Rattle.drive.specs.Follows use Follows
@@ -29,6 +30,7 @@ from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use cond, false, true, ⊤
 from native.Bool use eqb
 from native.List use get_or, length
+from std.Bool use false
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 
@@ -237,7 +239,10 @@ abbrev pub pictures-impl-Album-bytes {𝓁} : given.pictures-impl-Album-bytes-gi
 pictures-impl-Album-bytes = record { loop-one = λ now. ⊤; }
 
 abbrev pub pictures-impl-Album-oldest {𝓁} : given.pictures-impl-Album-oldest-given {𝓁, _}
-pictures-impl-Album-oldest = record { loop-one = λ now. ⊤; }
+pictures-impl-Album-oldest = record {
+  loop-one = λ now. (one : Held) → now.found ≡ Some one
+      → (has_picture one.number now.shown.now.pictures ≡ true) × (has_place one.number now.shown.now.places ≡ false);
+}
 
 abbrev pub pictures-impl-Album-drop {𝓁} : given.pictures-impl-Album-drop-given {𝓁, _}
 pictures-impl-Album-drop = record {

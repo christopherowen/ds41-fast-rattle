@@ -666,6 +666,9 @@ abbrev pub Can_wait : Order → Type 0
 Can_wait (Order.Draft _ _) = ⊥
 Can_wait (Order.Fork _ _ _) = ⊥
 Can_wait (Order.Follow _ _ _) = ⊥
+Can_wait (Order.Look _ _ _ _) = ⊥
+Can_wait (Order.Place _ _ _) = ⊥
+Can_wait (Order.Discard _) = ⊥
 Can_wait Order.Experts = ⊥
 Can_wait (Order.Load _ _ _ _ _ _) = ⊥
 Can_wait (Order.Run _ _ _) = ⊥

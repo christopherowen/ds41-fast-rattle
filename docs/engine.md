@@ -282,12 +282,13 @@ once had a message for the other case, that requests were left and nothing could
 What it doesn't say:
 
 - That the driver never stops with an error. Two are left. If `stage` doesn't take an order, the engine ends, and the theorem is
-  about the orders that it takes. It always takes all that are for memory (see "The memory of the pages"), for checkpoints
-  and for prompts that begin or go on, the masks, the choice of a first token, the drafter's work, and the question for the
-  experts (`ensures takes` of `tell`). For the drafter's work `shown`, which knows the pictures, has to agree too, so the driver
-  asks both before it has a slot draft (`writer` in `drive/src/writing.rt`). For the others that isn't proved yet, and `Unsure`
-  in `begin/specs/Settled.antt` has their list. For a `Run` it isn't either. If the mover's answer doesn't fit its order, the
-  engine ends as well.
+  about the orders that it takes. It always takes all but two that aren't a `Run`, and so does `shown`, which knows the pictures
+  (`ensures takes` of `tell`). For memory, checkpoints, prompts that begin or go on, masks, the choice of a first token and the
+  question for the experts, that follows from what the driver remembers. For drafts, branches and pictures the driver asks both
+  first, and there is always a way on if one says no: the slot doesn't draft, the drafter's plan stays as it is, the pass has no
+  branch, or the request with the picture ends. The two that are left are `Join` and `Shorten` (`Unsure` in
+  `begin/specs/Settled.antt`). For a `Run` it isn't proved either. If the mover's answer doesn't fit its order, the engine ends
+  as well.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
@@ -365,7 +366,8 @@ A request with images goes through these steps on rank 0, and all others go on m
 4. When a request has all of its pictures, the prompt is finished with their real sizes, and `Drive::enter` takes it. It
    refuses a prompt whose rows for images aren't exactly those of its pictures.
 5. Before the first chunk that shows a picture, `drive` sends `Look`, unless the ranks still have that picture from another
-   request, and `Place`.
+   request, and `Place`. If there is no room for the picture, or `stage` or `shown` wouldn't take the order, this request ends
+   and the others go on (`Album::next`).
 
 It is proved for steps 3 and 4 that every request gets the pictures of its own files, all of them, in the order in which it
 shows them, whoever else comes, leaves or waits meanwhile (`looks/specs/Queue.antt`). Every byte of a file goes to

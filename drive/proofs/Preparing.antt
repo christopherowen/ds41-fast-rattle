@@ -10,23 +10,20 @@ from Rattle.serve.specs use backing_of
 from Rattle.slabs.specs use Each_turns
 from RattleGenerated.Prelude use ThisTarget
 mod Preparing {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Agrees use Agrees
-from Rattle.begin.specs.Lemmas.Told use neutral-waits, told-both, told-neutral, told-none
+from Rattle.begin.specs.Lemmas.Told use told-both, told-neutral, told-none
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use All_neutral, Told
 from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, nothing-counted, nothing-said, tidy-matches
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
-from Rattle.drive.crate.proofs.Slabs use alike-all, slabs-match
+from Rattle.drive.crate.proofs.Slabs use slabs-match
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Fitting use Empties, Makes_right
 from Rattle.drive.specs.Follows use Follows
-from Rattle.drive.specs use Whole, unmaps
+from Rattle.drive.specs use unmaps
 from Rattle.drive.specs.Matches use Counted, Matches, Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.types use books-Books as Books
-from Rattle.guesses.specs use Right
-from Rattle.orders.specs use All_wait
-from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order
 from Rattle.serve.types use Engine
 from Rattle.stage.types use Stage
@@ -151,81 +148,44 @@ pub books-impl-Books-prepare-loop-self-2-preserved : goal.books-impl-Books-prepa
 books-impl-Books-prepare-loop-self-2-preserved it =
     let (_, _, _, size, knows, settings, says, slabs) = it.loop-self-2.invariant in
     let looked = it.pictures.ensures.same in
-    let now : Now it.match-pictures.self it.match-pictures.stepper = elim it.match-pictures.branch [
-      | inl way ↦
-          let order = way.in-Order.field-0 in
-          let pushed : Books = record it.borrow-pictures.new { orders = way.borrow-push.new; } in
-          let pushes : Says before pushed it.loop-self-2.stepper.inner it.loop-self-2.stepper.inner =
-            neutral-said before pushed [ order ]
-              (way.push.ensures.value ∙ ap (λ (books : Books). books.orders ++ [ order ]) looked)
-              (it.pictures.ensures.neutral order way.in-Order.is, _) (ap (λ (books : Books). books.pasts) looked)
-              (alike-all, refl) in
-          subst (λ books. Now books it.match-pictures.stepper) (sym way.self-is)
-            (subst (Now pushed) (sym way.stepper-is)
-              ( size ∙ sym (ap (λ (books : Books). books.settings.slots) looked)
-              , subst (λ others. Follows others it.loop-self-2.stepper.inner.engine)
-                  (sym (ap (λ (books : Books). books.others) looked)) knows
-              , ap (λ (books : Books). books.settings) looked ∙ settings
-              , agreed-then stage old before pushed says pushes
-              , λ mapped none. inl (none-same before pushed mapped
-                  (one-more before pushed order (way.push.ensures.value ∙ ap (λ (books : Books). books.orders ++ [ order ]) looked)
-                    (it.pictures.ensures.plain order way.in-Order.is) (ap (λ (books : Books). books.mapping) looked) refl)
-                  (nothing_waits mapped none)) ))
-      | inr way ↦
-          let none : it.borrow-pictures.new.orders ≡ [] =
-            ap (λ (books : Books). books.orders) looked ∙ grind (it.len-3.ensures.value, it.if-len-eq0.is) in
-          let shown : Says_agreed stage old it.borrow-pictures.new it.args.stepper.old.inner it.loop-self-2.stepper.inner =
-            agreed-then stage old before it.borrow-pictures.new says
-              (nothing-said before it.borrow-pictures.new (ap (λ (books : Books). books.orders) looked)
-                (ap (λ (books : Books). books.pasts) looked) refl) in
-          let ended = way.borrow-end_one-in-Refuse.new in
-          let kept = way.end_one-in-Refuse.ensures.same ∙ ap (λ (books : Books). books.settings) looked ∙ settings in
-          let end_none : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
-              → None_waits ended.mapping (mapped_in way.borrow-end_one-in-Refuse-2.new.inner.engine) mapped ended.orders =
-            λ mapped none. none-same it.borrow-pictures.new ended mapped way.end_one-in-Refuse.ensures.slabs
-              (none-same before it.borrow-pictures.new mapped same_books (nothing_waits mapped none)) in
-          let ends = agreed-again stage old it.borrow-pictures.new ended shown none way.end_one-in-Refuse.ensures.says in
-          subst (λ books. Now books it.match-pictures.stepper) (sym way.self-is)
-            (subst (Now way.if-len-eq0-in-Refuse.self) (sym way.stepper-is) (elim way.if-len-eq0-in-Refuse.branch [
-              | inl then ↦
-                  let gone_on = then.borrow-go_on-then-len-eq0-2.new in
-                  let admitted = then.borrow-admit-then-len-eq0-2.new in
-                  subst (λ books. Now books way.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
-                    (subst (Now admitted) (sym then.stepper-is)
-                      ( then.admit-then-len-eq0.ensures.size
-                      , then.admit-then-len-eq0.ensures.knows
-                      , then.admit-then-len-eq0.ensures.same ∙ then.go_on-then-len-eq0.ensures.same ∙ kept
-                      , agreed-then stage old gone_on admitted
-                          (agreed-then stage old ended gone_on ends then.go_on-then-len-eq0.ensures.says)
-                          then.admit-then-len-eq0.ensures.says
-                      , λ mapped none. may-waits ended admitted
-                          (same-may ended gone_on admitted then.go_on-then-len-eq0.ensures.slabs then.admit-then-len-eq0.ensures.slabs)
-                          mapped (end_none mapped none) ))
-              | inr then ↦
-                  subst (λ books. Now books way.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
-                    (subst (Now ended) (sym then.stepper-is)
-                      (way.end_one-in-Refuse.ensures.size, way.end_one-in-Refuse.ensures.knows, kept, ends,
-                        λ mapped none. inl (end_none mapped none)))
-            ]))
+    let none : it.borrow-pictures.new.orders ≡ [] =
+      ap (λ (books : Books). books.orders) looked ∙ grind (it.len-3.ensures.value, it.if-len-eq0.is) in
+    let shown : Says_agreed stage old it.borrow-pictures.new it.args.stepper.old.inner it.loop-self-2.stepper.inner =
+      agreed-then stage old before it.borrow-pictures.new says
+        (nothing-said before it.borrow-pictures.new (ap (λ (books : Books). books.orders) looked)
+          (ap (λ (books : Books). books.pasts) looked) refl) in
+    let ended = it.borrow-end_one-in-Refuse.new in
+    let kept = it.end_one-in-Refuse.ensures.same ∙ ap (λ (books : Books). books.settings) looked ∙ settings in
+    let end_none : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
+        → None_waits ended.mapping (mapped_in it.borrow-end_one-in-Refuse-2.new.inner.engine) mapped ended.orders =
+      λ mapped none. none-same it.borrow-pictures.new ended mapped it.end_one-in-Refuse.ensures.slabs
+        (none-same before it.borrow-pictures.new mapped same_books (nothing_waits mapped none)) in
+    let ends = agreed-again stage old it.borrow-pictures.new ended shown none it.end_one-in-Refuse.ensures.says in
+    let now : Now it.if-len-eq0-in-Refuse.self it.if-len-eq0-in-Refuse.stepper = elim it.if-len-eq0-in-Refuse.branch [
+      | inl then ↦
+          let gone_on = then.borrow-go_on-then-len-eq0-2.new in
+          let admitted = then.borrow-admit-then-len-eq0-2.new in
+          subst (λ books. Now books it.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
+            (subst (Now admitted) (sym then.stepper-is)
+              ( then.admit-then-len-eq0.ensures.size
+              , then.admit-then-len-eq0.ensures.knows
+              , then.admit-then-len-eq0.ensures.same ∙ then.go_on-then-len-eq0.ensures.same ∙ kept
+              , agreed-then stage old gone_on admitted
+                  (agreed-then stage old ended gone_on ends then.go_on-then-len-eq0.ensures.says)
+                  then.admit-then-len-eq0.ensures.says
+              , λ mapped none. may-waits ended admitted
+                  (same-may ended gone_on admitted then.go_on-then-len-eq0.ensures.slabs then.admit-then-len-eq0.ensures.slabs)
+                  mapped (end_none mapped none) ))
+      | inr then ↦
+          subst (λ books. Now books it.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
+            (subst (Now ended) (sym then.stepper-is)
+              (it.end_one-in-Refuse.ensures.size, it.end_one-in-Refuse.ensures.knows, kept, ends,
+                λ mapped none. inl (end_none mapped none)))
     ] in
-    (keeps.0, keeps.1, keeps.2, now.0, now.1, now.2, now.3, now.4)
+    let whole = it.ranges-if-len-eq0-in-Refuse.self-invariant in
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some,
+      now.0, now.1, now.2, now.3, now.4)
   where
-    Keeps : Books → Type 0
-    Keeps books = Whole books × Right books.guesses × (0 < books.settings.slab)
-
-    keeps : Keeps it.match-pictures.self
-    keeps = elim it.match-pictures.branch [
-      | inl way ↦
-          let whole = it.ranges-returned-self-4.self-invariant in
-          let order = way.in-Order.field-0 in
-          let waits = subst All_wait (sym way.push.ensures.value) (wait-in-both it.borrow-pictures.new.orders [ order ] whole.waits
-              (neutral-waits order (it.pictures.ensures.neutral order way.in-Order.is), tt)) in
-          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known, waits), whole.right, whole.some)
-      | inr way ↦
-          let whole = way.ranges-if-len-eq0-in-Refuse.self-invariant in
-          subst Keeps (sym way.self-is) ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some)
-    ]
-
     old : Books
     old = it.args.self.old
 

@@ -12,7 +12,7 @@
 ghost {
     from Rattle.shown.specs use
         all_shown, are_images, count_in, end_in, fits_part, fits_parts, forget_all, forgotten, give, has_picture, has_place,
-        looked, no_places, no_shares, only, placed, ran_part, rows_in, rows_of, run, shows, thrown, without
+        looked, may_place, no_places, no_shares, only, placed, ran_part, rows_in, rows_of, run, shows, thrown, without
 };
 ghost { from native.List use drop, length, take };
 ghost { from std.List use [] };
@@ -249,19 +249,27 @@ impl Shown {
     fn place(self, slot: u32, from: u32, number: u32, length: u32) -> Option<Shown>
         ensures { result ≡ placed slot from number length self }
     {
-        let rows = self.rows_of(number);
-        if !self.has(number) || rows > MOST_PLACED {
+        if !self.may_place(slot, from, number, length) {
             return None;
         }
-        let end = from as u64 + rows;
-        let fits = end <= LONGEST as u64 && end > length as u64 && self.end(slot) <= from as u64
-            && self.count(slot) < MOST_PLACES && self.have_at_most(slot, MOST_PLACED - rows);
-        if !fits {
-            return None;
-        }
+        let end = from as u64 + self.rows_of(number);
         let mut this = self;
         this.places.push(Place { slot, from: from as u64, end, number });
         Some(this)
+    }
+
+    /// Whether `Place` is allowed now. `length` is how many tokens the slot has.
+    #[total]
+    pub fn may_place(&self, slot: u32, from: u32, number: u32, length: u32) -> bool
+        ensures { result ≡ may_place slot from number length self.now }
+    {
+        let rows = self.rows_of(number);
+        if !self.has(number) || rows > MOST_PLACED {
+            return false;
+        }
+        let end = from as u64 + rows;
+        end <= LONGEST as u64 && end > length as u64 && self.end(slot) <= from as u64
+            && self.count(slot) < MOST_PLACES && self.have_at_most(slot, MOST_PLACED - rows)
     }
 
     /// The slot has so many tokens now. What ends there or before has run.
@@ -314,8 +322,9 @@ impl Shown {
         this
     }
 
+    /// Whether none of these slots has a picture to come.
     #[total]
-    fn no_branch(&self, branches: &[Branch]) -> bool
+    pub fn no_branch(&self, branches: &[Branch]) -> bool
         ensures { result ≡ no_shares (only (λ one. one.slot) branches.now) self.now.places }
     {
         for one in branches {

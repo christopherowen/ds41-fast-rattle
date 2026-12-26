@@ -17,7 +17,7 @@ ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
-ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so };
+ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so, length_for };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
 ghost { from Rattle.orders.specs use kind, may_end };
@@ -327,11 +327,13 @@ impl Drive {
         };
         let mut stepper = stepper;
         // The mover only answers this as long as its last order was `Draft`.
-        if let Some(order) = books.guesses.follow() {
+        if let Some(order) = books.follow(&stage) {
             return say(books, Doing::Rests(stepper), stage, shown, order);
         }
         if books.orders.len() == 0 {
-            books.prepare(&mut stepper, &stage, &shown);
+            if let Some(order) = books.prepare(&mut stepper, &stage, &shown) {
+                return say(books, Doing::Rests(stepper), stage, shown, order);
+            }
         }
         begin(books, stepper, stage, shown, times)
     }
@@ -518,8 +520,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
     let forks = books.branches(&run, rows.as_slice(), &stage, &shown);
     let flight = Flight::new(rows, shapes.as_slice());
-    if forks.len() > 0 && let [part] = run.parts() {
-        let order = branch_off(part, forks.as_slice());
+    if forks.len() > 0 && let [part] = run.parts() && let Some(order) = branch_off(part, forks.as_slice(), &stage, &shown) {
         return say(books, Doing::Tries(run, flight, forks), stage, shown, order);
     }
     // The end of a chunk that has stopped had its turn before the first piece.
@@ -582,6 +583,17 @@ fn words_of(drive: &Drive) -> usize
     }
 }
 
+/// How many tokens the slot of a `Place` has. `shown` has to know.
+#[total]
+fn length_for(order: &Order, stage: &Stage) -> u32
+    ensures { result ≡ length_for order.now stage.now }
+{
+    match order {
+        Order::Place { slot, .. } => stage.known(*slot).length,
+        _ => 0,
+    }
+}
+
 /// The mover gets the held order. Nothing if it wouldn't take it, which is never so but for those that are `Unsure`.
 #[total]
 fn tell(drive: Drive) -> Option<(Drive, Order)>
@@ -602,10 +614,7 @@ fn tell(drive: Drive) -> Option<(Drive, Order)>
 {
     let Drive { books, doing, stage, shown, sent: _, held } = drive;
     let order = held?;
-    let length = match &order {
-        Order::Place { slot, .. } => stage.known(*slot).length,
-        _ => 0,
-    };
+    let length = length_for(&order, &stage);
     let (stage, shown) = (stage.give(&order)?, shown.give(&order, length)?);
     Some((Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, order))
 }

@@ -83,8 +83,12 @@ impl-Drive-comes-returns-clause-all it =
       | inr (inr (inl way)) ↦ done way.try_out.result way.value-is way.try_out.ensures.all
       | inr (inr (inr (inl way))) ↦
           done way.say.result way.value-is (still_after way.say.result (also old.books.orders _) way.say.ensures.all)
-      | inr (inr (inr (inr way))) ↦
+      | inr (inr (inr (inr (inl way)))) ↦
           done way.say-in-Some.result way.value-is (still_after way.say-in-Some.result (also old.books.orders _) way.say-in-Some.ensures.all)
+      | inr (inr (inr (inr (inr way)))) ↦
+          done way.say-in-Some-2.result way.value-is
+            (subst (λ orders. Still_wait orders way.say-in-Some-2.result)
+              (sym (empty old.books.orders (sym way.len.ensures.value ∙ way.if-len-eq0.is))) (none_wait way.say-in-Some-2.result))
     ]
 
 -- `prepare` is only asked when no order waits.
@@ -149,8 +153,8 @@ begin-returns-in-Some-2-clause-all it =
         | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
       ]) it.guess.ensures.orders it.say-in-Some-2.ensures.all
 
-pub depart-returns-then-len-eq1-clause-all : goal.depart-returns-then-len-eq1-clause-all-goal
-depart-returns-then-len-eq1-clause-all it = still_after it.say.result (also it.args.books.orders _) it.say.ensures.all
-
 pub depart-returns-in-Some-clause-all : goal.depart-returns-in-Some-clause-all-goal
-depart-returns-in-Some-clause-all it = still_after it.say-in-Some.result (also it.args.books.orders _) it.say-in-Some.ensures.all
+depart-returns-in-Some-clause-all it = still_after it.say.result (also it.args.books.orders _) it.say.ensures.all
+
+pub depart-returns-in-Some-2-clause-all : goal.depart-returns-in-Some-2-clause-all-goal
+depart-returns-in-Some-2-clause-all it = still_after it.say-in-Some.result (also it.args.books.orders _) it.say-in-Some.ensures.all

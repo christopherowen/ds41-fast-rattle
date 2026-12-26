@@ -15,7 +15,10 @@ ghost {
 };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.drive.types use pictures-Step as Then };
+ghost { from Rattle.drive.specs.Taken use Shows };
+ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.gallery.specs use Ordered };
+ghost { from Rattle.shown.specs use has_picture, has_place };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 
@@ -26,6 +29,7 @@ use images::limits::{feature_bytes, MOST_HELD};
 use orders::{picture_fits, picture_rows, Order, VOCABULARY};
 use serve::{Engine, Part};
 use shown::{Place, Shown, IMAGE};
+use stage::Stage;
 use std::vec::Vec;
 
 /// A chunk with more rows runs with other kernels than one with fewer.
@@ -301,14 +305,19 @@ impl Album {
 
     /// Of those that are in no text now, the one that nobody has asked for the longest.
     #[total]
-    fn oldest(&self, shown: &Shown) -> Option<u32> {
+    fn oldest(&self, shown: &Shown) -> Option<u32>
+        ensures {
+            (number : _) → result ≡ Some number
+            → (has_picture number shown.now.pictures ≡ true) × (has_place number shown.now.places ≡ false)
+        }
+    {
         let mut found: Option<Held> = None;
         for &one in self.held.as_slice() {
             let is_older = match found {
                 Some(other) => one.used < other.used,
                 None => true,
             };
-            if is_older && !shown.is_placed(one.number) {
+            if is_older && shown.has(one.number) && !shown.is_placed(one.number) {
                 found = Some(one);
             }
         }
@@ -366,11 +375,24 @@ impl Album {
         None
     }
 
-    /// What the mover gets before the next pass, so that the requests in the slots have their pictures.
+    /// The request at this place of `owing` can't have its pictures.
     #[total]
-    pub fn next(&mut self, engine: &Engine, shown: &Shown) -> Step
+    fn give_up(&mut self, at: usize) -> Step
+        requires { at < length self.old.owing }
+        ensures refuses { (id : ℕ) × (result ≡ Then.Refuse id) }
+        ensures fewer { length self.new.owing < length self.old.owing }
+    {
+        let Owing { id, .. } = self.owing.remove(at);
+        Step::Refuse(id)
+    }
+
+    /// What the mover gets before the next pass, so that the requests in the slots have their pictures. It is only given
+    /// what `stage` and `shown` allow. A request for which they don't ends, and the others go on.
+    #[total]
+    pub fn next(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Step
         ensures fewer { (id : ℕ) → result ≡ Then.Refuse id → length self.new.owing < length self.old.owing }
         ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
+        ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
     {
         self.tidy(engine);
         let Some(at) = self.first() else {
@@ -378,6 +400,9 @@ impl Album {
         };
         let (slot, mark) = (self.owing[at].slot, self.owing[at].left[0].mark);
         if let Some(number) = self.number_of(&mark.key) {
+            if !stage.is_whole(slot) || !shown.may_place(slot, mark.start, number, stage.known(slot).length) {
+                return self.give_up(at);
+            }
             self.touch(number);
             self.owing[at].left.remove(0);
             if self.owing[at].left.len() == 0 {
@@ -388,8 +413,7 @@ impl Album {
         if self.is_full || self.bytes().saturating_add(feature_bytes(mark.count)) > MOST_HELD {
             self.is_full = false;
             let Some(number) = self.oldest(shown) else {
-                let Owing { id, .. } = self.owing.remove(at);
-                return Step::Refuse(id);
+                return self.give_up(at);
             };
             self.drop(number);
             let mut numbers = Vec::new();
@@ -399,6 +423,9 @@ impl Album {
         let mut number = 0;
         while (shown.has(number) || self.holds(number)) && number < 4294967295 {
             number += 1;
+        }
+        if shown.has(number) {
+            return self.give_up(at);
         }
         self.asked = Some(Held { number, key: mark.key, rows: mark.count, used: self.clock });
         let mut patches = Vec::new();

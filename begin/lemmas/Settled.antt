@@ -227,9 +227,9 @@ told-out {stage = stage} order rest (Told.neutral {rest = more} one same later) 
   where
     always : (one : Order) → Neutral one → Not_memory one → Gets_out one stage
     always Order.Warm _ _ = inr (_, refl)
-    always (Order.Look _ _ _ _) _ _ = inl tt
-    always (Order.Discard _) _ _ = inl tt
-    always (Order.Place _ _ _) _ _ = inl tt
+    always (Order.Look _ _ _ _) never _ = absurd never
+    always (Order.Discard _) never _ = absurd never
+    always (Order.Place _ _ _) never _ = absurd never
     always (Order.Map _) _ never = absurd never
     always (Order.Unmap _) _ never = absurd never
     always (Order.Load _ _ _ _ _ _) never _ = absurd never

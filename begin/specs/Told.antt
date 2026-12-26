@@ -18,9 +18,6 @@ abbrev pub Neutral : Order → Type 0
 Neutral (Order.Map _) = ⊤
 Neutral (Order.Unmap _) = ⊤
 Neutral Order.Warm = ⊤
-Neutral (Order.Look _ _ _ _) = ⊤
-Neutral (Order.Place _ _ _) = ⊤
-Neutral (Order.Discard _) = ⊤
 Neutral _ = ⊥
 
 abbrev pub All_neutral : List Order → Type 0

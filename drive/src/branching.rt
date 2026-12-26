@@ -10,6 +10,8 @@ ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.drive.specs.Fitting use Ran_as, Still_begun };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Memory use mapped_in };
+ghost { from Rattle.drive.specs.Taken use Shows };
+ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.serve.specs use Passed, job_of, on_branch, text_of };
 ghost { from Rattle.serve.specs.Forks use Forked, branches_of, chosen };
@@ -19,6 +21,8 @@ ghost { from Rattle.serve.types use Answer };
 use crate::books::number;
 use orders::{Asked, Branch, Order, LONGEST};
 use serve::{Answer, Engine, Fork, Part, Won};
+use shown::Shown;
+use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
 
@@ -38,16 +42,20 @@ pub fn has_idle(engine: &Engine) -> bool {
     false
 }
 
-/// The order that gives the branches the state of the slot. Its rows begin where those of the pass do.
+/// The order that gives the branches the state of the slot. Its rows begin where those of the pass do. Nothing if the mover
+/// wouldn't take it, for instance since one of the slots has a picture to come. Then the pass has no branch.
 #[total]
-pub fn branch_off(part: &Part, forks: &[Fork]) -> Order
-    ensures { result ≡ Order.Fork part.now.slot part.now.from (said_of forks.now) }
+pub fn branch_off(part: &Part, forks: &[Fork], stage: &Stage, shown: &Shown) -> Option<Order>
+    ensures is { (order : _) → result ≡ Some order → order ≡ Order.Fork part.now.slot part.now.from (said_of forks.now) }
+    ensures takes { (order : _) → result ≡ Some order → Taken order stage.now × Shows order stage.now shown.now }
 {
     let mut branches = Vec::new();
     for fork in forks {
         branches.push(Branch { slot: fork.part.slot, depth: fork.depth, length: number(rows_of(fork)) });
     }
-    Order::Fork { slot: part.slot, base: part.from, branches }
+    let may = stage.may_fork(part.slot, part.from, branches.as_slice())
+        && !shown.has_places(part.slot) && shown.no_branch(branches.as_slice());
+    if may { Some(Order::Fork { slot: part.slot, base: part.from, branches }) } else { None }
 }
 
 /// The rows of a branch: its token, and what may follow that.

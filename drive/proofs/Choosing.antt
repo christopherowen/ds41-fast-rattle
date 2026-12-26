@@ -7,17 +7,19 @@ from Rattle.begin.specs use Fits, Is_clean
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-more, settled-now
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Settled use No_map, Settled, Unsure
+from Rattle.begin.specs.Settled use No_map, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Matches use Matches, Says, Says_agreed
 from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in
+from Rattle.drive.specs.Taken use About_pictures, Shows
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.guesses.specs use follow_of, follow_with
 from Rattle.guesses.types use Open
-from Rattle.orders.specs use Not_memory, message_fits
+from Rattle.orders.specs use Not_memory, kind, message_fits
 from Rattle.orders.types use Order
 from Rattle.serve.specs use job_of
-from Rattle.stage.specs use give, may_follow
+from Rattle.shown.types use Shown
+from Rattle.stage.specs use give, is_whole, may_follow, used
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use Goes_on_or_ends, is_begun
@@ -86,10 +88,6 @@ follows-plain None _ never = absurd (grind only never)
 follows-plain (Some open_) order is = subst Not_memory (with-it (message_fits (follow_with open_.question)) is) tt
 
 -- The question about other tokens than the first draft may go before all that waits.
-pub follows-unsure : (opened : Option Open) (order : Order) → follow_of opened ≡ Some order → Unsure order
-follows-unsure None _ never = absurd (grind only never)
-follows-unsure (Some open_) order is = subst Unsure (with-it (message_fits (follow_with open_.question)) is) tt
-
 pub follows-first : {stage : Stage} (opened : Option Open) (order : Order) → follow_of opened ≡ Some order
     → No_map [ order ] × ((next : Stage) → give order stage ≡ some next → next ≡ stage)
 follows-first None _ never = absurd (grind only never)
@@ -106,3 +104,59 @@ goes-at drive doing does nothing none_held goes =
     subst (λ doing. Steps doing Sent.Nothing drive.stage none drive.books.orders drive.books.pasts) does
       (subst (λ sent. Steps drive.doing sent drive.stage none drive.books.orders drive.books.pasts) nothing
         (subst (λ held. Steps drive.doing drive.sent drive.stage held drive.books.orders drive.books.pasts) none_held goes))
+
+-- An order about pictures only has `stage` forget its drafts.
+pub pictures-only : (order : Order) {stage : Stage} → About_pictures order
+    → No_map [ order ] × Not_memory order × ((next : Stage) → give order stage ≡ some next → next ≡ used stage)
+pictures-only (Order.Look _ _ _ _) _ = (tt, tt, λ _ given. grind only given)
+pictures-only (Order.Discard _) _ = (tt, tt, λ _ given. grind only given)
+pictures-only (Order.Place slot _ _) {stage} _ = (tt, tt, λ _ given. sym (if-some (is_whole stage slot) given).1)
+pictures-only (Order.Map _) never = absurd never
+pictures-only (Order.Unmap _) never = absurd never
+pictures-only Order.Warm never = absurd never
+pictures-only (Order.Shorten _) never = absurd never
+pictures-only (Order.Join _ _ _) never = absurd never
+pictures-only (Order.Keep _ _ _) never = absurd never
+pictures-only (Order.Restore _ _ _) never = absurd never
+pictures-only (Order.Forget _) never = absurd never
+pictures-only (Order.Reset _) never = absurd never
+pictures-only (Order.Replay _ _ _) never = absurd never
+pictures-only (Order.Ahead _ _ _) never = absurd never
+pictures-only (Order.Choose _) never = absurd never
+pictures-only Order.Stop never = absurd never
+pictures-only (Order.Mask _ _) never = absurd never
+pictures-only (Order.Load _ _ _ _ _ _) never = absurd never
+pictures-only (Order.Run _ _ _) never = absurd never
+pictures-only (Order.RunScored _ _ _) never = absurd never
+pictures-only (Order.Row _) never = absurd never
+pictures-only (Order.Draft _ _) never = absurd never
+pictures-only (Order.Fork _ _ _) never = absurd never
+pictures-only (Order.Follow _ _ _) never = absurd never
+pictures-only Order.Experts never = absurd never
+
+pub ahead-shows : (order : Order) {stage : Stage} {shown : Shown} → kind order ≡ kind (Order.Ahead 0 0 []) → Shows order stage shown
+ahead-shows (Order.Ahead _ _ _) _ = (_, refl)
+ahead-shows (Order.Map _) never = absurd (grind only never)
+ahead-shows (Order.Unmap _) never = absurd (grind only never)
+ahead-shows Order.Warm never = absurd (grind only never)
+ahead-shows (Order.Shorten _) never = absurd (grind only never)
+ahead-shows (Order.Join _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Keep _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Restore _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Forget _) never = absurd (grind only never)
+ahead-shows (Order.Reset _) never = absurd (grind only never)
+ahead-shows (Order.Replay _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Choose _) never = absurd (grind only never)
+ahead-shows Order.Stop never = absurd (grind only never)
+ahead-shows (Order.Mask _ _) never = absurd (grind only never)
+ahead-shows (Order.Load _ _ _ _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Run _ _ _) never = absurd (grind only never)
+ahead-shows (Order.RunScored _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Row _) never = absurd (grind only never)
+ahead-shows (Order.Draft _ _) never = absurd (grind only never)
+ahead-shows (Order.Fork _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Follow _ _ _) never = absurd (grind only never)
+ahead-shows Order.Experts never = absurd (grind only never)
+ahead-shows (Order.Look _ _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Place _ _ _) never = absurd (grind only never)
+ahead-shows (Order.Discard _) never = absurd (grind only never)

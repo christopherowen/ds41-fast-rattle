@@ -292,9 +292,9 @@ return masked.len() <= 1 };
 =>
     fork.part.drafts.len()
 ----
-    Order::Fork { slot: part.slot, base: part.from, branches }
+Some(Order::Fork { slot: part.slot, base: part.from, branches })
 =>
-    Order::Fork { slot: part.slot, base: part.from + 1, branches }
+Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
 ----
         asked.push(Asked { prompt: 0, sample });
 =>
@@ -664,3 +664,43 @@ slots.push(Sampling { slot, position: prompt, sample: one.request.sample });
             self.orders.push(Order::Experts);
         }
         let mut ended
+----
+if !stage.is_whole(slot) || !shown.may_place(
+=>
+if !shown.may_place(
+----
+number, stage.known(slot).length) {
+=>
+number, 0) {
+----
+        if shown.has(number) {
+            return self.give_up(at);
+        }
+=>
+----
+if is_older && shown.has(one.number) && !shown
+=>
+if is_older && !shown
+----
+        let Owing { id, .. } = self.owing.remove(at);
+        Step::Refuse(id)
+=>
+        let Owing { id, .. } = &self.owing[at];
+        Step::Refuse(*id)
+----
+branches.as_slice())
+        && !shown.has_places(part.slot) && shown
+=>
+branches.as_slice()) && shown
+----
+        && !shown.has_places(part.slot) && shown.no_branch(branches.as_slice());
+=>
+        && !shown.has_places(part.slot);
+----
+stage.may_follow(*before, *wanted),
+=>
+stage.may_follow(*before, 0),
+----
+                Step::Order(order) => return Some(order),
+=>
+                Step::Order(order) => self.orders.push(order),

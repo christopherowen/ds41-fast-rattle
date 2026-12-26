@@ -16,7 +16,7 @@ from Rattle.orders.specs use message_fits
 from Rattle.orders.types use Drafting, Order
 from Rattle.serve.specs use text_of
 from Rattle.serve.types use Engine
-from Rattle.shown.specs use no_places, no_shares, only
+from Rattle.shown.specs use if_so as if_shown, no_places, no_shares, only
 from Rattle.shown.types use Place, Shown
 from Rattle.stage.specs use drafts_of, has_all, if_so, is_whole, known_of, may_draft, used
 from Rattle.stage.types use Stage
@@ -163,12 +163,12 @@ all-show engine stage shown all (writer ∷ writers) (source ∷ rest) write (ow
 -- The order that `plan` gives.
 pub drafts-taken : (engine : Engine) (stage : Stage) (shown : Shown) (writers : List Writer) (count : ℕ) (sources : List Source)
     → All_write engine stage shown writers → all_fit writers ≡ true → All_able writers writers sources
-    → Taken (Order.Draft count (drafting_of writers sources)) stage × Shows (Order.Draft count (drafting_of writers sources)) shown
+    → Taken (Order.Draft count (drafting_of writers sources)) stage × Shows (Order.Draft count (drafting_of writers sources)) stage shown
 drafts-taken engine stage shown writers count sources write fits able =
     let slots = drafting_of writers sources in
     ((_, ap (λ may. if_so may (record (used stage) { drafted = drafts_of count (length slots) }))
         (all-may engine stage shown writers writers sources write write (all-found writers) fits able)),
-      all-show engine stage shown writers writers sources write write (all-found writers) fits able)
+      (shown, ap (λ may. if_shown may shown) (all-show engine stage shown writers writers sources write write (all-found writers) fits able)))
 
 -- `plan` only gives an order if it is the one that the plan says, and its writers can be.
 if-given : (good : Bool) {one order : Order} → cond good (Some one) None ≡ Some order → (good ≡ true) × (one ≡ order)
@@ -178,12 +178,12 @@ if-given false never = absurd (grind only never)
 pub plan-taken : (engine : Engine) (stage : Stage) (shown : Shown) (writers : List Writer) (held : ℕ) (free : Bool)
     (old new : Guesses) {order : Order} → All_write engine stage shown writers → Plans writers held free old new (Some order)
     → (slots_fit writers old.limits ≡ true → All_able writers writers (sources_of new writers held))
-    → Taken order stage × Shows order shown
+    → Taken order stage × Shows order stage shown
 plan-taken engine stage shown writers held free old new {order} write (_, _, _, _, _, _, given) able =
     let asked = asked_for new writers held free in
     let fits = slots_fit writers old.limits in
     let (good, is) = if-given (fits && (not (eqb (deepest asked.sources) 0) && message_fits (order_for writers asked))) (sym given) in
     let (fit, _) = both fits good in
     let (_, all) = both (leb (length writers) (lesser 64 old.limits.rows)) fit in
-    subst (λ order. Taken order stage × Shows order shown) is
+    subst (λ order. Taken order stage × Shows order stage shown) is
       (drafts-taken engine stage shown writers (deepest asked.sources) asked.sources write all (able fit))

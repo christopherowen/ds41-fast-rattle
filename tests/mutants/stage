@@ -67,10 +67,10 @@ known.window && known.whole <= known.length && base == known.length
 =>
 known.window && base == known.length
 ----
+            this = this.split_one(slot, base, last, most, one)?;
             most = 1;
-
 =>
-
+            this = this.split_one(slot, base, last, most, one)?;
 ----
 one.slot != slot && !is_half(&self.half, one.slot)
 =>
@@ -373,3 +373,14 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 && all_below(heads_of(work), self.masked.as_slice())
 =>
 && all_below(heads_of(work) + 1, self.masked.as_slice())
+----
+                return false;
+            }
+            most = 1;
+=>
+                return false;
+            }
+----
+        if self.forked.is_some() || !self.may_begin(slot, base, branches.len()) {
+=>
+        if !self.may_begin(slot, base, branches.len()) {

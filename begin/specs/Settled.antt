@@ -19,15 +19,10 @@ No_map [] = ⊤
 No_map (Order.Map _ ∷ _) = ⊥
 No_map (_ ∷ rest) = No_map rest
 
--- It isn't proved yet that the mover can take these whenever they come. `stage` says that, and of those with pictures `shown`.
+-- It isn't proved yet that the mover can take these whenever they come. `stage` says that.
 abbrev pub Unsure : Order → Type 0
 Unsure (Order.Shorten _) = ⊤
-Unsure (Order.Fork _ _ _) = ⊤
 Unsure (Order.Join _ _ _) = ⊤
-Unsure (Order.Follow _ _ _) = ⊤
-Unsure (Order.Look _ _ _ _) = ⊤
-Unsure (Order.Place _ _ _) = ⊤
-Unsure (Order.Discard _) = ⊤
 Unsure _ = ⊥
 
 abbrev pub Taken : Order → Stage → Type 0

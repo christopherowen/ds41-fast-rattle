@@ -15,13 +15,16 @@
 
 ghost {
     from Rattle.stage.specs use
-        ahead, all_below, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
-        fresh, give, goes_on, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in, is_whole, join,
-        join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
-        may_follow, may_run, once, pages_for, pages_mapped, part_known, part_one, part_takes, point_of,
-        prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
-        split_one, start, stops_well, tables_mapped, tokens_fit, unmap_one, used, without, without_rows
+        ahead, all_below, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork,
+        fork_takes, fresh, give, goes_on, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in,
+        is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_begin,
+        may_choose, may_draft, may_follow, may_fork, may_run, may_split, once, pages_for, pages_mapped, part_known, part_one,
+        part_takes, point_of, prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run,
+        same_part, same_tables, same_words, split_one, start, stops_well, tables_mapped, tokens_fit, unmap_one, used, without,
+        without_rows
 };
+ghost { from Rattle.stage.types use Stage };
+ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.pool.specs use count };
 ghost { from Rattle.share.specs use HaveTables };
 ghost { from native.List use get_or, length, set };
@@ -477,12 +480,10 @@ impl Stage {
         if let Some(_) = self.forked {
             return None;
         }
-        let known = self.known(slot);
-        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
-        if !(is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < branches.len() && branches.len() <= BRANCHES) {
+        if !self.may_begin(slot, base, branches.len()) {
             return None;
         }
-        let last = smaller(REMEMBERED, known.last);
+        let last = smaller(REMEMBERED, self.known(slot).last);
         let (mut this, mut most, mut all) = (self, BRANCH, Vec::new());
         for one in branches {
             this = this.split_one(slot, base, last, most, one)?;
@@ -493,6 +494,44 @@ impl Stage {
         Some(this)
     }
 
+    /// Whether the slot can have so many branches, if no slot has any now.
+    #[total]
+    fn may_begin(&self, slot: u32, base: u32, count: usize) -> bool
+        ensures { result ≡ may_begin slot base count self.now }
+    {
+        let known = self.known(slot);
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
+        is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < count && count <= BRANCHES
+    }
+
+    /// Whether this can be a branch of the slot, with at most so many tokens.
+    #[total]
+    fn may_split(&self, slot: u32, most: u32, one: &Branch) -> bool
+        ensures { result ≡ may_split slot most one.now self.now }
+    {
+        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
+        is_there && one.depth <= DEPTH && 0 < one.length && one.length <= most
+    }
+
+    /// Whether `Fork` is allowed now. Else the pass has to do without the branches.
+    #[total]
+    pub fn may_fork(&self, slot: u32, base: u32, branches: &[Branch]) -> bool
+        ensures is { result ≡ may_fork slot base branches.now self.now }
+        ensures goes { result ≡ true → (next : Stage) × (give (Order.Fork slot base branches.now) self.now ≡ Some next) }
+    {
+        if self.forked.is_some() || !self.may_begin(slot, base, branches.len()) {
+            return false;
+        }
+        let mut most = BRANCH;
+        for one in branches {
+            if !self.may_split(slot, most, one) {
+                return false;
+            }
+            most = 1;
+        }
+        true
+    }
+
     /// One branch, with at most so many tokens. `last` is how many of the slot's last tokens the mover knows. It adds
     /// the drafts before the branch when these run.
     #[total]
@@ -500,8 +539,7 @@ impl Stage {
         requires fits { (base ≤ 1048564) × (last ≤ 16) }
         ensures { result ≡ split_one slot base last most one.now self }
     {
-        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
-        if !(is_there && one.depth <= DEPTH && 0 < one.length && one.length <= most) {
+        if !self.may_split(slot, most, one) {
             return None;
         }
         let before = one.depth + 1;
@@ -628,7 +666,7 @@ impl Stage {
     /// The drafter goes on from the drafts of the last `Draft`, if that was for one slot. No other order than `Map`,
     /// `Unmap` and `Experts` may come between, since they use the same memory.
     #[total]
-    fn may_follow(&self, before: u32, wanted: u32) -> bool
+    pub fn may_follow(&self, before: u32, wanted: u32) -> bool
         ensures { result ≡ may_follow self.now before wanted }
     {
         before < self.drafted && wanted < self.drafted - before

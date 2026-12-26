@@ -31,10 +31,10 @@ depart-say-requires-clause-steps it =
     let part = it.element-value.value in
     let forks = it.branches-forks.result in
     let same : it.parts-then-len-gt0.result.now ≡ [ part ] = only-one {𝓁} it.if-len-eq1.is it.element-value.is in
-    let order : it.branch_off-order.result ≡ Order.Fork part.slot part.from (said_of forks) =
-      it.branch_off-order.ensures.value
+    let order : it.in-Some.field-0 ≡ Order.Fork part.slot part.from (said_of forks) =
+      it.branch_off.ensures.is it.in-Some.field-0 it.in-Some.is
         ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value in
-    let fork_waits : Forks_so it.args.stage (some it.branch_off-order.result) it.args.books.pasts it.args.run it.new-flight.result forks =
+    let fork_waits : Forks_so it.args.stage (some it.in-Some.field-0) it.args.books.pasts it.args.run it.new-flight.result forks =
       record {
       first = world; start = it.args.stage; part = part; agrees = agrees;
       begins = record {
@@ -58,10 +58,10 @@ depart-say-in-Some-requires-clause-steps it =
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
-    let order = it.in-Some.field-0 in
+    let order = it.in-Some-ahead.field-0 in
     (empty, (it.args.stage, ran, (inl refl,
-      inr (order, refl, no-map-ahead order (it.ahead.ensures.reads order it.in-Some.is), λ next given.
-        let uses = it.ahead.ensures.value order it.in-Some.is in
+      inr (order, refl, no-map-ahead order (it.ahead.ensures.reads order it.in-Some-ahead.is), λ next given.
+        let uses = it.ahead.ensures.value order it.in-Some-ahead.is in
         let same : next ≡ used it.args.stage = grind only (uses, given) in
         inr (start, same)))))
 

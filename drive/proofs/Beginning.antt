@@ -7,7 +7,7 @@ from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-drafts, settl
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
 from Rattle.drive.crate.proofs.Choosing use
-    follows-first, follows-plain, follows-unsure, goes-at, layers-match, settled-agreed, settled-says, turn-fits
+    ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says, turn-fits
 from Rattle.drive.crate.proofs.Queue use empty, first
 from Rattle.drive.crate.proofs.Stepping use no-map-ahead
 from Rattle.drive.crate.proofs.Taking use first-taken, taken-with, waits-shows
@@ -174,8 +174,8 @@ impl-Drive-comes-say-in-Some-requires-clause-steps it =
     let settled = goes-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is
         it.ranges.self-invariant.steps in
     let order = it.in-Some-follow.field-0 in
-    let (no_map, same) = follows-first old.books.guesses.opened order (sym it.follow.ensures.is ∙ it.in-Some-follow.is) in
-    settled-before order no_map (inl (follows-unsure old.books.guesses.opened order (sym it.follow.ensures.is ∙ it.in-Some-follow.is)))
+    let (no_map, same) = follows-first old.books.guesses.opened order (it.follow.ensures.is order it.in-Some-follow.is) in
+    settled-before order no_map (inr (it.follow.ensures.takes order it.in-Some-follow.is))
       same settled
 
 -- The question for the experts.
@@ -183,13 +183,13 @@ pub impl-Drive-comes-say-requires-clause-taken : goal.impl-Drive-comes-say-requi
 impl-Drive-comes-say-requires-clause-taken it =
     let old = it.args.self in
     let asks = (taken-with old it.in-Asks.is it.requires.nothing it.ranges.self-invariant.taken).1 in
-    ((inr (old.stage, grind only asks), tt), asks)
+    ((inr (old.stage, grind only asks), (_, refl)), asks)
 
 pub impl-Drive-comes-say-in-Some-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-requires-clause-memory-goal
 impl-Drive-comes-say-in-Some-requires-clause-memory it =
     let old = it.args.self in
     let order = it.in-Some-follow.field-0 in
-    waits-before order old.books.orders (follows-plain old.books.guesses.opened order (sym it.follow.ensures.is ∙ it.in-Some-follow.is))
+    waits-before order old.books.orders (follows-plain old.books.guesses.opened order (it.follow.ensures.is order it.in-Some-follow.is))
       (slabs-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is it.ranges.self-invariant.memory)
 
 pub impl-Drive-comes-begin-requires-clause-steps : goal.impl-Drive-comes-begin-requires-clause-steps-goal
@@ -214,3 +214,42 @@ impl-Drive-comes-begin-requires-clause-memory it =
             (waits-none old.books.orders (empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is)) slabs))
       | inr way ↦ slabs-as way.books-is way.stepper-is slabs
     ]
+
+-- ## An order about pictures
+
+pub impl-Drive-comes-say-in-Some-2-requires-clause-steps : goal.impl-Drive-comes-say-in-Some-2-requires-clause-steps-goal
+impl-Drive-comes-say-in-Some-2-requires-clause-steps it =
+    let old = it.args.self in
+    let now = it.borrow-prepare-then-len-eq0.new in
+    let settled = goes-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is
+        it.ranges.self-invariant.steps in
+    let order = it.in-Some-prepare.field-0 in
+    let (bare, about, taken, _) = it.prepare.ensures.first order it.in-Some-prepare.is in
+    let (no_map, _, uses) = pictures-only order about in
+    let right = settled-agreed {old = old.books} {new = now} it.prepare.ensures.says
+        (empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ it.if-len-eq0.is)) settled in
+    let Good = Matches now.pasts it.borrow-prepare.new.inner in
+    let (world, agrees, matches) = settled-now (subst (Settled Good old.stage) bare right) in
+    subst (λ orders. Settled Good old.stage (order ∷ orders)) (sym bare)
+      (settled-uses {Good = Good} {now = world} order no_map (inr taken) uses agrees matches)
+
+pub impl-Drive-comes-say-in-Some-2-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-2-requires-clause-memory-goal
+impl-Drive-comes-say-in-Some-2-requires-clause-memory it =
+    let old = it.args.self in
+    let now = it.borrow-prepare-then-len-eq0.new in
+    let slabs = slabs-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is it.ranges.self-invariant.memory in
+    let order = it.in-Some-prepare.field-0 in
+    let (_, plain, _) = pictures-only order {stage = old.stage} (it.prepare.ensures.first order it.in-Some-prepare.is).1 in
+    waits-before order now.orders plain
+      (it.prepare.ensures.slabs old.stage.mapped
+        (waits-none old.books.orders (empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ it.if-len-eq0.is)) slabs))
+
+pub impl-Drive-comes-say-in-Some-2-requires-clause-taken : goal.impl-Drive-comes-say-in-Some-2-requires-clause-taken-goal
+impl-Drive-comes-say-in-Some-2-requires-clause-taken it =
+    let (_, _, taken, shows) = it.prepare.ensures.first it.in-Some-prepare.field-0 it.in-Some-prepare.is in
+    ((inr taken, shows), tt)
+
+pub begin-say-in-Some-2-requires-clause-taken : goal.begin-say-in-Some-2-requires-clause-taken-goal
+begin-say-in-Some-2-requires-clause-taken it =
+    let order = it.in-Some-ahead.field-0 in
+    ((inr (_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (it.ahead.ensures.reads order it.in-Some-ahead.is)), tt)
