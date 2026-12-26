@@ -47,6 +47,7 @@ This is also the guide for those who port the rest. Paths and lines of ds41-fast
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 | `digests.rs`, `bin/digests.rs` | a mover that also writes digests of the rows after each layer, to find the first one that differs from ds41-fast. `tests/digests/README.md` says how |
 | `bin/ringed.rs` | a mover that uses the ring in every way when it gets `Warm`, for `tests/trace/four.py` |
+| `bin/slow_memory.rs` | a test: maps slabs while each piece of memory takes its time, and looks at what stays for the next try |
 
 A stand-in for the ring that lacks an operation says so with `missing`, and there the mover ends like after any other
 error. Only `bin/traced.rs` goes on without it (`leave_out_what_is_missing`), so that all the rest is in the trace.

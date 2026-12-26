@@ -78,8 +78,24 @@ buffers that they only read. Those are sound as long as nobody writes to such a 
 
 All 1,251 kernels were run with that check on 25 December 2026. It found some whose lanes only had a shuffle or a vote where a
 barrier has to be, as in `08-send-credit-vote-only`, one relaxed counter of the last block, and fault words that several blocks
-wrote plainly. All of them are mended. `tests/ptx/weaker.py` takes out one ordering instruction at a time and lists those that
-no test misses.
+wrote plainly. All of them are mended.
+
+`tests/ptx/weaker.py` takes out one ordering instruction at a time and lists those that no test misses. It ran over all
+kernels that order something for 13 hours, until 26 December. In 1,163 tests it took out 9,549, where one counts in each test that
+reaches it. 7,273 were missed at once, so the tests see these at work. The others are 2,215 different ones:
+
+| What no test misses | How many |
+| :--- | ---: |
+| Acquires, most of them of a flag that says nothing about other data | 666 |
+| Fences, 126 of them only since another one beside them does the same | 555 |
+| Barriers of a block | 497 |
+| Releases | 263 |
+| Barriers of a warp | 135 |
+| `mbarrier`, a barrier in shared memory | 99 |
+
+Nobody has gone through this list yet. An instruction in it can be one too many, or one whose case no test has. The first
+costs a little time, and the second is a gap in the tests. Ten of the 108 parts were cut after four hours, all of them of `moe`
+or `prefill`, so a few kernels with many sizes aren't in it.
 
 ## What the tests take for granted
 
