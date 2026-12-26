@@ -26,6 +26,15 @@ class QuickReport(unittest.TestCase):
         self.assertIn("all n=30 geomean=33.25 emitted/step=3.00 hot/tok=260.00 cold/tok=4.00", text.getvalue())
         self.assertIn("proxy_ms/tok=6.00 draft_ms/tok=2.00", text.getvalue())
 
+    def test_acceptance_excludes_target_bonus(self):
+        lines = [line.replace("spec_exact=", "golden_spec_exact=").replace(
+            "verify_batches=53", "verify_batches=53 accepted_drafts=106 emitted_tokens=159 "
+            "accepted_per_step=2.00 emitted_per_step=3.00") for line in self.lines]
+        self.assertEqual(len(read_run(lines, self.cases)), 30)
+        lines[0] = lines[0].replace("accepted_per_step=2", "accepted_per_step=3")
+        with self.assertRaisesRegex(ValueError, "accepted vs emitted"):
+            read_run(lines, self.cases)
+
     def test_proposal_counters_must_cover_all_cases_and_steps(self):
         counters = [f"TP2_PROPOSALS name={name} source=neural steps=53 draft_rows=212 "
                     "accepted=106 emitted=159 zero=4 rows_per_token=1.666 ms_per_token=21.5"

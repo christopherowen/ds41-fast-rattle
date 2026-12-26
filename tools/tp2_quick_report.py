@@ -86,6 +86,13 @@ def read_run(lines, cases):
         k = int(data["spec_k"])
         if not 0 <= k <= 8 or (k == 0 and steps != 159):
             raise ValueError(f"inconsistent speculative depth or K0 step count for {name}")
+        # Legacy accepted_per_step counted emissions. New logs include exact
+        # integer totals and distinguish successful drafts from target tokens.
+        if any(key in data for key in ("emitted_per_step", "accepted_drafts", "emitted_tokens")):
+            if (int(data["emitted_tokens"]) != 159 or int(data["accepted_drafts"]) != 159 - steps
+                    or not math.isclose(float(data["accepted_per_step"]), (159 - steps) / steps, abs_tol=0.00501)
+                    or not math.isclose(float(data["emitted_per_step"]), 159 / steps, abs_tol=0.00501)):
+                raise ValueError(f"inconsistent accepted vs emitted counts for {name}")
         records[name] = dict(category=cat, tokens=tokens, steps=steps, k=k, **values)
     if list(records) != list(cases) or len(summaries) != 1 or not exact:
         raise ValueError("need one ordered Quick run and the separate 65/65 K0 check")
@@ -115,7 +122,9 @@ def read_run(lines, cases):
     if len({r["k"] for r in records.values()}) != 1:
         raise ValueError("inconsistent --spec-k across prompts")
     summary = summaries[0]
-    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps="159", spec_exact="PASS").items():
+    if summary.get("golden_spec_exact", summary.get("spec_exact")) != "PASS":
+        raise ValueError("separate golden sentinel did not pass")
+    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps="159").items():
         if summary[key] != want:
             raise ValueError(f"unexpected {key} in summary")
     return records

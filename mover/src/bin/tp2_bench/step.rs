@@ -85,6 +85,12 @@ impl StepControl {
             let replay = args
                 .speedbench_replay
                 .map_or(u32::MAX, |index| index as u32);
+            // Compare labeled inputs at startup. Both ranks run the same
+            // binary, so this only needs to catch accidental manifest skew.
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut manifest = DefaultHasher::new();
+            args.speedbench_prompts.hash(&mut manifest);
+            let digest = manifest.finish();
             let setting = [
                 u32::from(roce),
                 u32::from(strict_copy),
@@ -103,11 +109,20 @@ impl StepControl {
                 u32::from(args.no_sam_chain),
                 u32::from(args.c1_tree),
                 u32::from(args.no_early_stop_draft),
+                u32::from(args.prefill_suite),
+                u32::from(args.speedbench_30),
+                u32::from(args.eval_suite),
+                args.decode_steps as u32,
+                args.warmup_steps as u32,
+                args.warmup_rounds as u32,
+                args.speedbench_prompts.as_ref().map_or(0, |prompts| prompts.len() as u32),
+                digest as u32,
+                (digest >> 32) as u32,
             ];
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, copy and depth policies, G16 head, compact scales, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
+                "match TP2 control, copy and depth policies, G16 head, compact scales, replay index, K, mode, tree, warmup and labeled prompt manifest across ranks: {all:?}"
             );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(

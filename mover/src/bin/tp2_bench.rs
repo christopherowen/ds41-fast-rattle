@@ -124,6 +124,7 @@ struct Args {
     warmup_prompts: Option<Vec<Vec<u32>>>,
     eval_suite: bool,
     speedbench_30: bool,
+    prefill_suite: bool,
     speedbench_replay: Option<usize>,
     speedbench_prompts: Option<Vec<(String, Vec<u32>)>>,
     code_prompt_tokens: Option<Vec<u32>>,
@@ -171,6 +172,7 @@ impl Args {
         let mut warmup_prompts: Option<Vec<Vec<u32>>> = None;
         let mut eval_suite = false;
         let mut speedbench_30 = false;
+        let mut prefill_suite = false;
         let mut speedbench_replay: Option<usize> = None;
         let mut speedbench_prompts: Option<Vec<(String, Vec<u32>)>> = None;
         let mut code_prompt_tokens: Option<Vec<u32>> = None;
@@ -231,11 +233,13 @@ impl Args {
                 "--eval-suite" => eval_suite = true,
                 "--speedbench-30" => speedbench_30 = true,
                 "--speedbench-replay" => speedbench_replay = Some(parse_num(&arg, &next(&arg, &mut it)?)?),
-                "--speedbench-prompts" => {
-                    let path = next("--speedbench-prompts", &mut it)?;
+                "--speedbench-prompts" | "--prefill-prompts" => {
+                    check!(speedbench_prompts.is_none(), "supply only one labeled prompt file");
+                    prefill_suite = arg == "--prefill-prompts";
+                    let path = next(&arg, &mut it)?;
                     let raw = std::fs::read_to_string(&path)
-                        .map_err(|e| Error(format!("failed to read --speedbench-prompts {path}: {e}")))?;
-                    speedbench_prompts = Some(parse_labeled_prompt_lines("--speedbench-prompts", &raw)?);
+                        .map_err(|e| Error(format!("failed to read {arg} {path}: {e}")))?;
+                    speedbench_prompts = Some(parse_labeled_prompt_lines(&arg, &raw)?);
                 }
                 "--code-prompt-file" => {
                     let path = next("--code-prompt-file", &mut it)?;
@@ -287,7 +291,7 @@ impl Args {
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
-                         [--speedbench-30] [--speedbench-prompts PATH] [--speedbench-replay ZERO_BASED_INDEX] \
+                         [--speedbench-30] [--speedbench-prompts PATH] [--speedbench-replay ZERO_BASED_INDEX] [--prefill-prompts PATH] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
                          [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--no-corpus-sam] [--no-early-stop-draft] [--c1-tree] \
@@ -309,6 +313,10 @@ impl Args {
             (1..=MAX_FAST_DECODE_SLOTS).contains(&concurrency),
             "--concurrency must be 1..={MAX_FAST_DECODE_SLOTS}, got {concurrency}"
         );
+        check!(
+            !prefill_suite || (!speedbench_30 && !eval_suite && concurrency == 1),
+            "--prefill-prompts runs single-stream requests separately from --speedbench-30 and --eval-suite"
+        );
         // Omission selects the normal suite policy. Explicit zero builds an
         // independent greedy transcript for every measured prompt, leaving
         // the separate speculative golden sentinel at the end of the suite.
@@ -323,15 +331,11 @@ impl Args {
             check!(index < count, "--speedbench-replay index {index} outside 0..{count}");
         }
         check!(prefill_len > 0, "--prefill-len must be > 0");
-        let decode_steps = decode_steps.unwrap_or_else(|| match preset {
+        let decode_steps = decode_steps.unwrap_or(match preset {
+            _ if prefill_suite => 7,
+            _ if eval_suite || speedbench_30 => 160,
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
-            Preset::None | Preset::Golden | Preset::Repeated => {
-                if eval_suite || speedbench_30 {
-                    160
-                } else {
-                    64
-                }
-            }
+            Preset::None | Preset::Golden | Preset::Repeated => 64,
         });
         let warmup_rounds = warmup_rounds.unwrap_or_else(|| {
             if speedbench_warm || eval_suite {
@@ -364,6 +368,7 @@ impl Args {
             warmup_prompts,
             eval_suite,
             speedbench_30,
+            prefill_suite,
             speedbench_replay,
             speedbench_prompts,
             code_prompt_tokens,
@@ -870,7 +875,7 @@ fn run() -> Result<()> {
     }
 
     let mut step_control = StepControl::connect(&mut ctrl, &args)?;
-    let eval_cases: Vec<EvalCase> = if args.speedbench_30 {
+    let eval_cases: Vec<EvalCase> = if args.speedbench_30 || args.prefill_suite {
         // The built-in prompts are synthetic. A custom file can supply Quick inputs,
         // but this is still an in-process benchmark with fixed-length decoding.
         let prompts_30: Vec<(String, Vec<u32>)> = if let Some(ref custom) = args.speedbench_prompts {
@@ -893,7 +898,7 @@ fn run() -> Result<()> {
             .into_iter()
             .enumerate()
             .map(|(i, (cat, toks))| EvalCase {
-                label: format!("sb30_{cat}_{i:02}"),
+                label: if args.prefill_suite { format!("pf_{cat}_{i:02}") } else { format!("sb30_{cat}_{i:02}") },
                 category: Some(cat),
                 prompts: vec![toks],
                 decode_steps: args.decode_steps,
@@ -1503,6 +1508,7 @@ fn run() -> Result<()> {
     let mut t_decode = Instant::now();
     let mut timed_started = args.warmup_steps == 0;
     let mut timed_emitted = 0usize;
+    let mut timed_accepted = 0usize;
     let mut timed_slot_steps = 0usize;
     let mut timed_batches = 0usize;
     let mut dead_pruned_drafts = 0usize;
@@ -2055,6 +2061,7 @@ fn run() -> Result<()> {
             verify_ms.push(step_verify_ms);
             cut_ms.push(step_cut_ms);
             timed_emitted += batch_emitted;
+            timed_accepted += batch_accepted;
             timed_slot_steps += active_indices.len();
             timed_batches += 1;
             sum_proposed_k += batch_proposed_k;
@@ -2211,11 +2218,8 @@ fn run() -> Result<()> {
                 sb30_all.push(per_stream_tok_s);
             }
         }
-        let accepted_per_step = if timed_slot_steps == 0 {
-            0.0
-        } else {
-            timed_emitted as f64 / timed_slot_steps as f64
-        };
+        let accepted_per_step = timed_accepted as f64 / timed_slot_steps.max(1) as f64;
+        let emitted_per_step = timed_emitted as f64 / timed_slot_steps.max(1) as f64;
         let stats_of = |xs: &[f64]| -> (f64, f64, f64, f64) {
             if xs.is_empty() {
                 return (0.0, 0.0, 0.0, 0.0);
@@ -2275,7 +2279,7 @@ fn run() -> Result<()> {
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
              prefill_gpu_ms={:.1} prefill_nvme_ms={:.1} prefill_put_ms={:.1} \
              warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} corpus={}/{} c1_tree={}/{}/{} \
-             verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
+             verify_batches={} accepted_per_step={:.2} emitted_per_step={emitted_per_step:.2} accepted_drafts={timed_accepted} emitted_tokens={timed_emitted} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
              draft_ms_mean={:.2} draft_ms_p50={:.2} draft_ms_max={:.2} draft_gpu_mean={:.2} draft_gpu_p50={:.2} draft_gpu_max={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
@@ -2380,7 +2384,7 @@ fn run() -> Result<()> {
         };
         let cat_gm = |k: &str| sb30_by_cat.get(k).map_or(0.0, |v| geomean_of(v));
         println!(
-            "SPEEDBENCH_30_SUMMARY prompts={} code_tok_s={:.2} prose_tok_s={:.2} structured_tok_s={:.2} qa_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS \
+            "SPEEDBENCH_30_SUMMARY prompts={} code_tok_s={:.2} prose_tok_s={:.2} structured_tok_s={:.2} qa_tok_s={:.2} geomean_tok_s={:.2} golden_spec_exact=PASS \
              agentic_tok_s={:.2} longctx_tok_s={:.2} multilingual_tok_s={:.2} source={} warmup_steps={} decode_steps={}",
             sb30_all.len(),
             cat_gm("code"),
@@ -2402,7 +2406,7 @@ fn run() -> Result<()> {
         let prose_ts = suite_prose_tok_s.unwrap_or(0.0);
         let geomean = if code_ts > 0.0 && prose_ts > 0.0 { (code_ts * prose_ts).sqrt() } else { 0.0 };
         println!(
-            "EVAL_SUITE_SUMMARY code_tok_s={:.2} prose_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS",
+            "EVAL_SUITE_SUMMARY code_tok_s={:.2} prose_tok_s={:.2} geomean_tok_s={:.2} golden_spec_exact=PASS",
             code_ts, prose_ts, geomean
         );
     }
