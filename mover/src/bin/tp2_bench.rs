@@ -1264,6 +1264,9 @@ fn run() -> Result<()> {
         let mut prefill_chunk_stats: Vec<PrefillChunkStat> = Vec::new();
         let mut total_prefill_tokens = 0usize;
         let mut slots: Vec<SlotState> = Vec::with_capacity(case_concurrency);
+        let hint_engram = args.world_size == 2
+            && !args.no_engram
+            && std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref() == Ok("1");
         let t_prefill = Instant::now();
         for (slot_idx, prompt) in eval_case.prompts.into_iter().enumerate() {
         let slot_id = slot_idx as u32;
@@ -1378,6 +1381,18 @@ fn run() -> Result<()> {
             let chunk_words = tables.write(&chunk_work);
             tables.follow(&chunk_words)?;
             let t_chunk = Instant::now();
+            // Production drive sends Ahead before a prompt pass. Keep that work
+            // inside the measured interval, and only use known prompt tokens.
+            if hint_engram
+                && let Some(&next) = chunks.get(ci + 1)
+                && let Some(window) = mover_exec::prefill::next_engram_window(span, next, prompt.len())
+            {
+                mover.obey(Order::Ahead {
+                    slot: slot_id,
+                    from: window.start as u32,
+                    tokens: prompt[window].to_vec(),
+                })?;
+            }
             let ans = mover.obey(Order::Run {
                 as_many: false,
                 as_shown: false,

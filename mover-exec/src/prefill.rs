@@ -211,6 +211,16 @@ pub struct ChunkSpan {
     pub is_last: bool,
 }
 
+/// Mirror drive/src/ahead.rt. Carry just enough prompt history for the next
+/// chunk's first Engram four-gram. A hint must never include generated tokens.
+pub fn next_engram_window(current: ChunkSpan, next: ChunkSpan, prompt_len: usize) -> Option<std::ops::Range<usize>> {
+    if current.is_last || next.len < 128 || current.start.checked_add(current.len)? != next.start {
+        return None;
+    }
+    let end = next.start.checked_add(next.len)? as usize;
+    (end <= prompt_len).then_some(next.start.saturating_sub(3) as usize..end)
+}
+
 /// Partition a prompt of `total` tokens into contiguous chunks using `next_long_chunk`.
 pub fn partition_prompt_chunks(total: u32, max_chunk: u32, even_rows: u32) -> Result<Vec<ChunkSpan>> {
     if total == 0 || max_chunk == 0 {
@@ -873,6 +883,26 @@ pub fn tp2_w2_split(rows: usize, ping_pong: bool) -> Option<[u32; 5]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_chunk_hints_match_all_four_grams_without_passing_prompt_end() {
+        for total in [32_768, 33_777, 48_000, 65_536] {
+            let prompt: Vec<u32> = (0..total).collect();
+            let chunks = partition_prompt_chunks(total, 16_384, 10_240).unwrap();
+            for pair in chunks.windows(2) {
+                let (current, next) = (pair[0], pair[1]);
+                let window = next_engram_window(current, next, prompt.len()).unwrap();
+                assert_eq!(window.end, (next.start + next.len) as usize);
+                let hinted = &prompt[window.clone()];
+                for pos in next.start as usize..window.end {
+                    assert_eq!(engram_four_at(hinted, pos - window.start), engram_four_at(&prompt, pos));
+                }
+                assert!(next_engram_window(current, next, window.end - 1).is_none());
+                assert!(next_engram_window(next, current, prompt.len()).is_none());
+                assert!(next_engram_window(current, ChunkSpan { len: 127, ..next }, prompt.len()).is_none());
+            }
+        }
+    }
 
     #[test]
     fn direct_w2_bands_preserve_owner_order_and_fit_the_ring() {
