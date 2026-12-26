@@ -185,6 +185,15 @@ pub dag_scratch_page_id-returns-clause-bounded_span : goal.dag_scratch_page_id-r
 dag_scratch_page_id-returns-clause-bounded_span it =
     omega only (it.requires.valid_branch, it.requires.valid_src, it.requires.valid_half)
 
+pub c1_tree_alt_gate-returns-clause-low_p2_rejects : goal.c1_tree_alt_gate-returns-clause-low_p2_rejects-goal
+c1_tree_alt_gate-returns-clause-low_p2_rejects it lt = grind only lt
+
+pub c1_tree_alt_gate-returns-clause-cooldown_rejects : goal.c1_tree_alt_gate-returns-clause-cooldown_rejects-goal
+c1_tree_alt_gate-returns-clause-cooldown_rejects it gt = grind only gt
+
+pub c1_tree_alt_gate-returns-clause-low_ema_rejects : goal.c1_tree_alt_gate-returns-clause-low_ema_rejects-goal
+c1_tree_alt_gate-returns-clause-low_ema_rejects it ge lt = grind only (ge, lt)
+
 pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
 ced_tail_rows-returns-clause-monotone it next le = omega only le
 

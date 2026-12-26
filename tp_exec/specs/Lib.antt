@@ -259,3 +259,53 @@ tree_takes_alt eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given
     cond (ltb tok 129280 && not (ends eos tok) && eqb draft tok)
         (tree_takes_alt eos left drafts f alt given_p)
         false
+
+-- ## True N-Branch Multi-Fork Speculative DAG (arbitrary list of fork branches)
+
+abbrev pub DagBranch : Type 0
+DagBranch = ℕ × List ℕ × List (Option ℕ)
+
+abbrev pub FollowsDagBranches : Model → (history primary : List ℕ) → List DagBranch → Type 0
+FollowsDagBranches _ _ _ [] = ⊤
+FollowsDagBranches model history primary ((fork_at, alt, given_a) ∷ rest) =
+    FollowsAlt model history primary fork_at alt given_a × FollowsDagBranches model history primary rest
+
+abbrev pub FollowsDag : Model → (history primary : List ℕ) → List (Option ℕ) → List DagBranch → Type 0
+FollowsDag model history primary given_p branches =
+    Follows model history primary given_p × FollowsDagBranches model history primary branches
+
+-- Advance every branch depth by 1 when moving past depth 0 on the primary chain.
+abbrev pub shift_dag_branches : List DagBranch → List DagBranch
+shift_dag_branches [] = []
+shift_dag_branches ((zero, _, _) ∷ rest) = shift_dag_branches rest
+shift_dag_branches ((suc f, alt, given_a) ∷ rest) = (f, alt, given_a) ∷ shift_dag_branches rest
+
+-- Match the first depth-0 branch whose leading token equals `tok`, and walk its continuation.
+abbrev pub dag_match_branch : Option ℕ → (left tok : ℕ) → List DagBranch → List ℕ
+dag_match_branch _ _ _ [] = []
+dag_match_branch eos left tok ((zero, [], _) ∷ rest) =
+    dag_match_branch eos left tok rest
+dag_match_branch eos left tok ((zero, a0 ∷ alt_rest, given_a) ∷ rest) =
+    cond (eqb a0 tok)
+        (walked eos left alt_rest given_a)
+        (dag_match_branch eos left tok rest)
+dag_match_branch eos left tok ((suc _, _, _) ∷ rest) =
+    dag_match_branch eos left tok rest
+
+-- True N-branch multi-fork DAG greedy walk over primary + arbitrary `branches`.
+abbrev pub dag_walked : Option ℕ → (left : ℕ) → (primary : List ℕ)
+    → List (Option ℕ) → List DagBranch → List ℕ
+dag_walked _ zero _ _ _ = []
+dag_walked _ (suc _) _ [] _ = []
+dag_walked _ (suc _) _ (None ∷ _) _ = []
+dag_walked eos (suc left) [] (Some tok ∷ _) branches =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches))
+        []
+dag_walked eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) branches =
+    cond (ltb tok 129280)
+        (tok ∷ cond (ends eos tok) []
+            (cond (eqb draft tok)
+                (dag_walked eos left drafts given_p (shift_dag_branches branches))
+                (dag_match_branch eos left tok branches)))
+        []

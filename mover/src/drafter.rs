@@ -552,6 +552,7 @@ pub struct PldSpecController {
     depth_tracker: mover_exec::spec::SlotDraftDepthTracker,
     dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
     tree_cfg: mover_exec::tree::SpecTreeConfig,
+    alt_gov: mover_exec::tree::AltBranchGovernor,
 }
 
 impl PldSpecController {
@@ -569,6 +570,7 @@ impl PldSpecController {
             depth_tracker: mover_exec::spec::SlotDraftDepthTracker::new(),
             dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
             tree_cfg: mover_exec::tree::SpecTreeConfig::for_world(world),
+            alt_gov: mover_exec::tree::AltBranchGovernor::new(),
         })
     }
 
@@ -801,8 +803,8 @@ impl PldSpecController {
                     continue;
                 }
                 let p_alt = to_q16(guess.chance);
-                if p_alt < 9_830 {
-                    continue; // < 0.15
+                if !self.alt_gov.allow_fork(p_alt) {
+                    continue; // tightened p2 >= 0.25 floor + online EMA alt_hit_rate governor
                 }
                 let mut toks = vec![alt0];
                 let mut confs = vec![p_alt];
@@ -890,7 +892,7 @@ impl PldSpecController {
                 continue;
             }
             let p2 = to_q16(second.chance);
-            if p2 >= 9_830 {
+            if self.alt_gov.allow_fork(p2) {
                 best_fork = Some((fork_at, alt0, p2));
                 break;
             }
@@ -956,6 +958,7 @@ impl PldSpecController {
     /// so `p_cold_ewma_q16` and `k0_probe` stay current even when no speculative drafts were proposed.
     pub fn observe_telemetry(&mut self, telemetry: mover_exec::PagingTelemetry) {
         self.governor.observe_step(telemetry, 0, 0, 1, None);
+        self.alt_gov.tick_non_fork_step();
     }
 
     /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
@@ -980,6 +983,7 @@ impl PldSpecController {
         self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
         self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
+        self.alt_gov.tick_non_fork_step();
         self.pld.append_slice(&outcome.emitted);
         self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
@@ -1000,6 +1004,11 @@ impl PldSpecController {
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
         self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        if tree.has_forks() {
+            self.alt_gov.observe_fork_outcome(outcome.winning_branch.is_some());
+        } else {
+            self.alt_gov.tick_non_fork_step();
+        }
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
@@ -1020,6 +1029,11 @@ impl PldSpecController {
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
         self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        if tree.has_fork() {
+            self.alt_gov.observe_fork_outcome(outcome.taken_alt);
+        } else {
+            self.alt_gov.tick_non_fork_step();
+        }
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
