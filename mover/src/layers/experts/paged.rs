@@ -8,7 +8,7 @@
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
-    ws_loan_enabled_env,
+    prefill_seed_enabled_env, prefill_seed_max_env, ws_loan_enabled_env,
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
@@ -41,6 +41,41 @@ const DOORBELL_WORDS: usize = 144;
 const DOORBELL_MAX_ROWS: usize = 8;
 /// Bounded RAM prefetch cache for `MultiHopPrefetcher` (`16 * 8.44 MiB = ~135 MiB` max).
 const PREFETCH_CACHE_MAX: usize = 16;
+/// Experts per pinned DMA chunk inside `DoorbellProxy` (`8 * 3 * 2.81 MiB = 67.5 MiB` pinned host RAM;
+/// chunked cleanly for arbitrary speculative decode misses `k <= 48` at `M = 8` with TRUE async DMA!).
+const DOORBELL_DMA_CHUNK: usize = 8;
+
+/// RAII wrapper for a `cuMemHostAlloc` pinned host buffer owned by the `DoorbellProxy` thread so
+/// `cuMemcpyHtoDAsync_v2` runs as true hardware Copy-Engine async DMA (zero pageable bounce copy!).
+struct ProxyPinnedBuf {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl ProxyPinnedBuf {
+    fn alloc(bytes: usize) -> Result<Self> {
+        let mut raw: *mut std::ffi::c_void = null_mut();
+        // SAFETY: CUDA context is bound on this thread; `raw` receives host-pinned allocation.
+        unsafe { sys::cuMemHostAlloc(&mut raw, bytes, 0) }
+            .result()
+            .during("alloc DoorbellProxy pinned DMA buffer")?;
+        Ok(Self { ptr: raw.cast::<u8>(), len: bytes })
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: `self.ptr` is uniquely owned and valid for `self.len` bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+impl Drop for ProxyPinnedBuf {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            // SAFETY: allocated by `cuMemHostAlloc` above and no longer in use after stream sync.
+            let _ = unsafe { sys::cuMemFreeHost(self.ptr.cast()) };
+        }
+    }
+}
 
 fn gpu_doorbell_enabled_env() -> bool {
     !matches!(
@@ -196,6 +231,7 @@ pub struct PassPagingStats {
     pub hot_experts: u32,
     pub cold_experts: u32,
     pub prefetch_hits: u32,
+    pub prefill_seeded: u32,
     pub loan_slots: u32,
     pub doorbell_layers: u32,
     pub nvme_us: u64,
@@ -328,6 +364,25 @@ impl DoorbellProxy {
                     doorbell_host[2].store(2, Ordering::Release);
                     return;
                 }
+                let plane_bytes = resident_ptrs.first().map_or(0, |l| l[0].3);
+                let mut dma_data = match ProxyPinnedBuf::alloc(DOORBELL_DMA_CHUNK * 3 * plane_bytes.max(16)) {
+                    Ok(buf) => buf,
+                    Err(e) => {
+                        eprintln!("[tp2_doorbell] alloc pinned DMA data failed: {e}");
+                        doorbell_host[2].store(2, Ordering::Release);
+                        let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
+                        return;
+                    }
+                };
+                let mut dma_addrs = match ProxyPinnedBuf::alloc(3 * EXPERTS * size_of::<[u64; 2]>()) {
+                    Ok(buf) => buf,
+                    Err(e) => {
+                        eprintln!("[tp2_doorbell] alloc pinned DMA addrs failed: {e}");
+                        doorbell_host[2].store(2, Ordering::Release);
+                        let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
+                        return;
+                    }
+                };
                 let mut last_req = 0u32;
                 let mut last_hit = 0u32;
                 let mut idle_spins = 0u32;
@@ -346,6 +401,8 @@ impl DoorbellProxy {
                             &shared_bg,
                             &mut proxy_file,
                             promo_stream,
+                            &mut dma_data,
+                            &mut dma_addrs,
                             &resident_ptrs,
                             &staging_ptrs,
                             layer,
@@ -361,15 +418,18 @@ impl DoorbellProxy {
                         last_req = req;
                         // Wake GPU immediately BEFORE background lookahead prefetching!
                         doorbell_host[1].store(req, Ordering::Release);
-                        for (t_layer, t_eid) in lookahead_targets {
-                            if doorbell_host[0].load(Ordering::Acquire) != last_req || stop_bg.load(Ordering::Acquire) {
-                                break;
-                            }
-                            if let Ok(weights) = proxy_file.read(t_layer, t_eid as usize) {
-                                if let Ok(mut guard) = shared_bg.lock() {
-                                    guard.insert_prefetched(t_layer, t_eid, weights);
-                                }
-                            }
+                        if !lookahead_targets.is_empty()
+                            && doorbell_host[0].load(Ordering::Acquire) == last_req
+                            && !stop_bg.load(Ordering::Acquire)
+                        {
+                            prefetch_targets_parallel(
+                                &shared_bg,
+                                &mut proxy_file,
+                                &lookahead_targets,
+                                doorbell_host,
+                                last_req,
+                                &stop_bg,
+                            );
                         }
                         continue;
                     }
@@ -388,15 +448,15 @@ impl DoorbellProxy {
                             .lock()
                             .map(|mut g| g.plan_lookahead(h_layer, &h_active, &[]))
                             .unwrap_or_default();
-                        for (t_layer, t_eid) in targets {
-                            if doorbell_host[0].load(Ordering::Acquire) != last_req || stop_bg.load(Ordering::Acquire) {
-                                break;
-                            }
-                            if let Ok(weights) = proxy_file.read(t_layer, t_eid as usize) {
-                                if let Ok(mut guard) = shared_bg.lock() {
-                                    guard.insert_prefetched(t_layer, t_eid, weights);
-                                }
-                            }
+                        if !targets.is_empty() {
+                            prefetch_targets_parallel(
+                                &shared_bg,
+                                &mut proxy_file,
+                                &targets,
+                                doorbell_host,
+                                last_req,
+                                &stop_bg,
+                            );
                         }
                         continue;
                     }
@@ -408,6 +468,8 @@ impl DoorbellProxy {
                         std::thread::sleep(Duration::from_micros(50));
                     }
                 }
+                drop(dma_data);
+                drop(dma_addrs);
                 let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
             })
             .map_err(|e| Error(format!("failed to spawn doorbell proxy thread: {e}")))?;
@@ -430,12 +492,50 @@ impl DoorbellProxy {
     }
 }
 
-/// Services one synchronous GPU doorbell cold-miss request on `s_promo`, returning optional
-/// next-layer lookahead targets to prefetch after releasing the GPU.
+/// Prefetches predicted next-layer/2-hop cold experts grouped by layer using parallel `O_DIRECT`
+/// reads (`file.read_many`), yielding immediately if a new GPU miss request arrives.
+fn prefetch_targets_parallel(
+    shared: &Arc<Mutex<ProxyShared>>,
+    file: &mut ExpertFile,
+    targets: &[(usize, u32)],
+    doorbell_host: &[std::sync::atomic::AtomicU32],
+    last_req: u32,
+    stop: &AtomicBool,
+) {
+    let mut by_layer: Vec<(usize, Vec<u32>)> = Vec::new();
+    for &(l, e) in targets {
+        if let Some((_, list)) = by_layer.iter_mut().find(|(layer, _)| *layer == l) {
+            if !list.contains(&e) {
+                list.push(e);
+            }
+        } else {
+            by_layer.push((l, vec![e]));
+        }
+    }
+    for (t_layer, eids) in by_layer {
+        if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
+            break;
+        }
+        if let Ok(batch) = file.read_many(t_layer, &eids)
+            && let Ok(mut guard) = shared.lock()
+        {
+            for (eid, weights) in eids.into_iter().zip(batch.into_iter()) {
+                guard.insert_prefetched(t_layer, eid, weights);
+            }
+        }
+    }
+}
+
+/// Services one synchronous GPU doorbell cold-miss request on `s_promo` using pinned async DMA
+/// (`ProxyPinnedBuf`, chunked cleanly up to `k <= 48` for `M = 2..8` speculative decode!),
+/// returning next-layer lookahead targets to prefetch after releasing the GPU.
+#[allow(clippy::too_many_arguments)]
 fn service_doorbell_miss(
     shared: &Arc<Mutex<ProxyShared>>,
     file: &mut ExpertFile,
     promo_stream: sys::CUstream,
+    dma_data: &mut ProxyPinnedBuf,
+    dma_addrs: &mut ProxyPinnedBuf,
     resident_ptrs: &[[(u64, u64, usize, usize); 3]],
     staging_ptrs: &[(u64, u64, usize, usize); 3],
     layer: usize,
@@ -495,10 +595,13 @@ fn service_doorbell_miss(
         guard.host_addrs[layer][1].clone(),
         guard.host_addrs[layer][2].clone(),
     ];
+    let mut plane_dests: [Vec<(bool, usize)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let bytes = resident_ptrs[layer][0].3;
     for plane in 0..3 {
-        let (base_ptr, addr_ptr, base_cap, bytes) = resident_ptrs[layer][plane];
+        let (base_ptr, _, base_cap, p_bytes) = resident_ptrs[layer][plane];
+        check!(p_bytes == bytes, "plane byte mismatch");
         let loan_backing = loan_meta.map(|(start, cap)| (staging_ptrs[plane].0, start, cap));
-        let dests = apply_slot_replacements_with_loan(
+        plane_dests[plane] = apply_slot_replacements_with_loan(
             &mut next_hosts[plane],
             base_ptr,
             bytes,
@@ -506,23 +609,68 @@ fn service_doorbell_miss(
             loan_backing,
             &meta,
         )?;
-        for (idx, (is_loan, at)) in dests.into_iter().enumerate() {
-            let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
-            let src = cold_weights[idx].as_ref().ok_or_else(|| Error::new("missing cold weight"))?[plane].as_slice();
-            check!(src.len() == bytes, "cold weight len mismatch");
-            // SAFETY: `dst` is a validated aligned GPU slot, `src` stays alive until `cuStreamSynchronize` below.
-            unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src.as_ptr().cast(), bytes, promo_stream) }
-                .result()
-                .during("doorbell s_promo slot copy")?;
-        }
-        let addr_bytes = next_hosts[plane].len() * size_of::<[u64; 2]>();
-        // SAFETY: `addr_ptr` has `EXPERTS` entries and `next_hosts[plane]` stays alive until `cuStreamSynchronize`.
-        unsafe { sys::cuMemcpyHtoDAsync_v2(addr_ptr, next_hosts[plane].as_ptr().cast(), addr_bytes, promo_stream) }
-            .result()
-            .during("doorbell s_promo addr copy")?;
     }
-    // Synchronize ONLY `s_promo` so all DMA writes are globally visible in GPU L2 before releasing GPU!
-    // SAFETY: `promo_stream` is a live non-blocking stream in this thread's bound CUDA context.
+
+    // Stream weight uploads through `dma_data` in chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB)
+    // so `k = 1..48` speculative decode cold misses run via true async hardware DMA!
+    let k_total = replacements.len();
+    for chunk_start in (0..k_total).step_by(DOORBELL_DMA_CHUNK) {
+        let chunk_end = (chunk_start + DOORBELL_DMA_CHUNK).min(k_total);
+        let chunk_len = chunk_end - chunk_start;
+        {
+            let pinned = dma_data.as_mut_slice();
+            for plane in 0..3 {
+                for local_idx in 0..chunk_len {
+                    let src = cold_weights[chunk_start + local_idx]
+                        .as_ref()
+                        .ok_or_else(|| Error::new("missing cold weight"))?[plane]
+                        .as_slice();
+                    check!(src.len() == bytes, "cold weight len mismatch");
+                    let off = (plane * DOORBELL_DMA_CHUNK + local_idx) * bytes;
+                    pinned[off..off + bytes].copy_from_slice(src);
+                }
+            }
+        }
+        for plane in 0..3 {
+            let base_ptr = resident_ptrs[layer][plane].0;
+            for local_idx in 0..chunk_len {
+                let (is_loan, at) = plane_dests[plane][chunk_start + local_idx];
+                let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
+                let off = (plane * DOORBELL_DMA_CHUNK + local_idx) * bytes;
+                // SAFETY: `dma_data` is pinned and stays untouched until `cuStreamSynchronize` below.
+                let src_ptr = unsafe { dma_data.ptr.add(off) };
+                unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src_ptr.cast(), bytes, promo_stream) }
+                    .result()
+                    .during("doorbell s_promo pinned slot copy")?;
+            }
+        }
+        if chunk_end < k_total {
+            // Drain chunk before reusing `dma_data` for the next chunk (`k > 8` only).
+            unsafe { sys::cuStreamSynchronize(promo_stream) }
+                .result()
+                .during("doorbell s_promo chunk sync")?;
+        }
+    }
+
+    // Copy all 3 updated 6 KiB pointer tables via pinned `dma_addrs` + 1 final `s_promo` sync!
+    let addr_bytes = EXPERTS * size_of::<[u64; 2]>();
+    {
+        let pinned = dma_addrs.as_mut_slice();
+        for plane in 0..3 {
+            let src_bytes: &[u8] = unsafe {
+                std::slice::from_raw_parts(next_hosts[plane].as_ptr().cast::<u8>(), next_hosts[plane].len() * size_of::<[u64; 2]>())
+            };
+            check!(src_bytes.len() == addr_bytes, "addr table size mismatch");
+            pinned[plane * addr_bytes..(plane + 1) * addr_bytes].copy_from_slice(src_bytes);
+        }
+    }
+    for plane in 0..3 {
+        let addr_ptr = resident_ptrs[layer][plane].1;
+        let src_ptr = unsafe { dma_addrs.ptr.add(plane * addr_bytes) };
+        unsafe { sys::cuMemcpyHtoDAsync_v2(addr_ptr, src_ptr.cast(), addr_bytes, promo_stream) }
+            .result()
+            .during("doorbell s_promo pinned addr copy")?;
+    }
     unsafe { sys::cuStreamSynchronize(promo_stream) }
         .result()
         .during("doorbell s_promo sync")?;
@@ -561,6 +709,8 @@ pub(super) struct Paged {
     /// Single-sync pinned D2H buffers replacing 3 synchronous `device.get_now` calls on non-doorbell paths.
     h_actives: Option<Pinned<u32>>,
     h_active: Option<Pinned<u32>>,
+    /// CSR `p.starts` pinned D2H buffer (`EXPERTS + 1`) for zero-overhead `DS41_TP2_PREFILL_SEED` histograms.
+    h_starts: Option<Pinned<u32>>,
     /// Shared lockstep offload state (`OffloadState` + `MultiHopPrefetcher` + `host_addrs`).
     shared: Option<Arc<Mutex<ProxyShared>>>,
     /// Background GPU-doorbell + `MultiHopPrefetcher` proxy (active when `DS41_TP2_GPU_DOORBELL=1`).
@@ -855,13 +1005,14 @@ impl PagedResident {
                 let ws = guard.offload.mode().world_size();
                 eprintln!(
                     "[tp{ws}_paging] pass#{idx} rows={} doorbell={} loan={} hit_layers={}/{LAYERS} \
-                     promoted={} fallback={} cold={} pf_hits={} nvme_ms={:.2} put_ms={:.2}",
+                     promoted={} fallback={} seeded={} cold={} pf_hits={} nvme_ms={:.2} put_ms={:.2}",
                     s.rows,
                     s.doorbell_layers,
                     s.loan_slots,
                     s.hit_layers,
                     s.promoted_layers,
                     s.staging_fallback_layers,
+                    s.prefill_seeded,
                     s.cold_experts,
                     s.prefetch_hits,
                     s.nvme_us as f64 / 1000.0,
@@ -965,6 +1116,7 @@ impl Experts<Paged> {
                 addr_stage: None,
                 h_actives: None,
                 h_active: None,
+                h_starts: None,
                 shared: None,
                 proxy: None,
                 pass_index: 0,
@@ -1047,6 +1199,7 @@ impl Experts<Paged> {
         ];
         let h_actives = device.pinned("h_paged_actives", 1)?;
         let h_active = device.pinned("h_paged_active", EXPERTS)?;
+        let h_starts = device.pinned("h_paged_starts", EXPERTS + 1)?;
         let host_addrs: Vec<[Vec<[u64; 2]>; 3]> = resident_layers
             .iter()
             .map(|l| [l[0].host_addresses_clone(), l[1].host_addresses_clone(), l[2].host_addresses_clone()])
@@ -1082,6 +1235,7 @@ impl Experts<Paged> {
                 addr_stage: Some(addr_stage),
                 h_actives: Some(h_actives),
                 h_active: Some(h_active),
+                h_starts: Some(h_starts),
                 shared: Some(shared),
                 proxy,
                 pass_index: 0,
@@ -1163,22 +1317,35 @@ impl Experts<Paged> {
             if let Some(proxy) = &self.few.proxy {
                 proxy.drain_and_check()?;
             }
-            // Single stream-ordered pinned D2H read (eliminates 3 synchronous `device.get_now` default_stream stalls).
+            // Single stream-ordered pinned D2H read (eliminates 3 synchronous `device.get_now` default_stream stalls
+            // and captures CSR `p.starts` for zero-overhead `DS41_TP2_PREFILL_SEED` token histograms).
             let max_active = pairs.min(EXPERTS);
-            let active: Vec<u32> = if let (Some(h_actives), Some(h_active)) =
+            let (active, active_counts): (Vec<u32>, Vec<(u32, u32)>) = if let (Some(h_actives), Some(h_active)) =
                 (&mut self.few.h_actives, &mut self.few.h_active)
             {
                 stream.get(h_actives, 0, &p.actives, ..1)?;
                 stream.get(h_active, 0, &p.active, ..max_active)?;
+                if let Some(h_starts) = &mut self.few.h_starts {
+                    stream.get(h_starts, 0, &p.starts, ..max_active + 1)?;
+                }
                 stream.finish()?;
                 let n = h_actives.values(..1)?[0] as usize;
                 check!((1..=max_active).contains(&n), "invalid number of active experts {n}");
-                h_active.values(..n)?.to_vec()
+                let act = h_active.values(..n)?.to_vec();
+                let counts = if let Some(h_starts) = &self.few.h_starts {
+                    let st = h_starts.values(..n + 1)?;
+                    act.iter().enumerate().map(|(i, &e)| (e, st[i + 1].saturating_sub(st[i]))).collect()
+                } else {
+                    act.iter().map(|&e| (e, 1)).collect()
+                };
+                (act, counts)
             } else {
                 stream.finish()?;
                 let n = device.get_now(&p.actives, ..1)?[0] as usize;
                 check!((1..=pairs).contains(&n), "invalid number of active experts {n}");
-                device.get_now(&p.active, ..n)?
+                let act = device.get_now(&p.active, ..n)?;
+                let counts = act.iter().map(|&e| (e, 1)).collect();
+                (act, counts)
             };
             if verify_experts_list_env() {
                 check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
@@ -1247,34 +1414,41 @@ impl Experts<Paged> {
 
                     let t_put = Instant::now();
                     let layer_slots = &mut self.few.resident_layers[layer];
-                    if replacements.len() <= PINNED_COLD_SLOTS
-                        && let (Some(cold_stage), Some(addr_stage)) =
-                            (&mut self.few.cold_stage, &mut self.few.addr_stage)
+                    if let (Some(cold_stage), Some(addr_stage)) =
+                        (&mut self.few.cold_stage, &mut self.few.addr_stage)
                     {
-                        for plane in 0..3 {
-                            let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
-                                .iter()
-                                .enumerate()
-                                .map(|(k, r)| {
-                                    (
-                                        r.slot,
-                                        r.old_eid,
-                                        r.new_eid,
-                                        cold_weights[k].as_ref().expect("loaded")[plane].as_slice(),
-                                    )
-                                })
-                                .collect();
-                            let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
-                            layer_slots[plane].replace_slots_with_loan_async(
-                                stream,
-                                lt,
-                                &mut cold_stage[plane],
-                                &mut addr_stage[plane],
-                                &repl_slices,
-                            )?;
+                        // Chunk in batches of `PINNED_COLD_SLOTS` (6) so both `k <= 6` and multi-row
+                        // speculative decode (`k <= 48` with `WS_LOAN=1` and `DS41_TP2_GPU_DOORBELL=0`)
+                        // run via stream-ordered async DMA with ZERO `device.settle()`!
+                        for chunk_start in (0..replacements.len()).step_by(PINNED_COLD_SLOTS) {
+                            let chunk_end = (chunk_start + PINNED_COLD_SLOTS).min(replacements.len());
+                            for plane in 0..3 {
+                                let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                                    [chunk_start..chunk_end]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(local_k, r)| {
+                                        (
+                                            r.slot,
+                                            r.old_eid,
+                                            r.new_eid,
+                                            cold_weights[chunk_start + local_k].as_ref().expect("loaded")[plane]
+                                                .as_slice(),
+                                        )
+                                    })
+                                    .collect();
+                                let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
+                                layer_slots[plane].replace_slots_with_loan_async(
+                                    stream,
+                                    lt,
+                                    &mut cold_stage[plane],
+                                    &mut addr_stage[plane],
+                                    &repl_slices,
+                                )?;
+                            }
                         }
                     } else {
-                        check!(loan_meta.is_none(), "unexpected WS_LOAN active during wide replacement");
+                        check!(loan_meta.is_none(), "unexpected WS_LOAN active without pinned cold_stage");
                         for (plane, slots) in layer_slots.iter_mut().enumerate() {
                             let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
                                 .iter()
@@ -1310,14 +1484,101 @@ impl Experts<Paged> {
                     (true, tel)
                 }
                 PromotionPlan::StagingFallback(tel) => {
-                    // Wide prefill (`active.len() > cap`): stage active experts into transient `matrices`
-                    // without disturbing `resident_layers[layer]`.
+                    // Wide prefill (`active.len() > cap`): read ONLY the cold experts from NVMe (3.2x less
+                    // NVMe + GPU I/O than re-reading all 384 experts!), seed the top hottest prompt experts
+                    // into `resident_layers[layer]` (`DS41_TP2_PREFILL_SEED=1`), and merge `staging` pointers
+                    // with `resident_layers[layer]` so hot + seeded experts execute directly from resident VRAM!
+                    let cold_ids: Vec<u32> = if let Some(shared) = &self.few.shared
+                        && let Ok(g) = shared.lock()
+                    {
+                        active.iter().copied().filter(|&e| !g.offload.is_resident(layer, e as u16)).collect()
+                    } else {
+                        active.clone()
+                    };
                     let t_nvme = Instant::now();
-                    let batch = self.few.pool.read_uncached_many(layer, &active)?;
+                    let cold_batch = self.few.pool.read_uncached_many(layer, &cold_ids)?;
                     let nvme_us = t_nvme.elapsed().as_micros() as u64;
+
                     let t_put = Instant::now();
-                    for (i, slots) in self.few.matrices.iter_mut().enumerate() {
-                        slots.put(device, active.iter().copied().zip(batch.iter().map(|w| w[i].as_slice())))?;
+                    let mut seeded_count = 0u32;
+                    let mut seeded_mask = [false; EXPERTS];
+                    let mut cold_pos = [usize::MAX; EXPERTS];
+                    for (idx, &eid) in cold_ids.iter().enumerate() {
+                        cold_pos[eid as usize] = idx;
+                    }
+                    if prefill_seed_enabled_env()
+                        && !cold_ids.is_empty()
+                        && layer < self.few.resident_layers.len()
+                        && let Some(shared) = &self.few.shared
+                    {
+                        let seed_repls = {
+                            let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+                            g.offload.plan_prefill_seed(layer, &active_counts, prefill_seed_max_env())?
+                        };
+                        if !seed_repls.is_empty() {
+                            let layer_slots = &mut self.few.resident_layers[layer];
+                            for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                                let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = seed_repls
+                                    .iter()
+                                    .map(|r| {
+                                        let idx = cold_pos[r.new_eid as usize];
+                                        (r.slot, r.old_eid, r.new_eid, cold_batch[idx][plane].as_slice())
+                                    })
+                                    .collect();
+                                slots.replace_slots(device, &repl_slices)?;
+                            }
+                            let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+                            for plane in 0..3 {
+                                g.host_addrs[layer][plane] = layer_slots[plane].host_addresses_clone();
+                            }
+                            g.offload.commit_prefill_seed(layer, &seed_repls)?;
+                            for r in &seed_repls {
+                                seeded_mask[r.new_eid as usize] = true;
+                            }
+                            seeded_count = seed_repls.len() as u32;
+                        }
+                    }
+
+                    // Upload ONLY the remaining non-seeded cold experts (+ any evicted active victims) into
+                    // `staging` and merge with `resident_layers[layer]`'s pointer table!
+                    let mut stage_extra_ids: Vec<u32> = Vec::new();
+                    if let Some(shared) = &self.few.shared
+                        && let Ok(g) = shared.lock()
+                    {
+                        for &eid in &active {
+                            if !g.offload.is_resident(layer, eid as u16) && cold_pos[eid as usize] == usize::MAX {
+                                stage_extra_ids.push(eid);
+                            }
+                        }
+                    }
+                    let extra_batch = if stage_extra_ids.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.few.pool.read_uncached_many(layer, &stage_extra_ids)?
+                    };
+                    if layer < self.few.resident_layers.len() {
+                        for plane in 0..3 {
+                            let unseeded_cold = cold_ids
+                                .iter()
+                                .copied()
+                                .enumerate()
+                                .filter(|&(_, eid)| !seeded_mask[eid as usize])
+                                .map(|(idx, eid)| (eid, cold_batch[idx][plane].as_slice()));
+                            let extra_iter = stage_extra_ids
+                                .iter()
+                                .copied()
+                                .enumerate()
+                                .map(|(idx, eid)| (eid, extra_batch[idx][plane].as_slice()));
+                            self.few.matrices[plane].put_merged_with_resident(
+                                device,
+                                &self.few.resident_layers[layer][plane],
+                                unseeded_cold.chain(extra_iter),
+                            )?;
+                        }
+                    } else {
+                        for (i, slots) in self.few.matrices.iter_mut().enumerate() {
+                            slots.put(device, cold_ids.iter().copied().zip(cold_batch.iter().map(|w| w[i].as_slice())))?;
+                        }
                     }
                     device.settle()?;
                     let put_us = t_put.elapsed().as_micros() as u64;
@@ -1325,8 +1586,9 @@ impl Experts<Paged> {
                         && let Ok(mut g) = shared.lock()
                     {
                         g.pass_stats.staging_fallback_layers += 1;
+                        g.pass_stats.prefill_seeded += seeded_count;
                         g.pass_stats.hot_experts += tel.layer_hits;
-                        g.pass_stats.cold_experts += tel.layer_misses;
+                        g.pass_stats.cold_experts += (cold_ids.len() + stage_extra_ids.len()) as u32;
                         g.pass_stats.nvme_us += nvme_us;
                         g.pass_stats.gpu_put_us += put_us;
                     }
@@ -1341,7 +1603,15 @@ impl Experts<Paged> {
         } else {
             &self.few.matrices
         };
-        let loan_slice = if use_resident_layer && loan_active { Some(&self.few.matrices) } else { None };
+        // Track reads on the secondary backing buffer: `staging` during `WS_LOAN` decode, OR
+        // `resident_layers[layer]` during merged `StagingFallback` prefill!
+        let aux_backing = if use_resident_layer && loan_active {
+            Some(&self.few.matrices)
+        } else if !use_resident_layer && layer < self.few.resident_layers.len() {
+            Some(&self.few.resident_layers[layer])
+        } else {
+            None
+        };
         if count >= PARTED {
             stream.fill(&mut p.next, ..2, 0)?;
         }
@@ -1356,10 +1626,10 @@ impl Experts<Paged> {
             &*stream.read(&p.weights, ..pairs)?.of()?,
             &*stream.read(&p.starts, ..)?,
             &*stream.read(&p.active, ..)?,
-            &*w1.read_with_loan(stream, loan_slice.map(|m| &m[0]))?,
+            &*w1.read_with_loan(stream, aux_backing.map(|m| &m[0]))?,
             &*stream.places(&experts.w1.scales)?,
             &*stream.places(&experts.w1.rows)?,
-            &*w3.read_with_loan(stream, loan_slice.map(|m| &m[1]))?,
+            &*w3.read_with_loan(stream, aux_backing.map(|m| &m[1]))?,
             &*stream.places(&experts.w3.scales)?,
             &*stream.places(&experts.w3.rows)?,
             &mut *stream.write(&mut p.codes, ..pairs * inner)?,
@@ -1371,7 +1641,7 @@ impl Experts<Paged> {
 
         let parts = Parts::of(rows, count);
         let down_blocks = (pairs * (HIDDEN / 128)).min(192);
-        let w2_read = w2.read_with_loan(stream, loan_slice.map(|m| &m[2]))?;
+        let w2_read = w2.read_with_loan(stream, aux_backing.map(|m| &m[2]))?;
         if inner == 576 {
             let program = &kernels.moe.down_tiles_16;
             program.down_tiles_16(

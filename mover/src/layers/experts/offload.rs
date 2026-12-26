@@ -192,6 +192,23 @@ pub(crate) fn ws_loan_enabled_env() -> bool {
     )
 }
 
+/// Parses `DS41_TP2_PREFILL_SEED` (default `true` on TP1/TP2, `false` if `"0"`/`"false"`).
+pub(crate) fn prefill_seed_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_PREFILL_SEED").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Maximum hot cold experts seeded per layer from a prefill pass (`DS41_TP2_PREFILL_SEED_MAX`, default 32).
+pub(crate) fn prefill_seed_max_env() -> usize {
+    std::env::var("DS41_TP2_PREFILL_SEED_MAX")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|v| v.min(EXPERTS))
+        .unwrap_or(32)
+}
+
 /// Computes deterministic per-layer `WS_LOAN` slot distribution across `0..LAYERS` from `pool_slots`
 /// idle staging GPU slots, weighted by `CapProfile::Routed`, respecting `base_caps[l] + loan[l] <= 384`.
 pub fn plan_ws_loan_caps(base_caps: &[u32; LAYERS], pool_slots: usize) -> ([u32; LAYERS], [usize; LAYERS]) {
@@ -485,6 +502,92 @@ impl OffloadState {
         Ok(())
     }
 
+    /// Deterministic lockstep `DS41_TP2_PREFILL_SEED=1` planner for wide prefill (`StagingFallback`).
+    ///
+    /// Given the prompt's `(eid, token_count)` histogram for `layer` (extracted directly from CSR
+    /// `p.starts` with zero extra NVMe I/O), selects up to `max_seed` highest-frequency cold experts
+    /// and pairs them with the lowest-frequency unpinned resident victims (never evicting any resident
+    /// expert whose prompt token count >= the candidate's!). Pure integer + canonical tie-breaks so
+    /// TP2 ranks stay 100% bit-exact lockstep.
+    pub fn plan_prefill_seed(
+        &mut self,
+        layer: usize,
+        active_counts: &[(u32, u32)],
+        max_seed: usize,
+    ) -> Result<Vec<SlotReplacement>> {
+        check!(layer < LAYERS, "layer {layer} out of range");
+        if max_seed == 0 || !self.mode.uses_nvme_offload() || !self.layer_materialized[layer] {
+            return Ok(Vec::new());
+        }
+        self.step_clock = self.step_clock.wrapping_add(1);
+        let now = self.step_clock;
+        let cap = self.base_caps[layer] as usize;
+        let mut counts = [0u32; EXPERTS];
+        let mut cold_candidates: Vec<(u32, u32)> = Vec::new();
+        for &(eid, cnt) in active_counts {
+            check!((eid as usize) < EXPERTS, "prefill seed expert {eid} out of range");
+            counts[eid as usize] = cnt;
+            if let Some(slot) = self.hot_slots[layer][eid as usize] {
+                if cnt > 0 && (slot as usize) < cap {
+                    self.last_used[layer][slot as usize] = now;
+                }
+            } else if cnt > 0 {
+                cold_candidates.push((cnt, eid));
+            }
+        }
+        if cold_candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Highest prompt token count first, canonical ascending eid tie-break.
+        cold_candidates.sort_unstable_by(|&(c1, e1), &(c2, e2)| c2.cmp(&c1).then_with(|| e1.cmp(&e2)));
+        cold_candidates.truncate(max_seed);
+
+        // Candidate victim slots in 0..cap: empty first, then lowest prompt token count -> oldest LRU -> slot.
+        let mut victims: Vec<(u8, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
+        for s in 0..cap {
+            if self.inflight_pins[layer][s] > 0 {
+                continue;
+            }
+            match self.slot_owner[layer][s] {
+                None => victims.push((0, 0, 0, s, None)),
+                Some(owner) => victims.push((1, counts[owner as usize], self.last_used[layer][s], s, Some(owner))),
+            }
+        }
+        victims.sort_unstable_by_key(|&(empty_rank, cnt, used, slot, _)| (empty_rank, cnt, used, slot));
+
+        let mut replacements = Vec::new();
+        for ((cold_cnt, new_eid), (empty_rank, vic_cnt, _, slot, old_eid)) in
+            cold_candidates.into_iter().zip(victims.into_iter())
+        {
+            // Only replace an occupied slot if the prompt's cold expert is strictly hotter than the victim.
+            if empty_rank == 1 && cold_cnt <= vic_cnt {
+                break;
+            }
+            replacements.push(SlotReplacement { slot, old_eid, new_eid });
+        }
+        Ok(replacements)
+    }
+
+    /// Commits `plan_prefill_seed` promotions AFTER GPU `MatrixSlots::replace_slots` succeeds,
+    /// recording each seeded expert in `corouting[layer]` so `corouted-next` retains prompt hot experts.
+    pub fn commit_prefill_seed(&mut self, layer: usize, replacements: &[SlotReplacement]) -> Result<()> {
+        check!(layer < LAYERS, "layer {layer} out of range");
+        let cap = self.base_caps[layer] as usize;
+        let now = self.step_clock;
+        for &SlotReplacement { slot, old_eid, new_eid } in replacements {
+            check!(slot < cap && (new_eid as usize) < EXPERTS, "bad prefill seed ({slot}, {new_eid})");
+            check!(self.slot_owner[layer][slot] == old_eid, "stale prefill seed victim at slot {slot} in layer {layer}");
+            if let Some(old) = old_eid {
+                self.hot_slots[layer][old as usize] = None;
+            }
+            self.hot_slots[layer][new_eid as usize] = Some(slot as u16);
+            self.slot_owner[layer][slot] = Some(new_eid);
+            self.last_used[layer][slot] = now;
+            self.corouting[layer].record_seed(new_eid as u16);
+        }
+        Ok(())
+    }
+
     /// Marks `layer` as having its GPU resident `MatrixSlots` materialized and ready for zero-sync hits.
     pub fn mark_layer_materialized(&mut self, layer: usize) -> Result<()> {
         check!(layer < LAYERS, "layer {layer} out of range");
@@ -654,5 +757,20 @@ mod tests {
         assert_eq!(reclaimed[0], vec![360, 361]);
         assert!(!r0.is_loan_active());
         assert!(!r0.is_resident(0, 360) && !r0.is_resident(0, 361));
+
+        // Step 4: DS41_TP2_PREFILL_SEED promotes top prompt cold experts over unused resident slots,
+        // never evicting hotter resident experts, identically across TP2 ranks.
+        let mut hist = vec![(0u32, 50u32), (1, 40), (355, 25), (356, 12), (357, 1)];
+        // Give resident 2..192 count=0 so 355, 356, 357 beat them cleanly.
+        let s0 = r0.plan_prefill_seed(0, &hist, 2).unwrap();
+        let s1 = r1.plan_prefill_seed(0, &hist, 2).unwrap();
+        assert_eq!(s0, s1, "prefill seed must be lockstep deterministic across TP2 ranks");
+        assert_eq!(s0.len(), 2);
+        assert_eq!(s0[0].new_eid, 355);
+        assert_eq!(s0[1].new_eid, 356);
+        assert!(s0.iter().all(|r| r.old_eid != Some(0) && r.old_eid != Some(1)));
+        r0.commit_prefill_seed(0, &s0).unwrap();
+        assert!(r0.is_resident(0, 355) && r0.is_resident(0, 356));
+        hist.clear();
     }
 }
