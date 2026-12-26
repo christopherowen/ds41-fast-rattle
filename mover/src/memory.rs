@@ -28,6 +28,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod workspace;
+pub(crate) use workspace::WorkspaceLoans;
+use mover_paging::ws_loan::tp2::LoanPlane;
+
 /// Elements for which every pattern of bits is a value, and which have no gaps between their fields. So bytes from a
 /// file or from another kernel can be read as them. bf16 is `u16` here, and fp8 `u8`, as in the kernels.
 ///
@@ -179,6 +183,9 @@ struct Memory {
     owner: Owner,
     /// Nobody writes it any more, and it stays to the end of the process.
     fixed: Cell<bool>,
+    /// Exclusive end for ordinary accesses, in bytes. A TP2 decode loan
+    /// temporarily owns the rest of this allocation, including on graph replay.
+    available: Cell<usize>,
 }
 
 impl Drop for Memory {
@@ -422,7 +429,14 @@ impl Device {
     ) -> Result<Buffer<T>> {
         self.name(Named::Bytes(start), &name);
         let raw = RawDeviceBuffer::foreign(Arc::new(Bytes { start, bytes, context: self.context().clone() }), bytes);
-        let memory = Memory { raw, log, device: self.clone(), owner, fixed: Cell::new(false) };
+        let memory = Memory {
+            available: Cell::new(raw.len_bytes()),
+            raw,
+            log,
+            device: self.clone(),
+            owner,
+            fixed: Cell::new(false),
+        };
         check!(start.is_multiple_of(align_of::<T>() as u64), "`{name}` isn't aligned for its elements");
         Ok(Buffer { memory: Rc::new(memory), name: name.into(), start: 0, len, kind: PhantomData })
     }
@@ -550,7 +564,13 @@ impl<T: Plain> Buffer<T> {
         if !self.memory.fixed.get() {
             let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
             on.uses(move |stream| {
-                memory.log.used_by(stream.device().order(), stream.id(), &name, from..from + bytes, writes)
+                check!(
+                    from + bytes <= memory.available.get(),
+                    "access to loaned bytes of {name}"
+                );
+                memory
+                    .log
+                    .used_by(stream.device().order(), stream.id(), &name, from..from + bytes, writes)
             })?;
         }
         let raw = self.memory.raw.slice_bytes(from, bytes)?;
@@ -1080,9 +1100,17 @@ pub(crate) struct MatrixSlotsPut {
 }
 
 fn slot_slice_ptr(base: u64, slot: usize, bytes: usize, capacity: usize, id: u32) -> Result<(*const [u128], usize)> {
-    check!(slot < capacity, "slot {slot} out of bounds for capacity {capacity} (expert {id})");
-    let at = slot.checked_mul(bytes).ok_or_else(|| crate::error::Error(format!("slot offset overflow for expert {id}")))?;
-    let address = (base + at as u64) as *const u128;
+    check!(
+        slot < capacity,
+        "slot {slot} out of bounds for capacity {capacity} (expert {id})"
+    );
+    let at = slot
+        .checked_mul(bytes)
+        .ok_or_else(|| crate::error::Error(format!("slot offset overflow for expert {id}")))?;
+    let address = base
+        .checked_add(at as u64)
+        .ok_or_else(|| crate::error::Error(format!("slot pointer overflow for expert {id}")))?
+        as *const u128;
     check!(address.is_aligned(), "misaligned matrix for expert {id}");
     Ok((std::ptr::slice_from_raw_parts(address, bytes / 16), at))
 }
@@ -1110,11 +1138,45 @@ pub(crate) fn apply_slot_replacements_with_loan(
     loan_backing: Option<(u64, usize, usize)>, // (staging_base, loan_slot_start, loan_cap)
     replacements: &[(usize, Option<u32>, u32)],
 ) -> Result<Vec<(bool, usize)>> {
+    let backing = loan_backing.map(|(staging_base, start, count)| {
+        let bank = LoanPlane {
+            tails: &[],
+            plane: 0,
+            staging_base,
+            staging_slots: start.saturating_add(count),
+        };
+        (bank, start, count)
+    });
+    apply_mapped_replacements(
+        host_addresses,
+        base,
+        bytes,
+        physical_capacity,
+        base_capacity,
+        backing,
+        replacements,
+    )
+}
+
+/// The returned offsets are logical byte offsets. Only contiguous, staging-only
+/// callers can use them directly for copies. The proxy reads final addresses
+/// from the same table it uploads, including noncontiguous workspace slots.
+pub(crate) fn apply_mapped_replacements(
+    host_addresses: &mut [[u64; 2]],
+    base: u64,
+    bytes: usize,
+    physical_capacity: usize,
+    base_capacity: usize,
+    loan_backing: Option<(LoanPlane<'_>, usize, usize)>,
+    replacements: &[(usize, Option<u32>, u32)],
+) -> Result<Vec<(bool, usize)>> {
     check!(base_capacity <= physical_capacity, "agreed cap {base_capacity} exceeds allocation {physical_capacity}");
     let experts = host_addresses.len();
     let empty = nowhere_words();
     let loan_cap = loan_backing.map_or(0, |(_, _, c)| c);
-    let eff_capacity = base_capacity + loan_cap;
+    let eff_capacity = base_capacity
+        .checked_add(loan_cap)
+        .ok_or_else(|| crate::error::Error::new("loan capacity overflow"))?;
     let mut used_slots = Vec::with_capacity(replacements.len());
     let mut used_new = Vec::with_capacity(replacements.len());
     let mut destinations = Vec::with_capacity(replacements.len());
@@ -1131,12 +1193,21 @@ pub(crate) fn apply_slot_replacements_with_loan(
             let (p, off) = slot_slice_ptr(base, slot, bytes, base_capacity, new_eid)?;
             (false, p, off)
         } else {
-            let (loan_base, loan_start, lcap) = loan_backing.ok_or_else(|| {
+            let (bank, loan_start, lcap) = loan_backing.ok_or_else(|| {
                 crate::error::Error(format!("loan slot {slot} without WS_LOAN backing for expert {new_eid}"))
             })?;
             let local_loan = slot - base_capacity;
             check!(local_loan < lcap, "loan slot {local_loan} >= loan_cap {lcap}");
-            let (p, off) = slot_slice_ptr(loan_base, loan_start + local_loan, bytes, loan_start + lcap, new_eid)?;
+            let index = loan_start
+                .checked_add(local_loan)
+                .ok_or_else(|| crate::error::Error::new("loan index overflow"))?;
+            let ptr = bank
+                .address(index, bytes)
+                .ok_or_else(|| crate::error::Error(format!("invalid WS_LOAN slot {index} for expert {new_eid}")))?;
+            let (p, _) = slot_slice_ptr(ptr, 0, bytes, 1, new_eid)?;
+            let off = index
+                .checked_mul(bytes)
+                .ok_or_else(|| crate::error::Error::new("loan offset overflow"))?;
             (true, p, off)
         };
         used_slots.push(slot);
@@ -1493,6 +1564,8 @@ impl MatrixSlots {
         &mut self,
         device: &Device,
         staging: &MatrixSlots,
+        tails: &[[u64; 3]],
+        plane: usize,
         moves: &[(usize, usize, u32)],
         evicts: &[u32],
     ) -> Result<()> {
@@ -1505,6 +1578,12 @@ impl MatrixSlots {
         let stage_cap = staging.data.len() / self.bytes;
         let base_ptr = self.data.memory.raw.cu_deviceptr();
         let stage_ptr = staging.data.memory.raw.cu_deviceptr();
+        let bank = LoanPlane {
+            tails,
+            plane,
+            staging_base: stage_ptr,
+            staging_slots: stage_cap,
+        };
         let empty = slice_ptr_to_words(Place::<u128>::nowhere().0);
         for &eid in evicts {
             let place = self
@@ -1514,25 +1593,20 @@ impl MatrixSlots {
             *place = empty;
         }
         for &(from_stage_slot, to_base_slot, eid) in moves {
-            check!(from_stage_slot < stage_cap, "loan staging slot {from_stage_slot} >= {stage_cap}");
             let (slice_ptr, dst_at) = slot_slice_ptr(base_ptr, to_base_slot, self.bytes, base_cap, eid)?;
-            let (source, src_at) = slot_slice_ptr(stage_ptr, from_stage_slot, self.bytes, stage_cap, eid)?;
+            let src = bank
+                .address(from_stage_slot, self.bytes)
+                .ok_or_else(|| crate::error::Error(format!("invalid WS_LOAN source {from_stage_slot}")))?;
+            let (source, _) = slot_slice_ptr(src, 0, self.bytes, 1, eid)?;
             check!(
                 self.host_addresses.get(eid as usize) == Some(&slice_ptr_to_words(source)),
-                "WS_LOAN expert {eid} does not point at staging slot {from_stage_slot}"
+                "WS_LOAN expert {eid} does not point at loan slot {from_stage_slot}"
             );
-            // SAFETY: `staging.data` and `self.data` are disjoint GPU allocations and caller calls
-            // `device.settle()` before reusing `staging` or launching kernels reading `self`.
-            unsafe {
-                sys::cuMemcpyDtoDAsync_v2(
-                    base_ptr + dst_at as u64,
-                    stage_ptr + src_at as u64,
-                    self.bytes,
-                    std::ptr::null_mut(),
-                )
-            }
-            .result()
-            .during("MatrixSlots WS_LOAN keep-hot D2D copy")?;
+            // SAFETY: staging and the leased row tails are disjoint from the
+            // resident allocation. The caller holds the lease through settle().
+            unsafe { sys::cuMemcpyDtoDAsync_v2(base_ptr + dst_at as u64, src, self.bytes, std::ptr::null_mut()) }
+                .result()
+                .during("MatrixSlots WS_LOAN keep-hot D2D copy")?;
             let place = self
                 .host_addresses
                 .get_mut(eid as usize)
@@ -1942,6 +2016,50 @@ mod matrix_slots_tests {
             }
         }
         assert!(exposed > 0);
+    }
+
+    #[test]
+    fn workspace_boundary_crossing_promotions_match_reclaim_addresses() {
+        use mover_paging::ws_loan::tp2::{PLANE, tail_slots};
+        let mut tails = tail_slots(1 << 32, 8196 * 40960, 40960).unwrap();
+        tails.extend(tail_slots(3 << 32, 8196 * 16384, 16384).unwrap());
+        let n = tails.len();
+        // A layer can straddle the boundary between row tails and staging.
+        // Only two physical staging slots are free below the overflow suffix.
+        for plane in 0..3 {
+            let base = (6 + plane as u64) << 32;
+            let stage = (10 + plane as u64) << 32;
+            let bank = LoanPlane {
+                tails: &tails,
+                plane,
+                staging_base: stage,
+                staging_slots: 2,
+            };
+            let mut table = vec![nowhere_words(); 384];
+            let replacements = [(263, None, 379), (261, None, 370), (260, None, 280), (262, None, 321)];
+            apply_mapped_replacements(&mut table, base, PLANE, 265, 261, Some((bank, n - 1, 3)), &replacements)
+                .unwrap();
+            for (eid, source) in [
+                (280, base + (260 * PLANE) as u64),
+                (370, tails[n - 1][plane]),
+                (321, stage),
+                (379, stage + PLANE as u64),
+            ] {
+                assert_eq!(table[eid], [source, PLANE as u64 / 16]);
+            }
+            for i in 0..3 {
+                let source = bank.address(n - 1 + i, PLANE).unwrap();
+                assert_eq!(table[[370, 321, 379][i]][0], source);
+            }
+            let prior = table.clone();
+            // Even an incorrect logical cap must not let DMA enter the suffix,
+            // nor may an earlier valid replacement be published on error.
+            let bad = [(261, Some(370), 375), (264, None, 350)];
+            assert!(
+                apply_mapped_replacements(&mut table, base, PLANE, 265, 261, Some((bank, n - 1, 4)), &bad).is_err()
+            );
+            assert_eq!(table, prior);
+        }
     }
 
     #[test]

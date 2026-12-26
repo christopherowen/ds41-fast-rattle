@@ -19,7 +19,8 @@ use crate::device::{Device, Event};
 use crate::error::{During, Error, Result};
 use crate::experts::ExpertPool;
 use crate::long::experts::{PROCESSORS, TASKS, TILES};
-use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
+use crate::memory::{Buffer, MatrixSlots, Pinned, Words, WorkspaceLoans, apply_mapped_replacements};
+use mover_paging::ws_loan::tp2::{LoanPlane, PLANE};
 use crate::model::{EXPERTS, LAYERS};
 use crate::pack::{ExpbIoInfo, ExpertFile};
 use crate::ring::{Band, Columns, Sent};
@@ -2127,6 +2128,9 @@ struct ProxyShared {
     /// A warmup clamp may grow an empty staging plane before the first pass.
     /// Copy these descriptors under the same lock as the logical loan plan.
     staging_ptrs: [(u64, u64, usize, usize); 3],
+    /// Dense logical slots before the staging prefix. The stream thread
+    /// owns the physical allocations and switches the lease between passes.
+    workspace: Arc<[[u64; 3]]>,
     offload: OffloadState,
     host_addrs: Vec<[Vec<[u64; 2]>; 3]>,
     prefetcher: MultiHopPrefetcher,
@@ -2710,18 +2714,28 @@ fn service_doorbell_miss(
     let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
     // Warm can shrink the logical base without reallocating the three device slabs.
     // Promotion and reclaim must agree on the very first workspace-backed slot.
-    let (mut next_hosts, agreed_base, w13) = {
+    let (mut next_hosts, agreed_base, workspace, w13) = {
         let guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
         let w13 = w13.filter(|_| guard.atomic_stats.rows.load(Ordering::Relaxed) <= 16);
-        (guard.host_addrs[layer].clone(), guard.offload.base_caps()[layer] as usize, w13)
+        (
+            guard.host_addrs[layer].clone(),
+            guard.offload.base_caps()[layer] as usize,
+            Arc::clone(&guard.workspace),
+            w13,
+        )
     };
-    let mut plane_dests: [Vec<(bool, usize)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let bytes = resident_ptrs[layer][0].3;
     for plane in 0..3 {
         let (base_ptr, _, base_cap, p_bytes) = resident_ptrs[layer][plane];
         check!(p_bytes == bytes, "plane byte mismatch");
-        let loan_backing = loan_meta.map(|(start, cap)| (staging_ptrs[plane].0, start, cap));
-        let mut dests = apply_slot_replacements_with_loan(
+        let bank = LoanPlane {
+            tails: &workspace,
+            plane,
+            staging_base: staging_ptrs[plane].0,
+            staging_slots: overflow_meta.0.min(staging_ptrs[plane].2),
+        };
+        let loan_backing = loan_meta.map(|(start, cap)| (bank, start, cap));
+        apply_mapped_replacements(
             &mut next_hosts[plane],
             base_ptr,
             bytes,
@@ -2741,10 +2755,8 @@ fn service_doorbell_miss(
                 let off = slot * bytes;
                 let addr = stage_base + off as u64;
                 next_hosts[plane][eid as usize] = [addr, (bytes / 16) as u64];
-                dests.push((true, off));
             }
         }
-        plane_dests[plane] = dests;
     }
 
     let mut all_new_eids: Vec<u32> = Vec::with_capacity(replacements.len() + overflow_eids.len());
@@ -2837,12 +2849,7 @@ fn service_doorbell_miss(
                     &miss_eids,
                     |dma_slot, plane, slice, is_vmm| {
                         let global_idx = miss_global_idx[dma_slot];
-                        let (is_loan, at) = plane_dests[plane][global_idx];
-                        let dst = if is_loan {
-                            staging_ptrs[plane].0 + at as u64
-                        } else {
-                            resident_ptrs[layer][plane].0 + at as u64
-                        };
+                        let dst = next_hosts[plane][all_new_eids[global_idx] as usize][0];
                         if is_vmm {
                             // SAFETY: `slice` lives in `HostNumaVmm` (`slot_buf`), fenced with `dmb osh`,
                             // and stays untouched until `on_sub_batch_end` or final `cuStreamSynchronize`.
@@ -2920,13 +2927,11 @@ fn service_doorbell_miss(
             }
         }
         for plane in 0..3 {
-            let base_ptr = resident_ptrs[layer][plane].0;
             let start_slot = if misses_dma_launched { miss_len } else { 0 };
             let iter_indices: &[usize] = if misses_dma_launched { &[] } else { &miss_global_idx };
             for (local_pos, &global_idx) in iter_indices.iter().chain(hit_global_idx.iter()).enumerate() {
                 let dma_slot = start_slot + local_pos;
-                let (is_loan, at) = plane_dests[plane][global_idx];
-                let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
+                let dst = next_hosts[plane][all_new_eids[global_idx] as usize][0];
                 let off = plane * plane_stride + dma_slot * bytes;
                 // SAFETY: `dma_data` is pinned and stays untouched until `cuStreamSynchronize` below.
                 let src_ptr = unsafe { dma_data.ptr.add(off) };
@@ -3024,6 +3029,8 @@ pub(super) struct Paged {
     atomic_stats: Arc<AtomicPassPagingStats>,
     /// Background GPU-doorbell + `MultiHopPrefetcher` proxy (active when `DS41_TP2_GPU_DOORBELL=1`).
     proxy: Option<DoorbellProxy>,
+    /// Keep physical workspace owners alive until the proxy has joined.
+    workspace: WorkspaceLoans,
     /// 16-word GPU cold-beside state (`cold_bitmap[0..12]`, `cold_count[12]`, `pending_seq[13]`,
     /// `hot_count[14]`) plus dense `hot_indices` / `cold_indices` (`384` u32 each) enabling
     /// software-pipelined PDL `first_*_early` + `down_tiles_16_1152_masked` overlap.
@@ -3407,6 +3414,45 @@ impl PagedResident {
         self.experts.few.matrices[0].raw_device_ptrs().2
     }
 
+    pub(crate) fn loan_policy(&self) -> u32 {
+        if self.world_size() != 2 || !ws_loan_enabled_env() {
+            return 0;
+        }
+        let balance = std::env::var("DS41_TP2_LOAN_BALANCE").as_deref() == Ok("1");
+        let tails = std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() == Ok("1");
+        1 | (u32::from(balance) << 1) | (u32::from(tails) << 2)
+    }
+
+    /// Register physical addresses only after the last boot allocation change.
+    /// Neither the prefix used by draft nor the shared scratch arena is lent.
+    pub(crate) fn prepare_workspace(&mut self, rows: &Rows) -> Result<usize> {
+        let few = &mut self.experts.few;
+        if few.world_size != 2 || std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() != Ok("1") {
+            return Ok(0);
+        }
+        check!(
+            few.pass_index == 0 && ws_loan_enabled_env(),
+            "TP2 workspace tails require WS_LOAN at startup"
+        );
+        let shared = few
+            .shared
+            .as_ref()
+            .ok_or_else(|| Error::new("TP2 workspace tails require residency"))?;
+        let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+        if guard.offload.base_caps().iter().all(|&c| c as usize == EXPERTS) {
+            return Ok(0);
+        }
+        check!(
+            few.proxy.is_some()
+                && few.resident_layers.len() == LAYERS
+                && (0..LAYERS).all(|l| guard.offload.is_layer_materialized(l))
+                && guard.staging_ptrs.iter().all(|p| p.3 == PLANE),
+            "TP2 workspace tails require fully materialized GPU doorbell paging"
+        );
+        (few.workspace, guard.workspace) = WorkspaceLoans::new(rows)?;
+        Ok(guard.workspace.len())
+    }
+
     /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
     /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
     /// in-place promotions maintain exact 1:1 bijection.
@@ -3476,9 +3522,8 @@ impl PagedResident {
         }
     }
 
-    /// Strictly reclaims `WS_LOAN` slots before any prefill pass (`rows > DOORBELL_MAX_ROWS` or
-    /// split/sliced), activates `WS_LOAN` (`+384` free resident experts from idle `staging`) on
-    /// decode passes (`rows <= DOORBELL_MAX_ROWS`), drains any prior doorbell pass, and resets stats.
+    /// Drain prior doorbells and lend the staging prefix plus any registered
+    /// row tails for small decode passes. Reclaim before reusing either buffer.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
         self.experts.few.timeline = timing::Timeline::default();
         self.experts.few.tp2_prefill = false;
@@ -3566,11 +3611,17 @@ impl PagedResident {
             } else {
                 0
             };
-            let loan_budget = stage_slots.saturating_sub(overflow_slots);
+            let staging_prefix = stage_slots.saturating_sub(overflow_slots);
+            let loan_budget = staging_prefix + guard.workspace.len();
+            check!(
+                !self.experts.few.workspace.active() || guard.offload.is_loan_active(),
+                "previous TP2 workspace reclaim failed"
+            );
             // Reclaim before lending a smaller prefix so no loan overlaps the overflow suffix.
             let need_reclaim_for_budget_shrink =
                 is_decode_pass && guard.offload.is_loan_active() && (guard.offload.total_loaned_slots() as usize) > loan_budget;
             if (!is_decode_pass || need_reclaim_for_budget_shrink) && guard.offload.is_loan_active() {
+                self.experts.few.workspace.check_idle()?;
                 // `reclaim_ws_loan_keep_hot` (exact Knapcio `reclaim_loan_keep_hot` parity!):
                 // evicts ONLY the coldest slots across `0..base+loan` and moves surviving hot loaned
                 // experts into freed base slots via GPU-to-GPU `cuMemcpyDtoDAsync_v2` (~3-5 ms total),
@@ -3591,6 +3642,8 @@ impl PagedResident {
                             self.experts.few.resident_layers[layer][plane].move_from_loan_and_clear(
                                 &device,
                                 &self.experts.few.matrices[plane],
+                                &guard.workspace,
+                                plane,
                                 mv,
                                 ev,
                             )?;
@@ -3600,13 +3653,17 @@ impl PagedResident {
                         touched_any = true;
                     }
                 }
-                if touched_any {
+                if touched_any || self.experts.few.workspace.active() {
                     device.settle()?;
                 }
+                self.experts.few.workspace.release();
             }
             if is_decode_pass && ws_loan_enabled_env() {
-                guard.offload.activate_ws_loan(loan_budget);
-                guard.overflow_base_slot = loan_budget;
+                self.experts.few.workspace.activate()?;
+                if guard.offload.activate_ws_loan(loan_budget) == 0 {
+                    self.experts.few.workspace.release();
+                }
+                guard.overflow_base_slot = staging_prefix;
                 guard.overflow_cap = overflow_slots;
             } else if is_decode_pass {
                 guard.overflow_base_slot = 0;
@@ -3925,6 +3982,7 @@ impl Experts<Paged> {
                 shared: None,
                 atomic_stats: Arc::new(AtomicPassPagingStats::default()),
                 proxy: None,
+                workspace: WorkspaceLoans::default(),
                 cold_state: None,
                 hot_indices: None,
                 cold_indices: None,
@@ -4056,6 +4114,7 @@ impl Experts<Paged> {
         let atomic_stats = Arc::new(AtomicPassPagingStats::default());
         let shared = Arc::new(Mutex::new(ProxyShared {
             staging_ptrs: staging.each_ref().map(MatrixSlots::raw_device_ptrs),
+            workspace: Arc::default(),
             offload,
             host_addrs,
             prefetcher: MultiHopPrefetcher::new(),
@@ -4133,6 +4192,7 @@ impl Experts<Paged> {
                 shared: Some(shared),
                 atomic_stats,
                 proxy,
+                workspace: WorkspaceLoans::default(),
                 cold_state,
                 hot_indices,
                 cold_indices,
@@ -4278,6 +4338,13 @@ impl Experts<Paged> {
             && materialized
             && layer < self.few.resident_layers.len()
             && self.few.proxy.is_some();
+        if self.few.workspace.active() {
+            check!(
+                loan_active && (use_doorbell || gpu_hit_fast_path),
+                "workspace loan requires resident or doorbell decode"
+            );
+            self.few.workspace.read(stream)?;
+        }
         let use_cold_beside = use_doorbell
             && cold_beside_enabled_env()
             && self.few.inner == 1152

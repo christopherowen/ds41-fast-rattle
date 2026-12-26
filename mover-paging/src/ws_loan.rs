@@ -12,6 +12,8 @@ use crate::fnv;
 use crate::{EXPERTS, LAYERS, PAGE_BYTES, WorldSize, err};
 use mover_common::error::{Error, Result};
 
+pub mod tp2;
+
 pub const HEAD_ROWS: u32 = 640;
 pub const MAX_HEAD_ROWS: u32 = 1152;
 pub const PAD_ROWS: u32 = 16;
