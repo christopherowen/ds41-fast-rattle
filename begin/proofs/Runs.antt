@@ -574,6 +574,11 @@ run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
     let unforked : have_run next.forked ≡ next.forked = ap have_run after.forked ∙ sym after.forked in
     subst (Agrees (ran texts asked work world)) (sym (ap (λ forked. record next { forked = forked }) unforked) ∙ ends) after
 
+-- Each part is asked for something.
+pub same-count : (asked : List Asked) (work : Work) (stage : Stage) {last : Stage} → run asked work stage ≡ some last
+    → length asked ≡ length work.parts
+same-count asked work stage is = (may-run stage asked work (if-given (may_run stage asked work) is).0).count
+
 -- ## Cuts
 
 -- What `may_cut` asks for.

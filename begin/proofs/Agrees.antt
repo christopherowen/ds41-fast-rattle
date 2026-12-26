@@ -575,7 +575,7 @@ may-choose (one ∷ rest) {world} {stage} ((whole, tokens, has, count, ready), o
     conj (conj (is-whole agrees whole) (conj (conj all end) (grind only (count, length-is agrees whole.0 has))))
       (may-choose rest others agrees)
 
-used-agrees : {world : World} {stage : Stage} → Agrees world stage → Agrees world (used stage)
+pub used-agrees : {world : World} {stage : Stage} → Agrees world stage → Agrees world (used stage)
 used-agrees agrees = record {
   size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = refl;
   slots = λ slot below. let its = agrees.slots slot below in

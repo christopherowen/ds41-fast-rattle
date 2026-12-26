@@ -1,17 +1,23 @@
 -- What a `Run` and the `Shorten` after it change of the mover, by its tokens. `Agrees` holds after both. Start at `ran`
 -- and `shorter`.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
-from Rattle.begin.specs.Mover use Place, World, at
-from Rattle.orders.types use Asked, Cut
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Mover use Place, World, at, begins_at
+from Rattle.orders.types use Asked, Cut, Order
+from Rattle.resume.types use Piece
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Rows, Work
-from Rattle.stage.specs use rows_of
-from RattleGenerated.Prelude use cond, leb, ⊤
+from Rattle.stage.specs use give, is_in, once, run
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
-from native.List use length, take
-from std.Bool use Bool, false, not, true, ◌&&◌
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Option use Option as Maybe
 from std.Path use ◌≡◌
 
 -- ## Runs
@@ -87,3 +93,98 @@ Cuts_rows count (Place.Again from_ _ _) = count ≡ from_
 abbrev pub Cut_well : List Cut → World → Type 0
 Cut_well [] _ = ⊤
 Cut_well (one ∷ rest) world = Cuts_rows one.length (world.places one.slot) × Cut_well rest (one_cut one world)
+
+-- ## A turn
+
+-- A part as it went out. It may begin earlier than the part itself, with rows that run again.
+pub record Sent (engine : Engine) (part : Part) (asked : Asked) (row : Rows) : Type 0 where
+  pub slot : row.slot ≡ part.slot
+  pub from_ : row.from ≤ part.from
+  pub ends : row.from + length row.tokens ≡ part.from + length part.tokens
+  pub tokens : row.tokens ≡ take (length row.tokens) (drop row.from (text_of part.slot engine))
+  pub drafts : row.drafts ≡ part.drafts
+  pub prompt : (job : Job) → job_of part.slot engine ≡ Some job → asked.prompt ≤ job.prompt
+
+-- No part of these is in this slot.
+abbrev pub Not_in : (slot : ℕ) → List Part → Type 0
+Not_in slot parts = (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot
+
+-- `asked` and `rows` are those of all `Run`s of the turn, one after the other. Each part is in one of them.
+pub record All_sent (engine : Engine) (parts : List Part) (asked : List Asked) (rows : List Rows) : Type 0 where
+  pub apart : once rows ≡ true
+  pub each_part : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (place : ℕ) × (one : Asked) × (row : Rows) × (get_elem? asked place ≡ Some one) × (get_elem? rows place ≡ Some row)
+        × Sent engine part one row
+  pub others : (slot : ℕ) → Not_in slot parts → is_in slot rows ≡ false
+
+abbrev pub is_cut : (slot : ℕ) → List Cut → Bool
+is_cut _ [] = false
+is_cut slot (one ∷ rest) = eqb one.slot slot || is_cut slot rest
+
+abbrev pub cut_once : List Cut → Bool
+cut_once [] = true
+cut_once (one ∷ rest) = not (is_cut one.slot rest) && cut_once rest
+
+-- What a `Shorten` has to say of a part: which rows its slot has now. If the slot is empty, that doesn't matter.
+pub record Cuts_part (after : Engine) (part : Part) (one : Cut) : Type 0 where
+  pub some_rows : 0 < one.rows
+  pub held : 0 < held_by part.slot after → one.length ≡ held_by part.slot after
+
+pub record Settles (after : Engine) (parts : List Part) (cuts : List Cut) : Type 0 where
+  pub apart : cut_once cuts ≡ true
+  pub drafts : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < length part.drafts → is_cut part.slot cuts ≡ true
+  pub right : (at place : ℕ) (part : Part) (one : Cut) → get_elem? parts at ≡ Some part → get_elem? cuts place ≡ Some one
+      → one.slot ≡ part.slot → Cuts_part after part one
+  pub others : (slot : ℕ) → Not_in slot parts → is_cut slot cuts ≡ false
+
+abbrev pub prompt_in : Option Job → ℕ
+prompt_in None = 0
+prompt_in (Some job) = job.prompt
+
+abbrev pub piece_of : (prompt : ℕ) → Place → Part → Piece
+piece_of prompt place part = record {
+  start = begins_at place part.from;
+  rows = part.from + length part.tokens - begins_at place part.from;
+  from = part.from;
+  prompt = prompt;
+  small_as_full = true;
+}
+
+abbrev pub runs_with : (before : Engine) → World → List Part → ℕ → List Piece
+runs_with _ world [] = world.runs
+runs_with before world (part ∷ rest) =
+    at part.slot
+      (piece_of (prompt_in (job_of part.slot before)) (world.places part.slot) part ∷ world.runs part.slot)
+      (runs_with before world rest)
+
+abbrev pub texts_of : Engine → ℕ → List ℕ
+texts_of engine slot = text_of slot engine
+
+-- What the mover has after all `Run`s of a turn and its `Shorten`.
+abbrev pub turned : (before : Engine) → List Part → List Asked → List Rows → List Cut → World → World
+turned before parts asked rows cuts world =
+    record (shorter cuts (all_ran (texts_of before) asked rows world)) { runs = runs_with before world parts; }
+
+-- One `Run`: what each part asks for, and its rows.
+abbrev pub Run_of : Type 0
+Run_of = List Asked × Work
+
+abbrev pub take_run : Run_of → Stage → Maybe Stage
+take_run (asked, work) stage = run asked work stage
+
+abbrev pub all_asked : List Run_of → List Asked
+all_asked [] = []
+all_asked ((asked, _) ∷ rest) = asked ++ all_asked rest
+
+abbrev pub all_parts : List Run_of → List Rows
+all_parts [] = []
+all_parts ((_, work) ∷ rest) = work.parts ++ all_parts rest
+
+abbrev pub Runs_well : (texts : ℕ → List ℕ) → List Run_of → Type 0
+Runs_well _ [] = ⊤
+Runs_well texts ((asked, work) ∷ rest) =
+    (40 ≤ work.to) × Asks_well work.kind texts asked work.parts × Runs_well texts rest
+
+-- `stage` takes the `Shorten`, or there is none.
+abbrev pub Shortens : List Cut → (before after : Stage) → Type 0
+Shortens cuts before after = ((cuts ≡ []) × (after ≡ before)) ⊎ (give (Order.Shorten cuts) before ≡ some after)

@@ -24,5 +24,6 @@ pub mod Slots
 pub mod Small
 pub mod Sounds
 pub mod Sweep
+pub mod Turns
 pub mod Ways
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
