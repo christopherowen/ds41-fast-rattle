@@ -124,6 +124,9 @@ impl Obey for Mover {
             all.drafter.moves_on();
             masked = all.passes.masks.take();
         }
+        if !matches!(order, Order::Map { .. }) {
+            all.slots.pages.release();
+        }
         let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {

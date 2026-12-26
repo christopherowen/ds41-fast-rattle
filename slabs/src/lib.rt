@@ -10,6 +10,11 @@
 //! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again. When
 //! `wanted` has nothing left to try, `fewer` may, before parked slots go.
 //!
+//! A mover also answers `Full` if the memory takes too long to come. That happens if Linux has enough, but in small
+//! pieces that it has to move about first. All requests wait meanwhile. So once refused tries have taken too long
+//! together, only what is needed is tried, and if that is refused too, nothing gets memory for a while. This is
+//! `GrowPace` of v0.19.0.
+//!
 //! Between two passes the caller asks for `spare`. While requests run it's empty, unless a rank is short of memory, since
 //! an `Unmap` would keep them waiting. Each of these slabs goes to `take_slab` first, from the last one on,
 //! and then the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests that run
@@ -19,7 +24,8 @@
 
 ghost {
     from Rattle.slabs.specs use
-        allows, choose, empty_slabs, fewer_in, is_recent, mapped_slabs, spare_in, spare_slabs, wanted_in
+        allows, choose, empty_slabs, fewer_in, half_of, has_grown, is_recent, is_slow, left_in, mapped_slabs, more_in,
+        refused_in, spare_in, spare_slabs, wanted_in
 };
 ghost { from Rattle.pool.specs use pages_in };
 ghost { from native.List use length };
@@ -42,6 +48,10 @@ pub struct Config {
     pub pause: u64,
     /// A rank is short of memory if it has less than this, in MiB: what always stays free, and some more.
     pub short: u64,
+    /// So much time refused tries may take together, in milliseconds. With free pages of 2 MiB one takes a few.
+    pub slow: u64,
+    /// If they took longer, at most what is needed gets memory for so long, in milliseconds.
+    pub rest: u64,
 }
 
 /// A `Map` that some rank had no memory for.
@@ -53,30 +63,53 @@ pub struct Refused {
     pub free: u64,
 }
 
+/// The time that refused tries took since slabs got memory last.
+#[derive(Copy, Clone)]
+pub struct Spent {
+    /// When the last one was refused, in milliseconds.
+    pub at: u64,
+    /// How much more they may take, in milliseconds.
+    pub left: u64,
+}
+
+/// When they had taken too long.
+#[derive(Copy, Clone)]
+pub struct Slow {
+    /// When the last one was refused, in milliseconds.
+    pub at: u64,
+    /// Whether that was so before it already.
+    pub again: bool,
+}
+
 #[derive(Drop)]
 pub struct Slabs {
     config: Config,
     /// When slabs got memory last.
     grown: Option<u64>,
     refused: Option<Refused>,
+    spent: Option<Spent>,
+    slow: Option<Slow>,
 }
 
 /// The settings that ds41-fast begins with, if `floor` MiB always stay free.
 #[total]
 pub fn usual(floor: u32) -> Config
     ensures {
-        result ≡ record { first = 8; least = 16; more = 2; slack = 4; pause = 30000; short = floor + 1024 }
+        result ≡ record {
+          first = 8; least = 16; more = 2; slack = 4; pause = 30000; short = floor + 1024; slow = 2000; rest = 30000;
+        }
     }
 {
-    Config { first: 8, least: 16, more: 2, slack: 4, pause: 30000, short: floor as u64 + 1024 }
+    let short = floor as u64 + 1024;
+    Config { first: 8, least: 16, more: 2, slack: 4, pause: 30000, short, slow: 2000, rest: 30000 }
 }
 
 impl Slabs {
     #[total]
     pub fn new(config: Config) -> Slabs
-        ensures { result ≡ record { config = config; grown = None; refused = None } }
+        ensures { result ≡ record { config = config; grown = None; refused = None; spent = None; slow = None } }
     {
-        Slabs { config, grown: None, refused: None }
+        Slabs { config, grown: None, refused: None, spent: None, slow: None }
     }
 
     /// The slabs to map before the first request. The pool has `pages` pages.
@@ -90,18 +123,21 @@ impl Slabs {
     }
 
     /// The slabs to map before a request that lacks so many pages with memory. `free` is the least memory that any rank
-    /// has, in MiB, and 0 if that isn't known.
+    /// has, in MiB, and 0 if that isn't known. `now` is in milliseconds.
     ///
     /// The lowest slabs get it, as many as it takes, and `more` besides. If that was refused, only as many as it takes.
     /// If that was refused too, none, until some rank has more memory than it had, or fewer slabs are enough.
     #[total]
-    pub fn wanted(&self, backing: &Backing, pages: u32, lacks: usize, free: u64) -> Vec<u32>
-        ensures { result ≡ wanted_in self.now backing.now pages lacks free }
+    pub fn wanted(&self, backing: &Backing, pages: u32, lacks: usize, free: u64, now: u64) -> Vec<u32>
+        ensures { result ≡ wanted_in self.now backing.now pages lacks free now }
     {
+        let Some(more) = self.more(now) else {
+            return Vec::new();
+        };
         if lacks == 0 {
             return Vec::new();
         }
-        let all = choose(backing, pages, lacks, self.config.more);
+        let all = choose(backing, pages, lacks, more);
         if self.allows(all.len(), free) {
             return all;
         }
@@ -115,15 +151,16 @@ impl Slabs {
     /// The slabs to map if there is no memory for those of `wanted`, so that parked slots have to go for the request. `must`
     /// says how many pages it lacks even without them.
     ///
-    /// Half as many as were refused may work, and they save parked slots. But if `must` needs more, it's those.
+    /// Half as many as were refused may work, and they save parked slots. But if `must` needs more, it's those, and only
+    /// those as long as nothing gets memory but what is needed.
     #[total]
-    pub fn fewer(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> Vec<u32>
-        ensures { result ≡ fewer_in self.now backing.now pages must free }
+    pub fn fewer(&self, backing: &Backing, pages: u32, must: usize, free: u64, now: u64) -> Vec<u32>
+        ensures { result ≡ fewer_in self.now backing.now pages must free now }
     {
-        let half = match self.refused {
-            Some(last) => last.slabs / 2,
-            None => 0,
+        let Some(_) = self.more(now) else {
+            return Vec::new();
         };
+        let half = if self.is_slow(now) { 0 } else { self.half() };
         let least = choose(backing, pages, must, 0).len();
         let more = if least < half as usize { half - least as u32 } else { 0 };
         let some = choose(backing, pages, must, more);
@@ -134,15 +171,18 @@ impl Slabs {
     }
 
     /// Whether it is of any use to ask `wanted` and `fewer` for a request that lacks at least `must` pages. It isn't if all
-    /// slabs have memory, or if as many as it needs were refused.
+    /// slabs have memory, if as many as it needs were refused, or if nothing gets any for a while.
     #[total]
-    pub fn may_get(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> bool
+    pub fn may_get(&self, backing: &Backing, pages: u32, must: usize, free: u64, now: u64) -> bool
         ensures {
             result ≡ false
-            → ((lacks : ℕ) → must ≤ lacks → wanted_in self.now backing.now pages lacks free ≡ [])
-                × (fewer_in self.now backing.now pages must free ≡ [])
+            → ((lacks : ℕ) → must ≤ lacks → wanted_in self.now backing.now pages lacks free now ≡ [])
+                × (fewer_in self.now backing.now pages must free now ≡ [])
         }
     {
+        let Some(_) = self.more(now) else {
+            return false;
+        };
         // It may lack more than it must, and then at least one slab is needed.
         let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
         choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
@@ -156,12 +196,23 @@ impl Slabs {
         self.grown = Some(now);
     }
 
-    /// Some rank had no memory for so many slabs, when the one with the least had `free` MiB.
+    /// Some rank had no memory for so many slabs, when the one with the least had `free` MiB. It said so after `took`
+    /// milliseconds, and that was at `now`.
+    ///
+    /// When tries have taken too long, the count of slabs says nothing. There may be enough for all of them. So the ones
+    /// that are needed are tried once more. The mover has kept what came, so this may get further.
     #[total]
-    pub fn refused(&mut self, slabs: u32, free: u64)
-        ensures { self.new ≡ record self.old { refused = Some (record { slabs = slabs; free = free }) } }
+    pub fn refused(&mut self, slabs: u32, free: u64, took: u64, now: u64)
+        ensures { self.new ≡ refused_in self.old slabs free took now }
     {
-        self.refused = Some(Refused { slabs, free });
+        let left = self.left(now.saturating_sub(took));
+        self.spent = Some(Spent { at: now, left: left.saturating_sub(took) });
+        if took < left {
+            self.refused = Some(Refused { slabs, free });
+        } else {
+            self.refused = None;
+            self.slow = Some(Slow { at: now, again: left == 0 });
+        }
     }
 
     /// Slabs have lost their memory, so there is some to ask for again.
@@ -203,6 +254,67 @@ impl Slabs {
         match self.refused {
             Some(last) => slabs < last.slabs as usize || last.free < free,
             None => true,
+        }
+    }
+
+    /// Half as many slabs as were refused last.
+    #[total]
+    fn half(&self) -> u32
+        ensures { result ≡ half_of self.now.refused }
+    {
+        match self.refused {
+            Some(last) => last.slabs / 2,
+            None => 0,
+        }
+    }
+
+    /// How much time a try may take that began at `begun`.
+    #[total]
+    fn left(&self, begun: u64) -> u64
+        ensures { result ≡ left_in self.now self.now.spent begun }
+    {
+        match self.spent {
+            Some(last) => {
+                let soon = begun < last.at || begun - last.at < self.config.rest;
+                if soon && !self.has_grown(last.at) { last.left } else { self.config.slow }
+            }
+            None => self.config.slow,
+        }
+    }
+
+    /// Whether refused tries took too long lately.
+    #[total]
+    fn is_slow(&self, now: u64) -> bool
+        ensures { result ≡ is_slow self.now now }
+    {
+        match self.slow {
+            Some(last) => now < last.at || now - last.at < self.config.rest,
+            None => false,
+        }
+    }
+
+    /// Whether slabs got memory at that time or later.
+    #[total]
+    fn has_grown(&self, since: u64) -> bool
+        ensures { result ≡ has_grown self.now.grown since }
+    {
+        match self.grown {
+            Some(grown) => since <= grown,
+            None => false,
+        }
+    }
+
+    /// How many slabs more than needed may get memory with them. Nothing if none may at all.
+    #[total]
+    fn more(&self, now: u64) -> Option<u32>
+        ensures { result ≡ more_in self.now now }
+    {
+        if !self.is_slow(now) {
+            return Some(self.config.more);
+        }
+        match self.slow {
+            Some(last) => if last.again { None } else { Some(0) },
+            None => None,
         }
     }
 

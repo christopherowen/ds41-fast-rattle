@@ -5,9 +5,13 @@
 //! to them in slabs, which are so many pages of every buffer. The engine chooses the slabs, by its own rules and by
 //! what `/proc/meminfo` says, and asks for them here.
 //!
-//! Only one failure is part of normal work: there is no memory left. Then all of the call is undone, and the answer is
-//! `false`. After any other failure the mover stops. It unmaps nothing then, since the GPU may still write there, and
-//! the end of the process frees all.
+//! Two failures are part of normal work. There is no memory left: then all of the call is undone, and the answer is
+//! `false`. Or it takes too long to come. Without free pages of 2 MiB, Linux moves other memory about for each one, and
+//! all requests wait meanwhile. Then the answer is `false` as well, but the memory that came is kept for the next `map`,
+//! and any other order gives it back (`release`).
+//!
+//! After any other failure the mover stops. It unmaps nothing then, since the GPU may still write there, and the end of
+//! the process frees all.
 
 use crate::check;
 use crate::device::{Device, Stream};
@@ -20,6 +24,10 @@ use cuda_core::vmm::{Mapping, PhysicalAllocation, VirtualReservation, align_size
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// So long a `map` may ask for memory: `kGrowMapMs`. The last page may take 4 s more.
+pub const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Memory behind some addresses. The fields go away in this order: the mapping first.
 struct Mapped {
@@ -51,17 +59,20 @@ pub struct Pages {
     pages: usize,
     slab: usize,
     mapped: Vec<bool>,
+    patience: Duration,
+    /// The granules that have memory, but no slab yet, and which buffer each is of.
+    kept: Vec<(usize, usize)>,
 }
 
 impl Pages {
     /// For so many pages, which come and go by `slab` at a time.
-    pub fn new(device: &Device, pages: usize, slab: usize) -> Result<Self> {
+    pub fn new(device: &Device, pages: usize, slab: usize, patience: Duration) -> Result<Self> {
         check!(pages > 0 && slab > 0, "{pages} pages in slabs of {slab}");
         device.context().bind_to_thread()?;
         let granule = allocation_granularity(device.context().cu_device()).during("ask how much can be mapped")?;
         check!(granule > 0, "the GPU can't map memory");
         let mapped = vec![false; pages.div_ceil(slab)];
-        Ok(Self { device: device.clone(), spaces: Vec::new(), granule, pages, slab, mapped })
+        Ok(Self { device: device.clone(), spaces: Vec::new(), granule, pages, slab, mapped, patience, kept: Vec::new() })
     }
 
     /// How many there can be, and how many come and go together.
@@ -130,22 +141,36 @@ impl Pages {
     }
 
     /// Puts memory behind some slabs, and zeros into it. It waits until they are there. If there is too little memory,
-    /// it changes nothing and says `false`. `map_slabs`.
+    /// or it takes too long, no slab gets any, and it says `false`. `map_slabs`.
+    ///
+    /// Each call gets a granule at least, so enough calls get all of them.
     pub fn map(&mut self, slabs: &[usize], stream: &Stream) -> Result<bool> {
         self.check(slabs, false)?;
         self.device.context().bind_to_thread()?;
-        let mut new: Vec<(usize, usize)> = Vec::new();
+        let begun = Instant::now();
+        let (mut new, mut asked): (Vec<(usize, usize)>, _) = (Vec::new(), false);
         for (at, &slab) in slabs.iter().enumerate() {
             for (which, space) in self.spaces.iter().enumerate() {
                 for granule in self.granules(space, slab) {
                     let mut granules = space.granules.borrow_mut();
                     if granules[granule].mapped.is_none() {
-                        let Some(mapped) = self.memory(space, granule)? else {
+                        let late = asked && begun.elapsed() >= self.patience;
+                        let memory = if late { None } else { self.memory(space, granule)? };
+                        asked = true;
+                        let Some(mapped) = memory else {
                             drop(granules);
-                            self.undo(&slabs[..at], slab, which, granule, &new);
+                            self.undo(&slabs[..at], slab, which, granule);
+                            self.kept.extend(new);
+                            if !late {
+                                self.release();
+                            }
                             return Ok(false);
                         };
                         granules[granule].mapped = Some(mapped);
+                        new.push((which, granule));
+                    } else if granules[granule].slabs == 0 {
+                        // It is from the last call, and nobody has written there yet.
+                        self.kept.retain(|&one| one != (which, granule));
                         new.push((which, granule));
                     }
                     granules[granule].slabs += 1;
@@ -166,6 +191,7 @@ impl Pages {
             stream.finish()?;
         }
         slabs.iter().for_each(|&slab| self.mapped[slab] = true);
+        self.release();
         Ok(true)
     }
 
@@ -191,8 +217,15 @@ impl Pages {
         }
     }
 
-    /// Takes back a `map` that stopped at a granule of a slab.
-    fn undo(&self, done: &[usize], slab: usize, which: usize, stopped: usize, new: &[(usize, usize)]) {
+    /// Gives the memory back that no slab has.
+    pub fn release(&mut self) {
+        while let Some((which, granule)) = self.kept.pop() {
+            self.spaces[which].granules.borrow_mut()[granule].mapped = None;
+        }
+    }
+
+    /// Takes back a `map` that stopped at a granule of a slab. The memory stays where it is.
+    fn undo(&self, done: &[usize], slab: usize, which: usize, stopped: usize) {
         for (at, space) in self.spaces.iter().enumerate() {
             let mut granules = space.granules.borrow_mut();
             let mut take = |range: Range<usize>| range.for_each(|granule| granules[granule].slabs -= 1);
@@ -203,9 +236,6 @@ impl Pages {
                 std::cmp::Ordering::Equal => take(part.start..stopped),
                 std::cmp::Ordering::Greater => {}
             }
-        }
-        for &(which, granule) in new.iter().rev() {
-            self.spaces[which].granules.borrow_mut()[granule].mapped = None;
         }
     }
 

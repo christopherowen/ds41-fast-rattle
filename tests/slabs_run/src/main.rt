@@ -17,6 +17,11 @@
 //! three words: 0, a slab and 0 to add it, 1, a slab and 0 to take it, 2, a slot and the tokens that it may come to, or 3,
 //! a slot and 0 to empty it. The answer has the count of its words, and for each step whether it did something, how many
 //! pages are free, how many have memory, whether the slab was in use, how many pages the tables have, and these.
+//!
+//! If it is 4, there come the pages of a slab, those of the pool, `more`, `slow` and `rest`, how many pages are lacking,
+//! and then steps of four words: 0 and the time to ask which slabs are wanted, 1, how many were refused, how long it took
+//! and when, 2 and when slabs got memory, or 3 when some lost theirs. No slab has any here. The answer has how many are
+//! wanted, for each time that was asked, and how many `fewer` says, if none are.
 
 #![targets("x86_64-linux")]
 
@@ -40,6 +45,17 @@ fn main() -> u8 {
         let (question, others) = later.split_at(*count as usize);
         let found = if let [3, size, pages, slots, steps @ ..] = question {
             replay(*size, *pages, *slots, steps)
+        } else if let [4, size, pages, more, slow, rest, lacks, steps @ ..] = question {
+            paced(*size, *pages, Config {
+                first: 1,
+                least: 1,
+                more: *more,
+                slack: 0,
+                pause: 0,
+                short: 0,
+                slow: *slow as u64,
+                rest: *rest as u64,
+            }, *lacks as usize, steps)
         } else {
             answer(question)
         };
@@ -79,19 +95,51 @@ fn answer(question: &[u32]) -> Option<Vec<u32>> {
         slack: *slack,
         pause: *pause as u64,
         short: *short as u64,
+        slow: 2000,
+        rest: 30000,
     });
     if *grown > 0 {
         slabs.got(*grown as u64 - 1);
     }
     if *many > 0 {
-        slabs.refused(*many, *before as u64);
+        slabs.refused(*many, *before as u64, 0, *now as u64);
     }
     match *kind {
         0 => Some(slabs.first(&backing, *pages)),
-        1 => Some(slabs.wanted(&backing, *pages, *lacks as usize, *free as u64)),
+        1 => Some(slabs.wanted(&backing, *pages, *lacks as usize, *free as u64, *now as u64)),
         2 => Some(slabs.spare(&backing, used.as_slice(), *idle == 1, *free as u64, *now as u64)),
         _ => None,
     }
+}
+
+/// How many slabs are wanted while some are refused, sooner or later.
+fn paced(size: u32, pages: u32, config: Config, lacks: usize, steps: &[u32]) -> Option<Vec<u32>> {
+    let mut mapped = Vec::new();
+    while size > 0 && mapped.len() < pages.div_ceil(size) as usize {
+        mapped.push(false);
+    }
+    if size == 0 || mapped.len() > 1000000 {
+        return None;
+    }
+    let backing = Backing { slab: size, mapped, away: Vec::new() };
+    let (mut slabs, mut found, mut rest) = (Slabs::new(config), Vec::new(), steps);
+    while let [kind, a, b, c, later @ ..] = rest {
+        match *kind {
+            0 => {
+                let mut wanted = slabs.wanted(&backing, pages, lacks, 1000, *a as u64);
+                found.push((wanted.len() % 4294967296) as u32);
+                if wanted.len() == 0 {
+                    wanted = slabs.fewer(&backing, pages, lacks, 1000, *a as u64);
+                }
+                found.push((wanted.len() % 4294967296) as u32);
+            }
+            1 => slabs.refused(*a, 1000, *b as u64, *c as u64),
+            2 => slabs.got(*a as u64),
+            _ => slabs.lost(),
+        }
+        rest = later;
+    }
+    Some(found)
 }
 
 /// Slabs that get memory and lose it, while slots take pages and give them back.

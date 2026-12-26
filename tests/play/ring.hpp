@@ -5,6 +5,7 @@
 #include "mover.hpp"
 
 #include <random>
+#include <utility>
 
 namespace play {
 
@@ -27,10 +28,11 @@ struct Rng {
 struct Memory {
     std::array<u64, kRanks> have{~0ull >> 1, ~0ull >> 1, ~0ull >> 1, ~0ull >> 1};
     u64 slab = 0, floor = 0;  // what a slab takes, and what always stays free
+    u32 late = 0;  // the ranks whose memory for the next `Map` takes too long to come, as bits
 };
 
 // The four movers, and the ring between them. All get the same orders. If a rank has no memory for a `Map`, those that
-// have done it get an `Unmap`.
+// have done it get an `Unmap`. It's the same if a rank's memory takes too long to come.
 struct Ring {
     std::vector<Mover> ranks;
     Memory memory;
@@ -70,6 +72,7 @@ struct Ring {
         for (int rank = 0; rank < kRanks; ++rank) {
             if ((u64)order.at(2) * memory.slab + memory.floor <= free(rank)) can |= 1 << rank;
         }
+        can &= ~std::exchange(memory.late, 0);
         if (can == (1 << kRanks) - 1) return all_obey(order);
         const List back = message(kUnmap, List(order.begin() + 2, order.end()));
         for (int rank = 0; rank < kRanks; ++rank) {

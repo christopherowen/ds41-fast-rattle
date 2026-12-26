@@ -13,7 +13,7 @@ use crate::layers::attention::Certified;
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::orders::Branch;
-use crate::pages::Pages;
+use crate::pages::{PATIENCE, Pages};
 use crate::pass::{Branched, Drafts};
 use crate::work::{Kind, LONGEST, Rows, SLOTS, Work};
 use std::collections::BTreeMap;
@@ -185,7 +185,7 @@ impl Slots {
 
     /// `pages` come and go by `slab` at a time. None of them is there yet.
     pub fn new(device: &Device, pages: usize, slab: usize) -> Result<Self> {
-        let mut all = Pages::new(device, pages, slab)?;
+        let mut all = Pages::new(device, pages, slab, PATIENCE)?;
         let entries = all.reserve("d_comp_kv_fp4_pool", PAGE * ENTRY_BYTES)?;
         let keys = all.reserve("d_idx_k_packed_pool", PAGE * KEY_BYTES)?;
         let none = |name: &str, len: usize| -> Result<Buffer<i32>> {

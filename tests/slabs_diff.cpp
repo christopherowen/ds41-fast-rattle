@@ -11,7 +11,11 @@
 // Then slots take pages and give them back, while slabs get memory and lose it in `pool`. A small model here knows which
 // slabs have some, and checks each step: every page in a table has memory, only slabs without a page in use are taken,
 // and the counts of free pages are right.
+//
+// Last, slabs are refused after some time, or get memory, as chance has it. `GrowPace` and `grow_by_size` of
+// include/ds41_kv_vmm.hpp say what is tried next, and `slabs` has to want as many each time.
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -155,6 +159,55 @@ int main(int argc, char** argv) {
         pools.push_back(pool);
     }
 
+    // How many slabs `slabs` should want each time, or none. After slow ones there are no `fewer` either.
+    struct Try { uint32_t slabs; bool slow; };
+    std::vector<std::vector<Try>> plays;
+    long refused = 0, slow_ones = 0, only_needed = 0, once_more = 0, pauses = 0, came = 0;
+    for (long round = 0; round < rounds / 4 + 1; ++round) {
+        using std::chrono::milliseconds;
+        const uint32_t size = 1 + below(20), needed = 1 + below(6), more = below(4), slow = uint32_t(vm::kSlowGrowMs);
+        const uint32_t pause = uint32_t(vm::kGrowPauseMs), begin = 3600000;
+        vm::GrowPace pace;
+        vm::GrowPace::TimePoint now{milliseconds(begin)};
+        const auto time = [&] { return uint32_t(std::chrono::duration_cast<milliseconds>(now.time_since_epoch()).count()); };
+        Words steps;
+        std::vector<Try> tries;
+        const auto step = [&](uint32_t kind, uint32_t a, uint32_t b, uint32_t c) { steps.insert(steps.end(), {kind, a, b, c}); };
+        const uint32_t luck = below(8);  // so many of 8 get memory
+        for (uint32_t turn = 0; turn < 24; ++turn) {
+            // A parked slot has gone, or it's another request. Then the count of slabs that was refused is forgotten.
+            step(3, 0, 0, 0);
+            pace.slow = false;
+            bool grew = false;
+            uint32_t number = 0;
+            const auto attempt = [&](int target, int headroom, bool& got) {
+                step(0, time(), 0, 0);
+                tries.push_back({uint32_t(target + headroom), now < pace.extras_after});
+                only_needed += headroom == 0 && more > 0 && now < pace.extras_after;
+                once_more += number++ > 1;
+                got = below(8) < luck;
+                const uint32_t took = got ? below(9) : below(3) ? below(1 + (below(2) ? 40 : slow)) : slow - 2 + below(below(2) ? 4 : 5000);
+                now += milliseconds(took);
+                pace.note(got, now - milliseconds(took), now);
+                got ? step(2, time(), 0, 0) : step(1, uint32_t(target + headroom), took, time());
+                ++(got ? came : refused);
+                slow_ones += !got && pace.slow;
+                return true;
+            };
+            check(vm::grow_by_size(pace, now, int(needed), int(needed), int(more), attempt, grew), "it never fails", tries.size());
+            if (!grew) {
+                step(0, time(), 0, 0);
+                tries.push_back({0, now < pace.extras_after});
+                pauses += now < pace.paused_until;
+            }
+            const uint32_t wait = below(4);
+            now += milliseconds(wait == 0 ? 0 : wait == 1 ? below(300) : wait == 2 ? below(2 * pause) : pause - 2 + below(4));
+        }
+        asked.insert(asked.end(), {uint32_t(7 + steps.size()), 4, size, 40 * size, more, slow, pause, needed * size});
+        asked.insert(asked.end(), steps.begin(), steps.end());
+        plays.push_back(tries);
+    }
+
     const std::string stem = "slabs_diff." + std::string(argv[2]);
     std::ofstream(stem + ".in", std::ios::binary)
         .write(reinterpret_cast<const char*>(asked.data()), std::streamsize(asked.size() * 4));
@@ -212,7 +265,19 @@ int main(int argc, char** argv) {
         }
         check(at == end, "there should be no more steps", at);
     }
+    for (size_t play = 0; play < plays.size(); ++play) {
+        check(at < got.size() && got[at] == 2 * plays[play].size() && at + 1 + got[at] <= got.size(), "the answer should be whole", play);
+        ++at;
+        for (const Try& one : plays[play]) {
+            check(got[at] == one.slabs, "another number of slabs after some were refused", play);
+            check(!one.slow || got[at + 1] == one.slabs, "`fewer` has some after slow ones", play);
+            at += 2;
+        }
+    }
     check(at == got.size(), "there should be no more answers", wanted.size());
+    std::printf("%zu plays: %ld times slabs were refused, and %ld of these had taken too long; %ld times they got memory; "
+        "%ld times only what is needed was tried, %ld times for the third time or more, and %ld times nothing for a while\n",
+        plays.size(), refused, slow_ones, came, only_needed, once_more, pauses);
     std::printf("%zu pools: %ld slabs got memory and %ld lost it, %ld weren't let go because they were in use; %ld times slots took "
         "pages or gave them back, and %ld times there were too few\n", pools.size(), added, taken_away, in_use, given, no_room);
     std::printf("[PASS] %zu questions: %ld times slabs were needed, %ld times fewer after a refusal, %ld times none, "

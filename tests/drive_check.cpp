@@ -298,6 +298,8 @@ struct Counts {
     u64 pictured = 0, unlike = 0, no_album = 0, looks = 0, places = 0, drops = 0, no_look = 0;
     // Chunks with a picture, and those that ran as if they had one.
     u64 shows = 0, like_shows = 0;
+    // How often memory took too long, how often nobody got any after that, and how long refused tries took together.
+    u64 late_ones = 0, rests = 0, slowest = 0;
 };
 
 class Schedule {
@@ -305,7 +307,7 @@ public:
     Schedule(u64 seed, u32 requests, const char *path, Breaker *breaker, Counts &counts)
         : rng_(seed), seed_(seed), count_(requests), set_(choose(rng_)), engine_(path), breaker_(breaker),
             ring_(breaker),
-            counts_(counts), slow_(seed % 8 == 3) {
+            counts_(counts), slow_(seed % 8 == 3), late_(seed % 8 == 6) {
         // The engine's own setting.
         if (seed % 8 == 5) { set_.min_rows = 2048; set_.few = set_.min_rows - 1; }
         // All prompts have pictures, and few of these fit, so many requests end while others wait for their rows.
@@ -324,7 +326,7 @@ public:
                 s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.right, s.missing, s.manner, s.odd,
                 s.line, s.mib, s.cost,
-                s.floor, s.weather, slow_ ? ", and slabs take 2 s" : "");
+                s.floor, s.weather, slow_ ? ", and slabs take 2 s" : late_ ? ", and memory may take too long" : "");
         const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64 " %u %u %u %u %u",
             s.words, s.few, ~0u, s.bad_once, seed_, s.right, s.missing, s.manner, s.image, s.album));
         ring_.load(loads);
@@ -528,6 +530,8 @@ private:
     std::map<u32, u32> chunk_rows_;  // how many rows that one had
     u32 guess_ = kSlots;
     bool slow_;           // whether slabs take long to get memory and to lose it
+    bool late_;           // whether memory often takes so long that a rank gives up
+    u64 spent_ = 0, refused_at_ = 0, rests_until_ = 0;  // see `pace`, in milliseconds
     u32 between_ = 0;     // orders since the last pass, or since nobody ran
     bool lost_ = false;   // whether slabs have lost their memory since then
 
@@ -911,6 +915,18 @@ private:
             : spare + rng_.below(all + 1) * set_.cost + (set_.weather == 1 && rng_.below(2) ? 1024 : 0);
     }
 
+    // How the engine has to deal with memory that takes long to come. Tries that some rank refuses may take 2 s together,
+    // since slabs got memory last. Then one more is allowed, and after it none for 30 s.
+    void pace(bool got, u64 took) {
+        const u64 now = now_ / 1000;
+        if (got) { spent_ = 0; return; }
+        if (now - took >= refused_at_ + 30000) spent_ = 0;
+        if (spent_ >= 2000) { rests_until_ = now + 30000; ++counts_.rests; }
+        spent_ += took;
+        refused_at_ = now;
+        counts_.slowest = std::max(counts_.slowest, spent_);
+    }
+
     // The pages of a source for a prompt and all that a request may get.
     static u32 pages_for(u32 tokens, int source) {
         return ((halves(source) ? tokens / 2 : tokens) + kPage - 1) / kPage;
@@ -921,6 +937,8 @@ private:
         const Mover &first = ring_.ranks[0];
         u32 pages = 0;
         u64 left = ring_.least() > set_.floor ? (ring_.least() - set_.floor) / set_.cost : 0;
+        // When refused tries have taken too long, no slab gets memory for a while.
+        if (now_ / 1000 < rests_until_) left = 0;
         for (u32 slab = 0; slab * set_.slab < set_.all; ++slab) {
             if (!first.has(slab) && left == 0) continue;
             if (!first.has(slab)) --left;
@@ -1075,6 +1093,11 @@ private:
         if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
         // No pass comes before this token.
         if (order[0] == kChoose) request(order[5]).right = order[4] + 1;
+        if (order[0] == kMap) {
+            fail_unless(now_ / 1000 >= rests_until_, "slabs should get memory, although that took too long just now");
+            if (late_ && rng_.below(2)) ring_.memory.late = rng_.within(1, (1 << kRanks) - 1);
+        }
+        const bool is_late = ring_.memory.late > 0;
         List answer = movers(order);
         if (order[0] == kDraft || order[0] == kFollow) spoil(answer);
         full_ += answer[0] == kFull;
@@ -1093,7 +1116,15 @@ private:
         if (living_ > 0 && rng_.once_in(calm_)) { cancel(); ++counts_.during; }
         u32 us = rng_.scaled(rng_.below(2) ? 50000 : 2000000);
         if (slow_ && (order[0] == kMap || order[0] == kUnmap)) us = 2000000;
+        if (order[0] == kMap) us = us / 1000 * 1000;
+        // A mover gives up on slow memory after 5 s. A rank that refuses sooner has too little.
+        if (is_late) us = 1000 * rng_.within(5000, 9000);
         now_ += us;
+        if (order[0] == kMap) {
+            pace(answer[0] != kFull, us / 1000);
+            counts_.late_ones += is_late;
+            if (loud) printf("   that took %u ms until %" PRIu64 "\n", us / 1000, now_ / 1000);
+        }
         List event{3, us};
         put(event, answer);
         engine_.send(event);
@@ -1554,8 +1585,9 @@ int main(int count, char **words) {
     printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
         "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
     printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "
-        "and %" PRIu64 " requests were refused for want of it\n", counts.maps, counts.full, counts.unmaps,
-        counts.no_memory);
+        "and %" PRIu64 " requests were refused for want of it; %" PRIu64 " times memory took too long, at most %.1f s one "
+        "after the other, and %" PRIu64 " times nobody got any for 30 s\n", counts.maps, counts.full, counts.unmaps,
+        counts.no_memory, counts.late_ones, counts.slowest / 1000.0, counts.rests);
     printf("%" PRIu64 " times the movers were told of a prompt's next chunk, and of %" PRIu64 " rows that ran; %" PRIu64
         " times of another prompt's first one, and of %" PRIu64 " rows, but %" PRIu64 " times another prompt ran\n",
         counts.told, counts.told_rows, counts.guessed, counts.guessed_rows, counts.wrong);

@@ -3,7 +3,7 @@
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from Rattle.pool.specs use AddsSlab, TakesSlab, pages_in
 from Rattle.pool.types use Backing, Pool
-from Rattle.slabs.types use Refused, Slabs
+from Rattle.slabs.types use Refused, Slabs, Slow, Spent
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length
@@ -31,28 +31,87 @@ allows (Some last) slabs free = ltb slabs last.slabs || ltb last.free free
 abbrev pub if_allowed : Option Refused → (free : ℕ) → (slabs others : List ℕ) → List ℕ
 if_allowed refused free slabs others = cond (allows refused (length slabs) free) slabs others
 
-abbrev pub wanted_in : Slabs → Backing → (pages lacks free : ℕ) → List ℕ
-wanted_in _ _ _ zero _ = []
-wanted_in slabs backing pages (suc lacks) free =
+-- Whether something was less than `pause` ago.
+abbrev pub is_recent : Option ℕ → (pause now : ℕ) → Bool
+is_recent None _ _ = false
+is_recent (Some grown) pause now = ltb now grown || ltb (now - grown) pause
+
+abbrev pub time_of : Option Slow → Option ℕ
+time_of None = None
+time_of (Some last) = Some last.at
+
+-- Once refused tries have taken too long, only what is needed is tried, and after one more nothing, for some time.
+abbrev pub is_slow : Slabs → (now : ℕ) → Bool
+is_slow slabs now = is_recent (time_of slabs.slow) slabs.config.rest now
+
+abbrev pub more_after : Option Slow → Option ℕ
+more_after None = None
+more_after (Some last) = cond last.again None (Some 0)
+
+-- How many slabs more than needed may get memory with them, or nothing if none may at all.
+abbrev pub more_in : Slabs → (now : ℕ) → Option ℕ
+more_in slabs now = cond (is_slow slabs now) (more_after slabs.slow) (Some slabs.config.more)
+
+abbrev pub wanted_with : Option ℕ → Slabs → Backing → (pages lacks free : ℕ) → List ℕ
+wanted_with None _ _ _ _ _ = []
+wanted_with (Some _) _ _ _ zero _ = []
+wanted_with (Some more) slabs backing pages (suc lacks) free =
     let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 (suc lacks) in
-    if_allowed slabs.refused free (chosen slabs.config.more) (if_allowed slabs.refused free (chosen 0) [])
+    if_allowed slabs.refused free (chosen more) (if_allowed slabs.refused free (chosen 0) [])
+
+abbrev pub wanted_in : Slabs → Backing → (pages lacks free now : ℕ) → List ℕ
+wanted_in slabs backing pages lacks free now = wanted_with (more_in slabs now) slabs backing pages lacks free
 
 -- Half of what was refused last.
 abbrev pub half_of : Option Refused → ℕ
 half_of None = 0
 half_of (Some last) = last.slabs / 2
 
--- As many as `must` takes, and up to half of what was refused.
-abbrev pub fewer_in : Slabs → Backing → (pages must free : ℕ) → List ℕ
-fewer_in slabs backing pages must free =
+-- As many as `must` takes, and up to `half`.
+abbrev pub half_in : (half : ℕ) → Slabs → Backing → (pages must free : ℕ) → List ℕ
+half_in half slabs backing pages must free =
     let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 must in
-    if_allowed slabs.refused free (chosen (half_of slabs.refused - length (chosen 0))) []
+    if_allowed slabs.refused free (chosen (half - length (chosen 0))) []
+
+abbrev pub fewer_with : Option ℕ → (half : ℕ) → Slabs → Backing → (pages must free : ℕ) → List ℕ
+fewer_with None _ _ _ _ _ _ = []
+fewer_with (Some _) half slabs backing pages must free = half_in half slabs backing pages must free
+
+-- Up to half of what was refused, but after slow tries only what is needed.
+abbrev pub half_now : Slabs → (now : ℕ) → ℕ
+half_now slabs now = cond (is_slow slabs now) 0 (half_of slabs.refused)
+
+abbrev pub fewer_in : Slabs → Backing → (pages must free now : ℕ) → List ℕ
+fewer_in slabs backing pages must free now =
+    fewer_with (more_in slabs now) (half_now slabs now) slabs backing pages must free
 
 -- What a request asks for that lacks so many pages, and `must` of them even without the parked slots.
-abbrev pub wants_in : Slabs → Backing → (pages lacks must free : ℕ) → List ℕ
-wants_in slabs backing pages lacks must free =
-    let first = wanted_in slabs backing pages lacks free in
-    cond (eqb lacks 0 || ltb 0 (length first)) first (fewer_in slabs backing pages must free)
+abbrev pub wants_in : Slabs → Backing → (pages lacks must free now : ℕ) → List ℕ
+wants_in slabs backing pages lacks must free now =
+    let first = wanted_in slabs backing pages lacks free now in
+    cond (eqb lacks 0 || ltb 0 (length first)) first (fewer_in slabs backing pages must free now)
+
+-- Whether slabs got memory at that time or later.
+abbrev pub has_grown : Option ℕ → (since : ℕ) → Bool
+has_grown None _ = false
+has_grown (Some grown) since = leb since grown
+
+-- How much time refused tries may still take: all of it if slabs got memory since the last one, or if that was long ago.
+abbrev pub left_in : Slabs → Option Spent → (begun : ℕ) → ℕ
+left_in slabs None _ = slabs.config.slow
+left_in slabs (Some last) begun =
+    cond (is_recent (Some last.at) slabs.config.rest begun && not (has_grown slabs.grown last.at)) last.left slabs.config.slow
+
+-- After a try that was refused at `now`, and of which `left` was allowed.
+abbrev pub refused_with : (left : ℕ) → Slabs → (count free took now : ℕ) → Slabs
+refused_with left slabs count free took now = cond (ltb took left)
+    (record slabs { refused = Some (record { slabs = count; free = free }); spent = Some (record { at = now; left = left - took }) })
+    (record slabs {
+      refused = None; spent = Some (record { at = now; left = left - took }); slow = Some (record { at = now; again = eqb left 0 })
+    })
+
+abbrev pub refused_in : Slabs → (count free took now : ℕ) → Slabs
+refused_in slabs count free took now = refused_with (left_in slabs slabs.spent (now - took)) slabs count free took now
 
 -- ## Less memory
 
@@ -67,10 +126,6 @@ is_empty mapped used = mapped && not (get_or used 0 false)
 abbrev pub empty_slabs : (mapped used : List Bool) → ℕ
 empty_slabs [] _ = 0
 empty_slabs (one ∷ rest) used = cond (is_empty one used) 1 0 + empty_slabs rest (drop 1 used)
-
-abbrev pub is_recent : Option ℕ → (pause now : ℕ) → Bool
-is_recent None _ _ = false
-is_recent (Some grown) pause now = ltb now grown || ltb (now - grown) pause
 
 -- The empty slabs from `slab` on, but for the first `stay`.
 abbrev pub spare_slabs : (mapped used : List Bool) → (slab stay : ℕ) → List ℕ

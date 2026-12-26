@@ -335,15 +335,16 @@ impl Books {
         self.slabs.got(later(self.now.time, us) / 1000);
     }
 
-    /// Some rank had no memory for the last slabs, and no rank has them now.
+    /// Some rank had no memory for the last slabs, and no rank has them now. The answer took so many microseconds.
     #[total]
-    pub fn refused(&mut self) -> Vec<u32>
+    pub fn refused(&mut self, us: u32) -> Vec<u32>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
     {
         let mut slabs = Vec::new();
         slabs.append(&mut self.mapping);
-        self.slabs.refused(number(slabs.len()), self.now.free);
+        let now = later(self.now.time, us) / 1000;
+        self.slabs.refused(number(slabs.len()), self.now.free, us as u64 / 1000, now);
         slabs
     }
 
@@ -430,7 +431,8 @@ impl Books {
             → (lacks : ℕ) × (must (length one.request.prompt + one.request.most) engine.now.memory ≤ lacks)
                 × (result.slabs
                   ≡ wants_in self.now.slabs engine.now.memory.slots.pool.backing self.now.pages lacks
-                    (must (length one.request.prompt + one.request.most) engine.now.memory) self.now.now.free)
+                    (must (length one.request.prompt + one.request.most) engine.now.memory) self.now.now.free
+                      (self.now.now.time / 1000))
         }
         ensures ways {
             (one : _) (rest : _) (ways : _) → self.now.waiting ≡ one ∷ rest → result.ways ≡ Some ways
@@ -452,18 +454,19 @@ impl Books {
         let prompt = one.request.prompt.as_slice();
         let memory = engine.memory();
         let (backing, must) = (memory.backing(), memory.must(prompt.len() as u32 + one.request.most));
-        if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
+        let now = self.now.time / 1000;
+        if !self.slabs.may_get(backing, self.pages, must, self.now.free, now) {
             return Wants { slabs: Vec::new(), ways: None };
         }
         let (count, marks) = (prompt.len() as u32, marks_in(one.request.pictures.as_slice()));
         let limits = self.album.limits(self.pasts.rules.chunk, marks.as_slice(), count, self.limits.as_slice());
         let ways = self.pasts.ways(engine, prompt, count, marks.as_slice(), one.request.salt, limits.as_slice());
         let lacks = engine.lacks(prompt, one.request.most, starts(ways.as_slice()).as_slice());
-        let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free);
+        let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free, now);
         if lacks == 0 || slabs.len() > 0 {
             return Wants { slabs, ways: Some(ways) };
         }
-        Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free), ways: Some(ways) }
+        Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free, now), ways: Some(ways) }
     }
 
     /// Ends a request that nobody wants any more, or that can't have its pictures.

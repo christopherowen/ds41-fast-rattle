@@ -1,16 +1,16 @@
 -- What holds of the slabs that are chosen: `have-none` and `then-enough` for those that get memory, `are-spare` and
--- `least-stay` for those that lose it, and `not-again` after a refusal.
+-- `least-stay` for those that lose it, `not-again` after a refusal, and `only-needed` and `rests` when tries took too long.
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use AddsSlab, pages_in
 from Rattle.pool.types use Backing, Pool
 from Rattle.slabs.crate.proofs.Steps use empty-few, one-stays
 from Rattle.slabs.specs use
-    Added, Each, Rising, all_but, allows, choose, empty_slabs, fewer_in, half_of, is_empty, mapped_slabs, pages_of, spare_slabs,
-    wanted_in
-from Rattle.slabs.types use Refused, Slabs
+    Added, Each, Rising, all_but, allows, choose, empty_slabs, fewer_in, fewer_with, half_in, half_now, half_of, has_grown, is_empty, is_slow,
+    left_in, mapped_slabs, more_after, more_in, pages_of, refused_in, spare_slabs, wanted_in, wanted_with, wants_in
+from Rattle.slabs.types use Refused, Slabs, Slow
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -102,12 +102,10 @@ then-enough lacks more {before} added =
 -- ## After a refusal
 
 -- As long as no rank has more memory, fewer slabs are asked for than were refused.
-pub not-again : (slabs : Slabs) (backing : Backing) (pages lacks free : ℕ) (last : Refused)
+pub not-again : (slabs : Slabs) (backing : Backing) (pages lacks free now : ℕ) (last : Refused)
     → slabs.refused ≡ Some last → free ≤ last.free
-    → (wanted_in slabs backing pages lacks free ≡ []) ⊎ (length (wanted_in slabs backing pages lacks free) < last.slabs)
-not-again _ _ _ zero _ _ _ _ = inl refl
-not-again slabs backing pages (suc lacks) free last was no_more =
-    on (choose backing.slab pages backing.mapped 0 (suc lacks) slabs.config.more) (choose backing.slab pages backing.mapped 0 (suc lacks) 0)
+    → (wanted_in slabs backing pages lacks free now ≡ []) ⊎ (length (wanted_in slabs backing pages lacks free now) < last.slabs)
+not-again slabs backing pages lacks free now last was no_more = with (more_in slabs now) lacks
   where
     fewer : (list : List ℕ) → allows slabs.refused (length list) free ≡ true → length list < last.slabs
     fewer list may = grind only (subst (λ refused. allows refused (length list) free ≡ true) was may, no_more)
@@ -121,6 +119,96 @@ not-again slabs backing pages (suc lacks) free last was no_more =
         one true _ may _ = inr (fewer many may)
         one false true _ may = inr (fewer few may)
         one false false _ _ = inl refl
+    with : (more : Option ℕ) (lacks : ℕ) → let list = wanted_with more slabs backing pages lacks free in
+        (list ≡ []) ⊎ (length list < last.slabs)
+    with None _ = inl refl
+    with (Some _) zero = inl refl
+    with (Some more) (suc lacks) =
+        on (choose backing.slab pages backing.mapped 0 (suc lacks) more) (choose backing.slab pages backing.mapped 0 (suc lacks) 0)
+
+-- Once refused tries have taken too long, no more slabs are asked for than are needed, with the parked slots or without.
+pub only-needed : (slabs : Slabs) (backing : Backing) (pages lacks must free now : ℕ) → is_slow slabs now ≡ true
+    → let list = wants_in slabs backing pages lacks must free now in
+      (list ≡ []) ⊎ ((list ≡ choose backing.slab pages backing.mapped 0 lacks 0)
+        ⊎ (list ≡ choose backing.slab pages backing.mapped 0 must 0))
+only-needed slabs backing pages lacks must free now slow =
+    either (eqb lacks 0 || ltb 0 (length (wanted_in slabs backing pages lacks free now)))
+      (when (more_in slabs now) none-extra)
+      (then (more_in slabs now) (half_now slabs now) (ap (λ slow. cond slow 0 (half_of slabs.refused)) slow))
+  where
+    chosen : ℕ → List ℕ
+    chosen count = choose backing.slab pages backing.mapped 0 count 0
+    Fine : List ℕ → Type 0
+    Fine list = (list ≡ []) ⊎ ((list ≡ chosen lacks) ⊎ (list ≡ chosen must))
+    either : (one : Bool) {first other : List ℕ} → Fine first → Fine other → Fine (cond one first other)
+    either true here _ = here
+    either false _ here = here
+    none-extra : (more : ℕ) → more_in slabs now ≡ Some more → more ≡ 0
+    none-extra more is = no-more slabs.slow
+        (sym (ap (λ slow. cond slow (more_after slabs.slow) (Some slabs.config.more)) slow) ∙ is)
+      where
+        no-more : (slow : Option Slow) → more_after slow ≡ Some more → more ≡ 0
+        no-more None never = absurd (grind only never)
+        no-more (Some last) is = grind only is
+    when : (more : Option ℕ) → ((some : ℕ) → more ≡ Some some → some ≡ 0)
+        → Fine (wanted_with more slabs backing pages lacks free)
+    when None _ = inl refl
+    when (Some more) none = with lacks refl
+      where
+        with : (count : ℕ) → lacks ≡ count → Fine (wanted_with (Some more) slabs backing pages count free)
+        with zero _ = inl refl
+        with (suc count) is =
+            subst (λ more. Fine (wanted_with (Some more) slabs backing pages (suc count) free)) (sym (none more refl))
+              (by (allows slabs.refused (length (chosen (suc count))) free))
+          where
+            by : (may : Bool) → Fine (cond may (chosen (suc count)) (cond may (chosen (suc count)) []))
+            by true = inr (inl (ap chosen (sym is)))
+            by false = inl refl
+    then : (more : Option ℕ) (half : ℕ) → half ≡ 0 → Fine (fewer_with more half slabs backing pages must free)
+    then None _ _ = inl refl
+    then (Some _) half none =
+        subst (λ half. Fine (half_in half slabs backing pages must free)) (sym none)
+          (by (allows slabs.refused (length (choose backing.slab pages backing.mapped 0 must (0 - length (chosen must)))) free))
+      where
+        less : 0 - length (chosen must) ≡ 0
+        less = omega only
+        by : (may : Bool)
+            → Fine (cond may (choose backing.slab pages backing.mapped 0 must (0 - length (chosen must))) [])
+        by true = inr (inr (ap (λ more. choose backing.slab pages backing.mapped 0 must more) less))
+        by false = inl refl
+
+-- And if one more was refused, none are, whatever a request lacks.
+pub rests : (slabs : Slabs) (backing : Backing) (pages lacks must free now : ℕ) → more_in slabs now ≡ None
+    → wants_in slabs backing pages lacks must free now ≡ []
+rests slabs backing pages lacks must free now none =
+    ap (λ more. let first = wanted_with more slabs backing pages lacks free in
+        cond (eqb lacks 0 || ltb 0 (length first)) first (fewer_with more (half_now slabs now) slabs backing pages must free)) none
+      ∙ nothing (eqb lacks 0 || false)
+  where
+    nothing : (one : Bool) → cond {A = List ℕ} one [] [] ≡ []
+    nothing true = refl
+    nothing false = refl
+
+-- That one is the last for as long as `rest` says.
+pub then-rests : (slabs : Slabs) (count free took now then : ℕ) → left_in slabs slabs.spent (now - took) ≡ 0
+    → then - now < slabs.config.rest → more_in (refused_in slabs count free took now) then ≡ None
+then-rests slabs count free took now then none soon = rw (none, long, lasts) refl
+  where
+    long : ltb took 0 ≡ false
+    long = grind only
+    lasts : ltb then now || ltb (then - now) slabs.config.rest ≡ true
+    lasts = grind only soon
+
+-- So there are at most two that take longer than `slow` before nothing is asked for: the first leaves no time.
+pub first-leaves-none : (slabs : Slabs) (count free took now begun : ℕ) → left_in slabs slabs.spent (now - took) ≤ took
+    → begun - now < slabs.config.rest → has_grown slabs.grown now ≡ false
+    → let after = refused_in slabs count free took now in left_in after after.spent begun ≡ 0
+first-leaves-none slabs count free took now begun long soon same = rw (late, lasts, same) (omega only long)
+  where
+    late : ltb took (left_in slabs slabs.spent (now - took)) ≡ false
+    late = grind only long
+    lasts : ltb begun now || ltb (begun - now) slabs.config.rest ≡ true
+    lasts = grind only soon
 
 none-more : (size pages : ℕ) (mapped : List Bool) (slab : ℕ) → length (choose size pages mapped slab 0 0) ≡ 0
 none-more _ _ [] _ = refl
@@ -148,11 +236,10 @@ no-fewer size pages (false ∷ rest) slab (suc left) more =
     omega only (no-fewer size pages rest (suc slab) (suc left - pages_in slab size pages) more)
 
 -- `fewer` too asks for fewer than were refused, so the engine doesn't ask forever.
-pub not-again-either : (slabs : Slabs) (backing : Backing) (pages must free : ℕ) (last : Refused)
+pub not-again-either : (slabs : Slabs) (backing : Backing) (pages must free now : ℕ) (last : Refused)
     → slabs.refused ≡ Some last → free ≤ last.free
-    → (fewer_in slabs backing pages must free ≡ []) ⊎ (length (fewer_in slabs backing pages must free) < last.slabs)
-not-again-either slabs backing pages must free last was no_more =
-    on (choose backing.slab pages backing.mapped 0 must (half_of slabs.refused - length (choose backing.slab pages backing.mapped 0 must 0)))
+    → (fewer_in slabs backing pages must free now ≡ []) ⊎ (length (fewer_in slabs backing pages must free now) < last.slabs)
+not-again-either slabs backing pages must free now last was no_more = when (more_in slabs now)
   where
     on : (some : List ℕ) → let list = cond (allows slabs.refused (length some) free) some [] in
           (list ≡ []) ⊎ (length list < last.slabs)
@@ -161,30 +248,42 @@ not-again-either slabs backing pages must free last was no_more =
         one : (may : Bool) → allows slabs.refused (length some) free ≡ may → (cond may some [] ≡ []) ⊎ (length (cond may some []) < last.slabs)
         one true may = inr (grind only (subst (λ refused. allows refused (length some) free ≡ true) was may, no_more))
         one false _ = inl refl
+    when : (more : Option ℕ) → let list = fewer_with more (half_now slabs now) slabs backing pages must free in
+        (list ≡ []) ⊎ (length list < last.slabs)
+    when None = inl refl
+    when (Some _) =
+        on (choose backing.slab pages backing.mapped 0 must (half_now slabs now - length (choose backing.slab pages backing.mapped 0 must 0)))
 
--- And if it has none left to try, no memory was found for as few as `must` takes, or none are lacking.
-pub only-then : (slabs : Slabs) (backing : Backing) (pages must free : ℕ) (last : Refused)
-    → slabs.refused ≡ Some last → fewer_in slabs backing pages must free ≡ []
+-- And if it has none left to try, no memory was found for as few as `must` takes, or none are lacking. That holds after
+-- slow tries too, as long as any slabs may get memory at all.
+pub only-then : (slabs : Slabs) (backing : Backing) (pages must free now : ℕ) (last : Refused) (some : ℕ)
+    → more_in slabs now ≡ Some some → slabs.refused ≡ Some last → fewer_in slabs backing pages must free now ≡ []
     → (choose backing.slab pages backing.mapped 0 must 0 ≡ [])
       ⊎ ((last.slabs ≤ length (choose backing.slab pages backing.mapped 0 must 0)) × (free ≤ last.free))
-only-then slabs backing pages must free last was none =
+only-then slabs backing pages must free now last any may-some was is-none =
     on (choose backing.slab pages backing.mapped 0 must 0) refl
-      (choose backing.slab pages backing.mapped 0 must (half_of slabs.refused - length (choose backing.slab pages backing.mapped 0 must 0))) refl
+      (choose backing.slab pages backing.mapped 0 must (half_now slabs now - length (choose backing.slab pages backing.mapped 0 must 0))) refl
   where
-    half : half_of slabs.refused ≡ last.slabs / 2
-    half = ap half_of was
+    half : half_now slabs now ≤ last.slabs / 2
+    half = at-most (is_slow slabs now)
+      where
+        at-most : (slow : Bool) → cond slow 0 (half_of slabs.refused) ≤ last.slabs / 2
+        at-most true = omega
+        at-most false = omega only (ap half_of was)
+    none : half_in (half_now slabs now) slabs backing pages must free ≡ []
+    none = sym (ap (λ more. fewer_with more (half_now slabs now) slabs backing pages must free) may-some) ∙ is-none
     on : (least : List ℕ) → choose backing.slab pages backing.mapped 0 must 0 ≡ least
-        → (some : List ℕ) → choose backing.slab pages backing.mapped 0 must (half_of slabs.refused - length (choose backing.slab pages backing.mapped 0 must 0)) ≡ some
+        → (some : List ℕ) → choose backing.slab pages backing.mapped 0 must (half_now slabs now - length (choose backing.slab pages backing.mapped 0 must 0)) ≡ some
         → (least ≡ []) ⊎ ((last.slabs ≤ length least) × (free ≤ last.free))
     on [] _ _ _ = inl refl
     on (one ∷ rest) is-least some is-some = inr (may (allows slabs.refused (length some) free) refl)
       where
         more : length some ≤ length (one ∷ rest) + (last.slabs / 2 - length (one ∷ rest))
         more = omega only (ap length is-some, ap length is-least, half,
-            only-more backing.slab pages backing.mapped 0 must (half_of slabs.refused - length (choose backing.slab pages backing.mapped 0 must 0)))
+            only-more backing.slab pages backing.mapped 0 must (half_now slabs now - length (choose backing.slab pages backing.mapped 0 must 0)))
         less : length (one ∷ rest) ≤ length some
         less = omega only (ap length is-some, ap length is-least,
-            no-fewer backing.slab pages backing.mapped 0 must (half_of slabs.refused - length (choose backing.slab pages backing.mapped 0 must 0)))
+            no-fewer backing.slab pages backing.mapped 0 must (half_now slabs now - length (choose backing.slab pages backing.mapped 0 must 0)))
         may : (can : Bool) → allows slabs.refused (length some) free ≡ can
             → (last.slabs ≤ length (one ∷ rest)) × (free ≤ last.free)
         may true can = absurd (omega only (nothing can, less))

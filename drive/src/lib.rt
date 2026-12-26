@@ -255,7 +255,7 @@ impl Drive {
                 _ => Err(Fault::Answer),
             },
             (Sent::Map, Answer::Full) => {
-                let order = Order::Unmap { slabs: books.refused() };
+                let order = Order::Unmap { slabs: books.refused(us) };
                 match stage.give(&order) {
                     Some(stage) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing }),
                     None => Err(Fault::Order),
