@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 pub const MOST: u32 = 128 << 10;
 /// Reads that may be on their way together.
 pub const DEPTH: u32 = 512;
+/// Only for explicitly probed Engram readers. Ordinary reads still require BLOCK.
+pub const SECTOR: u32 = 512;
 /// How long a batch may take: `kDefaultCqeWaitTimeoutMs`.
 pub const PATIENCE: Duration = Duration::from_secs(15);
 /// Recheck CQ progress after a short sleep even if a full batch did not wake the waiter.
@@ -105,6 +107,7 @@ impl Sent {
 pub struct Reader {
     file: File,
     direct: bool,
+    sectors: bool,
     len: u64,
     uring: Option<Uring>,
     /// Where fillers go.
@@ -147,6 +150,7 @@ impl Reader {
         let mut reader = Self {
             file,
             direct,
+            sectors: false,
             len,
             uring: None,
             scratch,
@@ -216,6 +220,42 @@ impl Reader {
         self.go(Until::Over).map(|_| ())
     }
 
+    /// Enable sub-page reads only for a direct descriptor whose filesystem
+    /// advertises compatible alignment and accepts a real unaligned-to-page read.
+    pub fn enable_sectors(&mut self) -> Result<bool> {
+        self.is_well()?;
+        check!(self.running.is_none(), "other reads aren't over");
+        self.sectors = self.direct && self.is_quick() && probe_sectors(&self.file)?;
+        Ok(self.sectors)
+    }
+
+    pub fn sectors_enabled(&self) -> bool {
+        self.sectors
+    }
+
+    /// Engram keeps each result in the same page and at the same byte
+    /// offset as its full-page read. Never retry failed I/O as a larger read.
+    pub fn read_sectors(&mut self, reads: &[Read], to: &Arc<dyn Memory>) -> Result<()> {
+        self.is_well()?;
+        check!(self.running.is_none(), "other reads aren't over");
+        check!(self.sectors, "no sector support on this file");
+        check!(
+            (to.start() as usize).is_multiple_of(BLOCK as usize),
+            "unaligned sector slab"
+        );
+        check!(
+            valid_sectors(reads, self.len, to.len() as u64),
+            "invalid Engram sector read"
+        );
+        self.running = Some(Running {
+            to: to.clone(),
+            pieces: reads.to_vec(),
+            at: 0,
+            batch: None,
+        });
+        self.go(Until::Over).map(|_| ())
+    }
+
     /// Asks for bytes, and returns once the kernel has the first requests. `look` and `wait` say when all are there.
     /// Until then nobody else may use these places in `to`.
     ///
@@ -278,7 +318,7 @@ impl Reader {
     /// `read_segments_pread_locked`
     fn go_slowly(&mut self, running: &Running) -> Result<()> {
         for piece in &running.pieces {
-            // SAFETY: `split` checked that the piece is inside of the buffer, which `running` keeps. Nobody else uses
+            // SAFETY: `split` or `valid_sectors` checked the piece against the buffer, which `running` keeps. Nobody else uses
             // these bytes until the reads are over, as `start` says.
             unsafe {
                 read_exact(&self.file, piece.from, running.to.start().add(piece.to as usize), piece.len as usize)
@@ -345,7 +385,7 @@ impl Reader {
             let Some(to) = to else { break };
             let to = to.start().wrapping_add(piece.to as usize);
             let work = Work::Read { file, from: piece.from, to, len: piece.len, buffer: is_room.then_some(0) };
-            // SAFETY: `split` checked that the piece is inside of the buffer. `Running` keeps the buffer until the read
+            // SAFETY: `split` or `valid_sectors` checked the buffer bounds. `Running` keeps the buffer until the read
             // is over, and if that never happens, then `go` never gives it back. Nobody else uses these bytes, as
             // `start` says.
             fits &= unsafe { uring.push(work, name) };
@@ -499,6 +539,85 @@ impl Reader {
     }
 }
 
+fn valid_sectors(reads: &[Read], file_len: u64, room: u64) -> bool {
+    let page = u64::from(BLOCK);
+    let mut end = 0;
+    for &Read { from, to, len } in reads {
+        let offset = from % page;
+        let n = u64::from(len);
+        if len == 0
+            || len > MOST
+            || !len.is_multiple_of(SECTOR)
+            || !from.is_multiple_of(u64::from(SECTOR))
+            || offset != to % page
+            || (offset + n > page && (offset != 0 || !len.is_multiple_of(BLOCK)))
+            || from.checked_add(n).is_none_or(|e| e > file_len)
+            || to < end
+            || to.checked_add(n).is_none_or(|e| e > room)
+        {
+            return false;
+        }
+        end = to + n;
+    }
+    true
+}
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+fn supports_sectors(mem: u32, offset: u32) -> bool {
+    [mem, offset].into_iter().all(|a| a != 0 && SECTOR.is_multiple_of(a))
+}
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+fn sector_probe_result(read: std::io::Result<usize>) -> Result<bool> {
+    match read {
+        Ok(n) if n == SECTOR as usize => Ok(true),
+        Ok(n) => Err(Error(format!("short Engram sector probe: {n} of {SECTOR}"))),
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOSYS | libc::EPERM)
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(Error(format!("Engram sector probe failed: {e}"))),
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn probe_sectors(file: &File) -> Result<bool> {
+    use std::os::unix::fs::FileExt;
+    // SAFETY: zero is valid for statx and the entire structure is writable.
+    let mut info: libc::statx = unsafe { std::mem::zeroed() };
+    // SAFETY: query the same live fd used for io_uring via an empty C string.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_DIOALIGN,
+            &raw mut info,
+        )
+    };
+    if rc != 0
+        || info.stx_mask & libc::STATX_DIOALIGN == 0
+        || !supports_sectors(info.stx_dio_mem_align, info.stx_dio_offset_align)
+    {
+        return Ok(false);
+    }
+    #[repr(align(4096))]
+    struct Aligned([u8; BLOCK as usize]);
+    let mut probe = Aligned([0; BLOCK as usize]);
+    let n = SECTOR as usize;
+    sector_probe_result(file.read_at(&mut probe.0[n..2 * n], u64::from(SECTOR)))
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn probe_sectors(_: &File) -> Result<bool> {
+    Ok(false)
+}
+
 /// `should_enable_pad_mod8`
 fn is_slow_with_few(few: Duration, many: Duration) -> bool {
     few > Duration::from_micros(80) && many > Duration::ZERO && 2 * few > 5 * many
@@ -580,6 +699,17 @@ impl Readers {
         &mut self.readers[0]
     }
 
+    /// A lane can use sector reads only when every descriptor passed its probe.
+    pub fn enable_sectors(&mut self) -> Result<bool> {
+        for reader in &mut self.readers {
+            if !reader.enable_sectors()? {
+                self.readers.iter_mut().for_each(|r| r.sectors = false);
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// As `Reader::has_lost`.
     pub fn has_lost(&self) -> bool {
         self.readers.iter().any(Reader::has_lost)
@@ -631,6 +761,10 @@ impl Readers {
             threads.into_iter().map(one).fold(own, Result::and)
         });
         let Err(error) = done else { return Ok(()) };
+        // Never hide a short sector read behind the single-reader retry.
+        if self.any().sectors_enabled() {
+            return Err(error);
+        }
         check!(!self.has_lost(), "{error}, and may still write into the buffer");
         jobs.iter_mut().enumerate().try_for_each(|(i, job)| run(i, self.first(), job, &beat))
     }
@@ -657,6 +791,87 @@ fn hear(uring: &mut Uring, sent: &mut Sent, cancelled: bool) -> bool {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    #[test]
+    fn sector_probe_distinguishes_unsupported_from_io_failure() {
+        assert!(supports_sectors(512, 512));
+        assert!(supports_sectors(64, 512));
+        for bad in [0, 384, 1024, 4096] {
+            assert!(!supports_sectors(bad, 512));
+            assert!(!supports_sectors(512, bad));
+        }
+        assert!(sector_probe_result(Ok(512)).unwrap());
+        for errno in [libc::EINVAL, libc::EOPNOTSUPP, libc::ENOSYS, libc::EPERM] {
+            assert!(!sector_probe_result(Err(std::io::Error::from_raw_os_error(errno))).unwrap());
+        }
+        assert!(sector_probe_result(Ok(0)).is_err());
+        assert!(sector_probe_result(Ok(511)).is_err());
+        assert!(sector_probe_result(Err(std::io::Error::from_raw_os_error(libc::EIO))).is_err());
+    }
+
+    #[test]
+    fn sectors_preserve_page_displacements_and_bound_both_endpoints() {
+        let read = |from, to, len| Read { from, to, len };
+        let good = [read(7680, 3584, 512), read(8192, 4096, 8192)];
+        assert!(valid_sectors(&good, 16384, 12288));
+        assert!(!valid_sectors(&good, 16383, 12288));
+        assert!(!valid_sectors(&good, 16384, 12287));
+        assert!(split(&good, MOST, 12288).is_none());
+        assert!(!valid_sectors(&[good[0], good[0]], 16384, 12288));
+        for r in [
+            read(0, 0, 0),
+            read(0, 0, 511),
+            read(512, 0, 512),
+            read(1, 1, 512),
+            read(3584, 3584, 1024),
+            read(0, 0, 4608),
+            read(0, 0, MOST + BLOCK),
+            read(u64::MAX - 511, 3584, 512),
+            read(3584, u64::MAX - 511, 512),
+        ] {
+            assert!(!valid_sectors(&[r], u64::MAX, u64::MAX), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn sector_failure_does_not_retry_or_publish_short_reads() {
+        let path = std::env::temp_dir().join(format!("reader-sector-{}", std::process::id()));
+        let file = std::fs::File::create_new(&path).unwrap();
+        file.set_len(4096).unwrap();
+        let buffer: Arc<dyn Memory> = Arc::new(Pages::new(4096, 0).unwrap());
+        let mut readers = Readers::open(&path, &buffer).unwrap();
+        let primary = readers.first();
+        // Exercise the production bounds and completion path with the host
+        // reader even where the real descriptor cannot support io_uring.
+        primary.file = File::open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        primary.uring = None;
+        let r = [Read {
+            from: 512,
+            to: 512,
+            len: 512,
+        }];
+        assert!(!primary.enable_sectors().unwrap());
+        assert!(primary.read_sectors(&r, &buffer).is_err());
+        primary.sectors = true;
+        assert!(primary.read(&r, &buffer).is_err());
+        primary.read_sectors(&r, &buffer).unwrap();
+        assert_eq!(primary.counts().bytes, 512);
+        file.set_len(513).unwrap();
+        let mut calls = [0];
+        let result = readers.run_lanes(
+            &mut calls,
+            |_| (),
+            || (),
+            |_, reader, calls, _| {
+                *calls += 1;
+                reader.read_sectors(&r, &buffer)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, [1]);
+        assert_eq!(readers.any().counts().bytes, 512);
+    }
 
     #[test]
     fn lane_retry_joins_helpers_and_requires_a_quiescent_slab() {

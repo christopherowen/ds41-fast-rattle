@@ -6,7 +6,7 @@ use crate::error::{During, Error, Result};
 use crate::files::Table;
 use crate::memory::{Memory, Pages, bytes};
 use crate::rules::{Cache, PAGE, ROW as WIDE, Run, at, held, is_ordered, once, runs};
-use mover_disk::reader::{READERS, Reader, Readers};
+use mover_disk::reader::{READERS, Reader, Readers, SECTOR};
 use mover_disk::rules::Read;
 use mover_ring::hosts::{ENTRY, ROW};
 use std::sync::Arc;
@@ -72,6 +72,38 @@ fn loads(runs: &[Run], capacity: u64) -> impl Iterator<Item = Vec<(Run, u64)>> {
 /// Each distinct miss has one destination, borrowed from its first occurrence in the pass.
 type Target<'a> = (u64, &'a mut [u8; ROW]);
 
+/// A load still reserves the same whole pages of the slab. Only a run
+/// consisting of one page can be trimmed. Cover every requested row in it,
+/// including its scale bytes, in one read at the original in-page offset.
+fn trim_sectors(reads: &mut [Read], offsets: &mut &[u64]) -> Result<()> {
+    let sector = u64::from(SECTOR);
+    for read in reads {
+        let end = read.from + u64::from(read.len);
+        let first = offsets
+            .first()
+            .copied()
+            .ok_or_else(|| Error("empty Engram run".into()))?;
+        check!(first >= read.from && first < end, "row outside Engram run");
+        let mut last = first;
+        while let Some((&next, rest)) = offsets.split_first() {
+            if next >= end {
+                break;
+            }
+            check!(next >= last && next <= end - WIDE, "invalid Engram row");
+            last = next;
+            *offsets = rest;
+        }
+        if u64::from(read.len) == PAGE {
+            let lo = first / sector * sector;
+            let hi = (last + WIDE).next_multiple_of(sector);
+            read.to += lo - read.from;
+            read.from = lo;
+            read.len = (hi - lo) as u32;
+        }
+    }
+    Ok(())
+}
+
 /// Keep all rows of a page together, including at the boundary between two readers.
 fn partition<'a, 'b>(mut rows: &'a mut [Target<'b>], count: usize) -> Vec<&'a mut [Target<'b>]> {
     let mut lanes = Vec::with_capacity(count);
@@ -109,6 +141,10 @@ fn read_lane(
     check!(width >= crate::rules::LONGEST as usize * PAGE as usize && lane.end <= buffer.len(), "invalid lane");
     let pages: Vec<u64> = rows.iter().map(|(offset, _)| offset / PAGE).collect();
     check!(is_ordered(&pages), "the pages aren't in order");
+    let offsets = reader
+        .sectors_enabled()
+        .then(|| rows.iter().map(|r| r.0).collect::<Vec<_>>());
+    let mut offsets = offsets.as_deref();
     let mut rows = rows.iter_mut().peekable();
     for load in loads(&runs(&pages), width as u64) {
         let mut reads = Vec::with_capacity(load.len());
@@ -117,7 +153,12 @@ fn read_lane(
             check!(to + len <= width as u64, "read crosses its lane");
             reads.push(Read { from: run.page * PAGE, to: base as u64 + to, len: len as u32 });
         }
-        reader.read(&reads, buffer)?;
+        if let Some(offsets) = &mut offsets {
+            trim_sectors(&mut reads, offsets)?;
+            reader.read_sectors(&reads, buffer)?;
+        } else {
+            reader.read(&reads, buffer)?;
+        }
         beat();
         // SAFETY: Pages initializes the whole allocation. Each job has a distinct lane index and
         // identical width. Every read above has completed inside its lane, and other readers write
@@ -139,14 +180,29 @@ impl Layer {
     /// Nothing stays in memory before `keep`. The disk has to be one that can be read as quickly as it goes. Only layer
     /// 1 has several readers, since the GPU waits for it first.
     pub fn open(table: Arc<Table>, me: u32, several: bool) -> Result<Self> {
+        Self::open_with_sectors(table, me, several, false)
+    }
+
+    pub(crate) fn open_with_sectors(table: Arc<Table>, me: u32, several: bool, sectors: bool) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
-        let disk = if several {
+        let mut disk = if several {
             let cpus = std::env::var("DS41_ENGRAM_READER_CPUS").ok().and_then(|s| helper_cpus(&s));
             let lanes = std::env::var("DS41_ENGRAM_LANES").as_deref() == Ok("1");
             Disk::Several(Readers::open(&table.path, &buffer)?, cpus, lanes)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
+        if sectors {
+            let active = match &mut disk {
+                Disk::One(reader) => reader.enable_sectors(),
+                Disk::Several(readers, ..) => readers.enable_sectors(),
+            }
+            .during(table.path.display())?;
+            eprintln!(
+                "TP2_ENGRAM_SECTORS rank={me} file={} active={active}",
+                table.path.display()
+            );
+        }
         let first = match &disk {
             Disk::One(reader) => reader,
             Disk::Several(readers, ..) => readers.any(),
@@ -278,24 +334,47 @@ impl Layer {
         order.sort_unstable_by_key(|&which| rows[which]);
         let pages: Vec<u64> = order.iter().map(|&which| place(which) / PAGE).collect();
         check!(is_ordered(&pages), "the pages aren't in order");
+        let sectors = match &self.disk {
+            Disk::One(reader) => reader.sectors_enabled(),
+            Disk::Several(readers, ..) => readers.any().sectors_enabled(),
+        };
+        let offsets = sectors.then(|| order.iter().copied().map(place).collect::<Vec<_>>());
+        let mut offsets = offsets.as_deref();
         let mut order = order.into_iter().peekable();
         let runs = runs(&pages);
         let mut done_runs = 0;
         for load in loads(&runs, BUFFER as u64) {
             let read = |&(run, to): &(Run, u64)| Read { from: run.page * PAGE, to, len: (run.pages * PAGE) as u32 };
-            let reads: Vec<Read> = load.iter().map(read).collect();
+            let mut reads: Vec<Read> = load.iter().map(read).collect();
+            if let Some(offsets) = &mut offsets {
+                trim_sectors(&mut reads, offsets)?;
+            }
             let done = match &mut self.disk {
                 Disk::One(reader) => {
                     if rows.len() >= MANY {
                         gate(done_runs, runs.len());
                         done_runs += load.len();
                     }
-                    reader.read(&reads, &self.buffer)
+                    if sectors {
+                        reader.read_sectors(&reads, &self.buffer)
+                    } else {
+                        reader.read(&reads, &self.buffer)
+                    }
                 }
                 Disk::Several(readers, cpus, _) => {
                     let parts = if rows.len() < MANY { 1 } else { readers.count() };
-                    let parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
-                    if let Some(cpus) = *cpus {
+                    let mut parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
+                    if sectors {
+                        let setup = |i: usize| {
+                            if let Some(cpus) = *cpus {
+                                let _ = mover_ring::cpu::stay_on(cpus[i]);
+                            }
+                        };
+                        let buffer = &self.buffer;
+                        readers.run_lanes(&mut parts, setup, || (), |_, reader, reads, _| {
+                            reader.read_sectors(reads, buffer)
+                        })
+                    } else if let Some(cpus) = *cpus {
                         readers.read_with(&parts, &self.buffer, |i| {
                             // A restricted cpuset can refuse a CPU. Retain inherited affinity then.
                             let _ = mover_ring::cpu::stay_on(cpus[i]);
@@ -327,6 +406,85 @@ impl Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sector_span_preserves_all_packed_rows_and_scale_bytes() {
+        // Headerless and DS41ENG2. Include every nonempty set of 15 packed
+        // rows, so both extremes of the minimal covering span are exercised.
+        for start in [0, PAGE] {
+            let mut isolated = 0;
+            for mask in 1..(1u32 << 15) {
+                let offsets: Vec<_> = (0..15)
+                    .filter(|i| mask & (1 << i) != 0)
+                    .map(|i| at(start, 45 + i))
+                    .collect();
+                let mut left = offsets.as_slice();
+                let mut reads = [Read {
+                    from: start + 3 * PAGE,
+                    to: 5 * PAGE,
+                    len: PAGE as u32,
+                }];
+                trim_sectors(&mut reads, &mut left).unwrap();
+                assert!(left.is_empty());
+                let r = reads[0];
+                let end = r.from + u64::from(r.len);
+                assert_eq!((r.from % 512, r.to % 512, r.len % 512), (0, 0, 0));
+                assert_eq!(r.to - r.from, 2 * PAGE - start);
+                assert!(r.from + 512 > offsets[0]);
+                assert!(end - 512 < offsets.last().unwrap() + 264);
+                assert!(offsets.iter().all(|&at| r.from <= at && at + 264 <= end));
+                if mask.count_ones() == 1 {
+                    isolated += r.len;
+                }
+            }
+            assert_eq!(isolated, 8 * 512 + 7 * 1024);
+        }
+    }
+
+    #[test]
+    fn sector_loads_keep_coalesced_pages_and_reuse_the_same_slab_offsets() {
+        let offsets = [at(0, 1), at(0, 45), at(0, 89), at(0, 134)];
+        let mut left = offsets.as_slice();
+        let mut first = [
+            Read {
+                from: 0,
+                to: 0,
+                len: 4096,
+            },
+            Read {
+                from: 3 * PAGE,
+                to: PAGE,
+                len: 12288,
+            },
+        ];
+        trim_sectors(&mut first, &mut left).unwrap();
+        assert_eq!(first[0].len, 1024);
+        assert_eq!(
+            first[1],
+            Read {
+                from: 3 * PAGE,
+                to: PAGE,
+                len: 12288
+            }
+        );
+        assert_eq!(left, &offsets[3..]);
+        let mut last = [Read {
+            from: 8 * PAGE,
+            to: 0,
+            len: 4096,
+        }];
+        trim_sectors(&mut last, &mut left).unwrap();
+        assert_eq!(
+            last[0],
+            Read {
+                from: 8 * PAGE + 3584,
+                to: 3584,
+                len: 512
+            }
+        );
+        assert!(left.is_empty());
+        assert!(trim_sectors(&mut first, &mut left).is_err());
+    }
 
     #[test]
     fn helper_placement_requires_one_distinct_cpu_per_helper() {

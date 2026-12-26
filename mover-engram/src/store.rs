@@ -483,7 +483,8 @@ impl Store {
                 let _ends = Ends(&shared, late);
                 // Another CPU does as well, only slower.
                 let _ = stay_on(CPUS[late]);
-                let layer = Layer::open(table.clone(), me, late == 0);
+                let sectors = ranks == 2 && std::env::var("DS41_TP2_ENGRAM_SECTORS").as_deref() == Ok("1");
+                let layer = Layer::open_with_sectors(table.clone(), me, late == 0, sectors);
                 let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
                 let _ = says.send(said);
                 if let Some(mut layer) = layer {
