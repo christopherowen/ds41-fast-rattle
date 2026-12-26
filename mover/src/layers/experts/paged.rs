@@ -9,6 +9,7 @@
 mod hits;
 mod predict;
 mod refill;
+mod route_trace;
 mod timing;
 
 use super::offload::{
@@ -2358,6 +2359,7 @@ struct ProxyShared {
     host_addrs: Vec<[Vec<[u64; 2]>; 3]>,
     prefetcher: MultiHopPrefetcher,
     router_reads: Option<router_read::Observer<'static>>,
+    route_trace: Option<route_trace::Trace>,
     prefetched: HashMap<(usize, u32), [Vec<u8>; 3]>,
     prefetch_order: VecDeque<(usize, u32)>,
     /// Recycled `[w1, w3, w2]` weight buffers so `MultiHopPrefetcher` never `malloc`/`free`s
@@ -2427,7 +2429,10 @@ impl ProxyShared {
 
     /// Observe only the ordered GPU path. A prefill can train the statistical
     /// predictor, but it never consumes a decode forecast.
-    fn plan_proxy(&mut self, layer: usize, active: &[u32], cold: &[u32]) -> Vec<(usize, u32)> {
+    fn plan_proxy(&mut self, layer: usize, active: &[u32], cold: &[u32], nvme_us: u64) -> Vec<(usize, u32)> {
+        if let Some(trace) = &mut self.route_trace {
+            trace.visit(layer, active, cold, nvme_us);
+        }
         let forecast = self
             .router_reads
             .as_mut()
@@ -2524,7 +2529,7 @@ impl HitUpdates {
                 .lock()
                 .map_err(|_| Error::new("doorbell history lock poisoned"))?;
             guard.offload.touch_all_hit(layer, active);
-            latest = (layer, guard.plan_proxy(layer, active, &[]));
+            latest = (layer, guard.plan_proxy(layer, active, &[], 0));
             self.applied += 1;
             Ok(())
         };
@@ -2588,8 +2593,10 @@ impl DoorbellProxy {
         let early_w13 = world_size == 2 && cold_beside_enabled_env() && doorbell_uring_enabled_env()
             && std::env::var("DS41_TP2_EARLY_W13").as_deref() == Ok("1");
         let predictor = predict::Predictor::new(device, world_size, &shared)?;
-        let ordered =
-            predictor.is_some() || (world_size == 2 && std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1"));
+        let ordered = predictor.is_some()
+            || (world_size == 2
+                && (std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1")
+                    || std::env::var_os("DS41_TP2_ROUTE_TRACE").is_some()));
         let report_history = world_size == 2 && (ordered || std::env::var_os("DS41_TP2_DECODE_TIMING").is_some());
         let words = if ordered {
             hits::WORDS
@@ -2987,7 +2994,7 @@ fn service_doorbell_miss(
             PromotionPlan::AllResidentHit(tel) => {
                 guard.atomic_stats.hit_layers.fetch_add(1, Ordering::Relaxed);
                 guard.atomic_stats.hot_experts.fetch_add(tel.layer_hits, Ordering::Relaxed);
-                let targets = guard.plan_proxy(layer, active, &[]);
+                let targets = guard.plan_proxy(layer, active, &[], 0);
                 return Ok(targets);
             }
             PromotionPlan::PromoteInPlace { replacements, telemetry } => {
@@ -3327,7 +3334,7 @@ fn service_doorbell_miss(
         guard.atomic_stats.resumed_bytes.fetch_add(resumed_bytes, Ordering::Relaxed);
     }
     guard.atomic_stats.gpu_put_us.fetch_add(put_us, Ordering::Relaxed);
-    let targets = guard.plan_proxy(layer, active, &all_new_eids);
+    let targets = guard.plan_proxy(layer, active, &all_new_eids, nvme_us);
     Ok(targets)
 }
 
@@ -3781,6 +3788,13 @@ impl PagedResident {
             if let Some(predictor) = &proxy.predictor {
                 predictor.report(self.weights.rank, &proxy.shared)?;
             }
+            let mut guard = proxy
+                .shared
+                .lock()
+                .map_err(|_| Error::new("route trace lock poisoned"))?;
+            if let Some(trace) = guard.route_trace.take() {
+                trace.finish()?;
+            }
         }
         Ok(())
     }
@@ -4083,6 +4097,26 @@ impl PagedResident {
             let doorbell = self.experts.few.proxy.as_ref().map(|p| p.doorbell.host_words());
             let loan_slots = guard.offload.total_loaned_slots();
             self.experts.few.atomic_stats.reset(rows, loan_slots, doorbell);
+            if let ProxyShared {
+                route_trace: Some(trace),
+                offload,
+                ..
+            } = &mut *guard
+            {
+                trace.end_pass()?;
+                if !self.experts.few.tp2_prefill
+                    && (1..=16).contains(&rows)
+                    && offload.base_caps().iter().any(|&cap| (cap as usize) < EXPERTS)
+                {
+                    trace.begin(
+                        self.experts.few.pass_index,
+                        rows,
+                        |layer| offload.base_caps()[layer]
+                            + if offload.is_loan_active() { offload.loaned_caps()[layer] } else { 0 },
+                        |layer, id| offload.is_resident(layer, id),
+                    )?;
+                }
+            }
         }
         if let Some(pf) = &mut self.experts.few.prefill_stream {
             if let Some(plan) = prefill_plan {
@@ -4452,7 +4486,23 @@ impl Experts<Paged> {
         inner: usize,
         mut offload: OffloadState,
     ) -> Result<Self> {
-        check!(matches!(inner, 576 | 768 | 1152 | 2304), "unsupported TP inner width {inner}");
+        check!(
+            matches!(inner, 576 | 768 | 1152 | 2304),
+            "unsupported TP inner width {inner}"
+        );
+        let route_trace = if world_size == 2
+            && let Some(path) = std::env::var_os("DS41_TP2_ROUTE_TRACE")
+        {
+            check!(
+                offload.gpu_doorbell() && cold_beside_enabled_env(),
+                "TP2 route trace requires cold doorbells"
+            );
+            (rank == 0)
+                .then(|| route_trace::Trace::open(Path::new(&path)))
+                .transpose()?
+        } else {
+            None
+        };
         let bytes = HIDDEN * inner / 2;
         let base_caps = *offload.base_caps();
         let mut resident_layers = Vec::with_capacity(LAYERS);
@@ -4545,6 +4595,7 @@ impl Experts<Paged> {
             host_addrs,
             prefetcher: MultiHopPrefetcher::new(),
             router_reads: None,
+            route_trace,
             prefetched: HashMap::new(),
             prefetch_order: VecDeque::new(),
             prefetch_free_pool: Vec::new(),
