@@ -107,6 +107,16 @@ impl Mover {
         Self::Waits(Some((names, connect)))
     }
 
+    /// Small equal-length host messages in rank order, between TP2 orders.
+    /// The caller uses a fixed-width frame even for variable draft counts.
+    pub fn gather_tp2_control(&self, own: &[u8]) -> Result<Vec<u8>> {
+        let Self::Paged(paged) = self else {
+            return Err(Error::new("TP2 control needs a loaded paged mover"));
+        };
+        check!(paged.gpu.ring.world_size() == 2, "control gather needs a TP2 ring");
+        paged.gpu.ring.gather_host(own)
+    }
+
     /// Returns per-pass paging counters (`hot_experts`, `cold_experts`, `nvme_us`, `gpu_put_us`, ...)
     /// from the most recent paged pass so callers can feed real live `cold_experts` telemetry into
     /// `DynamicKGovernor` and `dead_rows` pruning.

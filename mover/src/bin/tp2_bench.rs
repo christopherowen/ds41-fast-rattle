@@ -17,6 +17,9 @@
 //!   --prefill-len 128 --decode-steps 64
 //! ```
 
+#[path = "tp2_bench/step.rs"]
+mod step;
+use step::{Phase, StepControl};
 use mover::arguments::{connect_for_mode, parse_mode};
 use mover::cards;
 use mover::check;
@@ -852,6 +855,7 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
+    let mut step_control = StepControl::connect(&mut ctrl, args.rank, args.world_size)?;
     let eval_cases: Vec<EvalCase> = if args.speedbench_30 {
         // The built-in prompts are synthetic. A custom file can supply Quick inputs,
         // but this is still an in-process benchmark with fixed-length decoding.
@@ -1115,9 +1119,9 @@ fn run() -> Result<()> {
                                 packed.extend_from_slice(&pruned);
                             }
                             let synced = if args.rank == 0 {
-                                ctrl.broadcast_words(&packed)?
+                                step_control.broadcast(&mut ctrl, &mover, Phase::Draft, &packed)?
                             } else {
-                                ctrl.broadcast_words(&[])?
+                                step_control.broadcast(&mut ctrl, &mover, Phase::Draft, &[])?
                             };
                             check!(!synced.is_empty(), "empty warmup draft broadcast");
                             let dlen = synced[0] as usize;
@@ -1161,9 +1165,9 @@ fn run() -> Result<()> {
                     let ps = mover.last_paging_stats().unwrap_or_default();
                     frame.push(ps.hot_experts);
                     frame.push(ps.cold_experts);
-                    ctrl.broadcast_words(&frame)?
+                    step_control.broadcast(&mut ctrl, &mover, Phase::Verify, &frame)?
                 } else {
-                    ctrl.broadcast_words(&[])?
+                    step_control.broadcast(&mut ctrl, &mover, Phase::Verify, &[])?
                 };
                 check!(synced.len() == v_rows + 2, "truncated warmup verify broadcast");
                 let w_hot = synced[v_rows];
@@ -1232,6 +1236,7 @@ fn run() -> Result<()> {
         ctrl.barrier(290)?;
     }
 
+    step_control.report("warmup");
     let mut suite_code_tok_s: Option<f64> = None;
     let mut suite_prose_tok_s: Option<f64> = None;
     let mut sb30_by_cat: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
@@ -1686,9 +1691,9 @@ fn run() -> Result<()> {
                 }
             }
             let synced = if args.rank == 0 {
-                ctrl.broadcast_words(&packed)?
+                step_control.broadcast(&mut ctrl, &mover, Phase::Draft, &packed)?
             } else {
-                ctrl.broadcast_words(&[])?
+                step_control.broadcast(&mut ctrl, &mover, Phase::Draft, &[])?
             };
             let mut cursor = 0usize;
             for &(pos_in_batch, _) in &dspark_reqs {
@@ -1852,9 +1857,9 @@ fn run() -> Result<()> {
             local_frame.push(pstats.cold_experts);
             local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
             local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
-            ctrl.broadcast_words(&local_frame)?
+            step_control.broadcast(&mut ctrl, &mover, Phase::Verify, &local_frame)?
         } else {
-            ctrl.broadcast_words(&[])?
+            step_control.broadcast(&mut ctrl, &mover, Phase::Verify, &[])?
         };
         check!(
             synced_frame.len() == total_verify_rows + 4,
@@ -2047,11 +2052,14 @@ fn run() -> Result<()> {
                 Answer::Tokens(toks) => toks.first().copied().flatten(),
                 other => return Err(Error(format!("unexpected K=0 decode answer: {other:?}"))),
             };
-            k0_tok = if args.rank == 0 {
-                ctrl.broadcast_u32(local.ok_or_else(|| Error::new("K=0 decode produced no token"))?)?
+            let value = if args.rank == 0 {
+                Some(local.ok_or_else(|| Error::new("K=0 decode produced no token"))?)
             } else {
-                ctrl.broadcast_u32(0)?
+                None
             };
+            let replay = step_control.broadcast(&mut ctrl, &mover, Phase::Replay, value.as_slice())?;
+            check!(replay.len() == 1, "invalid K=0 control frame");
+            k0_tok = replay[0];
             k0_gen.push(k0_tok);
             k0_pos += 1;
         }
@@ -2066,6 +2074,7 @@ fn run() -> Result<()> {
         }
     }
 
+    step_control.report(&eval_case.label);
     let gstats = mover.graph_stats().unwrap_or_default();
 
     if args.rank == 0 {
