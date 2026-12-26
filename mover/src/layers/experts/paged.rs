@@ -1062,8 +1062,15 @@ impl PrefillStreamBank {
         }
     }
 
-    fn is_vmm(&self) -> bool {
-        self.planes.iter().all(PrefillPlaneBuf::is_vmm)
+    // Planes grow and fall back independently. Recompute after any delta repair.
+    fn vmm_planes(&self) -> [bool; 3] {
+        self.planes.each_ref().map(PrefillPlaneBuf::is_vmm)
+    }
+
+    fn publish_reads(&self) {
+        if self.vmm_planes().contains(&true) {
+            host_to_gpu_dma_fence();
+        }
     }
 
     fn ensure_experts(&mut self, count: usize) -> Result<()> {
@@ -1505,9 +1512,7 @@ impl PrefillStreamWorker {
                                     done = chunk_end;
                                 }
                             }
-                            if bank.is_vmm() {
-                                host_to_gpu_dma_fence();
-                            }
+                            bank.publish_reads();
                             let nvme_us = t0.elapsed().saturating_sub(parked).as_micros() as u64;
                             let read_eids = cold_ids[..done].to_vec();
                             if done_tx
@@ -1723,15 +1728,16 @@ impl PrefillStreamWorker {
             None
         };
         let unused = useful.map_or(-1, |n| (before - n) as i64);
+        let vmm_planes = ready.bank.vmm_planes().into_iter().filter(|&v| v).count();
         eprintln!(
             "TP2_PREFILL_BANK rank={rank} layer={} read={read} before_exact={before} unused={unused} \
-             pruned={} ssd_us={} parked_us={} wait_us={wait_us} bytes={} vmm={}",
+             pruned={} ssd_us={} parked_us={} wait_us={wait_us} bytes={} vmm={} vmm_planes={vmm_planes}",
             ready.layer,
             ready.pruned,
             ready.nvme_us,
             ready.parked_us,
             read * 3 * self.w_bytes,
-            ready.bank.is_vmm()
+            vmm_planes == 3
         );
     }
 
@@ -4481,16 +4487,14 @@ impl Experts<Paged> {
                             for (offset, &eid) in delta_ids.iter().enumerate() {
                                 stream_pos[eid as usize] = base_idx + offset;
                             }
-                            if bank.is_vmm() {
-                                host_to_gpu_dma_fence();
-                            }
+                            bank.publish_reads();
                             nvme_us += t_d.elapsed().as_micros() as u64;
                         }
                         self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
                         check!(loan_meta.is_none(), "unexpected WS_LOAN active during PrefillStream PromoteInPlace");
                         let layer_slots = &mut self.few.resident_layers[layer];
-                        let bank_vmm = bank.is_vmm();
+                        let bank_vmm = bank.vmm_planes();
                         let upload_res: Result<()> = (|| {
                             for (plane, slots) in layer_slots.iter_mut().enumerate() {
                                 let repl_ptrs: Vec<(usize, Option<u32>, u32, *const u8)> = replacements
@@ -4500,7 +4504,7 @@ impl Experts<Paged> {
                                         (r.slot, r.old_eid, r.new_eid, bank.plane_slice(plane, idx).as_ptr())
                                     })
                                     .collect();
-                                slots.replace_slots_from_ptr_on_stream(stream, &repl_ptrs, bank_vmm)?;
+                                slots.replace_slots_from_ptr_on_stream(stream, &repl_ptrs, bank_vmm[plane])?;
                             }
                             Ok(())
                         })();
@@ -4836,9 +4840,7 @@ impl Experts<Paged> {
                                     for (offset, &eid) in delta_ids.iter().enumerate() {
                                         pos[eid as usize] = base_idx + offset;
                                     }
-                                    if bank.is_vmm() {
-                                        host_to_gpu_dma_fence();
-                                    }
+                                    bank.publish_reads();
                                     extra_wait += t_d.elapsed().as_micros() as u64;
                                 }
                                 (extra_wait, bg_us, Some(bank), pos, HashMap::new())
@@ -4866,7 +4868,7 @@ impl Experts<Paged> {
 
                         self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
-                        let bank_is_vmm = streamed_bank.as_ref().is_some_and(PrefillStreamBank::is_vmm);
+                        let bank_vmm = streamed_bank.as_ref().map_or([false; 3], PrefillStreamBank::vmm_planes);
                         if layer < self.few.resident_layers.len() {
                             let upload_res: Result<()> = (|| {
                                 for plane in 0..3 {
@@ -4876,7 +4878,7 @@ impl Experts<Paged> {
                                         stream,
                                         &self.few.resident_layers[layer][plane],
                                         cold_iter,
-                                        bank_is_vmm,
+                                        bank_vmm[plane],
                                     )?;
                                 }
                                 Ok(())
