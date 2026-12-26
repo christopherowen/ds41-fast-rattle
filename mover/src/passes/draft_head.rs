@@ -16,7 +16,8 @@ use ds41_draft_body::setup::Draft5;
 const TILE: usize = 512;
 const LANE: usize = 16;
 
-pub struct DraftHead {
+/// Standalone packed draft head (`Draft5` coarse + `SevenBits` packed int8).
+pub struct PackedDraftHead {
     /// What a code of eight bits is worth, for each token.
     pub scales: Fixed<f32>,
     /// `Draft5` for each tile.
@@ -26,6 +27,16 @@ pub struct DraftHead {
     pub low: Fixed<u32>,
     pub seventh: Fixed<u16>,
     pub patches: Fixed<u16>,
+}
+
+/// Drafter LM head backing:
+/// - `SharedG16`: zero-allocation shared path (`DS41_DSPARK_HEAD_G16=1` + `DS41_DSPARK_HEAD_BF16_REFINE=1`,
+///   default ON for TP1/TP2), reusing `weights.packed_head.coarse` + `weights.head` BF16 directly
+///   (saving ~502 MiB/rank on TP2 and ~1004 MiB on TP1, plus faster Tensor Core coarse scan + 128-token refine).
+/// - `Packed`: legacy standalone `Draft5` + `SevenBits` backing (default on TP4 / `DS41_DSPARK_HEAD_G16=0`).
+pub enum DraftHead {
+    SharedG16(SharedG16Policy),
+    Packed(PackedDraftHead),
 }
 
 /// Shared G16 draft head policy (`DS41_DSPARK_HEAD_G16` + `DS41_DSPARK_HEAD_BF16_REFINE`).
@@ -68,7 +79,27 @@ impl DraftHead {
         Self::with_rows(device, kernels, head, HEAD_ROWS)
     }
 
-    /// Build the drafter head for any TP1–TP4 local vocabulary shard (`129_280`, `64_640`, `43_104`, `43_072`, `32_320`).
+    /// Builds the optimal drafter head for `world_size`:
+    /// - On TP1/TP2 with `DS41_DSPARK_HEAD_G16 != 0`: returns zero-allocation `DraftHead::SharedG16`
+    ///   reusing `weights.packed_head.coarse` + `weights.head` BF16 (~502 MiB/rank saved on TP2).
+    /// - Otherwise: builds standalone `DraftHead::Packed` (`Draft5` + `SevenBits`).
+    pub fn for_world(
+        device: &Device, kernels: &Kernels, head: &Fixed<u16>, local: usize, world_size: usize,
+    ) -> Result<Self> {
+        let env_off = matches!(
+            std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        );
+        let policy = SharedG16Policy::for_world(world_size, local, false);
+        if !env_off && policy.enabled {
+            crate::check!(head.len() == local * HIDDEN, "wrong physical draft head width {local}");
+            return Ok(Self::SharedG16(policy));
+        }
+        Self::with_rows(device, kernels, head, local)
+    }
+
+    /// Build the standalone packed drafter head for any TP1–TP4 local vocabulary shard
+    /// (`129_280`, `64_640`, `43_104`, `43_072`, `32_320`).
     pub fn with_rows(device: &Device, kernels: &Kernels, head: &Fixed<u16>, local: usize) -> Result<Self> {
         crate::check!(
             matches!(local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320) && head.len() == local * HIDDEN,
@@ -102,35 +133,43 @@ impl DraftHead {
         )?;
         let packed = {
             let host_codes = device.get_now(&codes, ..)?;
-            // Wait for `pack_draft` to finish reading `codes` before freeing temp GPU buffers (~166 MiB peak saving on TP2).
+            // Wait for `pack_draft` to finish reading `codes` before freeing temp GPU buffers (~331 MiB peak saving on TP2).
             device.settle()?;
             drop((codes, norms, bounds));
             SevenBits::of(&host_codes)
         };
-        let it = Self {
+        let it = Self::Packed(PackedDraftHead {
             tiles: device.fixed("head.seven_tiles", &packed.tiles)?,
             low: device.fixed("head.seven_low", &packed.low)?,
             seventh: device.fixed("head.seven_seventh", &packed.seventh)?,
             patches: device.fixed("head.seven_patches", &packed.patches)?,
             scales: scales.promise_fixed(),
             coarse: coarse.promise_fixed(),
-        };
+        });
         // Other streams may now read the finished draft head buffers.
         device.settle()?;
         Ok(it)
     }
 
-    /// Persistent device memory footprint (bytes) of this separate `DraftHead` (`Draft5` coarse +
-    /// `SevenBits` packed int8). On TP2 (`64_640` rows) this is `~251 MiB/rank` separate from
-    /// `weights.packed_head.coarse` + `weights.head` BF16; reclaiming it requires generalizing
-    /// `kernels/head/src/drafted.rs` beyond hardcoded `TOKENS = 32320` + BF16 refine.
+    /// Returns true if this draft head shares the target's `packed_head.coarse` + BF16 `weights.head`.
+    pub fn is_shared_g16(&self) -> bool {
+        matches!(self, Self::SharedG16(_))
+    }
+
+    /// Persistent extra device memory footprint (bytes) allocated exclusively by this `DraftHead`.
+    /// Returns `0` for `DraftHead::SharedG16` (~502 MiB/rank saved on TP2, ~1004 MiB on TP1).
     pub fn memory_bytes(&self) -> usize {
-        self.scales.len() * size_of::<f32>()
-            + self.coarse.len() * size_of::<u64>()
-            + self.tiles.len() * size_of::<[u32; 2]>()
-            + self.low.len() * size_of::<u32>()
-            + self.seventh.len() * size_of::<u16>()
-            + self.patches.len() * size_of::<u16>()
+        match self {
+            Self::SharedG16(_) => 0,
+            Self::Packed(p) => {
+                p.scales.len() * size_of::<f32>()
+                    + p.coarse.len() * size_of::<u64>()
+                    + p.tiles.len() * size_of::<[u32; 2]>()
+                    + p.low.len() * size_of::<u32>()
+                    + p.seventh.len() * size_of::<u16>()
+                    + p.patches.len() * size_of::<u16>()
+            }
+        }
     }
 }
 

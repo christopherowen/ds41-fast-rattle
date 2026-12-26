@@ -17,7 +17,7 @@ use crate::kernels::On;
 use crate::layers::Rows;
 use crate::memory::{Buffer, Pinned, Values};
 use crate::model::{HIDDEN, RANKS, VOCABULARY};
-use crate::passes::draft_head::DraftHead;
+use crate::passes::draft_head::{DraftHead, SharedG16Policy};
 use crate::passes::head::{head_row_offset_for_world, head_rows_for_world};
 use crate::weights::Weights;
 use ds41_common::Quad;
@@ -62,6 +62,8 @@ pub struct Rollout {
     small_scales: Buffer<f32>,
     /// The head with eight bits, for more than `FEW` guesses. The first such batch makes it.
     head: Option<Buffer<Quad>>,
+    /// Top-K shortlisted token IDs per draft row for `DraftHead::SharedG16` (`ROWS * 128`, 64 KiB).
+    shortlist: Buffer<i32>,
     /// `d_logits_local`.
     logits: Buffer<f32>,
     /// The best tokens of each part, those of this rank, and those of all ranks. `d_dspark_part_top2`,
@@ -123,6 +125,7 @@ impl Rollout {
             small,
             small_scales,
             head: None,
+            shortlist: device.zeros("d_dspark_g16_ids", ROWS * 128)?,
             logits: device.zeros("d_logits_local", ROWS * head_rows)?,
             found: device.zeros("d_dspark_part_top2", 4096)?,
             own: device.zeros("d_dspark_step_pack", 64)?,
@@ -135,6 +138,9 @@ impl Rollout {
 
     /// Unpacks the head if a batch needs it, which no graph can do. `restore_raw_head`.
     pub fn prepare(&mut self, on: On<'_>, head: &DraftHead, shape: Shape) -> Result<()> {
+        let DraftHead::Packed(head) = head else {
+            return Ok(());
+        };
         if self.head.is_some() || shape.drafts * shape.depth <= FEW {
             return Ok(());
         }
@@ -159,7 +165,7 @@ impl Rollout {
         &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
     ) -> Result<()> {
         let Shape { drafts, depth } = shape;
-        self.multiply(on, head, &rows.input, drafts * depth)?;
+        self.multiply(on, weights, head, &rows.input, drafts * depth)?;
         for at in 0..depth {
             let twins = 0 < at && at <= shape.after();
             if twins && at == 1 {
@@ -213,13 +219,74 @@ impl Rollout {
         self.here.values(..count)
     }
 
-    /// The logits of all guesses. `launch_dspark_int8_head`.
-    fn multiply(&mut self, on: On<'_>, head: &DraftHead, input: &Buffer<u16>, count: usize) -> Result<()> {
+    /// The logits of all guesses:
+    /// - `DraftHead::SharedG16`: Tensor Core `scan_draft_*` over `weights.packed_head.coarse` ->
+    ///   `choose_likely` (top 128/96/64) -> `refine_bf16_few` directly over `weights.head` BF16
+    ///   (PDL-chained, zero duplicate Draft5/SevenBits allocation, works for all TP1–TP4 shards).
+    /// - `DraftHead::Packed`: legacy `Draft5` + `SevenBits` / unpacked int8 path (TP4 default).
+    fn multiply<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, input: &Buffer<u16>, count: usize,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         check!(0 < count && count <= ROWS, "the logits of {count} guesses");
-        let x = stream.read(input, ..count * HIDDEN)?.of()?;
         let head_rows = self.head_rows;
         let logits = ..count * head_rows;
+        if let DraftHead::SharedG16(_) = head {
+            check!(count <= 64, "SharedG16 draft head supports up to 64 rows, got {count}");
+            let x_u128 = stream.read(input, ..count * HIDDEN)?.of::<u128>()?;
+            let codes = stream.read(&weights.packed_head.coarse, ..)?.of::<u128>()?;
+            macro_rules! scan_g16 {
+                ($($limit:literal $name:ident $prepare:ident $bytes:literal)*) => {
+                    match count {
+                        $(..=$limit => {
+                            let program = &kernels.head.$name;
+                            program.$name(
+                                stream,
+                                &*kernels.one_sharing(48, 512, $bytes, |shape| program.$prepare(shape))?,
+                                &*x_u128,
+                                &*codes,
+                                &mut *stream.write(&mut self.logits, logits)?,
+                                count as u32,
+                            )?;
+                        })*
+                        _ => unreachable!(),
+                    }
+                };
+            }
+            scan_g16! {
+                8  scan_draft_8  prepare_scan_draft_8  81920
+                16 scan_draft_16 prepare_scan_draft_16 81920
+                32 scan_draft_32 prepare_scan_draft_32 65536
+                48 scan_draft_48 prepare_scan_draft_48 98304
+                64 scan_draft_64 prepare_scan_draft_64 65536
+            }
+            drop(codes);
+            let most = SharedG16Policy::refine_cap(count);
+            let select = &kernels.head.choose_likely;
+            select.choose_likely(
+                stream,
+                &*kernels.one(count, 512, |shape| select.prepare_choose_likely(shape))?,
+                &*stream.read(&self.logits, logits)?,
+                &mut *stream.write(&mut self.shortlist, ..count * most)?,
+                most as u32,
+                count as u32,
+            )?;
+            let refine = &kernels.head.refine_bf16_few;
+            refine.refine_bf16_few(
+                stream,
+                &*kernels.two([most.div_ceil(4), count], [32, 4], |shape| refine.prepare_refine_bf16_few(shape))?,
+                &*x_u128,
+                &*stream.read(&weights.head, ..)?.of::<u128>()?,
+                &*stream.read(&self.shortlist, ..count * most)?,
+                &mut *stream.write(&mut self.logits, logits)?,
+                most as u32,
+                count as u32,
+                head_rows as u32,
+            )?;
+            return Ok(());
+        }
+        let DraftHead::Packed(head) = head else { unreachable!() };
+        let x = stream.read(input, ..count * HIDDEN)?.of()?;
         let n = head_rows as u32;
         macro_rules! few {
             ($($name:ident $prepare:ident $rows:literal)*) => {
