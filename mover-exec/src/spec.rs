@@ -34,10 +34,15 @@ pub const USUAL_DRAFT_DEPTH: u32 = 5;
 /// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= MAX_LONG_REQUESTS`
 /// after `LONG_PROMOTE_STREAK` consecutive full accepts (Candidate 90 `r10h`–`r10k`).
 pub const LONG_DRAFT_DEPTH: u32 = 7;
+/// Maximum `C=1` streak-promoted DSpark depth (`8`, so `1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots,
+/// staying strictly inside `rollout::FEW = 8` 4-bit G16 fast path).
+pub const STREAK_MAX_DEPTH: u32 = MAX_SPEC_K;
 /// Maximum active requests eligible for promoted depth 7 (`MAX_LONG_REQUESTS = 2`).
 pub const MAX_LONG_REQUESTS: u32 = 2;
 /// Consecutive full `USUAL_DRAFT_DEPTH`-draft accepts required before promoting to `LONG_DRAFT_DEPTH`.
 pub const LONG_PROMOTE_STREAK: u32 = 2;
+/// Consecutive full accepts required on `C=1` before promoting `7 -> 8`.
+pub const STREAK_MAX_PROMOTE: u32 = 3;
 /// Default Q16 dead-row survival threshold on TP2 (`0.25 * 65536 = 16_384`, Candidate 90).
 pub const TP2_DEAD_ROWS_TAU_Q16: u32 = 16_384;
 /// Default Q16 dead-row survival threshold on TP1 (`round(0.30 * 65536) = 19_661`, Candidate 90).
@@ -472,7 +477,32 @@ pub const fn batch_gated_draft_depth(
     if target < max_k { target } else { max_k }
 }
 
-/// Pure-integer lockstep per-slot streak tracker for Candidate-90 `5 <-> 7` draft depth gating.
+/// Single-stream `5 -> 7 -> 8` (`1 + 8 = 9 == Slots::UNSURE`) streak-promoted draft depth:
+/// - `active_reqs == 1 && streak >= 3`: promotes to `STREAK_MAX_DEPTH (8)` (zero extra KV slots,
+///   stays inside `rollout::FEW = 8` 4-bit G16 fast path).
+/// - `active_reqs <= 2 && streak >= 2`: promotes to `LONG_DRAFT_DEPTH (7)`.
+/// - `active_reqs > 2`: strictly capped at `USUAL_DRAFT_DEPTH (5)` (`C <= 8 -> <= 48` verify rows).
+/// Mirrors `tp_exec/src/lib.rt::c1_streak_draft_depth` 1:1.
+#[inline]
+pub const fn c1_streak_draft_depth(
+    active_reqs: u32,
+    consecutive_full_accepts: u32,
+    max_k: u32,
+) -> u32 {
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs == 1 && consecutive_full_accepts >= STREAK_MAX_PROMOTE {
+        STREAK_MAX_DEPTH
+    } else if active_reqs <= MAX_LONG_REQUESTS && consecutive_full_accepts >= LONG_PROMOTE_STREAK {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
+}
+
+/// Pure-integer lockstep per-slot streak tracker for `5 -> 7 -> 8` draft depth gating.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SlotDraftDepthTracker {
     consecutive_full_accepts: u32,
@@ -489,15 +519,24 @@ impl SlotDraftDepthTracker {
 
     /// Computes next speculative depth for this slot given active batch size and upper ceiling.
     pub const fn next_depth(&self, active_reqs: u32, max_k: u32) -> u32 {
-        batch_gated_draft_depth(active_reqs, self.consecutive_full_accepts, max_k)
+        c1_streak_draft_depth(active_reqs, self.consecutive_full_accepts, max_k)
     }
 
-    /// Updates the full-accept streak deterministically across all ranks.
-    /// Increments only when at least `USUAL_DRAFT_DEPTH` drafts were proposed and 100% accepted;
-    /// resets to `0` on any rejection or partial accept.
+    /// Updates the full-accept streak deterministically across all ranks:
+    /// - Full accept (`proposed >= 5 && accepted >= proposed`): increments streak (`0->1->2->3+`,
+    ///   unlocking `5 -> 7 -> 8` on `C=1`).
+    /// - High partial accept on a promoted step (`proposed > 5 && accepted >= 5`, e.g. `5/7` or `6/7`):
+    ///   holds streak at `LONG_PROMOTE_STREAK (2)` so hot code/structured streaks stay at `K=7`
+    ///   instead of crashing back to `K=5`.
+    /// - Otherwise (`accepted < 5`): resets streak to `0`.
     pub fn observe(&mut self, proposed: u32, accepted: u32) {
         if proposed >= USUAL_DRAFT_DEPTH && accepted >= proposed {
             self.consecutive_full_accepts = self.consecutive_full_accepts.saturating_add(1);
+        } else if proposed > USUAL_DRAFT_DEPTH
+            && accepted >= USUAL_DRAFT_DEPTH
+            && self.consecutive_full_accepts >= LONG_PROMOTE_STREAK
+        {
+            self.consecutive_full_accepts = LONG_PROMOTE_STREAK;
         } else {
             self.consecutive_full_accepts = 0;
         }
@@ -696,18 +735,19 @@ impl DynamicKGovernor {
         self.choose_k_with_ceiling(active_reqs, ceiling_k)
     }
 
-    /// Candidate-90 batch-gated dynamic depth selection (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+    /// Candidate-90 + `C=1` `5 -> 7 -> 8` (`Slots::UNSURE = 9`) batch-gated dynamic depth selection:
     /// - When `active_reqs > 2`, caps ceiling strictly at `USUAL_DRAFT_DEPTH` (`<= 5`), keeping
     ///   `C = 3..=8` inside the 24..48-row CUDA-graph / MoE tiers.
-    /// - When `active_reqs <= 2` and `consecutive_full_accepts >= 2`, unlocks `LONG_DRAFT_DEPTH`
-    ///   (`7`, subject to `req_max_k`, `single_pass_k_cap`, and cold-miss economics).
+    /// - When `active_reqs <= 2` and `consecutive_full_accepts >= 2`, unlocks `LONG_DRAFT_DEPTH` (`7`).
+    /// - When `active_reqs == 1` and `consecutive_full_accepts >= 3`, unlocks `STREAK_MAX_DEPTH` (`8`,
+    ///   `1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots).
     pub fn choose_k_batch_gated(
         &mut self,
         active_reqs: u32,
         consecutive_full_accepts: u32,
         req_max_k: u32,
     ) -> DynamicKDecision {
-        let gated_ceiling = batch_gated_draft_depth(
+        let gated_ceiling = c1_streak_draft_depth(
             active_reqs,
             consecutive_full_accepts,
             req_max_k.min(MAX_SPEC_K),
@@ -1552,20 +1592,35 @@ mod tests {
                 assert!(c * (d + 1) <= MAX_FAST_DECODE_ROWS, "C={c} depth={d} exceeded 48 rows");
             }
         }
-        // Any partial accept resets the streak immediately.
-        tracker.observe(7, 6);
-        assert_eq!(tracker.consecutive_full_accepts(), 0);
-        assert_eq!(tracker.next_depth(1, 7), 5);
+        // Third full accept (7/7) promotes C=1 to K=8 (1+8=9 == Slots::UNSURE), while C=2 stays <=7 and C>=3 <=5!
+        tracker.observe(7, 7);
+        assert_eq!(tracker.consecutive_full_accepts(), 3);
+        assert_eq!(tracker.next_depth(1, 8), 8);
+        assert_eq!(tracker.next_depth(2, 8), 7);
+        assert_eq!(tracker.next_depth(3, 8), 5);
 
-        // Governor integration: promotes to 7 at C=1..=2 when warm, strictly <=5 at C=3..=8.
+        // High partial accept on promoted depth (6/8 >= 5) holds K=7 instead of crashing to K=5.
+        tracker.observe(8, 6);
+        assert_eq!(tracker.consecutive_full_accepts(), 2);
+        assert_eq!(tracker.next_depth(1, 8), 7);
+
+        // Low accept (< 5) resets the streak back to 5 immediately.
+        tracker.observe(7, 4);
+        assert_eq!(tracker.consecutive_full_accepts(), 0);
+        assert_eq!(tracker.next_depth(1, 8), 5);
+
+        // Governor integration: promotes to 8 at C=1 (streak>=3), 7 at C=2 (streak>=2), strictly <=5 at C=3..=8.
         let mut g = DynamicKGovernor::new(DynamicKConfig::for_world(WorldSize::Two));
-        // Warm acceptance (~95%) so 7 beats 5 on throughput.
+        // Warm acceptance (~95%) so 8/7 beat 5 on throughput.
         for _ in 0..10 {
             g.observe_step(PagingTelemetry::from_counts(40, 0), 5, 5, 1, Some(0));
         }
-        let d_c1 = g.choose_k_batch_gated(1, 2, 7);
-        assert_eq!(d_c1.chosen_k, 7);
-        let d_c2 = g.choose_k_batch_gated(2, 2, 7);
+        let d_c1_s2 = g.choose_k_batch_gated(1, 2, 8);
+        assert_eq!(d_c1_s2.chosen_k, 7);
+        let d_c1_s3 = g.choose_k_batch_gated(1, 3, 8);
+        assert_eq!(d_c1_s3.chosen_k, 8);
+        assert_eq!(d_c1_s3.verify_rows_m, 9);
+        let d_c2 = g.choose_k_batch_gated(2, 3, 8);
         assert_eq!(d_c2.chosen_k, 7);
         for c in 3..=8u32 {
             let d = g.choose_k_batch_gated(c, 5, 7);

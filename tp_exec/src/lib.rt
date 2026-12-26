@@ -480,7 +480,7 @@ pub fn verify_sam_chained_greedy(
 }
 
 /// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark (`0.00 ms` draft).
-const CORPUS_SAM_SKIP_MIN_MATCH: u32 = 6;
+const CORPUS_SAM_SKIP_MIN_MATCH: u32 = 5;
 /// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
 const CORPUS_SAM_MAX_SKIP_K: u32 = 16;
 
@@ -501,7 +501,7 @@ pub fn corpus_sam_skip_k(match_len: u32, min_match: u32, cand_len: u32, max_k: u
 }
 
 /// End-to-end lossless verification for cross-session `CorpusSam` zero-GPU-cost skips:
-/// proves fail-closed short-match safety (`match_len < 6 -> accepted_drafts == 0`), exact `K=0`
+/// proves fail-closed short-match safety (`match_len < 5 -> accepted_drafts == 0`), exact `K=0`
 /// greedy equivalence, and zero leaked rollback rows.
 #[total]
 pub fn verify_corpus_sam_greedy(
@@ -513,7 +513,7 @@ pub fn verify_corpus_sam_greedy(
 ) -> VerifyStep
     requires some_left { 0 < left }
     requires bounded_drafts { length drafts.now ≤ 16 }
-    ensures short_match_no_skip { match_len < 6 → result.accepted_drafts ≡ 0 }
+    ensures short_match_no_skip { match_len < 5 → result.accepted_drafts ≡ 0 }
     ensures exact_k0 {
         (model : Model) (history : _) → Follows model history drafts.now given.now
         → result.tokens ≡ run model history (length result.tokens)
@@ -897,4 +897,27 @@ pub fn tp2_layer_major_eligible(
         && chunk1_len % 2 == 0
         && chunk0_len + 2541 <= total_tokens
         && min_free_mib + 833 <= free_mib
+}
+
+/// Single-stream `5 -> 7 -> 8` (`1 + 8 = 9 == Slots::UNSURE`) streak-promoted draft depth (`#461`):
+/// unlocks `K = 8` on `C = 1` hot code/structured streaks (`streak >= 3`, zero extra KV slots)
+/// while keeping `C = 2` strictly `<= 7` and `C >= 3` strictly `<= 5` (`<= 48` fast-graph rows).
+#[total]
+pub fn c1_streak_draft_depth(active_reqs: u32, streak: u32, max_k: u32) -> u32
+    ensures bounded_max { result ≤ max_k }
+    ensures c1_unsure_fit { active_reqs ≡ 1 → result + 1 ≤ 9 }
+    ensures c2_capped { active_reqs ≡ 2 → result ≤ 7 }
+    ensures high_batch_capped { 2 < active_reqs → result ≤ 5 }
+{
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs == 1 && streak >= 3 {
+        MAX_SPEC_K
+    } else if active_reqs <= MAX_LONG_REQUESTS && streak >= LONG_PROMOTE_STREAK {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
 }
