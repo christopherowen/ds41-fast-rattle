@@ -117,6 +117,31 @@ impl Mover {
         paged.gpu.ring.gather_host(own)
     }
 
+    /// Install once, before any capture. A replay probe stays alive across
+    /// prompt resets so no cached graph can hold an obsolete device address.
+    pub fn enable_tp2_decode_probe(&mut self) -> Result<()> {
+        let Self::Paged(paged) = self else {
+            return Err(Error::new("decode probe needs a loaded paged mover"));
+        };
+        check!(paged.gpu.ring.world_size() == 2, "decode probe requires TP2");
+        check!(
+            paged.decode.graph_cache_len() == 0 && paged.decode.probe.is_none(),
+            "install the decode probe once before graph capture"
+        );
+        paged.decode.probe = Some(crate::digests::DecodeProbe::new(&paged.gpu.device)?);
+        Ok(())
+    }
+
+    /// Called only immediately after a scored linear decode pass.
+    pub fn tp2_decode_digests(&self, count: usize) -> Result<Vec<[u64; LAYERS + 1]>> {
+        if let Self::Paged(paged) = self
+            && let Some(probe) = &paged.decode.probe
+        {
+            return probe.read(&paged.gpu.device, count);
+        }
+        Ok(Vec::new())
+    }
+
     /// Returns per-pass paging counters (`hot_experts`, `cold_experts`, `nvme_us`, `gpu_put_us`, ...)
     /// from the most recent paged pass so callers can feed real live `cold_experts` telemetry into
     /// `DynamicKGovernor` and `dead_rows` pruning.

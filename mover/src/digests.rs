@@ -77,6 +77,43 @@ fn digest_of(row: &[u16]) -> u64 {
     digest(row.chunks_exact(4).map(|four| four.iter().rev().fold(0, |word, &value| word << 16 | u64::from(value))))
 }
 
+/// A replay of a single linear decode needs at most nine rows, not a prompt's
+/// 128-row tail. Captured copies retain this allocation for the graph lifetime.
+/// Place 0 is the embedding. Place L+1 is the output of zero-based layer L.
+pub(crate) struct DecodeProbe(Buffer<u16>);
+
+impl DecodeProbe {
+    pub(crate) fn new(device: &Device) -> Result<Self> {
+        let buffer = device.zeros("d_tp2_replay_layers", HEAD * crate::slots::UNSURE * STREAMS)?;
+        device.settle()?;
+        Ok(Self(buffer))
+    }
+
+    pub(crate) fn save(&mut self, on: On<'_>, place: usize, rows: &Rows, count: usize) -> Result<()> {
+        check!(place < HEAD && (1..=crate::slots::UNSURE).contains(&count), "bad decode probe shape");
+        let width = count * STREAMS;
+        let at = place * width;
+        on.stream.copy(on.stream.write(&mut self.0, at..at + width)?, on.stream.read(&rows.streams, ..width)?)
+    }
+
+    /// Read once after the normal winner fence. Never add a host wait inside a graph.
+    pub(crate) fn read(&self, device: &Device, count: usize) -> Result<Vec<[u64; HEAD]>> {
+        check!((1..=crate::slots::UNSURE).contains(&count), "bad decode probe count");
+        let data = device.get_now(&self.0, ..HEAD * count * STREAMS)?;
+        Ok(decode_digests(&data, count))
+    }
+}
+
+fn decode_digests(data: &[u16], count: usize) -> Vec<[u64; HEAD]> {
+    let mut result = vec![[0; HEAD]; count];
+    for (place, block) in data.chunks_exact(count * STREAMS).enumerate() {
+        for (dest, stream) in result.iter_mut().zip(block.chunks_exact(STREAMS)) {
+            dest[place] = digest_of(stream);
+        }
+    }
+    result
+}
+
 /// The last `KEPT` of some rows.
 fn last(rows: Range<usize>) -> Range<usize> {
     rows.end - rows.len().min(KEPT)..rows.end
@@ -216,6 +253,27 @@ impl Obey for Shows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_probe_transposes_all_places_without_crossing_row_boundaries() {
+        for count in 1..=crate::slots::UNSURE {
+            let mut data = vec![0; count * HEAD * STREAMS];
+            for (i, row) in data.chunks_exact_mut(STREAMS).enumerate() {
+                row[0] = (i / count) as u16;
+                row[STREAMS - 1] = (i % count) as u16;
+            }
+            let hashes = decode_digests(&data, count);
+            assert_eq!(hashes.len(), count);
+            for (row, places) in hashes.iter().enumerate() {
+                let mut expected = vec![0; STREAMS];
+                expected[STREAMS - 1] = row as u16;
+                for (place, &value) in places.iter().enumerate() {
+                    expected[0] = place as u16;
+                    assert_eq!(value, digest_of(&expected));
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_digest_has_every_number_in_its_place() {

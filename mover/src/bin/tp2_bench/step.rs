@@ -58,6 +58,7 @@ pub(super) struct StepControl {
     roce: bool,
     pub(super) priced_tail: bool,
     pub(super) neural_depth: bool,
+    pub(super) replay_layers: bool,
     rank: u32,
     timed: bool,
     stats: [(usize, f64); 3],
@@ -69,6 +70,7 @@ impl StepControl {
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
+        let replay_layers = world == 2 && std::env::var("DS41_TP2_REPLAY_LAYERS").as_deref() == Ok("1");
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
@@ -90,6 +92,7 @@ impl StepControl {
                 u32::from(neural_depth),
                 u32::from(shared_g16),
                 u32::from(g16_int8),
+                u32::from(replay_layers),
                 replay,
                 args.spec_k,
                 args.spec_mode as u32,
@@ -105,6 +108,10 @@ impl StepControl {
                 "match TP2 control, copy and depth policies, G16 head, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
             );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
+            check!(
+                !replay_layers || (args.speedbench_replay.is_some() && !args.c1_tree),
+                "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
+            );
             eprintln!(
                 "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} chain={} tree={} replay={:?}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay
@@ -115,6 +122,7 @@ impl StepControl {
             roce,
             priced_tail,
             neural_depth,
+            replay_layers,
             rank,
             timed,
             stats: [(0, 0.0); 3],

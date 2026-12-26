@@ -1000,6 +1000,10 @@ fn run() -> Result<()> {
         check!(warm_ans == Answer::Done, "unexpected Warm answer: {warm_ans:?}");
         eprintln!("[tp2_bench r{}] warmed in {:.2}s", args.rank, t_warm.elapsed().as_secs_f64());
     }
+    if step_control.replay_layers {
+        mover.enable_tp2_decode_probe()?;
+        eprintln!("TP2_REPLAY_LAYERS rank={} enabled=true diagnostic_only=true", args.rank);
+    }
     ctrl.barrier(200)?;
 
     // Maintain one `Tables` instance for the full persistent `Mover` lifetime so delta page-table
@@ -2131,6 +2135,12 @@ fn run() -> Result<()> {
         // Both ranks have the same broadcast winners. Fail together before the
         // next control operation, even if only rank 0 writes the transcript.
         let spec = &slots[0].generated;
+        if targeted && step_control.replay_layers {
+            // Output i was computed from input i-1. Include the step that picked
+            // different tokens, then stop before those tokens become inputs.
+            let common = spec.iter().zip(&k0_gen).take_while(|(a, b)| a == b).count().min(total_decode);
+            spec_scores.report_layers(&eval_case.label, args.rank, &k0_scores, total_decode, common)?;
+        }
         if targeted && args.rank == 0 {
             for (start, end, source, rows, accepted) in replay_steps {
                 println!(

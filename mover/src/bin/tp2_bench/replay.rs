@@ -1,20 +1,14 @@
 //! Inspect the existing greedy winner scores in a targeted linear replay.
 //! No extra GPU kernels or per-step peer transfers are needed.
-use super::{Answer, Asked, Error, Mover, Obey, Order, Result, check};
+use super::{Answer, Asked, Error, LAYERS, Mover, Obey, Order, Result, check};
 
 /// One entry per decoded output. The first token comes from prefill and has
 /// no entry here. Only a linear verify has its committed rows in prefix order.
 #[derive(Default)]
-pub(super) struct Scores(Vec<u64>);
+pub(super) struct Scores(Vec<u64>, Vec<[u64; LAYERS + 1]>);
 
 impl Scores {
-    pub(super) fn run(
-        &mut self,
-        mover: &mut Mover,
-        trace: bool,
-        asked: Vec<Asked>,
-        work: Vec<u32>,
-    ) -> Result<Answer> {
+    pub(super) fn run(&mut self, mover: &mut Mover, trace: bool, asked: Vec<Asked>, work: Vec<u32>) -> Result<Answer> {
         if !trace {
             return mover.obey(Order::Run {
                 as_many: false,
@@ -32,7 +26,9 @@ impl Scores {
         let Answer::Scored(words) = answer else {
             return Err(Error(format!("expected scored replay, got {answer:?}")));
         };
-        Ok(Answer::Tokens(self.unpack(&words)?))
+        let tokens = self.unpack(&words)?;
+        self.1.extend(mover.tp2_decode_digests(tokens.len())?);
+        Ok(Answer::Tokens(tokens))
     }
 
     fn unpack(&mut self, words: &[u32]) -> Result<Vec<Option<u32>>> {
@@ -51,17 +47,57 @@ impl Scores {
 
     pub(super) fn retain_committed(&mut self, emitted: usize) -> Result<()> {
         check!(emitted <= self.0.len(), "missing committed winner scores");
+        check!(
+            self.1.is_empty() || self.1.len() == self.0.len(),
+            "incomplete decode probes"
+        );
         self.0.truncate(emitted);
+        self.1.truncate(emitted);
+        Ok(())
+    }
+
+    fn first_layer_difference(&self, other: &Self, common: usize) -> Option<(usize, usize)> {
+        self.1
+            .iter()
+            .zip(&other.1)
+            .take(common)
+            .enumerate()
+            .find_map(|(row, (a, b))| a.iter().zip(b).position(|(x, y)| x != y).map(|place| (row + 1, place)))
+    }
+
+    pub(super) fn report_layers(
+        &self,
+        name: &str,
+        rank: u32,
+        other: &Self,
+        decoded: usize,
+        common: usize,
+    ) -> Result<()> {
+        check!(
+            self.1.len() == decoded && other.1.len() == decoded,
+            "decode layer replay length mismatch"
+        );
+        check!(common <= decoded, "more common inputs than decoded rows");
+        if let Some((at, place)) = self.first_layer_difference(other, common) {
+            let layer = if place == 0 {
+                "embedding".to_owned()
+            } else {
+                (place - 1).to_string()
+            };
+            println!(
+                "TP2_REPLAY_LAYERS name={name} rank={rank} first_difference={at} layer={layer} common_inputs={common} spec={:016x} k0={:016x}",
+                self.1[at - 1][place],
+                other.1[at - 1][place]
+            );
+        } else {
+            println!("TP2_REPLAY_LAYERS name={name} rank={rank} first_difference=none common_inputs={common}");
+        }
         Ok(())
     }
 
     fn first_difference(&self, other: &Self) -> Option<usize> {
         // Return the zero-based output index used by tp2_quick_report.py.
-        self.0
-            .iter()
-            .zip(&other.0)
-            .position(|(a, b)| a != b)
-            .map(|i| i + 1)
+        self.0.iter().zip(&other.0).position(|(a, b)| a != b).map(|i| i + 1)
     }
 
     pub(super) fn report(&self, name: &str, other: &Self, decoded: usize) -> Result<()> {
@@ -86,6 +122,24 @@ impl Scores {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compare_committed_layers_in_token_order_after_a_cut() {
+        let mut spec = Scores(vec![0; 6], vec![[0; LAYERS + 1]; 6]);
+        spec.1[3][0] = 1;
+        spec.retain_committed(3).unwrap();
+        let mut k0 = Scores(vec![0; 3], vec![[0; LAYERS + 1]; 3]);
+        assert_eq!(spec.first_layer_difference(&k0, 3), None);
+        k0.1[2][0] = 2;
+        assert_eq!(spec.first_layer_difference(&k0, 2), None);
+        assert_eq!(spec.first_layer_difference(&k0, 3), Some((3, 0)));
+        k0.1[1][LAYERS] = 3;
+        k0.1[1][15] = 4;
+        assert_eq!(spec.first_layer_difference(&k0, 2), Some((2, 15)));
+        assert!(spec.report_layers("case", 1, &k0, 4, 3).is_err());
+        k0.1.pop();
+        assert!(k0.retain_committed(1).is_err());
+    }
 
     #[test]
     fn rejected_rows_are_excluded_and_score_bits_survive() {

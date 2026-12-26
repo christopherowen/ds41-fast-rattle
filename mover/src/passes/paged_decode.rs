@@ -56,6 +56,7 @@ const PREFILL_W2_TILE_COLS: usize = 64;
 #[derive(Default)]
 pub struct PagedDecode {
     graphs: Graphs,
+    pub(crate) probe: Option<crate::digests::DecodeProbe>,
     /// Event recorded right after `head.send` so speculative `Drafter::stage_for_world` runs on GPU
     /// overlapped with host winner reduction & verification (matching TP4 `passes/decode.rs`).
     ended: Option<Event>,
@@ -192,6 +193,9 @@ impl PagedDecode {
             self.graphs.run_gated(on.stream, key, gate, || {
                 if first == 0 {
                     super::embed_into(on, resident.weights(), pass, rows, attention)?;
+                    if let Some(probe) = &mut self.probe {
+                        probe.save(on, 0, rows, m)?;
+                    }
                     crate::decode_timing::mark(on.kernels, on.stream, 0, "embed")?;
                 }
                 for half in &halves[first..end] {
@@ -259,6 +263,9 @@ impl PagedDecode {
                         }
                     }
                     rows.show(on, half, rank)?;
+                    if let Some(probe) = &mut self.probe {
+                        probe.save(on, half.layer + 1, rows, m)?;
+                    }
                     crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_mix")?;
                 }
                 if end == LAYERS {
