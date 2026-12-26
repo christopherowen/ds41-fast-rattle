@@ -9,6 +9,8 @@ from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
+from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.specs.Follows use Follows
 from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
@@ -164,7 +166,7 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far, fewer) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer, only) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
@@ -195,7 +197,10 @@ books-impl-Books-shrink-loop-slabs-preserved it =
               (subst (λ (stepper : Stepper). So (slab ∷ it.loop-slabs.slabs) stepper.inner.engine)
                 (sym way.stepper-is) more),
             subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym grown)
-              (omega only (it.if-len-most.is, it.len-2.ensures.value)))
+              (omega only (it.if-len-most.is, it.len-2.ensures.value)),
+            subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym way.stepper-is)
+              (alike-then only.0 (unmoved-alike way.take_slab.ensures.same way.take_slab.ensures.same_texts.0
+                  way.take_slab.ensures.same_texts.1), way.take_slab.ensures.begun.0 ∙ only.1))
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -206,7 +211,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             subst They (sym same) knows,
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym way.slabs-is)
               (subst (λ (stepper : Stepper). So it.loop-slabs.slabs stepper.inner.engine) (sym same) so_far),
-            subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym way.slabs-is) fewer)
+            subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym way.slabs-is) fewer,
+            subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym same) only)
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs

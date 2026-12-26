@@ -23,6 +23,10 @@ Neutral (Order.Place _ _ _) = ⊤
 Neutral (Order.Discard _) = ⊤
 Neutral _ = ⊥
 
+abbrev pub All_neutral : List Order → Type 0
+All_neutral [] = ⊤
+All_neutral (order ∷ rest) = Neutral order × All_neutral rest
+
 -- After these orders, one after the other, the mover has the second world in place of the first one.
 pub data Told : List Order → (before after : World) → Type 0 where
   nothing_more : {world : World} → Told [] world world

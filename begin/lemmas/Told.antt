@@ -8,7 +8,7 @@ from Rattle.begin.specs.Lemmas.Orders use one-shut
 from Rattle.begin.specs.Lemmas.Runs use cuts-agree, first-step, if-some
 from Rattle.begin.specs.Mover use Obeys, World, admitted, after, does
 from Rattle.begin.specs.Runs use one_cut, shorter
-from Rattle.begin.specs.Told use Neutral, Told
+from Rattle.begin.specs.Told use All_neutral, Neutral, Told
 from Rattle.orders.types use Cut, Order, Sampling
 from Rattle.stage.specs use
     all_below, draft, drafts_of, each, give, if_so, is_whole, map_one, may_choose, may_draft, may_follow, unmap_one, used
@@ -43,6 +43,10 @@ told-none (Told.gets _ _ _ _) never = absurd (grind only never)
 pub told-obeys : (orders : List Order) {world : World} → Obeys orders world → Told orders world (after orders world)
 told-obeys [] _ = Told.nothing_more
 told-obeys (order ∷ rest) (may, others) = Told.obeyed order may (told-obeys rest others)
+
+pub told-neutral : (orders : List Order) {world : World} → All_neutral orders → Told orders world world
+told-neutral [] _ = Told.nothing_more
+told-neutral (order ∷ rest) (neutral, others) = Told.neutral order neutral (told-neutral rest others)
 
 -- None of all this opens anything.
 cuts-shut : (cuts : List Cut) (world : World) (slot : ℕ) → world.opens slot ≡ false → (shorter cuts world).opens slot ≡ false

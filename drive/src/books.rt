@@ -6,12 +6,13 @@ ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, wa
 ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.begin.specs.Shown use Limited };
+ghost { from Rattle.begin.specs.Told use All_neutral, Neutral };
 ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
-ghost { from Rattle.drive.specs.Matches use Says, Says_counted };
+ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
@@ -243,6 +244,7 @@ impl Books {
     /// Lets requests go and come, before the next pass.
     #[total]
     pub fn prepare(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
+        ensures says { Says_agreed stage.now self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -303,6 +305,7 @@ impl Books {
         ensures fewer {
             (id : ℕ) → result ≡ Then.Refuse id → length self.new.album.owing < length self.old.album.owing
         }
+        ensures neutral { (order : _) → result ≡ Then.Order order → Neutral order }
     {
         self.album.next(engine, shown)
     }
@@ -321,6 +324,9 @@ impl Books {
     /// The first slabs, before any request.
     #[total]
     pub fn open(&mut self, stepper: &Stepper)
+        ensures says {
+            (orders : _) × (self.new.orders ≡ self.old.orders ++ orders) × All_neutral orders × (self.new.pasts ≡ self.old.pasts)
+        }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
     {
@@ -336,6 +342,7 @@ impl Books {
     /// The last slabs have their memory, `us` microseconds after the order.
     #[total]
     pub fn mapped(&mut self, stepper: &mut Stepper, us: u32)
+        ensures says { (self.new.orders ≡ self.old.orders) × Says_same self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -352,6 +359,7 @@ impl Books {
     /// Some rank had no memory for the last slabs, and no rank has them now. The answer took so many microseconds.
     #[total]
     pub fn refused(&mut self, us: u32) -> Vec<u32>
+        ensures says { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
     {
@@ -372,6 +380,7 @@ impl Books {
     /// `kv_copy_page` puts each on the GPU's stream at once.
     #[total]
     fn shrink(&mut self, stepper: &mut Stepper)
+        ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }

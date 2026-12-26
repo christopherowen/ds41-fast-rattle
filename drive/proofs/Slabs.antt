@@ -1,0 +1,49 @@
+-- Slabs that get memory, or lose it, between two turns. No request and no slot changes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slabs ⦃this_target : ThisTarget⦄ where
+from Rattle.admit.specs.Memory use Unmoved, is_parked
+from Rattle.begin.specs.Lemmas.Slots use Alike, clean-alike, fits-alike
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use untouched-same, untouched-then
+from Rattle.drive.specs.Matches use Matches, Only_slabs
+from Rattle.serve.types use Engine
+from Rattle.weave.specs use is_begun
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use None
+from native.List use get_or
+from std.List use []
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub alike-all : {engine : Engine} → Alike engine engine
+alike-all = record { count = refl; each_slot = λ _. untouched-same }
+
+pub alike-then : {a b c : Engine} → Alike a b → Alike b c → Alike a c
+alike-then one other = record {
+  count = other.count ∙ one.count;
+  each_slot = λ slot. untouched-then (one.each_slot slot) (other.each_slot slot);
+}
+
+pub unmoved-alike : {before after : Engine} → Unmoved before.memory after.memory → after.texts ≡ before.texts
+    → after.jobs ≡ before.jobs → Alike before after
+unmoved-alike same texts jobs = record {
+  count = same.limits.0;
+  each_slot = λ slot. record {
+    text = ap (λ texts. get_or texts slot []) texts;
+    job = ap (λ jobs. get_or jobs slot None) jobs;
+    tables = λ table _. ap (λ tables. get_or tables table []) same.tables;
+    entries = λ table _. ap (λ entries. get_or entries table 0) same.entries;
+    parked = ap (is_parked slot) same.lists.1;
+  };
+}
+
+pub slabs-match : {pasts : Pasts} {inner inner' : Loop} {world : World} → Only_slabs inner inner' → Matches pasts inner world
+    → Matches pasts inner' world
+slabs-match {pasts} {inner} {inner'} {world} (alike, begun) matches = record {
+  fits = fits-alike {before = inner.engine} {after = inner'.engine} alike matches.fits;
+  clean = clean-alike {pasts = pasts} {before = inner.engine} {after = inner'.engine} alike matches.clean;
+  shut = λ slot job is others. matches.shut slot job (sym (alike.each_slot slot).job ∙ is)
+      (ap (is_begun slot) (sym begun) ∙ others);
+  short = λ slot job is. matches.short slot job (sym (alike.each_slot slot).job ∙ is);
+}

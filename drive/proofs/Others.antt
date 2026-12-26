@@ -6,6 +6,7 @@ from Prim.Native.Nat use ℕ, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
+from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Follows use Follows
 from Rattle.lead.types use Others
@@ -81,7 +82,7 @@ either false = inr refl
 
 pub books-impl-Books-mapped-loop-slab-preserved : goal.books-impl-Books-mapped-loop-slab-preserved-goal
 books-impl-Books-mapped-loop-slab-preserved it =
-    let (count, follows) = it.loop-slab.invariant in
+    let (count, follows, only) = it.loop-slab.invariant in
     let (knows, backed) = follows in
     let others = it.args.self.old.others in
     let before = it.loop-slab.stepper.inner.engine in
@@ -96,7 +97,9 @@ books-impl-Books-mapped-loop-slab-preserved it =
     (it.add_slab.ensures.same.limits.0 ∙ count,
       (still-knows {others = others} {before = before} {after = after}
         (unmoved {before = before} {after = after} it.add_slab.ensures.same it.add_slab.ensures.same_texts.1) knows,
-        still))
+        still),
+      (alike-then only.0 (unmoved-alike it.add_slab.ensures.same it.add_slab.ensures.same_texts.0 it.add_slab.ensures.same_texts.1),
+        it.add_slab.ensures.begun.0 ∙ only.1))
 
 pub impl-Drive-new-invariant_of-result : goal.impl-Drive-new-invariant_of-result-goal
 impl-Drive-new-invariant_of-result it =

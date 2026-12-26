@@ -151,9 +151,9 @@ books-impl-Books-end_one-returns-clause-says it =
                   (way.stopped-is ∙ open_one.stopped-is ∙ long.stopped-is)
                   (first, record {
                     only_begun = λ never. absurd (not-none never);
-                    keeps = λ world _ counted. known-keeps (world.places slot)
+                    keeps = λ world matches counted. known-keeps (world.places slot)
                       (subst (Same_place (world.places slot)) (sym open_one.known-known.ensures.value)
-                        (counted slot did.one did.is_job));
+                        (counted slot did.one (omega only (below, matches.fits.size.1)) did.is_job));
                   })
               | inr empty ↦ carry (way.stepper-is ∙ open_one.stepper-is ∙ empty.stepper-is)
                   (way.stopped-is ∙ open_one.stopped-is ∙ empty.stopped-is)

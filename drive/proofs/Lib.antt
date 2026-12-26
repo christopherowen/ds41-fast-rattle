@@ -16,8 +16,10 @@ pub mod Limits
 pub mod Named
 pub mod Others
 pub mod Owed
+pub mod Preparing
 pub mod Queue
 pub mod Sent
+pub mod Slabs
 pub mod Spare
 pub mod Split
 pub mod Stopped

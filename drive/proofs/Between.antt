@@ -330,11 +330,11 @@ ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {s
     same_begun makes world matches counted =
     let (told, now, places) = tidy-matches {before = before} {middle = middle} {after = after} {later = later} matches
           gone.lets closed shuts empties makes in
-    (world_after later cut, told-both (cut-told slot stopped keeps) told, now, λ other job is.
+    (world_after later cut, told-both (cut-told slot stopped keeps) told, now, λ other job below is.
       let was = still other job is in
       let differs = apart other job was in
       subst (λ place. Same_place place (known_of stage other)) (sym (places other ∙ cut-places slot stopped world keeps other))
-        (counted other job (jobs other job was)))
+        (counted other job below (jobs other job was)))
   where
     cut : World
     cut = cut_to slot stopped world

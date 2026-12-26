@@ -1,9 +1,10 @@
 -- What the driver keeps true from order to order: `begin`'s records fit the engine, and the mover as it is once it has done
 -- all that waits to go out. Start at `Matches` and `Says`.
 
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from Rattle.begin.specs use Fits, Is_clean
-from Rattle.begin.specs.Agrees use Same_place
+from Rattle.begin.specs.Agrees use Agrees, Same_place
+from Rattle.begin.specs.Lemmas.Slots use Alike
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
@@ -41,7 +42,7 @@ Says old new inner inner' =
 -- `stage` has the length of each slot that runs.
 abbrev pub Counted : Stage → Engine → World → Type 0
 Counted stage engine world =
-    (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → Same_place (world.places slot) (known_of stage slot)
+    (slot : ℕ) (job : Job) → slot < 64 → job_of slot engine ≡ Some job → Same_place (world.places slot) (known_of stage slot)
 
 -- The same, for one that `stage` has to be right for, and is right for afterwards. It doesn't know of these orders yet.
 abbrev pub Says_counted : Stage → (old new : Books) → (inner inner' : Loop) → Type 0
@@ -49,3 +50,18 @@ Says_counted stage old new inner inner' =
     (orders : List Order) × (new.orders ≡ old.orders ++ orders)
       × ((world : World) → Matches old.pasts inner world → Counted stage inner.engine world
         → (world' : World) × Told orders world world' × Matches new.pasts inner' world' × Counted stage inner'.engine world')
+
+-- The same between two turns, when `stage` has seen all that has gone out and the mover is as it says.
+abbrev pub Says_agreed : Stage → (old new : Books) → (inner inner' : Loop) → Type 0
+Says_agreed stage old new inner inner' =
+    (orders : List Order) × (new.orders ≡ old.orders ++ orders)
+      × ((world : World) → Matches old.pasts inner world → Agrees world stage
+        → (world' : World) × Told orders world world' × Matches new.pasts inner' world')
+
+-- Slabs have got memory, or lost it, and nothing else has changed.
+abbrev pub Only_slabs : (inner inner' : Loop) → Type 0
+Only_slabs inner inner' = Alike inner.engine inner'.engine × (inner'.begun ≡ inner.begun)
+
+abbrev pub Says_same : (old new : Books) → (inner inner' : Loop) → Type 0
+Says_same old new inner inner' =
+    (new.pasts ≡ old.pasts) × ((world : World) → Matches old.pasts inner world → Matches old.pasts inner' world)
