@@ -308,10 +308,7 @@ impl Worker {
     /// Dual-rail predicate matching `kernels/ring/src/state.rs::State::both_rails` 1:1.
     #[inline]
     fn uses_both_rails_world(&self, flags: u32, bytes: u64) -> bool {
-        if flags & 2 != 0 {
-            return bytes >= 2;
-        }
-        self.both_rails_on && flags & 1 != 0 && bytes >= self.both_rails_from && bytes >= 2
+        crate::rounds::both_rails_world(flags, bytes, self.both_rails_on, self.both_rails_from)
     }
 
     /// One operation: `dispatch_slot`.

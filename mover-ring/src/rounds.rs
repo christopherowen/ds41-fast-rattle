@@ -244,6 +244,11 @@ pub fn quarter_sent(me: u32, step: u32) -> u32 {
 
 use crate::topology::{WorldSize, op_is_bulk, op_root, peer_rank, remote_peer_index, uses_rx_credit_for_op};
 
+/// Dual-rail selection for TP2/3 matches the GPU's State::both_rails, including forced splits.
+pub fn both_rails_world(flags: u32, bytes: u64, enabled: bool, threshold: u64) -> bool {
+    bytes >= 2 && (flags & 2 != 0 || (enabled && flags & 1 != 0 && bytes >= threshold))
+}
+
 /// Extended op codes matching `ds41::comm::GpuDirectRingOp` in v0.19.0.
 pub mod world_op {
     pub const IDENTITY: u32 = 0;

@@ -6,7 +6,9 @@
 use crate::layout::{Flag, PEERS, SLOTS, Slot, slot_of};
 use crate::map::Map;
 use crate::rounds::{Job, Way, around, both_rails, check, goes_around, partner, turn, way};
+use crate::rounds::{WorldJob, both_rails_world, check_world};
 use crate::slab::{Slab, is_up};
+use crate::topology::WorldSize;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
 /// A part of what rank `from` sends, and whether it is there. Rank `by` hands it over: in a ring of cables what the
@@ -94,6 +96,33 @@ impl Waits<'_> {
         parts.into_iter()
     }
 
+    /// Match Worker::run_world. A large transfer's phase barrier involves all active peers,
+    /// but only the root sends data for a broadcast. TP3 swaps the two RX areas at the sender.
+    fn all_world(&self, job: &WorldJob, enabled: bool, threshold: u64) -> Vec<Part> {
+        let (mut ready, mut shares, mut data) = (Vec::new(), Vec::new(), Vec::new());
+        for area in 0..job.world.peers() {
+            let Some((peer, remote)) = job.remote_area(self.me, area as u32) else { continue };
+            if job.in_phases {
+                ready.push(self.part(peer, peer, &self.slot.phase[area]));
+            }
+            if !job.rank_sends(peer) {
+                continue;
+            }
+            let piece = |out: &mut Vec<Part>, flags: &[Flag; 2], len| {
+                let rails = 1 + usize::from(both_rails_world(self.flags, len, enabled, threshold));
+                out.extend(flags[..rails].iter().map(|flag| self.part(peer, peer, flag)));
+            };
+            let first = job.first(0, self.me, remote).len;
+            if job.has_sum() {
+                piece(&mut shares, &self.slot.part_came[area], first);
+                piece(&mut data, &self.slot.came[area], job.second(0, peer).len);
+            } else {
+                piece(&mut data, &self.slot.came[area], first);
+            }
+        }
+        first_gap([ready, shares, data])
+    }
+
     fn all(&self, op: u32, job: &Job) -> Vec<Part> {
         let (me, slot) = (self.me, self.slot);
         let areas = 0..PEERS as u32;
@@ -158,6 +187,8 @@ impl Waits<'_> {
 /// Looks at the oldest operation of the kernels that isn't complete, and says what it waits for.
 pub fn in_slab(slab: &Slab, map: Option<&Map>) -> Option<String> {
     let (me, begun) = (slab.control().rank.load(Relaxed), slab.control().begun.load(Acquire));
+    let world = WorldSize::try_from(slab.control().ranks.load(Relaxed) as usize).ok()?;
+    let map = map.filter(|_| world == WorldSize::Tp4);
     for seq in begun.saturating_sub(SLOTS as u64 - 1).max(1)..=begun {
         let slot = slab.slot(slot_of(seq));
         if slot.ready.0.load(Acquire) != seq {
@@ -165,8 +196,20 @@ pub fn in_slab(slab: &Slab, map: Option<&Map>) -> Option<String> {
         }
         let request = &slot.request;
         let (op, flags) = (request.op.load(Relaxed), request.flags.load(Relaxed));
-        let job = check(op, request.items.load(Relaxed), request.width.load(Relaxed), request.extra.load(Relaxed));
-        let parts = job.map(|job| Waits { me, cables: map.is_some(), slot, seq, flags }.all(op, &job));
+        let (items, width, extra) =
+            (request.items.load(Relaxed), request.width.load(Relaxed), request.extra.load(Relaxed));
+        let waits = Waits { me, cables: map.is_some(), slot, seq, flags };
+        let parts = if world == WorldSize::Tp4 {
+            check(op, items, width, extra).map(|job| waits.all(op, &job))
+        } else {
+            check_world(world, op, items, width, extra).map(|job| {
+                waits.all_world(
+                    &job,
+                    slab.control().both_rails.load(Relaxed) != 0,
+                    slab.control().both_rails_from.load(Relaxed),
+                )
+            })
+        };
         if let Some(said) = say(me, &parts.unwrap_or_default(), map) {
             return Some(format!("operation {seq}: {said}"));
         }
@@ -209,6 +252,54 @@ mod tests {
         let said = said.expect("something is missing");
         assert!(said.contains("only a part came from rank 2") && said.contains("nothing came from rank 3"), "{said}");
         assert!(!said.contains("rank 0") && !said.contains("cable"), "{said}");
+    }
+
+    #[test]
+    fn tp2_w2_idle_scan_only_expects_the_other_rank() {
+        for (me, seq) in [(0, 422), (1, 1262)] {
+            let slab = Slab::ordinary(me).unwrap();
+            slab.control().ranks.store(2, Relaxed);
+            slab.control().begun.store(seq + 2, Relaxed);
+            let slot = slab.slot(slot_of(seq));
+            slot.request.op.store(crate::rounds::world_op::PREFILL_RS_F32_TO_BF16, Relaxed);
+            slot.request.items.store(2_097_152, Relaxed);
+            slot.request.width.store(4, Relaxed);
+            slot.request.flags.store(1, Relaxed);
+            slot.ready.0.store(seq, Relaxed);
+            let missing = format!("operation {seq}: nothing came from rank {},", 1 - me);
+            assert!(in_slab(&slab, None).unwrap().starts_with(&missing));
+            slot.phase[0].0.store(seq, Relaxed);
+            slot.came[0][0].0.store(seq, Relaxed);
+            let partial = in_slab(&slab, None).unwrap();
+            assert!(partial.contains(&format!("only a part came from rank {}", 1 - me)));
+            assert!(!partial.contains("rank 2") && !partial.contains("rank 3"));
+            slab.control().both_rails.store(0, Relaxed);
+            assert_eq!(in_slab(&slab, None), None);
+            slot.request.flags.store(2, Relaxed);
+            assert_eq!(in_slab(&slab, None), Some(partial));
+            slot.came[0][1].0.store(seq, Relaxed);
+            assert_eq!(in_slab(&slab, None), None);
+        }
+    }
+
+    #[test]
+    fn tp3_rooted_transfer_requires_only_the_root_payload() {
+        for me in 0..3 {
+            let slab = Slab::ordinary(me).unwrap();
+            slab.control().ranks.store(3, Relaxed);
+            slab.control().begun.store(1, Relaxed);
+            let slot = slab.slot(slot_of(1));
+            slot.request.op.store(crate::rounds::world_op::QTAIL_ROOT2_BF16, Relaxed);
+            slot.request.items.store(3072, Relaxed);
+            slot.request.width.store(2, Relaxed);
+            slot.ready.0.store(1, Relaxed);
+            if me != 2 {
+                assert!(in_slab(&slab, None).unwrap().contains("from rank 2"));
+                let area = crate::topology::peer_index(me, 2, WorldSize::Tp3).unwrap();
+                slot.came[area as usize][0].0.store(1, Relaxed);
+            }
+            assert_eq!(in_slab(&slab, None), None);
+        }
     }
 
     /// Raises all flags of an operation but those of one rank, and looks whether that one is named.
