@@ -616,8 +616,9 @@ impl ExpbFile {
         res
     }
 
-    /// Reads and SHA-256-verifies multiple experts in parallel using lock-free `O_DIRECT` `pread`
-    /// (`FileExt::read_exact_at` on `&self.file`), returning weights in the exact order of `experts`.
+    /// Reads and (if `verify_sha256`) SHA-256-verifies multiple experts in parallel using lock-free
+    /// `O_DIRECT` `pread` (`FileExt::read_exact_at` on `&self.file`), returning weights in the exact
+    /// order of `experts`.
     pub fn read_weights_many(&mut self, layer: usize, experts: &[u32]) -> Result<Vec<[Vec<u8>; 3]>> {
         if experts.is_empty() {
             return Ok(Vec::new());
@@ -625,7 +626,7 @@ impl ExpbFile {
         if experts.len() == 1 {
             return Ok(vec![self.read_weights(layer, experts[0] as usize)?]);
         }
-        let workers = experts.len().min(8);
+        let workers = experts.len().min(16);
         let chunk_size = experts.len().div_ceil(workers);
         let expb: &ExpbFile = self;
         let mut results: Vec<Result<Vec<[Vec<u8>; 3]>>> = std::thread::scope(|scope| {
@@ -652,6 +653,67 @@ impl ExpbFile {
             flat.extend(part?);
         }
         Ok(flat)
+    }
+
+    /// Zero-allocation parallel `O_DIRECT` reader for `DS41_PREFILL_STREAM=1`: streams `experts`
+    /// straight into 3 pre-allocated, pre-faulted flat plane buffers (`planes[p][i * w_bytes..]`)
+    /// reusing one persistent `64 KiB`-aligned scratch buffer per worker thread (eliminating all
+    /// per-expert `9 MB` `Vec` allocations and page faults to hit full ~5.8–6.4 GB/s NVMe speed).
+    pub fn read_weights_into_planes(
+        &self,
+        layer: usize,
+        experts: &[u32],
+        planes: &mut [&mut [u8]; 3],
+        scratch: &mut [Vec<u8>],
+    ) -> Result<()> {
+        if experts.is_empty() {
+            return Ok(());
+        }
+        let w_bytes = self.header.inter_rank * (self.header.hidden_size / 2);
+        let need = experts.len().checked_mul(w_bytes).ok_or_else(|| Error::new("plane buffer size overflow"))?;
+        check!(
+            planes.iter().all(|p| p.len() >= need),
+            "prefill plane buffer too small ({need} bytes needed for {} experts)",
+            experts.len()
+        );
+        check!(!scratch.is_empty(), "read_weights_into_planes needs >= 1 worker scratch buffer");
+        let workers = experts.len().min(scratch.len()).max(1);
+        let chunk_size = experts.len().div_ceil(workers);
+        let expb: &ExpbFile = self;
+        let [p0, p1, p2] = planes;
+        let results: Vec<Result<()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = experts
+                .chunks(chunk_size)
+                .zip(p0[..need].chunks_mut(chunk_size * w_bytes))
+                .zip(p1[..need].chunks_mut(chunk_size * w_bytes))
+                .zip(p2[..need].chunks_mut(chunk_size * w_bytes))
+                .zip(scratch.iter_mut())
+                .map(|((((eids, dst0), dst1), dst2), room)| {
+                    scope.spawn(move || {
+                        for (local_idx, &eid) in eids.iter().enumerate() {
+                            let (off, stride) = expb.read_verified_blob_into(layer, eid as usize, room)?;
+                            let blob = &room[off..off + stride];
+                            let dst_off = local_idx * w_bytes;
+                            dst0[dst_off..dst_off + w_bytes]
+                                .copy_from_slice(&blob[expb.header.off_w1..expb.header.off_w1 + w_bytes]);
+                            dst1[dst_off..dst_off + w_bytes]
+                                .copy_from_slice(&blob[expb.header.off_w3..expb.header.off_w3 + w_bytes]);
+                            dst2[dst_off..dst_off + w_bytes]
+                                .copy_from_slice(&blob[expb.header.off_w2..expb.header.off_w2 + w_bytes]);
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().map_err(|_| Error::new("parallel DS41EXPB plane reader panicked"))?)
+                .collect()
+        });
+        for r in results {
+            r?;
+        }
+        Ok(())
     }
 
     pub fn read_scales(&mut self, layer: usize, expert: usize) -> Result<ExpertScales> {
@@ -835,6 +897,32 @@ impl ExpertFile {
 
     pub fn has_external_experts(&self) -> bool {
         self.external.is_some()
+    }
+
+    /// Zero-allocation parallel `O_DIRECT` read into 3 pre-allocated flat plane buffers for
+    /// `DS41_PREFILL_STREAM=1`, falling back cleanly to embedded pack reads when no external
+    /// `DS41EXPB` file is attached.
+    pub fn read_many_into_planes(
+        &mut self,
+        layer: usize,
+        experts: &[u32],
+        planes: &mut [&mut [u8]; 3],
+        scratch: &mut [Vec<u8>],
+    ) -> Result<()> {
+        if let Some(expb) = &self.external {
+            return expb.read_weights_into_planes(layer, experts, planes, scratch);
+        }
+        let w_bytes = self.inner * (crate::model::HIDDEN / 2);
+        let need = experts.len().checked_mul(w_bytes).ok_or_else(|| Error::new("plane buffer size overflow"))?;
+        check!(planes.iter().all(|p| p.len() >= need), "prefill plane buffer too small");
+        for (idx, &eid) in experts.iter().enumerate() {
+            let [w1, w3, w2] = self.three(layer, eid as usize, Kind::Fp4)?;
+            let off = idx * w_bytes;
+            planes[0][off..off + w_bytes].copy_from_slice(&w1);
+            planes[1][off..off + w_bytes].copy_from_slice(&w3);
+            planes[2][off..off + w_bytes].copy_from_slice(&w2);
+        }
+        Ok(())
     }
 
     /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read

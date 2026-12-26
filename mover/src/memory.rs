@@ -1373,6 +1373,30 @@ impl MatrixSlots {
         self.read(stream)
     }
 
+    /// Same as `read_with_loan` typed as `&[Quad]` for `kernels/prefill` (`copied_64`, `copied_128`,
+    /// `down_32_by_64_1152`, `down_by_expert_1152`). `Quad` has the exact same 16-byte size and
+    /// alignment as `u128`.
+    pub(crate) fn read_quads_with_loan<'a>(
+        &'a self,
+        stream: &Stream,
+        loan_backing: Option<&'a MatrixSlots>,
+    ) -> Result<Read<'a, &'a [ds41_common::Quad]>> {
+        check!(self.ready, "no matrices to read");
+        const {
+            assert!(size_of::<ds41_common::Quad>() == size_of::<u128>());
+            assert!(align_of::<ds41_common::Quad>() == align_of::<u128>());
+        }
+        if let Some(loan) = loan_backing {
+            let _loan_data = stream.read(&loan.data, ..)?;
+        }
+        let _data = stream.read(&self.data, ..)?;
+        let view = self.addresses.view(stream, .., false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: `put` / `replace_slots` wrote aligned 16-byte slices of length `bytes / 16`
+        // (same layout for `u128` and `Quad`), and both buffers are tracked on `stream`.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+
     /// Clears a set of experts back to `nowhere` in both `host_addresses` and device `addresses`
     /// (used when `Order::Warm` clamps `base_caps` down to a cross-rank lockstep minimum).
     pub(crate) fn clear_experts(&mut self, device: &Device, eids: &[u32]) -> Result<()> {

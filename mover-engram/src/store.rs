@@ -10,7 +10,9 @@ use crate::check;
 use crate::error::{During, Error, Result};
 use crate::files::{Hash, LAYERS, Table, name};
 use crate::layer::{Entries, Layer, Lists};
-use crate::rules::{Cache, FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, share_range, turn};
+use crate::rules::{
+    Cache, FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, budget_for_world, find, share_range, turn,
+};
 use mover_disk::keep_awake::KeepAwake;
 use mover_ring::cpu::stay_on;
 use mover_ring::hosts::{ENTRY, Hosts, ROW};
@@ -263,7 +265,23 @@ pub fn cache_mib(later: u64) -> Result<u64> {
     kib.map(|kib| budget(kib / 1024, later)).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
 }
 
+/// World-aware Engram row-cache budget (`ranks in 1..=4`), honoring optional `DS41_ENGRAM_CACHE_MIB`
+/// and capping TP1/TP2 NVMe offload shapes to `262,144` rows/table (`142 MiB`).
+pub fn cache_mib_for_world(later: u64, ranks: u32) -> Result<u64> {
+    let override_mib = std::env::var("DS41_ENGRAM_CACHE_MIB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let text = std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?;
+    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"));
+    let kib = line.and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok());
+    kib.map(|kib| budget_for_world(kib / 1024, later, ranks, override_mib))
+        .ok_or_else(|| Error("the system doesn't say what memory is left".into()))
+}
+
 impl Store {
+    pub fn ranks(&self) -> u32 {
+        self.ranks
+    }
     /// Opens the files and starts the threads. No row stays in memory before `keep`.
     pub fn open(hash: &Path, folder: &Path, me: u32) -> Result<Self> {
         Self::open_for_world(hash, folder, me, RANKS)

@@ -15,7 +15,7 @@ use crate::memory::{Buffer, Pinned, Write};
 use crate::model::{ENGRAM_LAYERS, RANKS};
 use mover_engram::clock::Clock;
 use mover_engram::rules::HEADS;
-use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib};
+use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib_for_world};
 use mover_ring::hosts::Hosts;
 use mover_ring::mesh::Mesh;
 use std::cell::RefCell;
@@ -117,8 +117,11 @@ impl Disk {
 
 impl Store for Disk {
     fn keep(&self, later: u64) -> Result<()> {
-        let mib = ours(cache_mib(later))?;
-        eprintln!("mover: {mib} MiB of memory are for rows of the Engram, and {later} MiB for slabs are still free");
+        let ranks = self.inner.borrow().store.ranks();
+        let mib = ours(cache_mib_for_world(later, ranks))?;
+        eprintln!(
+            "mover: {mib} MiB of memory are for rows of the Engram (TP{ranks}), and {later} MiB for slabs are still free"
+        );
         ours(self.inner.borrow().store.keep(mib))
     }
 
