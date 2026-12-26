@@ -16,7 +16,7 @@ pub mod shown;
 
 ghost {
     from Rattle.begin.specs use
-        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
+        All_widened, Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
         Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
         forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for, least_of,
         left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
@@ -576,6 +576,11 @@ impl Pasts {
             (world : World) → Fits self.now engine.now world
             → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → IsPart engine.now part)
             → (at : ℕ) (part : _) → get_elem? result at ≡ Some part → Takes engine.now world part
+        }
+        ensures widens {
+            (world : World) → Fits self.now engine.now world
+            → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → IsPart engine.now part)
+            → All_widened engine.now parts.now result
         }
     {
         let (mut all, mut at) = (Vec::new(), 0);

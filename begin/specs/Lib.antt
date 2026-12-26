@@ -543,6 +543,20 @@ all_widened _ _ [] = []
 all_widened pasts engine (part ∷ rest) =
     widened (past_at part.slot pasts) (text_of part.slot engine) part ∷ all_widened pasts engine rest
 
+-- The mover runs this row of parts for that part: maybe from further back, but to the same token, and with the slot's own tokens.
+pub record Widens (text : List ℕ) (part row : Part) : Type 0 where
+  pub slot : row.slot ≡ part.slot
+  pub from_ : row.from ≤ part.from
+  pub ends : row.from + length row.tokens ≡ part.from + length part.tokens
+  pub tokens : row.tokens ≡ take (length row.tokens) (drop row.from text)
+  pub drafts : row.drafts ≡ part.drafts
+
+abbrev pub All_widened : Engine → (parts rows : List Part) → Type 0
+All_widened engine parts rows =
+    (length rows ≡ length parts)
+    × ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (row : Part) × (get_elem? rows at ≡ Some row) × Widens (text_of part.slot engine) part row)
+
 abbrev pub is_same : (one other : Bool) → Bool
 is_same true other = other
 is_same false other = not other

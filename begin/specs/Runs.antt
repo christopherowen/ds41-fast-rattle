@@ -9,7 +9,7 @@ from Rattle.resume.types use Piece
 from Rattle.serve.specs use Took, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.types use Rows, Work
-from Rattle.stage.specs use give, is_in, once, run
+from Rattle.stage.specs use give, is_in, once, run, used
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -170,8 +170,15 @@ turned before parts asked rows cuts world =
 abbrev pub Run_of : Type 0
 Run_of = List Asked × Work
 
-abbrev pub take_run : Run_of → Stage → Maybe Stage
-take_run (asked, work) stage = run asked work stage
+-- The masks for a `Run` go out before it, if it needs any.
+abbrev pub With_masks : (before ready : Stage) → Type 0
+With_masks before ready = (ready ≡ before) ⊎ ((rows : List ℕ) × (ready ≡ record (used before) { masked = rows }))
+
+-- `stage` takes these `Run`s one after the other.
+abbrev pub Takes_runs : List Run_of → (before after : Stage) → Type 0
+Takes_runs [] before after = after ≡ before
+Takes_runs ((asked, work) ∷ rest) before after =
+    (ready : Stage) × (next : Stage) × With_masks before ready × (run asked work ready ≡ some next) × Takes_runs rest next after
 
 abbrev pub all_asked : List Run_of → List Asked
 all_asked [] = []

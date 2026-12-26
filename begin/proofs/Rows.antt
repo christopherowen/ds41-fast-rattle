@@ -7,9 +7,10 @@ use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Begin use long-take
 from Rattle.begin.crate.proofs.Lists use long-append, long-drop
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-rows-returns-clause-is
-from Rattle.begin.specs use Fits, Placed, all_widened, has_job, is_kept, past_at, widened
+from Rattle.begin.specs use All_widened, Fits, Placed, Widens, all_widened, has_job, is_kept, past_at, widened
 from Rattle.begin.specs.Mover use Goes_with, Place, Takes, World
 from Rattle.begin.types use Past, Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.serve.specs use IsPart, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -17,6 +18,7 @@ from native.Bool use eqb
 from native.List use drop, get_elem?, length, take
 from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Tokens in two pieces
@@ -118,3 +120,75 @@ impl-Pasts-rows-returns-clause-takes it world fits are at part found =
             ≡ take (length (widened past text own).tokens) (drop (widened past text own).from (text_of slot engine))))
         (sym (same-slot past text own)) (place, tokens) in
     subst (Takes engine world) (sym is) (record { place = place; tokens = tokens })
+
+-- The same tokens, up to the same place.
+widens : (past : Past) (held prompt : ℕ) (text : List ℕ) (part : Part) (place : Place) → Placed past held prompt text place
+    → part.from ≡ held → 0 < length part.tokens → part.from + length part.tokens ≤ length text
+    → part.tokens ≡ take (length part.tokens) (drop part.from text) → Widens text part (widened past text part)
+widens past held prompt text part place placed from_ some fits are =
+    let tokens = (goes past held prompt text part place placed from_ some fits are).1 in
+    elim (same_or_not past.again 0) [
+      | inl zero_so ↦
+          let is : eqb past.again 0 ≡ true = grind only zero_so in
+          let same : part ≡ widened past text part = sym (ap (λ test. cond test part (record {
+              slot = part.slot; from = past.again; tokens =
+                  take (part.from - past.again) (drop past.again text) ++ part.tokens;
+              drafts = part.drafts;
+            })) is) in
+          subst (Widens text part) same (record { slot = refl; from_ = omega; ends = refl; tokens = are; drafts = refl })
+      | inr again_so ↦
+          let first = take (part.from - past.again) (drop past.again text) in
+          let new : Part = record { slot = part.slot; from = past.again; tokens = first ++ part.tokens; drafts = part.drafts } in
+          let isnt : eqb past.again 0 ≡ false = grind only again_so in
+          let same : widened past text part ≡ new = ap (λ test. cond test part new) isnt in
+          let early : past.again ≤ part.from = before place placed again_so in
+          let count : length first ≡ part.from - past.again =
+            long-take (part.from - past.again) (drop past.again text) (omega only (long-drop past.again text, fits)) in
+          let both : length (first ++ part.tokens) ≡ part.from - past.again + length part.tokens =
+            omega only (long-append first part.tokens, count) in
+          subst (Widens text part) (sym same) (record {
+            slot = refl; from_ = early; ends = omega only (both, early); drafts = refl;
+            tokens = subst (λ (row : Part). row.tokens ≡ take (length row.tokens) (drop row.from text)) same tokens;
+          })
+    ]
+  where
+    before : (place : Place) → Placed past held prompt text place → past.again ≢ 0 → past.again ≤ part.from
+    before (Place.Has _) (zero_so, _) again_so = absurd (again_so zero_so)
+    before (Place.Again _ _ _) placed _ = omega only (placed.0, placed.4, from_)
+
+there-too : (pasts : Pasts) (engine : Engine) (parts : List Part)
+    → (length (all_widened pasts engine parts) ≡ length parts)
+      × ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+        → get_elem? (all_widened pasts engine parts) at ≡ Some (widened (past_at part.slot pasts) (text_of part.slot engine) part))
+there-too _ _ [] = (refl, λ _ _ never. absurd (grind only never))
+there-too pasts engine (first ∷ rest) =
+    let (count, others) = there-too pasts engine rest in
+    (omega only count, here others)
+  where
+    here : ((at : ℕ) (part : Part) → get_elem? rest at ≡ Some part
+          → get_elem? (all_widened pasts engine rest) at
+            ≡ Some (widened (past_at part.slot pasts) (text_of part.slot engine) part))
+        → (at : ℕ) (part : Part) → get_elem? (first ∷ rest) at ≡ Some part
+        → get_elem? (all_widened pasts engine (first ∷ rest)) at
+          ≡ Some (widened (past_at part.slot pasts) (text_of part.slot engine) part)
+    here _ zero part found =
+        let same : first ≡ part = grind only found in
+        ap (λ (part : Part). Some (widened (past_at part.slot pasts) (text_of part.slot engine) part)) same
+    here others (suc at) part found = others at part found
+
+pub impl-Pasts-rows-returns-clause-widens : goal.impl-Pasts-rows-returns-clause-widens-goal
+impl-Pasts-rows-returns-clause-widens it world fits are =
+    let engine = it.args.engine.now in
+    let pasts = it.args.self.now in
+    let parts = it.args.parts.now in
+    let (count, others) = there-too pasts engine parts in
+    subst (All_widened engine parts) (sym (impl-Pasts-rows-returns-clause-is it))
+      (count, λ at part found.
+        let its = are at part found in
+        let slot = fits.slots part.slot (omega only (it.requires.inside at part found, fits.size.0)) in
+        let of = slot.used (ap (λ job. has_job job || is_kept part.slot engine) its.is_job) in
+        let text = text_of part.slot engine in
+        let past = past_at part.slot pasts in
+        (widened past text part, others at part found,
+          widens past (held_by part.slot engine) its.one.prompt text part (world.places part.slot) (of.place its.one its.is_job).0
+            its.from its.some its.fits its.tokens))

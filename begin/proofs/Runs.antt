@@ -418,7 +418,7 @@ leaves-out kind (one ∷ next ∷ more) (part ∷ other ∷ rest) _ =
 leaves-out _ [ _ ] (_ ∷ _ ∷ _) few = absurd (omega only few)
 leaves-out _ (_ ∷ _ ∷ _) [ _ ] few = absurd (omega only few)
 
-if-given : {A : Type 0} (test : Bool) {given : Maybe A} {one : A} → cond test given none ≡ some one
+pub if-given : {A : Type 0} (test : Bool) {given : Maybe A} {one : A} → cond test given none ≡ some one
     → (test ≡ true) × (given ≡ some one)
 if-given true is = (refl, is)
 if-given false never = absurd (grind only never)
