@@ -79,7 +79,7 @@ macro_rules! keep {
 macro_rules! down {
     (
         $(#[$doc:meta])* $name:ident, $rows:tt rows $subs:tt, $bytes:literal, $copies:ident copies,
-        coded: $coded:literal, chunks: $chunks:literal
+        coded: $coded:literal, chunks: $chunks:tt
     ) => {
         $(#[$doc])*
         #[cuda_module]
