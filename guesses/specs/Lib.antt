@@ -15,7 +15,7 @@ from Rattle.drafts.types use Limits, Request, Source
 use Rattle.earns.specs as earns-specs
 from Rattle.earns.types use Earned
 use Rattle.guess.specs as guess-specs
-from Rattle.guess.types use Guess as Tables
+from Rattle.guess.types use Learner as Tables
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Settled, Tree, Writer
 use Rattle.limbs.specs as limbs-specs
 from Rattle.branch.specs use nothing
@@ -95,11 +95,11 @@ New_beside id beside =
       × (beside.tables ≡ None) × (beside.learnt ≡ 0)
 
 abbrev pub tables_or_new : Option Tables → Tables
-tables_or_new None = guess-specs.nothing_known
+tables_or_new None = guess-specs.nobody
 tables_or_new (Some tables) = tables
 
 abbrev pub told_more : Tables → (text : List ℕ) → (from : ℕ) → Tables
-told_more tables text from = guess-specs.learned tables text from (length text - from)
+told_more tables text from = guess-specs.further_on tables text from
 
 -- What the tables know after up to 8192 more tokens of the text.
 abbrev pub studied : Beside → (text : List ℕ) → Beside
@@ -118,7 +118,7 @@ studied beside text =
 -- They only say something once they know the whole text.
 abbrev pub certain_of : Beside → (text : List ℕ) → List ℕ
 certain_of beside text =
-    cond (eqb beside.learnt (length text)) (guess-specs.drafts (tables_or_new beside.tables) text 8) []
+    cond (eqb beside.learnt (length text)) (guess-specs.drafts (tables_or_new beside.tables).guess text 8) []
 
 -- Only for tokens that are the likeliest ones, and if the request may have drafts.
 abbrev pub studies : Writer → Bool
@@ -147,7 +147,7 @@ Served_at (Some writer) old old_beside new new_beside = Served writer old old_be
 
 abbrev pub Tables_right : Option Tables → Type 0
 Tables_right None = ⊤
-Tables_right (Some tables) = guess-specs.Right tables
+Tables_right (Some tables) = guess-specs.Fitting tables
 
 abbrev pub Good : Beside → Type 0
 Good beside =

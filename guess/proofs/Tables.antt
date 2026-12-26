@@ -23,6 +23,11 @@ or-found [] _ never = absurd (grind only never)
 or-found (_ ∷ _) zero found = grind only found
 or-found (_ ∷ rest) (suc at) found = or-found rest at found
 
+pub or-nothing : (list : List ℕ) (at : ℕ) → length list ≤ at → get_or list at 0 ≡ 0
+or-nothing [] _ _ = refl
+or-nothing (_ ∷ _) zero never = absurd (omega only never)
+or-nothing (_ ∷ rest) (suc at) few = or-nothing rest at (omega only few)
+
 pub place-found : (list : List Place) (at : ℕ) {one : Place} → get_elem? list at ≡ Some one
     → get_or list at nowhere ≡ one
 place-found [] _ never = absurd (grind only never)

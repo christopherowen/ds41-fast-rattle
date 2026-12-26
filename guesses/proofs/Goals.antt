@@ -10,6 +10,8 @@ use Rattle.drafts.specs as drafts-specs
 from Rattle.drafts.specs use
     All_there, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of, uncopied
 from Rattle.drafts.types use Cut, Limits, Request, Source
+use Rattle.guess.specs as guess-specs
+from Rattle.guess.types use Learner
 from Rattle.guesses.crate.proofs.Steps use
     after, all-more, all-there, and-false, append-on, back-on, both-true, done-next, drafting-next, drafting-on,
     drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
@@ -24,7 +26,8 @@ from Rattle.guesses.specs use
     All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
     Right_beside, Served_at, all_of, base_of, change, closed, drafting_of, drafting_one, first_depth, first_most,
     fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching,
-    no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from, ready_from,
+    certain_of, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from,
+    ready_from, studied, tables_or_new,
     replanned, routes_of, same_back, side_with, slots_of, tail_from, tail_of, taught, tree_at, tree_from,
     tree_without, with_answer, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Tree, Writer
@@ -1086,3 +1089,56 @@ impl-Guesses-ran-returns-clause-is it =
             (without slot old.plans)) others-is in
     one-ran old it.args.self.new slot it.args.id it.args.pass one two same-id
       (λ none. it.if-at-eq0.is (it.at.ensures.value ∙ at-is ∙ none)) is plan-is tree-is it.learn.ensures.is
+
+-- ## What the tables learn
+
+pub study-returns-clause-is : goal.study-returns-clause-is-goal
+study-returns-clause-is it =
+    let text = it.args.text.now in
+    let old = it.args.beside.old in
+    let size = length text in
+    let tables-are : it.match-take.tables ≡ tables_or_new old.tables = elim it.match-take.branch [
+      | inl way ↦ way.tables-is ∙ ap tables_or_new (sym way.in-Some.is ∙ it.take.ensures.value)
+      | inr way ↦
+          way.tables-is ∙ way.new-tables.ensures.is ∙ ap tables_or_new (sym way.in-None.is ∙ it.take.ensures.value)
+    ] in
+    let left-is : it.if-learnt-len.left ≡ size - old.learnt = elim it.if-learnt-len.branch [
+      | inl way ↦ omega only (way.left-is, way.left.is, way.len-then-learnt-len.ensures.value)
+      | inr way ↦ omega only (way.left-is, way.if-learnt-len.is, it.len.ensures.value)
+    ] in
+    let less-is : it.if-left-lt8192.value ≡ lesser (size - old.learnt) 8192 = elim it.if-left-lt8192.branch [
+      | inl way ↦ grind only (way.value-is, way.if-left-lt8192.is, left-is)
+      | inr way ↦ grind only (way.value-is, way.if-left-lt8192.is, left-is)
+    ] in
+    let end = old.learnt + lesser (size - old.learnt) 8192 in
+    let end-is : it.end.result ≡ end = it.end.is ∙ ap (λ n. old.learnt + n) less-is in
+    let learnt-is : it.borrow-learn.new ≡ guess-specs.further_on (tables_or_new old.tables) (take end text) old.learnt =
+        it.learn.ensures.is ∙ ap (λ t. guess-specs.further_on t it.part.result.now old.learnt) tables-are
+          ∙ ap (λ t. guess-specs.further_on (tables_or_new old.tables) t old.learnt)
+              (it.part.ensures.value ∙ ap (λ n. take n text) end-is) in
+    let Made : Option Learner → ℕ → Beside = λ tables learnt.
+        record {
+          id = old.id;
+          alone = old.alone;
+          miss = old.miss;
+          earned = old.earned;
+          routes = old.routes;
+          tables = tables;
+          learnt = learnt;
+        } in
+    let beside-is : it.args.beside.new ≡ studied old text =
+        it.end-beside ∙ ap (λ t. Made (Some t) it.end.result) learnt-is
+          ∙ ap (Made (Some (guess-specs.further_on (tables_or_new old.tables) (take end text) old.learnt))) end-is in
+    let new-is = it.end-beside in
+    let drafts = guess-specs.drafts it.borrow-learn.new.guess text 8 in
+    let certain-is : it.if-end-len.certain ≡ certain_of it.args.beside.new text = elim it.if-end-len.branch [
+      | inl way ↦
+          let on : eqb it.end.result size ≡ true = grind only (way.if-end-len.is, it.len-2.ensures.value) in
+          way.certain-is ∙ way.drafts-certain.ensures.is ∙ ap (λ b. cond b drafts []) (sym on)
+            ∙ ap (λ b. certain_of b text) (sym new-is)
+      | inr way ↦
+          let off : eqb it.end.result size ≡ false = grind only (way.if-end-len.is, it.len-2.ensures.value) in
+          way.certain-is ∙ way.new-certain.ensures.value ∙ ap (λ b. cond b drafts []) (sym off)
+            ∙ ap (λ b. certain_of b text) (sym new-is)
+    ] in
+    (beside-is, it.tell.ensures.is ∙ ap (drafts-specs.with_certain it.args.request.old) certain-is)

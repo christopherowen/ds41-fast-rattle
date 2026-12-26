@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.guess_run.crate.given as given
 from RattleGenerated.Prelude use ⊤
-from Rattle.guess.specs use Right
+from Rattle.guess.specs use Fitting
 
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
-main = record { loop-at = λ _. ⊤; loop-text = λ now. Right now.guess; loop-told = λ _. ⊤; }
+main = record { loop-at = λ _. ⊤; loop-text = λ now. Fitting now.guess; loop-told = λ _. ⊤; }

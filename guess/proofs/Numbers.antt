@@ -1,0 +1,316 @@
+-- The numbers of a text from those of the text before, and of the same tokens elsewhere.
+from RattleGenerated.Prelude use ThisTarget
+mod Numbers ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.guess.crate.proofs.Tables use inside-more, length-more, pushed, true_or_not
+from Rattle.guess.specs use
+    Inside, Same, bases, lengths, mod64, number, own, place_by, place_of, places_by, places_of, places_to, powers, reached,
+    recent, sums_of, sums_to, symbol
+from Rattle.guess.types use Place
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use ltb
+from native.List use drop, get_or, length
+from native.Nat use mod-mod, mul-mod
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Which tables have a number
+
+pub longer : (table : ℕ) → table < 7 → get_or lengths table 0 ≤ get_or lengths (suc table) 0
+longer zero _ = omega only
+longer (suc zero) _ = omega only
+longer (suc (suc zero)) _ = omega only
+longer (suc (suc (suc zero))) _ = omega only
+longer (suc (suc (suc (suc zero)))) _ = omega only
+longer (suc (suc (suc (suc (suc zero))))) _ = omega only
+longer (suc (suc (suc (suc (suc (suc zero)))))) _ = omega only
+longer (suc (suc (suc (suc (suc (suc (suc _))))))) never = absurd (omega only never)
+
+pub rising : (table later : ℕ) → table < suc later → later < 8 → get_or lengths table 0 ≤ get_or lengths later 0
+rising zero zero _ _ = omega only
+rising (suc _) zero never _ = absurd (omega only never)
+rising table (suc later) first few = elim (true_or_not (ltb table (suc later))) [
+  | inl is ↦
+      let before : table < suc later = grind only is in
+      let one = rising table later before (omega only few) in
+      let two = longer later (omega only few) in
+      omega only (one, two)
+  | inr isnt ↦
+      let same : table ≡ suc later = grind only (isnt, first) in
+      subst (λ t. get_or lengths t 0 ≤ get_or lengths (suc later) 0) (sym same) (omega only)
+]
+
+pub enough : (end count table : ℕ) → count ≤ 8 → table < reached end count → get_or lengths table 0 ≤ end
+enough end zero table _ never = absurd (omega only never)
+enough end (suc count) table few there = elim (true_or_not (leb (get_or lengths count 0) end)) [
+  | inl is ↦
+      let long : get_or lengths count 0 ≤ end = grind only is in
+      let first : table < suc count = subst (λ b. table < cond b (suc count) (reached end count)) is there in
+      let up = rising table count first few in
+      omega only (long, up)
+  | inr isnt ↦
+      enough end count table (omega only few)
+        (subst (λ b. table < cond b (suc count) (reached end count)) isnt there)
+]
+
+pub all-reached : (end : ℕ) → 34 ≤ end → reached end 8 ≡ 8
+all-reached end long = grind only long
+
+-- ## Lists of numbers
+
+pub length-sums : (text : List ℕ) (end count : ℕ) → length (sums_to text end count) ≡ count
+length-sums text end zero = refl
+length-sums text end (suc count) =
+    length-more (sums_to text end count) (own text end count) ∙ ap suc (length-sums text end count)
+
+pub last-of : (list : List ℕ) (last : ℕ) → get_or (list ++ (last ∷ [])) (length list) 0 ≡ last
+last-of [] _ = refl
+last-of (_ ∷ rest) last = last-of rest last
+
+pub before-last : (list : List ℕ) (last at : ℕ) → at < length list
+    → get_or (list ++ (last ∷ [])) at 0 ≡ get_or list at 0
+before-last [] _ _ never = absurd (omega only never)
+before-last (_ ∷ _) _ zero _ = refl
+before-last (_ ∷ rest) last (suc at) few = before-last rest last at (omega only few)
+
+pub sum-at : (text : List ℕ) (end count table : ℕ) → table < count
+    → get_or (sums_to text end count) table 0 ≡ own text end table
+sum-at text end zero table never = absurd (omega only never)
+sum-at text end (suc count) table few = elim (true_or_not (ltb table count)) [
+  | inl is ↦
+      let before : table < count = grind only is in
+      let inside : table < length (sums_to text end count) = omega only (before, length-sums text end count) in
+      before-last (sums_to text end count) (own text end count) table inside ∙ sum-at text end count table before
+  | inr isnt ↦
+      let same : table ≡ count = grind only (isnt, few) in
+      let size : table ≡ length (sums_to text end count) = same ∙ sym (length-sums text end count) in
+      ap (λ t. get_or (sums_to text end count ++ (own text end count ∷ [])) t 0) size
+        ∙ last-of (sums_to text end count) (own text end count) ∙ ap (own text end) (sym same)
+]
+
+-- Where the numbers of a text lead is where the text leads.
+pub led-one : (text : List ℕ) (end count table : ℕ) → table < count
+    → place_by (get_or (sums_to text end count) table 0) (get_or (sums_to text end count) 2 0) table
+        ≡ place_of text end table
+led-one text end count table few =
+    let By = λ (one three : ℕ). place_by one three table in
+    let own-is = sum-at text end count table few in
+    ap (λ o. By o (get_or (sums_to text end count) 2 0)) own-is
+      ∙ elim (true_or_not (ltb table 5)) [
+        | inl is ↦ grind only is
+        | inr isnt ↦
+            let some : 2 < count = grind only (isnt, few) in
+            ap (By (own text end table)) (sum-at text end count 2 some)
+      ]
+
+pub led : (text : List ℕ) (end count table : ℕ) → table ≤ count
+    → places_by (sums_to text end count) table ≡ places_to text end table
+led text end count zero _ = refl
+led text end count (suc table) few =
+    pushed (led text end count table (omega only few)) (led-one text end count table (omega only few))
+
+pub by-inside : (sums : List ℕ) (count : ℕ) → count ≤ 8 → Inside (places_by sums count)
+by-inside sums zero _ = _
+by-inside sums (suc count) few =
+    inside-more (places_by sums count) (place_by (get_or sums count 0) (get_or sums 2 0) count)
+      (by-inside sums count (omega only few)) (omega only few)
+
+-- ## The same tokens somewhere else
+
+pub same-number : (count : ℕ) (one other : List ℕ) (start from base more : ℕ) → Same count one other start
+    → from + more ≤ count → number one from base more ≡ number other (start + from) base more
+same-number count one other start from base zero same few = refl
+same-number count one other start from base (suc more) same few =
+    let old = same-number count one other start from base more same (omega only few) in
+    let where-is : start + (from + more) ≡ start + from + more = omega only in
+    let token : get_or one (from + more) 0 ≡ get_or other (start + from + more) 0 =
+        same (from + more) (omega only few) ∙ ap (λ a. get_or other a 0) where-is in
+    ap (λ n. mod64 (mod64 (n * base) + symbol (get_or one (from + more) 0))) old
+      ∙ ap (λ t. mod64 (mod64 (number other (start + from) base more * base) + symbol t)) token
+
+pub same-own : (count : ℕ) (one other : List ℕ) (start table : ℕ) → Same count one other start
+    → get_or lengths table 0 ≤ count → own one count table ≡ own other (start + count) table
+same-own count one other start table same few =
+    let size = get_or lengths table 0 in
+    let base = get_or bases table 0 in
+    let from : start + (count - size) ≡ start + count - size = omega only few in
+    same-number count one other start (count - size) base size same (omega only few)
+      ∙ ap (λ f. number other f base size) from
+
+pub same-to : (count : ℕ) (one other : List ℕ) (start tables : ℕ) → Same count one other start
+    → ((table : ℕ) → table < tables → get_or lengths table 0 ≤ count)
+    → sums_to one count tables ≡ sums_to other (start + count) tables
+same-to count one other start zero same few = refl
+same-to count one other start (suc tables) same few =
+    pushed (same-to count one other start tables same (λ table there. few table (omega only there)))
+      (same-own count one other start tables same (few tables (omega only)))
+
+-- All of the text, or as much as any table goes back.
+pub same-sums : (count : ℕ) (one other : List ℕ) (start : ℕ) → Same count one other start
+    → (start ≡ 0) ⊎ (34 ≤ count) → sums_of one count ≡ sums_of other (start + count)
+same-sums count one other start same far =
+    let reach : reached count 8 ≡ reached (start + count) 8 = elim far [
+      | inl whole ↦
+          let end : count ≡ start + count = omega only whole in
+          ap (λ e. reached e 8) end
+      | inr long ↦ all-reached count long ∙ sym (all-reached (start + count) (omega only long))
+    ] in
+    same-to count one other start (reached count 8) same (λ table there. enough count 8 table (omega only) there)
+      ∙ ap (sums_to other (start + count)) reach
+
+-- ## One token more
+
+pub number-few : (text : List ℕ) (start base count : ℕ) → number text start base count < 18446744073709551616
+number-few text start base zero = omega only
+number-few text start base (suc count) = omega only
+
+pub mul-first : (value by : ℕ) → mod64 (mod64 value * by) ≡ mod64 (value * by)
+mul-first value by =
+    let m : ℕ = 18446744073709551616 in
+    mul-mod (value % m) by m ∙ ap (λ v. v * (by % m) % m) (mod-mod value m) ∙ sym (mul-mod value by m)
+
+-- The first token of a text apart from the rest.
+pub front : (text : List ℕ) (start base count : ℕ)
+    → number text start base (suc count)
+        ≡ mod64 (base ^ count * symbol (get_or text start 0) + number text (suc start) base count)
+front text start base zero =
+    let same : start + 0 ≡ start = omega only in
+    let token = symbol (get_or text start 0) in
+    let nothing : mod64 (0 * base) ≡ 0 = grind only in
+    let one : base ^ 0 * token + 0 ≡ 0 + token = grind only in
+    ap (λ a. mod64 (mod64 (0 * base) + symbol (get_or text a 0))) same ∙ ap (λ n. mod64 (n + token)) nothing
+      ∙ ap mod64 (sym one)
+front text start base (suc count) =
+    let token = symbol (get_or text start 0) in
+    let rest = number text (suc start) base count in
+    let last = symbol (get_or text (suc start + count) 0) in
+    let power = base ^ count in
+    let where-is : start + suc count ≡ suc start + count = omega only in
+    let apart : (power * token + rest) * base ≡ power * token * base + rest * base = grind only in
+    let moved : mod64 (number text start base (suc count) * base) ≡ mod64 (power * token * base + rest * base) =
+        ap (λ n. mod64 (n * base)) (front text start base count) ∙ mul-first (power * token + rest) base
+          ∙ ap mod64 apart in
+    let up : base ^ suc count * token ≡ power * token * base = grind only in
+    let sum : mod64 (mod64 (power * token * base + rest * base) + last)
+        ≡ mod64 (power * token * base + mod64 (mod64 (rest * base) + last)) = omega only in
+    ap (λ a. mod64 (mod64 (number text start base (suc count) * base) + symbol (get_or text a 0))) where-is
+      ∙ ap (λ n. mod64 (n + last)) moved
+      ∙ sum
+      ∙ ap (λ p. mod64 (p + mod64 (mod64 (rest * base) + last))) (sym up)
+
+pub power-is : (table : ℕ) → table < 8
+    → get_or powers table 0 ≡ mod64 (get_or bases table 0 ^ get_or lengths table 0)
+power-is zero _ = refl
+power-is (suc zero) _ = refl
+power-is (suc (suc zero)) _ = refl
+power-is (suc (suc (suc zero))) _ = refl
+power-is (suc (suc (suc (suc zero)))) _ = refl
+power-is (suc (suc (suc (suc (suc zero))))) _ = refl
+power-is (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+power-is (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+power-is (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) never = absurd (omega only never)
+
+-- The oldest token goes and a new one comes.
+pub rolled : (text : List ℕ) (end table : ℕ) → table < 8 → get_or lengths table 0 ≤ end
+    → own text (suc end) table
+        ≡ mod64
+            (mod64 (mod64 (own text end table * get_or bases table 0) + symbol (get_or text end 0))
+                + 18446744073709551616
+              - mod64 (symbol (get_or text (end - get_or lengths table 0) 0) * get_or powers table 0))
+rolled text end table few long =
+    let base = get_or bases table 0 in
+    let size = get_or lengths table 0 in
+    let start = end - size in
+    let token = symbol (get_or text start 0) in
+    let rest = number text (suc start) base size in
+    let all = base ^ size * token in
+    let from : suc end - size ≡ suc start = omega only long in
+    let to : start + size ≡ end = omega only long in
+    let one = front text start base size in
+    let with-new : number text start base (suc size)
+        ≡ mod64 (mod64 (own text end table * base) + symbol (get_or text end 0)) =
+        ap (λ a. mod64 (mod64 (own text end table * base) + symbol (get_or text a 0))) to in
+    let around : token * mod64 (base ^ size) ≡ mod64 (base ^ size) * token = grind only in
+    let gone : mod64 (token * get_or powers table 0) ≡ mod64 all =
+        ap (λ p. mod64 (token * p)) (power-is table few)
+          ∙ ap mod64 around
+          ∙ mul-first (base ^ size) token in
+    let small = number-few text (suc start) base size in
+    let taken : rest ≡ mod64 (mod64 (all + rest) + 18446744073709551616 - mod64 all) = omega only small in
+    ap (λ f. number text f base size) from
+      ∙ taken
+      ∙ ap (λ n. mod64 (n + 18446744073709551616 - mod64 all)) (sym one ∙ with-new)
+      ∙ ap (λ g. mod64 (mod64 (mod64 (own text end table * base) + symbol (get_or text end 0)) + 18446744073709551616 - g))
+          (sym gone)
+
+-- The same with the values that the code has for the parts.
+pub rolled-by : (text : List ℕ) (end table : ℕ) {old base new first power : ℕ} → table < 8
+    → get_or lengths table 0 ≤ end → own text end table ≡ old → get_or bases table 0 ≡ base
+    → symbol (get_or text end 0) ≡ new → symbol (get_or text (end - get_or lengths table 0) 0) ≡ first
+    → get_or powers table 0 ≡ power
+    → mod64 (mod64 (mod64 (old * base) + new) + 18446744073709551616 - mod64 (first * power))
+        ≡ own text (suc end) table
+rolled-by text end table {old} {base} {new} {first} {power} few long old-is base-is new-is first-is power-is =
+    let All = λ (o b n f p : ℕ).
+        mod64 (mod64 (mod64 (o * b) + n) + 18446744073709551616 - mod64 (f * p)) in
+    let own-old = own text end table in
+    let own-base = get_or bases table 0 in
+    let own-new = symbol (get_or text end 0) in
+    let own-first = symbol (get_or text (end - get_or lengths table 0) 0) in
+    ap (λ o. All o base new first power) (sym old-is) ∙ ap (λ b. All own-old b new first power) (sym base-is)
+      ∙ ap (λ n. All own-old own-base n first power) (sym new-is)
+      ∙ ap (λ f. All own-old own-base own-new f power) (sym first-is)
+      ∙ ap (All own-old own-base own-new own-first) (sym power-is) ∙ sym (rolled text end table few long)
+
+pub led-all : (text : List ℕ) (end : ℕ) {sums : List ℕ} → sums ≡ sums_of text end
+    → places_by sums (length sums) ≡ places_of text end
+led-all text end is =
+    let count = reached end 8 in
+    ap (λ s. places_by s (length s)) is ∙ ap (places_by (sums_of text end)) (length-sums text end count)
+      ∙ led text end count count (omega only)
+
+-- ## The end of a text
+
+pub drop-at : (list : List ℕ) (from at : ℕ) → get_or (drop from list) at 0 ≡ get_or list (from + at) 0
+drop-at list zero at =
+    let same : at ≡ 0 + at = omega only in
+    ap (λ a. get_or list a 0) same
+drop-at [] (suc from) zero = refl
+drop-at [] (suc from) (suc at) = refl
+drop-at (one ∷ rest) (suc from) at =
+    let same : suc (from + at) ≡ suc from + at = omega only in
+    drop-at rest from at ∙ ap (λ a. get_or (one ∷ rest) a 0) same
+
+pub drop-size : (list : List ℕ) (from : ℕ) → length (drop from list) ≡ length list - from
+drop-size list zero = omega only
+drop-size [] (suc from) = omega only
+drop-size (_ ∷ rest) (suc from) =
+    let one = drop-size rest from in
+    omega only one
+
+pub recent-sums : (text : List ℕ) → sums_of (recent text) (length (recent text)) ≡ sums_of text (length text)
+recent-sums text =
+    let start = length text - 34 in
+    let count = length (recent text) in
+    let size = drop-size text start in
+    let end : start + count ≡ length text = omega only size in
+    let far : (start ≡ 0) ⊎ (34 ≤ count) = elim (true_or_not (leb 34 count)) [
+      | inl is ↦ inr (grind only is)
+      | inr isnt ↦
+          let few : count < 34 = grind only isnt in
+          inl (omega only (few, size))
+    ] in
+    same-sums count (recent text) text start (λ at _. drop-at text start at) far ∙ ap (sums_of text) end
+
+pub longer-sums : (text : List ℕ) (token : ℕ) → sums_of text (length text) ≡ sums_of (text ++ (token ∷ [])) (length text)
+longer-sums text token =
+    let more = text ++ (token ∷ []) in
+    let count = length text in
+    let there : Same count text more 0 =
+        λ at few.
+          let same : at ≡ 0 + at = omega only in
+          sym (before-last text token at few) ∙ ap (λ a. get_or more a 0) same in
+    let end : 0 + count ≡ count = omega only in
+    same-sums count text more 0 there (inl refl) ∙ ap (sums_of more) end

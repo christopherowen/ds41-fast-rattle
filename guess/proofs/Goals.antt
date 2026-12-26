@@ -8,13 +8,16 @@ from Rattle.guess.crate.proofs.Rounds use
 from Rattle.guess.crate.proofs.Tables use
     all-empty, all-inside, chain-ends, chain-more, drop-end, drop-found, empties-right, entry-found, entry-is, in-range,
     is-own, late, length-less, length-more, length-put, longest-found, longest-less, or-found, place-found, reached-all,
-    right-at, right-less, right-put, right-set
+    or-nothing, pushed, right-at, right-less, right-put, right-set, true_or_not
+from Rattle.guess.crate.proofs.Numbers use
+    by-inside, enough, led-all, length-sums, longer-sums, recent-sums, rolled-by, sum-at
 from Rattle.guess.specs use
-    All_right, Right, add, added, aged, at_least, bases, best, chain, changed, compared, corrected, empty, entry_at,
-    first_empty, first_unused, is_weak, learned, lengths, less_from, less_used, longest, mix, mod64, next, nowhere,
-    number, older, one_aged, or_one, own, place_of, places_of, places_to, put, put_second, reached, recent, salts, says,
-    second_start, symbol, taught, taught_long, told, told_short, trusted, with_entries
-from Rattle.guess.types use Entry, Guess, Place
+    All_right, Fitting, Inside, Right, Same, add, added, aged, at_least, bases, best, certain, chain, changed, compared,
+    corrected, empty, entry_at, first_empty, first_unused, is_weak, learned, lengths, less_from, less_used, longest, mix,
+    mod64, next, nowhere, number, older, one_aged, or_one, own, places_by, places_of, powers, put, put_second, reached,
+    recent, salts, says, second_start, sums_of, sums_to, symbol, taught, taught_long, told, told_short, trusted,
+    with_entries
+from Rattle.guess.types use Entry, Guess, Learner, Place
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
@@ -41,53 +44,110 @@ number-loop-done-preserved it =
       it.wrapping_add-sum.ensures.value ∙ ap (λ n. mod64 (n + it.symbol.result)) multiplied
         ∙ ap (λ n. mod64 (mod64 (number text start base at * base) + n)) one ∙ ap (number text start base) next)
 
+pub further-loop-next-preserved : goal.further-loop-next-preserved-goal
+further-loop-next-preserved it =
+    let text = it.args.text.now in
+    let end = it.args.end in
+    let old = it.args.sums.now in
+    let next = it.loop-next.next in
+    let n = length next in
+    let table = it.len-table.result in
+    let few : n < 8 = omega only (it.len.ensures.value, it.if-len-lt8.is) in
+    let at : table ≡ n = it.len-table.ensures.value in
+    let length-is : get_or lengths n 0 ≡ it.element-value.value =
+        ap (λ t. get_or lengths t 0) (sym it.len-then-len-lt8.ensures.value)
+          ∙ or-found lengths it.len-then-len-lt8.result it.element-value.is in
+    let one-more : suc end ≡ end + 1 = omega only in
+    let own-is : it.if-table-len.sum ≡ own text (end + 1) n = elim it.if-table-len.branch [
+      | inl way ↦
+          let size = ap length it.requires.1 ∙ length-sums text end (reached end 8) in
+          let there : n < reached end 8 =
+              omega only (at, size, way.if-table-len.is, it.len-then-LENGTHS-end.ensures.value) in
+          let long = enough end 8 n (omega only) there in
+          let long-is : get_or lengths n 0 ≡ way.element-value-2.value =
+              ap (λ t. get_or lengths t 0) (sym at) ∙ or-found lengths table way.element-value-2.is in
+          let old-is : own text end n ≡ way.element-sums.value =
+              sym (sum-at text end (reached end 8) n there) ∙ ap (λ l. get_or l n 0) (sym it.requires.1)
+                ∙ ap (λ t. get_or old t 0) (sym at) ∙ or-found old table way.element-sums.is in
+          let base-is : get_or bases n 0 ≡ way.element-value-4.value =
+              ap (λ t. get_or bases t 0) (sym at) ∙ or-found bases table way.element-value-4.is in
+          let power-is : get_or powers n 0 ≡ way.element-value-3.value =
+              ap (λ t. get_or powers t 0) (sym at) ∙ or-found powers table way.element-value-3.is in
+          let new-is : symbol (get_or text end 0) ≡ it.symbol-new.result =
+              ap symbol (or-found text end it.element-text.is) ∙ sym it.symbol-new.ensures.value in
+          let first-is : symbol (get_or text (end - get_or lengths n 0) 0) ≡ way.symbol.result =
+              ap (λ l. symbol (get_or text (end - l) 0)) long-is
+                ∙ ap symbol (or-found text (end - way.element-value-2.value) way.element-text-2.is)
+                ∙ sym way.symbol.ensures.value in
+          let sum : way.wrapping_sub-sum.result
+              ≡ mod64
+                  (mod64 (mod64 (way.element-sums.value * way.element-value-4.value) + it.symbol-new.result)
+                      + 18446744073709551616
+                    - mod64 (way.symbol.result * way.element-value-3.value)) =
+              way.wrapping_sub-sum.ensures.value
+                ∙ ap (λ a. mod64 (a + 18446744073709551616 - way.wrapping_mul-old.result))
+                    (way.wrapping_add.ensures.value
+                      ∙ ap (λ m. mod64 (m + it.symbol-new.result)) way.wrapping_mul.ensures.value)
+                ∙ ap
+                    (λ g.
+                      mod64
+                        (mod64 (mod64 (way.element-sums.value * way.element-value-4.value) + it.symbol-new.result)
+                            + 18446744073709551616
+                          - g)) way.wrapping_mul-old.ensures.value in
+          way.sum-is ∙ sum ∙ rolled-by text end n few long old-is base-is new-is first-is power-is
+            ∙ ap (λ e. own text e n) one-more
+      | inr way ↦
+          let long-is : way.element-value-2.value ≡ get_or lengths n 0 =
+              sym (or-found lengths table way.element-value-2.is) ∙ ap (λ t. get_or lengths t 0) at in
+          let base-is : way.element-value-3.value ≡ get_or bases n 0 =
+              sym (or-found bases table way.element-value-3.is) ∙ ap (λ t. get_or bases t 0) at in
+          way.sum-is ∙ way.number-sum.ensures.value
+            ∙ ap (λ c. number text (end + 1 - c) way.element-value-3.value c) long-is
+            ∙ ap (λ b. number text (end + 1 - get_or lengths n 0) b (get_or lengths n 0)) base-is
+    ] in
+    let more : length it.borrow-push.new ≡ suc n = ap length it.push.ensures.value ∙ length-more next _ in
+    let on : leb (get_or lengths n 0) (end + 1) ≡ true = grind only (length-is, it.if-LENGTHS-end.is) in
+    (omega only (more, few),
+      it.push.ensures.value ∙ pushed it.loop-next.invariant.1 own-is ∙ ap (sums_to text (end + 1)) (sym more),
+      ap (reached (end + 1)) more ∙ ap (λ b. cond b (suc n) (reached (end + 1) n)) on ∙ sym more)
+
 -- ## Where a text leads
 
 pub places-loop-places-preserved : goal.places-loop-places-preserved-goal
 places-loop-places-preserved it =
-    let text = it.args.text.now in
-    let end = it.args.end in
+    let sums = it.args.sums.now in
     let places = it.loop-places.places in
     let n = length places in
     let table = it.len-table.result in
-    let few : n < 8 = omega only (it.len.ensures.value, it.if-len-lt8.is) in
-    let long : get_or lengths n 0 ≡ it.element-value-2.value =
-        ap (λ t. get_or lengths t 0) (sym it.len-table.ensures.value) ∙ or-found lengths table it.element-value-2.is in
-    let base : get_or bases n 0 ≡ it.element-value-3.value =
-        ap (λ t. get_or bases t 0) (sym it.len-table.ensures.value) ∙ or-found bases table it.element-value-3.is in
-    let salt : get_or salts n 0 ≡ it.element-value-4.value =
-        ap (λ t. get_or salts t 0) (sym it.len-table.ensures.value) ∙ or-found salts table it.element-value-4.is in
-    let first : get_or lengths n 0 ≡ it.element-value.value =
-        ap (λ t. get_or lengths t 0) (sym it.len-then-len-lt8.ensures.value)
-          ∙ or-found lengths it.len-then-len-lt8.result it.element-value.is in
-    let enough : get_or lengths n 0 ≤ end = omega only (first, it.if-LENGTHS-end.is) in
-    let own-is : it.number-own.result ≡ own text end n =
-        it.number-own.ensures.value ∙ ap (λ c. number text (end - c) it.element-value-3.value c) (sym long)
-          ∙ ap (λ b. number text (end - get_or lengths n 0) b (get_or lengths n 0)) (sym base) in
-    let All = λ (short : Bool) (one : ℕ). cond short one (bit_xor one (mod64 (own text end 2 * 0xd6e8feb86659fd93))) in
-    let all-is : it.if-table-lt5.all ≡ All (ltb n 5) (own text end n) =
-        elim it.if-table-lt5.branch [
-          | inl way ↦
-              let short : ltb n 5 ≡ true = grind only (way.if-table-lt5.is, it.len-table.ensures.value) in
-              way.all-is ∙ own-is ∙ ap (λ b. All b (own text end n)) (sym short)
-          | inr way ↦
-              let not-short : ltb n 5 ≡ false = grind only (way.if-table-lt5.is, it.len-table.ensures.value) in
-              let three : it.if-end.three ≡ own text end 2 = elim it.if-end.branch [
-                | inl by ↦
-                    by.three-is ∙ by.number-three.ensures.value
-                      ∙ ap (λ b. number text (end - 3) b 3) (sym (or-found bases 2 by.element-value.is))
-                | inr by ↦
-                    let much = late n (omega only (way.if-table-lt5.is, it.len-table.ensures.value)) few in
-                    absurd (omega only (by.if-end.is, much, enough))
-              ] in
-              way.all-is ∙ way.all.is ∙ ap (λ o. bit_xor o way.wrapping_mul.result) own-is
-                ∙ ap (bit_xor (own text end n))
-                    (way.wrapping_mul.ensures.value ∙ ap (λ t. mod64 (t * 0xd6e8feb86659fd93)) three)
-                ∙ ap (λ b. All b (own text end n)) (sym not-short)
-        ] in
-    let mixed-is : it.mix-mixed.result ≡ mix (bit_xor (All (ltb n 5) (own text end n)) (get_or salts n 0)) =
-        it.mix-mixed.ensures.value ∙ ap (λ a. mix (bit_xor a it.element-value-4.value)) all-is
-          ∙ ap (λ s. mix (bit_xor (All (ltb n 5) (own text end n)) s)) (sym salt) in
+    let at : table ≡ n = it.len-table.ensures.value in
+    let few : n < length sums =
+        omega only (it.len-2.ensures.value, it.len-3.ensures.value, it.loop-places-test.is) in
+    let salt : get_or salts n 0 ≡ it.element-value.value =
+        ap (λ t. get_or salts t 0) (sym at) ∙ or-found salts table it.element-value.is in
+    let Own = λ (value : ℕ) (is : get_elem? sums table ≡ Some value).
+        sym (or-found sums table is) ∙ ap (λ t. get_or sums t 0) at in
+    let one = get_or sums n 0 in
+    let three = get_or sums 2 0 in
+    let All = λ (short : Bool) (one three : ℕ). cond short one (bit_xor one (mod64 (three * 0xd6e8feb86659fd93))) in
+    let three-is : it.if-len.three ≡ three = elim it.if-len.branch [
+      | inl way ↦ way.three-is ∙ sym (or-found sums 2 way.element-sums.is)
+      | inr way ↦ way.three-is ∙ sym (or-nothing sums 2 (omega only (way.if-len.is, it.len.ensures.value)))
+    ] in
+    let all-is : it.if-table-lt5.all ≡ All (ltb n 5) one three = elim it.if-table-lt5.branch [
+      | inl way ↦
+          let short : ltb n 5 ≡ true = grind only (way.if-table-lt5.is, at) in
+          way.all-is ∙ Own way.element-sums.value way.element-sums.is ∙ ap (λ b. All b one three) (sym short)
+      | inr way ↦
+          let not-short : ltb n 5 ≡ false = grind only (way.if-table-lt5.is, at) in
+          way.all-is ∙ way.all.is
+            ∙ ap (λ o. bit_xor o way.wrapping_mul.result) (Own way.element-sums.value way.element-sums.is)
+            ∙ ap (bit_xor one)
+                (way.wrapping_mul.ensures.value ∙ ap (λ t. mod64 (t * 0xd6e8feb86659fd93)) three-is)
+            ∙ ap (λ b. All b one three) (sym not-short)
+    ] in
+    let mixed-is : it.mix-mixed.result ≡ mix (bit_xor (All (ltb n 5) one three) (get_or salts n 0)) =
+        it.mix-mixed.ensures.value ∙ ap (λ a. mix (bit_xor a it.element-value.value)) all-is
+          ∙ ap (λ s. mix (bit_xor (All (ltb n 5) one three) s)) (sym salt) in
     let tag-is : it.if-tag-eq0.value ≡ or_one (it.mix-mixed.result / 65536 % 65536) =
         elim it.if-tag-eq0.branch [
           | inl way ↦ grind only (way.value-is, way.if-tag-eq0.is, it.tag.is)
@@ -95,15 +155,18 @@ places-loop-places-preserved it =
         ] in
     let Made : ℕ → ℕ → ℕ → Place = λ t tag mixed. record { at = t * 32768 + mixed % 32768; tag = tag; } in
     let place-is =
-        ap (λ t. Made t it.if-tag-eq0.value it.mix-mixed.result) it.len-table.ensures.value
+        ap (λ t. Made t it.if-tag-eq0.value it.mix-mixed.result) at
           ∙ ap (λ g. Made n g it.mix-mixed.result) tag-is
           ∙ ap (λ m. Made n (or_one (m / 65536 % 65536)) m) mixed-is in
     let more : length it.borrow-push.new ≡ suc n = ap length it.push.ensures.value ∙ length-more places _ in
-    let on : leb (get_or lengths n 0) end ≡ true = grind only enough in
     (omega only (more, few),
-      it.push.ensures.value ∙ ap (λ l. l ++ [ Made table it.if-tag-eq0.value it.mix-mixed.result ]) it.loop-places.invariant.1
-        ∙ ap (λ p. places_to text end n ++ [ p ]) place-is ∙ ap (places_to text end) (sym more),
-      ap (reached end) more ∙ ap (λ b. cond b (suc n) (reached end n)) on ∙ sym more)
+      it.push.ensures.value ∙ pushed it.loop-places.invariant.1 place-is ∙ ap (places_by sums) (sym more))
+
+pub places-returns-clause-inside : goal.places-returns-clause-inside-goal
+places-returns-clause-inside it =
+    let places = it.loop-places.places in
+    let few : length places ≤ 8 = omega only (it.loop-places.invariant.0, it.requires) in
+    (subst Inside (sym it.loop-places.invariant.1) (by-inside it.args.sums.now (length places) few), few)
 
 -- ## Nothing is known yet
 
@@ -547,14 +610,10 @@ pub impl-Guess-teach-returns-clause-is : goal.impl-Guess-teach-returns-clause-is
 impl-Guess-teach-returns-clause-is it =
     let old = it.args.self.old in
     let now = it.args.self.new in
-    let text = it.args.text.now in
-    let places = it.as_slice-places.result.now in
-    let token = it.element-text.value in
+    let places = it.args.places.now in
+    let token = it.args.token in
     let known = it.after-match-best.known in
     let before = it.after-match-longest.self in
-    let places-are : places ≡ places_of text it.args.at =
-        it.as_slice-places.ensures.value ∙ it.places-places.ensures.value in
-    let token-is : token ≡ get_or text it.args.at 0 = sym (or-found text it.args.at it.element-text.is) in
     let known-is : known ≡ says token (best old.entries old.trust places) = elim it.after-match-best.branch [
       | inl way ↦
           way.known-is ∙ way.known.is ∙ ap (says token) (sym (sym it.best.ensures.is ∙ way.in-Some.is))
@@ -584,7 +643,7 @@ impl-Guess-teach-returns-clause-is it =
               | inr by ↦ inl (by.if-not-known.is, by.end-self ∙ way.self-is)
             ])
     ] in
-    done ∙ ap (λ p. taught old p token) places-are ∙ ap (taught old (places_of text it.args.at)) token-is
+    done
 
 -- ## Entries grow old
 
@@ -615,24 +674,13 @@ impl-Guess-age-loop-left-preserved it =
       ap (λ g. aged g left) now-is ∙ ap (aged guess) (sym one) ∙ it.loop-left.invariant.1,
       subst Right (sym now-is) (right-aged guess it.loop-left.invariant.2))
 
-pub impl-Guess-learn-loop-at-preserved : goal.impl-Guess-learn-loop-at-preserved-goal
-impl-Guess-learn-loop-at-preserved it =
+-- ## The end of a text
+
+pub tail-loop-at-preserved : goal.tail-loop-at-preserved-goal
+tail-loop-at-preserved it =
     let text = it.args.text.now in
     let at = it.loop-at.at in
-    let next : it.at.result ≡ suc at = omega only it.at.is in
-    let inside : at < length text = omega only (it.loop-at-test.is, it.len.ensures.value) in
-    (ap (λ a. learned it.borrow-age.new text a (length text - a)) next
-        ∙ ap (λ g. learned g text (suc at) (length text - suc at))
-            (it.age.ensures.is ∙ ap (λ g. aged g 4) it.teach.ensures.is)
-        ∙ sym (learned-next it.loop-at.self text at inside) ∙ it.loop-at.invariant.0, it.age.ensures.right)
-
--- ## Drafts
-
-pub impl-Guess-drafts-loop-at-preserved : goal.impl-Guess-drafts-loop-at-preserved-goal
-impl-Guess-drafts-loop-at-preserved it =
-    let text = it.args.text.now in
-    let at = it.loop-at.at in
-    let before = it.loop-at.recent in
+    let before = it.loop-at.last in
     let token = it.element-text.value in
     let next : it.at.result ≡ suc at = omega only it.at.is in
     (omega only (next, it.loop-at-test.is, it.len-2.ensures.value),
@@ -641,29 +689,131 @@ impl-Guess-drafts-loop-at-preserved it =
         ∙ append_assoc before [ token ] (drop (suc at) text)
         ∙ ap (λ l. before ++ l) (sym (drop-found text at it.element-text.is)) ∙ it.loop-at.invariant.1)
 
-pub impl-Guess-drafts-loop-drafts-preserved : goal.impl-Guess-drafts-loop-drafts-preserved-goal
-impl-Guess-drafts-loop-drafts-preserved it =
-    let guess = it.args.self.now in
+pub impl-Learner-knows-loop-at-preserved : goal.impl-Learner-knows-loop-at-preserved-goal
+impl-Learner-knows-loop-at-preserved it =
+    let last = it.args.self.now.last in
+    let text = it.args.text.now in
+    let start = it.args.end - it.if-end-lt34.count in
+    let done = it.loop-at.at in
+    let next : it.at.result ≡ suc done = omega only it.at.is in
+    let one : get_or last done 0 ≡ get_or text (start + done) 0 =
+        or-found last done (ap (λ l. get_elem? l done) (sym it.deref.ensures.value) ∙ it.element-value.is)
+          ∙ it.if-deref-text.is ∙ sym (or-found text (start + done) it.element-text.is) in
+    (omega only (next, it.loop-at-test.is),
+      λ at few. elim (true_or_not (ltb at done)) [
+        | inl is ↦
+            let before : at < done = grind only is in
+            it.loop-at.invariant.1 at before
+        | inr isnt ↦
+            let same : at ≡ done = grind only (isnt, few, next) in
+            subst (λ a. get_or last a 0 ≡ get_or text (start + a) 0) (sym same) one
+      ])
+
+-- ## What the tables learn
+
+pub impl-Learner-learn-loop-at-preserved : goal.impl-Learner-learn-loop-at-preserved-goal
+impl-Learner-learn-loop-at-preserved it =
+    let text = it.args.text.now in
+    let at = it.loop-at.at in
+    let guess = it.loop-at.self-guess in
+    let next : it.at.result ≡ suc at = omega only it.at.is in
+    let one-more : at + 1 ≡ it.at.result = omega only next in
+    let inside : at < length text = omega only (it.loop-at-test.is, it.len-2.ensures.value) in
+    let sums-are : it.as_slice.result.now ≡ sums_of text at =
+        it.as_slice.ensures.value ∙ it.loop-at.invariant.1 in
+    let places-are : it.as_slice-2.result.now ≡ places_of text at =
+        it.as_slice-2.ensures.value ∙ it.places.ensures.is ∙ led-all text at sums-are in
+    let token-is : it.element-text.value ≡ get_or text at 0 = sym (or-found text at it.element-text.is) in
+    let taught-is : it.borrow-teach.new ≡ taught guess (places_of text at) (get_or text at 0) =
+        it.teach.ensures.is ∙ ap (λ p. taught guess p it.element-text.value) places-are
+          ∙ ap (taught guess (places_of text at)) token-is in
+    (omega only (next, inside), it.further-sums.ensures.value ∙ ap (sums_of text) one-more,
+      ap (λ a. learned it.borrow-age.new text a (length text - a)) next
+        ∙ ap (λ g. learned g text (suc at) (length text - suc at))
+            (it.age.ensures.is ∙ ap (λ g. aged g 4) taught-is)
+        ∙ sym (learned-next guess text at inside) ∙ it.loop-at.invariant.2,
+      it.age.ensures.right)
+
+pub impl-Learner-learn-returns-clause-right : goal.impl-Learner-learn-returns-clause-right-goal
+impl-Learner-learn-returns-clause-right it =
+    let text = it.args.text.now in
+    let end : it.loop-at.at ≡ length text =
+        omega only (it.loop-at-test.is, it.len-2.ensures.value, it.loop-at.invariant.0) in
+    let last-is = it.tail-last.ensures.value in
+    subst Fitting (sym it.end-self)
+      (it.loop-at.invariant.3,
+        it.loop-at.invariant.1 ∙ ap (sums_of text) end ∙ sym (recent-sums text)
+          ∙ ap (λ l. sums_of l (length l)) (sym last-is))
+
+pub impl-Learner-learn-returns-clause-is : goal.impl-Learner-learn-returns-clause-is-goal
+impl-Learner-learn-returns-clause-is it =
+    let text = it.args.text.now in
+    let old = it.args.self.old in
+    let from = it.args.from in
+    let guess = it.loop-at.self-guess in
+    let end : it.loop-at.at ≡ length text =
+        omega only (it.loop-at-test.is, it.len-2.ensures.value, it.loop-at.invariant.0) in
+    let nothing : length text - it.loop-at.at ≡ 0 = omega only end in
+    let guess-is : guess ≡ learned old.guess text from (length text - from) =
+        sym (ap (learned guess text it.loop-at.at) nothing) ∙ it.loop-at.invariant.2 in
+    let some : leb (length text) from ≡ false = grind only (it.if-len-from.is, it.len.ensures.value) in
+    let Made : Guess → List ℕ → List ℕ → Learner = λ g l s. record { guess = g; last = l; sums = s; } in
+    let all : Learner =
+        Made (learned old.guess text from (length text - from)) (recent text) (sums_of text (length text)) in
+    it.end-self ∙ ap (λ g. Made g it.tail-last.result it.loop-at.sums) guess-is
+      ∙ ap (λ l. Made (learned old.guess text from (length text - from)) l it.loop-at.sums) it.tail-last.ensures.value
+      ∙ ap (Made (learned old.guess text from (length text - from)) (recent text))
+          (it.loop-at.invariant.1 ∙ ap (sums_of text) end)
+      ∙ sym (ap (λ b. cond b old all) some)
+
+-- ## Drafts
+
+pub impl-Learner-drafts-further-sums-requires : goal.impl-Learner-drafts-further-sums-requires-goal
+impl-Learner-drafts-further-sums-requires it =
+    let before = it.loop-drafts.recent in
+    let token = it.in-Some.field-0 in
+    let text-is : it.as_slice-5.result.now ≡ before ++ [ token ] = it.as_slice-5.ensures.value ∙ it.push.ensures.value in
+    let size = ap length text-is ∙ length-more before token in
+    (omega only (size, it.len-length.ensures.value),
+      it.as_slice-4.ensures.value ∙ it.loop-drafts.invariant.1 ∙ longer-sums before token
+        ∙ ap (λ t. sums_of t (length before)) (sym text-is)
+        ∙ ap (sums_of it.as_slice-5.result.now) (sym it.len-length.ensures.value))
+
+pub impl-Learner-drafts-loop-drafts-preserved : goal.impl-Learner-drafts-loop-drafts-preserved-goal
+impl-Learner-drafts-loop-drafts-preserved it =
+    let guess = it.args.self.now.guess in
     let old = it.loop-drafts.drafts in
     let before = it.loop-drafts.recent in
     let token = it.in-Some.field-0 in
     let end = it.if-most-lt8.end in
+    let places-are : it.as_slice-3.result.now ≡ places_of before (length before) =
+        it.as_slice-3.ensures.value ∙ it.places.ensures.is
+          ∙ led-all before (length before) (it.as_slice-2.ensures.value ∙ it.loop-drafts.invariant.1) in
     let some : next guess before ≡ Some token =
-        ap (next guess) (sym it.as_slice.ensures.value) ∙ sym it.next-token.ensures.value ∙ it.in-Some.is in
-    let more : length it.borrow-push-3.new ≡ suc (length old) =
-        ap length it.push-3.ensures.value ∙ length-more old token in
-    let few : length old < end = omega only (it.loop-drafts-test.is, it.len-3.ensures.value) in
+        ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym it.next-token.ensures.value
+          ∙ it.in-Some.is in
+    let text-is : it.as_slice-5.result.now ≡ it.borrow-push.new = it.as_slice-5.ensures.value in
+    let longer : length it.borrow-push.new ≡ suc (length before) =
+        ap length it.push.ensures.value ∙ length-more before token in
+    let at-end : it.len-length.result + 1 ≡ length it.borrow-push.new =
+        omega only (longer, it.len-length.ensures.value) in
+    let more : length it.borrow-push-2.new ≡ suc (length old) =
+        ap length it.push-2.ensures.value ∙ length-more old token in
+    let few : length old < end = omega only (it.loop-drafts-test.is, it.len-2.ensures.value) in
     let one : suc (end - suc (length old)) ≡ end - length old = omega only few in
     (omega only (more, few),
-      ap (λ l. l ++ chain guess it.borrow-push-2.new (end - length it.borrow-push-3.new)) it.push-3.ensures.value
-        ∙ ap (λ r. (old ++ [ token ]) ++ chain guess r (end - length it.borrow-push-3.new)) it.push-2.ensures.value
+      it.further-sums.ensures.value ∙ ap (λ t. sums_of t (it.len-length.result + 1)) text-is
+        ∙ ap (sums_of it.borrow-push.new) at-end,
+      omega only (longer, more, it.loop-drafts.invariant.2),
+      ap (λ l. l ++ chain guess it.borrow-push.new (end - length it.borrow-push-2.new)) it.push-2.ensures.value
+        ∙ ap (λ r. (old ++ [ token ]) ++ chain guess r (end - length it.borrow-push-2.new)) it.push.ensures.value
         ∙ ap (λ n. (old ++ [ token ]) ++ chain guess (before ++ [ token ]) (end - n)) more
         ∙ sym (chain-more guess old before (end - suc (length old)) some)
-        ∙ ap (λ n. old ++ chain guess before n) one ∙ it.loop-drafts.invariant.1)
+        ∙ ap (λ n. old ++ chain guess before n) one ∙ it.loop-drafts.invariant.3)
 
-pub impl-Guess-drafts-returns-clause-is : goal.impl-Guess-drafts-returns-clause-is-goal
-impl-Guess-drafts-returns-clause-is it =
-    let guess = it.args.self.now in
+pub impl-Learner-drafts-returns-clause-is : goal.impl-Learner-drafts-returns-clause-is-goal
+impl-Learner-drafts-returns-clause-is it =
+    let guess = it.args.self.now.guess in
     let text = it.args.text.now in
     let list = it.loop-drafts.drafts in
     let before = it.loop-drafts.recent in
@@ -674,20 +824,24 @@ impl-Guess-drafts-returns-clause-is it =
     ] in
     let over : list ++ chain guess before (end - length list) ≡ list = elim it.after-loop-drafts.branch [
       | inl way ↦
+          let places-are : way.as_slice-3.result.now ≡ places_of before (length before) =
+              way.as_slice-3.ensures.value ∙ way.places.ensures.is
+                ∙ led-all before (length before) (way.as_slice-2.ensures.value ∙ it.loop-drafts.invariant.1) in
           chain-ends guess list before (end - length list)
-            (ap (next guess) (sym way.as_slice.ensures.value) ∙ sym way.next-token.ensures.value ∙ way.in-None.is)
+            (ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym way.next-token.ensures.value
+              ∙ way.in-None.is)
       | inr way ↦
-          let none : end - length list ≡ 0 = omega only (way.loop-drafts-test.is, it.len-3.ensures.value) in
+          let none : end - length list ≡ 0 = omega only (way.loop-drafts-test.is, it.len-2.ensures.value) in
           ap (λ n. list ++ chain guess before n) none ∙ append-nil list
     ] in
     let list-is : list ≡ chain guess (recent text) (cond (ltb it.args.most 8) it.args.most 8) =
-        sym over ∙ it.loop-drafts.invariant.1 ∙ ap (chain guess (recent text)) end-is in
+        sym over ∙ it.loop-drafts.invariant.3 ∙ ap (chain guess (recent text)) end-is in
     let enough : it.if-len-lt4.value ≡ at_least list = elim it.if-len-lt4.branch [
       | inl way ↦
-          let on : ltb (length list) 4 ≡ true = grind only (way.if-len-lt4.is, it.len-4.ensures.value) in
+          let on : ltb (length list) 4 ≡ true = grind only (way.if-len-lt4.is, it.len-3.ensures.value) in
           way.value-is ∙ way.new.ensures.value ∙ ap (λ b. cond b [] list) (sym on)
       | inr way ↦
-          let off : ltb (length list) 4 ≡ false = grind only (way.if-len-lt4.is, it.len-4.ensures.value) in
+          let off : ltb (length list) 4 ≡ false = grind only (way.if-len-lt4.is, it.len-3.ensures.value) in
           way.value-is ∙ ap (λ b. cond b [] list) (sym off)
     ] in
     enough ∙ ap at_least list-is

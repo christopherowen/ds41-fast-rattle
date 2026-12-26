@@ -10,17 +10,17 @@ text[end - count + done]
 =>
 text[end - done - 1]
 ----
-let three = if 3 <= end { number(text, end, 3, BASES[2]) } else { 0 };
+let three = if 2 < sums.len() { sums[2] } else { 0 };
 =>
-let three = if 3 <= end { number(text, end, 2, BASES[2]) } else { 0 };
+let three = if 2 < sums.len() { sums[1] } else { 0 };
 ----
-LENGTHS[places.len()] <= end {
+LENGTHS[sums.len()] <= end {
 =>
-LENGTHS[places.len()] < end {
+LENGTHS[sums.len()] < end {
 ----
-let all = if table < 5 { own } else { own ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+if table < 5 { sums[table] } else { sums[table] ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
 =>
-let all = if table < 5 { own } else { own ^ 5_u64.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+if table < 5 { sums[table] } else { sums[table] ^ 5_u64.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
 ----
 tag: if tag == 0 { 1 } else { tag } });
 =>
@@ -83,10 +83,10 @@ if self.next + 1 < ENTRIES { self.next + 1 } else { 0 }
 =>
 if self.next + 1 < ENTRIES { self.next + 1 } else { 1 }
 ----
-            self.age();
+            self.guess.age();
 =>
-            self.age();
-            self.age();
+            self.guess.age();
+            self.guess.age();
 ----
             if 3 <= table && entry.sure == 7 && 0 < entry.used {
 =>
@@ -111,3 +111,63 @@ text.len() - LONGEST + 1 };
 if trust < 15 { trust + 1 } else { 15 }
 =>
 if 0 < trust { trust - 1 } else { 0 }
+----
+LENGTHS[next.len()] <= end + 1 {
+=>
+LENGTHS[next.len()] <= end {
+----
+let old = symbol(text[end - LENGTHS[table]])
+=>
+let old = symbol(text[end - LENGTHS[table] + 1])
+----
+.wrapping_mul(POWERS[table]);
+=>
+.wrapping_mul(BASES[table]);
+----
+.wrapping_add(new).wrapping_sub(old)
+=>
+.wrapping_add(new).wrapping_sub(0_u64.wrapping_mul(old))
+----
+sums[table].wrapping_mul(BASES[table]).wrapping_add(new)
+=>
+sums[table].wrapping_mul(POWERS[table]).wrapping_add(new)
+----
+number(text, end + 1, LENGTHS[table], BASES[table])
+=>
+number(text, end, LENGTHS[table], BASES[table])
+----
+if self.last.len() != count {
+            return false;
+=>
+if self.last.len() != count {
+            return true;
+----
+if self.last[at] != text[end - count + at] {
+=>
+if self.last[at] != text[end - count] {
+----
+        let mut at = 0;
+        while at < count {
+=>
+        let mut at = if 0 < count { 1 } else { 0 };
+        while at < count {
+----
+        let mut sums = self.begin(text, from);
+=>
+        let mut sums = self.begin(text, text.len());
+----
+            sums = further(sums.as_slice(), text, at);
+=>
+            sums = further(self.sums.as_slice(), text, at);
+----
+        self.sums = sums;
+=>
+        self.sums = self.begin(text, from);
+----
+        let mut sums = self.begin(recent.as_slice(), recent.len());
+=>
+        let mut sums = self.begin(text, 0);
+----
+            sums = further(sums.as_slice(), recent.as_slice(), length);
+=>
+            sums = further(sums.as_slice(), recent.as_slice(), length - 1);

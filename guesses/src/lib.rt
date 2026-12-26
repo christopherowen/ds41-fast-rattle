@@ -35,7 +35,7 @@ use copies::Copy;
 use drafts::plan as shared;
 use drafts::{cut, deepest, Cut, Limits, Request, Source};
 use earns::Earned;
-use guess::Guess as Tables;
+use guess::Learner as Tables;
 use limbs::{Choice, Question, Side, Terms};
 use misses::{Guess, Miss};
 use orders::{message, Answer, Drafting, Likely, Order, Sample, SLOTS};

@@ -6,7 +6,7 @@
 
 #![targets("x86_64-linux")]
 
-use guess::Guess;
+use guess::Learner;
 use std::io;
 use std::vec::Vec;
 
@@ -19,7 +19,7 @@ fn main() -> u8 {
     let mut at = 0;
     while at < input.len() / 4 {
         let (prompt, all, most) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
-        let (mut text, mut guess) = (Vec::new(), Guess::new());
+        let (mut text, mut guess) = (Vec::new(), Learner::new());
         while text.len() < all as usize && at < input.len() / 4 {
             text.push(next(&input, &mut at));
             if prompt as usize <= text.len() {

@@ -275,6 +275,12 @@ waits for it. The answer goes to `drafts` with `Request::tell`. Where no copy is
 place of the drafter's, and the source is `Table`. Each counts as 99 of 100 likely, like a copy for one or two requests.
 What becomes of them changes neither the score of the drafter nor that of the copies.
 
+What a text leads to in the eight tables depends on a number for its last 1, 2, 3, 5, 8, 13, 21 and 34 tokens. The original
+computes all eight anew for each place of a text, from 87 tokens. `Learner` gets those of the next place from the ones
+before: each loses its oldest token and gets the new one. The proof says that they are the numbers of the original's formula
+(`further`). From pass to pass it keeps them with the last 34 tokens, and compares these first. So a new prompt, which takes up
+to 8,192 places in a pass while the GPUs wait, needs a few steps for each table and place.
+
 ## What the planners read
 
 These are all numbers that the packages for drafts take from the GPU. A float comes as its bits. "None" is

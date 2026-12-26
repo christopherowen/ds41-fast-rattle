@@ -2,7 +2,7 @@
 -- ds41-fast, modulo 2^64.
 
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.guess.types use Entry, Guess, Place
+from Rattle.guess.types use Entry, Guess, Learner, Place
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, replicate, set
@@ -56,23 +56,24 @@ abbrev pub own : (text : List ℕ) → (end table : ℕ) → ℕ
 own text end table =
     number text (end - get_or lengths table 0) (get_or bases table 0) (get_or lengths table 0)
 
-abbrev pub mixed : (text : List ℕ) → (end table : ℕ) → ℕ
-mixed text end table =
+abbrev pub mixed : (own three table : ℕ) → ℕ
+mixed own three table =
     mix
-      (bit_xor
-        (cond (ltb table 5) (own text end table)
-          (bit_xor (own text end table) (mod64 (own text end 2 * 0xd6e8feb86659fd93))))
-        (get_or salts table 0))
+      (bit_xor (cond (ltb table 5) own (bit_xor own (mod64 (three * 0xd6e8feb86659fd93)))) (get_or salts table 0))
 
 abbrev pub or_one : ℕ → ℕ
 or_one tag = cond (eqb tag 0) 1 tag
 
-abbrev pub place_of : (text : List ℕ) → (end table : ℕ) → Place
-place_of text end table =
+-- Where a text leads to, from its number in a table and that of its last three tokens.
+abbrev pub place_by : (own three table : ℕ) → Place
+place_by own three table =
     record {
-      at = table * 32768 + mixed text end table % 32768;
-      tag = or_one (mixed text end table / 65536 % 65536);
+      at = table * 32768 + mixed own three table % 32768;
+      tag = or_one (mixed own three table / 65536 % 65536);
     }
+
+abbrev pub place_of : (text : List ℕ) → (end table : ℕ) → Place
+place_of text end table = place_by (own text end table) (own text end 2) table
 
 -- As many tables as have enough tokens before `end`.
 abbrev pub reached : (end count : ℕ) → ℕ
@@ -85,6 +86,25 @@ places_to text end (suc count) = places_to text end count ++ (place_of text end 
 
 abbrev pub places_of : (text : List ℕ) → (end : ℕ) → List Place
 places_of text end = places_to text end (reached end 8)
+
+-- The same from the numbers alone. If there are fewer than three, no table asks for the one of three tokens.
+abbrev pub sums_to : (text : List ℕ) → (end count : ℕ) → List ℕ
+sums_to text end zero = []
+sums_to text end (suc count) = sums_to text end count ++ (own text end count ∷ [])
+
+abbrev pub sums_of : (text : List ℕ) → (end : ℕ) → List ℕ
+sums_of text end = sums_to text end (reached end 8)
+
+abbrev pub places_by : (sums : List ℕ) → (count : ℕ) → List Place
+places_by sums zero = []
+places_by sums (suc count) = places_by sums count ++ (place_by (get_or sums count 0) (get_or sums 2 0) count ∷ [])
+
+-- What the oldest token of a table's text counts for: the base to the power of the length.
+abbrev pub powers : List ℕ
+powers = [
+  0x9e3779b97f4a7c15, 0x92cb1c7477ac7fb1, 0x2a4677098adbe1d3, 0xb46b0a7e657bf3c3, 0xec1c0bc987175a81,
+  0xaddcf94533c295cb, 0xcb57ffed18bd1113, 0x7e34b932d69f9709
+]
 
 abbrev pub Inside : List Place → Type 0
 Inside [] = ⊤
@@ -315,3 +335,25 @@ at_least list = cond (ltb (length list) 4) [] list
 
 abbrev pub drafts : Guess → (text : List ℕ) → (most : ℕ) → List ℕ
 drafts guess text most = at_least (chain guess (recent text) (cond (ltb most 8) most 8))
+
+-- ## From pass to pass
+
+-- The first tokens of one text are those of the other one from `start` on.
+abbrev pub Same : (count : ℕ) → (one other : List ℕ) → (start : ℕ) → Type 0
+Same count one other start = (at : ℕ) → at < count → get_or one at 0 ≡ get_or other (start + at) 0
+
+abbrev pub nobody : Learner
+nobody = record { guess = nothing_known; last = []; sums = []; }
+
+abbrev pub Fitting : Learner → Type 0
+Fitting learner = Right learner.guess × (learner.sums ≡ sums_of learner.last (length learner.last))
+
+-- After all tokens from `from` on.
+abbrev pub further_on : Learner → (text : List ℕ) → (from : ℕ) → Learner
+further_on learner text from =
+    cond (leb (length text) from) learner
+      (record {
+        guess = learned learner.guess text from (length text - from);
+        last = recent text;
+        sums = sums_of text (length text);
+      })

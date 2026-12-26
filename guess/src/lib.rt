@@ -13,8 +13,9 @@ use std::vec::Vec;
 
 ghost {
     from Rattle.guess.specs use
-        Inside, Right, add, aged, best, changed, compared, drafts, entry_at, first_empty, first_unused, is_weak,
-        learned, longest, mix, next, nothing_known, number, places_of, symbol, taught, taught_long, told, trusted
+        Inside, Fitting, Right, add, aged, best, certain, changed, compared, drafts, entry_at, first_empty, first_unused,
+        further_on, is_weak, longest, mix, nobody, nothing_known, number, places_by, recent, sums_of, symbol, taught,
+        taught_long, told, trusted
 };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_or, length };
@@ -39,6 +40,17 @@ const BASES: [u64; 8] = [
     0xE703_7ED1_A0B4_28DB,
     0x8EBC_6AF0_9C88_C6E3,
     0x5899_65CC_7537_4CC3,
+];
+/// `kPolyBase` to the power of its length, modulo 2^64: what the oldest token of a table's text counts for.
+const POWERS: [u64; 8] = [
+    0x9E37_79B9_7F4A_7C15,
+    0x92CB_1C74_77AC_7FB1,
+    0x2A46_7709_8ADB_E1D3,
+    0xB46B_0A7E_657B_F3C3,
+    0xEC1C_0BC9_8717_5A81,
+    0xADDC_F945_33C2_95CB,
+    0xCB57_FFED_18BD_1113,
+    0x7E34_B932_D69F_9709,
 ];
 const SALTS: [u64; 8] = [
     0x243F_6A88_85A3_08D3,
@@ -72,9 +84,9 @@ struct Place {
     tag: u16,
 }
 
-/// `TageRasPredictor`, for one request.
+/// The tables of `TageRasPredictor`, for one request.
 #[derive(Drop)]
-pub struct Guess {
+struct Guess {
     entries: Vec<Entry>,
     /// `use_alt_on_na_`: above 8 if new entries were wrong more often than what a shorter text says.
     trust: u32,
@@ -115,19 +127,56 @@ fn number(text: &[u32], end: usize, count: usize, base: u64) -> u64
     sum
 }
 
-/// `compute_idx_tag`: where the text before `end` leads to, in each table that it is long enough for.
+/// The numbers of the last tokens before `end`, for each table that has enough of them.
 #[total]
-fn places(text: &[u32], end: usize) -> Vec<Place>
+fn sums(text: &[u32], end: usize) -> Vec<u64>
     requires { end ≤ length text.now }
-    ensures { result ≡ places_of text.now end }
+    ensures { result ≡ sums_of text.now end }
 {
-    let mut places = Vec::new();
-    let three = if 3 <= end { number(text, end, 3, BASES[2]) } else { 0 };
-    while places.len() < TABLES && LENGTHS[places.len()] <= end {
+    let mut sums = Vec::with_capacity(TABLES);
+    while sums.len() < TABLES && LENGTHS[sums.len()] <= end {
+        let table = sums.len();
+        sums.push(number(text, end, LENGTHS[table], BASES[table]));
+    }
+    sums
+}
+
+/// The same with one more token. A number that is there already loses its oldest token and gets the new one, so this takes
+/// a few steps for each table, and not one for each of its tokens. The C++ computes all of them again.
+#[total]
+fn further(sums: &[u64], text: &[u32], end: usize) -> Vec<u64>
+    requires { end < length text.now × sums.now ≡ sums_of text.now end }
+    ensures { result ≡ sums_of text.now (end + 1) }
+{
+    let new = symbol(text[end]);
+    let mut next = Vec::with_capacity(TABLES);
+    while next.len() < TABLES && LENGTHS[next.len()] <= end + 1 {
+        let table = next.len();
+        let sum = if table < sums.len() {
+            let old = symbol(text[end - LENGTHS[table]]).wrapping_mul(POWERS[table]);
+            sums[table].wrapping_mul(BASES[table]).wrapping_add(new).wrapping_sub(old)
+        } else {
+            number(text, end + 1, LENGTHS[table], BASES[table])
+        };
+        next.push(sum);
+    }
+    next
+}
+
+/// `compute_idx_tag`: where a text leads to, in each table that it is long enough for.
+#[total]
+fn places(sums: &[u64]) -> Vec<Place>
+    requires { length sums.now ≤ 8 }
+    ensures is { result ≡ places_by sums.now (length sums.now) }
+    ensures inside { Inside result × length result ≤ 8 }
+{
+    let three = if 2 < sums.len() { sums[2] } else { 0 };
+    let mut places = Vec::with_capacity(TABLES);
+    while places.len() < sums.len() {
         let table = places.len();
-        let own = number(text, end, LENGTHS[table], BASES[table]);
         // A long text with other last three tokens leads elsewhere.
-        let all = if table < 5 { own } else { own ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+        let all =
+            if table < 5 { sums[table] } else { sums[table] ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
         let mixed = mix(all ^ SALTS[table]);
         let tag = ((mixed >> 16) % 65_536) as u16;
         places.push(Place { at: table as u32 * 32_768 + (mixed % 32_768) as u32, tag: if tag == 0 { 1 } else { tag } });
@@ -180,7 +229,7 @@ fn is_weak(long: Entry, short: Entry, trust: u32) -> bool
 impl Guess {
     /// It knows nothing.
     #[total]
-    pub fn new() -> Guess
+    fn new() -> Guess
         ensures right { Right result }
         ensures is { result ≡ nothing_known }
     {
@@ -324,16 +373,13 @@ impl Guess {
         self.entries[at] = changed(long, token, shorter);
     }
 
-    /// `update_tage_tables`: after the text before `at` came `text[at]`.
+    /// `update_tage_tables`: after a text that leads to these places came `token`.
     #[total]
-    fn teach(&mut self, text: &[u32], at: usize)
-        requires { Right self.old × at < length text.now }
+    fn teach(&mut self, places: &[Place], token: u32)
+        requires { Right self.old × Inside places.now × length places.now ≤ 8 }
         ensures right { Right self.new }
-        ensures is { self.new ≡ taught self.old (places_of text.now at) (get_or text.now at 0) }
+        ensures is { self.new ≡ taught self.old places.now token }
     {
-        let token = text[at];
-        let places = places(text, at);
-        let places = places.as_slice();
         let known = if let Some((_, entry)) = self.best(places) { entry.token == token } else { false };
         let start = if let Some(table) = self.longest(places, places.len()) {
             self.correct(places, table, token);
@@ -362,60 +408,133 @@ impl Guess {
         }
     }
 
-    /// `on_tokens_committed`: the text has new tokens, from `from` on. Each has to be learned once, in their order, and
-    /// also those of the prompt.
+    /// The token that follows a text which leads to these places, if that is certain enough: `skip_dspark_eligible`. At
+    /// least five tokens lead to it, and it was right at least three times.
     #[total]
-    pub fn learn(&mut self, text: &[u32], from: usize)
-        requires { Right self.old }
-        ensures right { Right self.new }
-        ensures is { self.new ≡ learned self.old text.now from (length text.now - from) }
+    fn next(&self, places: &[Place]) -> Option<u32>
+        requires { Right self.now × Inside places.now }
+        ensures { result ≡ certain (best self.now.entries self.now.trust places.now) }
     {
-        let mut at = from;
-        while at < text.len() {
-            self.teach(text, at);
-            self.age();
-            at += 1;
-        }
-    }
-
-    /// The token that follows a text, if that is certain enough: `skip_dspark_eligible`. At least five tokens lead to
-    /// it, and it was right at least three times.
-    #[total]
-    fn next(&self, text: &[u32]) -> Option<u32>
-        requires { Right self.now }
-        ensures { result ≡ next self.now text.now }
-    {
-        let places = places(text, text.len());
-        if let Some((table, entry)) = self.best(places.as_slice()) {
+        if let Some((table, entry)) = self.best(places) {
             if 3 <= table && entry.sure == 7 && 0 < entry.used {
                 return Some(entry.token);
             }
         }
         None
     }
+}
+
+/// The last tokens of a text, as many as anything here goes back.
+#[total]
+fn tail(text: &[u32]) -> Vec<u32>
+    ensures { result ≡ recent text.now }
+{
+    let mut last = Vec::with_capacity(LONGEST + MOST);
+    let mut at = if text.len() < LONGEST { 0 } else { text.len() - LONGEST };
+    while at < text.len() {
+        last.push(text[at]);
+        at += 1;
+    }
+    last
+}
+
+/// `TageRasPredictor`, for one request: its tables, and how far they have learned its text. The numbers of the next tokens
+/// follow from those of the last ones, so they are kept from pass to pass.
+#[derive(Drop)]
+pub struct Learner {
+    guess: Guess,
+    last: Vec<u32>,
+    /// Those of `last`.
+    sums: Vec<u64>,
+}
+
+impl Learner {
+    #[total]
+    pub fn new() -> Learner
+        ensures right { Fitting result }
+        ensures is { result ≡ nobody }
+    {
+        Learner { guess: Guess::new(), last: Vec::new(), sums: Vec::new() }
+    }
+
+    /// Whether the text before `end` ends like the one that was learned.
+    #[total]
+    fn knows(&self, text: &[u32], end: usize) -> bool
+        requires { Fitting self.now × end ≤ length text.now }
+        ensures { result ≡ true → self.now.sums ≡ sums_of text.now end }
+    {
+        let count = if end < LONGEST { end } else { LONGEST };
+        if self.last.len() != count {
+            return false;
+        }
+        let mut at = 0;
+        while at < count {
+            if self.last[at] != text[end - count + at] {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// The numbers of the text before `end`.
+    #[total]
+    fn begin(&self, text: &[u32], end: usize) -> Vec<u64>
+        requires { Fitting self.now × end ≤ length text.now }
+        ensures { result ≡ sums_of text.now end }
+    {
+        if self.knows(text, end) {
+            let mut same = Vec::with_capacity(TABLES);
+            same.extend_from_copies(self.sums.as_slice());
+            same
+        } else {
+            sums(text, end)
+        }
+    }
+
+    /// `on_tokens_committed`: the text has new tokens, from `from` on. Each has to be learned once, in their order, and
+    /// also those of the prompt.
+    #[total]
+    pub fn learn(&mut self, text: &[u32], from: usize)
+        requires { Fitting self.old }
+        ensures right { Fitting self.new }
+        ensures is { self.new ≡ further_on self.old text.now from }
+    {
+        if text.len() <= from {
+            return;
+        }
+        let mut sums = self.begin(text, from);
+        let mut at = from;
+        while at < text.len() {
+            self.guess.teach(places(sums.as_slice()).as_slice(), text[at]);
+            self.guess.age();
+            sums = further(sums.as_slice(), text, at);
+            at += 1;
+        }
+        self.last = tail(text);
+        self.sums = sums;
+    }
 
     /// `query_draft`: up to `most` drafts after a text, and never more than eight. Either there are at least four, and
     /// the drafter isn't needed, or none.
     #[total]
     pub fn drafts(&self, text: &[u32], most: usize) -> Vec<u32>
-        requires { Right self.now }
-        ensures is { result ≡ drafts self.now text.now most }
+        requires { Fitting self.now }
+        ensures is { result ≡ drafts self.now.guess text.now most }
         ensures few { length result ≤ most × length result ≤ 8 × (length result ≡ 0 ⊎ 4 ≤ length result) }
     {
         // What was guessed so far is a part of the text too.
-        let mut recent = Vec::new();
-        let mut at = if text.len() < LONGEST { 0 } else { text.len() - LONGEST };
-        while at < text.len() {
-            recent.push(text[at]);
-            at += 1;
-        }
+        let mut recent = tail(text);
+        let mut sums = self.begin(recent.as_slice(), recent.len());
         let end = if most < MOST { most } else { MOST };
         let mut drafts = Vec::new();
         while drafts.len() < end {
-            let Some(token) = self.next(recent.as_slice()) else {
+            let Some(token) = self.guess.next(places(sums.as_slice()).as_slice()) else {
                 break;
             };
+            let length = recent.len();
             recent.push(token);
+            sums = further(sums.as_slice(), recent.as_slice(), length);
             drafts.push(token);
         }
         if drafts.len() < LEAST { Vec::new() } else { drafts }
