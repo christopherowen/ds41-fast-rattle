@@ -306,3 +306,21 @@ pub tp2-support-separate-bits : (w v i j : ℕ)
     → (64 * w + i < 384) × ((w ≡ v) × (i ≡ j))
 tp2-support-separate-bits w v i j hw hi hj eq =
     (omega only (hw, hi), (omega only (hi, hj, eq), omega only (hi, hj, eq)))
+
+-- Taking the smaller prefix before boot omits only unreachable slots.
+-- Disk order may permute expert IDs without changing the prefix argument.
+pub tp2-preclamp-prefix : (kept approved i j : ℕ)
+    → kept ≤ approved → i < kept → j < approved - kept
+    → (i < kept + j) × (kept + j < approved)
+tp2-preclamp-prefix kept approved i j hk hi hj =
+    (omega only hi, omega only (hk, hj))
+
+-- If the smallest layer shrinks, a matching increase in staging can use
+-- only as many slots as that layer gave back. The other layers also shrink
+-- or stay unchanged. A clipped staging size only reduces the increase.
+pub tp2-preclamp-footprint : (before after oldMin newMin stage extra : ℕ)
+    → after + (oldMin - newMin) ≤ before
+    → extra ≤ oldMin - newMin
+    → after + (stage + extra) ≤ before + stage
+tp2-preclamp-footprint before after oldMin newMin stage extra hs he =
+    omega only (hs, he)

@@ -38,6 +38,9 @@ use std::rc::Rc;
 /// by way of the ring's memory.
 pub type Connect = Box<dyn FnOnce(&Device, &Rc<Kernels>, u32, usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
 
+/// Synchronous, rank-ordered TP2 exchange during Load. No callback survives boot.
+pub(crate) type CapExchange<'a> = dyn FnMut(&[u32]) -> Result<Vec<Vec<u32>>> + 'a;
+
 /// How many MiB the Engram's store leaves for slabs, if so many are still without memory: `kDefaultEngramReserveMiB`.
 const FOR_SLABS: u64 = 4096;
 
@@ -105,6 +108,17 @@ impl Mover {
     /// If there is no way to connect, the answer to the first order says why, before the weights are read.
     pub fn new(names: Option<Names>, connect: Result<Connect>) -> Self {
         Self::Waits(Some((names, connect)))
+    }
+
+    /// When a control channel already exists, agree on TP2 capacities after
+    /// weighing the model and before allocating the expert matrices.
+    pub fn load_tp2_with_caps(
+        names: Option<Names>,
+        connect: Connect,
+        order: Order,
+        mut exchange: impl FnMut(&[u32]) -> Result<Vec<Vec<u32>>>,
+    ) -> Result<Self> {
+        load_mover(names, connect, order, Some(&mut exchange))
     }
 
     /// Small equal-length host messages in rank order, between TP2 orders.
@@ -286,15 +300,32 @@ fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
 impl PagedLoaded {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        device: Device, kernels: Rc<Kernels>, ring: Rc<dyn Ring>, store: Rc<dyn Store>, rank: u32, rows: u32,
-        pages: u32, slab: u32, pack: &str,
+        device: Device,
+        kernels: Rc<Kernels>,
+        ring: Rc<dyn Ring>,
+        store: Rc<dyn Store>,
+        rank: u32,
+        rows: u32,
+        pages: u32,
+        slab: u32,
+        pack: &str,
+        exchange: Option<&mut CapExchange<'_>>,
     ) -> Result<Self> {
         let world_size = ring.world_size();
         let most = rows as usize;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let on = On { kernels: &kernels, stream: &stream, side: &side, ring: &*ring };
         let gpu_doorbell = std::env::var("DS41_TP2_GPU_DOORBELL").ok().as_deref() != Some("0");
-        let resident = PagedResident::load_auto(on, Path::new(pack), rank as usize, world_size, most, gpu_doorbell, false)?;
+        let resident = PagedResident::load_auto_with_caps(
+            on,
+            Path::new(pack),
+            rank as usize,
+            world_size,
+            most,
+            gpu_doorbell,
+            false,
+            exchange,
+        )?;
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         // Claim the cache before workspaces, cuBLAS warmup and the draft head
         // can drive MemAvailable below the Engram allocator's 512 MiB floor.
@@ -715,7 +746,12 @@ fn reply_paged(rows: &[Candidate], scores: bool) -> Result<Answer> {
     Ok(Answer::Scored(words))
 }
 
-fn load_mover(names: Option<Names>, connect: Connect, order: Order) -> Result<Mover> {
+fn load_mover(
+    names: Option<Names>,
+    connect: Connect,
+    order: Order,
+    exchange: Option<&mut CapExchange<'_>>,
+) -> Result<Mover> {
     let Order::Load { rank, rows, pages, slab, checks, pack } = order else {
         return Err(Error::new(format!("order {} comes before the one to load", order.kind())));
     };
@@ -724,9 +760,10 @@ fn load_mover(names: Option<Names>, connect: Connect, order: Order) -> Result<Mo
     let most = rows as usize;
     let (ring, store) = connect(&device, &kernels, rank, most)?;
     let world_size = ring.world_size();
+    check!(exchange.is_none() || world_size == 2, "boot cap exchange requires TP2");
     let has_external = ExpbFile::discover(Path::new(&pack), rank as usize).is_some();
     if world_size <= 2 || has_external {
-        let paged = PagedLoaded::new(device, kernels, ring, store, rank, rows, pages, slab, &pack)?;
+        let paged = PagedLoaded::new(device, kernels, ring, store, rank, rows, pages, slab, &pack, exchange)?;
         Ok(Mover::Paged(Box::new(paged)))
     } else {
         let loaded = Loaded::new_connected(device, kernels, ring, store, rank, rows, pages, slab, checks, &pack)?;
@@ -744,7 +781,7 @@ impl Obey for Mover {
                 let Some((names, connect)) = with.take() else {
                     return Err(Error::new("it could not load, and only once can it try"));
                 };
-                *self = load_mover(names, connect?, order)?;
+                *self = load_mover(names, connect?, order, None)?;
                 return Ok(Answer::Done);
             }
         };

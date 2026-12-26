@@ -97,6 +97,7 @@ fn agree(settings: &[(&str, u64)], peers: &[Vec<u32>]) -> Result<()> {
 
 pub(super) struct StepControl {
     roce: bool,
+    pub(super) preclamp: bool,
     pub(super) joint: bool,
     pub(super) priced_tail: bool,
     pub(super) neural_depth: bool,
@@ -110,6 +111,7 @@ impl StepControl {
     pub(super) fn connect(ctrl: &mut Control, args: &super::Args, cases: &[EvalCase]) -> Result<Self> {
         let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
+        let preclamp = world == 2 && std::env::var("DS41_TP2_PRECLAMP").as_deref() == Ok("1");
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
         let replay_layers = world == 2 && std::env::var("DS41_TP2_REPLAY_LAYERS").as_deref() == Ok("1");
@@ -147,6 +149,7 @@ impl StepControl {
             let warmup = input_fnv64((0..args.warmup_rounds).map(|r| ("", warmup_prompt_for_round(args, r))));
             let settings = [
                 ("roce", roce as u64),
+                ("preclamp", preclamp as u64),
                 ("strict_copy", strict_copy as u64),
                 ("exact_sam", exact_sam as u64),
                 ("neural_max_k", neural_max_k as u64),
@@ -210,7 +213,7 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} \
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} preclamp={preclamp} chain={} tree={} replay={:?} speedbench_eos={} \
                  neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} c1_joint={joint} joint_cap={joint_cap} twins={twins} one_ag={one_ag} \
                  shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,
@@ -224,6 +227,7 @@ impl StepControl {
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();
         Ok(Self {
             roce,
+            preclamp,
             joint,
             priced_tail,
             neural_depth,
@@ -406,6 +410,7 @@ mod tests {
     #[test]
     fn both_peers_reject_skew_including_high_words_and_absent_overrides() {
         let settings = [
+            ("preclamp", 1),
             ("neural_max_k", 5),
             ("seed", 42),
             ("dead_rows_p_cold", u64::MAX),

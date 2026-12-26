@@ -840,7 +840,6 @@ fn load(args: &Args, cases: &[EvalCase]) -> Result<(Control, StepControl, Mover)
     let mut ctrl = Control::connect(args.rank, args.world_size, &args.control)?;
     let step_control = StepControl::connect(&mut ctrl, args, cases)?;
     let connect = connect_for_mode(mode, engram);
-    let mut mover = Mover::new(None, connect);
 
     let t_load = Instant::now();
     eprintln!(
@@ -852,15 +851,26 @@ fn load(args: &Args, cases: &[EvalCase]) -> Result<(Control, StepControl, Mover)
         args.pages,
         args.slab
     );
-    let ans = mover.obey(Order::Load {
+    let order = Order::Load {
         rank: args.rank,
         rows: args.max_rows,
         pages: args.pages,
         slab: args.slab,
         checks: args.checks,
         pack: pack_path.to_string_lossy().into_owned(),
-    })?;
-    check!(ans == Answer::Done, "unexpected Load answer: {ans:?}");
+    };
+    // The RDMA mesh is only opened after Load. Use the startup TCP
+    // channel here even when decode control will later run on RoCE.
+    let mut mover = if step_control.preclamp {
+        Mover::load_tp2_with_caps(None, connect?, order, |caps| {
+            ctrl.allgather_words(args.rank, args.world_size, caps)
+        })?
+    } else {
+        let mut mover = Mover::new(None, connect);
+        let ans = mover.obey(order)?;
+        check!(ans == Answer::Done, "unexpected Load answer: {ans:?}");
+        mover
+    };
     eprintln!("[tp2_bench r{}] loaded in {:.2}s", args.rank, t_load.elapsed().as_secs_f64());
 
     if args.world_size > 1 {

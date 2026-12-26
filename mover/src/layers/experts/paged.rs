@@ -8,6 +8,7 @@
 
 mod hits;
 mod paired_delta;
+mod preclamp;
 mod predict;
 mod refill;
 mod route_trace;
@@ -3982,6 +3983,20 @@ impl PagedResident {
         gpu_doorbell: bool,
         cold_beside: bool,
     ) -> Result<Self> {
+        Self::load_auto_with_caps(on, path, rank, world_size, max_rows, gpu_doorbell, cold_beside, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn load_auto_with_caps(
+        on: On<'_>,
+        path: &Path,
+        rank: usize,
+        world_size: u8,
+        max_rows: usize,
+        gpu_doorbell: bool,
+        cold_beside: bool,
+        exchange: Option<&mut crate::mover::CapExchange<'_>>,
+    ) -> Result<Self> {
         let mode = ResidencyMode::for_world_size(world_size)?;
         check!(max_rows >= 1, "max_rows must be >= 1");
         let device = on.stream.device();
@@ -4011,6 +4026,27 @@ impl PagedResident {
                 after - before
             );
             caps
+        } else {
+            base_caps
+        };
+        // A later logical clamp cannot free the tail of a MatrixSlots allocation.
+        // Keep Start's independent checks for capacities, bindings and staging.
+        let base_caps = if let Some(exchange) = exchange {
+            check!(world_size == 2, "boot cap exchange requires TP2");
+            let peers = exchange(&base_caps)?;
+            let floor = if debug_small_cap_enabled() {
+                1
+            } else {
+                mode.min_layer_cap()
+            };
+            let agreed = preclamp::agreed(rank, base_caps, &peers, floor, EXPERTS as u32).map_err(Error::new)?;
+            let approved: u32 = base_caps.iter().sum();
+            let skipped = approved - agreed.iter().sum::<u32>();
+            let bytes = skipped as usize * 3 * HIDDEN * mode.inner_per_rank() / 2;
+            eprintln!(
+                "TP2_PRECLAMP rank={rank} local_slots={approved} skipped_slots={skipped} avoided_resident_bytes={bytes}"
+            );
+            agreed
         } else {
             base_caps
         };
