@@ -545,9 +545,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | Eleven of the longest answers at once, which take memory and give it back, and more checkpoints than there is room for: `Map`, `Unmap`, `Forget` | passed | passed |
   | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | passed |
 
-  - All ran with the engine ENGINE and the mover MOVER. No mover refused an order but the one with the wrong pack, and no
-    answer was one that the engine didn't expect. Every rank got the orders of rank 0 and gave the same answers, or the
-    test would have failed.
+  - All ran with the engine `865e7a55` and the mover `be561d69`, the first digits of their SHA-256. No mover refused an
+    order but the one with the wrong pack, and no answer was one that the engine didn't expect. Every rank got the
+    orders of rank 0 and gave the same answers, or the test would have failed.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and

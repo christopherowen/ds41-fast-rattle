@@ -17,8 +17,9 @@ engine expects, all ranks go on together, and they stop.
 
 If there is strace (`STRACE` says how to call it), each rank keeps what went through the engine's two pipes, and the
 test prints it. The clock of the movers goes `RING_SLOW` times slower, or 10 times, so that the ring doesn't give up on
-a kernel that is interpreted. With `RAN=FOLDER` each mover lists the kernels that ran there. The limits of the engine
-are those that it always has."""
+a kernel that is interpreted. In a ring of cables it is 5 times. When all stop there, one rank is the first to leave,
+and another may wait a second for its last word. Ten of those would be more than the engine gives it. With `RAN=FOLDER`
+each mover lists the kernels that ran there. The limits of the engine are those that it always has."""
 
 import json
 import os
@@ -64,7 +65,7 @@ class Switch(whole.Whole):
 
     def setUp(self):
         super().setUp()
-        slow = {'RING_SLOW': '10', 'RING_DELAY': '3', 'TRACE_NO_COPIES': '1', 'TRACE_LIVE':
+        slow = {'RING_SLOW': '5' if self.cables else '10', 'RING_DELAY': '3', 'TRACE_NO_COPIES': '1', 'TRACE_LIVE':
                 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums'}
         extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', **{name: os.environ.get(name, value)
                                                                   for name, value in slow.items()}}
