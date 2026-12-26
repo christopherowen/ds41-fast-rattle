@@ -11,7 +11,7 @@
 
 use crate::cables::Ring;
 use crate::check;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::link::{BUFFER, Exchanged, Link};
 use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
 use crate::topology::{WorldSize, peer_rank};
@@ -113,6 +113,29 @@ pub struct HostPair<'a> {
     pub link: &'a mut Link,
 }
 
+/// Host link sequence numbers are independent of the GPU ring. Identify the
+/// count handshake or the byte offset in the padded duplex payload on failure.
+#[cold]
+fn sparse_failure(me: u32, mine: usize, part: Option<(usize, &std::ops::Range<usize>)>, error: Error) -> Error {
+    let peer = me ^ 1;
+    match part {
+        None => Error(format!(
+            "TP2 Engram sparse count rank={me} peer={peer} send_bytes={mine}: {error}"
+        )),
+        Some((theirs, range)) => {
+            let bytes = |total: usize| total.min(range.end).saturating_sub(range.start);
+            Error(format!(
+                "TP2 Engram sparse payload rank={me} peer={peer} offset={} send_bytes={}/{} recv_bytes={}/{}: {error}",
+                range.start,
+                bytes(mine),
+                mine,
+                bytes(theirs),
+                theirs
+            ))
+        }
+    }
+}
+
 impl HostPair<'_> {
     pub fn gather(&mut self, all: &mut [u8]) -> Result<()> {
         for part in parts(all.len(), GATHERED) {
@@ -147,7 +170,8 @@ impl HostPair<'_> {
         let rank = self.me ^ 1;
         let mine = &out[rank as usize];
         check!(mine.len().is_multiple_of(ENTRY), "{} bytes aren't whole entries", mine.len());
-        let theirs = Pairs::count(self.link, (mine.len() / ENTRY) as u64)?;
+        let theirs = Pairs::count(self.link, (mine.len() / ENTRY) as u64)
+            .map_err(|e| sparse_failure(self.me, mine.len(), None, e))?;
         check!(theirs <= most, "rank {rank} sends {theirs} entries instead of {most} at most");
         let theirs = theirs as usize * ENTRY;
         for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
@@ -155,7 +179,11 @@ impl HostPair<'_> {
             let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
             copy(&mut to[..some.len()], some);
             to[some.len()..].fill(0);
-            let got = self.link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+            let got = self
+                .link
+                .exchange(part.len(), part.len() >= BOTH_RAILS)
+                .map_err(|e| sparse_failure(self.me, mine.len(), Some((theirs, &part)), e))?
+                .got;
             let some = theirs.min(part.end).saturating_sub(part.start);
             if some > 0 {
                 take(rank, &got[..some])?;
@@ -683,6 +711,19 @@ impl<'a, L: Peer> Cube<'a, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_failure_distinguishes_count_and_padded_payload() {
+        let cause = Error("seq=42".into());
+        let count = sparse_failure(1, 268, None, cause.clone());
+        assert!(count.0.contains("count rank=1 peer=0 send_bytes=268"));
+        let data = sparse_failure(0, 268, Some((804, &(536..804))), cause);
+        assert!(
+            data.0
+                .contains("payload rank=0 peer=1 offset=536 send_bytes=0/268 recv_bytes=268/804")
+        );
+        assert!(data.0.contains("seq=42"));
+    }
 
     struct Other {
         send: Vec<u8>,

@@ -351,13 +351,9 @@ impl Exchange {
         while !(sent && got) {
             let count = self.queue.poll(&mut ended[..if sent || got { 1 } else { 2 }])?;
             if count == 0 {
-                let has = |yes| if yes { "has" } else { "hasn't" };
-                check!(
-                    end.lasts(),
-                    "it took too long: this rank's part {} gone out, and the other one {} come",
-                    has(sent),
-                    has(got)
-                );
+                if !end.lasts() {
+                    return Err(exchange_timeout(end, sent, got));
+                }
                 continue;
             }
             for ended in &ended[..count] {
@@ -387,6 +383,17 @@ impl Exchange {
         }
         Ok(())
     }
+}
+
+/// Each rail starts a fresh PATIENCE interval. Reuse its deadline so successful
+/// exchanges need neither another clock read nor any diagnostic formatting.
+#[cold]
+fn exchange_timeout(wait: &Patience, sent: bool, received: bool) -> Error {
+    let elapsed = PATIENCE + wait.end.elapsed();
+    Error(format!(
+        "host exchange timeout rail_wait_us={} sent={sent} received={received}",
+        elapsed.as_micros()
+    ))
 }
 
 /// Says when it is too late. It looks at the clock now and then only.
@@ -509,7 +516,10 @@ impl Link {
                 let peer = self.peer;
                 done.map_err(|error| {
                     let whom = peer.map_or("another rank".into(), |rank| format!("rank {rank}"));
-                    Error(format!("the exchange with {whom} over rail {i}: {error}"))
+                    Error(format!(
+                        "the exchange with {whom} over rail {i} (seq={number} wire_bytes={len} rail_bytes={}): {error}",
+                        part.len
+                    ))
                 })?;
             }
         }
@@ -547,6 +557,25 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_reports_rail_wait_and_completion_directions() {
+        let wait = Patience {
+            end: Instant::now(),
+            looks: 0,
+        };
+        let error = exchange_timeout(&wait, true, false);
+        assert!(error.0.contains("sent=true received=false"));
+        let us = error
+            .0
+            .split_once("rail_wait_us=")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(us.parse::<u128>().unwrap() >= PATIENCE.as_micros());
+    }
 
     #[test]
     fn a_note_has_all_fields() {
