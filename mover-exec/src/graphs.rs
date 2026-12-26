@@ -353,4 +353,41 @@ mod tests {
         assert!(cache.kept.contains_key(&usual_b));
         assert!(!cache.kept.contains_key(&rare));
     }
+
+    #[test]
+    fn concurrent_c1_to_c8_up_to_48_verify_rows_capture_on_first_run() {
+        let coll = CollectiveCapabilities::for_world(WorldSize::Two);
+        let hot = PagingGraphEligibility::new(true, false, false, 192);
+        let gate = evaluate_graph_gate(WorldSize::Two, coll, hot);
+        assert_eq!(gate, GraphGateOutcome::Capturable);
+
+        let mut cache = DecodeGraphCache::<u32>::default();
+        // Every C=1..=8 speculative verify width (1..=48 rows) AND C=1..=8 K=0 (1..=8 rows)
+        // must be a canonical hot bucket (`is_usual() == true`) and capture on the 1st run.
+        for c in 1..=8u32 {
+            // K=0 decode (rows = c)
+            let k0 = sample_key(WorldSize::Two, c, 0);
+            assert!(k0.is_usual(), "C={c} K=0 must be usual");
+            // Speculative decode (rows = c * (k + 1) up to 48)
+            let max_k = if c <= 2 { 7 } else { 5 };
+            for k in 1..=max_k {
+                let rows = c * (k + 1);
+                assert!(rows <= 48);
+                let mut key = sample_key(WorldSize::Two, rows, 0);
+                key.drafts = DraftMode::Yes;
+                assert!(key.is_usual(), "C={c} K={k} (rows={rows}) must be usual");
+                let act = cache.execute(key, gate, || unreachable!(), || Ok(rows), |_| Ok(())).unwrap();
+                assert!(matches!(act, GraphAction::CapturedAndReplayed | GraphAction::Replayed));
+            }
+        }
+        // Full 8-stream × 6-row = 48-row shape across all 3 decode segments [0, 1, 14] replays cleanly.
+        for first_layer in DECODE_SEGMENTS {
+            let mut key = sample_key(WorldSize::Two, 48, first_layer);
+            key.drafts = DraftMode::Yes;
+            let a1 = cache.execute(key, gate, || unreachable!(), || Ok(48), |_| Ok(())).unwrap();
+            let a2 = cache.execute(key, gate, || unreachable!(), || unreachable!(), |_| Ok(())).unwrap();
+            assert!(matches!(a1, GraphAction::CapturedAndReplayed | GraphAction::Replayed));
+            assert_eq!(a2, GraphAction::Replayed);
+        }
+    }
 }

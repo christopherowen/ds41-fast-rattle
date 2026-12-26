@@ -116,6 +116,8 @@ impl DraftShard {
 /// Up to so many rows go through the packed matrices.
 pub const PACKED: usize = 48;
 /// Room in shared memory for the extra exponents of a tile, in words. The kernels leave eight more than a tile needs.
+/// Expanded to `[648, 1608, 3208, 4808]` (matching `layers/attention/few.rs`) so TP2 `wo_b` (`k = 4096`) never falls
+/// back to `CIRCLE` turning mode and triggers a shared-memory trap.
 const ROOMS: [usize; 4] = [648, 1608, 3208, 4808];
 /// The same for the queries of up to 16 rows, and for the way back. For the queries ds41-fast ends at 648, and takes a
 /// kernel for plain weights if a tile needs more, as two of the real matrices do. The last room here is enough for any

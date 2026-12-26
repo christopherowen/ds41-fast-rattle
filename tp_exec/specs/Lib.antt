@@ -190,6 +190,20 @@ CoversRange start end max_per (span ∷ rest) =
     (span.start ≡ start) × (0 < span.len) × (span.len ≤ max_per) × (start + span.len ≤ end)
       × CoversRange (start + span.len) end max_per rest
 
+-- ## Candidate-90 batch-gated draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`) & PLD copy caps
+
+abbrev pub batch_draft_depth : ℕ → ℕ → ℕ → ℕ
+batch_draft_depth active_reqs streak max_k =
+    cond (eqb active_reqs 0 || eqb max_k 0)
+        0
+        (min (cond (leb active_reqs 2 && leb 2 streak) 7 5) max_k)
+
+abbrev pub pld_copy_cap : ℕ → Bool → ℕ
+pld_copy_cap world full_hit =
+    cond (eqb world 0 || ltb 4 world)
+        0
+        (cond full_hit (cond (eqb world 1) 15 23) 5)
+
 -- ## 2-Branch Speculative Tree (Hybrid DSpark + PLD, surpassing linear chain)
 
 abbrev pub FollowsAlt : Model → (history primary : List ℕ) → (fork_at : ℕ) → (alt : List ℕ)

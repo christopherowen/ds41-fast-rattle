@@ -42,7 +42,9 @@ use std::mem::take;
 const FIRST: [usize; 3] = [0, ENGRAM_LAYERS[0], ENGRAM_LAYERS[1]];
 /// Up to so many rows, final head kernels use PDL early launch.
 const EARLY: usize = 16;
-/// Maximum decode rows supported by `Attention::run_few_for_world` packed `wo_b`.
+/// Maximum concurrent decode slots targeted in the fast 48-row CUDA-graph regime (`C = 1..=8`).
+pub const MAX_FAST_DECODE_SLOTS: usize = 8;
+/// Maximum decode rows supported by `Attention::run_few_for_world` packed `wo_b` (`8 * 6 = 48`).
 pub const MAX_FAST_DECODE_ROWS: usize = 48;
 /// TP2 MoE inner width per rank (`2304 / 2`).
 pub const TP2_INNER: usize = 1152;
@@ -63,6 +65,17 @@ impl PagedDecode {
     /// Returns true if a `Kind::Decode` pass can use the fast `Form::Few` + CUDA-graph path.
     pub fn supports(kind: Kind, rows: usize, from: usize, to: usize) -> bool {
         kind == Kind::Decode && (1..=MAX_FAST_DECODE_ROWS).contains(&rows) && from == 0 && to == LAYERS
+    }
+
+    /// Returns true if a concurrent multi-slot decode batch (`C = 1..=8` slots, up to `8 × 6 = 48`
+    /// verify rows) fits cleanly inside the fast `Form::Few` + captured CUDA-graph regime.
+    pub fn supports_batch(kind: Kind, active_slots: usize, rows: usize, from: usize, to: usize) -> bool {
+        (1..=MAX_FAST_DECODE_SLOTS).contains(&active_slots) && rows >= active_slots && Self::supports(kind, rows, from, to)
+    }
+
+    /// Number of captured decode segment graphs currently cached.
+    pub fn graph_cache_len(&self) -> usize {
+        self.graphs.len()
     }
 
     /// Runs a full 40-layer `Kind::Decode` pass through the fast `Form::Few` path:
@@ -406,8 +419,11 @@ impl PagedSpecRunner {
     }
 
     /// Proposes speculative draft tokens for one slot:
-    /// 1. Tries zero-GPU-cost `PLD` (`K=1..8`) first when the context has an n-gram match.
-    /// 2. Otherwise runs full 3-layer neural `DSpark` (`K=1..5`, capped by `DynamicKGovernor`).
+    /// 1. Tries zero-GPU-cost `PLD` first when the context has an n-gram match (bounded by
+    ///    `Slots::UNSURE - 1 = 8` for single-pass snapshot rollback, or `48 / active_reqs - 1` at `C >= 2`).
+    /// 2. Otherwise runs full 3-layer neural `DSpark` using Candidate-90 batch-gated depth (`5 <-> 7`,
+    ///    `MAX_LONG_REQUESTS = 2`: promotes to `7` only after 2 full accepts and `active_reqs <= 2`,
+    ///    keeping `C = 3..=8` strictly `<= 5` so `8 × 6 = 48` rows stay inside captured CUDA graphs).
     #[allow(clippy::too_many_arguments)]
     pub fn propose_for_slot<E>(
         &mut self,
@@ -424,11 +440,15 @@ impl PagedSpecRunner {
         active_reqs: u32,
         remaining_room: u32,
     ) -> Result<Vec<u32>> {
-        let pld_drafts = self.controller.propose_pld(active_reqs, remaining_room);
+        let slot_room = remaining_room.min((UNSURE - 1) as u32);
+        let pld_drafts = self.controller.propose_pld(active_reqs, slot_room);
         if !pld_drafts.is_empty() {
             return Ok(pld_drafts);
         }
-        let max_k = self.controller.choose_k(active_reqs, mover_exec::spec::DEFAULT_SPEC_K).min(remaining_room);
+        let max_k = self
+            .controller
+            .choose_batch_gated_k(active_reqs, mover_exec::spec::LONG_DRAFT_DEPTH)
+            .min(slot_room);
         if max_k == 0 {
             return Ok(Vec::new());
         }
@@ -445,7 +465,7 @@ impl PagedSpecRunner {
             max_k,
             &drafting,
         )?;
-        Ok(out.tokens.into_iter().take_while(Option::is_some).flatten().collect())
+        Ok(self.controller.prune_dspark_drafts(&out, self.controller.p_cold_ewma_q16()))
     }
 
     /// Verifies proposed drafts against target winners (`m = drafts.len() + 1` from `PagedDecode::run_decode`)
@@ -661,6 +681,16 @@ mod tests {
         assert!(!PagedDecode::supports(Kind::Decode, MAX_FAST_DECODE_ROWS + 1, 0, LAYERS));
         assert!(!PagedDecode::supports(Kind::PromptEnd, 1, 0, LAYERS));
         assert!(!PagedDecode::supports(Kind::Decode, 1, 0, LAYERS - 1));
+
+        // C = 1..=8 concurrent decode batches up to 48 verify rows (`8 * 6`) fit cleanly.
+        for c in 1..=MAX_FAST_DECODE_SLOTS {
+            let depth = mover_exec::spec::batch_gated_draft_depth(c as u32, 2, mover_exec::spec::LONG_DRAFT_DEPTH);
+            let rows = c * (depth as usize + 1);
+            assert!(PagedDecode::supports_batch(Kind::Decode, c, rows, 0, LAYERS));
+            assert!(super::super::graphs::is_usual_width(rows, depth > 0));
+        }
+        assert!(!PagedDecode::supports_batch(Kind::Decode, 0, 1, 0, LAYERS));
+        assert!(!PagedDecode::supports_batch(Kind::Decode, 9, 48, 0, LAYERS));
     }
 
     #[test]

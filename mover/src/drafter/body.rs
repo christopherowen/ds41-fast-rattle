@@ -48,6 +48,8 @@ impl DraftScratch {
             let pair_count = (ROWS + 3).next_multiple_of(4) * PICKED;
             pairs.codes = device.zeros("d_dspark_moe_act_fp8", pair_count * inner)?;
             pairs.scales = device.zeros("d_dspark_moe_act_sc", pair_count * inner / SCALED)?;
+            pairs.shared_codes = device.zeros("d_dspark_sh_act_fp8", ROWS * inner)?;
+            pairs.shared_scales = device.zeros("d_dspark_sh_act_sc", ROWS * inner / SCALED)?;
         }
         Ok(Self {
             pairs,
