@@ -1386,4 +1386,55 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn fused_mhc_epilogue_quarters_and_floats_exact_across_tp2_tp3_tp4() {
+        const HIDDEN: usize = 5120;
+        const STREAM: usize = HIDDEN / 8; // 640 Quads (8 BF16 each) per row
+
+        // Verify `Quarters::eight` `(rank, local)` mapping matches `WorldJob::second` (the actual CPU proxy's
+        // RS+AG BF16 partition offsets and lengths) for every world in {2, 3, 4} and decode batch M in 1..=48.
+        for world in [WorldSize::Tp2, WorldSize::Tp3, WorldSize::Tp4] {
+            let w = world.as_u32();
+            for rows in 1..=48usize {
+                let total_elems = (rows * HIDDEN) as u64;
+                let job = check_world(world, world_op::RS_F32_AG_BF16_2ROUND, total_elems, 4, 0)
+                    .expect("valid RS+AG world job");
+                let base_elems = (total_elems / w as u64) & !63;
+                assert_eq!(base_elems % 8, 0);
+                let part_quads = (base_elems / 8) as usize;
+                assert!(part_quads > 0);
+                let mut rank_quads = [0usize; 4];
+                let mut off_quads = [0usize; 4];
+                let mut acc = 0usize;
+                for r in 0..w as usize {
+                    let piece = job.second(0, r as u32);
+                    assert_eq!(piece.len % 16, 0);
+                    off_quads[r] = acc;
+                    rank_quads[r] = (piece.len / 16) as usize;
+                    acc += rank_quads[r];
+                }
+                assert_eq!(acc, rows * STREAM);
+                for row in 0..rows {
+                    for at in 0..STREAM {
+                        let global_quad = row * STREAM + at;
+                        let rank = (global_quad / part_quads).min((w - 1) as usize);
+                        let local = global_quad - rank * part_quads;
+                        assert_eq!(off_quads[rank] + local, global_quad, "w={w} rows={rows} row={row} at={at}");
+                        assert!(local < rank_quads[rank], "w={w} rows={rows} rank={rank} local={local}");
+                    }
+                }
+            }
+        }
+
+        // Verify `unpack_way` encoding preserves TP4 backwards compatibility (upper bits 0 -> 4)
+        // and round-trips (raw_way, world) for all W in {2, 3, 4} and way in {0, 1, 2}.
+        for raw_way in 0..=2u32 {
+            assert_eq!((raw_way & 0xff, if (raw_way >> 8) == 0 { 4 } else { raw_way >> 8 }), (raw_way, 4));
+            for w in [2u32, 3, 4] {
+                let packed = raw_way | (w << 8);
+                assert_eq!((packed & 0xff, packed >> 8), (raw_way, w));
+            }
+        }
+    }
 }

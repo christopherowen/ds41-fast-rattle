@@ -253,6 +253,52 @@ impl Cluster {
         if let Some(run) = meanwhile {
             run(on)?;
         }
+        self.launch_tp2_residual_rmsnorm(on, rows, residual, gamma, normed, epsilon)?;
+        self.takes(on, Which::Last(0), false)
+    }
+
+    /// Zero-copy direct-MR (`Sent::Placed { halves: false }`) variant of `add_up_residual_rmsnorm_tp2`:
+    /// skips `send_floats_512`/`send_floats_1024` when the producing kernel (`wo_b` or `add_experts_direct`)
+    /// already wrote its FP32 output into the ring TX slab and rang the doorbell (`M = 1..=8`).
+    pub fn take_sum_residual_rmsnorm_tp2(
+        &self,
+        on: &Stream,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        check!(self.topology.world == WorldSize::Tp2, "take_sum_residual_rmsnorm_tp2 called on {:?}", self.topology.world);
+        let count = residual.len();
+        let rows = count / HIDDEN;
+        check!(
+            (1..=FUSED_NORM_MAX_ROWS).contains(&rows)
+                && count.is_multiple_of(HIDDEN)
+                && gamma.len() == HIDDEN
+                && normed.len() == count,
+            "TP2 placed fused residual+RMSNorm requires 1..={FUSED_NORM_MAX_ROWS} rows of HIDDEN={HIDDEN}, got residual={count} gamma={} normed={}",
+            gamma.len(),
+            normed.len(),
+        );
+        self.ensure_control_world_tp2();
+        if let Some(run) = meanwhile {
+            run(on)?;
+        }
+        self.launch_tp2_residual_rmsnorm(on, rows, residual, gamma, normed, epsilon)?;
+        self.takes_placed(on, crate::ring::Sent::Placed { halves: false }, count, false)
+    }
+
+    /// Launches `wait_and_add_residual_rmsnorm_tp2` (`M == 1`) or `wait_and_add_residual_rmsnorm_tp2_rows` (`M = 2..=8`).
+    fn launch_tp2_residual_rmsnorm(
+        &self,
+        on: &Stream,
+        rows: usize,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+    ) -> Result<()> {
         let hints = self.ahead.take();
         let nothing = on.nothing::<u8>()?;
         let [first, second, _] =
@@ -297,7 +343,7 @@ impl Cluster {
                 )
             );
         }
-        self.takes(on, Which::Last(0), false)
+        Ok(())
     }
 
     /// Launches the `W = 2` (`PEERS = 1`, `rank0 + rank1`) wait + reduce/widen kernel path.
