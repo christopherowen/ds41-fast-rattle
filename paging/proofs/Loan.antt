@@ -251,3 +251,22 @@ pub tp2-refill-split-work : (cut slots : ℕ)
     → cut ≤ slots
     → cut * 69 + (slots - cut) * 46 + (slots - cut) * 23 ≡ slots * 69
 tp2-refill-split-work cut slots h = omega only h
+
+-- Each continuation appends to the merged table. A complete 720-page
+-- expert plane in the new wave lies after all earlier sources and fits
+-- inside the allocation. This also covers the second chunk's delta.
+pub tp2-wave-append : (used batch cap ix page : ℕ)
+    → used + batch ≤ cap → ix < batch → page < 720
+    → (used * 720 ≤ (used + ix) * 720 + page)
+      × ((used + ix) * 720 + page < cap * 720)
+tp2-wave-append used batch cap ix page hf hi hp =
+    (omega only, omega only (hf, hi, hp))
+
+-- Each upload carries at most 40 matrices per plane. Different matrix
+-- indices cannot address the same byte in that plane's source bank.
+pub tp2-wave-page-unique : (a b i j : ℕ)
+    → a < 40 → b < 40 → i < 720 → j < 720
+    → a * 720 + i ≡ b * 720 + j
+    → (a ≡ b) × (i ≡ j) × (a * 720 + i < 28800)
+tp2-wave-page-unique a b i j ha hb hi hj eq =
+    (omega only (hi, hj, eq), omega only (hi, hj, eq), omega only (ha, hi))

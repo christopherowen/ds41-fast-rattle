@@ -923,3 +923,25 @@ pub tp2-pipe-cursor-disjoint : (pairs blocks tiles task : ℕ)
     → task * 2 + 1 < 49150
 tp2-pipe-cursor-disjoint pairs blocks tiles task hb hc ht hi =
     omega only (hb, hc, ht, hi)
+
+-- W1 and W3 select a 40-word quarter of a 160-word row. W2 uses
+-- nine four-word groups per row. Both staged slices have 184320 u128s.
+pub tp2-strip-w13-load : (strip g quarter chunk lane : ℕ)
+    → strip < 144 → g < 8 → quarter < 4 → chunk < 10 → lane < 4
+    → (strip * 8 + g) * 160 + quarter * 40 + chunk * 4 + lane < 184320
+tp2-strip-w13-load strip g quarter chunk lane hs hg hq hc hl =
+    omega only (hs, hg, hq, hc, hl)
+
+pub tp2-strip-w2-load : (tile warp g chunk lane : ℕ)
+    → tile < 160 → warp < 4 → g < 8 → chunk < 9 → lane < 4
+    → (tile * 32 + warp * 8 + g) * 36 + chunk * 4 + lane < 184320
+tp2-strip-w2-load tile warp g chunk lane ht hw hg hc hl =
+    omega only (ht, hw, hg, hc, hl)
+
+-- Consecutive W1/W3 subsets use two words per task. No word from
+-- the older subset is overwritten by the continuation's DMA.
+pub tp2-wave-task-order : (base n m i j : ℕ)
+    → i < n → j < m
+    → ((base + i) * 2 + 1 < (base + n + j) * 2)
+      × ((base + n + j) * 2 + 1 < (base + n + m) * 2)
+tp2-wave-task-order base n m i j hi hj = (omega only hi, omega only hj)

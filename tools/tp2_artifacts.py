@@ -16,11 +16,13 @@ DECLS = {
         "tp2-hit-word-fits", "tp2-hit-pass-unique",
         "tp2-group4-ticket-unique", "tp2-group4-tail-disjoint",
         "tp2-pipe-hint-bounds", "tp2-pipe-hint-unique", "tp2-pipe-scale-offset", "tp2-pipe-cursor-disjoint",
+        "tp2-strip-w13-load", "tp2-strip-w2-load", "tp2-wave-task-order",
     ],
     "paging/proofs/Loan.antt": [
         "agreed-slot-reclaim", "agreed-slot-unique", "tp2-loan-stage-bounds",
         "tp2-tail-plane-fits", "tp2-tail-page-unique",
         "tp2-refill-prefix-untouched", "tp2-refill-split-work",
+        "tp2-wave-append", "tp2-wave-page-unique",
     ],
     "engram/proofs/Runs.antt": [
         "tp2-sector-covers", "tp2-sector-minimal", "tp2-sector-isolated",
