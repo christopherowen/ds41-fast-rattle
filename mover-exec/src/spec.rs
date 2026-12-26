@@ -1095,11 +1095,25 @@ pub fn allocate_knapsack_k(
 // 3. Prompt-Lookup Decoding (PLD up to K=8 on TP2/TP3/TP4, K=5 on TP1)
 // ============================================================================
 
-/// Result of a PLD lookup.
+/// A copy proposal and the length of its initial context match.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PldProposal {
     pub tokens: Vec<u32>,
     pub match_len: u32,
+}
+
+impl PldProposal {
+    /// Static C=1 eligibility thresholds from v0.19 ds41_c1_adaptive_depth.hpp.
+    /// Use the final length after budget and turn-boundary clipping. This gate
+    /// is independent of cost estimates, confidence calibration and timing.
+    pub fn into_strict_copy(self, target: u32) -> Vec<u32> {
+        let min_match = if self.tokens.len() < target as usize { 8 } else { 6 };
+        if self.tokens.len() >= 3 && self.match_len >= min_match {
+            self.tokens
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 /// Candidate-90 PLD copy-draft cap by world size (`tp_exec/src/lib.rt::pld_copy_max_drafts`):
@@ -1519,6 +1533,18 @@ mod tests {
         assert!(a.total_verify_rows_m * TOP_K <= cfg.min_layer_cap);
         // High-acceptance streams receive at least as many drafts as low-acceptance streams.
         assert!(a.slot_k[0] >= a.slot_k[7]);
+    }
+
+    #[test]
+    fn strict_copy_requires_three_tokens_and_a_stronger_partial_match() {
+        let copy = |match_len, count, target| {
+            PldProposal { tokens: vec![42; count], match_len }.into_strict_copy(target)
+        };
+        assert!(copy(16, 2, 2).is_empty());
+        assert!(copy(5, 5, 5).is_empty());
+        assert_eq!(copy(6, 3, 3), vec![42; 3]);
+        assert!(copy(7, 4, 5).is_empty());
+        assert_eq!(copy(8, 3, 5), vec![42; 3]);
     }
 
     #[test]

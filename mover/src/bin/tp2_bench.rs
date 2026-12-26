@@ -19,7 +19,7 @@
 
 #[path = "tp2_bench/step.rs"]
 mod step;
-use step::{Phase, StepControl};
+use step::{Phase, Proposal, Proposals, StepControl};
 use mover::arguments::{connect_for_mode, parse_mode};
 use mover::cards;
 use mover::check;
@@ -1477,6 +1477,7 @@ fn run() -> Result<()> {
     let mut sam_chained_drafts = 0usize;
     let mut corpus_skips = 0usize;
     let mut corpus_chained_drafts = 0usize;
+    let mut proposals = [Proposals::default(); 5];
     let mut c1_tree_forks = 0usize;
     let mut c1_tree_multi_steps = 0usize;
     let mut c1_tree_alt_hits = 0usize;
@@ -1523,6 +1524,7 @@ fn run() -> Result<()> {
         let mut slot_drafts: Vec<Vec<u32>> = vec![Vec::new(); active_indices.len()];
         let mut active_tree: Option<mover_exec::tree::MultiForkTree> = None;
         let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
+        let mut source = Proposal::Direct;
         let mut batch_proposed_k = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
             let phase_left = target_limit - slots[slot_idx].emitted;
@@ -1535,6 +1537,7 @@ fn run() -> Result<()> {
                 SpecMode::Dspark => Vec::new(),
             };
             if !pld_drafts.is_empty() || args.spec_mode == SpecMode::Pld {
+                if !pld_drafts.is_empty() { source = Proposal::Local; }
                 batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
@@ -1553,6 +1556,7 @@ fn run() -> Result<()> {
                     if timed_started {
                         corpus_skips += 1;
                     }
+                    source = Proposal::Corpus;
                     batch_proposed_k += corpus_skip.len();
                     slot_drafts[pos_in_batch] = corpus_skip;
                     continue;
@@ -1586,6 +1590,7 @@ fn run() -> Result<()> {
 
         let mut step_draft_gpu_ms = 0.0f64;
         if !dspark_reqs.is_empty() {
+            source = Proposal::Neural;
             let max_depth = dspark_reqs.iter().map(|(_, d)| d.depth).max().unwrap_or(0);
             let drafting_vec: Vec<Drafting> = dspark_reqs.iter().map(|(_, d)| *d).collect();
             let t_draft_gpu = Instant::now();
@@ -1630,6 +1635,7 @@ fn run() -> Result<()> {
                     if !args.no_sam_chain && !pruned.is_empty() {
                         let phase_left = target_limit - slots[slot_idx].emitted;
                         let chain_cap = graph_row_k_cap
+                            .min(case_spec_k)
                             .min(phase_left.saturating_sub(1) as u32)
                             .min(mover_exec::spec::MAX_SPEC_K);
                         let chained = slots[slot_idx]
@@ -1883,6 +1889,7 @@ fn run() -> Result<()> {
         let t_cut = Instant::now();
         let mut cuts: Vec<Cut> = Vec::new();
         let mut win_off = 0usize;
+        let mut batch_accepted = 0usize;
         let mut batch_emitted = 0usize;
         if let Some(tree) = active_tree {
             let phase_left = target_limit - slots[0].emitted;
@@ -1893,6 +1900,8 @@ fn run() -> Result<()> {
                 "c1_tree verify returned 0 tokens (reason={:?})",
                 outcome.reason
             );
+            source = Proposal::Tree;
+            batch_accepted = outcome.accepted_drafts;
             let n = outcome.tokens.len();
             if let Some(b_idx) = outcome.winning_branch {
                 let win_slot = (1 + b_idx) as u32;
@@ -1939,6 +1948,7 @@ fn run() -> Result<()> {
                         outcome.reason
                     );
                     cuts.push(Cut { slot: s.slot, length: s.pos + outcome.kept_rows, rows: outcome.kept_rows });
+                    batch_accepted += outcome.accepted_drafts as usize;
                     let n = outcome.emitted.len();
                     s.generated.extend_from_slice(&outcome.emitted);
                     s.cur_tok = *outcome.emitted.last().unwrap();
@@ -1954,7 +1964,11 @@ fn run() -> Result<()> {
         }
         let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
         if timed_started {
-            step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
+            let elapsed = t_step.elapsed().as_secs_f64() * 1000.0;
+            step_ms.push(elapsed);
+            if args.rank == 0 && case_concurrency == 1 {
+                proposals[source as usize].record(total_verify_rows, batch_accepted, batch_emitted, elapsed);
+            }
             draft_ms.push(step_draft_ms);
             draft_gpu_ms.push(step_draft_gpu_ms);
             verify_ms.push(step_verify_ms);
@@ -2078,6 +2092,7 @@ fn run() -> Result<()> {
     let gstats = mover.graph_stats().unwrap_or_default();
 
     if args.rank == 0 {
+        Proposals::report(&eval_case.label, &proposals);
         let prefill_tok_s = total_prefill_tokens as f64 / prefill_secs.max(1e-9);
         let agg_tok_s = timed_emitted as f64 / decode_secs.max(1e-9);
         let per_stream_tok_s = agg_tok_s / case_concurrency as f64;

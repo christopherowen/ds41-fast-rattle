@@ -645,6 +645,8 @@ pub struct PldSpecController {
     oco: mover_exec::tree::OcoDepthCalibrator,
     /// Dynamic TP2 neural proposals only. Fixed-K and copy proposals bypass choose_early_stop_k.
     c1_neural_max_k: u32,
+    /// Standalone copy skips only. Both ranks decide before entering DSpark.
+    c1_strict_copy: bool,
     c1_curve: Option<StreamPriceCurve>,
     /// Both ranks arm this on proposal and consume it on observation, including K=0.
     step_curve: StreamPriceCurve,
@@ -686,6 +688,7 @@ impl PldSpecController {
             world,
             c1_curve,
             c1_neural_max_k,
+            c1_strict_copy: tp2 && std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1"),
             step_curve: StreamPriceCurve::Legacy,
             pld: mover_exec::spec::PldPlanner::new(world),
             sam: mover_exec::sam::SamChainDrafter::new(),
@@ -750,8 +753,8 @@ impl PldSpecController {
             .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
     }
 
-    /// Zero-GPU-cost cross-session `CorpusSam` skip: returns up to `min(max_k, 16)` tokens when
-    /// the slot's committed tail matches `>= 6` contiguous tokens in the persistent session corpus.
+    /// Cross-session copy proposals use the same static gate as a local PLD
+    /// hit on TP2 when DS41_TP2_C1_STRICT_COPY=1 is set on both ranks.
     pub fn propose_corpus_skip(
         &self,
         corpus: &mover_exec::sam::CorpusSam,
@@ -767,6 +770,9 @@ impl PldSpecController {
             let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
             max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
         };
+        if self.c1_strict_copy && active_reqs == 1 {
+            return corpus.propose_skip_with_match(self.sam.tail_slice(), cap).into_strict_copy(cap);
+        }
         corpus.propose_skip(self.sam.tail_slice(), cap)
     }
 
@@ -803,6 +809,9 @@ impl PldSpecController {
             let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
             max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
         };
+        if self.c1_strict_copy && active_reqs == 1 {
+            return spec_mem.propose_skip_with_match(self.sam.tail_slice(), cap).into_strict_copy(cap);
+        }
         spec_mem.propose_skip(self.sam.tail_slice(), cap)
     }
 
@@ -1030,6 +1039,11 @@ impl PldSpecController {
         };
         if room == 0 {
             return Vec::new();
+        }
+        if self.c1_strict_copy && active_reqs == 1 {
+            // Require exact suffix evidence. The structural SAM can propose
+            // renamed continuations, which have no exact match length.
+            return self.pld.propose(room).into_strict_copy(room);
         }
         let sam_toks = self.sam.propose_standalone(room as usize);
         if !sam_toks.is_empty() {
@@ -1440,6 +1454,7 @@ mod tests {
     #[test]
     fn pld_spec_controller_proposes_and_verifies_losslessly() {
         let mut ctrl = PldSpecController::new(2, 262, 231).unwrap();
+        ctrl.c1_strict_copy = false;
         ctrl.append_tokens(&[10, 20, 30, 35, 40, 50, 60, 10, 20, 30, 35]);
         let drafts = ctrl.propose_pld(1, 3);
         assert_eq!(drafts, vec![40, 50, 60]);
@@ -1457,8 +1472,55 @@ mod tests {
     }
 
     #[test]
+    fn strict_copy_scopes_skips_to_tp2_single_stream_and_committed_history() {
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        let weak = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5];
+        ctrl.append_tokens(&weak);
+        ctrl.c1_strict_copy = false;
+        assert_eq!(ctrl.propose_pld(1, 5), [6, 7, 8, 9, 10]);
+        ctrl.c1_strict_copy = true;
+        assert!(ctrl.propose_pld(1, 5).is_empty());
+        assert!(!ctrl.propose_pld(2, 5).is_empty());
+        let mut corpus = mover_exec::sam::CorpusSam::new();
+        corpus.append_turn_committed(&weak[..10]);
+        let mut mem = mover_exec::sam::SpecMemory::new();
+        mem.ingest_committed(&weak[..10]);
+        assert!(ctrl.propose_corpus_skip(&corpus, 1, 5).is_empty());
+        assert!(ctrl.propose_spec_memory_skip(&mem, 1, 5).is_empty());
+
+        // Both ranks learn the correction from the verifier. The discarded
+        // neural suffix must never become part of the next copy lookup.
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        for is_leader in [true, false] {
+            let mut rank = PldSpecController::new(2, 267, 192).unwrap();
+            rank.c1_strict_copy = true;
+            rank.append_tokens(&weak);
+            assert!(rank.propose_pld(1, 4).is_empty());
+            if is_leader {
+                // Only the leader prunes neural proposals before broadcasting.
+                let draft = Drafts {
+                    tokens: vec![Some(99), Some(98)],
+                    sure: vec![1.0f32.to_bits(); 2],
+                    ..Drafts::default()
+                };
+                assert_eq!(rank.prune_dspark_drafts_adaptive(&draft, 1, 0), [99, 98]);
+            }
+            let result = rank
+                .verify_linear_and_observe(&[99, 98], &[Some(6), Some(7), Some(8)], None, 8, hot)
+                .unwrap();
+            assert_eq!(result.emitted, [6]);
+            assert_eq!(rank.propose_pld(1, 4), [7, 8, 9, 10]);
+        }
+        for world in [1, 3, 4] {
+            let other = PldSpecController::new(world, 267, 192).unwrap();
+            assert!(!other.c1_strict_copy);
+        }
+    }
+
+    #[test]
     fn tp2_c1_neural_limits_are_scoped_to_one_dynamic_step() {
         let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        ctrl.c1_strict_copy = false;
         ctrl.c1_curve = Some(StreamPriceCurve::Tp2V019);
         ctrl.c1_neural_max_k = 5;
         let hot = mover_exec::PagingTelemetry::from_counts(40, 0);

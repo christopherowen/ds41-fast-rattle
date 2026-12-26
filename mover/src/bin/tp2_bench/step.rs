@@ -65,11 +65,14 @@ impl StepControl {
     pub(super) fn connect(ctrl: &mut Control, rank: u32, world: u8) -> Result<Self> {
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
         if world == 2 {
-            let setting = [u32::from(roce)];
+            // Both peers select copy vs draft locally before the next
+            // collective. A policy mismatch could strand one in Order::Draft.
+            let strict_copy = std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1");
+            let setting = [u32::from(roce), u32::from(strict_copy)];
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "set DS41_TP2_CONTROL_ROCE equally on both ranks"
+                "set DS41_TP2_CONTROL_ROCE and DS41_TP2_C1_STRICT_COPY equally on both ranks"
             );
         }
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();
@@ -121,9 +124,73 @@ impl StepControl {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Proposal {
+    Direct,
+    Local,
+    Corpus,
+    Neural,
+    Tree,
+}
+
+/// C=1 only. Use the verifier's accepted count. Emitted tokens can include
+/// a bonus or correction that the proposer did not predict.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Proposals {
+    steps: usize,
+    proposed: usize,
+    accepted: usize,
+    emitted: usize,
+    rows: usize,
+    zero: usize,
+    ms: f64,
+}
+
+impl Proposals {
+    pub(super) fn record(&mut self, rows: usize, accepted: usize, emitted: usize, ms: f64) {
+        self.steps += 1;
+        self.proposed += rows - 1;
+        self.rows += rows;
+        self.accepted += accepted;
+        self.emitted += emitted;
+        self.zero += usize::from(accepted == 0);
+        self.ms += ms;
+    }
+
+    pub(super) fn report(case: &str, stats: &[Self; 5]) {
+        for (source, s) in ["direct", "local", "corpus", "neural", "tree"]
+            .into_iter()
+            .zip(stats)
+        {
+            if s.steps > 0 {
+                println!(
+                    "TP2_PROPOSALS name={case} source={source} steps={} draft_rows={} accepted={} emitted={} zero={} rows_per_token={:.3} ms_per_token={:.3}",
+                    s.steps,
+                    s.proposed,
+                    s.accepted,
+                    s.emitted,
+                    s.zero,
+                    s.rows as f64 / s.emitted as f64,
+                    s.ms / s.emitted as f64
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bonus_and_correction_are_not_accepted_drafts() {
+        let mut stats = Proposals::default();
+        stats.record(6, 5, 6, 80.0);
+        stats.record(4, 0, 1, 60.0);
+        assert_eq!((stats.steps, stats.proposed, stats.accepted), (2, 8, 5));
+        assert_eq!((stats.rows, stats.emitted, stats.zero), (10, 7, 1));
+        assert_eq!(stats.ms / stats.emitted as f64, 20.0);
+    }
 
     #[test]
     fn padded_frame_preserves_every_supported_length_and_sentinel() {

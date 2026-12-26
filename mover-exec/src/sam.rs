@@ -11,6 +11,7 @@
 //! - Lossless `K=0` greedy equivalence: all SAM-proposed and SAM-chained tokens pass through
 //!   our AnTT-verified `verify_speculative_greedy` (`tp_exec::verify_sam_chained_greedy`).
 
+use crate::spec::PldProposal;
 use std::collections::BTreeMap;
 
 /// Maximum extra tokens chained onto the tail of a DSpark draft (`DS41_SAM_CHAIN_MAX = 4`).
@@ -608,12 +609,17 @@ impl CorpusSam {
     }
 
     /// Zero-GPU-cost standalone skip: proposes up to `min(max_k, 16)` tokens when `query_tail`
-    /// matches `>= CORPUS_SAM_SKIP_MIN_MATCH (6)` contiguous committed tokens in the corpus.
+    /// matches `>= CORPUS_SAM_SKIP_MIN_MATCH` contiguous committed tokens in the corpus.
     /// Stops immediately before any `u32::MAX` turn boundary sentinel.
     pub fn propose_skip(&self, query_tail: &[u32], max_k: u32) -> Vec<u32> {
+        self.propose_skip_with_match(query_tail, max_k).tokens
+    }
+
+    /// Retain the suffix match length for controllers that gate standalone skips.
+    pub fn propose_skip_with_match(&self, query_tail: &[u32], max_k: u32) -> PldProposal {
         let cap = max_k.min(CORPUS_SAM_MAX_SKIP_K) as usize;
         if cap < 2 || query_tail.len() < CORPUS_SAM_SKIP_MIN_MATCH {
-            return Vec::new();
+            return PldProposal::default();
         }
         let (mlen, mut toks) = self.sam.extend_chain(query_tail, CORPUS_SAM_SKIP_MIN_MATCH, cap);
         if let Some(pos) = toks.iter().position(|&t| t == u32::MAX) {
@@ -626,7 +632,7 @@ impl CorpusSam {
             max_k,
         ) as usize;
         toks.truncate(keep);
-        toks
+        PldProposal { tokens: toks, match_len: mlen as u32 }
     }
 
     /// Read-only post-DSpark corpus tail extension (`match >= 4`, gated by `sam_chain_budget`).
@@ -839,24 +845,38 @@ impl SpecMemory {
     /// Zero-GPU-cost cross-session skip proposal: requires an initial order >= 5 match and
     /// chains up to `min(max_k, 8)` tokens (returns empty if fewer than 2 tokens chain).
     pub fn propose_skip(&self, committed_tail: &[u32], max_k: u32) -> Vec<u32> {
+        self.propose_skip_with_match(committed_tail, max_k).tokens
+    }
+
+    /// The first lookup determines the match length. Later predictions may
+    /// use shorter contexts and must never upgrade a weak initial match.
+    pub fn propose_skip_with_match(&self, committed_tail: &[u32], max_k: u32) -> PldProposal {
         let cap = max_k.min(SPEC_MEM_MAX_DRAFT_K) as usize;
         if cap < 2 || committed_tail.len() < 5 {
-            return Vec::new();
+            return PldProposal::default();
         }
+        let mut match_len = 0;
         let mut window: Vec<u32> = committed_tail[committed_tail.len().saturating_sub(8)..].to_vec();
         let mut out = Vec::with_capacity(cap);
         for step in 0..cap {
             let min_ord = if step == 0 { 5 } else { 3 };
-            let Some((tok, _)) = self.lookup_one(&window, min_ord) else {
+            let Some((tok, order)) = self.lookup_one(&window, min_ord) else {
                 break;
             };
+            if step == 0 {
+                match_len = order as u32;
+            }
             out.push(tok);
             window.push(tok);
             if window.len() > 8 {
                 window.remove(0);
             }
         }
-        if out.len() >= 2 { out } else { Vec::new() }
+        if out.len() >= 2 {
+            PldProposal { tokens: out, match_len }
+        } else {
+            PldProposal::default()
+        }
     }
 
     /// Read-only post-DSpark tail chaining bounded by `sam_chain_budget` (`active_reqs <= 2`, `p_cold <= 0.25`).
@@ -1049,6 +1069,32 @@ mod tests {
             corpus.extend_post_dspark(1, &[10, 20, 30], &[40, 50, 60], 8, 0),
             vec![70, 80, 90, 100]
         );
+    }
+
+    #[test]
+    fn strict_cross_session_skips_use_the_initial_match_and_clipped_length() {
+        let phrase: Vec<u32> = (10..21).collect();
+        let mut corpus = CorpusSam::new();
+        corpus.append_turn_committed(&phrase);
+        corpus.append_turn_committed(&[71, 72, 73]);
+        let mut mem = SpecMemory::new();
+        mem.ingest_committed(&phrase);
+        // Both would skip on the five-token suffix under the default policy.
+        for p in [
+            corpus.propose_skip_with_match(&phrase[..5], 5),
+            mem.propose_skip_with_match(&phrase[..5], 5),
+        ] {
+            assert_eq!(p.tokens, phrase[5..10]);
+            assert!(p.into_strict_copy(5).is_empty());
+        }
+        // A seven-token match with only four tokens before the sentinel is partial.
+        assert!(corpus.propose_skip_with_match(&phrase[..7], 5).into_strict_copy(5).is_empty());
+        for p in [
+            corpus.propose_skip_with_match(&phrase[..8], 5),
+            mem.propose_skip_with_match(&phrase[..8], 5),
+        ] {
+            assert_eq!(p.into_strict_copy(5), phrase[8..]);
+        }
     }
 
     #[test]
