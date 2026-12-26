@@ -410,8 +410,10 @@ fn parse_expb_header(bytes: &[u8], actual_len: u64, rank: usize, ranks: usize) -
         let s1_bytes = inter_rank * (hidden_size / crate::model::SCALED);
         let s2_bytes = hidden_size * (inter_rank / crate::model::SCALED);
         check!(
-            off_s1.checked_add(s1_bytes).is_some_and(|e| e <= off_w2)
+            off_s1 >= 2 * w_bytes
+                && off_s1.checked_add(s1_bytes).is_some_and(|e| e <= off_s3)
                 && off_s3.checked_add(s1_bytes).is_some_and(|e| e <= off_w2)
+                && off_s2 >= off_w2 + w_bytes
                 && off_s2.checked_add(s2_bytes).is_some_and(|e| e <= payload_bytes),
             "invalid DS41EXPB raw scale offsets"
         );
@@ -1541,6 +1543,36 @@ mod tests {
     #[test]
     fn one_expert_from_a_four_rank_pack() {
         check_one_expert(4);
+    }
+
+    #[test]
+    fn expb_raw_tp2_scale_planes_must_not_overlap() {
+        let mut header = [0u8; EXPB_HEADER];
+        header[..8].copy_from_slice(b"DS41EXPB");
+        for (at, v) in [(8, 1u32), (16, 2), (20, EXPB_FLAG_ROLE_MAJOR), (24, 1), (28, 1), (32, 5120), (36, 1152)] {
+            header[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let len = 4096 + 9_437_184u64;
+        for (at, v) in [
+            (40, 9_437_184),
+            (48, 9_424_896),
+            (64, 2_949_120),
+            (72, 6_291_456),
+            (80, 5_898_240),
+            (88, 6_082_560),
+            (96, 9_240_576),
+            (104, 256),
+            (112, 4096),
+            (120, len),
+        ] {
+            header[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        assert!(parse_expb_header(&header, len, 0, 2).is_ok());
+        for (at, v) in [(80, 0u64), (88, 5_898_239), (88, 6_082_559), (96, 9_240_575)] {
+            let mut bad = header;
+            bad[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            assert!(parse_expb_header(&bad, len, 0, 2).is_err());
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ use crate::pictures::PATCH;
 use crate::tiles::Tile;
 use std::path::Path;
 
+mod compact;
+
 /// A matrix in fp8, with a scale for each 32 x 32 of it.
 pub struct Fp8 {
     pub weight: Fixed<u8>,
@@ -96,6 +98,7 @@ pub struct Scales {
     pub rows: Table<u32>,
     /// Owns the backing GPU scale slab when decoded from an external `DS41EXPB` file (`None` for embedded `Pack` scales).
     _backing: Option<Fixed<u8>>,
+    _row_backing: Option<Fixed<u32>>,
 }
 
 pub struct PagedExperts {
@@ -293,9 +296,21 @@ impl Weights<PagedExperts> {
         file.whole()?;
         let (pack, mut file) = Pack::resident_from(device, file)?;
         let weights = if file.has_external_experts() {
-            Self::bind_with_mut(&pack, kernels, |pack, layer, count, _inner| {
-                bind_external_scales(pack.device(), &mut file, layer, count)
-            })?
+            let compact = ranks == 2 && std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
+            let mut bytes = 0;
+            let bound = Self::bind_with_mut(&pack, kernels, |pack, layer, count, inner| {
+                if compact {
+                    let (experts, size) = compact::bind(pack.device(), &mut file, layer, count, inner)?;
+                    bytes += size;
+                    Ok(experts)
+                } else {
+                    bind_external_scales(pack.device(), &mut file, layer, count)
+                }
+            })?;
+            if compact {
+                eprintln!("[tp2_paging r{rank}] compact_scale_bytes={bytes} (including row offsets)");
+            }
+            bound
         } else {
             Self::bind_with(&pack, kernels, bind_scales)?
         };
@@ -529,7 +544,7 @@ fn tables(pack: &Pack, prefix: &str, count: usize, inner: usize, eager: bool) ->
     let mut pairs = scales.into_iter().zip(rows_at);
     let mut next = || {
         let (scales, rows) = pairs.next().expect("each matrix has both tables");
-        Scales { scales, rows, _backing: None }
+        Scales { scales, rows, _backing: None, _row_backing: None }
     };
     let scales = PagedExperts { w1: next(), w3: next(), w2: next() };
     Ok(Tables { found, weights, scales, coded })
@@ -565,7 +580,7 @@ fn bind_external_scales(device: &Device, file: &mut ExpertFile, layer: usize, co
             .collect::<Result<Vec<_>>>()?;
         let scales = device.table(&format!("layers.{layer}.ffn.experts.s{which}_at"), &places)?;
         let rows = device.table(&format!("layers.{layer}.ffn.experts.s{which}_rows"), &nowhere)?;
-        Ok(Scales { scales, rows, _backing: Some(fixed) })
+        Ok(Scales { scales, rows, _backing: Some(fixed), _row_backing: None })
     };
     Ok(PagedExperts {
         w1: build("1", &slabs[0], strides[0])?,
