@@ -286,6 +286,10 @@ impl PagedLoaded {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
         device.settle()?;
+        if early_cache && let Ok(available) = mover_engram::store::available_mib() {
+            let low = available < mover_engram::rules::OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB;
+            eprintln!("[tp2_paging r{rank}] post_runtime_mem_avail_mib={available} below_cache_floor={low}");
+        }
         if !early_cache {
             store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
         }

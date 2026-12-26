@@ -139,6 +139,8 @@ struct Work {
     ahead: [VecDeque<Later>; 2],
     done: Vec<(u64, Result<Loaded>)>,
     demand: [Totals; 2],
+    /// One prompt exchange per layer. Decode can interleave without changing this sample.
+    prompt_sample: Option<(u64, Totals)>,
     prefetched: Totals,
     /// A pass whose rows nobody waits for any more, though they may be read now.
     unwanted: Option<u64>,
@@ -319,7 +321,8 @@ fn parse_available_mib(text: &str) -> Result<u64> {
     kib.map(|kib| kib / 1024).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
 }
 
-fn available_mib() -> Result<u64> {
+/// Linux MemAvailable at the instant of the call, rounded down to whole MiB.
+pub fn available_mib() -> Result<u64> {
     parse_available_mib(&std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?)
 }
 
@@ -492,8 +495,14 @@ impl Store {
                 let loaded = own.done.swap_remove(at).1?;
                 if let Some(start) = start {
                     let totals = &mut own.demand[usize::from(prompt)];
-                    totals.wait += start.elapsed();
+                    let wait = start.elapsed();
+                    totals.wait += wait;
                     totals.add(loaded.rows, loaded.worker);
+                    if prompt {
+                        let mut sample = Totals { wait, ..Totals::default() };
+                        sample.add(loaded.rows, loaded.worker);
+                        own.prompt_sample = Some((ticket, sample));
+                    }
                 }
                 return Ok(loaded.entries);
             }
@@ -515,6 +524,16 @@ impl Store {
             own.demand[usize::from(prompt)].stage += time;
         }
         own.spare.push(entries);
+        if prompt && let Some((ticket, mut sample)) = own.prompt_sample.take() {
+            drop(state);
+            sample.stage = elapsed.unwrap_or_default();
+            sample.report(
+                &mut std::io::stderr().lock(),
+                self.me,
+                LAYERS[usize::from(late)],
+                &format!("chunk ticket={ticket}"),
+            );
+        }
     }
 
     /// A prompt's pass begins: both layers' rows are read from now on. `first` tokens are in the first half, if there
