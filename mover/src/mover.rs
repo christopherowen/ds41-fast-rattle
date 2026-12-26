@@ -310,7 +310,9 @@ fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
 }
 
 fn governor_caps_from_base(caps: &[u32; LAYERS]) -> Option<(u32, u32)> {
-    let range = mover_paging::TOP_K as u32..=crate::model::EXPERTS as u32;
+    // DS41_DEBUG_SMALL_CAP permits 1..TOP_K for staging tests. Report
+    // the real minimum even when a single anchor can need a subpass.
+    let range = 1..=crate::model::EXPERTS as u32;
     if !caps.iter().all(|cap| range.contains(cap)) {
         return None;
     }
@@ -951,7 +953,8 @@ mod cache_tests {
         assert_eq!(governor_caps_from_base(&agreed), Some((295, 215)));
         assert_eq!(governor_caps_from_base(&[384; LAYERS]), Some((384, 384)));
         assert_eq!(governor_caps_from_base(&[6; LAYERS]), Some((6, 6)));
-        for bad in [0, 5, 385, u32::MAX] {
+        assert_eq!(governor_caps_from_base(&[1; LAYERS]), Some((1, 1)));
+        for bad in [0, 385, u32::MAX] {
             let mut caps = agreed;
             caps[LAYERS - 1] = bad;
             assert_eq!(governor_caps_from_base(&caps), None);
