@@ -1,6 +1,8 @@
 from Rattle.masks.specs.Reduced use row_consistent
 -- The words of each order and each answer, and which the two sides take.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling
@@ -644,3 +646,15 @@ suits order (Answer.Drafts tokens sure seen others after) =
     drafts_suit order others (Answer.Drafts tokens sure seen others after)
 suits _ (Answer.Failed _) = true
 suits order (Answer.Experts _) = asks_experts order
+
+-- ## Memory
+
+-- Neither gives slabs memory nor takes it.
+abbrev pub Not_memory : Order → Type 0
+Not_memory (Order.Map _) = ⊥
+Not_memory (Order.Unmap _) = ⊥
+Not_memory _ = ⊤
+
+abbrev pub No_memory : List Order → Type 0
+No_memory [] = ⊤
+No_memory (order ∷ rest) = Not_memory order × No_memory rest

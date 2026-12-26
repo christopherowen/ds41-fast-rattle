@@ -1,0 +1,17 @@
+-- Orders that have nothing to do with slabs.
+
+from Rattle.orders.specs use No_memory
+from Rattle.orders.types use Order
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub none-in-both : (first second : List Order) → No_memory first → No_memory second → No_memory (first ++ second)
+none-in-both [] _ _ later = later
+none-in-both (_ ∷ rest) second (here, more) later = (here, none-in-both rest second more later)
+
+pub none-in-first : (first second : List Order) → No_memory (first ++ second) → No_memory first
+none-in-first [] _ _ = tt
+none-in-first (_ ∷ rest) second (here, more) = (here, none-in-first rest second more)
+
+pub none-in-second : (first second : List Order) → No_memory (first ++ second) → No_memory second
+none-in-second [] _ none = none
+none-in-second (_ ∷ rest) second (_, more) = none-in-second rest second more

@@ -30,6 +30,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.admit.specs.Crowd use All_go, Crowd, Enough, place_of };
 ghost { from Rattle.admit.specs.Memory use is_parked };
 ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
+ghost { from Rattle.orders.specs use No_memory };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.resume.specs use Reuses };
 ghost { from Rattle.resume.types use Later, Now };
@@ -269,6 +270,7 @@ impl Pasts {
             → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
                 × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
         }
+        ensures plain { (it : _) → result ≡ Some it → No_memory it.orders }
     {
         let count = prompt.len() as u32;
         let least = if count > LEAST { count } else { LEAST };
@@ -436,6 +438,7 @@ impl Pasts {
             → (faulty request ≡ false) → Traced self.new.origins.slots
                 (gets has got.now.slot (giver (way_at ways.now got.now.choice)) request) faulty
         }
+        ensures plain { No_memory result.orders }
     {
         let slot = got.slot;
         let Some(job) = engine.job(slot) else {
@@ -465,6 +468,7 @@ impl Pasts {
         }
         ensures clean { Is_clean self.new engine.now }
         ensures origins { self.new.origins ≡ self.old.origins }
+        ensures plain { No_memory result }
     {
         self.sweep(engine, None)
     }
@@ -614,6 +618,7 @@ impl Pasts {
         }
         ensures clean { Is_clean self.new engine.now }
         ensures origins { self.new.origins ≡ self.old.origins }
+        ensures plain { No_memory result }
     {
         let (mut orders, mut at) = (Vec::new(), 0);
         while at < parts.len() {
@@ -637,6 +642,7 @@ impl Pasts {
         ensures origins { self.new.origins ≡ self.old.origins }
         ensures sweeps { Swept self.old.slots engine.now new self.new.slots }
         ensures orders { result ≡ forget (left_over self.old.slots engine.now new engine.now.memory.count) }
+        ensures plain { No_memory result }
         ensures ended {
             (slot : ℕ) → is_parked slot engine.now.memory.parked ≡ true
             → (slot < engine.now.memory.count) × (job_of slot engine.now ≡ None)
@@ -871,6 +877,7 @@ fn goes_on(cold: Past, tokens: u32, first: u32, as_full: bool, known: u32, kept:
 #[total]
 fn push_first(orders: &mut Vec<Order>, way: &Option<Way>, slot: u32, prompt: u32, text: &[u32])
     ensures { orders.new ≡ orders.old ++ first_orders way.now slot prompt text.now }
+    ensures plain { No_memory (first_orders way.now slot prompt text.now) }
 {
     match way {
         Some(Way::Share { slot: donor, tokens, .. }) => {
@@ -994,6 +1001,7 @@ fn past_after(rules: &Rules, runs: bool, held: u32, alone: bool, part: &Part, pa
 #[total]
 fn push_after(orders: &mut Vec<Order>, runs: bool, held: u32, part: &Part, past: &Past)
     ensures { orders.new ≡ orders.old ++ orders_after runs held part.now past.now }
+    ensures plain { No_memory (orders_after runs held part.now past.now) }
 {
     if past.reads == 0 || held < past.reads || held < least(runs) {
         return;

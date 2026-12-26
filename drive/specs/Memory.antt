@@ -3,6 +3,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.drive.types use Doing, Sent, books-Books as Books
+from Rattle.orders.specs use No_memory
 from Rattle.orders.types use Order
 from Rattle.serve.specs use backing_of
 from Rattle.serve.types use Engine
@@ -12,16 +13,6 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
-
--- Neither gives slabs memory nor takes it.
-abbrev pub Not_memory : Order → Type 0
-Not_memory (Order.Map _) = ⊥
-Not_memory (Order.Unmap _) = ⊥
-Not_memory _ = ⊤
-
-abbrev pub No_memory : List Order → Type 0
-No_memory [] = ⊤
-No_memory (order ∷ rest) = Not_memory order × No_memory rest
 
 -- The only order for memory is this one.
 abbrev pub Only : Order → List Order → Type 0
