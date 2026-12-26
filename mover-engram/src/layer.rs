@@ -47,9 +47,25 @@ fn helper_cpus(value: &str) -> Option<HelperCpus> {
     fields.next().is_none().then_some(cpus)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Parallel {
+    Slabs,
+    Lanes,
+    /// L14 uses only the first reader until the consumer reaches this prompt ticket.
+    Foreground,
+}
+
+// Align every non-final slice to the disk's completion group. With the same
+// padding probe result on each FD this adds no filler reads to the slab.
+fn foreground_width(reads: usize, readers: usize) -> usize {
+    reads
+        .div_ceil(readers)
+        .next_multiple_of(mover_disk::rules::TOGETHER as usize)
+}
+
 enum Disk {
     One(Box<Reader>),
-    Several(Readers, Option<HelperCpus>, bool),
+    Several(Readers, Option<HelperCpus>, Parallel),
 }
 
 pub struct Layer {
@@ -184,18 +200,30 @@ fn read_lane(
 }
 
 impl Layer {
-    /// Nothing stays in memory before `keep`. The disk has to be one that can be read as quickly as it goes. Only layer
-    /// 1 has several readers, since the GPU waits for it first.
+    /// Nothing stays in memory before `keep`. By default only L1 has several readers.
     pub fn open(table: Arc<Table>, me: u32, several: bool) -> Result<Self> {
-        Self::open_with_sectors(table, me, several, false)
+        Self::open_for_worker(table, me, several, false, false)
     }
 
-    pub(crate) fn open_with_sectors(table: Arc<Table>, me: u32, several: bool, sectors: bool) -> Result<Self> {
+    pub(crate) fn open_for_worker(
+        table: Arc<Table>,
+        me: u32,
+        several: bool,
+        sectors: bool,
+        foreground: bool,
+    ) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
         let mut disk = if several {
             let cpus = std::env::var("DS41_ENGRAM_READER_CPUS").ok().and_then(|s| helper_cpus(&s));
             let lanes = std::env::var("DS41_ENGRAM_LANES").as_deref() == Ok("1");
-            Disk::Several(Readers::open(&table.path, &buffer)?, cpus, lanes)
+            let mode = if lanes { Parallel::Lanes } else { Parallel::Slabs };
+            Disk::Several(Readers::open(&table.path, &buffer)?, cpus, mode)
+        } else if foreground {
+            // Same 16 MiB slab, ordinary synchronous slab boundaries. No L1
+            // lane or helper-CPU setting applies to this L14 worker.
+            let readers = Readers::open(&table.path, &buffer)?;
+            eprintln!("TP2_ENGRAM_FOREGROUND rank={me} layer=14 readers={}", readers.count());
+            Disk::Several(readers, None, Parallel::Foreground)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
@@ -257,9 +285,14 @@ impl Layer {
         lists: &Lists,
         out: &mut Entries,
         beat: impl Fn(),
-        gate: impl FnMut(usize, usize),
+        mut gate: impl FnMut(usize, usize),
     ) -> Result<(usize, usize)> {
-        self.prepare(lists, out, beat, gate, false).map(|(counts, _)| counts)
+        let background = |done, total| {
+            gate(done, total);
+            false
+        };
+        self.prepare(lists, out, beat, background, false)
+            .map(|(counts, _)| counts)
     }
 
     /// A deferred ticket must be committed by this same worker before its
@@ -269,7 +302,7 @@ impl Layer {
         lists: &Lists,
         out: &mut Entries,
         beat: impl Fn(),
-        gate: impl FnMut(usize, usize),
+        gate: impl FnMut(usize, usize) -> bool,
         defer: bool,
     ) -> Result<((usize, usize), Option<Admission>)> {
         let asked: Vec<u64> = lists.iter().flatten().map(|&(_, local)| local).collect();
@@ -297,7 +330,7 @@ impl Layer {
         for (&index, &which) in gaps.iter().zip(&missing.which).rev() {
             first[which] = index;
         }
-        if let Disk::Several(readers, cpus, true) = &mut self.disk
+        if let Disk::Several(readers, cpus, Parallel::Lanes) = &mut self.disk
             && readers.count() > 1
             && missing.rows.len() >= MANY
         {
@@ -374,7 +407,7 @@ impl Layer {
         rows: &[u64],
         mut take: impl FnMut(usize, &[u8; ROW]),
         beat: impl Fn(),
-        mut gate: impl FnMut(usize, usize),
+        mut gate: impl FnMut(usize, usize) -> bool,
     ) -> Result<()> {
         let place = |which: usize| at(self.table.start, rows[which]);
         let mut order: Vec<usize> = (0..rows.len()).collect();
@@ -408,10 +441,30 @@ impl Layer {
                         reader.read(&reads, &self.buffer)
                     }
                 }
-                Disk::Several(readers, cpus, _) => {
-                    let parts = if rows.len() < MANY { 1 } else { readers.count() };
-                    let mut parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
-                    if sectors {
+                Disk::Several(readers, cpus, mode) => {
+                    let width = if *mode == Parallel::Foreground {
+                        let waiting = rows.len() >= MANY && gate(done_runs, runs.len());
+                        done_runs += load.len();
+                        if waiting && readers.count() > 1 {
+                            foreground_width(reads.len(), readers.count())
+                        } else {
+                            reads.len()
+                        }
+                    } else {
+                        let parts = if rows.len() < MANY { 1 } else { readers.count() };
+                        reads.len().div_ceil(parts)
+                    };
+                    let mut parts: Vec<&[Read]> = reads.chunks(width).collect();
+                    if *mode == Parallel::Foreground && parts.len() == 1 {
+                        // Decode, hints and unboosted slabs retain the original
+                        // single-reader error behavior, without a retry.
+                        check!(!readers.has_lost(), "the disk may still write into the buffer");
+                        if sectors {
+                            readers.first().read_sectors(&reads, &self.buffer)
+                        } else {
+                            readers.first().read(&reads, &self.buffer)
+                        }
+                    } else if sectors {
                         let setup = |i: usize| {
                             if let Some(cpus) = *cpus {
                                 let _ = mover_ring::cpu::stay_on(cpus[i]);
@@ -496,7 +549,11 @@ mod tests {
         // The last row of this table would require another physical page.
         layer.own = 31;
         let beyond_file = [vec![(0, 0), (1, 30)], vec![], vec![], vec![]];
-        assert!(layer.prepare(&beyond_file, &mut out, || (), |_, _| (), true).is_err());
+        assert!(
+            layer
+                .prepare(&beyond_file, &mut out, || (), |_, _| false, true)
+                .is_err()
+        );
         assert_eq!(layer.kept, before);
         assert_eq!(layer.cache.look(&[14, 0, 30]), [Some(0), None, None]);
     }
@@ -517,7 +574,7 @@ mod tests {
                 let (mut a, mut b) = (Entries::default(), Entries::default());
                 let expected = eager.fetch_counted(&lists, &mut a, || ()).unwrap();
                 let before = deferred.kept.clone();
-                let (got, admission) = deferred.prepare(&lists, &mut b, || (), |_, _| (), true).unwrap();
+                let (got, admission) = deferred.prepare(&lists, &mut b, || (), |_, _| false, true).unwrap();
                 assert_eq!(got, expected);
                 assert_eq!(a, b);
                 assert_eq!(deferred.kept, before);
@@ -618,6 +675,24 @@ mod tests {
     }
 
     #[test]
+    fn foreground_slices_preserve_reader_and_padding_bounds() {
+        use mover_disk::reader::DEPTH;
+        use mover_disk::rules::fillers_for;
+        for n in 1..=BUFFER / PAGE as usize {
+            for count in 1..=READERS {
+                let width = foreground_width(n, count);
+                let chunks = n.div_ceil(width);
+                assert!((1..=count).contains(&chunks));
+                let pads = |len: usize| fillers_for(len as u32 % DEPTH, DEPTH);
+                assert_eq!(
+                    (chunks as u32 - 1) * pads(width) + pads(n - (chunks - 1) * width),
+                    pads(n)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn lanes_share_neither_pages_nor_destinations() {
         let mut out = vec![[0; ROW]; 197];
         let mut targets: Vec<Target<'_>> =
@@ -660,7 +735,7 @@ mod tests {
         assert_eq!(readers.count(), READERS);
         let own = pages as u64 * 15;
         let table = Arc::new(Table { path, start: PAGE, pieces: Vec::new(), mark: [0; 32] });
-        let disk = Disk::Several(readers, None, false);
+        let disk = Disk::Several(readers, None, Parallel::Slabs);
         let mut layer = Layer { table, own, disk, buffer, cache: Cache::new(0).unwrap(), kept: Vec::new() };
         let mut lists = Lists::default();
         for page in (0..pages as u64).rev() {
@@ -678,9 +753,37 @@ mod tests {
                 assert_eq!(entry[4..], image[start..start + 264]);
             }
         }
-        let Disk::Several(_, _, lanes) = &mut layer.disk else { unreachable!() };
-        *lanes = true;
+        // The foreground request can arrive between any two slabs.
+        let Disk::Several(_, _, mode) = &mut layer.disk else {
+            unreachable!()
+        };
+        *mode = Parallel::Foreground;
         let mut out = Entries::default();
+        for boost in [0, 1, 2] {
+            layer.keep(pages * 2).unwrap();
+            let mut calls = Vec::new();
+            let gate = |done, total| {
+                calls.push((done, total));
+                calls.len() > boost
+            };
+            let (got, pending) = layer.prepare(&lists, &mut out, || (), gate, true).unwrap();
+            assert_eq!(got, (3 * pages, 2 * pages));
+            assert!(out == expected);
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].0, 0);
+            assert!(calls[1].0 > 0 && calls[1].0 < calls[0].1);
+            layer.commit(pending.unwrap(), &out);
+            let gate = |_, _| panic!("fully cached L14 should issue no I/O");
+            assert_eq!(
+                layer.fetch_with_gate(&lists, &mut out, || (), gate).unwrap(),
+                (3 * pages, 0)
+            );
+            assert!(out == expected);
+        }
+        let Disk::Several(_, _, mode) = &mut layer.disk else {
+            unreachable!()
+        };
+        *mode = Parallel::Lanes;
         for room in [0, pages * 2] {
             layer.keep(room).unwrap();
             for repeat in 0..2 {

@@ -273,6 +273,10 @@ struct State {
 struct Shared {
     idle_only: bool,
     pace_l14: bool,
+    /// The prompt ticket whose L14 consumer has arrived, if enabled. Ticket
+    /// numbers are unique within the store. Decode and hints never arm this.
+    foreground: bool,
+    consumer: AtomicU64,
     defer_commit: bool,
     /// Only this L14 prompt ticket may yield. Cleared when its consumer arrives.
     paced_ticket: AtomicU64,
@@ -285,6 +289,16 @@ impl Shared {
     /// Nobody stops halfway through a change, so the state is good even if a thread has panicked.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn consumer_arrived(&self, late: bool, prompt: bool, ticket: u64) {
+        if late && prompt && (self.foreground || self.timing) {
+            self.consumer.store(ticket, Ordering::Release);
+        }
+    }
+
+    fn waiting(&self, late: usize, ticket: u64) -> bool {
+        late == 1 && (self.foreground || self.timing) && self.consumer.load(Ordering::Acquire) == ticket
     }
 
     /// `prefetch_worker_loop`
@@ -321,7 +335,11 @@ impl Shared {
                     let start = self.timing.then(Instant::now);
                     let mut parked = Duration::ZERO;
                     let paced = late == 1 && self.pace_l14 && self.paced_ticket.load(Ordering::Acquire) == ticket;
+                    let trace = self.timing && lists.iter().map(Vec::len).sum::<usize>() >= 4096;
+                    let mut tail = None;
+                    let mut total_runs = 0;
                     let gate = |done, total| {
+                        total_runs = total;
                         if paced {
                             yield_to_bank(&mut parked, || {
                                 self.paced_ticket.load(Ordering::Acquire) == ticket
@@ -329,10 +347,22 @@ impl Shared {
                                     && may_yield(done, total, BANK_LAYER.load(Ordering::Relaxed))
                             });
                         }
+                        let waiting = self.waiting(late, ticket);
+                        if waiting && self.timing && tail.is_none() {
+                            tail = Some((done, total, Instant::now()));
+                        }
+                        waiting && self.foreground
                     };
                     let mut pending = None;
+                    let last = std::cell::Cell::new(None);
+                    let progress = || {
+                        if trace && late == 1 {
+                            last.set(Some(Instant::now()));
+                        }
+                        beat();
+                    };
                     let read = layer
-                        .prepare(&lists, &mut entries, beat, gate, defer)
+                        .prepare(&lists, &mut entries, progress, gate, defer)
                         .map(|(rows, admission)| {
                             let entries = if let Some(admission) = admission {
                                 let entries = Arc::new(entries);
@@ -347,6 +377,23 @@ impl Shared {
                                 worker: start.map_or(Duration::ZERO, |start| start.elapsed()),
                             }
                         });
+                    if trace && late == 1 {
+                        // From first slab submitted after wait(), excluding an
+                        // already in-flight slab. Post-I/O includes scatter and
+                        // any synchronous admission. Emit this on both A/B arms.
+                        let (remaining, tail_us) = tail.map_or((0, 0), |(done, total, since)| {
+                            (
+                                total - done,
+                                last.get().map_or(0, |t| t.saturating_duration_since(since).as_micros()),
+                            )
+                        });
+                        let post_us = last.get().map_or(0, |t| t.elapsed().as_micros());
+                        eprintln!(
+                            "TP2_ENGRAM_TAIL rank={me} layer=14 ticket={ticket} boost={} remaining_runs={remaining} \
+                             total_runs={total_runs} tail_io_us={tail_us} post_io_us={post_us}",
+                            self.foreground,
+                        );
+                    }
                     if paced && self.timing {
                         eprintln!("TP2_ENGRAM_PACE rank={me} layer=14 ticket={ticket} parked_us={}", parked.as_micros());
                     }
@@ -527,6 +574,7 @@ impl Store {
             timing,
             idle_only: idle_lookahead(ranks),
             pace_l14: pace_l14(ranks),
+            foreground: ranks == 2 && std::env::var("DS41_TP2_ENGRAM_FOREGROUND").as_deref() == Ok("1"),
             defer_commit: ranks == 2 && std::env::var("DS41_ENGRAM_DEFER_COMMIT").as_deref() == Ok("1"),
             ..Shared::default()
         });
@@ -554,7 +602,7 @@ impl Store {
                 // Another CPU does as well, only slower.
                 let _ = stay_on(CPUS[late]);
                 let sectors = ranks == 2 && std::env::var("DS41_TP2_ENGRAM_SECTORS").as_deref() == Ok("1");
-                let layer = Layer::open_with_sectors(table.clone(), me, late == 0, sectors);
+                let layer = Layer::open_for_worker(table.clone(), me, late == 0, sectors, shared.foreground);
                 let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
                 let _ = says.send(said);
                 if let Some(mut layer) = layer {
@@ -668,6 +716,7 @@ impl Store {
         if late && self.shared.pace_l14 {
             self.shared.paced_ticket.store(0, Ordering::Release);
         }
+        self.shared.consumer_arrived(late, prompt, ticket);
         let start = self.shared.timing.then(Instant::now);
         let mut state = self.shared.lock();
         let (mut beats, mut since) = (state.beats, Instant::now());
@@ -839,7 +888,9 @@ impl Store {
         } else {
             let own = quarters_for_world(&prompt.pass, self.me, self.ranks);
             let own_len = (len(&own[0]) + len(&own[1])) * TOKEN;
+            let trace = self.shared.timing && self.ranks == 2 && prompt.pass.tokens >= 512;
             to.write(late, true, own_len, &mut |to| {
+                let entered = trace.then(Instant::now);
                 let mut left = share.expected.each_ref().map(|numbers| numbers.iter());
                 let mut take = |rank: u32, entries: &[u8]| {
                     for entry in entries.as_chunks::<ENTRY>().0 {
@@ -859,7 +910,21 @@ impl Store {
                     Ok(())
                 };
                 take(self.me, &entries[self.me as usize])?;
+                let local = trace.then(Instant::now);
                 hosts.sparse(&entries, share.most, take)?;
+                if let (Some(start), Some(entered), Some(local)) = (stage, entered, local) {
+                    // Peer time includes skew before count exchange and
+                    // validating/scattering the remote entries.
+                    eprintln!(
+                        "TP2_ENGRAM_STAGE rank={} layer={} ticket={} rewrite_us={} local_us={} peer_us={}",
+                        self.me,
+                        LAYERS[usize::from(late)],
+                        share.ticket,
+                        (entered - start).as_micros(),
+                        (local - entered).as_micros(),
+                        local.elapsed().as_micros(),
+                    );
+                }
                 for (rank, left) in left.iter().enumerate() {
                     check!(left.len() == 0, "rank {rank} hasn't sent {} rows", left.len());
                 }
@@ -1000,6 +1065,25 @@ mod tests {
                 assert_eq!(loaded.entries[3][ENTRY + 4..], [1; ROW]);
             }
         }
+    }
+
+    #[test]
+    fn only_the_late_prompt_consumer_boosts_its_own_ticket() {
+        let off = Shared::default();
+        off.consumer_arrived(true, true, 7);
+        assert!(!off.waiting(1, 7));
+        let shared = Shared {
+            foreground: true,
+            ..Shared::default()
+        };
+        shared.consumer_arrived(false, true, 1);
+        shared.consumer_arrived(true, false, 2);
+        assert!(!shared.waiting(1, 1) && !shared.waiting(1, 2));
+        shared.consumer_arrived(true, true, 3);
+        assert!(shared.waiting(1, 3));
+        assert!(!shared.waiting(0, 3) && !shared.waiting(1, 4));
+        shared.consumer_arrived(true, true, 4);
+        assert!(shared.waiting(1, 4) && !shared.waiting(1, 3));
     }
 
     #[test]
