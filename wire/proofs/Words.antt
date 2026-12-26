@@ -18,7 +18,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Bytes
 
-one_word : (a b c d : ℕ) (later left : List ℕ)
+pub one_word : (a b c d : ℕ) (later left : List ℕ)
     → AreWords left
     → a ∷ b ∷ c ∷ d ∷ later ≡ bytes left
     → (others : List ℕ) × AreWords others × (later ≡ bytes others)
@@ -40,10 +40,10 @@ words-from_bytes-loop-rest-preserved it =
         it.element-rest.value ∷ it.element-rest-2.value ∷ it.element-rest-3.value ∷ it.element-rest-4.value ∷ later =
       cc only (it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
         it.element-rest-4.starts, it.middle-later.ensures.rest) in
-    let word = it.from_le_bytes.ensures.value in
+    let word = it.from_le_bytes-then-len-ge4.ensures.value in
     (it.loop-rest.invariant.0
         ∙ ap (bytes it.loop-rest.words ++◌) (split ∙ ap (◌++ later) (sym word.1))
-        ∙ sym (bytes-append it.loop-rest.words it.from_le_bytes.result later)
+        ∙ sym (bytes-append it.loop-rest.words it.from_le_bytes-then-len-ge4.result later)
         ∙ ap (λ those. bytes those ++ later) (sym it.push.ensures.value),
       λ all are same.
         let (left, left_are, rest_is, all_is) = it.loop-rest.invariant.1 all are same in
@@ -51,7 +51,7 @@ words-from_bytes-loop-rest-preserved it =
           one_word _ _ _ _ later left left_are (sym split ∙ rest_is) in
         (others, others_are, later_is,
           all_is ∙ ap (it.loop-rest.words ++◌) (left_is ∙ ap (◌∷ others) (sym word.0))
-            ∙ sym (append_assoc it.loop-rest.words [ it.from_le_bytes.result ] others)
+            ∙ sym (append_assoc it.loop-rest.words [ it.from_le_bytes-then-len-ge4.result ] others)
             ∙ ap (◌++ others) (sym it.push.ensures.value)))
   where
     bytes-append : (words : List ℕ) (word : ℕ) (later : List ℕ)
@@ -66,7 +66,7 @@ words-from_bytes-returns-clause-all_of_these it all are same =
     let is_all : all ≡ it.loop-rest.words = all_is ∙ ap (it.loop-rest.words ++◌) none_left ∙ append-nil _ in
     elim it.if-len-eq0.branch [
       | inl way ↦ way.value-is ∙ ap some (sym is_all)
-      | inr way ↦ absurd (way.if-len-eq0.is (it.len.ensures.value ∙ ap length (rest_is ∙ ap bytes none_left)))
+      | inr way ↦ absurd (way.if-len-eq0.is (it.len-3.ensures.value ∙ ap length (rest_is ∙ ap bytes none_left)))
     ]
   where
     few : (left : List ℕ) → length (bytes left) < 4 → left ≡ []
@@ -116,15 +116,15 @@ pub words-starts_with-returns-then-len-len : goal.words-starts_with-returns-then
 words-starts_with-returns-then-len-len it =
     too_short it.args.words.now it.args.start.now (omega only (it.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value))
 
-pub words-starts_with-returns-then-words-start : goal.words-starts_with-returns-then-words-start-goal
-words-starts_with-returns-then-words-start it =
-    grind (it.loop-index.invariant.1, drop_next it.args.words.now it.loop-index.index it.element-words.is,
-      drop_next it.args.start.now it.loop-index.index it.element-start.is)
+pub words-starts_with-returns-then-own-rest : goal.words-starts_with-returns-then-own-rest-goal
+words-starts_with-returns-then-own-rest it =
+    grind (it.loop-index.invariant.1, drop_next it.wide.own.now it.loop-index.index it.element-own.is,
+      drop_next it.wide.rest.now it.loop-index.index it.element-rest.is)
 
 pub words-starts_with-loop-index-preserved : goal.words-starts_with-loop-index-preserved-goal
 words-starts_with-loop-index-preserved it =
-    grind (it.loop-index.invariant, drop_next it.args.words.now it.loop-index.index it.element-words.is,
-      drop_next it.args.start.now it.loop-index.index it.element-start.is)
+    grind (it.loop-index.invariant, drop_next it.wide.own.now it.loop-index.index it.element-own.is,
+      drop_next it.wide.rest.now it.loop-index.index it.element-rest.is)
 
 -- ## Cells of a fork
 

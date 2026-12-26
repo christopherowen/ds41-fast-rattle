@@ -46,12 +46,15 @@
 =>
             let flags: u32 = if *has_vote { 2 } else { 0 };
 ----
-    let written = encode(&command)?;
     if !starts_with(words, written.as_slice()) {
         return None;
     }
+    Some((command, written.len()))
 =>
-    let written = encode(&command)?;
+    if !starts_with(written.as_slice(), words) {
+        return None;
+    }
+    Some((command, written.len()))
 ----
     if is_behind(receiver.seen, mark.target) {
 =>
@@ -229,3 +232,40 @@ pub const WINDOW: u32 = 65;
 const PLACE: usize = 327_680;
 =>
 const PLACE: usize = 327_664;
+----
+        bytes.extend_from_copies(u32x16::from_slice(some).to_le_bytes().to_array().as_slice());
+        rest = later;
+=>
+        bytes.extend_from_copies(u32x16::from_slice(some).to_le_bytes().to_array().as_slice());
+        rest = later.split_at(0).0;
+----
+        bytes.extend_from_copies(u32x16::from_slice(some).to_le_bytes().to_array().as_slice());
+=>
+        bytes.extend_from_copies(u32x16::from_slice(rest).to_le_bytes().to_array().as_slice().split_at(60).0);
+----
+    'wide: while 64 <= rest.len() {
+=>
+    'wide: while 60 <= rest.len() {
+----
+        let (some, later) = rest.split_at(64);
+=>
+        let (_, some) = bytes.split_at(0);
+        let (_, later) = rest.split_at(64);
+----
+        if u32x16::from_slice(one) != u32x16::from_slice(other) {
+            return false;
+=>
+        if u32x16::from_slice(one) == u32x16::from_slice(other) {
+            return false;
+----
+        if u32x16::from_slice(one) != u32x16::from_slice(other) {
+            return false;
+=>
+        if u32x16::from_slice(one) != u32x16::from_slice(other) {
+            return rest.len() > 16;
+----
+        own = own_later;
+        rest = later;
+=>
+        own = words.split_at(16).1;
+        rest = later;

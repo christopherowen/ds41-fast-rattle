@@ -15,25 +15,39 @@ from std.Bool use true
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
+-- What is read already, and what is left. Whatever words the bytes stand for, these are the first of them.
+abbrev pub Read_so_far : (all words rest : List ℕ) → Type 0
+Read_so_far all words rest =
+    (all ≡ bytes words ++ rest)
+      × ((others : List ℕ) → AreWords others → all ≡ bytes others
+        → (left : List ℕ) × AreWords left × (rest ≡ bytes left) × (others ≡ words ++ left))
+
 abbrev pub words-to_bytes {𝓁} : given.words-to_bytes-given {𝓁, _}
-words-to_bytes = record { loop-word = λ now. now.bytes ++ bytes now.word-iterator ≡ bytes now.words.now; }
+words-to_bytes = record {
+  wide = λ now. now.bytes ++ bytes now.rest.now ≡ bytes now.words.now;
+  wide-measure = λ now. length now.rest;
+  loop-word = λ now. now.bytes ++ bytes now.word-iterator ≡ bytes now.words.now;
+}
 
 abbrev pub words-from_bytes {𝓁} : given.words-from_bytes-given {𝓁, _}
 words-from_bytes = record {
-  loop-rest = λ now.
-      (now.bytes.now ≡ bytes now.words ++ now.rest.now)
-      × ((all : List ℕ) → AreWords all → now.bytes.now ≡ bytes all
-        → (left : List ℕ) × AreWords left × (now.rest.now ≡ bytes left) × (all ≡ now.words ++ left));
+  wide = λ now. Read_so_far now.bytes.now now.words now.rest.now;
+  wide-measure = λ now. length now.rest;
+  loop-rest = λ now. Read_so_far now.bytes.now now.words now.rest.now;
   loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub words-starts_with {𝓁} : given.words-starts_with-given {𝓁, _}
 words-starts_with = record {
+  wide = λ now.
+      (length now.rest.now ≤ length now.own.now)
+      × (starts_with now.own.now now.rest.now ≡ starts_with now.words.now now.start.now);
+  wide-measure = λ now. length now.rest;
   loop-index = λ now.
-      (now.index ≤ length now.start.now)
-      × (starts_with (drop now.index now.words.now) (drop now.index now.start.now)
+      (now.index ≤ length now.rest.now)
+      × (starts_with (drop now.index now.own.now) (drop now.index now.rest.now)
         ≡ starts_with now.words.now now.start.now);
-  loop-index-measure = λ now. length now.start - now.index;
+  loop-index-measure = λ now. length now.rest - now.index;
 }
 
 abbrev pub trailer-fork_fits {𝓁} : given.trailer-fork_fits-given {𝓁, _}

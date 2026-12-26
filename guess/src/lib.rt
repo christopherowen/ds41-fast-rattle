@@ -10,6 +10,7 @@
 #![total(derives)]
 
 use std::vec::Vec;
+use wire::words::starts_with;
 
 ghost {
     from Rattle.guess.specs use
@@ -29,9 +30,9 @@ const LONGEST: usize = 34;
 const MOST: usize = 8;
 const LEAST: usize = 4;
 /// `kHistoryLengths`: how many tokens lead to an entry of each table.
-const LENGTHS: [usize; 8] = [1, 2, 3, 5, 8, 13, 21, 34];
+const LENGTHS: &[usize; 8] = &[1, 2, 3, 5, 8, 13, 21, 34];
 /// `kPolyBase` and `kTableSalt`.
-const BASES: [u64; 8] = [
+const BASES: &[u64; 8] = &[
     0x9E37_79B9_7F4A_7C15,
     0xBF58_476D_1CE4_E5B9,
     0x94D0_49BB_1331_11EB,
@@ -42,7 +43,7 @@ const BASES: [u64; 8] = [
     0x5899_65CC_7537_4CC3,
 ];
 /// `kPolyBase` to the power of its length, modulo 2^64: what the oldest token of a table's text counts for.
-const POWERS: [u64; 8] = [
+const POWERS: &[u64; 8] = &[
     0x9E37_79B9_7F4A_7C15,
     0x92CB_1C74_77AC_7FB1,
     0x2A46_7709_8ADB_E1D3,
@@ -52,7 +53,7 @@ const POWERS: [u64; 8] = [
     0xCB57_FFED_18BD_1113,
     0x7E34_B932_D69F_9709,
 ];
-const SALTS: [u64; 8] = [
+const SALTS: &[u64; 8] = &[
     0x243F_6A88_85A3_08D3,
     0x1319_8A2E_0370_7344,
     0xA409_3822_299F_31D0,
@@ -430,11 +431,7 @@ fn tail(text: &[u32]) -> Vec<u32>
     ensures { result ≡ recent text.now }
 {
     let mut last = Vec::with_capacity(LONGEST + MOST);
-    let mut at = if text.len() < LONGEST { 0 } else { text.len() - LONGEST };
-    while at < text.len() {
-        last.push(text[at]);
-        at += 1;
-    }
+    last.extend_from_copies(text.split_at(if text.len() < LONGEST { 0 } else { text.len() - LONGEST }).1);
     last
 }
 
@@ -464,17 +461,7 @@ impl Learner {
         ensures { result ≡ true → self.now.sums ≡ sums_of text.now end }
     {
         let count = if end < LONGEST { end } else { LONGEST };
-        if self.last.len() != count {
-            return false;
-        }
-        let mut at = 0;
-        while at < count {
-            if self.last[at] != text[end - count + at] {
-                return false;
-            }
-            at += 1;
-        }
-        true
+        self.last.len() == count && starts_with(text.split_at(end - count).1, self.last.as_slice())
     }
 
     /// The numbers of the text before `end`.

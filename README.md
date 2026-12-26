@@ -367,7 +367,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 27 of 27 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 70 of 70 | |
+| `desk` | 73 of 73 | |
 | `job` | 33 of 33 | |
 | `intake` | 67 of 67 | |
 | `errands` | 17 of 17 | |
@@ -406,7 +406,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `respond` | 43 of 43 | |
 | `together` | 8 of 8 | |
 | `ask` | 70 of 70 | |
-| `wire` | 53 of 53, older rule | |
+| `wire` | 60 of 60 | |
 | `schema` | 45 of 45 | |
 | `grammar` | 47 of 47, older rule | |
 | `masks` | 71 of 71 | |

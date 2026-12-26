@@ -13,9 +13,9 @@ from Rattle.drafts.types use Cut, Limits, Request, Source
 use Rattle.guess.specs as guess-specs
 from Rattle.guess.types use Learner
 from Rattle.guesses.crate.proofs.Steps use
-    after, all-more, all-there, and-false, append-on, back-on, both-true, done-next, drafting-next, drafting-on,
+    after, all-more, all-there, and-false, append-on, both-true, done-next, drafting-next, drafting-on,
     drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
-    inside, inside-more, known-few, ltb-no, matching-none, matching-on, most-writers, nothing-ready, one-asked,
+    inside, inside-more, known-few, ltb-no, ltb-yes, matching-none, matching-on, most-writers, nothing-ready, one-asked,
     one-inside, one-more, one-ran, or_copy, other-id, pick-one, pick-two, place-first, place-here, place-none, place-on,
     plan-first, plan-here, plan-none, plan-on, plan_from, plans-on, push-each, push-on, ready-is, ready-on, same-next,
     same-ran, set-each, set-length, short-text, slots-few, slots-length, some-same, split-true, tail-none, tail-some,
@@ -36,12 +36,13 @@ from Rattle.limbs.types use Choice, Side
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Likely
 from Rattle.routes.types use Routes
+from Rattle.wire.specs use starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, length, set, take
+from native.List use drop, drop-length, get_elem?, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- ## Lists
@@ -100,29 +101,63 @@ plan_of-loop-at-preserved it =
 
 -- ## Which request a slot has
 
-pub ends_same-returns-then-own-text : goal.ends_same-returns-then-own-text-goal
-ends_same-returns-then-own-text it =
-    let (own, text, left) : List ℕ × List ℕ × ℕ = (it.args.own.now, it.args.text.now, it.loop-left.left) in
-    let (_, _, same) = it.loop-left.invariant in
-    let one = subst (λ n. get_elem? own (n - left) ≡ Some it.element-own.value) it.len-3.ensures.value
-        it.element-own.is in
-    let two = subst (λ n. get_elem? text (n - left) ≡ Some it.element-text.value) it.len-4.ensures.value
-        it.element-text.is in
-    let step = back-on own text left it.loop-left-test.is one two in
-    sym (step ∙ ap (λ b. b && same_back own text (left - 1)) (eqb-no it.if-own-text.is)) ∙ same
+opened : (list : List ℕ) (at : ℕ) → at < length list → drop at list ≡ get_or list at 0 ∷ drop (suc at) list
+opened [] _ few = absurd (omega only few)
+opened (_ ∷ _) zero _ = refl
+opened (_ ∷ rest) (suc at) few = opened rest at (omega only few)
 
-pub ends_same-loop-left-preserved : goal.ends_same-loop-left-preserved-goal
-ends_same-loop-left-preserved it =
-    let (own, text, left) : List ℕ × List ℕ × ℕ = (it.args.own.now, it.args.text.now, it.loop-left.left) in
-    let (few, few-too, same) = it.loop-left.invariant in
-    let one = subst (λ n. get_elem? own (n - left) ≡ Some it.element-own.value) it.len-3.ensures.value
-        it.element-own.is in
-    let two = subst (λ n. get_elem? text (n - left) ≡ Some it.element-text.value) it.len-4.ensures.value
-        it.element-text.is in
-    let step = back-on own text left it.loop-left-test.is one two in
-    (omega only (it.left.is, few), omega only (it.left.is, few-too),
-      ap (same_back own text) it.left.is
-        ∙ sym (step ∙ ap (λ b. b && same_back own text (left - 1)) (eqb-yes it.if-own-text.is)) ∙ same)
+-- To compare the last tokens one after another is to ask whether one end starts with the other.
+back-starts : (own text : List ℕ) (left : ℕ) → left ≤ length own → left ≤ length text
+    → starts_with (drop (length own - left) own) (drop (length text - left) text) ≡ same_back own text left
+back-starts own text zero _ _ =
+    let none : drop (length text - 0) text ≡ [] =
+        ap (λ n. drop n text) {x = length text - 0} {y = length text} (omega only) ∙ drop-length text in
+    ap (starts_with (drop (length own - 0) own)) none
+back-starts own text (suc left) few few-too =
+    let mine = length own - suc left in
+    let theirs = length text - suc left in
+    let one : drop mine own ≡ get_or own mine 0 ∷ drop (length own - left) own =
+        opened own mine (omega only few)
+          ∙ ap (λ n. get_or own mine 0 ∷ drop n own) {x = suc mine} {y = length own - left} (omega only few) in
+    let two : drop theirs text ≡ get_or text theirs 0 ∷ drop (length text - left) text =
+        opened text theirs (omega only few-too)
+          ∙ ap (λ n. get_or text theirs 0 ∷ drop n text) {x = suc theirs} {y = length text - left}
+              (omega only few-too) in
+    ap (λ l. starts_with l (drop theirs text)) one
+      ∙ ap (starts_with (get_or own mine 0 ∷ drop (length own - left) own)) two
+      ∙ ap (eqb (get_or own mine 0) (get_or text theirs 0) &&◌)
+          (back-starts own text left (omega only few) (omega only few-too))
+
+-- Which of two is less, as the function finds it.
+least : (a b found : ℕ) → ((a < b) × (found ≡ a)) ⊎ ((b ≤ a) × (found ≡ b)) → found ≡ lesser a b
+least a b found (inl (less, is)) = is ∙ sym (ap (λ c. cond c a b) (ltb-yes less))
+least a b found (inr (most, is)) = is ∙ sym (ap (λ c. cond c a b) (ltb-no most))
+
+pub ends_same-returns : goal.ends_same-returns-goal
+ends_same-returns it =
+    let own = it.args.own.now in
+    let text = it.args.text.now in
+    let count = it.if-shorter-lt64.count in
+    let one : it.if-len-len.shorter ≡ lesser (length own) (length text) =
+        least (length own) (length text) it.if-len-len.shorter (elim it.if-len-len.branch [
+          | inl way ↦ inl (omega only (way.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value),
+              way.shorter-is ∙ way.len-shorter.ensures.value)
+          | inr way ↦ inr (omega only (way.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value),
+              way.shorter-is ∙ way.len-shorter-else-len-len.ensures.value)
+        ]) in
+    let count-is : count ≡ lesser (lesser (length own) (length text)) 64 =
+        least it.if-len-len.shorter 64 count (elim it.if-shorter-lt64.branch [
+          | inl way ↦ inl (way.if-shorter-lt64.is, way.count-is)
+          | inr way ↦ inr (way.if-shorter-lt64.is, way.count-is)
+        ]) ∙ ap (λ n. lesser n 64) one in
+    let inside : (count ≤ length own) × (count ≤ length text) = grind only (count-is) in
+    let mine : it.split_at.result.1.now ≡ drop (length own - count) own =
+        it.split_at.ensures.rest ∙ ap (λ n. drop (n - count) own) it.len-3.ensures.value in
+    let theirs : it.split_at-2.result.1.now ≡ drop (length text - count) text =
+        it.split_at-2.ensures.rest ∙ ap (λ n. drop (n - count) text) it.len-4.ensures.value in
+    it.starts_with.ensures.value ∙ ap (λ l. starts_with l it.split_at-2.result.1.now) mine
+      ∙ ap (starts_with (drop (length own - count) own)) theirs ∙ back-starts own text count inside.0 inside.1
+      ∙ ap (same_back own text) count-is
 
 -- ## Where the drafts of one stream come from
 

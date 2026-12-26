@@ -21,14 +21,6 @@ place_of = record {
   loop-at-measure = λ now. length now.writers - now.at;
 }
 
-abbrev pub ends_same {𝓁} : given.ends_same-given {𝓁, _}
-ends_same = record {
-  loop-left = λ now.
-      (now.left ≤ length now.own.now) × (now.left ≤ length now.text.now)
-        × (specs.same_back now.own.now now.text.now now.left ≡ specs.ends_same now.own.now now.text.now);
-  loop-left-measure = λ now. now.left;
-}
-
 abbrev pub slots_fit {𝓁} : given.slots_fit-given {𝓁, _}
 slots_fit = record {
   loop-writer = λ now. specs.all_fit now.writer-iterator ≡ specs.all_fit now.writers.now;

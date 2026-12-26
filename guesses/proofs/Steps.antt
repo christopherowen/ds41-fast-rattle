@@ -14,9 +14,9 @@ from Rattle.drafts.types use Limits, Request, Source
 from Rattle.guesses.specs use
     All_below, Each_beside, Each_inside, Each_there, Inside_at, Learns, Ran, Right_beside, Served_at, all_fit, all_of,
     chance_in, counted_many, drafting_of, drafting_one, first_copy, first_depth, first_source, fits, guessed, is_same,
-    is_there, known, lesser, likely_in, matching, no_plan, not, of_one, of_writer, one_ready, place_of, plain, plan_at,
-    plan_of, plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, token_in, tree_at, tree_without, without,
-    writer_at, writer_fits
+    is_there, known, lesser, likely_in, matching, no_plan, not, of_one, of_writer, one_ready, place_of, plain,
+    plan_at, plan_of, plan_or_none, plans_from, ready_from, slots_of, tail_from, tail_of, token_in, tree_at,
+    tree_without, without, writer_at, writer_fits
 from Rattle.guesses.types use Beside, Guesses, Pass, Plan, Tree, Writer
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Drafting, Likely, Sample
@@ -207,17 +207,6 @@ elem-past (_ ∷ _) zero never = absurd (omega only never)
 elem-past (_ ∷ rest) (suc at) few = elem-past rest at (omega only few)
 
 -- ## Texts and tokens
-
-pub back-on : (own text : List ℕ) (left : ℕ) {a b : ℕ} → 0 < left → get_elem? own (length own - left) ≡ Some a
-    → get_elem? text (length text - left) ≡ Some b
-    → same_back own text left ≡ (eqb a b && same_back own text (left - 1))
-back-on _ _ zero never _ _ = absurd (omega only never)
-back-on own text (suc left) {a} {b} _ one two =
-    let before : left ≡ suc left - 1 = omega only in
-    ap (λ n. eqb n (get_or text (length text - suc left) 0) && same_back own text left)
-        (or-found own (length own - suc left) one)
-      ∙ ap (λ n. eqb a n && same_back own text left) (or-found text (length text - suc left) two)
-      ∙ ap (λ n. eqb a b && same_back own text n) before
 
 pub known-few : (list : List (Option ℕ)) → length (known list) ≤ length list
 known-few [] = omega only

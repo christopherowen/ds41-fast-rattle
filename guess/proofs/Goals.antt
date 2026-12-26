@@ -6,24 +6,25 @@ from Rattle.guess.crate.proofs.Rounds use
     add-done, best-long, better-one, better-weak, empty-found, empty-less, learned-next, less-next, made, put-done,
     right-add, right-aged, right-compared, second-at, taught-none, taught-some, told-done, unused-found, unused-less
 from Rattle.guess.crate.proofs.Tables use
-    all-empty, all-inside, chain-ends, chain-more, drop-end, drop-found, empties-right, entry-found, entry-is, in-range,
-    is-own, late, length-less, length-more, length-put, longest-found, longest-less, or-found, place-found, reached-all,
-    or-nothing, pushed, right-at, right-less, right-put, right-set, true_or_not
+    all-empty, all-inside, chain-ends, chain-more, drop-end, empties-right, entry-found, entry-is, in-range, is-own,
+    late, length-less, length-more, length-put, longest-found, longest-less, or-found, place-found, reached-all,
+    or-nothing, pushed, right-at, right-less, right-put, right-set
 from Rattle.guess.crate.proofs.Numbers use
-    by-inside, enough, led-all, length-sums, longer-sums, recent-sums, rolled-by, sum-at
+    by-inside, enough, led-all, length-sums, longer-sums, recent-sums, rolled-by, same-sums, sum-at
 from Rattle.guess.specs use
     All_right, Fitting, Inside, Right, Same, add, added, aged, at_least, bases, best, certain, chain, changed, compared,
     corrected, empty, entry_at, first_empty, first_unused, is_weak, learned, lengths, less_from, less_used, longest, mix,
     mod64, next, nowhere, number, older, one_aged, or_one, own, places_by, places_of, powers, put, put_second, reached,
     recent, salts, says, second_start, sums_of, sums_to, symbol, taught, taught_long, told, told_short, trusted,
     with_entries
+from Rattle.wire.specs use starts_with
 from Rattle.guess.types use Entry, Guess, Learner, Place
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
+from native.List use drop, get_elem?, get_or, get_or-drop, length, length-set, replicate, set
 from std.Bool use Bool, false, true
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- ## The number of a text
@@ -676,38 +677,43 @@ impl-Guess-age-loop-left-preserved it =
 
 -- ## The end of a text
 
-pub tail-loop-at-preserved : goal.tail-loop-at-preserved-goal
-tail-loop-at-preserved it =
-    let text = it.args.text.now in
-    let at = it.loop-at.at in
-    let before = it.loop-at.last in
-    let token = it.element-text.value in
-    let next : it.at.result ≡ suc at = omega only it.at.is in
-    (omega only (next, it.loop-at-test.is, it.len-2.ensures.value),
-      ap (λ l. l ++ drop it.at.result text) it.push.ensures.value
-        ∙ ap (λ a. (before ++ [ token ]) ++ drop a text) next
-        ∙ append_assoc before [ token ] (drop (suc at) text)
-        ∙ ap (λ l. before ++ l) (sym (drop-found text at it.element-text.is)) ∙ it.loop-at.invariant.1)
+-- Where a list starts with another one, they have the same tokens.
+begins-same : (words start : List ℕ) → starts_with words start ≡ true
+    → (at : ℕ) → at < length start → get_or start at 0 ≡ get_or words at 0
+begins-same _ [] _ at few = absurd (omega only few)
+begins-same [] (_ ∷ _) is _ _ = absurd (grind only is)
+begins-same (word ∷ words) (first ∷ start) is zero _ = grind only is
+begins-same (word ∷ words) (first ∷ start) is (suc at) few =
+    begins-same words start (grind only is) at (omega only few)
 
-pub impl-Learner-knows-loop-at-preserved : goal.impl-Learner-knows-loop-at-preserved-goal
-impl-Learner-knows-loop-at-preserved it =
+pub impl-Learner-knows-returns : goal.impl-Learner-knows-returns-goal
+impl-Learner-knows-returns it is =
     let last = it.args.self.now.last in
     let text = it.args.text.now in
-    let start = it.args.end - it.if-end-lt34.count in
-    let done = it.loop-at.at in
-    let next : it.at.result ≡ suc done = omega only it.at.is in
-    let one : get_or last done 0 ≡ get_or text (start + done) 0 =
-        or-found last done (ap (λ l. get_elem? l done) (sym it.deref.ensures.value) ∙ it.element-value.is)
-          ∙ it.if-deref-text.is ∙ sym (or-found text (start + done) it.element-text.is) in
-    (omega only (next, it.loop-at-test.is),
-      λ at few. elim (true_or_not (ltb at done)) [
-        | inl is ↦
-            let before : at < done = grind only is in
-            it.loop-at.invariant.1 at before
-        | inr isnt ↦
-            let same : at ≡ done = grind only (isnt, few, next) in
-            subst (λ a. get_or last a 0 ≡ get_or text (start + a) 0) (sym same) one
-      ])
+    let end = it.args.end in
+    let start = end - it.if-end-lt34.count in
+    let few : it.if-end-lt34.count ≤ end = elim it.if-end-lt34.branch [
+      | inl way ↦ omega only way.count-is
+      | inr way ↦ omega only (way.count-is, way.if-end-lt34.is)
+    ] in
+    let far : (start ≡ 0) ⊎ (34 ≤ it.if-end-lt34.count) = elim it.if-end-lt34.branch [
+      | inl way ↦ inl (omega only way.count-is)
+      | inr way ↦ inr (omega only way.count-is)
+    ] in
+    elim it.after-if-len-count.branch [
+      | inl way ↦
+          let long : length last ≡ it.if-end-lt34.count = sym it.len.ensures.value ∙ way.if-len-count.is in
+          let begins : starts_with (drop start text) last ≡ true =
+              ap (λ l. starts_with l last) (sym way.split_at.ensures.rest)
+                ∙ ap (starts_with way.split_at.result.1.now) (sym way.as_slice.ensures.value)
+                ∙ sym way.starts_with.ensures.value ∙ way.if-starts_with.is in
+          let same : Same (length last) last text start =
+              λ at inside. begins-same (drop start text) last begins at inside ∙ get_or-drop start text at 0 in
+          it.requires.0.1
+            ∙ same-sums (length last) last text start same (subst (λ n. (start ≡ 0) ⊎ (34 ≤ n)) (sym long) far)
+            ∙ ap (sums_of text) {x = start + length last} {y = end} (omega only (long, few))
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
 
 -- ## What the tables learn
 

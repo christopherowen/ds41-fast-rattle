@@ -1,0 +1,97 @@
+-- Sixteen words and their bytes in one step.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wide {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Numbers.Simd use HasBytes
+from Rattle.wire.crate.proofs.Words {𝓁} use one_word
+from Rattle.wire.specs use AreWords, bytes
+from RattleChecker.Goals.EachItem {𝓁} use EachItem
+from native.List use drop, drop-drop, length, length-drop, length-take, take, take-append-drop, take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+are_words : (words : List ℕ) → EachItem ℕ (λ item. item < 2 ^ 32) words → AreWords words
+are_words [] _ = tt
+are_words (one ∷ words) each = (each 0 one refl, are_words words (λ index item is. each (suc index) item is))
+
+bytes-both : (one other : List ℕ) → bytes (one ++ other) ≡ bytes one ++ bytes other
+bytes-both [] _ = refl
+bytes-both (word ∷ one) other =
+    grind (bytes-both one other, append_assoc)
+
+once : (count : ℕ) (list : List ℕ) → take count (take count list) ≡ take count list
+once count list = grind (take_of_length-le, length-take)
+
+-- The lanes of a vector have the same bytes as the words that they are.
+bytes-of : (lanes all : List ℕ) → length all ≡ 4 * length lanes → HasBytes 4 (length lanes) lanes all → all ≡ bytes lanes
+bytes-of [] [] _ _ = refl
+bytes-of [] (_ ∷ _) long _ = absurd (omega only long)
+bytes-of (first ∷ lanes) all long has =
+    let front : take 4 all ≡ little_endian 4 first = has 0 omega in
+    let size : length (drop 4 all) ≡ 4 * length lanes = omega only (length-drop 4 all, long) in
+    let others : HasBytes 4 (length lanes) lanes (drop 4 all) =
+        λ at few. ap (take 4) (drop-drop (4 * at) 4 all ∙ ap (λ n. drop n all) omega) ∙ has (suc at) (omega only few) in
+    sym (take-append-drop 4 all) ∙ ap (◌++ drop 4 all) front
+      ∙ ap (little_endian 4 first ++◌) (bytes-of lanes (drop 4 all) size others)
+
+-- If bytes begin with those of some words, the words that they stand for begin with these.
+begins : (words left : List ℕ) (later : List ℕ) → AreWords words → AreWords left → bytes words ++ later ≡ bytes left
+    → (others : List ℕ) × AreWords others × (later ≡ bytes others) × (left ≡ words ++ others)
+begins [] left later _ are same = (left, are, same, refl)
+begins (word ∷ words) left later (small, those) are same =
+    let (rest, rest-are, rest-is, left-is) = one_word _ _ _ _ (bytes words ++ later) left are same in
+    let (others, others-are, later-is, rest-has) = begins words rest later those rest-are rest-is in
+    let is : of_little_endian (little_endian 4 word) ≡ word = omega only small in
+    (others, others-are, later-is, left-is ∙ ap (◌∷ rest) is ∙ ap (word ∷◌) rest-has)
+
+pub words-to_bytes-wide-preserved : goal.words-to_bytes-wide-preserved-goal
+words-to_bytes-wide-preserved it =
+    let rest = it.wide.rest.now in
+    let some : it.from_slice.result ≡ take 16 rest =
+        it.from_slice.ensures.value ∙ ap (take 16) it.split_at-some.ensures.front ∙ once 16 rest in
+    let size : length it.from_slice.result ≡ 16 = it.from_slice.range-length in
+    let those : it.to_le_bytes.result ≡ bytes (take 16 rest) =
+        bytes-of it.from_slice.result it.to_le_bytes.result (omega only (size, it.to_le_bytes.range-length))
+          (subst (λ n. HasBytes 4 n it.from_slice.result it.to_le_bytes.result) (sym size) it.to_le_bytes.ensures.value)
+        ∙ ap bytes some in
+    let more : it.borrow-extend_from_copies.new ≡ it.wide.bytes ++ bytes (take 16 rest) =
+        it.extend_from_copies.ensures.value
+          ∙ ap (it.wide.bytes ++◌) (it.as_slice.ensures.value ∙ it.to_array.ensures.value ∙ those) in
+    ap (◌++ bytes it.split_at-some.result.1.now) more
+      ∙ append_assoc it.wide.bytes (bytes (take 16 rest)) (bytes it.split_at-some.result.1.now)
+      ∙ ap (it.wide.bytes ++◌)
+          (ap (bytes (take 16 rest) ++◌) (ap bytes it.split_at-some.ensures.rest)
+            ∙ sym (bytes-both (take 16 rest) (drop 16 rest)) ∙ ap bytes (take-append-drop 16 rest))
+      ∙ it.wide.invariant
+
+pub words-from_bytes-wide-preserved : goal.words-from_bytes-wide-preserved-goal
+words-from_bytes-wide-preserved it =
+    let rest = it.wide.rest.now in
+    let later = it.split_at-some.result.1.now in
+    let lanes = it.from_le_bytes.result in
+    let some : it.from_slice.result ≡ take 64 rest =
+        it.from_slice.ensures.value ∙ ap (take 64) it.split_at-some.ensures.front ∙ once 64 rest in
+    let size : length lanes ≡ 16 = it.from_le_bytes.range-length in
+    let those : take 64 rest ≡ bytes lanes =
+        sym some ∙ bytes-of lanes it.from_slice.result (omega only (size, it.from_slice.range-length))
+          (subst (λ n. HasBytes 4 n lanes it.from_slice.result) (sym size) it.from_le_bytes.ensures.value) in
+    let split : rest ≡ bytes lanes ++ later =
+        sym (take-append-drop 64 rest) ∙ ap (◌++ drop 64 rest) those
+          ∙ ap (bytes lanes ++◌) (sym it.split_at-some.ensures.rest) in
+    let more : it.borrow-extend_from_copies.new ≡ it.wide.words ++ lanes =
+        it.extend_from_copies.ensures.value
+          ∙ ap (it.wide.words ++◌) (it.as_slice.ensures.value ∙ it.to_array.ensures.value) in
+    let are : AreWords lanes =
+        subst AreWords it.to_array.ensures.value (are_words it.to_array.result it.to_array.range-items) in
+    (it.wide.invariant.0 ∙ ap (bytes it.wide.words ++◌) split
+        ∙ sym (append_assoc (bytes it.wide.words) (bytes lanes) later)
+        ∙ ap (◌++ later) (sym (bytes-both it.wide.words lanes) ∙ ap bytes (sym more)),
+      λ all all-are same.
+        let (left, left-are, rest-is, all-is) = it.wide.invariant.1 all all-are same in
+        let (others, others-are, later-is, left-is) = begins lanes left later are left-are (sym split ∙ rest-is) in
+        (others, others-are, later-is,
+          all-is ∙ ap (it.wide.words ++◌) left-is ∙ sym (append_assoc it.wide.words lanes others)
+            ∙ ap (◌++ others) (sym more)))

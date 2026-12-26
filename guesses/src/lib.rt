@@ -42,6 +42,7 @@ use orders::{message, Answer, Drafting, Likely, Order, Sample, SLOTS};
 use routes::Routes;
 use std::mem;
 use std::vec::Vec;
+use wire::words::starts_with;
 
 /// No pass has more rows.
 const ROWS: u32 = 192;
@@ -237,14 +238,8 @@ fn ends_same(own: &[u32], text: &[u32]) -> bool
     ensures { result ≡ ends_same own.now text.now }
 {
     let shorter = if own.len() < text.len() { own.len() } else { text.len() };
-    let mut left = if shorter < SEEN { shorter } else { SEEN };
-    while 0 < left {
-        if own[own.len() - left] != text[text.len() - left] {
-            return false;
-        }
-        left -= 1;
-    }
-    true
+    let count = if shorter < SEEN { shorter } else { SEEN };
+    starts_with(own.split_at(own.len() - count).1, text.split_at(text.len() - count).1)
 }
 
 /// Whether this is what was learnt about the writer's request. It has its number and its place, and the text ends with

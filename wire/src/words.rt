@@ -2,6 +2,7 @@
 
 ghost { from native.List use drop, get_or, take };
 
+use std::simd::{ToBytes, u8x64, u32x16};
 use std::vec::Vec;
 
 /// An absent number is −1.
@@ -14,8 +15,15 @@ pub const LIMIT: u32 = 2_147_483_648;
 pub fn to_bytes(words: &[u32]) -> Vec<u8>
     ensures { result ≡ specs.bytes words.now }
 {
-    let mut bytes = Vec::new();
-    for &word in words {
+    let mut bytes = Vec::with_capacity(words.len().saturating_mul(4));
+    let mut rest = words;
+    // One step takes sixteen words, since each order goes through here on its way to the GPUs.
+    'wide: while 16 <= rest.len() {
+        let (some, later) = rest.split_at(16);
+        bytes.extend_from_copies(u32x16::from_slice(some).to_le_bytes().to_array().as_slice());
+        rest = later;
+    }
+    for &word in rest {
         bytes.extend_from_copies(&word.to_le_bytes());
     }
     bytes
@@ -27,8 +35,13 @@ pub fn from_bytes(bytes: &[u8]) -> Option<Vec<u32>>
     ensures only_these { (words : _) → result ≡ Some words → bytes.now ≡ specs.bytes words }
     ensures all_of_these { (words : _) → specs.AreWords words → bytes.now ≡ specs.bytes words → result ≡ Some words }
 {
-    let mut words = Vec::new();
+    let mut words = Vec::with_capacity(bytes.len() / 4);
     let mut rest = bytes;
+    'wide: while 64 <= rest.len() {
+        let (some, later) = rest.split_at(64);
+        words.extend_from_copies(u32x16::from_le_bytes(u8x64::from_slice(some)).to_array().as_slice());
+        rest = later;
+    }
     while let [a, b, c, d, later @ ..] = rest {
         words.push(u32::from_le_bytes([*a, *b, *c, *d]));
         rest = later;
@@ -64,9 +77,18 @@ pub fn starts_with(words: &[u32], start: &[u32]) -> bool
     if words.len() < start.len() {
         return false;
     }
+    let (mut own, mut rest) = (words, start);
+    'wide: while 16 <= rest.len() {
+        let ((one, own_later), (other, later)) = (own.split_at(16), rest.split_at(16));
+        if u32x16::from_slice(one) != u32x16::from_slice(other) {
+            return false;
+        }
+        own = own_later;
+        rest = later;
+    }
     let mut index = 0;
-    while index < start.len() {
-        if words[index] != start[index] {
+    while index < rest.len() {
+        if own[index] != rest[index] {
             return false;
         }
         index += 1;

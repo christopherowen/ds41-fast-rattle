@@ -15,6 +15,7 @@ rattle_library(
         "//orders",
         "//routes",
         "//tree",
+        "//wire",
         "@rattle//library/std",
     ],
 )

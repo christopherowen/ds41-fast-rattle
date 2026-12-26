@@ -3,8 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.guess.crate.given as given
 use Rattle.guess.specs as specs
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
-from Rattle.guess.specs use Same
-from native.List use drop, length, replicate
+from native.List use length, replicate
 from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
@@ -91,21 +90,6 @@ impl-Guess-age = record {
   loop-left = λ now.
       (now.left ≤ 4) × (specs.aged now.self.old now.left ≡ specs.aged now.args.self.old 4) × specs.Right now.self.old;
   loop-left-measure = λ now. now.left;
-}
-
-abbrev pub tail {𝓁} : given.tail-given {𝓁, _}
-tail = record {
-  loop-at = λ now.
-      let text = now.text.now in
-      (now.at ≤ length text) × (now.last ++ drop now.at text ≡ specs.recent text);
-  loop-at-measure = λ now. length now.text - now.at;
-}
-
-abbrev pub impl-Learner-knows {𝓁} : given.impl-Learner-knows-given {𝓁, _}
-impl-Learner-knows = record {
-  loop-at = λ now.
-      (now.at ≤ now.count) × Same now.at now.self.now.last now.text.now (now.end - now.count);
-  loop-at-measure = λ now. now.count - now.at;
 }
 
 abbrev pub impl-Learner-learn {𝓁} : given.impl-Learner-learn-given {𝓁, _}

@@ -588,10 +588,11 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
   A pass with drafts had three messages, and before each the GPUs wait for rank 0. Since orders that are only answered with
-  "done" go out [in one message with the next one](engine.md#several-orders-in-one-message), it has two. Three ARM64 engines
-  were counted on 26 December (60cb666d…, f37b7c80… and afc46e67…, `DS41_KV_TOKENS=20971520`, 300 tokens for each stream, 32
-  slots, toy movers), in millions of instructions, in the middle of all passes. The third gets the numbers by which `guess`
-  finds copies in a text from those of the place before, where the others add up to 64 tokens again at each place:
+  "done" go out [in one message with the next one](engine.md#several-orders-in-one-message), it has two. Four ARM64 engines
+  were counted on 26 December (60cb666d…, f37b7c80…, afc46e67… and cb95117b…, `DS41_KV_TOKENS=20971520`, 300 tokens for each
+  stream, 32 slots, toy movers), in millions of instructions, in the middle of all passes. The third gets the numbers by which `guess`
+  finds copies in a text from those of the place before, where the others add up to 64 tokens again at each place. The fourth turns the words of an order into bytes, and compares texts,
+  sixteen words at a time, and reads its tables of constants where they lie. Before, each look at one copied all of it:
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
@@ -600,18 +601,19 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   | Rank 0, from each answer of its mover to its mover having the next message, all of a pass together, one by one. The GPUs wait for this | 6.2 | 12.0 | 22.0 |
   | In rows | 5.0 | 11.1 | 20.8 |
   | In rows, and with these numbers from the last ones | 4.8 | 10.3 | 18.9 |
-  | Of these before the pass itself | 2.8 | 5.0 | 8.5 |
+  | The same, sixteen words at a time | 4.4 | 9.3 | 16.6 |
+  | Of these before the pass itself | 2.6 | 4.5 | 7.6 |
   | Rank 0 after the messages: text, JSON and sockets, while the GPUs work | 1.0 | 2.9 | 6.5 |
 
   A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
 
-  So three quarters of a pass or more are on the path that the GPUs wait for, 4 million and 0.9 for each stream. With 32 streams
-  that would be about 34 million. It was a little more than half of that on 24 December. Much of what came since is `guess`, which looks
+  So three quarters of a pass or more are on the path that the GPUs wait for, 4 million and 0.8 for each stream. With 32 streams
+  that would be about 30 million. It was a little more than half of that on 24 December. Much of what came since is `guess`, which looks
   for copies of the last tokens in the text as ds41-fast does, and `chances`, which weighs the drafts. Rank 1 took another 1.1 million from an order's arrival to its mover
   having it, before the orders went over the network cards. Twice a second the look at the slabs adds 3.2 million on rank 0.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
-  for text (see below). At that speed the GPUs would wait 3.9 to 7.9 milliseconds in each pass with 16 streams. No text for a
+  for text (see below). At that speed the GPUs would wait 3.5 to 6.9 milliseconds in each pass with 16 streams. No text for a
   client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
   up the other streams only with what follows its reading.
 

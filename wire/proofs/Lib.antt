@@ -16,6 +16,7 @@ pub mod Parts
 pub mod Rehearsals
 pub mod Trailers
 pub mod Trips
+pub mod Wide
 pub mod Words
 pub ruleset default_tactic =
     (auto, append-nil, append_assoc, drop_of_length-le, get_or-eq_default, take_of_length-le)
