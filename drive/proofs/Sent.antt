@@ -1,0 +1,316 @@
+-- All `Run`s of a turn together send each of its parts once.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sent {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Widens
+from Rattle.begin.specs.Runs use
+    All_sent, Asks_well, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.specs use Asks, asked_at, line_of
+from Rattle.drive.specs.Cuts use word
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, ends, prompt_at, writes
+from Rattle.drive.types use request-Line as Line
+from Rattle.forwards.specs use nothing
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use Goes_on, distinct, has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
+from Rattle.orders.types use Asked, Order
+from Rattle.serve.specs use Planned, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Work
+from Rattle.stage.specs use is_in, once, run
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub fly-returns-clause-sends : goal.fly-returns-clause-sends-goal
+fly-returns-clause-sends it after order is = elim it.match-pass.branch [
+      | inl way ↦
+          let sent = way.in-Some-pass.field-0 in
+          let forward = it.in-Some.field-0.now in
+          let engine = it.args.run.step.pass.engine in
+          let books = it.if-len-eq0.books in
+          let (how, own, words, order_is, asks, ran) = it.pass.ensures.runs sent way.in-Some-pass.is refl in
+          let work = work_of books.others.copies engine (record { kind = forward.kind; from = it.match-kind.from; to = 40 })
+            (picked it.args.flight.parts forward.parts) in
+          (forward, (own, work), how, words, it.forward-forward.ensures.some it.in-Some.field-0 it.in-Some.is,
+            grind (order_is, way.value-2-is, is),
+            (books.lines, books.others.copies, it.match-kind.from, grind (asks), refl),
+            grind (ran, way.value-2-is, is))
+      | inr way ↦ absurd (grind only (way.value-2-is, is))
+    ]
+
+pub flying-shapes_of-returns-clause-shaped : goal.flying-shapes_of-returns-clause-shaped-goal
+flying-shapes_of-returns-clause-shaped it =
+    let engine = it.args.engine.now in
+    let rows = it.args.rows.now in
+    let done : it.loop-part-2.part-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
+    let none_left : Shaped engine it.loop-part-2.part-iterator [] = subst (λ rest. Shaped engine rest []) (sym done) _ in
+    subst (Shaped engine rows) (append-nil it.loop-part-2.all) (it.loop-part-2.invariant.1 [] none_left)
+
+-- ## One list for all of them
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+has-front : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
+has-front _ [] _ there = absurd (grind only there)
+has-front at (first ∷ more) rest there = elim (either (eqb first at)) [
+      | inl same ↦ ap (λ test. test || has at (more ++ rest)) same
+      | inr differs ↦ ap (λ test. test || has at (more ++ rest)) differs ∙ has-front at more rest (grind only (there, differs))
+    ]
+
+has-back : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
+has-back _ [] _ there = there
+has-back at (first ∷ more) rest there =
+    ap (λ test. eqb first at || test) (has-back at more rest there) ∙ grind only (either (eqb first at))
+
+itself : (first : ℕ) (rest : List ℕ) → has first (first ∷ rest) ≡ true
+itself _ _ = grind
+
+mod _ (engine : Engine) (rows : List Part) where
+  abbrev at_place : ℕ → Part
+  at_place at = get_or rows at nobody
+
+  rows-joined : (one other : List ℕ)
+      → all_rows engine (picked rows (one ++ other)) ≡ all_rows engine (picked rows one) ++ all_rows engine (picked rows other)
+  rows-joined [] _ = refl
+  rows-joined (at ∷ rest) other = ap (rows_of engine (at_place at) ∷◌) (rows-joined rest other)
+
+  -- Each has been asked as its request wants it, in a pass of some kind.
+  abbrev Asked_so : (which : List ℕ) → List Asked → Type 0
+  Asked_so [] [] = ⊤
+  Asked_so (at ∷ rest) (one ∷ more) =
+      ((lines : List Line) × (kind : ℕ) × (asked_at engine lines kind rows at ≡ Some one)) × Asked_so rest more
+  Asked_so [] (_ ∷ _) = ⊥
+  Asked_so (_ ∷ _) [] = ⊥
+
+  asked-so : (lines : List Line) (kind : ℕ) (which : List ℕ) (asked : List Asked) → Asks engine lines kind rows which asked
+      → Asked_so which asked
+  asked-so _ _ [] asked none = subst (Asked_so []) (sym none) _
+  asked-so lines kind (at ∷ rest) asked (first, later, is, its, others) =
+      subst (Asked_so (at ∷ rest)) (sym is) ((lines, kind, its), asked-so lines kind rest later others)
+
+  asked-joined : (one other : List ℕ) (asked more : List Asked) → Asked_so one asked → Asked_so other more
+      → Asked_so (one ++ other) (asked ++ more)
+  asked-joined [] _ [] _ _ others = others
+  asked-joined (_ ∷ one) other (_ ∷ asked) more (first, rest) others = (first, asked-joined one other asked more rest others)
+  asked-joined [] _ (_ ∷ _) _ never _ = absurd never
+  asked-joined (_ ∷ _) _ [] _ never _ = absurd never
+
+  -- All `Run`s together are as one with all parts.
+  as-one : (forwards : List Forward) (runs : List Run_of) → Runs_of engine rows forwards runs
+      → (all_parts runs ≡ all_rows engine (picked rows (all_places forwards))) × Asked_so (all_places forwards) (all_asked runs)
+  as-one [] [] _ = (refl, _)
+  as-one (forward ∷ rest) ((asked, work) ∷ more) ((lines, copies, from_, asks, is), others) =
+      let (same, asked_too) = as-one rest more others in
+      (ap (λ (work : Work). work.parts ++ all_parts more) is ∙ ap (all_rows engine (picked rows forward.parts) ++◌) same
+          ∙ sym (rows-joined forward.parts (all_places rest)),
+        asked-joined forward.parts (all_places rest) asked (all_asked more) (asked-so lines forward.kind forward.parts asked asks)
+          asked_too)
+  as-one [] (_ ∷ _) never = absurd never
+  as-one (_ ∷ _) [] never = absurd never
+
+  -- What went out for the row at this place.
+  went-out : (which : List ℕ) (asked : List Asked) (at : ℕ) → Asked_so which asked → has at which ≡ true
+      → (place : ℕ) × (one : Asked) × (get_elem? asked place ≡ Some one)
+        × (get_elem? (all_rows engine (picked rows which)) place ≡ Some (rows_of engine (at_place at)))
+        × (lines : List Line) × (kind : ℕ) × (asked_at engine lines kind rows at ≡ Some one)
+  went-out [] _ _ _ never = absurd (grind only never)
+  went-out (_ ∷ _) [] _ never _ = absurd never
+  went-out (first ∷ rest) (one ∷ more) at ((lines, kind, its), others) there = elim (same_or_not first at) [
+        | inl same ↦ (0, one, refl, ap (λ at. Some (rows_of engine (at_place at))) same, lines, kind,
+            subst (λ at. asked_at engine lines kind rows at ≡ Some one) same its)
+        | inr differs ↦
+            let (place, one, found, row, lines, kind, its) = went-out rest more at others (grind only (there, differs)) in
+            (suc place, one, found, row, lines, kind, its)
+      ]
+
+  -- A slot that none of these rows is in isn't in the message.
+  not-sent : (which : List ℕ) (slot : ℕ) → ((at : ℕ) → has at which ≡ true → (at_place at).slot ≢ slot)
+      → is_in slot (all_rows engine (picked rows which)) ≡ false
+  not-sent [] _ _ = refl
+  not-sent (first ∷ rest) slot differ =
+      let here = differ first (itself first rest) in
+      let others = not-sent rest slot (λ at there. differ at (grind only there)) in
+      grind only (here, others)
+
+  sent-once : (which : List ℕ) → distinct which ≡ true
+      → ((at at' : ℕ) → has at which ≡ true → has at' which ≡ true → at ≢ at' → (at_place at).slot ≢ (at_place at').slot)
+      → once (all_rows engine (picked rows which)) ≡ true
+  sent-once [] _ _ = refl
+  sent-once (first ∷ rest) all apart =
+      let alone : has first rest ≡ false = grind only all in
+      let here = not-sent rest (at_place first).slot (λ at there.
+          apart at first (grind only there) (itself first rest) (λ same. grind only (alone, there, same))) in
+      let others = sent-once rest (grind only all) (λ at at' there there'. apart at at' (grind only there) (grind only there')) in
+      grind only (here, others)
+
+-- ## The parts of a turn
+
+part-at : (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → (at < length parts) × (get_or parts at nobody ≡ part)
+part-at [] _ _ never = absurd (grind only never)
+part-at (_ ∷ _) zero _ found = (omega, grind only found)
+part-at (_ ∷ rest) (suc at) part found = let (below, same) = part-at rest at part found in (omega only below, same)
+
+is-part : (parts : List Part) (at : ℕ) → at < length parts → get_elem? parts at ≡ Some (get_or parts at nobody)
+is-part [] _ never = absurd (omega only never)
+is-part (_ ∷ _) zero _ = refl
+is-part (_ ∷ rest) (suc at) below = is-part rest at (omega only below)
+
+shape-at : (engine : Engine) (rows : List Part) (shapes : List Shape) (at : ℕ) → Shaped engine rows shapes → at < length rows
+    → ((get_or shapes at nothing).writes ≡ writes engine (get_or rows at nobody))
+      × ((get_or shapes at nothing).ends ≡ ends engine (get_or rows at nobody))
+shape-at _ [] _ _ _ never = absurd (omega only never)
+shape-at _ (_ ∷ _) [] _ never _ = absurd never
+shape-at _ (_ ∷ _) (_ ∷ _) zero shaped _ = (shaped.0, shaped.1)
+shape-at engine (_ ∷ rows) (_ ∷ shapes) (suc at) shaped below = shape-at engine rows shapes at shaped.2 (omega only below)
+
+-- What a request asked for says where its own prompt ends, but in a pass of kind 2.
+asked-prompt : (engine : Engine) (lines : List Line) (kind : ℕ) (rows : List Part) (at : ℕ) (one : Asked) (job : Job)
+    → at < length rows → asked_at engine lines kind rows at ≡ Some one → job_of (get_or rows at nobody).slot engine ≡ Some job
+    → one.prompt ≡ cond (eqb kind 2) 0 job.prompt
+asked-prompt engine lines kind rows at one job below is is_job =
+    let found = is-part rows at below in
+    let line = line_of job.id lines in
+    on line refl
+  where
+    on : (line : Option Line) → line_of job.id lines ≡ line → one.prompt ≡ cond (eqb kind 2) 0 job.prompt
+    on None no_line = absurd (grind only (is, is-part rows at below, is_job, no_line))
+    on (Some line) its = grind only (is, is-part rows at below, is_job, its)
+
+-- Nothing that this says is about a slot or a text of a length that doesn't fit.
+abbrev pub Small : Engine → List Part → Type 0
+Small engine parts =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32)
+
+mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
+    (small : Small engine parts) (flies : Flies engine parts flight shapes) where
+  abbrev the_rows : List Part
+  the_rows = flight.parts
+
+  -- The part that a row is for.
+  for-part : (at : ℕ) → at < length the_rows
+      → (part : Part) × (get_elem? parts at ≡ Some part) × Widens (text_of part.slot engine) part (get_or the_rows at nobody)
+  for-part at below =
+      let part = get_or parts at nobody in
+      let found = is-part parts at (omega only (below, flies.widens.0)) in
+      let (row, is, widens) = flies.widens.1 at part found in
+      (part, found, subst (Widens (text_of part.slot engine) part) (sym (part-at the_rows at row is).1) widens)
+
+  slots-differ : (at at' : ℕ) → at < length the_rows → at' < length the_rows → at ≢ at'
+      → (get_or the_rows at nobody).slot ≢ (get_or the_rows at' nobody).slot
+  slots-differ at at' below below' differs same =
+      let (one, found, widens) = for-part at below in
+      let (other, found', widens') = for-part at' below' in
+      let slots : one.slot ≡ other.slot = sym widens.slot ∙ same ∙ widens'.slot in
+      elim (either (ltb at at')) [
+        | inl less ↦ let apart = planned.ordered at at' one other found found' (grind only less) in absurd (omega only (apart, slots))
+        | inr more ↦
+            let after : at' ≤ at = grind only more in
+            let apart = planned.ordered at' at other one found' found (omega only (differs, after)) in
+            absurd (omega only (apart, slots))
+      ]
+
+  -- A chunk that goes on doesn't have the last token of its prompt.
+  asks-well : (forward : Forward) (lines : List Line) (which : List ℕ) (asked : List Asked) → Goes_on shapes forward
+      → ((at : ℕ) → has at which ≡ true → has at forward.parts ≡ true)
+      → ((at : ℕ) → has at which ≡ true → at < length the_rows) → Asks engine lines forward.kind the_rows which asked
+      → Asks_well forward.kind (texts_of engine) asked (all_rows engine (picked the_rows which))
+  asks-well forward lines [] asked _ _ _ none =
+      subst (λ asked. Asks_well forward.kind (texts_of engine) asked []) (sym none) _
+  asks-well forward lines (at ∷ rest) asked goes_on among inside (first, later, is, its, others) =
+      let there = itself at rest in
+      let below = inside at there in
+      let (part, found, widens) = for-part at below in
+      let plan = planned.each at part found in
+      let row = get_or the_rows at nobody in
+      let from_ : row.from ≤ length (text_of row.slot engine) =
+        subst (λ slot. row.from ≤ length (text_of slot engine)) (sym widens.slot) (omega only (widens.from_, plan.fits)) in
+      let is_job : job_of row.slot engine ≡ Some plan.one = ap (λ slot. job_of slot engine) widens.slot ∙ plan.is_job in
+      let shape = shape-at engine the_rows shapes at flies.shaped below in
+      let ends_not : ends_prompt first (rows_of engine row) ≡ true → forward.kind ≢ 0 = λ ends_it no_tokens.
+        let (writes_not, ends_not) = goes_on no_tokens at (among at there) in
+        let slot_in : ltb row.slot engine.memory.count ≡ true = grind only ((small at part found).0, widens.slot) in
+        let prompt : prompt_at engine row.slot ≡ plan.one.prompt =
+          ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) slot_in ∙ ap prompt_in is_job in
+        let asks_for : first.prompt ≡ plan.one.prompt =
+          asked-prompt engine lines forward.kind the_rows at first plan.one below its is_job
+            ∙ ap (λ kind. cond (eqb kind 2) 0 plan.one.prompt) no_tokens in
+        let writes_none : leb (prompt_at engine row.slot) row.from ≡ false = sym shape.0 ∙ writes_not in
+        let more : row.from < plan.one.prompt = grind only (writes_none, prompt) in
+        let ends_none : not (writes engine row)
+            && leb (prompt_at engine row.slot - row.from) (min (length row.tokens + length row.drafts) word) ≡ false =
+          sym shape.1 ∙ ends_not in
+        let far : min (length row.tokens + length row.drafts) word < plan.one.prompt - row.from =
+          grind only (writes_none, ends_none, prompt) in
+        let short : length row.tokens ≤ min (length row.tokens + length row.drafts) word =
+          omega only ((small at part found).1, widens.ends) in
+        let reaches : first.prompt ≤ row.from + length row.tokens = grind only ends_it in
+        omega only (more, far, short, reaches, asks_for) in
+      subst (λ asked. Asks_well forward.kind (texts_of engine) asked (all_rows engine (picked the_rows (at ∷ rest)))) (sym is)
+        ((from_, ends_not),
+          asks-well forward lines rest later goes_on (λ at there. among at (grind only there))
+            (λ at there. inside at (grind only there)) others)
+
+  runs-well : (forwards : List Forward) (runs : List Run_of)
+      → ((at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward → Goes_on shapes forward)
+      → ((at : ℕ) → has at (all_places forwards) ≡ true → at < length the_rows) → Runs_of engine the_rows forwards runs
+      → Runs_well (texts_of engine) runs
+  runs-well [] [] _ _ _ = _
+  runs-well [] (_ ∷ _) _ _ never = absurd never
+  runs-well (_ ∷ _) [] _ _ never = absurd never
+  runs-well (forward ∷ rest) ((asked, work) ∷ more) go_on inside ((lines, copies, from_, asks, is), others) =
+      let own = asks-well forward lines forward.parts asked (go_on 0 forward refl) (λ _ there. there)
+          (λ at there. inside at (has-front at forward.parts (all_places rest) there)) asks in
+      (subst (λ (work : Work). 40 ≤ work.to) (sym is) omega,
+        subst (λ (work : Work). Asks_well work.kind (texts_of engine) asked work.parts) (sym is) own,
+        runs-well rest more (λ at one found. go_on (suc at) one found)
+          (λ at there. inside at (has-back at forward.parts (all_places rest) there)) others)
+
+  -- The `Run`s of a turn, one for each pass of its flight, have what `begin.proofs.Turns.turn-agrees` asks for.
+  pub turn-sent : (runs : List Run_of) → Runs_of engine flight.parts flight.forwards runs
+      → All_sent engine parts (all_asked runs) (all_parts runs) × Runs_well (texts_of engine) runs
+  turn-sent runs sent =
+      let which = all_places flight.forwards in
+      let inside : (at : ℕ) → has at which ≡ true → at < length the_rows =
+        λ at there. omega only (flies.all.no_other at there, flies.count) in
+      let (same, asked) = as-one engine the_rows flight.forwards runs sent in
+      let as_rows = all_rows engine (picked the_rows which) in
+      (record {
+        apart = ap once same ∙ sent-once engine the_rows which flies.all.distinct
+            (λ at at' there there'. slots-differ at at' (inside at there) (inside at' there'));
+        others = λ slot beside. ap (is_in slot) same ∙ not-sent engine the_rows which slot (λ at there taken.
+            let (part, found, widens) = for-part at (inside at there) in
+            beside at part found (sym taken ∙ widens.slot));
+        each_part = λ at part found.
+          let below : at < length the_rows = omega only ((part-at parts at part found).0, flies.widens.0) in
+          let there = flies.all.all_there at (omega only (below, flies.count)) in
+          let (place, one, is_one, is_row, lines, kind, its) =
+            went-out engine the_rows which (all_asked runs) at asked there in
+          let (row, is, widens) = flies.widens.1 at part found in
+          let row_is : get_or the_rows at nobody ≡ row = (part-at the_rows at row is).1 in
+          (place, one, rows_of engine row, is_one,
+            ap (λ all. get_elem? all place) same ∙ is_row ∙ ap (λ row. Some (rows_of engine row)) row_is,
+            record {
+              slot = widens.slot; from_ = widens.from_; ends = widens.ends; tokens = widens.tokens; drafts = widens.drafts;
+              prompt = λ job is_job.
+                let asks_for = asked-prompt engine lines kind the_rows at one job below its
+                    (ap (λ (row : Part). job_of row.slot engine) row_is ∙ ap (λ slot. job_of slot engine) widens.slot ∙ is_job) in
+                subst (λ prompt. prompt ≤ job.prompt) (sym asks_for) (at_most (eqb kind 2) job.prompt);
+            });
+      }, runs-well flight.forwards runs flies.go_on inside sent)
+    where
+      at_most : (test : Bool) (prompt : ℕ) → cond test 0 prompt ≤ prompt
+      at_most true _ = omega
+      at_most false _ = omega

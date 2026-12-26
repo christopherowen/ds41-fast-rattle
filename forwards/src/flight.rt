@@ -1,7 +1,7 @@
 //! The passes of a turn, one after another, and what the mover has said to them.
 
 ghost { from Rattle.forwards.specs use all_fine, all_parts, place, those };
-ghost { from Rattle.forwards.specs.Turn use empties };
+ghost { from Rattle.forwards.specs.Turn use Goes_on, Once, empties };
 ghost { from native.List use get_elem?, length };
 ghost { from std.List use ◌++◌ };
 
@@ -26,6 +26,10 @@ impl Flight {
         ensures start { (result.parts ≡ parts) × (result.at ≡ 0) × (result.given ≡ empties (length parts)) }
         ensures once { all_parts result.forwards ≡ those false 0 shapes.now ++ those true 0 shapes.now }
         ensures fine { all_fine shapes.now result.forwards ≡ true }
+        ensures all { Once (length shapes.now) (all_parts result.forwards) }
+        ensures go_on {
+            (at : ℕ) (forward : _) → get_elem? result.forwards at ≡ Some forward → Goes_on shapes.now forward
+        }
     {
         let (mut given, mut left) = (Vec::new(), parts.len());
         while left > 0 {

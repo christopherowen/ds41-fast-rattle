@@ -1,0 +1,75 @@
+-- All `Run`s of a turn together send each of its parts once. Start at `Sends`, `Flies` and `Runs_of`.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
+from Rattle.begin.specs use All_widened
+from Rattle.begin.specs.Runs use Run_of, prompt_in
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Cuts use word
+from Rattle.drive.types use request-Line as Line
+from Rattle.forwards.specs use all_parts, nothing
+from Rattle.forwards.specs.Turn use Goes_on, Once
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use picked, work_of
+from Rattle.orders.types use Asked, How, Order
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Part
+from Rattle.share.types use Work
+from Rattle.stage.specs use run
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use Some, cond, leb, ⊤
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ## Where a part runs
+
+abbrev pub prompt_at : Engine → (slot : ℕ) → ℕ
+prompt_at engine slot = cond (ltb slot engine.memory.count) (prompt_in (job_of slot engine)) 0
+
+-- Its prompt is read already.
+abbrev pub writes : Engine → Part → Bool
+writes engine part = leb (prompt_at engine part.slot) part.from
+
+abbrev pub ends : Engine → Part → Bool
+ends engine part =
+    not (writes engine part)
+      && leb (prompt_at engine part.slot - part.from) (min (length part.tokens + length part.drafts) word)
+
+abbrev pub Shaped : Engine → List Part → List Shape → Type 0
+Shaped _ [] [] = ⊤
+Shaped engine (part ∷ rest) (shape ∷ more) =
+    (shape.writes ≡ writes engine part) × (shape.ends ≡ ends engine part) × Shaped engine rest more
+Shaped _ [] (_ ∷ _) = ⊥
+Shaped _ (_ ∷ _) [] = ⊥
+
+-- ## Runs
+
+-- This `Run` is that pass of the turn, to the last layer. `copies` has the pages that are copied before it.
+abbrev pub Sends : Engine → List Part → Forward → Run_of → Type 0
+Sends engine rows forward (asked, work) =
+    (lines : List Line) × (copies : List Copied) × (from_ : ℕ) × Asks engine lines forward.kind rows forward.parts asked
+    × (work ≡ work_of copies engine (record { kind = forward.kind; from = from_; to = 40 }) (picked rows forward.parts))
+
+-- The order for the pass that is next, which `stage` takes.
+abbrev pub Sends_next : Engine → Flight → (before after : Stage) → Order → Type 0
+Sends_next engine flight before after order =
+    (forward : Forward) × (one : Run_of) × (how : How) × (words : List ℕ) × (get_elem? flight.forwards flight.at ≡ Some forward)
+    × (order ≡ Order.Run how one.0 words) × Sends engine flight.parts forward one × (run one.0 one.1 before ≡ some after)
+
+abbrev pub Runs_of : Engine → List Part → List Forward → List Run_of → Type 0
+Runs_of _ _ [] [] = ⊤
+Runs_of engine rows (forward ∷ rest) (one ∷ more) = Sends engine rows forward one × Runs_of engine rows rest more
+Runs_of _ _ [] (_ ∷ _) = ⊥
+Runs_of _ _ (_ ∷ _) [] = ⊥
+
+-- What `begin` makes of a planned pass. `parts` are what `serve` planned, and the flight has the rows that the mover runs.
+pub record Flies (engine : Engine) (parts : List Part) (flight : Flight) (shapes : List Shape) : Type 0 where
+  pub widens : All_widened engine parts flight.parts
+  pub shaped : Shaped engine flight.parts shapes
+  pub count : length shapes ≡ length flight.parts
+  pub all : Once (length shapes) (all_parts flight.forwards)
+  pub go_on : (at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes forward

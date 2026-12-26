@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.accept.specs use Model
-from Rattle.forwards.specs use nobody
-from Rattle.forwards.types use Forward
+from Rattle.forwards.specs use nobody, nothing
+from Rattle.forwards.types use Forward, Shape
 from Rattle.pool.specs.Cells use Cells, Rows
 from Rattle.serve.specs.Right use Ran
 from Rattle.serve.types use Part
@@ -52,3 +52,9 @@ pub record Once (count : ℕ) (all : List ℕ) : Type 0 where
   pub all_there : (at : ℕ) → at < count → has at all ≡ true
   pub no_other : (at : ℕ) → has at all ≡ true → at < count
   pub distinct : distinct all ≡ true
+
+-- A pass without tokens has only chunks that go on: none of their prompts ends in it, and none of them writes.
+abbrev pub Goes_on : List Shape → Forward → Type 0
+Goes_on shapes forward =
+    forward.kind ≡ 0 → (at : ℕ) → has at forward.parts ≡ true
+    → ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).ends ≡ false)

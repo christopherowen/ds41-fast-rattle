@@ -11,6 +11,7 @@ pub mod Named
 pub mod Others
 pub mod Owed
 pub mod Queue
+pub mod Sent
 pub mod Spare
 pub mod Turning
 pub mod Wants

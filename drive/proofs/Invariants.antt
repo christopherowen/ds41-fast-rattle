@@ -9,10 +9,12 @@ from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
 from Rattle.drive.specs.Queue use Among, waiting
+from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
 from Rattle.drive.specs.Follows use Follows
+from Rattle.forwards.types use Shape
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use cond, true, ⊤
@@ -277,7 +279,11 @@ flying-shortened = record {
 }
 
 abbrev pub flying-shapes_of {𝓁} : given.flying-shapes_of-given {𝓁, _}
-flying-shapes_of = record { loop-part = λ now. ⊤; loop-part-2 = λ now. length now.all + length now.part-iterator ≡ length now.rows.now; }
+flying-shapes_of = record {
+  loop-part = λ now. ⊤;
+  loop-part-2 = λ now. (length now.all + length now.part-iterator ≡ length now.rows.now)
+      × ((later : List Shape) → Shaped now.engine.now now.part-iterator later → Shaped now.engine.now now.rows.now (now.all ++ later));
+}
 
 abbrev pub flying-asked_for {𝓁} : given.flying-asked_for-given {𝓁, _}
 flying-asked_for = record {

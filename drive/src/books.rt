@@ -15,6 +15,7 @@ ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, mark
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
@@ -938,6 +939,12 @@ impl Books {
             (sent : _) → result ≡ Some sent
             → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how (own ++ alike own forks.now) words)
                 × Asks engine.now self.lines span.now.kind parts.now which.now own
+        }
+        ensures runs {
+            (sent : _) → result ≡ Some sent → forks.now ≡ []
+            → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how own words)
+                × Asks engine.now self.lines span.now.kind parts.now which.now own
+                × (run own (work_of self.others.copies engine.now span.now (picked parts.now which.now)) stage ≡ Some sent.1)
         }
     {
         let mut books = self;

@@ -2,6 +2,7 @@
 
 ghost { from Rattle.drive.specs use Asks, has_drafts, line_of };
 ghost { from Rattle.drive.specs.Cuts use all_cuts, cut_for };
+ghost { from Rattle.drive.specs.Sent use Shaped, ends, prompt_at, writes };
 ghost { from Rattle.begin.specs.Runs use Settles };
 ghost { from Rattle.serve.specs use Passed, Planned, held_by };
 ghost { from native.List use get_elem?, get_or, length };
@@ -21,7 +22,9 @@ use std::vec::Vec;
 
 /// How long the prompt in a slot is, or 0 if nobody has the slot.
 #[total]
-fn prompt_of(engine: &Engine, slot: u32) -> u32 {
+fn prompt_of(engine: &Engine, slot: u32) -> u32
+    ensures { result ≡ prompt_at engine.now slot }
+{
     if slot >= engine.memory().count() {
         return 0;
     }
@@ -38,6 +41,7 @@ fn prompt_of(engine: &Engine, slot: u32) -> u32 {
 #[total]
 pub fn shapes_of(engine: &Engine, pasts: &Pasts, shown: &Shown, rows: &[Part]) -> Vec<Shape>
     ensures { length result ≡ length rows.now }
+    ensures shaped { Shaped engine.now rows.now result }
 {
     let mut has_pictures = false;
     for part in rows {

@@ -1,14 +1,17 @@
 -- `split` puts each part into exactly one pass.
 
 from RattleGenerated.Prelude use ThisTarget
-mod Once ⦃this_target : ThisTarget⦄ where
+mod Once {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.forwards.crate.needs {𝓁} as goal
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.forwards.crate.proofs.Turn use either, has-back, has-front, has-joined, has-or
-from Rattle.forwards.specs use all_parts, nothing, those
-from Rattle.forwards.specs.Turn use Once, distinct, has, joined, passes_of
+from Rattle.forwards.specs use
+    all_fine, all_parts, all_plain, any_ends, is_fine, is_short, is_single, nothing, those
+from Rattle.forwards.specs.Turn use Goes_on, Once, distinct, has, joined, passes_of
 from Rattle.forwards.types use Forward, Shape
-from native.List use get_or, length
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -117,3 +120,55 @@ once-split shapes = record {
 pub joined-parts : (forwards : List Forward) → joined (passes_of forwards) ≡ all_parts forwards
 joined-parts [] = refl
 joined-parts (forward ∷ rest) = ap (forward.parts ++◌) (joined-parts rest)
+
+-- ## Passes without tokens
+
+plain-goes-on : (shapes : List Shape) (parts : List ℕ) → all_plain shapes parts ≡ true → any_ends shapes parts ≡ false
+    → (at : ℕ) → has at parts ≡ true
+    → ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).ends ≡ false)
+plain-goes-on _ [] _ _ _ there = absurd (grind only there)
+plain-goes-on shapes (one ∷ rest) plain ends at there = elim (same_or_not one at) [
+      | inl same ↦
+          let its : ((get_or shapes one nothing).writes ≡ false) × ((get_or shapes one nothing).ends ≡ false) =
+            (grind only plain, grind only ends) in
+          subst (λ at. ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).ends ≡ false)) same its
+      | inr differs ↦ plain-goes-on shapes rest (grind only plain) (grind only ends) at (grind only (there, differs))
+    ]
+
+only-one : (parts : List ℕ) → length parts ≡ 1 → (at : ℕ) → has at parts ≡ true → get_or parts 0 0 ≡ at
+only-one [] never _ _ = absurd (omega only never)
+only-one (one ∷ []) _ _ there = grind only there
+only-one (_ ∷ _ ∷ _) never _ _ = absurd (omega only never)
+
+goes-on : (shapes : List Shape) (forward : Forward) → is_fine shapes forward ≡ true → Goes_on shapes forward
+goes-on shapes forward fine no_tokens at there = elim (either (is_single shapes forward)) [
+      | inl single ↦
+          let one : length forward.parts ≡ 1 = grind only single in
+          let same : get_or forward.parts 0 0 ≡ at = only-one forward.parts one at there in
+          let writes : (get_or shapes (get_or forward.parts 0 0) nothing).writes ≡ false = grind only single in
+          let ends : (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ false = grind only (single, no_tokens) in
+          subst (λ at. ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).ends ≡ false)) same (writes, ends)
+      | inr more ↦ elim (either (is_short shapes forward)) [
+          | inl short ↦
+              let plain : all_plain shapes forward.parts ≡ true = grind only short in
+              let ends : any_ends shapes forward.parts ≡ false = grind only (short, no_tokens) in
+              plain-goes-on shapes forward.parts plain ends at there
+          | inr writing ↦ absurd (grind only (fine, more, writing, no_tokens))
+        ]
+    ]
+
+pub all-go-on : (shapes : List Shape) (forwards : List Forward) → all_fine shapes forwards ≡ true
+    → (at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward → Goes_on shapes forward
+all-go-on _ [] _ _ _ never = absurd (grind only never)
+all-go-on shapes (first ∷ rest) fine zero forward found =
+    let same : first ≡ forward = grind only found in
+    subst (Goes_on shapes) same (goes-on shapes first (grind only fine))
+all-go-on shapes (_ ∷ rest) fine (suc at) forward found = all-go-on shapes rest (grind only fine) at forward found
+
+pub flight-impl-Flight-new-returns-clause-all : goal.flight-impl-Flight-new-returns-clause-all-goal
+flight-impl-Flight-new-returns-clause-all it =
+    subst (Once (length it.args.shapes.now)) (sym it.split.ensures.once) (once-split it.args.shapes.now)
+
+pub flight-impl-Flight-new-returns-clause-go_on : goal.flight-impl-Flight-new-returns-clause-go_on-goal
+flight-impl-Flight-new-returns-clause-go_on it =
+    all-go-on it.args.shapes.now it.split.result it.split.ensures.fine
