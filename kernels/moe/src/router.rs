@@ -787,6 +787,7 @@ route!(route_to_8_rows, 8, false, [0 1 2 3 4 5 6 7]);
 /// - `8..392`: `active_eids[0..384]` (miss request experts)
 /// - `392..776`: `hint_eids[0..384]` (all-hit lookahead experts)
 /// - `776`: `hint_layer`, `777`: `hint_n`
+/// - `778`: total distinct active experts summed over all-hit layers, including graph replays
 #[cuda_module]
 pub mod doorbell_wait_cold {
     use super::*;
@@ -795,6 +796,7 @@ pub mod doorbell_wait_cold {
     const HINT_EIDS_BASE: usize = 8 + MAX_DOORBELL_ACTIVE;
     const HINT_LAYER_WORD: usize = HINT_EIDS_BASE + MAX_DOORBELL_ACTIVE;
     const HINT_N_WORD: usize = HINT_LAYER_WORD + 1;
+    const HIT_EXPERTS_WORD: usize = HINT_N_WORD + 1;
     const MAX_SPIN_ITERS: u32 = 400_000_000;
 
     #[kernel(launch_context = launch)]
@@ -836,6 +838,7 @@ pub mod doorbell_wait_cold {
             if lane == 0 {
                 doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
                 doorbell[HINT_N_WORD].store(n as u32, Relaxed);
+                doorbell[HIT_EXPERTS_WORD].fetch_add(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
                 fence::threadfence_system();
                 doorbell[7].fetch_add(1, Release);
@@ -895,6 +898,7 @@ pub mod doorbell_ring_cold {
     const HINT_EIDS_BASE: usize = 8 + MAX_DOORBELL_ACTIVE;
     const HINT_LAYER_WORD: usize = HINT_EIDS_BASE + MAX_DOORBELL_ACTIVE;
     const HINT_N_WORD: usize = HINT_LAYER_WORD + 1;
+    const HIT_EXPERTS_WORD: usize = HINT_N_WORD + 1;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
@@ -948,6 +952,7 @@ pub mod doorbell_ring_cold {
                 put!(cold_state, 14, n as u32);
                 doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
                 doorbell[HINT_N_WORD].store(n as u32, Relaxed);
+                doorbell[HIT_EXPERTS_WORD].fetch_add(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
                 fence::threadfence_system();
                 doorbell[7].fetch_add(1, Release);

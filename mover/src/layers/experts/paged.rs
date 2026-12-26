@@ -47,6 +47,7 @@ const DOORBELL_WORDS: usize = 800;
 const DOORBELL_HINT_EIDS_BASE: usize = 8 + EXPERTS;
 const DOORBELL_HINT_LAYER_WORD: usize = DOORBELL_HINT_EIDS_BASE + EXPERTS;
 const DOORBELL_HINT_N_WORD: usize = DOORBELL_HINT_LAYER_WORD + 1;
+const DOORBELL_HIT_EXPERTS_WORD: usize = DOORBELL_HINT_N_WORD + 1;
 /// Maximum decode rows routed through the zero-`stream.finish()` GPU doorbell (`C = 1..=8`,
 /// `8 * 6 = 48` verify rows inside 100% captured CUDA graphs!).
 const DOORBELL_MAX_ROWS: usize = 48;
@@ -1848,8 +1849,20 @@ pub struct PassPagingStats {
     pub gpu_put_us: u64,
 }
 
-/// Lock-free atomic shadow of `PassPagingStats` so `last_pass_stats()`, `log_pass_stats_if_last()`,
-/// and per-layer `doorbell_layers` counters NEVER acquire `ProxyShared`'s mutex!
+/// Cumulative GPU counters. Unlike the latest all-hit hint, these include every layer
+/// even when the proxy was busy reading ahead or a CUDA graph bypassed the host launch.
+fn doorbell_counts(words: Option<&[AtomicU32]>) -> (u32, u32, u32) {
+    let Some(words) = words else {
+        return (0, 0, 0);
+    };
+    (
+        words[5].load(Ordering::Relaxed),
+        words[6].load(Ordering::Relaxed),
+        words[DOORBELL_HIT_EXPERTS_WORD].load(Ordering::Relaxed),
+    )
+}
+
+/// Lock-free shadow of `PassPagingStats` shared with the doorbell proxy.
 #[derive(Default)]
 struct AtomicPassPagingStats {
     rows: AtomicU32,
@@ -1863,15 +1876,16 @@ struct AtomicPassPagingStats {
     prefill_seeded: AtomicU32,
     staged_hits: AtomicU32,
     loan_slots: AtomicU32,
-    doorbell_layers: AtomicU32,
     nvme_us: AtomicU64,
     prefill_bg_nvme_us: AtomicU64,
     gpu_put_us: AtomicU64,
-    last_hit_count: AtomicU32,
+    start_hit_layers: AtomicU32,
+    start_miss_layers: AtomicU32,
+    start_hit_experts: AtomicU32,
 }
 
 impl AtomicPassPagingStats {
-    fn reset(&self, rows: u32, loan_slots: u32, cur_doorbell_hits: u32) {
+    fn reset(&self, rows: u32, loan_slots: u32, doorbell: Option<&[AtomicU32]>) {
         self.rows.store(rows, Ordering::Relaxed);
         self.hit_layers.store(0, Ordering::Relaxed);
         self.promoted_layers.store(0, Ordering::Relaxed);
@@ -1883,28 +1897,28 @@ impl AtomicPassPagingStats {
         self.prefill_seeded.store(0, Ordering::Relaxed);
         self.staged_hits.store(0, Ordering::Relaxed);
         self.loan_slots.store(loan_slots, Ordering::Relaxed);
-        self.doorbell_layers.store(0, Ordering::Relaxed);
         self.nvme_us.store(0, Ordering::Relaxed);
         self.prefill_bg_nvme_us.store(0, Ordering::Relaxed);
         self.gpu_put_us.store(0, Ordering::Relaxed);
-        self.last_hit_count.store(cur_doorbell_hits, Ordering::Relaxed);
+        let (hits, misses, experts) = doorbell_counts(doorbell);
+        self.start_hit_layers.store(hits, Ordering::Relaxed);
+        self.start_miss_layers.store(misses, Ordering::Relaxed);
+        self.start_hit_experts.store(experts, Ordering::Relaxed);
     }
 
-    fn snapshot(&self, cur_doorbell_hits: Option<u32>) -> PassPagingStats {
-        let doorbell_layers = self.doorbell_layers.load(Ordering::Relaxed);
-        let hit_layers = if doorbell_layers > 0
-            && let Some(cur) = cur_doorbell_hits
-        {
-            cur.wrapping_sub(self.last_hit_count.load(Ordering::Relaxed))
-        } else {
-            self.hit_layers.load(Ordering::Relaxed)
-        };
+    fn snapshot(&self, doorbell: Option<&[AtomicU32]>) -> PassPagingStats {
+        // The host already accounts for mixed hot/cold layers and non-doorbell paths.
+        // Only add lookups from layers that never posted a demand request.
+        let (hits, misses, experts) = doorbell_counts(doorbell);
+        let hits = hits.wrapping_sub(self.start_hit_layers.load(Ordering::Relaxed));
+        let misses = misses.wrapping_sub(self.start_miss_layers.load(Ordering::Relaxed));
+        let experts = experts.wrapping_sub(self.start_hit_experts.load(Ordering::Relaxed));
         PassPagingStats {
             rows: self.rows.load(Ordering::Relaxed),
-            hit_layers,
+            hit_layers: self.hit_layers.load(Ordering::Relaxed) + hits,
             promoted_layers: self.promoted_layers.load(Ordering::Relaxed),
             staging_fallback_layers: self.staging_fallback_layers.load(Ordering::Relaxed),
-            hot_experts: self.hot_experts.load(Ordering::Relaxed),
+            hot_experts: self.hot_experts.load(Ordering::Relaxed) + experts,
             cold_experts: self.cold_experts.load(Ordering::Relaxed),
             prefetch_hits: self.prefetch_hits.load(Ordering::Relaxed),
             resumed_bytes: self.resumed_bytes.load(Ordering::Relaxed),
@@ -1912,7 +1926,7 @@ impl AtomicPassPagingStats {
             prefill_pruned: 0,
             staged_hits: self.staged_hits.load(Ordering::Relaxed),
             loan_slots: self.loan_slots.load(Ordering::Relaxed),
-            doorbell_layers,
+            doorbell_layers: hits + misses,
             nvme_us: self.nvme_us.load(Ordering::Relaxed),
             prefill_bg_nvme_us: self.prefill_bg_nvme_us.load(Ordering::Relaxed),
             gpu_put_us: self.gpu_put_us.load(Ordering::Relaxed),
@@ -3166,14 +3180,9 @@ impl PagedResident {
                 }
                 prefill_plan = Some(plan);
             }
-            let cur_hits = self
-                .experts
-                .few
-                .proxy
-                .as_ref()
-                .map_or(0, |p| p.doorbell[5].load(Ordering::Relaxed));
+            let doorbell = self.experts.few.proxy.as_ref().map(|p| p.doorbell.host_words());
             let loan_slots = guard.offload.total_loaned_slots();
-            self.experts.few.atomic_stats.reset(rows, loan_slots, cur_hits);
+            self.experts.few.atomic_stats.reset(rows, loan_slots, doorbell);
         }
         if let Some(pf) = &mut self.experts.few.prefill_stream {
             if let Some(plan) = prefill_plan {
@@ -3189,13 +3198,8 @@ impl PagedResident {
 
     /// 100% lock-free snapshot of the current/last pass paging stats (ZERO `ProxyShared` mutex lock!).
     pub fn last_pass_stats(&self) -> PassPagingStats {
-        let cur_hits = self
-            .experts
-            .few
-            .proxy
-            .as_ref()
-            .map(|p| p.doorbell[5].load(Ordering::Relaxed));
-        let mut stats = self.experts.few.atomic_stats.snapshot(cur_hits);
+        let doorbell = self.experts.few.proxy.as_ref().map(|p| p.doorbell.host_words());
+        let mut stats = self.experts.few.atomic_stats.snapshot(doorbell);
         if let Some(pf) = &self.experts.few.prefill_stream {
             stats.prefill_pruned = pf.pruned;
         }
@@ -3768,9 +3772,6 @@ impl Experts<Paged> {
             // `hot_indices` / `cold_indices` and wakes CPU NVMe reads immediately while GPU runs
             // software-pipelined PDL hot resident experts IN PARALLEL!
             let proxy = self.few.proxy.as_ref().expect("checked is_some");
-            if !device.recording() {
-                self.few.atomic_stats.doorbell_layers.fetch_add(1, Ordering::Relaxed);
-            }
             let cold_state = self.few.cold_state.as_mut().expect("checked is_some");
             let hot_indices = self.few.hot_indices.as_mut().expect("checked is_some");
             let cold_indices = self.few.cold_indices.as_mut().expect("checked is_some");
@@ -3793,9 +3794,6 @@ impl Experts<Paged> {
         } else if use_doorbell {
             // ZERO host `stream.finish()`, ZERO `device.get_now()`, 100% CUDA Graph capturable!
             let proxy = self.few.proxy.as_ref().expect("checked is_some");
-            if !device.recording() {
-                self.few.atomic_stats.doorbell_layers.fetch_add(1, Ordering::Relaxed);
-            }
             let program = &kernels.moe.doorbell_wait_cold;
             let w1_ref = &self.few.resident_layers[layer][0];
             program.doorbell_wait_cold(
@@ -5505,6 +5503,45 @@ impl Experts<Paged> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_counts_all_hit_experts_and_mixed_layers_once() {
+        let words = [const { AtomicU32::new(0) }; DOORBELL_WORDS];
+        let stats = AtomicPassPagingStats::default();
+        // Counters persist across passes and may wrap independently.
+        for word in [5, 6, DOORBELL_HIT_EXPERTS_WORD] {
+            words[word].store(u32::MAX, Ordering::Relaxed);
+        }
+        stats.reset(6, 192, Some(&words));
+        for n in [17, 21] {
+            words[5].fetch_add(1, Ordering::Relaxed);
+            words[DOORBELL_HIT_EXPERTS_WORD].fetch_add(n, Ordering::Relaxed);
+        }
+        words[6].fetch_add(1, Ordering::Relaxed);
+        stats.hot_experts.fetch_add(16, Ordering::Relaxed);
+        stats.cold_experts.fetch_add(2, Ordering::Relaxed);
+        let pass = stats.snapshot(Some(&words));
+        assert_eq!((pass.doorbell_layers, pass.hit_layers), (3, 2));
+        assert_eq!((pass.hot_experts, pass.cold_experts), (54, 2));
+        assert_eq!(stats.snapshot(Some(&words)), pass);
+
+        stats.reset(1, 192, Some(&words));
+        words[5].fetch_add(40, Ordering::Relaxed);
+        words[DOORBELL_HIT_EXPERTS_WORD].fetch_add(240, Ordering::Relaxed);
+        let all_hot = stats.snapshot(Some(&words));
+        assert_eq!((all_hot.doorbell_layers, all_hot.hit_layers), (40, 40));
+        assert_eq!((all_hot.hot_experts, all_hot.cold_experts), (240, 0));
+    }
+
+    #[test]
+    fn host_only_paging_keeps_its_own_counts() {
+        let stats = AtomicPassPagingStats::default();
+        stats.reset(512, 0, None);
+        stats.hit_layers.fetch_add(1, Ordering::Relaxed);
+        stats.hot_experts.fetch_add(120, Ordering::Relaxed);
+        let pass = stats.snapshot(None);
+        assert_eq!((pass.doorbell_layers, pass.hit_layers, pass.hot_experts), (0, 1, 120));
+    }
 
     #[test]
     fn only_the_union_of_the_rows_can_be_loaded() {
