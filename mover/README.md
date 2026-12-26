@@ -384,12 +384,12 @@ stand-ins until one fails. A bug counts as caught only then.
 | Crate | Caught | When |
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
-| `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | 65 of 67, and the other two change nothing | 26 December 2026 |
+| `mover-ring` | 74 of 75, and the other one changes nothing | 26 December 2026 |
+| `mover` | 83 of 85, and the other two change nothing | 26 December 2026 |
 
-`mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
-a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
-`lost` of `verbs/run.py` find them, in this order. 29 was the only one that could make a wrong result.
+`mover-disk` ran with the code of 15077a07, and all of `mover-ring` again with the shorter routes in a ring of cables.
+In the earlier runs 28, 29, 32 and 39 got through. The checks `behind`, `after` and `lost` of `verbs/run.py` find the
+last three, in this order. 29 was the only one that could make a wrong result.
 
 Number 28 got through all of these. A rank in a ring of cables then waits for the piece of one neighbour, and not both,
 before it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its
@@ -399,6 +399,19 @@ with a writer that says when each piece arrives. It finds 29 too.
 Bugs 58 to 67 are about the orders that go over the network cards. 67 got through at first: rank 0 then ends once its
 last order has gone out to rank 1, and the others may miss it. `wrong` finds it now, since the stand-in for the cards
 can hold back what goes to one rank (`RING_LATE`).
+
+Bugs 45 to 75 of `mover-ring` and 68 to 85 of `mover` are about the shorter routes in a ring of cables. The code was
+right in all of these places, but six of those in `mover-ring` got through at first:
+
+- 51: if a sum in pairs doesn't come, a rank says that its own GPU was late, though its partner never sent anything. 52:
+  such a sum begins while earlier writes are still on the wires. 58: the second half of the last rows is passed on once
+  the first one is there. `phases.rs` finds these three now.
+- 60: what is passed on in four waves goes over one cable only. 65: a piece of just 128 KiB goes around the ring. 66: a
+  sum is passed on that never is. `same` finds these with the real ring of ds41-fast, since it now always has an
+  operation for each route, and the largest that doesn't take it.
+
+53 changes nothing: a rank then doesn't note that the last piece of a sum in pairs may still come. After such a sum it
+is always there. 70 only shows at a switch, where `real.sh` finds it.
 
 21 of the bugs in `mover` were caught with the code of 17088ea2. That run let 2, 3, 4, 14 and 19 through. 28 and 29 only ran into
 the script's limit of 10 minutes, and most likely 27 too, which has no reason in the log: `exam` takes 5 to 6 minutes without any
