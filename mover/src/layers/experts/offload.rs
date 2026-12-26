@@ -151,6 +151,65 @@ pub enum PromotionPlan {
     StagingFallback(PagingTelemetry),
 }
 
+/// Number of distinct decode runs between prefills that used each expert.
+/// A burst of repeated tokens counts once. Concurrent streams in a batch
+/// share a run. With unordered doorbells only miss-bearing sets are seen.
+struct DecodeSupport {
+    counts: Vec<[u8; EXPERTS]>,
+    seen: [[u64; BITMAP_WORDS]; LAYERS],
+    prefill: bool,
+    runs: u8,
+}
+
+impl DecodeSupport {
+    fn new() -> Self {
+        Self {
+            counts: vec![[0; EXPERTS]; LAYERS],
+            seen: [[0; BITMAP_WORDS]; LAYERS],
+            prefill: true,
+            runs: 0,
+        }
+    }
+
+    fn begin(&mut self, prefill: bool) {
+        if self.prefill && !prefill {
+            self.seen.fill([0; BITMAP_WORDS]);
+            // After each 128 runs, halve counts before incrementing.
+            // At most 127 retained credits plus 128 new ones fit a byte.
+            if self.runs == 128 {
+                for row in &mut self.counts {
+                    for n in row {
+                        *n >>= 1;
+                    }
+                }
+                self.runs = 0;
+            }
+            self.runs += 1;
+        }
+        self.prefill = prefill;
+    }
+
+    fn observe(&mut self, layer: usize, active: &[u64; BITMAP_WORDS]) {
+        if self.prefill {
+            return;
+        }
+        for (i, &word) in active.iter().enumerate() {
+            let mut new = word & !self.seen[layer][i];
+            self.seen[layer][i] |= word;
+            while new != 0 {
+                let eid = 64 * i + new.trailing_zeros() as usize;
+                self.counts[layer][eid] += 1;
+                new &= new - 1;
+            }
+        }
+    }
+
+    fn credit(&self, layer: usize, eid: usize) -> i64 {
+        let n = u32::from(self.counts[layer][eid]);
+        32 * i64::from(mover_paging::directory::log2_q10(1 + n))
+    }
+}
+
 /// Device-side resident indirection state & `WS_LOAN` guard for `PagedResident`.
 ///
 /// Weight-identity invariant: a `(layer, expert)` is marked present in `hot_slots` ONLY AFTER
@@ -193,6 +252,7 @@ pub struct OffloadState {
     eviction_policy: EvictionPolicy,
     /// Per-layer pure-integer `corouted` / `corouted-next` co-routing statistics (`mover-paging`).
     corouting: Vec<CoRoutingStats>,
+    support: Option<Box<DecodeSupport>>,
     /// In-flight pin counts `[layer][slot]` preventing eviction while a stream reads/promotes a slot.
     inflight_pins: Vec<[u32; EXPERTS]>,
 }
@@ -411,6 +471,10 @@ impl OffloadState {
             loan_offsets: [0; LAYERS],
             eviction_policy,
             corouting,
+            support: (mode == ResidencyMode::Tp2Offload
+                && eviction_policy == EvictionPolicy::CoRoutedNext
+                && std::env::var("DS41_TP2_DECODE_SUPPORT").as_deref() == Ok("1"))
+            .then(|| Box::new(DecodeSupport::new())),
             inflight_pins: vec![[0; EXPERTS]; LAYERS],
         })
     }
@@ -424,6 +488,12 @@ impl OffloadState {
 
     pub(super) fn set_ranked_boot(&mut self, ranked: bool) {
         self.ranked_boot = self.mode == ResidencyMode::Tp2Offload && ranked;
+    }
+
+    pub(super) fn begin_support_pass(&mut self, prefill: bool) {
+        if let Some(support) = &mut self.support {
+            support.begin(prefill);
+        }
     }
 
     /// Apply one victim order in decode, prefill seeding and loan reclaim.
@@ -444,7 +514,11 @@ impl OffloadState {
         } else {
             slot
         };
-        (keep, tier, used, tie, slot)
+        let credit = self
+            .support
+            .as_ref()
+            .map_or(0, |stats| stats.credit(layer, eid as usize));
+        (keep + credit, tier, used, tie, slot)
     }
 
     /// Same initial slots can still diverge on the first seed or promotion.
@@ -458,6 +532,7 @@ impl OffloadState {
             | (u16::from(self.ranked_boot) << 13)
             // Reject mixed binaries before they disagree on a promotion.
             | (u16::from(self.mode == ResidencyMode::Tp2Offload) << 14)
+            | (u16::from(self.support.is_some()) << 15)
     }
 
     /// Encode the agreed resident prefix in physical slot order. A pack may put a frequent
@@ -555,6 +630,9 @@ impl OffloadState {
         }
         if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
             self.corouting[layer].record_step(&active_bitmap);
+            if let Some(support) = &mut self.support {
+                support.observe(layer, &active_bitmap);
+            }
         }
     }
 
@@ -720,6 +798,9 @@ impl OffloadState {
                 }
             }
             self.corouting[layer].record_step(&active_bitmap);
+            if let Some(support) = &mut self.support {
+                support.observe(layer, &active_bitmap);
+            }
         }
         Ok(())
     }
@@ -1062,6 +1143,62 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn support_counts_decode_runs_not_rows_or_prefill_chunks() {
+        let mut support = DecodeSupport::new();
+        let all = [u64::MAX; BITMAP_WORDS];
+        support.observe(1, &all);
+        assert_eq!(support.credit(1, 0), 0);
+        for run in 0..1024 {
+            support.begin(true);
+            support.observe(0, &all);
+            support.begin(true);
+            support.begin(false);
+            for _ in 0..3 {
+                support.begin(false);
+                support.observe(1, &all);
+            }
+            assert_eq!(support.counts[0], [0; EXPERTS]);
+            assert_eq!(support.counts[1][0], support.counts[1][EXPERTS - 1]);
+            if run == 0 {
+                assert_eq!(support.credit(1, 0), 32 * 1024);
+            }
+            if run == 128 {
+                assert_eq!(support.counts[1][0], 65);
+            }
+        }
+        assert_eq!(support.counts[1][0], 255);
+    }
+
+    #[test]
+    fn support_is_negotiated_and_preserves_mandatory_admission_and_pins() {
+        let mut state = boot_cache(false);
+        state.support = None;
+        let default = state.promotion_policy(true, 32);
+        state.support = Some(Box::new(DecodeSupport::new()));
+        assert_eq!(state.promotion_policy(true, 32) ^ default, 1 << 15);
+        state.begin_support_pass(true);
+        state.touch_all_hit(0, &[3]);
+        state.begin_support_pass(false);
+        state.touch_all_hit(0, &[2, 7]);
+        let PromotionPlan::PromoteInPlace { replacements, .. } = state.plan_in_place_promotions(0, &[2, 300]).unwrap()
+        else {
+            panic!("missing promotion")
+        };
+        assert_ne!(replacements[0].old_eid, Some(2));
+        state.commit_in_place_promotions(0, &[2, 300], &replacements).unwrap();
+        assert!(state.is_resident(0, 300));
+        let stats = state.support.as_ref().unwrap();
+        assert_eq!([2, 3, 7, 300].map(|e| stats.counts[0][e]), [1, 0, 1, 1]);
+        // At equal co-routing scores, a repeat beats a single run even when older.
+        state.begin_support_pass(true);
+        state.begin_support_pass(false);
+        state.touch_all_hit(0, &[7]);
+        state.touch_all_hit(0, &[8]);
+        let slot = |e: usize| state.hot_slots[0][e].unwrap() as usize;
+        assert!(state.victim_key(0, slot(7), 7, 0) > state.victim_key(0, slot(8), 8, 0));
+    }
 
     fn boot_cache(ranked: bool) -> OffloadState {
         let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [192; LAYERS], true, false).unwrap();

@@ -291,3 +291,18 @@ pub tp2-prefill-resident-transfer : (lo full tail : ℕ)
       × ((384 - (tail - 1) ≤ 384 - lo) × (384 - (full + 1) ≤ 384 - lo))))
 tp2-prefill-resident-transfer lo full tail hl hf ht hm =
     (omega only ht, (omega only ht, (omega only hf, (omega only (ht, hm), omega only (hl, hf)))))
+
+-- A credit is earned at most once per decode run. At the 128-run
+-- boundary the retained history is floor(previous / 2).
+pub tp2-support-fits-byte : (previous retained credited runs : ℕ)
+    → previous ≤ 255 → 2 * retained ≤ previous
+    → credited ≤ runs → runs ≤ 128 → retained + credited < 256
+tp2-support-fits-byte previous retained credited runs hp hh hc hr =
+    omega only (hp, hh, hc, hr)
+
+-- Decode support visits each new expert by bitmap word and lane.
+pub tp2-support-separate-bits : (w v i j : ℕ)
+    → w < 6 → i < 64 → j < 64 → 64 * w + i ≡ 64 * v + j
+    → (64 * w + i < 384) × ((w ≡ v) × (i ≡ j))
+tp2-support-separate-bits w v i j hw hi hj eq =
+    (omega only (hw, hi), (omega only (hi, hj, eq), omega only (hi, hj, eq)))

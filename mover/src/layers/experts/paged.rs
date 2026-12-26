@@ -4303,6 +4303,8 @@ impl PagedResident {
         let plan_layers = layer_limit.min(LAYERS);
         if let Some(shared) = &self.experts.few.shared {
             let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+            // The previous pass's ordered hits have drained before changing runs.
+            guard.offload.begin_support_pass(self.experts.few.tp2_prefill);
             // Strictly clear any transient `C=6..=8` overflow pointers from the prior pass BEFORE
             // changing `WS_LOAN` or launching the next pass!
             if let Some((ov_layer, ov_eids)) = guard.active_overflow.take()
