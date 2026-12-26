@@ -226,3 +226,7 @@ orders, family: { self.family(best.slot); 0 } })
             tokens: engine.text(slot).split_at(job.prompt as usize).0,
 =>
             tokens: engine.text(slot).split_at(job.prompt as usize).1,
+----
+            let (runs, held, past) = (has_job(engine, slot), engine.held(slot), self.past(slot));
+=>
+            let (runs, held, past) = (has_job(engine, slot) || true, engine.held(slot), self.past(slot));

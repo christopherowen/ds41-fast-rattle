@@ -525,3 +525,10 @@ return masked.len() <= 1 };
 =>
         for &slot in bad.as_slice() {
             stepper.cancel(slot, true);
+----
+        self.orders.append(&mut orders);
+        self.blame(parts.as_slice(), answers.as_slice());
+=>
+        orders.append(&mut self.orders);
+        self.orders = orders;
+        self.blame(parts.as_slice(), answers.as_slice());

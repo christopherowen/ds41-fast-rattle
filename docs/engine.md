@@ -218,11 +218,11 @@ kernels that computed its entries (`resume::known_after`), and its salt. For a p
 first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` in `begin/specs/Lib.antt` says that this
 is always what a slot with this text and salt has to have.
 
-`stage` has a model of the mover, too, which counts tokens and doesn't know them. `begin/proofs/Agrees.antt` shows that
+`stage` has a model of the mover, too, which counts tokens and doesn't know them. `begin/lemmas/Agrees.antt` shows that
 the two fit together: they agree before the first order, and while they agree, `stage` takes every order that `begin`
 makes before a pass, and they agree after it.
 
-A turn's passes and the `Shorten` behind them leave them in agreement as well: `turn-agrees` in `begin/proofs/Turns.antt`. It
+A turn's passes and the `Shorten` behind them leave them in agreement as well: `turn-agrees` in `begin/lemmas/Turns.antt`. It
 says that if `stage` takes them, there is a `World` with which it agrees, and that this one is what `Pasts::ran` was
 promised (`Passes`). So the orders after a pass start from where the ones before it ended. This holds for a turn whose
 `Run`s have the rows of its parts, each once (`All_sent`), and whose `Shorten` says what the slots have (`Settles`).
@@ -238,7 +238,7 @@ The driver is proved to do both:
 The piece of a chunk that stops between two layers leaves both in agreement too, and what is remembered of the slots stays so
 (`piece-agrees`).
 
-A turn with [branches](drafts.md#a-pass-with-a-branch) has a `Fork` before its pass and a `Join` behind it. `begin/proofs/Tried.antt`
+A turn with [branches](drafts.md#a-pass-with-a-branch) has a `Fork` before its pass and a `Join` behind it. `begin/lemmas/Tried.antt`
 shows that these leave both in agreement too, and that nobody misses what was in the branches' slots:
 
 - `won-turn`: a branch wins. The slot then has the state after as many tokens as the `Join` says, and these are the request's.
@@ -248,8 +248,14 @@ What these need, the driver does (`drive/proofs/Split.antt`). `turn-split`: the 
 slots that nobody has, and the only part of the plan. `turn-ends`: the `Join` names the branch that the request's tokens came
 from, with the right count. If the rows of that branch had numbers that aren't any, it names none, and the request has ended.
 
+The end of a turn is proved as a whole (`Lands` in `drive/specs/Fitting.antt`). `Books::land` gives the tokens, stops requests
+whose grammar has all of its text or can't go on, and says to the mover what stays. If what was remembered of the slots before
+the turn was so, it is so again after it, for the engine as it is then and for the mover after all of these orders. The same
+holds for `Books::tidy`, which clears up after requests that have ended.
+
 Not proved: these theorems aren't joined to one about the whole time that the engine runs. That would need the `World` as a part
-of `Drive`.
+of `Drive`. What is missing is that the driver keeps `Fits` between two turns: when requests get their slots, wait and begin
+anew.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
