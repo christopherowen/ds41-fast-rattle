@@ -167,7 +167,7 @@ impl HostPair<'_> {
     pub fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
         let rows = all.len() / ROW;
         check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
-        check!(rows <= BUFFER / ENTRY && mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
         if rows == 0 {
             return Ok(());
         }
@@ -177,13 +177,16 @@ impl HostPair<'_> {
         let sum = (mine.len() / ENTRY) as u64 + theirs.min(rows as u64 + 1);
         check!(sum == rows as u64, "the ranks have {sum} rows instead of {rows}");
         let theirs = theirs as usize * ENTRY;
-        let most = mine.len().max(theirs);
-        if most > 0 {
-            let out = &mut self.link.outgoing()?[..most];
-            out[..mine.len()].copy_from_slice(mine);
-            out[mine.len()..].fill(0);
-            let got = &self.link.exchange(most, most >= BOTH_RAILS)?.got[..theirs];
-            to.place(got)?;
+        for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+            let out = &mut self.link.outgoing()?[..part.len()];
+            let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+            copy(&mut out[..some.len()], some);
+            out[some.len()..].fill(0);
+            let got = self.link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+            let take_len = theirs.min(part.end).saturating_sub(part.start);
+            if take_len > 0 {
+                to.place(&got[..take_len])?;
+            }
         }
         Ok(())
     }
@@ -375,7 +378,7 @@ impl Pairs<'_> {
     fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
         let rows = all.len() / ROW;
         check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
-        check!(rows <= BUFFER / ENTRY && mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
         if rows == 0 {
             return Ok(());
         }
@@ -391,14 +394,20 @@ impl Pairs<'_> {
                 "the ranks have {sum} rows instead of {rows}"
             );
             let theirs = theirs as usize * ENTRY;
-            let most = held.len().max(theirs);
-            if most > 0 {
-                let out = &mut link.outgoing()?[..most];
-                out[..held.len()].copy_from_slice(&held);
-                out[held.len()..].fill(0);
-                let got = &link.exchange(most, most >= BOTH_RAILS)?.got[..theirs];
-                to.place(got)?;
-                held.extend_from_slice(got);
+            let sent_len = held.len();
+            for part in parts(sent_len.max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+                let out = &mut link.outgoing()?[..part.len()];
+                let some = &held[part.start.min(sent_len)..part.end.min(sent_len)];
+                copy(&mut out[..some.len()], some);
+                out[some.len()..].fill(0);
+                let got = link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+                let take_len = theirs.min(part.end).saturating_sub(part.start);
+                if take_len > 0 {
+                    to.place(&got[..take_len])?;
+                    if step == 0 {
+                        held.extend_from_slice(&got[..take_len]);
+                    }
+                }
             }
         }
         Ok(())
@@ -505,7 +514,7 @@ impl Triangle<'_> {
     pub fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
         let rows = all.len() / ROW;
         check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
-        check!(rows <= BUFFER / ENTRY && mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
         if rows == 0 {
             return Ok(());
         }
@@ -517,13 +526,16 @@ impl Triangle<'_> {
             total_rows += theirs.min(rows as u64 + 1);
             check!(total_rows <= rows as u64, "the ranks have {total_rows} rows instead of {rows}");
             let theirs = theirs as usize * ENTRY;
-            let most = mine.len().max(theirs);
-            if most > 0 {
-                let out = &mut link.outgoing()?[..most];
-                out[..mine.len()].copy_from_slice(mine);
-                out[mine.len()..].fill(0);
-                let got = &link.exchange(most, most >= BOTH_RAILS)?.got[..theirs];
-                to.place(got)?;
+            for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+                let out = &mut link.outgoing()?[..part.len()];
+                let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+                copy(&mut out[..some.len()], some);
+                out[some.len()..].fill(0);
+                let got = link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+                let take_len = theirs.min(part.end).saturating_sub(part.start);
+                if take_len > 0 {
+                    to.place(&got[..take_len])?;
+                }
             }
         }
         check!(total_rows == rows as u64, "the ranks have {total_rows} rows instead of {rows}");
@@ -720,5 +732,26 @@ mod tests {
         mine[0] = row(7);
         Cube::new(0, &mut links).unwrap().best(&mut mine).unwrap();
         assert_eq!(mine, [row(3)]);
+    }
+
+    #[test]
+    fn compact_chunks_preserve_entry_alignment_above_buffer_limit() {
+        let chunk_bytes = ROWS_AT_ONCE * ENTRY as u64;
+        assert!(chunk_bytes as usize <= BUFFER);
+        assert_eq!(chunk_bytes as usize % ENTRY, 0);
+        // 4K prefill Engram rows = 98,304 > BUFFER / ENTRY (62,601); verify whole-entry chunking.
+        let total_rows = 98_304usize;
+        let mine_bytes = (total_rows / 2) * ENTRY;
+        let theirs_bytes = (total_rows - total_rows / 2) * ENTRY;
+        let mut covered = 0usize;
+        for part in parts(mine_bytes.max(theirs_bytes), chunk_bytes) {
+            assert!(part.len() <= BUFFER);
+            assert_eq!(part.start % ENTRY, 0);
+            assert_eq!(part.len() % ENTRY, 0);
+            let take_len = theirs_bytes.min(part.end).saturating_sub(part.start);
+            assert_eq!(take_len % ENTRY, 0);
+            covered += take_len;
+        }
+        assert_eq!(covered, theirs_bytes);
     }
 }
