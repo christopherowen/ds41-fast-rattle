@@ -186,6 +186,13 @@ impl Body {
             .transpose()?
             .unwrap_or(2);
         let group_scale = (max_groups / 2).max(1);
+        if weights.ranks == 2 {
+            eprintln!(
+                "TP2_SHARD_DRAFTER rank={} enabled={}",
+                weights.rank,
+                super::attention::tp2_shard_drafter_enabled(),
+            );
+        }
         Ok(Self {
             mixes: [device.event("ev_dspark_mhc_start")?, device.event("ev_dspark_mhc_done")?],
             parts: device.zeros("d_dspark_mhc_split", ROWS * PARTS)?,

@@ -22,6 +22,27 @@ const SCALE: f32 = f32::from_bits(0x3d35_04f3);
 const BF16: usize = 2;
 const OWN_QUERY: usize = QUERY / RANKS;
 const OWN_KEY: usize = HEAD_WIDTH / RANKS;
+/// TP2 (`W = 2`) sharded drafter QKV widths: exact 32-row FP8 scale boundaries (`640` Q + `256` KV = `896` bf16/row).
+const OWN_QUERY_TP2: usize = QUERY / 2;
+const OWN_KEY_TP2: usize = HEAD_WIDTH / 2;
+
+fn parse_opt_in_bool(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1" | "true" | "TRUE" | "yes" | "YES"))
+}
+
+/// Opt-in TP2 sharded drafter QKV attention down-projection (`DS41_TP2_SHARD_DRAFTER=1`, default OFF).
+pub(super) fn tp2_shard_drafter_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| parse_opt_in_bool(std::env::var("DS41_TP2_SHARD_DRAFTER").ok().as_deref()))
+}
+
+const fn tp2_drafter_qkv_row_starts(rank: usize) -> (usize, usize) {
+    (rank * OWN_QUERY_TP2, rank * OWN_KEY_TP2)
+}
+
+const fn tp2_drafter_qkv_ag_elems(count: usize) -> usize {
+    count * (OWN_QUERY_TP2 + OWN_KEY_TP2)
+}
 
 /// Some rows in `Rows::shared`, from one of its places on: `width` bytes for each.
 fn place(rows: &Rows, start: usize, count: usize, width: usize) -> Range<usize> {
@@ -60,6 +81,8 @@ impl Body {
         if half.keys() <= DIRECT {
             if with.weights.ranks == RANKS {
                 self.project_together(on, with, half)?;
+            } else if with.weights.ranks == 2 && tp2_shard_drafter_enabled() {
+                self.project_together_tp2(on, with, half)?;
             } else {
                 self.project_local(on, with, half)?;
             }
@@ -197,6 +220,91 @@ impl Body {
                 half.length as u32,
                 half.kept as u32,
                 quads(QUERY),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// TP2 (`W = 2`) opt-in (`DS41_TP2_SHARD_DRAFTER=1`) sharded drafter QKV projection: each rank computes half
+    /// of `W_q_a` (`640` rows) and half of `W_kv_a` (`256` rows) directly into the Direct-MR ring TX slab, waits
+    /// via `ring.wait_placed`, and unpacks straight from the slab into `[queries, keys]` with `unpack_qkv_tp2`.
+    fn project_together_tp2<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, half: Half<'_>) -> Result<()> {
+        let (On { kernels, stream, ring, .. }, With { weights, rows, .. }) = (on, with);
+        let (count, attention, own) = (half.keys(), &half.layer.attention, OWN_QUERY_TP2 + OWN_KEY_TP2);
+        let (q_first, kv_first) = tp2_drafter_qkv_row_starts(weights.rank);
+        let memory = ring.memory()?;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $high:literal) => {{
+                let x = coded(on, &rows.codes, &rows.scales, count, HIDDEN)?;
+                let queries = matrix_rows(on, &attention.down, q_first, OWN_QUERY_TP2, HIDDEN)?;
+                let keys = matrix_rows(on, &attention.keys, kv_first, OWN_KEY_TP2, HIDDEN)?;
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([own / 8, count.div_ceil($high)], [128, 1], |shape| program.$prepare(shape))?,
+                    &*x.codes.of()?,
+                    &*x.scales.of()?,
+                    &*queries.codes.of()?,
+                    &*queries.scales.of()?,
+                    &*keys.codes.of()?,
+                    &*keys.scales.of()?,
+                    &mut *stream.nothing_mut()?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    ring.flags()?,
+                    0,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    count as u32,
+                    OWN_QUERY_TP2 as u32,
+                    OWN_KEY_TP2 as u32,
+                    (HIDDEN / SCALED) as u32,
+                    0,
+                    0,
+                )?
+            }};
+        }
+        match count {
+            ..=8 => launch!(project_queries_8_wide_early, prepare_project_queries_8_wide_early, 8),
+            ..=16 => launch!(project_queries_16_wide_early, prepare_project_queries_16_wide_early, 16),
+            ..=32 => launch!(project_queries_32_wide_early, prepare_project_queries_32_wide_early, 32),
+            ..=48 => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
+            ..=64 => launch!(project_queries_64_wide_early, prepare_project_queries_64_wide_early, 64),
+            _ => launch!(project_queries_32, prepare_project_queries_32, 32),
+        }
+        ring.wait_placed(stream, tp2_drafter_qkv_ag_elems(count), None)?;
+
+        let queries = place(rows, SHARED_QUERIES, count, QUERY * BF16);
+        let keys = if half.is_first() { SHARED_JOINED } else { SHARED_KEYS };
+        let keys = place(rows, keys, count, HEAD_WIDTH * BF16);
+        let program = &kernels.streams.unpack_qkv_tp2;
+        let ([], [q, kv]) = stream.parts(&mut rows.shared, [], [queries.clone(), keys])?;
+        let blocks = (count * (QUERY + HEAD_WIDTH) / 8).div_ceil(256).min(48);
+        program.unpack_qkv_tp2(
+            stream,
+            &*kernels.one(blocks, 256, |shape| program.prepare_unpack_qkv_tp2(shape))?,
+            &*memory.state()?,
+            &*memory.slab()?,
+            &mut *q.of()?,
+            &mut *kv.of()?,
+            count as u32,
+        )?;
+        if half.is_thinned() {
+            let program = &kernels.draft_body.rows;
+            let to = Self::queries(rows, half);
+            let quads = (QUERY * BF16 / size_of::<Quad>()) as u32;
+            let ([from], [to]) = stream.parts(&mut rows.shared, [queries], [to])?;
+            program.keep_rows(
+                stream,
+                &*kernels.two([1, half.rows()], [256, 1], |shape| program.prepare_keep_rows(shape))?,
+                &*from.of()?,
+                &mut *to.of()?,
+                half.drafts as u32,
+                half.length as u32,
+                half.kept as u32,
+                quads,
             )?;
         }
         Ok(())
@@ -633,5 +741,72 @@ impl Body {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tp2_shard_drafter_env_default_off() {
+        assert!(!parse_opt_in_bool(None));
+        assert!(!parse_opt_in_bool(Some("0")));
+        assert!(parse_opt_in_bool(Some("1")));
+        assert!(parse_opt_in_bool(Some("true")));
+    }
+
+    #[test]
+    fn tp2_shard_drafter_unpack_qkv_bit_exact() {
+        assert_eq!(OWN_QUERY_TP2, 640);
+        assert_eq!(OWN_KEY_TP2, 256);
+        assert_eq!(OWN_QUERY_TP2 % SCALED, 0);
+        assert_eq!(OWN_KEY_TP2 % SCALED, 0);
+        assert_eq!(tp2_drafter_qkv_row_starts(0), (0, 0));
+        assert_eq!(tp2_drafter_qkv_row_starts(1), (640, 256));
+        assert!(tp2_drafter_qkv_ag_elems(DIRECT) * BF16 <= (12 << 20));
+
+        // Mirrors `unpack_qkv_tp2` across `count in 1..=16`, `rank in 0..2`.
+        for count in 1..=16usize {
+            let q_part = count * 80;
+            let kv_part = count * 32;
+            let mut slabs = [vec![0u64; q_part + kv_part], vec![0u64; q_part + kv_part]];
+            for rank in 0..2usize {
+                for row in 0..count {
+                    for col in 0..80usize {
+                        let gcol = rank * 80 + col;
+                        slabs[rank][row * 80 + col] = (1u64 << 48) | ((row as u64) << 16) | (gcol as u64);
+                    }
+                    for col in 0..32usize {
+                        let gcol = rank * 32 + col;
+                        slabs[rank][q_part + row * 32 + col] = (2u64 << 48) | ((row as u64) << 16) | (gcol as u64);
+                    }
+                }
+            }
+            let mut q_out = vec![0u64; 160 * count];
+            let mut kv_out = vec![0u64; 64 * count];
+            let total_q = 2 * q_part;
+            let total = total_q + 2 * kv_part;
+            for i in 0..total {
+                if i < total_q {
+                    let (rank, rest) = (i / q_part, i % q_part);
+                    let (row, col) = (rest / 80, rest % 80);
+                    q_out[(row * 2 + rank) * 80 + col] = slabs[rank][rest];
+                } else {
+                    let k = i - total_q;
+                    let (rank, rest) = (k / kv_part, k % kv_part);
+                    let (row, col) = (rest / 32, rest % 32);
+                    kv_out[(row * 2 + rank) * 32 + col] = slabs[rank][q_part + rest];
+                }
+            }
+            for row in 0..count {
+                for gcol in 0..160usize {
+                    assert_eq!(q_out[row * 160 + gcol], (1u64 << 48) | ((row as u64) << 16) | (gcol as u64));
+                }
+                for gcol in 0..64usize {
+                    assert_eq!(kv_out[row * 64 + gcol], (2u64 << 48) | ((row as u64) << 16) | (gcol as u64));
+                }
+            }
+        }
     }
 }
