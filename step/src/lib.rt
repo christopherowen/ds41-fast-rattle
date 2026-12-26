@@ -550,7 +550,7 @@ impl Running {
         ensures planned { Planned self.now.step.pass.engine result.now }
         ensures inside {
             (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
-            → (part.slot < self.now.step.pass.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+            → (part.slot < self.now.step.pass.engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 31)
         }
         ensures apart { Apart self.now.step.pass.engine.memory.slots.pool.tables result.now }
     {

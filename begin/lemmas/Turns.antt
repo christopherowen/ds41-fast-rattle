@@ -6,7 +6,7 @@ from Rattle.begin.specs.Lemmas.Agrees use used-agrees
 from Rattle.begin.specs.Lemmas.Lists use append-more, both, long-append, take-long, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Lemmas.Runs use cuts-agree, if-given, run-agrees, same-count
-from Rattle.begin.specs use Fits, Stopped
+from Rattle.begin.specs use Fits, Stopped, all_bare
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
@@ -560,6 +560,14 @@ ran-states {before} {asked = asked} {rows = rows} world sent at part found =
     let here = ran-here (texts_of before) asked rows world place one row sent.apart is_one is_row in
     subst (λ slot. Has_state ((all_ran (texts_of before) asked rows world).places slot)) its.slot
       (subst Has_state (sym here.place_is) _)
+
+-- These parts only differ in their drafts, so they are of the same slots.
+pub bare-slot : (parts others : List Part) → all_bare parts ≡ all_bare others → (at : ℕ) (part : Part)
+    → get_elem? parts at ≡ Some part → (other : Part) × (get_elem? others at ≡ Some other) × (other.slot ≡ part.slot)
+bare-slot [] _ _ _ _ never = absurd (grind only never)
+bare-slot (_ ∷ _) [] never _ _ _ = absurd (grind only never)
+bare-slot (one ∷ _) (other ∷ _) same zero part found = (other, refl, grind only (same, found))
+bare-slot (_ ∷ rest) (_ ∷ others) same (suc at) part found = bare-slot rest others (grind only same) at part found
 
 -- A slot is one of these parts', or it isn't.
 pub in-parts : (slot : ℕ) (parts : List Part)

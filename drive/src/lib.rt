@@ -15,7 +15,7 @@ ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
-ghost { from Rattle.drive.specs.Steps use Comes_so, Goes_so, Steps, Turn_fits };
+ghost { from Rattle.drive.specs.Steps use All_ran, Comes_so, Goes_so, Steps, Turn_fits };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
@@ -335,6 +335,7 @@ impl Drive {
     pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault>
         ensures { (after : _) → result ≡ Ok after → after.held ≡ self.held }
         ensures flown { (after : _) → result ≡ Ok after → Flown self.doing → Flown after.doing }
+        ensures steps { (after : _) → result ≡ Ok after → Goes_so self → Goes_so after }
     {
         let Drive { mut books, doing, stage, shown, sent, held } = self;
         match (sent, answer) {
@@ -443,6 +444,9 @@ fn end(
     requires all { length forked ≡ length forks }
     ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
     ensures flown { (after : _) → result ≡ Ok after → Flown after.doing }
+    ensures steps {
+        (after : _) → result ≡ Ok after → held ≡ none → books.orders ≡ [] → All_ran books.pasts run flight forks stage → Goes_so after
+    }
 {
     let mut books = books;
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {

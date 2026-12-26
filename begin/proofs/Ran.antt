@@ -11,6 +11,7 @@ from Rattle.begin.specs.Lemmas.Lists use both, long-set, set-beside, set-here, w
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-ran-returns-clause-goes_by
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
 from Rattle.begin.specs.Lemmas.Slots use fits-kept, still
+from Rattle.begin.specs.Lemmas.Turns use bare-slot
 from Rattle.begin.crate.proofs.Sweep use after-forget, check-beyond, clean-swept, obeys-sweep, one-swept, without
 from Rattle.begin.specs use
     Fits, Fits_slot, Numbered, Stops_some, all_bare, all_orders_after, forget, has_job, is_kept, is_used, left_over, nobody,
@@ -178,13 +179,6 @@ orders-bare rules engine (part ∷ rest) alone slots =
     let past = get_or slots part.slot nobody in
     ap (orders_after (has_job (job_of part.slot engine)) (held_by part.slot engine) part past ++◌)
       (orders-bare rules engine rest (drop 1 alone) _)
-
-bare-slot : (parts others : List Part) → all_bare parts ≡ all_bare others → (at : ℕ) (part : Part)
-    → get_elem? parts at ≡ Some part → (other : Part) × (get_elem? others at ≡ Some other) × (other.slot ≡ part.slot)
-bare-slot [] _ _ _ _ never = absurd (grind only never)
-bare-slot (_ ∷ _) [] never _ _ _ = absurd (grind only never)
-bare-slot (one ∷ _) (other ∷ _) same zero part found = (other, refl, grind only (same, found))
-bare-slot (_ ∷ rest) (_ ∷ others) same (suc at) part found = bare-slot rest others (grind only same) at part found
 
 one-after-other : {slot : ℕ} {before middle after : Engine} → Untouched slot before middle → Untouched slot middle after
     → Untouched slot before after

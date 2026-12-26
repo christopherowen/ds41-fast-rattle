@@ -21,7 +21,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
-ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right };
+ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -744,6 +744,11 @@ impl Books {
     #[total]
     pub fn first(&mut self, token: Option<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures orders { self.new.orders ≡ self.old.orders }
+        ensures right {
+            (engine : _) (world : World) → Fits self.old.pasts engine world → Fits self.new.pasts engine world
+        }
+        ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
         ensures others { self.new.others ≡ self.old.others }
     {
         if self.waiting.len() == 0 {
@@ -1058,6 +1063,7 @@ impl Books {
         ensures vocabulary { self.new.forms.vocabulary ≡ self.old.forms.vocabulary }
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
         ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
+        ensures begun { Still_begun stepper.old.inner.begun stepper.new.inner }
         ensures {
             result ≡ true
             → (news : List News) × (told.new ≡ told.old ++ news)
@@ -1147,6 +1153,7 @@ impl Books {
                 × Lands self.old.pasts self.new.pasts run.step.pass.engine it.inner.engine run.step.pass.parts flight.given
                   forks.now forked.now orders
         }
+        ensures begun { (it : _) → result ≡ Some it → Still_begun run.step.begun it.inner }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());

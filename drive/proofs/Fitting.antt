@@ -8,16 +8,17 @@ from Rattle.begin.specs.Lemmas.Lists use append-nil
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after
 from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, lets-then
+from Rattle.drive.crate.proofs.Between use closed-now, empties-all, has-job, lets-all, lets-then
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Fitting use Empties, Ran_as
-from Rattle.drive.specs.Split use Keeps_right, cut_by, joins
+from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Cut, Order
-from Rattle.serve.specs use Passed, Planned
-from Rattle.serve.types use Answer, Engine, Fork, Part, Won
+from Rattle.serve.specs use Passed, Planned, job_of
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, length
 from std.Bool use Bool, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -94,8 +95,8 @@ books-impl-Books-land-returns-clause-lands it stepper is =
       all_orders,
       record {
         answers = answers; middle = middle; stopped = stopped;
-        won = won; cuts = cuts; later = mine ++ more; alone = alone; are = refl; ran = ran;
-        stops = it.tell.ensures.stops.those; none_cut = settled.1.1; all_lost = settled.1.2;
+        won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
+        stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = settled.1.2;
         plain = it.take-stepper.ensures.nobody;
         tried = λ part own some same given.
           it.take-stepper.ensures.won part own some same (it.as_slice-3.ensures.value ∙ given);
@@ -183,6 +184,24 @@ books-impl-Books-land-returns-clause-lands it stepper is =
 
     same_stepper : stepper ≡ it.if-len-gt0.stepper
     same_stepper = grind only is
+
+    each : length it.args.flight.given ≡ length parts
+    each = sym it.len-2.ensures.value ∙ it.if-len-len.is ∙ it.len-3.ensures.value ∙ ap length copied
+
+    small : Small before parts
+    small at part found =
+        let (there, few) = it.parts.ensures.inside at part (ap (λ parts. get_elem? parts at) it.parts.ensures.is ∙ found) in
+        (there, omega only few)
+
+    no_more : (slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job → job_of slot stopped ≡ Some job
+    no_more slot job is_job = elim it.if-len-gt0.branch [
+      | inl way ↦
+          let engine : stepper.inner.engine ≡ way.borrow-tidy.new.inner.engine =
+            ap (λ (stepper : Stepper). stepper.inner.engine) (same_stepper ∙ way.stepper-is) in
+          let now = ap (job_of slot) (sym engine) ∙ is_job in
+          (way.tidy.ensures.empties.0.lets_go.slots slot (has-job {slot = slot} {engine = way.borrow-tidy.new.inner.engine} now)).3 job now
+      | inr way ↦ ap (λ (stepper : Stepper). job_of slot stepper.inner.engine) (sym (same_stepper ∙ way.stepper-is)) ∙ is_job
+    ]
 
     finish : (more : List Order) × (it.args.self.new.orders ≡ it.borrow-append-2.new ++ more)
         × Ends_up it.borrow-ran.new it.args.self.new.pasts stopped stepper.inner.engine more
