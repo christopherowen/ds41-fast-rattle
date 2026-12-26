@@ -27,6 +27,22 @@ class StepTrace(unittest.TestCase):
             result = compare(parse(log()), parse(right))
         return result, out.getvalue()
 
+    def test_raw_neural_count_is_local_to_the_proposer(self):
+        for source in ("Neural", "Tree"):
+            a, b = log(), log(1)
+            a[3] = a[3].replace("Neural", source)
+            b[3] = b[3].replace("Neural", source).replace("proposed=5", "proposed=0")
+            with redirect_stdout(StringIO()):
+                for left, right in ((a, b), (b, a)):
+                    self.assertNotIn("proposal", compare(parse(left), parse(right)))
+            b[2] = b[2].replace("proposed=3", "proposed=0")
+            with redirect_stdout(StringIO()):
+                self.assertIn("start=1", compare(parse(a), parse(b))["proposal"])
+        for rank, length in [(0, 0), (1, 4)]:
+            right = log(rank)
+            right[3] = right[3].replace("proposed=5", f"proposed={length}")
+            self.assertIn("start=3", self.compare(right)[0]["proposal"])
+
     def test_reports_cache_and_local_winner_before_first_changed_id(self):
         right = log(1)
         right[2] = right[2].replace("cold=15", "cold=14").replace("pf_hits=1", "pf_hits=0")

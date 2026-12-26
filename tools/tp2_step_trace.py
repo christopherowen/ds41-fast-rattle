@@ -4,6 +4,7 @@
 Use two ranks of one run, or the same rank from repeated runs. Diagnostics
 compare equal verify inputs only. A different SSD overlap is expected across
 ranks. A changed local winner may come from a rejected speculative row.
+Only rank zero computes the raw neural proposal count before pruning.
 """
 import argparse
 from dataclasses import dataclass
@@ -123,7 +124,12 @@ def compare(a, b):
                     return bool(delta)
 
                 changed("feedback", ["prior_cold_q16"])
-                changed("proposal", ["source", "proposed"])
+                # The draft broadcast contains surviving tokens. The peer
+                # reports zero for the rank-zero-only count before pruning.
+                peer_zero = (x["rank"] != y["rank"] and x["source"] == y["source"]
+                             and x["source"] in ("Neural", "Tree")
+                             and any(r["rank"] == "1" and r["proposed"] == 0 for r in (x, y)))
+                changed("proposal", ["source"] if peer_zero else ["source", "proposed"])
                 if changed("verify_input", ["timed", "start", "rows", "inputs"]):
                     path_open = False
                     break
