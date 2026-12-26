@@ -364,7 +364,14 @@ impl PagedPrefill {
                     engram.run(on, *half, weights, pass.images(), rows)?;
                 }
                 let layer = &weights.layers[number];
-                let whole = layer.chooser.is_some();
+                let use_sp_attn = tp2_sp_prefill_enabled()
+                    && world_size >= 2
+                    && number < TRIMS
+                    && half.from == 0
+                    && half.first == 0
+                    && kept == count
+                    && attention.can_run_sp_to_output(world_size, count, rows);
+                let whole = layer.chooser.is_some() || (use_sp_attn && layer.compressor.is_some());
                 if half.starts && parted {
                     rows.start(on, &layer.attention_mix, count, whole)?;
                 } else if half.starts {
@@ -375,7 +382,11 @@ impl PagedPrefill {
                 } else if !parted && kept > 0 {
                     rows.share(on, &layer.attention_mix, count, kept)?;
                 }
-                attention.run(on, *half, weights, slots, pass, rows)?;
+                if use_sp_attn {
+                    attention.run_sp_to_output(on, *half, weights, slots, pass, rows)?;
+                } else {
+                    attention.run(on, *half, weights, slots, pass, rows)?;
+                }
                 if kept == 0 {
                     continue;
                 }
@@ -391,7 +402,14 @@ impl PagedPrefill {
                 rows.update(on, half.first, kept)?;
             } else {
                 let next = &resident.weights().layers[number + 1];
-                let whole_next = next.chooser.is_some();
+                let next_sp = tp2_sp_prefill_enabled()
+                    && world_size >= 2
+                    && number + 1 < TRIMS
+                    && half.from == 0
+                    && half.first == 0
+                    && kept == count
+                    && attention.can_run_sp_to_output(world_size, count, rows);
+                let whole_next = next.chooser.is_some() || (next_sp && next.compressor.is_some());
                 if parted {
                     rows.go_on(on, &next.attention_mix, count, whole_next)?;
                 } else {
@@ -564,6 +582,18 @@ impl PagedSpecRunner {
         }
         Ok(outcome)
     }
+}
+
+/// Enable sequence-parallel (`Form::Blocks`) prefill attention + TMA `tiles::sum` `wo_b` on TP2/TP3/TP4
+/// bottom 20 prefill layers (`m >= 2 * MAPPED`), default ON (`DS41_TP2_SP_PREFILL=0` opts out).
+fn tp2_sp_prefill_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_TP2_SP_PREFILL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
 }
 
 /// Attempts `@tp-collective`'s fused TP2 PDL `wait_and_add_residual_rmsnorm_tp2[_rows]`
