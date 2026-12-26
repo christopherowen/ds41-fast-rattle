@@ -1212,10 +1212,10 @@ private:
             else if (end == 5) fail_unless(one.bad, text("request %u ends with an error, and all its rows had numbers",
                 which));
             else if (end == 4 && no_album(one)) ++counts_.no_album;
-            else if (end == 4) { check_refused(one, which); ++counts_.no_memory; }
+            else if (end == 7) { check_refused(one, which); ++counts_.no_memory; }
             else throw Failure{text("request %u ends with %u", which, end)};
             counts_.held_whole += one.held && end == 1;
-            fail_unless((3 <= end && end <= 5) || !one.bad, text("request %u goes on after a row without numbers",
+            fail_unless((3 <= end && end <= 5) || end == 7 || !one.bad, text("request %u goes on after a row without numbers",
                 which));
             one.done = true;
             one.over = orders_;

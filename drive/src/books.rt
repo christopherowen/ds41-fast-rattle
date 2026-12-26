@@ -603,7 +603,7 @@ impl Books {
 
     /// Gives slots to those that wait, in their order, as long as there is room. If pages need memory first, they get it,
     /// and the request goes on waiting. If they can't have it, and no request runs that would leave its own, it is
-    /// refused.
+    /// refused. Later there may be memory, so it says if that was all that it lacked.
     #[total]
     fn admit(&mut self, stepper: &mut Stepper)
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -628,9 +628,10 @@ impl Books {
                 if memory.active().len() > 0 {
                     return;
                 }
+                let end = if memory.backing().away.len() > 0 { End::Memory } else { End::Refused };
                 let one = self.waiting.remove(0);
                 self.forms.ends(one.id);
-                self.news.push(News { id: one.id, tokens: Vec::new(), end: Some(End::Refused), cached: 0 });
+                self.news.push(News { id: one.id, tokens: Vec::new(), end: Some(end), cached: 0 });
                 continue;
             }
             let one = &self.waiting[0];

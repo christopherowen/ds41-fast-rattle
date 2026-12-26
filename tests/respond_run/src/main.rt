@@ -36,6 +36,7 @@ fn fault_of(done: usize) -> Fault {
         258 => Fault::Cancelled,
         259 => Fault::Gone,
         261 => Fault::Form,
+        262 => Fault::Memory,
         _ => Fault::Refused,
     }
 }
@@ -59,7 +60,8 @@ fn answer(vocabulary: &Vocabulary, run: Run, cached: u64, steps: &[Step], output
         let Some(mut run) = left.take() else {
             continue;
         };
-        if step.done != 260 {
+        // These two are refused before a stream begins.
+        if step.done != 260 && step.done != 262 {
             run.open(5_000_000, &mut out);
         }
         if step.done == 257 || step.done == 258 || step.done == 261 {

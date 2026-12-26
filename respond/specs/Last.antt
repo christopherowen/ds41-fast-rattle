@@ -37,9 +37,12 @@ abbrev pub broken : Fault → Status
 broken Fault.Form = Status.Failed (code_of Fault.Form) (message_of Fault.Form)
 broken fault = Status.Failed (ascii "server_error") (message_of fault)
 
+abbrev pub overloaded : (message : List ℕ) → List ℕ
+overloaded message = said Unavailable (ascii "server_error") None (Some (ascii "server_is_overloaded")) message
+
 abbrev pub told_fault : Fault → List ℕ
-told_fault Fault.Refused = said Unavailable (ascii "server_error") None (Some (ascii "server_is_overloaded"))
-  (ascii "Engine busy or admission rejected")
+told_fault Fault.Refused = overloaded (ascii "Engine busy or admission rejected")
+told_fault Fault.Memory = overloaded (message_of Fault.Memory)
 told_fault fault = said Internal (ascii "server_error") None (Some (code_of fault)) (message_of fault)
 
 abbrev pub told_last : (streams : Bool) → Envelope → Status → (when : ℕ) → Output → Option Counts → List ℕ

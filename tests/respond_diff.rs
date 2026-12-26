@@ -201,7 +201,7 @@ mod compares {
         }
         let mut engine = Script::new(results, r.below(9) as u32);
         if last == 6 {
-            engine.refuses = Some(ffi::DS41_ERR_ADMISSION);
+            engine.refuses = Some(if count % 2 == 0 { ffi::DS41_ERR_ADMISSION } else { ffi::DS41_ERR_OOM_FLOOR });
         }
         let store = ResponseStore::new(StoreLimits {
             max_responses: 10,
@@ -250,7 +250,7 @@ mod compares {
         }
         if last == 5 || last == 6 {
             put(input, 0);
-            put(input, if last == 6 { 260 } else if late.is_some() { 256 } else { 259 });
+            put(input, if last == 6 { 260 + 2 * (count % 2) } else if late.is_some() { 256 } else { 259 });
         }
         let id = format!("resp_{id}");
         let stored = store.get(&id).map(|body| {

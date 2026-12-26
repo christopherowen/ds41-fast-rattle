@@ -159,6 +159,7 @@ fn some_news(input: &[u8], at: &mut usize) -> News {
         3 => Some(End::Cancelled),
         4 => Some(End::Refused),
         5 => Some(End::Fault),
+        7 => Some(End::Memory),
         _ => Some(End::Stuck),
     };
     let cached = next(input, at);

@@ -64,8 +64,10 @@ pub enum End {
     Length,
     /// Nobody wants it any more.
     Cancelled,
-    /// It could never have a slot.
+    /// It could never have a slot, or its pictures have no room.
     Refused,
+    /// Some rank has no memory for its pages now, and no request runs that would leave its own.
+    Memory,
     /// A row of its text gave numbers that aren't any.
     Fault,
     /// Its text can't go on as its grammar wants it.

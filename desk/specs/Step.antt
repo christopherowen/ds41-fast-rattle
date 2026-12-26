@@ -177,6 +177,7 @@ done_for End.Stop = Stop
 done_for End.Length = Length
 done_for End.Cancelled = Fails Fault.Cancelled
 done_for End.Refused = Fails Fault.Refused
+done_for End.Memory = Fails Fault.Memory
 done_for End.Fault = Fails Fault.Numbers
 done_for End.Stuck = Fails Fault.Form
 

@@ -58,16 +58,21 @@ pub fn broken(fault: Fault) -> Status
     Status::Failed(words(code), words(message_of(fault)))
 }
 
+#[total]
+fn overloaded(message: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.overloaded message.now }
+{
+    said(Code::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
+}
+
 /// What a client gets that waits for the whole answer, or that has nothing yet.
 #[total]
 pub fn told_fault(fault: Fault) -> Vec<u8>
     ensures { result ≡ specs.told_fault fault }
 {
     match fault {
-        Fault::Refused => {
-            let message = b"Engine busy or admission rejected";
-            said(Code::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
-        }
+        Fault::Refused => overloaded(b"Engine busy or admission rejected"),
+        Fault::Memory => overloaded(message_of(fault)),
         _ => said(Code::Internal, b"server_error", None, Some(code_of(fault)), message_of(fault)),
     }
 }

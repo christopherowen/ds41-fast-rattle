@@ -26,6 +26,8 @@ pub enum Fault {
     Long,
     /// The engine never has room for it.
     Refused,
+    /// The computers have no memory for it at the moment.
+    Memory,
     /// The engine has stopped.
     Gone,
 }
@@ -41,6 +43,7 @@ pub fn code_of(fault: Fault) -> &'static [u8]
         Fault::Form => b"grammar_fault",
         Fault::Long => b"too_long",
         Fault::Refused => b"refused",
+        Fault::Memory => b"refused",
         Fault::Gone => b"engine_error",
     }
 }
@@ -58,6 +61,7 @@ pub fn message_of(fault: Fault) -> &'static [u8]
         }
         Fault::Long => b"the answer is too long; the request was stopped",
         Fault::Refused => b"the engine has no room for this request",
+        Fault::Memory => b"not enough free memory for this request right now, try again in a minute",
         Fault::Gone => b"engine step failed (rc=-6)",
     }
 }
@@ -127,6 +131,7 @@ fn status_of(fault: Fault) -> Status
 {
     match fault {
         Fault::Refused => Status::Unavailable,
+        Fault::Memory => Status::Unavailable,
         _ => Status::Internal,
     }
 }

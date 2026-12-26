@@ -253,6 +253,7 @@ fn done_of(id: u64, news: &[News]) -> Option<Done>
                     End::Length => Done::Length,
                     End::Cancelled => Done::Fails(Fault::Cancelled),
                     End::Refused => Done::Fails(Fault::Refused),
+                    End::Memory => Done::Fails(Fault::Memory),
                     End::Fault => Done::Fails(Fault::Numbers),
                     End::Stuck => Done::Fails(Fault::Form),
                 });

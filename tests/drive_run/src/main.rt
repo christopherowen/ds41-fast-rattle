@@ -261,6 +261,7 @@ fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
             Some(End::Refused) => 4,
             Some(End::Fault) => 5,
             Some(End::Stuck) => 6,
+            Some(End::Memory) => 7,
         });
         answer.push(one.cached);
         write_list(answer, one.tokens.as_slice());
