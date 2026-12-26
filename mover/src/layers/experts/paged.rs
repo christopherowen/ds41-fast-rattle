@@ -5634,7 +5634,24 @@ impl Experts<Paged> {
             crate::decode_timing::mark(kernels, stream, layer, "doorbell")?;
             // Pass 1: HOT experts (`hot_indices`) overlap 100% with DoorbellProxy NVMe + DMA!
             if use_decode_stream {
-                launch_strip_subset!(hot_indices, 14..15, 0..2, 0);
+                // The GPU checks the actual hot count on every replay. Cold subsets
+                // keep the original schedule and both paths use the same reset policy.
+                static GROUP4: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *GROUP4.get_or_init(|| std::env::var("DS41_TP2_STRIP_GROUP4").as_deref() == Ok("1")) {
+                    if reset_strips {
+                        launch_strips!(
+                            hot_indices, 14..15, 0..2, 0,
+                            split_experts_1152_group4_precleared, prepare_split_experts_1152_group4_precleared
+                        );
+                    } else {
+                        launch_strips!(
+                            hot_indices, 14..15, 0..2, 0,
+                            split_experts_1152_group4, prepare_split_experts_1152_group4
+                        );
+                    }
+                } else {
+                    launch_strip_subset!(hot_indices, 14..15, 0..2, 0);
+                }
             } else {
                 launch_first_subset!(hot_indices, 14..15, 0..1);
                 let down_prog = &kernels.moe.down_tiles_16_1152_masked;

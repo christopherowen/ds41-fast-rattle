@@ -53,6 +53,8 @@ ds41_common::programs! {
     first_16_short_early = burst::first_16_short_early,
     split_experts_1152_early = strips::split_experts_1152_early,
     split_experts_1152_precleared = strips::split_experts_1152_precleared,
+    split_experts_1152_group4 = strips::split_experts_1152_group4,
+    split_experts_1152_group4_precleared = strips::split_experts_1152_group4_precleared,
     burst = burst::burst,
     last_8 = burst::last_8,
     last_8_early = burst::last_8_early,

@@ -4,6 +4,9 @@
 //! zero weight SMEM staging, contiguous address-order streaming (`evict_first`), and reusable
 //! per-group counters (0-ULP identical to `first_*_early` + `down_tiles_16_1152_masked`).
 
+mod schedule;
+use schedule::Schedule;
+
 use crate::each;
 use crate::experts::{Four, Packed, Place, array_of, by_twos, gated};
 use crate::tools::*;
@@ -181,10 +184,23 @@ unsafe fn multiply_chunk<const N: usize>(
     acc
 }
 
+// Only thread 0 claims work. The other threads consume its published task number
+// after the existing block barrier. Neither task width crosses a group boundary.
+const _: () = assert!(W13_STRIPS % 4 == 0 && W2_TILES % 4 == 0);
+
+#[inline(always)]
+fn next_task(plan: Schedule, task: u32, reserved: u32, counter: &DeviceAtomicU32) -> u32 {
+    if plan.same_ticket(task) {
+        task + 1
+    } else {
+        plan.first(reserved + counter.fetch_add(1, Relaxed))
+    }
+}
+
 /// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
 /// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
 macro_rules! strip_launch {
-    ($name:ident, $precleared:literal, $minimum:tt) => {
+    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal) => {
 #[cuda_module]
 pub mod $name {
     use super::*;
@@ -307,7 +323,9 @@ pub mod $name {
 
         // ---- Phase 1: Direct-register W1 + W3 + SwiGLU + MXFP8 quant ----------------------------
         let total_w13 = n_groups * W13_STRIPS;
-        let first_w13 = unsafe { (*sm13).next[0] } as usize;
+        let grid = thread::gridDim_x() as usize;
+        let up = Schedule::new($group4, n_sub, total_w13, grid);
+        let first_w13 = up.first(unsafe { (*sm13).next[0] }) as usize;
         if first_w13 < total_w13 {
             let q0 = warp;
             let q1 = (warp + 2) & 3;
@@ -421,13 +439,13 @@ pub mod $name {
             issue_w13(cur, &mut w1_chunk, &mut w3_chunk, &mut sf1, &mut sf3);
             stage_w13_rows(cur / W13_STRIPS);
             if thread == 0 {
-                unsafe { (*sm13).next[1] = work_ctr[0].fetch_add(1, Relaxed) };
+                unsafe { (*sm13).next[1] = next_task(up, cur as u32, 0, &work_ctr[0]) };
             }
             let mut slot = 1usize;
             loop {
                 thread::sync_threads();
                 let next = unsafe { (*sm13).next[slot] } as usize;
-                let got = if thread == 0 { work_ctr[0].fetch_add(1, Relaxed) } else { 0 };
+                let got = if thread == 0 { next_task(up, next as u32, 0, &work_ctr[0]) } else { 0 };
                 let cur_group = cur / W13_STRIPS;
                 let cur_p0 = unsafe { GROUP_P0[cur_group] } as usize;
                 let cur_rows = unsafe { ROWS_AT[cur_p0] } as usize;
@@ -509,8 +527,8 @@ pub mod $name {
         // ---- Phase 2: Direct-register 32-row W2 streaming (overlaps tail W1+W3!) ----------------
         let sm2 = dyn_ptr as *mut SharedW2;
         let total_w2 = n_groups * W2_TILES;
-        let grid = thread::gridDim_x() as usize;
-        let first_w2 = thread::blockIdx_x() as usize;
+        let down = Schedule::new($group4, n_sub, total_w2, grid);
+        let first_w2 = down.first(thread::blockIdx_x()) as usize;
         if first_w2 < total_w2 {
             let mut buf_w = [[[0u32; 4]; W2_N]; 2];
             let mut buf_sf = [[0u32; 3]; 2];
@@ -565,7 +583,7 @@ pub mod $name {
             issue_w2(cur, &mut buf_w[0], &mut buf_sf[0]);
             stage_w2_rows(cur / W2_TILES, 0);
             if thread == 0 {
-                unsafe { (*sm2).next[0] = (first_w2 + grid) as u32 };
+                unsafe { (*sm2).next[0] = down.second(first_w2 as u32, grid as u32) };
             }
 
             // Match run_w2's step(0), step(1). Constant indices let the compiler keep both
@@ -581,7 +599,7 @@ pub mod $name {
                     if more {
                         issue_w2(next, &mut buf_w[IDX ^ 1], &mut buf_sf[IDX ^ 1]);
                         if thread == 0 {
-                            got = work_ctr[1].fetch_add(1, Relaxed);
+                            got = next_task(down, next as u32, down.reserved(grid as u32), &work_ctr[1]);
                         }
                         if next / W2_TILES != cur_group {
                             next_half = half ^ 1;
@@ -627,7 +645,7 @@ pub mod $name {
                     cur = next;
                     half = next_half;
                     if thread == 0 {
-                        unsafe { (*sm2).next[IDX ^ 1] = (2 * grid) as u32 + got };
+                        unsafe { (*sm2).next[IDX ^ 1] = got };
                     }
                 });
             }
@@ -638,8 +656,10 @@ pub mod $name {
     };
 }
 
-strip_launch!(split_experts_1152_early, false, 3648);
-strip_launch!(split_experts_1152_precleared, true, 3552);
+strip_launch!(split_experts_1152_early, false, 3648, false);
+strip_launch!(split_experts_1152_precleared, true, 3552, false);
+strip_launch!(split_experts_1152_group4, false, 3648, true);
+strip_launch!(split_experts_1152_group4_precleared, true, 3552, true);
 
 #[cfg(test)]
 mod tests {
