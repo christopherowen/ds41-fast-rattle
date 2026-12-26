@@ -302,6 +302,7 @@ pub mod split_experts_1152_early {
                 });
             };
 
+            let sm13_p = sm13;
             let stage_w13_rows = |group: usize| {
                 let p0 = unsafe { GROUP_P0[group] } as usize;
                 let g_rows = unsafe { ROWS_AT[p0] } as usize;
@@ -310,7 +311,7 @@ pub mod split_experts_1152_early {
                     let r = u / (W13_BLKS * 2);
                     let c = u - r * (W13_BLKS * 2);
                     let tok = rows[p0 + r] as usize;
-                    unsafe { (*sm13).a[r][c ^ (r & 7)] = Four(words(x[tok * (W13_BLKS * 2) + c])) };
+                    unsafe { (*sm13_p).a[r][c ^ (r & 7)] = Four(words(x[tok * (W13_BLKS * 2) + c])) };
                     u += 128;
                 }
                 let mut u = thread;
@@ -318,7 +319,7 @@ pub mod split_experts_1152_early {
                     let r = u / (W13_BLKS / 4);
                     let c = u - r * (W13_BLKS / 4);
                     let tok = rows[p0 + r] as usize;
-                    unsafe { (*sm13).sf[r][c] = x_scale[tok * (W13_BLKS / 4) + c] };
+                    unsafe { (*sm13_p).sf[r][c] = x_scale[tok * (W13_BLKS / 4) + c] };
                     u += 128;
                 }
             };
@@ -484,6 +485,7 @@ pub mod split_experts_1152_early {
                 });
             };
 
+            let sm2_p = sm2;
             let stage_w2_rows = |group: usize, half: usize| {
                 while ready[group].load(Acquire) != W13_TILES as u32 {
                     unsafe { nanosleep(100) };
@@ -497,7 +499,7 @@ pub mod split_experts_1152_early {
                     let r = u / (W2_BLKS * 2);
                     let c = u - r * (W2_BLKS * 2);
                     let v = unsafe { load_16_cg_plain(codes_base.add((p0 + r) * (W2_BLKS * 2) + c)) };
-                    unsafe { (*sm2).rows[half].a[r][c ^ (r & 7)] = Four(v) };
+                    unsafe { (*sm2_p).rows[half].a[r][c ^ (r & 7)] = Four(v) };
                     u += 128;
                 }
                 let mut u = thread;
@@ -505,7 +507,7 @@ pub mod split_experts_1152_early {
                     let r = u / W2_N;
                     let c = u - r * W2_N;
                     let v = unsafe { word_cg(&*scales_base.add((p0 + r) * W2_N + c)) };
-                    unsafe { (*sm2).rows[half].sf[r][c] = v };
+                    unsafe { (*sm2_p).rows[half].sf[r][c] = v };
                     u += 128;
                 }
             };
