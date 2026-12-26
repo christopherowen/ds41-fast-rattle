@@ -22,6 +22,7 @@ pub mod Sent
 pub mod Slabs
 pub mod Spare
 pub mod Split
+pub mod Stepping
 pub mod Stopped
 pub mod Turning
 pub mod Wants

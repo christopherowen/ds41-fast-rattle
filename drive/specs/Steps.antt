@@ -1,0 +1,125 @@
+-- What is so at every moment while the engine runs: whatever it is doing, `stage` agrees with a mover that did all that has
+-- gone out, and what waits leads from there to a mover that fits the records. Start at `Steps`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.begin.specs use Fits
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Runs use All_idle, Not_in, Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
+from Rattle.begin.specs.Settled use No_map, Plain, Settled
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Sent use Flies, Runs_of
+from Rattle.drive.types use Doing, Sent
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use fork_rows, nobody, rows_of
+from Rattle.orders.types use Asked, Order
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.stage.specs use give, used
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from Rattle.weave.specs use is_begun
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use Some
+from native.List use get_or, take
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub engine_in : Running → Engine
+engine_in run = run.step.pass.engine
+
+abbrev pub parts_in : Running → List Part
+parts_in run = run.step.pass.parts
+
+-- What the mover had when the turn began. Of those who don't run in it, only a chunk that has stopped is open.
+pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
+  pub fits : Fits pasts (engine_in run) world
+  pub shut : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → is_begun slot run.step.begun ≡ false
+      → Not_in slot (parts_in run) → world.opens slot ≡ false
+  pub short : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ 1048576
+
+-- `stage` has seen these passes of the turn.
+pub record Ran_to (pasts : Pasts) (run : Running) (flight : Flight) (done : List Forward) (stage : Stage) : Type 0 where
+  pub first : World
+  pub start : Stage
+  pub runs : List Run_of
+  pub agrees : Agrees first start
+  pub begins : Begins_turn pasts run first
+  pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub flown : Runs_of (engine_in run) flight.parts done runs
+  pub taken : Takes_runs runs start stage
+
+-- The turn has branches, and `stage` has seen its `Fork` and its `Run`.
+pub record Tried_out (pasts : Pasts) (run : Running) (flight : Flight) (forks : List Fork) (stage : Stage) : Type 0 where
+  pub first : World
+  pub start : Stage
+  pub part : Part
+  pub one : Asked
+  pub asked : List Asked
+  pub agrees : Agrees first start
+  pub begins : Begins_turn pasts run first
+  pub only_part : parts_in run ≡ [ part ]
+  pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub goes : Goes_out (engine_in run) part one (rows_of (engine_in run) (get_or flight.parts 0 nobody))
+  pub idle : All_idle (engine_in run) (said_of forks)
+  pub tries : Tries start stage (rows_of (engine_in run) (get_or flight.parts 0 nobody)) (fork_rows forks) (said_of forks) asked
+
+-- What may go out between two passes of a turn: the masks for the next one, and before the first what the Engram is to read.
+abbrev pub Waits_in : (ran_out stage : Stage) → List Order → (at : ℕ) → Type 0
+Waits_in ran_out stage orders at =
+    ((orders ≡ []) × With_masks ran_out stage)
+    ⊎ ((order : Order) × (orders ≡ [ order ]) × No_map [ order ] × (stage ≡ ran_out)
+        × ((next : Stage) → give order stage ≡ some next → With_masks stage next ⊎ ((at ≡ 0) × (next ≡ used stage))))
+
+abbrev pub Rests_so : Sent → Stage → List Order → Pasts → Loop → Type 0
+Rests_so Sent.Map stage orders pasts inner = Plain (Matches pasts inner) stage orders
+Rests_so _ stage orders pasts inner = Settled (Matches pasts inner) stage orders
+
+abbrev pub Turns_so : Sent → Stage → List Order → Pasts → Running → Flight → Type 0
+Turns_so Sent.Run stage orders pasts run flight =
+    (orders ≡ []) × Ran_to pasts run flight (take (flight.at + 1) flight.forwards) stage
+Turns_so Sent.Map _ _ _ _ _ = ⊥
+Turns_so _ stage orders pasts run flight =
+    (ran_out : Stage) × Ran_to pasts run flight (take flight.at flight.forwards) ran_out × Waits_in ran_out stage orders flight.at
+
+-- The `Fork` waits, or has gone out.
+pub record Forks_so (stage : Stage) (orders : List Order) (pasts : Pasts) (run : Running) (flight : Flight) (forks : List Fork)
+    : Type 0 where
+  pub first : World
+  pub start : Stage
+  pub part : Part
+  pub agrees : Agrees first start
+  pub begins : Begins_turn pasts run first
+  pub only_part : parts_in run ≡ [ part ]
+  pub has_some : forks ≢ []
+  pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub waits : ((orders ≡ [ Order.Fork part.slot part.from (said_of forks) ]) × (stage ≡ start))
+      ⊎ ((orders ≡ []) × (give (Order.Fork part.slot part.from (said_of forks)) start ≡ some stage))
+
+abbrev pub Tries_so : Sent → Stage → List Order → Pasts → Running → Flight → List Fork → Type 0
+Tries_so Sent.Run stage orders pasts run flight forks = (orders ≡ []) × Tried_out pasts run flight forks stage
+Tries_so Sent.Map _ _ _ _ _ _ = ⊥
+Tries_so _ stage orders pasts run flight forks = Forks_so stage orders pasts run flight forks
+
+-- All passes of the turn have run.
+abbrev pub All_ran : Pasts → Running → Flight → List Fork → Stage → Type 0
+All_ran pasts run flight forks stage =
+    ((forks ≡ []) × Ran_to pasts run flight flight.forwards stage) ⊎ ((forks ≢ []) × Tried_out pasts run flight forks stage)
+
+abbrev pub Asks_so : Sent → Stage → List Order → Pasts → Running → Flight → List Fork → Type 0
+Asks_so Sent.Map _ _ _ _ _ _ = ⊥
+Asks_so _ stage orders pasts run flight forks =
+    ((orders ≡ []) ⊎ (orders ≡ [ Order.Experts ])) × All_ran pasts run flight forks stage
+
+abbrev pub Steps : Doing → Sent → Stage → (orders : List Order) → Pasts → Type 0
+Steps (Doing.Rests stepper) sent stage orders pasts = Rests_so sent stage orders pasts stepper.inner
+-- The chunk is there as begun from its first piece on.
+Steps (Doing.Layers stepper _) sent stage orders pasts = Rests_so sent stage orders pasts stepper.inner
+Steps (Doing.Turn run flight _) sent stage orders pasts = Turns_so sent stage orders pasts run flight
+Steps (Doing.Tries run flight forks) sent stage orders pasts = Tries_so sent stage orders pasts run flight forks
+Steps (Doing.Asks run flight forks _ _) sent stage orders pasts = Asks_so sent stage orders pasts run flight forks

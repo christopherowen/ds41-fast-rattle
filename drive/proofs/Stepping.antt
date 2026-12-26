@@ -1,0 +1,141 @@
+-- Orders go out one after the other, and `Steps` holds after each. Start at `steps-tell`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stepping ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use zero, ℕ, ◌+◌
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Lemmas.Agrees use used-agrees
+from Rattle.begin.specs.Lemmas.Runs use if-some
+from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-map, settled-tells
+from Rattle.begin.specs.Runs use Run_of, Takes_runs, With_masks
+from Rattle.begin.specs.Settled use No_map
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Sent use Runs_of
+from Rattle.drive.specs.Steps use All_ran, Asks_so, Forks_so, Ran_to, Steps, Tries_so, Turns_so, Waits_in, engine_in
+from Rattle.drive.types use Doing, Sent
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.orders.types use Order
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.stage.specs use give, used
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from RattleGenerated.Prelude use ⊤
+from native.Bool use ltb
+from native.List use take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+no-runs : {engine : Engine} {rows : List Part} {done : List Forward} (runs : List Run_of) → done ≡ []
+    → Runs_of engine rows done runs → runs ≡ []
+no-runs [] _ _ = refl
+no-runs {engine} {rows} (one ∷ more) none flown =
+    absurd (subst (λ done. Runs_of engine rows done (one ∷ more)) none flown)
+
+take-none : {A : Type 0} (all : List A) → take 0 all ≡ []
+take-none [] = refl
+take-none (_ ∷ _) = refl
+
+-- Before the first pass of a turn, `stage` may forget its drafts.
+ran-uses : {pasts : Pasts} {run : Running} {flight : Flight} {done : List Forward} {stage : Stage} → done ≡ []
+    → Ran_to pasts run flight done stage → Ran_to pasts run flight done (used stage)
+ran-uses {run = run} {flight = flight} {stage = stage} none ran =
+    let no_runs = no-runs {engine = engine_in run} {rows = flight.parts} ran.runs none ran.flown in
+    let same : stage ≡ ran.start = subst (λ runs. Takes_runs runs ran.start stage) no_runs ran.taken in
+    record {
+      first = ran.first; start = used stage; runs = ran.runs;
+      agrees = used-agrees (subst (Agrees ran.first) (sym same) ran.agrees);
+      begins = ran.begins; flies = ran.flies; flown = ran.flown;
+      taken = subst (λ runs. Takes_runs runs (used stage) (used stage)) (sym no_runs) refl;
+    }
+
+turns-tell : {stage next : Stage} {order : Order} {rest : List Order} {pasts : Pasts} {run : Running} {flight : Flight}
+    → Turns_so Sent.Nothing stage (order ∷ rest) pasts run flight → give order stage ≡ some next
+    → Turns_so Sent.Nothing next rest pasts run flight
+turns-tell (ran_out, ran, inl (never, _)) _ = absurd (grind only never)
+turns-tell {stage} {next} {order} {rest} {pasts} {run} {flight} (ran_out, ran, inr (one, are, _, same, then)) given =
+    let (is, none) : (order ≡ one) × (rest ≡ []) = grind only are in
+    elim (then next (ap (λ order. give order stage) (sym is) ∙ given)) [
+      | inl masks ↦ (ran_out, ran, inl (none, subst (λ stage. With_masks stage next) same masks))
+      | inr (at_first, uses) ↦
+          (next,
+            subst (Ran_to pasts run flight (take flight.at flight.forwards)) (ap used (sym same) ∙ sym uses)
+              (ran-uses {pasts = pasts} {run = run} {flight = flight}
+                (ap (λ at. take at flight.forwards) at_first ∙ take-none flight.forwards) ran),
+            inl (none, inl refl))
+    ]
+
+pub steps-tell : (doing : Doing) {stage next : Stage} {order : Order} {rest : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (order ∷ rest) pasts → give order stage ≡ some next → Steps doing Sent.Nothing next rest pasts
+steps-tell (Doing.Rests _) {order = order} {rest = rest} settled given = settled-tells order rest settled given
+steps-tell (Doing.Layers _ _) {order = order} {rest = rest} settled given = settled-tells order rest settled given
+steps-tell (Doing.Turn run flight _) turn given = turns-tell {run = run} {flight = flight} turn given
+steps-tell (Doing.Tries run flight forks) {stage} {next} {order} {rest} tries given = elim tries.waits [
+  | inl (are, same) ↦
+      let (is, none) : (order ≡ Order.Fork tries.part.slot tries.part.from (said_of forks)) × (rest ≡ []) = grind only are in
+      record {
+        first = tries.first; start = tries.start; part = tries.part; agrees = tries.agrees; begins = tries.begins;
+        only_part = tries.only_part; flies = tries.flies; has_some = tries.has_some;
+        waits = inr (none, ap (give (Order.Fork tries.part.slot tries.part.from (said_of forks))) (sym same)
+          ∙ ap (λ order. give order stage) (sym is) ∙ given);
+      }
+  | inr (never, _) ↦ absurd (grind only never)
+]
+steps-tell (Doing.Asks run flight forks _ _) {stage} {next} {order} {rest} {pasts} (are, ran) given = elim are [
+  | inl never ↦ absurd (grind only never)
+  | inr are ↦
+      let (is, none) : (order ≡ Order.Experts) × (rest ≡ []) = grind only are in
+      let same : stage ≡ next = (if-some (ltb 0 stage.routed) (ap (λ order. give order stage) (sym is) ∙ given)).1 in
+      (inl none, subst (All_ran pasts run flight forks) same ran)
+]
+
+-- Slabs only get memory between two turns.
+pub steps-map : (doing : Doing) {stage next : Stage} {slabs : List ℕ} {rest : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (Order.Map slabs ∷ rest) pasts → give (Order.Map slabs) stage ≡ some next
+    → Steps doing Sent.Map next rest pasts
+steps-map (Doing.Rests _) {slabs = slabs} {rest = rest} settled given = settled-map slabs rest settled given
+steps-map (Doing.Layers _ _) {slabs = slabs} {rest = rest} settled given = settled-map slabs rest settled given
+steps-map (Doing.Turn run flight _) {slabs = slabs} (_, _, waits) given = elim waits [
+  | inl (never, _) ↦ absurd (grind only never)
+  | inr (one, are, no_map, _, _) ↦
+      let is : one ≡ Order.Map slabs = grind only are in
+      subst (λ one. No_map [ one ]) is no_map
+]
+steps-map (Doing.Tries run flight forks) tries given = elim tries.waits [
+  | inl (never, _) ↦ absurd (grind only never)
+  | inr (never, _) ↦ absurd (grind only never)
+]
+steps-map (Doing.Asks run flight forks _ _) (are, _) given = elim are [
+  | inl never ↦ absurd (grind only never)
+  | inr never ↦ absurd (grind only never)
+]
+
+-- The answer to any other order says nothing that this would have to know.
+abbrev pub Is_other : Sent → Type 0
+Is_other Sent.Run = ⊥
+Is_other Sent.Map = ⊥
+Is_other _ = ⊤
+
+pub steps-sent : (doing : Doing) (sent : Sent) {stage : Stage} {orders : List Order} {pasts : Pasts} → Is_other sent
+    → Steps doing Sent.Nothing stage orders pasts → Steps doing sent stage orders pasts
+steps-sent _ Sent.Run never _ = absurd never
+steps-sent _ Sent.Map never _ = absurd never
+steps-sent (Doing.Rests _) _ _ steps = steps
+steps-sent (Doing.Layers _ _) _ _ steps = steps
+steps-sent (Doing.Turn _ _ _) _ _ steps = steps
+steps-sent (Doing.Tries _ _ _) _ _ steps = steps
+steps-sent (Doing.Asks _ _ _ _ _) _ _ steps = steps
+
+-- With the answer nothing is on its way any more.
+pub steps-answered : (doing : Doing) (sent : Sent) {stage : Stage} {orders : List Order} {pasts : Pasts} → Is_other sent
+    → Steps doing sent stage orders pasts → Steps doing Sent.Nothing stage orders pasts
+steps-answered _ Sent.Run never _ = absurd never
+steps-answered _ Sent.Map never _ = absurd never
+steps-answered (Doing.Rests _) _ _ steps = steps
+steps-answered (Doing.Layers _ _) _ _ steps = steps
+steps-answered (Doing.Turn _ _ _) _ _ steps = steps
+steps-answered (Doing.Tries _ _ _) _ _ steps = steps
+steps-answered (Doing.Asks _ _ _ _ _) _ _ steps = steps

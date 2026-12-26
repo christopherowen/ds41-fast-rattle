@@ -11,6 +11,7 @@ pub mod Pictures
 pub mod Queue
 pub mod Sent
 pub mod Split
+pub mod Steps
 pub mod Stops
 pub mod Turns
 
