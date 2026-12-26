@@ -193,13 +193,27 @@ impl PagedDecode {
                         }
                         rows.share_beside(on, &layer.forward_mix, Half::Forward, false, m)?;
                     }
-                    resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
-                    on.stream.wait_for(&rows.mixed[Half::Forward as usize])?;
-                    if half.goes_on {
-                        let next = &resident.weights().layers[half.layer + 1];
-                        rows.go_on(on, &next.attention_mix, m, true)?;
+                    if world_size > 1 && half.goes_on {
+                        if let Some(sent) =
+                            resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?
+                        {
+                            let next = &resident.weights().layers[half.layer + 1];
+                            rows.sum_and_go_on(on, &next.attention_mix, Half::Forward, m, sent)?;
+                        } else {
+                            rows.sum_and_share(on, None, m, None)?;
+                            on.stream.wait_for(&rows.mixed[Half::Forward as usize])?;
+                            let next = &resident.weights().layers[half.layer + 1];
+                            rows.go_on(on, &next.attention_mix, m, true)?;
+                        }
                     } else {
-                        rows.update(on, 0, m)?;
+                        resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
+                        on.stream.wait_for(&rows.mixed[Half::Forward as usize])?;
+                        if half.goes_on {
+                            let next = &resident.weights().layers[half.layer + 1];
+                            rows.go_on(on, &next.attention_mix, m, true)?;
+                        } else {
+                            rows.update(on, 0, m)?;
+                        }
                     }
                     rows.show(on, half, rank)?;
                 }
