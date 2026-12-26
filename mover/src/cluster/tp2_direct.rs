@@ -116,6 +116,9 @@ impl Cluster {
     /// TP2 GPU-direct pairwise FP32 all-reduce (`rank0 + rank1`), zero host `stream.finish()`.
     ///
     /// Replaces legacy host-checked `pair/sum.rs` (3 `stream.finish()` + 4 host RTTs/layer).
+    /// For multi-chunk prefills (`plans.len() > 1`, e.g. 1K–32K tokens), double-buffers chunk `i+1`'s
+    /// TX staging ahead of chunk `i`'s wait+widen (`lag = 1`) across the 3 ring slots to saturate the
+    /// 200G dual-rail RoCE cable with zero GPU turnaround gap.
     pub(super) fn add_up_tp2(
         &self,
         on: &Stream,
@@ -128,8 +131,11 @@ impl Cluster {
 
         let (mut meanwhile, mut hints) = (meanwhile, Some(self.ahead.take()));
         let total = values.len();
-        for plan in plans {
-            let mut part = values.part::<f32>(plan.offset..plan.offset + plan.count)?;
+        let overlap = plans.len() > 1;
+        let values = RefCell::new(values);
+        let send_chunk = |plan: Tp2ChunkPlan| -> Result<()> {
+            let mut v = values.borrow_mut();
+            let mut part = v.part::<f32>(plan.offset..plan.offset + plan.count)?;
             if plan.count <= SINGLE_CTA_MAX {
                 self.sends(on, plan.ring_op, plan.count, 4, None)?;
                 let (Parts { control, state, slab }, own) = (self.parts()?, part.part::<u32>(..)?);
@@ -149,12 +155,28 @@ impl Cluster {
                     plan.flags,
                 )?;
             }
+            Ok(())
+        };
+
+        for (idx, &plan) in plans.iter().enumerate() {
+            if idx == 0 || !overlap {
+                send_chunk(plan)?;
+            }
             if let Some(run) = meanwhile.take() {
                 run(on)?;
             }
+            let next = overlap && idx + 1 < plans.len();
+            if next {
+                send_chunk(plans[idx + 1])?;
+            }
+            let lag = u64::from(next);
             let step_hints = if plan.offset + plan.count == total { hints.take() } else { None };
-            self.launch_tp2_wait_and_reduce(on, &mut part, plan, step_hints.unwrap_or_default())?;
-            self.takes(on, Which::Last(0), false)?;
+            {
+                let mut v = values.borrow_mut();
+                let mut part = v.part::<f32>(plan.offset..plan.offset + plan.count)?;
+                self.launch_tp2_wait_and_reduce(on, &mut part, plan, lag, step_hints.unwrap_or_default())?;
+            }
+            self.takes(on, Which::Last(lag), false)?;
         }
         Ok(())
     }
@@ -182,7 +204,7 @@ impl Cluster {
             use_rsag_halves: halves,
             single_cta: count <= SINGLE_CTA_MAX,
         };
-        self.launch_tp2_wait_and_reduce(on, values, plan, hints)
+        self.launch_tp2_wait_and_reduce(on, values, plan, 0, hints)
     }
 
     /// Fused single-CTA TP2 decode all-reduce + residual-add + RMSNorm (`W = 2`, `PEERS = 1`) with PDL early-launch:
@@ -249,6 +271,7 @@ impl Cluster {
         on: &Stream,
         values: &mut Write<'_, f32>,
         plan: Tp2ChunkPlan,
+        lag: u64,
         hints: Hints,
     ) -> Result<()> {
         let count = values.len();
@@ -256,21 +279,26 @@ impl Cluster {
         let Parts { control, state, slab } = self.parts()?;
         let mut out = values.part::<u32>(..)?;
         if plan.use_rsag_halves {
-            self.wait_for_quarters(on, count, &hints)?;
+            if lag == 0 {
+                self.wait_for_quarters(on, count, &hints)?;
+            } else {
+                launch!(self, on, 1 x 32, wait.prepare_wait_for_quarters,
+                    wait_for_quarters(&control, &state, count as u64, lag, LOOKS));
+            }
             let blocks = blocks(count.div_ceil(8), 48);
             launch!(self, on, blocks x 256, receive.prepare_widen_parts_world,
-                widen_parts_world(&state, &slab, &mut out, TP2_RANKS_U32));
-        } else if plan.single_cta {
+                widen_parts_world(&state, &slab, &mut out, lag, TP2_RANKS_U32));
+        } else if plan.single_cta && lag == 0 {
             let nothing = on.nothing::<u8>()?;
             let [first, second, _] =
                 if hints.any() { parts_of(&hints, &nothing) } else { [&nothing, &nothing, &nothing] };
             launch!(self, on, 1 x 512, receive.prepare_wait_and_add_floats,
                 wait_and_add_floats(&control, &state, &slab, &mut out, first, second, LOOKS));
         } else {
-            self.wait_for_bytes(on, 4 * count, 0, &hints)?;
+            self.wait_for_bytes(on, 4 * count, lag, &hints)?;
             let blocks = blocks(count.div_ceil(4), 48);
             launch!(self, on, blocks x 256, receive.prepare_add_floats_of_ranks_world,
-                add_floats_of_ranks_world(&state, &slab, &mut out, TP2_RANKS_U32));
+                add_floats_of_ranks_world(&state, &slab, &mut out, lag, TP2_RANKS_U32));
         }
         Ok(())
     }
