@@ -943,6 +943,8 @@ ring add_floats_of_ranks: ld.global.cv
 ring add_floats_to_bf16: none
 ring add_four: none
 ring add_four_send_bf16: none
+ring add_pairs_to_rows: ld.global.cv
+ring add_partner: ld.global.cv st.global.cg
 ring add_quarter_to_rows: ld.global.cv
 ring add_quarter_to_rows_of_band: ld.global.cv
 ring add_quarters: ld.global.cv
@@ -1005,6 +1007,7 @@ ring wait_for_four_waves: atom.relaxed.sys.cas bar.warp.sync ld.acquire.gpu ld.a
 ring wait_for_four_waves_and_fetch: atom.relaxed.sys.cas bar.sync bar.warp.sync ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_four_waves_early: atom.relaxed.sys.cas bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_four_waves_early_and_fetch: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
+ring wait_for_partner: atom.relaxed.sys.cas bar.warp.sync ld.acquire.sys membar.sys st.release.sys vote.sync.any.pred vote.sync.ballot
 ring wait_for_peer: atom.relaxed.sys.cas bar.warp.sync ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_peers: atom.relaxed.sys.cas bar.warp.sync griddepcontrol.launch_dependents ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_peers_and_fetch: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
@@ -1087,12 +1090,12 @@ streams floats_8_by_6: bar.sync cp.async.cg.shared.global cp.async.commit_group 
 streams floats_8_by_6_early: bar.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group griddepcontrol.launch_dependents griddepcontrol.wait ld.global.nc
 streams fold: bar.sync ld.global.nc shfl.sync.down
 streams fold_many: bar.sync ld.global.nc shfl.sync.down
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared58cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_one0B5_: none
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared58cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_six0B5_: none
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared61cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_six0B5_: none
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared63cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_eight0B5_: none
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared65cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_sixteen0B5_: none
-streams function _RNCNvNtCsjnes9rcdRUL_12ds41_streams6shared68cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_one_far_ahead0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared58cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_one0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared58cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_six0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared61cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_six0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared63cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_eight0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared65cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_to_sixteen0B5_: none
+streams function _RNCNvNtCs_12ds41_streams6shared68cuda_oxide_codegen_v1_cuda_oxide_device_246e25db_score_one_far_ahead0B5_: none
 streams function __internal_accurate_pow: none
 streams function add_squares: none
 streams function add_step_six: none

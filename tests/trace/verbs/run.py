@@ -306,8 +306,10 @@ elif kind == "broken":
         f"{bad} bad. Ends: {dict(ends)}")
 elif kind == "silent":
     for seed in range(seed0, seed0 + rounds):
-        rank, op, own = seed % 4, 10 + seed % 3, "this rank's own GPU didn't put its numbers in place in time"
-        lines = [gpu(8, 5000, 1), f"silent {rank}", gpu(op, 16 * ROWS, 4, 16)]
+        rank, own = seed % 4, "this rank's own GPU didn't put its numbers in place in time"
+        # With cables a kernel also has to add up what a partner sent, if a band goes in pairs.
+        work = [*(gpu(op, 16 * ROWS, 4, 16) for op in (10, 11, 12)), *[gpu(6, 40 * ROWS, 4)] * cables]
+        lines = [gpu(8, 5000, 1), f"silent {rank}", work[seed % len(work)]]
         said, codes, _ = ring(["ring_rank"] * 4, lines, seed)
         if codes != [3] * 4 or [own in text for text in said] != [other == rank for other in range(4)]:
             failed(seed, lines, said, codes, f"only rank {rank} should say that it is its own GPU")

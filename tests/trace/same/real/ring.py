@@ -33,6 +33,9 @@ def some(launch, at, length):
 # Where a kernel of ds41-fast has the ring's control and state, and how many operations before the newest one it is
 # about. A kernel here is about the newest, but for a few, whose rules pass that number on.
 PLACES = {
+    'ds41_ring4_paired_partial_kernel': (None, 3, None),
+    'ds41_ring4_paired_reduce_kernel': (None, 10, None),
+    'ds41_ring4_paired_step_kernel': (0, 5, None),
     'ds41_ring_reduce4_f32_fused_mhc_epilogue_kernel': (0, 1, 2),
     'ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel': (0, 1, 2),
     'ds41_ring_reduce4_f32_vec_kernel': (0, 5, 4),
@@ -158,6 +161,20 @@ simple('ds41_ring_reduce_rs_f32_to_bf16_kernel', 'add_quarters', lambda l: [
 simple('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', 'add_quarter_to_rows', lambda l: [*rows_of_band(l, 1), l[9]])
 simple('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', 'add_quarter_to_rows_of_band', lambda l: [
     *rows_of_band(l, 0), l[9]])
+
+# In a ring of cables bands go in pairs. There the last operation has number -1 as its band, and here 8.
+def band_or_last(l, at): return 8 if l[at] == '-1' else l[at]
+
+simple('ds41_ring4_paired_step_kernel', 'wait_for_partner', lambda l: [
+    *CONTROL, *STATE, l[1], l[2], band_or_last(l, 3), l[4]])
+simple('ds41_ring4_paired_partial_kernel', 'add_partner', lambda l: [*STATE, *SLAB, l[0], l[1], band_or_last(l, 2)])
+
+@of_ring('ds41_ring4_paired_reduce_kernel')
+def _(l):
+    if l.number(5): return 'add_pairs_to_rows', [*rows_of_band(l, 0), l[8], band_or_last(l, 9)]
+    # Without columns the sums are in a row, and there is no second place for them.
+    assert not given(l[2]), l.arguments
+    return 'add_pairs_to_rows', [*STATE, *SLAB, l[0], l[3], l[1], l[3], *same.nothing, *l[4:9], band_or_last(l, 9)]
 
 @of_ring('ds41_ring_unpack_alltoall_bytes_kernel')
 def _(l):

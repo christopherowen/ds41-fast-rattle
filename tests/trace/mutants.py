@@ -3,7 +3,8 @@
 
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
 that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled. Run this in a copy of the tree, where `cargo --offline`
-works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`.
+works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`. With CABLES=1
+it compares the launches in a ring of cables, and then the traces in OUT have to be from there too.
 FIRST=CHECK runs that check first, the one that most likely finds these bugs.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
@@ -18,8 +19,8 @@ programs, script = {"mover-disk": (["disk_run"], "disk/run.py"), "mover-ring": (
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
     "mover-ring": ["library cables", "ported 12 1", "same 2 1", "apart 6 1", "broken 30 1", "ported 12 1 cables",
         "same 2 1 cables", "maps.py 20000", "broken 27 1 cables", "late 32 0 cables", "late 8 0",
-        "behind 8 1 cables", "behind 4 1", "after 4 0 cables", "after 4 0", "lost 12 1 cables"],
-    "mover": ["start 2", "early", "wrong", "misfit", "exam"]}[crate]
+        "behind 8 1 cables", "behind 4 1", "after 4 0 cables", "after 4 0", "lost 12 1 cables", "silent 16 0 cables"],
+    "mover": ["start 2", "early", "wrong", "misfit", "exam", "exam cables"]}[crate]
 how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
 tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]

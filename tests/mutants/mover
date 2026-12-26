@@ -284,3 +284,84 @@ Order::Load { .. } | Order::Unmap { .. } | Order::Stop
             if mesh.sent(rank, seq.wrapping_sub(1)).is_err() || rank == 1 {
                 break;
             }
+----
+        if self.is_in_pairs(values) { IN_PAIRS } else { 0 }
+=>
+        0
+----
+        if self.cables.get() { LAST_ROWS } else { 0 }
+=>
+        0
+----
+        if self.cables.get() { LAST_ROWS } else { 0 }
+=>
+        LAST_ROWS
+----
+{ [1, 0, 2] } else { [0, 1, 2] }
+=>
+{ [0, 1, 2] } else { [0, 1, 2] }
+----
+        for part in 0..=PARTS {
+=>
+        for part in 0..PARTS {
+----
+const PARTS: u32 = 2;
+=>
+const PARTS: u32 = 1;
+----
+slot.map_or(LAST, |slot| slot as u32));
+        let (Parts
+=>
+slot.map_or(LAST, |_| LAST));
+        let (Parts
+----
+                self.add_partners(on, n, None, most)
+            },
+=>
+                Ok(())
+            },
+----
+            return self.add_partners(on, values, None, most_for_bands(on));
+=>
+            return Ok(());
+----
+            self.add_partners(on, values, Some(slot), most_for_bands(on))?;
+=>
+----
+            self.add_partners(on, values, Some(slot), most_for_bands(on))?;
+            let slot = slot as u32;
+            launch!(self, on, 1 x 32, wait.prepare_wait_for_band,
+                wait_for_band(&control, &state, values as u64, slot, LOOKS));
+=>
+            let band = slot as u32;
+            launch!(self, on, 1 x 32, wait.prepare_wait_for_band,
+                wait_for_band(&control, &state, values as u64, band, LOOKS));
+            self.add_partners(on, values, Some(slot), most_for_bands(on))?;
+----
+slot.map_or((lag, LAST), |slot| (0, slot as u32));
+=>
+slot.map_or((0, LAST), |slot| (0, slot as u32));
+----
+slot.map_or((lag, LAST), |slot| (0, slot as u32));
+=>
+slot.map_or((lag, LAST), |_| (0, LAST));
+----
+                        &mut *on.nothing_mut()?, 0, 0, 0, 0, lag, LAST,
+=>
+                        &mut *on.nothing_mut()?, 0, 0, 0, 0, 0, LAST,
+----
+&*values.part(first + at..first + at + n)?, &mut *own
+=>
+&*values.part(at..at + n)?, &mut *own
+----
+self.flags()? | more);
+=>
+self.flags()?);
+----
+(count > ONE_PHASE as usize || self.goes_around(flags, count))
+=>
+count > ONE_PHASE as usize
+----
+        ring.gather_last_rows(stream_beside, &last, &mut all)?;
+=>
+        ring.gather_from(stream_beside, &last, &mut all)?;

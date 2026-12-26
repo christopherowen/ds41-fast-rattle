@@ -84,7 +84,7 @@ impl Long {
         stream.record(&self.ready[which])?;
         stream_beside.wait_for(&self.ready[which])?;
         let (last, mut all) = stream_beside.read_and_write(keys, own * ROW - EDGE..own * ROW, edges.clone())?;
-        ring.gather_from(stream_beside, &last, &mut all)?;
+        ring.gather_last_rows(stream_beside, &last, &mut all)?;
         drop((last, all));
         let before = if batch.rank > 0 { batch.at() * ROW - EDGE..batch.at() * ROW } else { 0..0 };
         let end = if batch.rank < 3 { rows * ROW - EDGE..rows * ROW } else { 0..0 };

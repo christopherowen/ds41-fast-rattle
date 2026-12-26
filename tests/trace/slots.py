@@ -10,6 +10,7 @@ the rules in `same/`.
 For each launch it works out what has ended for certain before it starts, whatever else is slow: what its stream has
 done, what events and the host have waited for, and what other ranks had to do so that something of theirs arrives. The
 rules are those of `mover-ring/src/serve.rs`, through a switch. With cables a thread waits for more, and never for less.
+In particular, it is only done with a band that goes in pairs once this rank's kernels have added the partner's numbers.
 
 Pieces above 512 KiB are only written once the other side has said that it has begun the same operation. Where nothing
 else keeps them apart, the program says which kernels these are, and how small the smallest piece was: the same with
@@ -35,7 +36,7 @@ def share(count, rank): return count - 3 * quarter(count) if rank == 3 else quar
 
 class Op:
     """An operation as one rank has it. `check` in `mover-ring/src/rounds.rs` knows these kinds."""
-    def __init__(self, kind, count, width, rows, at):
+    def __init__(self, kind, count, width, rows, at, in_pairs=False):
         self.kind, self.count, self.width, self.rows, self.at = kind, count, width, rows, at
         self.sums = kind in (3, 11, 12)
         if kind not in (1, 3, 4, 6, 7, 8, 10, 11, 12): raise Wrong(f'an operation of kind {kind} at {at}')
@@ -43,6 +44,9 @@ class Op:
         self.in_phases = kind in (4, 6, 8) and self.bytes > 524288
         # What a kernel, or a rank's own thread, has done before the bell, and what was there before the thread's turn.
         self.bell = self.start = self.end = None
+        # Whether the partners add up first, and what was there once the kernels had done that with both parts.
+        self.in_pairs, self.added = in_pairs, [None, None]
+        if in_pairs and not (kind == 6 and self.in_phases): raise Wrong(f'something else than a band in pairs at {at}')
 
     def what(self): return self.kind, self.count, self.width, self.rows
 
@@ -60,6 +64,12 @@ def meet(a, b): return a[0] < b[1] and b[0] < a[1]
 def join(a, b): return a if b is None else b if a is None else tuple(map(max, a, b))
 
 def word(text): return int(text, 0)
+
+IN_PAIRS, LAST = 16, 8
+
+def in_pairs(name, a):
+    """Whether what a launch sends goes in pairs."""
+    return name in ('signal', 'signal_band') and word(a[7]) & IN_PAIRS != 0
 
 # What our kernels do with the ring. `sent` gives the operation that a launch begins, `lag` how far behind the last one
 # is what it reads or waits for, and `band` the slot of a band if it keeps its number there.
@@ -86,6 +96,7 @@ WAITS = {
     'wait_for_floats': (5, lambda op, a: 4 * word(a[4]) == op.bytes),
     'wait_for_peers': (5, lambda op, a: word(a[4]) == op.bytes),
     'wait_for_peer': (6, lambda op, a: word(a[4]) == op.bytes),
+    'wait_for_partner': (None, lambda op, a: 4 * word(a[4]) == op.bytes and op.in_pairs),
     'wait_for_quarters': (5, lambda op, a: word(a[4]) == op.count and op.kind == 3),
     'wait_for_peers_and_fetch': (11, lambda op, a: word(a[10]) == op.bytes),
     'wait_for_quarters_and_fetch': (11, lambda op, a: word(a[10]) == op.count and op.kind == 3),
@@ -99,6 +110,7 @@ WAITS = {
 # Kernels that read what has come: where the lag is, or None for the last operation.
 READS = {
     'gather_bytes_wide': 9, 'gather_bytes': 9, 'take_swap': 11, 'add_quarters': 11, 'add_quarter_to_rows': 14,
+    'add_partner': None, 'add_pairs_to_rows': 14,
     **dict.fromkeys(['wait_and_add_floats', 'wait_and_gather_bf16_512', 'wait_and_gather_bytes_32',
                      'wait_and_gather_bytes_256', 'wait_and_gather_bytes_512', 'gather_bf16', 'widen_quarters',
                      'add_floats_of_ranks', 'take_two_waves', 'take_two_waves_and_add', 'take_four_waves',
@@ -174,8 +186,10 @@ class Rank:
         place, nth, now = self.step(stream)
         where = f'{name} (line {at[0]}, on {stream})'
         new, last = sent(name, a), len(self.ops) - 1
-        band = {'signal_band': 9, 'wait_for_band': 5, 'add_quarter_to_rows_of_band': 14}.get(name)
+        band = {'signal_band': 9, 'wait_for_band': 5, 'add_quarter_to_rows_of_band': 14, 'wait_for_partner': 6,
+                'add_partner': 6, 'add_pairs_to_rows': 15}.get(name)
         slot = word(a[band]) if band else None
+        if slot == LAST and name.endswith(('partner', 'pairs_to_rows')): band = None
 
         def the_last(number):
             """The operation so many before the last, whose number this launch gets from the state."""
@@ -191,11 +205,20 @@ class Rank:
             if seq < 1 or not fits(self.ops[seq], a):
                 raise Wrong(f'rank {self.me}: {where} waits for something else than operation {seq}, '
                             f'{seq and self.ops[seq].what()}')
-            peers = [self.me ^ word(a[5]) + 1] if name == 'wait_for_peer' else [r for r in RANKS if r != self.me]
+            part = word(a[5]) if name == 'wait_for_partner' else None
+            # After the last part it only tells the thread that the sums are there.
+            peers = [self.me ^ word(a[5]) + 1] if name == 'wait_for_peer' else \
+                [self.me ^ 1] if part is not None and part < 2 else \
+                [] if part == 2 else [r for r in RANKS if r != self.me]
             for peer in peers:
-                while (has := self.all.came(peer, self.me, seq)) is None: yield
+                while (has := self.all.came(peer, self.me, seq, part is not None)) is None: yield
                 now = join(now, has)
             self.waits[seq].append((place, nth, where, peers))
+            if part:
+                if self.ops[seq].added[part - 1]: raise Wrong(f'rank {self.me}: {where} rings again')
+                self.ops[seq].added[part - 1] = now
+                self.all.serve()
+            if band and part is not None: self.bands[slot][1].append((place, nth, where))
         if name in READS or name == 'add_quarter_to_rows_of_band' or ENDS.fullmatch(name):
             state = a.index('ring_state') + 1 if 'ring_state' in a else None
             if name.startswith('norm_projections') and (state is None or word(a[state]) == 0): return
@@ -205,7 +228,8 @@ class Rank:
             else: seq = last if name == 'balance_shares' else the_last(word(a[lag]) if lag else 0)
             self.readers[seq].append((place, nth, where, at))
             # These get their own rank's part from elsewhere.
-            if not (band or name in ('take_swap', 'add_quarters', 'add_quarter_to_rows')):
+            if not (band or name in ('take_swap', 'add_quarters', 'add_quarter_to_rows', 'add_partner',
+                                     'add_pairs_to_rows')):
                 self.at_home[seq].append((place, nth, where, at))
             if band: self.bands[slot][1].append((place, nth, where))
         elif FILLS.fullmatch(name):
@@ -216,7 +240,7 @@ class Rank:
             raise Wrong(f'nothing is known of {where}')
         if new:
             seq = last + 1
-            op = Op(*new, at)
+            op = Op(*new, at, in_pairs(name, a))
             if last and now[self.ops[last].bell_at[0]] < self.ops[last].bell_at[1]:
                 self.all.unsure(at, f'rank {self.me}: {where} may run before operation {last} has begun')
             for user in self.users:
@@ -305,20 +329,25 @@ class All:
                 if op.start is None: op.start, moved = join(ops[at - 1].end if at > 1 else None, op.bell), True
                 if op.sums or op.in_phases:
                     others = [self.ranks[r].ops[at].start if at < len(self.ranks[r].ops) else None for r in RANKS]
-                    if None in others: continue
+                    if None in others or op.in_pairs and None in op.added: continue
                     end = list(op.start)
-                    for other in others: end = join(end, other)
+                    for other in others + (op.added if op.in_pairs else []): end = join(end, other)
                     end = list(end)
                     end[self.places[rank, 'its thread']] = at
                     op.end = tuple(end)
                 else: op.end = op.start
                 self.next[rank], moved = at + 1, True
 
-    def came(self, peer, me, seq):
-        """What has ended if the last of what `peer` sends in this operation is there at `me`."""
+    def came(self, peer, me, seq, only_numbers=False):
+        """What has ended if the last of what `peer` sends in this operation is there at `me`. In pairs the partner
+        sends numbers, and the other neighbour sums, once it has the numbers of the opposite rank."""
         ops = self.ranks[peer].ops
         if seq >= len(ops): return None
         op = ops[seq]
+        if op.in_pairs and not only_numbers and peer != me ^ 1:
+            near = self.ranks[me ^ 3].ops
+            if seq >= len(near) or near[seq].added[1] is None: return None
+            return join(near[seq].added[1], self.first(peer, me, seq))
         if op.sums: return op.end
         return op.start if not op.in_phases else self.first(peer, me, seq)
 

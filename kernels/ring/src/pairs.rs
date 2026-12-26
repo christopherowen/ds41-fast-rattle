@@ -1,8 +1,8 @@
 //! The sums of a prefill's scatter for a ring of cables, in which no rank sends anything to the opposite one. The lines
 //! are those of ds41-fast's include/ds41_ring4_paired_rs.hpp.
 //!
-//! All sums are (rank 0 + rank 1) + (rank 2 + rank 3), and the first two of each pair are neighbours. Each rank adds what
-//! its pair has for its other neighbour, and sends only the sums there. So it gets three things: its partner's floats
+//! All sums are (rank 0 + rank 1) + (rank 2 + rank 3), and the two of each pair are neighbours. Each rank adds what its
+//! pair has for its other neighbour, and sends only the sums there. So it gets three things: its partner's floats
 //! for its own quarter, and its partner's floats for the other neighbour's quarter, both from the partner, and the sums
 //! of the other pair for its own quarter from the other neighbour. The second goes to where otherwise that of the
 //! opposite rank would be.
@@ -66,8 +66,11 @@ pub mod kernels {
         let lane = warp::lane_id();
         let mut goes_on = false;
         if lane == 0 {
-            goes_on =
-                if band != LAST && part == 0 { state.band_sent[band as usize].get() != 0 } else { is_well(state, band) };
+            goes_on = if band != LAST && part == 0 {
+                state.band_sent[band as usize].get() != 0
+            } else {
+                is_well(state, band)
+            };
             if !goes_on && band != LAST {
                 state.band_received[band as usize].set(0);
             }

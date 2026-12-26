@@ -6,6 +6,7 @@
 //!
 //! - `launches` has what most launches need, and the kernels that send and wait.
 //! - `sums` has the sums, and `moves` the gathers, the swaps and the bands of long prompts.
+//! - `pairs` has what is different in a ring of cables.
 //! - `ahead` has what the kernels that wait read into the cache.
 //! - `slots` sees that nothing is sent into a slot that another rank may still read.
 //!
@@ -15,6 +16,7 @@
 mod ahead;
 mod launches;
 mod moves;
+mod pairs;
 mod slots;
 mod sums;
 
@@ -91,6 +93,8 @@ pub struct Cluster {
     waits: Cell<bool>,
     /// The number of the next order that goes over the network cards, if all ranks can send messages.
     order: Cell<Option<u32>>,
+    /// Whether each rank has cables to its neighbours, and there is no switch.
+    cables: Cell<bool>,
 }
 
 impl Cluster {
@@ -109,6 +113,7 @@ impl Cluster {
             watch: Rc::default(),
             waits: Cell::new(false),
             order: Cell::new(None),
+            cables: Cell::new(false),
         })
     }
 
@@ -208,6 +213,7 @@ impl Ring for Cluster {
             (Stage::Closed, Order::OpenCables(path)) => {
                 let opened = self.open_cables(&path)?;
                 let offer = Box::new(*opened.offer());
+                self.cables.set(true);
                 (Stage::OpenedCables(opened), Answer::OpenedCables(offer))
             }
             (Stage::Opened(mut opened), Order::Connect(offers)) => {
@@ -371,16 +377,20 @@ impl Ring for Cluster {
     }
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, None, all))
+        self.together(|| self.gather_bytes(on, None, all, 0))
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, Some(own), all))
+        self.together(|| self.gather_bytes(on, Some(own), all, 0))
+    }
+
+    fn gather_last_rows(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        self.together(|| self.gather_bytes(on, Some(own), all, self.flags_of_last_rows()))
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
-        self.together(|| self.gather_bytes(on, Some(own), all))
+        self.together(|| self.gather_bytes(on, Some(own), all, 0))
     }
 
     fn wait_placed(&self, on: &Stream, quarter: usize, next: Option<&Read<'_, u8>>) -> Result<()> {

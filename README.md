@@ -12,7 +12,7 @@ Pictures, answers that follow a JSON schema, and a ring of cables, have only run
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
 to 4. That is repaired too, and the tests see such places now. A launch with too few blocks, which had left
-the rows out, is refused by the kernel's contract now. 27 of the 1,252 contracts can't say how many are needed, as only the launch or
+the rows out, is refused by the kernel's contract now. 27 of the 1,255 contracts can't say how many are needed, as only the launch or
 the GPU knows it, and they give the reason. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
@@ -107,7 +107,7 @@ What there is:
 | `masks` | Which tokens may come next in such an answer: exactly those after which it can still be completed, and the end only when it is complete. Also after a few drafts, and as a message for the other ranks | Proved |
 | `forms` | Which requests have to follow a grammar, and where each is in its answer. Whatever the GPUs give, the client only gets the beginning of a right text, and all of one if the answer ends as a whole one | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 1,252 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
+| `kernels` | 1,255 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
 | `gallery` | Which rows of an earlier prompt with images can be used again, and which image is which. It also has a cache of images' features as the original has it, which the engine doesn't use: `drive` says what stays on the GPUs. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |
@@ -208,7 +208,7 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `stops` | `decode_step_with_stop_filter` and `run_stream_to_completion_with_stops_and_pending` | 203,000 answers in 3.4 million steps. The same text, reason and count, but `stops` always names the shortest of two stop sequences at one place |
 | `answers` | `format_openai_chat_response_with_stop`, `format_anthropic_message_response_with_stop`, the code that writes in the three `serve_parsed_*_live`, and `Envelope`, `Output` and `generate` of `responses.rs` | 85,000 answers, each in 10 forms, with 1.9 GB of text, all the same byte for byte |
-| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others, through a switch and over a ring of cables | 57,032 questions. 49,419 of them need 1,744,320 pieces, and all are the same |
+| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others, through a switch and over a ring of cables | 58,568 questions. 50,872 of them need 1,806,436 pieces, and all are the same |
 | `together` | `BurstWindow` of `main.rs`, with a clock that the test sets | 20,000 plays with 412,000 looks at the time, all the same. With four real processes, five requests within 4 ms run in one pass |
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
 | `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
@@ -365,7 +365,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `cards` | 42 of 42 | |
 | `crew` | 45 of 45 | |
 | `settings` | 15 of 15 | One got through at first: `--map none` could have been read as a file of that name. The contract says now that it means no file |
-| `rounds` | 47 of 47 | |
+| `rounds` | 67 of 67 | |
 | `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
 | `images` | 54 of 54 | |

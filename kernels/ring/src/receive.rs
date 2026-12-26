@@ -37,7 +37,7 @@ fn whole(from: &Parts) -> bool {
     from[0].aligned(16) && from[1].aligned(16) && from[2].aligned(16) && from[3].aligned(16)
 }
 
-/// The sums of four floats of each rank. With `PAIRS`, the third part has the sums of two ranks, and the last isn't used.
+/// The sums of four floats of each rank. With `PAIRS`, the third part has sums of two ranks, and the last isn't used.
 #[inline(always)]
 fn four_sums<const PAIRS: bool>(from: &[Span<Quad>; 4], i: usize) -> Quad {
     let (a, b, c) = (from[0].fresh(i), from[1].fresh(i), from[2].fresh(i));

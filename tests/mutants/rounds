@@ -201,3 +201,85 @@ ranks == 4 { 2 } else { 1 }
 (me / 2 * 2, peer / 2 * 2, 2)
 =>
 (me / 2 * 2, peer / 2 * 2, 1)
+----
+cables && op == 8 && flags / LAST_ROWS % 2 == 1 {
+=>
+op == 8 && flags / LAST_ROWS % 2 == 1 {
+----
+cables && op == 8 && flags / LAST_ROWS % 2 == 1 {
+=>
+cables && op == 8 && flags / LAST_ROWS % 2 == 0 {
+----
+len > AROUND && both_rails(flags, len, cables) {
+=>
+len >= AROUND && both_rails(flags, len, cables) {
+----
+len > AROUND && both_rails(flags, len, cables) {
+=>
+len > AROUND {
+----
+} else if op == 7 && passes_on(op, len, cables) {
+=>
+} else if passes_on(op, len, cables) {
+----
+} else if cables && op == 6 && in_phases {
+=>
+} else if cables && op == 6 {
+----
+(op == 7 || op == 11 || op == 12) && len >= PASSED_ON
+=>
+(op == 7 || op == 11 || op == 12) && len > PASSED_ON
+----
+(op == 7 || op == 11 || op == 12) && len >= PASSED_ON
+=>
+(op == 7 || op == 11) && len >= PASSED_ON
+----
+Some((wave + back as u32) % 2)
+=>
+Some(wave % 2)
+----
+    } else if waves == 4 {
+        Some(
+=>
+    } else if waves == 2 {
+        Some(
+----
+((me + 3) % 4, (me + 1) % 4) } else { ((me + 1) % 4, (me + 3) % 4) }
+=>
+((me + 1) % 4, (me + 3) % 4) } else { ((me + 3) % 4, (me + 1) % 4) }
+----
+(to, (to ^ from) - 1, (me ^ from) - 1)
+=>
+(to, (me ^ from) - 1, (to ^ from) - 1)
+----
+if area == 2 { me ^ 3 } else { me ^ 1 }
+=>
+if area == 2 { me ^ 1 } else { me ^ 3 }
+----
+if area == 2 { me ^ 3 } else { me ^ 1 }
+=>
+if area == 1 { me ^ 3 } else { me ^ 1 }
+----
+let first = piece.len / 512 * 256;
+=>
+let first = piece.len / 2;
+----
+Piece { from: piece.from + first, at: piece.at + first, len: piece.len - first }
+=>
+Piece { from: piece.from + first, at: piece.at, len: piece.len - first }
+----
+from != me && (from + 1 == me || from == 3)
+=>
+from + 1 == me || from == 3
+----
+from != me && (from + 1 == me || from == 3)
+=>
+from != me && (from + 1 == me || from == 0)
+----
+me == if (from ^ to) == 2 { to + 1 } else { from }
+=>
+me == from
+----
+me == if (from ^ to) == 2 { to + 1 } else { from }
+=>
+me == if (from ^ to) == 2 { to - 1 } else { from }

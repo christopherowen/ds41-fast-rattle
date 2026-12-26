@@ -710,7 +710,7 @@ unless it says otherwise.
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
 | The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | Nothing any more. `Run` has always said these things once: a pair of chunks takes 128 KiB here, and took 1.2 MB there. That is 1 ms at 1 Gb/s before a pass of 32,768 rows, so sending the tokens of later chunks with the first one isn't worth another kind of order. Orders go [over the network cards](engine.md#orders-over-the-network-cards) too |
-| A ring of cables: transfers that no neighbour's CPU has to pass on. They are the sums of a prompt in pairs (`DS41_RING4_PAIRED_RS`), gathers of bf16 from 64 KiB on (`DS41_RING4_BF16_AG_MIN_BYTES`), gathers of bytes from 128 KiB on around the ring, where the rows of the opposite rank are unpacked first (`DS41_RING4_AG_MIN_BYTES`, `DS41_RING4_AG_ARRIVAL_UNPACK`), and only those of the 128 last rows that a rank reads (`DS41_RING4_SPARSE_SWA`) | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp`, `ds41_gpu_direct_ring.hpp` | `rounds`, `mover-ring`, and three kernels that add in another order of sends |
+| A ring of cables: transfers that no neighbour's CPU has to pass on. They are the sums of a prompt in pairs (`DS41_RING4_PAIRED_RS`), gathers of bf16 from 64 KiB on (`DS41_RING4_BF16_AG_MIN_BYTES`), gathers of bytes from 128 KiB on around the ring, where the rows of the opposite rank are unpacked first (`DS41_RING4_AG_MIN_BYTES`, `DS41_RING4_AG_ARRIVAL_UNPACK`), and only those of the 128 last rows that a rank reads (`DS41_RING4_SPARSE_SWA`) | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp`, `ds41_gpu_direct_ring.hpp` | Nothing any more. `rounds` has the routes with their proofs, `mover-ring` [takes them](../mover-ring/README.md#a-ring-of-cables), and three kernels add for the partner: `wait_for_partner`, `add_partner` and `add_pairs_to_rows` |
 
 Clusters of three nodes, and one engine that serves the model with and without steering, are new too. Both are off unless a setting
 asks for them, and nobody has planned them for the port. The bugs that v0.16.0 and v0.18.0 fix are in
@@ -756,11 +756,12 @@ all entries before them. It does what our `pick_all` does, and also writes -1 be
 entries goes by their number, so ours doesn't. The others are for one or two nodes, or can't be reached, and `kernels/*/kernels.txt` has
 the reason for each.
 
-**The movers** make the same calls as v0.19.0: 1,542,876 lines of all four ranks are the same with a stand-in for the ring.
-With the real ring it is 1,720,464, at a switch and in a ring of cables. `tests/trace/mesh.cu` connects the cables itself, so there
-the C++ leaves out what the table about v0.18.0 says of such a ring, and which the port lacks. The block of a pass has 64
-bytes more, always 0, where the original keeps a setting of the offload. `tests/trace/compare.py` knows which launches have one more
-argument, and what four nodes pass there. Each kernel that v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours.
+**The movers** make the same calls as v0.19.0: 1,542,876 lines of all four ranks are the same with a stand-in for the
+ring. With the real ring it is 1,720,464 at a switch, and 1,896,064 in a ring of cables, with all the routes that the
+table about v0.18.0 says of such a ring. `tests/trace/mesh.cu` connects the cables itself, so it turns these on as the
+engine does. The block of a pass has 64 bytes more, always 0, where the original keeps a setting of the offload.
+`tests/trace/compare.py` knows which launches have one more argument, and what four nodes pass there. Each kernel that
+v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours.
 
 ## Rules
 

@@ -208,7 +208,7 @@ pub fn in_slab(slab: &Slab, map: Option<&Map>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map;
+    use crate::{map, rounds};
 
     fn parts(missing: &[(u32, u32)]) -> Vec<Part> {
         // Rank 1, whose opposite is rank 3.
@@ -240,6 +240,85 @@ mod tests {
         let said = said.expect("something is missing");
         assert!(said.contains("only a part came from rank 2") && said.contains("nothing came from rank 3"), "{said}");
         assert!(!said.contains("rank 0") && !said.contains("cable"), "{said}");
+    }
+
+    /// Raises all flags of an operation but a few, in a ring of cables, and looks at what rank 1 says. Its neighbours are
+    /// ranks 0 and 2, whose pieces are in areas 0 and 2, and rank 3 is opposite to it.
+    #[test]
+    fn it_finds_who_is_missing_on_each_route() {
+        const NOT_0: &str = "nothing came from rank 0 over the cable to rank 0 (";
+        const NOT_2: &str = "nothing came from rank 2 over the cable to rank 2 (";
+        const PART_0: &str = "only a part came from rank 0 over the cable to rank 0 (";
+        const PART_2: &str = "only a part came from rank 2 over the cable to rank 2 (";
+        const FAR_BY_0: &str = "rank 0 didn't pass on what rank 3 sent, over the cable to rank 0 (";
+        const FAR_BY_2: &str = "rank 2 didn't pass on what rank 3 sent, over the cable to rank 2 (";
+        type Flags = fn(&Slot) -> Vec<&Flag>;
+        type Case = (Flags, &'static str);
+        fn waves(slot: &Slot, areas: impl Iterator<Item = usize>, wave: usize) -> Vec<&Flag> {
+            areas.flat_map(|area| &slot.wave_came[area][wave]).collect()
+        }
+        let in_pairs: [Case; 6] = [
+            (|slot| vec![&slot.phase[0]], NOT_0),
+            (|slot| vec![&slot.phase[2]], NOT_2),
+            (|slot| waves(slot, 1..2, 0).into_iter().chain(&slot.came[1]).chain(&slot.came[0]).collect(), NOT_0),
+            (|slot| slot.came[0].iter().collect(), PART_0),
+            (|slot| slot.came[2].iter().collect(), PART_2),
+            // Nobody sends this one.
+            (|slot| vec![&slot.phase[1]], ""),
+        ];
+        let to_readers: [Case; 6] = [
+            (|slot| vec![&slot.phase[0]], NOT_0),
+            (|slot| vec![&slot.phase[2]], NOT_2),
+            (|slot| slot.came[0].iter().collect(), NOT_0),
+            (|slot| slot.came[1].iter().collect(), FAR_BY_2),
+            (|slot| vec![&slot.phase[1]], FAR_BY_0),
+            // Rank 1 doesn't read the last rows of rank 2.
+            (|slot| slot.came[2].iter().collect(), ""),
+        ];
+        let around: [Case; 6] = [
+            (|slot| vec![&slot.phase[0]], NOT_0),
+            (|slot| vec![&slot.phase[2]], NOT_2),
+            (|slot| waves(slot, 0..PEERS, 0), NOT_0),
+            (|slot| waves(slot, 0..PEERS, 1), NOT_2),
+            (|slot| waves(slot, 1..2, 0), FAR_BY_0),
+            (|slot| waves(slot, 1..2, 1), FAR_BY_2),
+        ];
+        let passed_on: [Case; 6] = [
+            (|slot| slot.came[0].iter().collect(), NOT_0),
+            (|slot| slot.came[2].iter().collect(), NOT_2),
+            (|slot| vec![&slot.came[1][0]], FAR_BY_0),
+            (|slot| vec![&slot.came[1][1]], FAR_BY_2),
+            (|slot| slot.came[1].iter().collect(), "nothing came from rank 3, neither way around"),
+            // This route has no phases.
+            (|slot| slot.phase.iter().collect(), ""),
+        ];
+        let map = Map::parse(map::tests::example().as_bytes(), 1).expect("the map is fine");
+        for (its, op, flags, items, width, cases) in [
+            (Route::InPairs, 6, 1, 600_000, 4, in_pairs),
+            (Route::ToReaders, 8, 1 | rounds::LAST_ROWS, 600_000, 1, to_readers),
+            (Route::Around, 8, 1, 600_000, 1, around),
+            (Route::PassedOn, 7, 1, 50_000, 2, passed_on),
+        ] {
+            let job = check(op, items, width, 0).expect("the kernels ask for this");
+            assert_eq!(route(op, flags, job.first(0, 1, 0).len, job.in_phases, true), its);
+            for (nth, (missing, expected)) in cases.into_iter().enumerate() {
+                let slab = Slab::ordinary(1).expect("there is memory");
+                let slot = slab.slot(slot_of(1));
+                slab.control().begun.store(1, Relaxed);
+                slot.request.op.store(op, Relaxed);
+                slot.request.flags.store(flags, Relaxed);
+                slot.request.items.store(items, Relaxed);
+                slot.request.width.store(width, Relaxed);
+                slot.ready.0.store(1, Relaxed);
+                let waves = slot.wave_came.iter().flatten().chain(&slot.came).flatten();
+                waves.chain(&slot.phase).for_each(|flag| flag.0.store(1, Relaxed));
+                assert_eq!(in_slab(&slab, Some(&map)), None, "{its:?}");
+                missing(slot).into_iter().for_each(|flag| flag.0.store(0, Relaxed));
+                let said = in_slab(&slab, Some(&map)).unwrap_or_default();
+                let start = if expected.is_empty() { String::new() } else { format!("operation 1: {expected}") };
+                assert!(said.starts_with(&start) && said.is_empty() == start.is_empty(), "{its:?} {nth}: {said}");
+            }
+        }
     }
 
     /// Raises all flags of an operation but those of one rank, and looks whether that one is named.

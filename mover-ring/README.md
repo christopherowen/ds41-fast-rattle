@@ -111,6 +111,11 @@ rule, and the mover refuses the old bands. On 24 December:
 | ds41-fast | 19,398 | 453,640 | 0 |
 | The old exam's bands | 18 | 212 | 24 |
 
+In a ring of cables all of this holds too. A rank's thread is only done with a band that goes in pairs once all four have
+begun it: the partner's numbers only go out when the opposite rank has said that it is ready. With the last rows, a rank
+raises the flags of the pieces that never come only when it has heard of all others. `slots.py` also finds out if the
+kernels that add for a partner come too late, so that the ranks wait for each other.
+
 A kernel that waits sees a flag as raised if it has the operation's number or a higher one. `slots.py` also counts the
 waits that could see the number of the third operation after theirs, which would hide that a piece is missing. There are
 none among the 1,400,052 waits of 744 phases.
@@ -132,13 +137,25 @@ This holds for what was recorded, through a switch and over cables, with the sam
 Each Spark has a cable to the one before it and to the one after it, and there is no switch. What is for the opposite
 rank goes through a neighbour. As in ds41-fast, SparkNet does that
 ([dgx-spark-networking](https://github.com/christopherowen/dgx-spark-networking)), a C library with threads of its own.
-The thread here gives it the same writes that it would give to the cards, with two differences that `rounds` has:
+The library copies what it passes on through the memory of a CPU, and that costs time. So some operations take routes on
+which no rank sends anything to the opposite one. `route` in `rounds` chooses, by the same sizes as ds41-fast:
 
 - An operation in phases has two of them. A rank first writes to both neighbours at once, as each has its own cable.
   Then comes the opposite rank, half of its piece each way around.
-- If all get the same long piece, then it goes around the ring, one half each way, and each rank passes on what comes.
+- If all get the same piece of more than 128 KiB, then it goes around the ring, one half each way, and each rank passes
+  on what comes. The opposite rank's piece is there first, and the kernels unpack it first.
+- Rows and sums that all get, from 64 KiB on, go to both neighbours. Each neighbour passes one half on to the other one.
+- A band of a long prompt, from which each rank needs a sum of its own, goes in pairs above 512 KiB. A rank sends its
+  partner (`rank ^ 1`) the numbers for that one and those for the partner's opposite rank. A kernel adds the latter to its
+  own, and the sum goes to the other neighbour. So each rank gets one piece of numbers and one of sums.
+- The last 128 rows of each rank's block go only to the ranks that read them. These are the next rank, and for rank 3 all
+  others. Six pieces go over a cable instead of twelve, and only one of them has to be passed on.
 
-Nothing in the sums changes, so the results are the same to the last bit.
+Nothing in the sums changes, so the results are the same to the last bit. In pairs they are `(0 + 1) + (2 + 3)`, and that
+is how a kernel adds up four ranks at a switch.
+
+ds41-fast has the same for the sums of decode passes, which the neighbours could pass on or make in pairs. Both are off
+by default there, and aren't here.
 
 `Map::load` reads the file that ds41-fast takes in `DS41_SPARKNET_MAP` (its `docs/switchless-ring.md` describes it), and
 refuses what the C++ refuses. `cables::Opened` stands for `mesh::Opened`, and has other cards in its `Offer`. From
@@ -259,7 +276,8 @@ ring, so the test would notice.
 - **A failed exchange between CPUs stops the ring too**, and so do two ranks that send different sizes.
 - **Messages** are copied out before their buffer goes back to the card, and no more than 48 are on their way.
 - **A kernel that doesn't say that its numbers are there** is an error of its own, and its own rank has it: "this rank's
-  own GPU didn't put its numbers in place in time". In ds41-fast it is the same one as for a peer that is late.
+  own GPU didn't put its numbers in place in time". In ds41-fast it is the same one as for a peer that is late. That also
+  goes for the sums that a kernel makes for the partner in a ring of cables.
 - **A half of a sum** is added up as soon as its rail has it, also in the operations with waves.
 - **A wait that takes too long names the rank and the cable.** ds41-fast says "fault 5", or what the library says, which
   has neither.
@@ -296,7 +314,9 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
   gets the same slot, and nobody may write there before that rank has begun it too;
 - lets a rank send only when the others have given up, and these look only after that (`after`). They still have to name
   it. In a ring of cables all writes of a rank also get lost from some point on, so that only a part of an exchange
-  between the CPUs is there (`lost`). Then nobody may say that all has come.
+  between the CPUs is there (`lost`). Then nobody may say that all has come;
+- leaves out what a kernel of one rank puts in place later, a wave or the sums for its partner (`silent`). That rank has
+  to say that it was its own GPU.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 

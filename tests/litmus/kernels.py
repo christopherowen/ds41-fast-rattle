@@ -25,6 +25,7 @@ for path in paths:
     for what, name, body in re.findall(r"\.(entry|func)\s+(?:\([^)]*\)\s*)?([\w$]+)\s*\([^)]*\)[^{;]*\{(.*?)^\}", text, re.M | re.S):
         # Inline assembly has several instructions on a line, in braces.
         steps = (re.sub(r"^\s*(?:@!?%\w+\s+)?", "", step) for step in re.split(r"[;{}\n]", body))
+        name = re.sub(r"Cs[0-9A-Za-z]{1,12}_(?=[0-9])", "Cs_", name)  # without the hash of the build, as in tested.py
         found = {re.sub(r"(\.v\d+)?\.[bsuf]\d+$", "", match[0]) for step in steps if (match := ORDERS.match(step))}
         lines.append(f"{crate}{' function' * (what == 'func')} {name}: {' '.join(sorted(found)) or 'none'}\n")
     heads = re.findall(r"^\s*(?:\.\w+\s+)?\.(?:entry|func)\b[^{;]*([{;])", text, re.M)  # one that ends with `;` only says that it comes later

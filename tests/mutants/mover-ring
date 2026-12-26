@@ -189,3 +189,120 @@
 ----
         check!(next == b'{', "the map unexpected token in nodes array");
 =>
+----
+    if area == 2 { me ^ 3 } else { me ^ 1 }
+=>
+    if area == 0 { me ^ 1 } else { me ^ 3 }
+----
+    let first = piece.len / 512 * 256;
+=>
+    let first = piece.len / 2;
+----
+        for area in near {
+            self.post_flag(at, seq, area, &slot.phase[area as usize])?;
+        }
+=>
+
+----
+        self.wait_for_flags(near, near.map(|area| &slot.phase[area as usize]), seq)?;
+=>
+
+----
+                Ok(is_up(&slot.wave_ready[usize::from(second)].0, seq))
+=>
+                Ok(is_up(&slot.wave_ready[0].0, seq))
+----
+            let raised = if second == Some(false) { &slot.wave_came[area][0] } else { &slot.came[area] }.each_ref();
+=>
+            let raised = slot.came[area].each_ref();
+----
+            let silent = came(flags.each_ref(), seq, both);
+=>
+            let silent = true;
+----
+        let alone = matches!(route, Route::Around | Route::InPairs | Route::Straight(Way::Phases | Way::TwoPhases));
+=>
+        let alone = matches!(route, Route::Around | Route::Straight(Way::Phases | Way::TwoPhases));
+----
+        self.last_in_phases = Some((seq, both));
+        Ok(())
+    }
+
+    /// The last rows
+=>
+        Ok(())
+    }
+
+    /// The last rows
+----
+                if !told && begun == [true; 2] {
+=>
+                if !told {
+----
+                for (which, to) in near.into_iter().enumerate().filter(|(which, _)| begun[*which]) {
+=>
+                for (which, to) in near.into_iter().enumerate() {
+----
+                if !raised && begun[0] && is_up(&all_ready.0, seq) {
+=>
+                if !raised && begun == [true; 2] {
+----
+                    for from in (0..4).filter(|from| *from != me && !reads(me, *from)) {
+=>
+                    for from in (0..4).filter(|from| *from != me) {
+----
+                        let is_here = here.is_none_or(|area| is_up(&slot.came[area as usize][rail].0, seq));
+=>
+                        let is_here = here.is_none_or(|area| is_up(&slot.came[area as usize][0].0, seq));
+----
+            if passing.on[back] || !is_up(&has_come.0, seq) {
+=>
+            if passing.on[back] {
+----
+                Some(rail) => self.write(at, seq, next, rail as usize, Some(piece), raised[0])?,
+=>
+                Some(_) => self.write(at, seq, next, 0, Some(piece), raised[0])?,
+----
+                if !passing.there[back] && has_come(back) {
+=>
+                if !passing.there[back] && has_come(0) {
+----
+        } else if passing.there != [true; 2] && has_come(0) && has_come(1) {
+=>
+        } else if passing.there != [true; 2] && has_come(0) {
+----
+        self.meet(slot, at, seq, areas)?;
+=>
+
+----
+                    if !came(slot.wave_came[area as usize][back].each_ref(), seq, true) {
+=>
+                    if !came(slot.wave_came[area as usize][back].each_ref(), seq, false) {
+----
+    } else if cables && op == 8 && len > AROUND && both_rails(flags, len, cables) {
+=>
+    } else if cables && op == 8 && len >= AROUND && both_rails(flags, len, cables) {
+----
+    cables && matches!(op, 7 | 11 | 12) && len >= PASSED_ON
+=>
+    cables && matches!(op, 7 | 10 | 11 | 12) && len >= PASSED_ON
+----
+    from != me && (from + 1 == me || from == 3)
+=>
+    from != me && from + 1 == me
+----
+let numbers = [&slot.wave_came[1][0], &slot.came[1], &slot.came[0]];
+=>
+let numbers = [&slot.wave_came[1][0], &slot.came[1], &slot.came[1]];
+----
+let by = (0..4).find(|by| gives(*by, me, from)).unwrap_or(from);
+=>
+let by = from;
+----
+let all_ready = Part { from: me ^ 2, ..self.part(before, before, &slot.phase[1]) };
+=>
+let all_ready = self.part(before, before, &slot.phase[1]);
+----
+return first_gap([ready.to_vec(), given.collect(), vec![all_ready]]);
+=>
+return first_gap([ready.to_vec(), given.collect()]);

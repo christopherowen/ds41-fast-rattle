@@ -115,9 +115,11 @@ ring | ds41_ar_copy_bytes_kernel | copy_bytes: round
 ring | ds41_ar_copy_f4_kernel | copy_floats: round
 ring | ds41_ar_f32_to_bf16_kernel | floats_to_bf16: round
 ring | ds41_ar_unpack3_from_rx_kernel | copy_three, widen_three: round
+ring | ds41_ring4_paired_partial_kernel | wait_for_band, wait_for_floats, wait_for_partner: other: one block does it all; add_pairs_to_rows, add_partner: round
+ring | ds41_ring4_paired_reduce_kernel | wait_for_band, wait_for_floats, wait_for_partner: other: one block does it all; add_pairs_to_rows, add_partner: round
 ring | ds41_ring_reduce4_f32_vec_kernel | add_floats_of_ranks: round
 ring | ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel | add_quarter_to_rows_of_band: round
-ring | ds41_ring_reduce_rs_f32_to_bf16_direct_kernel | add_quarter_to_rows: round
+ring | ds41_ring_reduce_rs_f32_to_bf16_direct_kernel | add_pairs_to_rows, add_quarter_to_rows: round
 ring | ds41_ring_reduce_rs_f32_to_bf16_kernel | add_quarter_to_rows_of_band, add_quarters: round
 ring | ds41_ring_stage_prefill_rs_f32_kernel | stage_quarters: round
 ring | ds41_ring_stage_tx_alltoall_bytes_kernel | stage_swap: round

@@ -94,6 +94,11 @@ ds41::runtime::Tp4CommHooks real_ring(int rank) {
     if (!connected) std::fprintf(stderr, "mesh: %s\n", why.c_str());
     need(connected && mesh.sparknet_ring4(), "SparknetTransport::init");
     mesh.ring_rsbal_min_bytes_ = 4096u;
+    // What `init` does next: the shorter routes, as they are without any settings.
+    mesh.read_ring4_ag_env();
+    mesh.ring4_opt_ = ds41::ring4_opt::from_env(true);
+    mesh.ring4_paired_rs_enabled_ = ds41::comm::ring4_paired_rs_requested(std::getenv(ds41::comm::kRing4PairedRsEnv));
+    need(mesh.ring4_opt_.sparse_swa && mesh.ring4_ag_.arrival_unpack && mesh.ring4_paired_rs_enabled_, "the routes");
 #endif
     mesh.ring_proxy_.cfg_.pairwise_min_bytes = mesh.ring_pairwise_min_bytes_;
     mesh.ring_proxy_.direct_mr_used_atomic_ = true;

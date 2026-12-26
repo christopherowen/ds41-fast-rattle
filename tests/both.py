@@ -66,7 +66,7 @@ class Switch(whole.Whole):
     def setUp(self):
         super().setUp()
         slow = {'RING_SLOW': '5' if self.cables else '10', 'RING_DELAY': '3', 'TRACE_NO_COPIES': '1', 'TRACE_LIVE':
-                'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums'}
+                'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums,wait_for_partner'}
         extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', **{name: os.environ.get(name, value)
                                                                   for name, value in slow.items()}}
         # `start.sh` puts these folders before all others in which a program looks for its libraries.

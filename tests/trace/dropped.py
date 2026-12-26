@@ -21,6 +21,7 @@ KNOWN = {
     ('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', '(3)', '0'): "0 says there that the rows from the split on come "
         "right behind the others, and so does this place",
     ('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', '(2)', '0'): "the same",
+    ('ds41_ring4_paired_reduce_kernel', '(2)', '0'): "the same",
 }
 EVERY = 'EVERY' in os.environ
 BUFFER, LONG = re.compile(r'(?<![\w.])[A-Za-z_][\w.\[\]]*(\+\d+)?'), re.compile(r'\d{3,}')

@@ -247,7 +247,7 @@ LOST = "an order of the engine didn't come over the network cards"
 
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
 # RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
-LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
+LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums,wait_for_partner',
         'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
 # For whole passes, where the kernels that only copy take hours. The cards take their delays from the slow clock too.
 FLAGS = {'RING_DELAY': '0'} if 'COPIES' in os.environ else {
@@ -393,7 +393,9 @@ elif kind == 'refused':
     # The first one is what the exam did until 24 December. In the others small bands are added up one band later.
     late = 'operation {} on the ring, {}, would come into the slot of operation {}, {}, which another rank may still'
     small, few = 'a band of 5120 x 4 bytes', 'a gather of 100 x 1 bytes'
-    for bands, why in [('600+7,4+2', late.format(4, few, 1, 'a band of 768000 x 4 bytes')),
+    # Over cables more than 102 rows go in pairs, and then the exam has nothing that comes between.
+    rows = 100 if cables else 600
+    for bands, why in [(f'{rows}+7,4+2', late.format(4, few, 1, f'a band of {1280 * rows} x 4 bytes')),
                        # The exam does all twice, and only the second time there is something in the slot.
                        ('4*4', late.format(4, small, 1, small)), ('4*3', late.format(5, small, 2, small)),
                        ('600*3,4', None)]:

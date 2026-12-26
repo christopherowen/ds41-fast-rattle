@@ -314,6 +314,12 @@ pub trait Ring {
         missing("gather")
     }
 
+    /// The same for the last rows of each rank. Only this has to arrive: those of the rank before, and those of rank 3.
+    /// `swa_boundary_exchange`, without which everything goes to all.
+    fn gather_last_rows(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        self.gather_from(on, own, all)
+    }
+
     /// Up to 8192 bytes from each, since the drafter has 112 for each of 64 slots. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")

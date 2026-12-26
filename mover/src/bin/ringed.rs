@@ -22,6 +22,7 @@ use mover::orders::{Answer, Order};
 use mover::pipe::{self, Obey};
 use mover::ring::{Band, Columns, Ring, Way};
 use mover_ring::layout::{RANKS, slot_of};
+use mover_ring::rounds;
 use std::cell::{Cell, RefCell};
 use std::mem::offset_of;
 use std::rc::Rc;
@@ -94,7 +95,8 @@ struct Exam {
 enum How {
     /// Its sum follows right away.
     Alone,
-    /// This slot keeps its number, and another operation comes before its sum.
+    /// This slot keeps its number, and another operation comes before its sum. If the band goes in pairs, that operation
+    /// comes after the sum: the ring's thread is only done with such a band when the kernels have added for the partner.
     Slot(usize),
     /// It is so many bands, and each goes out before the one in front of it is added up.
     Many(usize),
@@ -104,7 +106,7 @@ enum How {
 /// three of 600 rows that overlap, and one of 4 rows.
 fn wanted() -> Result<(String, Vec<(usize, How)>)> {
     let all = std::env::var("EXAM").unwrap_or_default();
-    let (part, bands) = all.split_once(':').unwrap_or((&all, "4,64,600,600*4,128+0,600+7,103+2"));
+    let (part, bands) = all.split_once(':').unwrap_or((&all, "4,64,600,100+3,600*4,128+0,600+7,103+2"));
     let number = |text: &str| text.parse().map_err(|_| Error(format!("EXAM={all}: {text} is no number")));
     let one = |band: &str| {
         Ok(if let Some((rows, slot)) = band.split_once('+') {
@@ -150,6 +152,13 @@ impl Exam {
     fn same<T: mover::memory::Plain + PartialEq + std::fmt::Debug>(
         &self, what: &str, buffer: &Buffer<T>, expected: impl Fn(usize) -> T,
     ) -> Result<()> {
+        self.same_where(what, buffer, |_| true, expected)
+    }
+
+    /// The same for some places only.
+    fn same_where<T: mover::memory::Plain + PartialEq + std::fmt::Debug>(
+        &self, what: &str, buffer: &Buffer<T>, counts: impl Fn(usize) -> bool, expected: impl Fn(usize) -> T,
+    ) -> Result<()> {
         self.main.finish()?;
         self.beside.finish()?;
         self.ring.check()?;
@@ -157,7 +166,7 @@ impl Exam {
         for from in (0..buffer.len()).step_by(AT_ONCE / size_of::<T>()) {
             let to = buffer.len().min(from + AT_ONCE / size_of::<T>());
             for (i, got) in (from..).zip(self.device.get_now(buffer, from..to)?) {
-                if got != expected(i) {
+                if counts(i) && got != expected(i) {
                     (wrong, last) = (wrong + 1, i);
                     first.get_or_insert((i, got));
                 }
@@ -345,6 +354,16 @@ impl Exam {
             drop((from, to));
             self.same("bytes gathered from elsewhere", &all, |i| byte(self.turn, i / each, i % each))?;
         }
+        // The last rows of each rank, which only some of the others read. The first are as many as those of a prompt.
+        for each in [128 * 528, 40_000, 600_000] {
+            self.turn += 1;
+            let own = self.put(&self.bytes(self.rank, each))?;
+            let mut all = self.put(&vec![0u8; RANKS * each])?;
+            let on = &self.beside;
+            self.ring.gather_last_rows(on, &on.read(&own, ..)?, &mut on.write(&mut all, ..)?)?;
+            let is_read = |i: usize| rounds::reads(self.rank as u32, (i / each) as u32) || i / each == self.rank;
+            self.same_where("the last rows", &all, is_read, |i| byte(self.turn, i / each, i % each))?;
+        }
         Ok(())
     }
 
@@ -415,9 +434,16 @@ impl Exam {
                     self.ring.send_band_in(on, values, 1, slot)?;
                     let few = self.put(&self.bytes(self.rank, 100))?;
                     let mut all = self.put(&[0u8; RANKS * 100])?;
-                    self.ring.gather_small(on, &on.read(&few, ..)?, &mut on.write(&mut all, ..)?)?;
+                    let mut gather = || self.ring.gather_small(on, &on.read(&few, ..)?, &mut on.write(&mut all, ..)?);
+                    let is_in_pairs = self.ring.is_in_pairs(values);
+                    if !is_in_pairs {
+                        gather()?;
+                    }
                     let (_, own, to) = &mut sums[i];
                     self.ring.sum_band_in(on, &on.read(own, ..)?, &mut on.write(to, ..)?, columns(0), slot)?;
+                    if is_in_pairs {
+                        gather()?;
+                    }
                     self.same("bytes gathered beside a band", &all, |i| byte(self.turn, i / 100, i % 100))?;
                     continue;
                 }

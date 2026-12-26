@@ -52,6 +52,43 @@ def one_behind(values, count=5):
     for _ in range(count - 1): lines += sent() + added(1)
     return lines + added(0) + 4 * gather('comm')
 
+def partners(values, slot=8, on='comm', parts=(0, 1, 2)):
+    """What the kernels do for a band that goes in pairs, before anything else waits for it."""
+    lines = []
+    for part in parts:
+        lines.append(launch(f'wait_for_partner ({RING}, {values}, {part}, {slot}, 9)', on))
+        if part < 2: lines.append(launch(f'add_partner (ring_state, 1, {SLAB}, {values}, {part}, {slot})', on))
+    return lines
+
+def add_pairs(values, slot=8, lag=0, on='comm'):
+    wait = add(values, slot, on)[0] if slot < 8 else launch(f'wait_for_floats ({RING}, {values}, {lag}, 9)', on)
+    return [wait, launch(f'add_pairs_to_rows (ring_state, 1, {SLAB}, d_out, {values}, d_in, {values}, 2, 0, '
+                         f'1280, 1280, 0, 0, {lag}, {slot})', on)]
+
+def in_pairs(count=8, free=True, late=False, **how):
+    """`apart` in a ring of cables. If the partners are `late`, the sums of all wait first."""
+    lines = []
+    for number in range(count):
+        slot = number % 3
+        lines.append(reserve('stream'))
+        if number >= 3 and free: lines.append(f'wait free[{slot}] on stream')
+        if number == count - 1: lines.append(f'wait free[{(slot + 1) % 3}] on stream')
+        lines += [launch(f'signal_band ({RING}, 6, {BIG}, 4, 29, 0, {slot})', 'stream', 1),
+                  f'record made[{slot}] on stream', f'wait made[{slot}] on comm']
+        both = [partners(BIG, slot, **how), add_pairs(BIG, slot)]
+        lines += sum(reversed(both) if late else both, []) + [f'record free[{slot}] on comm']
+    return lines + 5 * gather('comm')
+
+def pairs_one_behind(count=5, at_once=True):
+    """`one_behind` in a ring of cables. The partners add up right after a band went out, or before its sums."""
+    def sent():
+        band = [reserve('comm'), launch(f'signal ({RING}, 6, {BIG}, 4, 29, 0)', 'comm', 1)]
+        return band + (partners(BIG) if at_once else [])
+    def added(lag): return ([] if at_once else partners(BIG)) + add_pairs(BIG, lag=lag)
+    lines = sent()
+    for _ in range(count - 1): lines += sent() + added(1)
+    return lines + added(0) + 4 * gather('comm')
+
 def summed(count=409600):
     """A sum that the CPUs do, and whose results a kernel takes."""
     return [launch(f'signal ({RING}, 3, {count}, 4, 5, -1)', 'stream', 1),
@@ -76,6 +113,15 @@ CASES = [
     ('the same if the event comes before the sum', apart(BIG, recorded_early=True), EARLY),
     ('bands that are added up one behind', one_behind(BIG), None),
     ('the same with small ones', one_behind(SMALL), EARLY),
+    ('bands in pairs', in_pairs(), None),
+    # The ring's thread waits for the partners' sums of the band before, and those come after the last sum of the slot.
+    ('the same without the wait for the last sum of a slot', in_pairs(free=False), UNSURE),
+    ('the same if nobody says that the second part is added', in_pairs(parts=(0, 1)), 'wait for each other'),
+    ('the same if the sums of all wait first', in_pairs(late=True), 'wait for each other'),
+    ('the same if a part is added twice', in_pairs(parts=(0, 1, 1)), 'rings again'),
+    ('bands in pairs that are added up one behind', pairs_one_behind(), None),
+    ('the same if the partners add up after the next band went out', pairs_one_behind(at_once=False),
+     'wait for each other'),
     ('sums that the CPUs do', 5 * summed(), None),
     ('the same between gathers', 3 * (summed() + gather()), None),
     ('a band beside small gathers', beside([]), EARLY),

@@ -367,12 +367,14 @@ stand-in for libibverbs. ds41-fast uses the same one.
   written to while another rank still reads it: see
   [Who may write into a slot](../mover-ring/README.md#who-may-write-into-a-slot).
 
-`four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
-did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
-December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
-the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
-refusal.
+`four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they
+should. So did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or
+never came. On 24 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended
+without a difference. The exam has 164 exchanges now, and all were right in one run with a switch and in one with
+cables. Since the mover looks at the slots itself, the exam and `refused` passed again both ways, and all 744 phases of
+`MORE=1` ran over cables without a refusal. On 26 December the shorter routes of a ring of cables came. The exam has 172
+exchanges with these, all right at a switch and with cables. With `like` ds41-fast then did the same 188 operations in
+the same ring: all 7,688 writes were the same.
 
 ### With bugs put in
 
