@@ -235,6 +235,11 @@ def room(s):
 def quick_groups(frames, lines, cases):
     """Match one complete rank-0 trace, including the two non-timed sentinel passes."""
     from tp2_quick_report import read_run
+    return matched_groups(frames, lines, cases, read_run(lines, cases))
+
+
+def matched_groups(frames, lines, cases, records):
+    """Reconcile logged counters with a validated benchmark and exclude the sentinels."""
 
     def fields(line):
         return dict(word.split("=", 1) for word in line.split() if "=" in word)
@@ -245,7 +250,6 @@ def quick_groups(frames, lines, cases):
         raise ValueError("need one fingerprinted rank-0 configuration")
     if len(counts) != 1 or counts[0].get("rank") != "0" or int(counts[0]["frames"]) != len(frames):
         raise ValueError("rank-0 route footer does not match trace")
-    records = read_run(lines, cases)
     markers = [(int(hit[1]), int(hit[2])) for line in lines
                if (hit := re.search(r"\[tp2_paging\] pass#(\d+) rows=(\d+) doorbell=0\b", line))]
     golden = [fields(line) for line in lines if "BENCH_RESULT " in line and "preset=golden_exact " in line]

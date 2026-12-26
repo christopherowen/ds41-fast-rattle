@@ -3,7 +3,9 @@
 
 Collect DS41_TP2_ROUTE_TRACE on calibration requests with no benchmark overlap.
 Pass its complete rank-0 file here. Supply --quick IDS LOG for a validated
-Quick input, excluding both golden replays. Generic traces split at pass
+Quick input, excluding both golden replays. --builtin LOG QUICK_IDS validates
+the independent synthetic suite and checks the scored prompts for overlap.
+Generic traces split at pass
 index gaps, which can also indicate an unrecorded pass.
 
 Only expert permutations and aggregate counts go into the profile. Use
@@ -103,7 +105,10 @@ def score(held, orders, cap):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
-    parser.add_argument("--quick", nargs=2, type=Path, metavar=("IDS", "RANK0_LOG"))
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--quick", nargs=2, type=Path, metavar=("IDS", "RANK0_LOG"))
+    source.add_argument("--builtin", nargs=2, type=Path, metavar=("RANK0_LOG", "QUICK_IDS"))
+    parser.add_argument("--seed", type=int, default=42, help="seed used by the synthetic input generator")
     parser.add_argument("--output", type=Path, help="write a new profile containing training data only")
     parser.add_argument("--holdout", type=int, default=0, help="reserve the last N runs for an independent check")
     parser.add_argument("--cap", type=int, default=256, help="uniform slots per layer for the optional comparison")
@@ -116,6 +121,13 @@ def main():
             ids, log = args.quick
             cases = manifest(verified(ids, IDS_SHA))
             runs = list(quick_groups(frames, log.read_text().splitlines(), cases).values())
+        elif args.builtin:
+            from tp2_calibration import builtin_groups
+            from tp2_quick_report import IDS_SHA, manifest, verified
+            log, ids = args.builtin
+            groups, _ = builtin_groups(frames, log.read_text().splitlines(),
+                                       manifest(verified(ids, IDS_SHA)), args.seed)
+            runs = list(groups.values())
         else:
             runs = segments(frames)
         orders, count, held = fit(runs, args.holdout)

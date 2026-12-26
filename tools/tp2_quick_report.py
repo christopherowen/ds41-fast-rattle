@@ -20,6 +20,11 @@ def manifest(ids):
 
 
 def read_run(lines, cases):
+    return read_bench(lines, cases, "file", input_fnv64(cases.values()), QUICK_CAP)
+
+
+def read_bench(lines, cases, source_kind, expected_id, decode_limit):
+    """Validate a fixed input set. Only read_run defines a scored Quick workload."""
     records = {}
     sources = defaultdict(dict)
     chains = {}
@@ -27,7 +32,6 @@ def read_run(lines, cases):
     exact = False
     configured = set()
     input_id = None
-    expected_id = input_fnv64(cases.values())
     for line in lines:
         if "TP2_STEP_CONFIG " in line:
             opts = dict(w.split("=", 1) for w in line.split() if "=" in w)
@@ -88,17 +92,17 @@ def read_run(lines, cases):
         if any(int(data[key]) != expected for key, expected in
                (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0), ("prefill_len", len(prompt)))):
             raise ValueError(f"{name} has mismatched geometry or input length")
-        if int(data.get("decode_limit", QUICK_CAP if policy == "fixed" else -1)) != QUICK_CAP:
+        if int(data.get("decode_limit", decode_limit if policy == "fixed" else -1)) != decode_limit:
             raise ValueError(f"invalid decode limit for {name}")
         emitted = int(data["decode_steps"])
         tokens = json.loads(output)
-        if (not isinstance(tokens, list) or not 0 <= emitted <= QUICK_CAP or len(tokens) != emitted + 1
+        if (not isinstance(tokens, list) or not 0 <= emitted <= decode_limit or len(tokens) != emitted + 1
                 or any(type(t) is not int or not 0 <= t < 129280 for t in tokens)):
             raise ValueError(f"invalid generated tokens for {name}")
         if policy == "fixed":
-            if emitted != QUICK_CAP:
+            if emitted != decode_limit:
                 raise ValueError(f"fixed length expected for {name}")
-        elif EOS in tokens[:-1] or (emitted < QUICK_CAP and tokens[-1] != EOS):
+        elif EOS in tokens[:-1] or (emitted < decode_limit and tokens[-1] != EOS):
             raise ValueError(f"invalid EOS boundary for {name}")
         values = {k: float(data[k]) for k in ("per_stream_tok_s", "avg_hot_experts", "avg_cold_experts",
                                                "nvme_ms_mean", "draft_ms_mean")}
@@ -158,7 +162,7 @@ def read_run(lines, cases):
             raise ValueError("inconsistent suite emission or EOS counts")
     if summary.get("golden_spec_exact", summary.get("spec_exact")) != "PASS":
         raise ValueError("separate golden sentinel did not pass")
-    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps=str(QUICK_CAP)).items():
+    for key, want in dict(source=source_kind, prompts="30", warmup_steps="0", decode_steps=str(decode_limit)).items():
         if summary[key] != want:
             raise ValueError(f"unexpected {key} in summary")
     for record in records.values():

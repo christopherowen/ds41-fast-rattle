@@ -64,6 +64,31 @@ class QuickTrace(unittest.TestCase):
             quick_report(groups)
         self.assertIn("case=all steps=1590 cold=0 entry_absent=0", output.getvalue())
 
+    def test_independent_boot_trace_matches_rust_inputs_and_excludes_sentinels(self):
+        from tp2_calibration import builtin_cases, builtin_groups, check_overlap
+        cases, digest = builtin_cases(128, 42)
+        self.assertEqual(digest, "41004d567c536db5")
+        self.assertEqual(builtin_cases(200, (1 << 64) - 1)[1], "c8be9808c43000c2")
+        text = "\n".join(self.lines).replace("a7d3f35e2a20a0c5", digest).replace("source=file", "source=synthetic")
+        for i, (source, name) in enumerate(zip(self.cases, cases)):
+            text = text.replace(source, name)
+            text = text.replace("rows=2 doorbell", "rows=128 doorbell", 1)
+            text = text.replace("prefill_len=2 ", "prefill_len=128 ", 1)
+        scored = {"held": ("code", [0, 42] * 24)}
+        with redirect_stdout(StringIO()):
+            groups, lengths = builtin_groups(self.frames, text.splitlines(), scored)
+        self.assertEqual(set(lengths.values()), {128})
+        self.assertEqual(list(groups), list(cases))
+        self.assertEqual(sum(map(len, groups.values())), 1590)
+        with self.assertRaisesRegex(ValueError, "input ID mismatch"):
+            builtin_groups(self.frames, text.splitlines(), scored, 43)
+        with self.assertRaisesRegex(ValueError, "source"):
+            builtin_groups(self.frames, text.replace("source=synthetic", "source=file").splitlines(), scored)
+        with self.assertRaisesRegex(ValueError, "24-token span"):
+            check_overlap(cases, {"held": ("prose", [9] + cases["sb30_prose_01"][1][3:27])})
+        with self.assertRaisesRegex(ValueError, "short prompt"):
+            check_overlap(cases, {"held": ("code", cases["sb30_code_00"][1][:10])})
+
     def test_trace_rejects_unmatched_log_or_truncated_sentinel(self):
         text = "\n".join(self.lines)
         for source, replacement in [
