@@ -100,7 +100,12 @@ impl DraftHead {
             &*stream.read(&codes, ..)?.of()?,
             &*stream.write(&mut coarse, ..)?.shared::<Draft5>()?,
         )?;
-        let packed = SevenBits::of(&device.get_now(&codes, ..)?);
+        let packed = {
+            let host_codes = device.get_now(&codes, ..)?;
+            // Free temporary int8/norm/bound buffers before allocating SevenBits (~166 MiB peak saving on TP2).
+            drop((codes, norms, bounds));
+            SevenBits::of(&host_codes)
+        };
         let it = Self {
             tiles: device.fixed("head.seven_tiles", &packed.tiles)?,
             low: device.fixed("head.seven_low", &packed.low)?,
@@ -109,9 +114,22 @@ impl DraftHead {
             scales: scales.promise_fixed(),
             coarse: coarse.promise_fixed(),
         };
-        // The codes go now, and other streams may read the rest.
+        // Other streams may now read the finished draft head buffers.
         device.settle()?;
         Ok(it)
+    }
+
+    /// Persistent device memory footprint (bytes) of this separate `DraftHead` (`Draft5` coarse +
+    /// `SevenBits` packed int8). On TP2 (`64_640` rows) this is `~251 MiB/rank` separate from
+    /// `weights.packed_head.coarse` + `weights.head` BF16; reclaiming it requires generalizing
+    /// `kernels/head/src/drafted.rs` beyond hardcoded `TOKENS = 32320` + BF16 refine.
+    pub fn memory_bytes(&self) -> usize {
+        self.scales.len() * size_of::<f32>()
+            + self.coarse.len() * size_of::<u64>()
+            + self.tiles.len() * size_of::<[u32; 2]>()
+            + self.low.len() * size_of::<u32>()
+            + self.seventh.len() * size_of::<u16>()
+            + self.patches.len() * size_of::<u16>()
     }
 }
 
@@ -209,5 +227,20 @@ mod tests {
             let bytes = lane(&packed, at / 32, at % 32).into_iter().flat_map(u32::to_le_bytes);
             assert_eq!(bytes.map(|byte| byte as i8).collect::<Vec<_>>(), codes, "lane {at}");
         }
+    }
+
+    #[test]
+    fn shared_g16_policy_gates_tp1_tp2_and_save_logits() {
+        let tp1 = SharedG16Policy::for_world(1, 129_280, false);
+        let tp2 = SharedG16Policy::for_world(2, 64_640, false);
+        let tp2_logits = SharedG16Policy::for_world(2, 64_640, true);
+        let tp4 = SharedG16Policy::for_world(4, 32_320, false);
+        assert!(tp1.enabled && tp1.refine_from_bf16 && tp1.can_launch(8));
+        assert!(tp2.enabled && tp2.refine_from_bf16 && tp2.can_launch(56) && !tp2.can_launch(57));
+        assert!(!tp2_logits.enabled && !tp2_logits.can_launch(1));
+        assert!(!tp4.enabled);
+        assert_eq!(SharedG16Policy::refine_cap(8), 128);
+        assert_eq!(SharedG16Policy::refine_cap(16), 96);
+        assert_eq!(SharedG16Policy::refine_cap(32), 64);
     }
 }
