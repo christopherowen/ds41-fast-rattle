@@ -42,6 +42,8 @@ ds41_common::programs! {
     publish_forecast = forecast::publish_forecast,
     score_and_gate = beside::score_and_gate,
     score_and_gate_early = beside::score_and_gate_early,
+    score_and_gate_1152 = beside::score_and_gate_1152,
+    score_and_gate_1152_early = beside::score_and_gate_1152_early,
     beside = beside::beside,
     tables = beside::tables,
     first_8 = burst::first_8,

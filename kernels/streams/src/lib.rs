@@ -58,6 +58,8 @@ ds41_common::programs! {
     floats_64_by_8 = dense::floats_64_by_8,
     sent_8 = dense::sent_8,
     sent_8_early = dense::sent_8_early,
+    sent_8_wide = dense::sent_8_wide,
+    sent_8_wide_early = dense::sent_8_wide_early,
     sent_16 = dense::sent_16,
     sent_16_early = dense::sent_16_early,
     sent_32 = dense::sent_32,
