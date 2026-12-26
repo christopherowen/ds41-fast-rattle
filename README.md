@@ -358,7 +358,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 77 of 77 | |
 | `share` | 32 of 32 | |
 | `forwards` | 44 of 44 | |
-| `drive` | 114 of 114 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else |
+| `drive` | 122 of 122 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 107 of 107 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |

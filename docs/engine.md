@@ -253,9 +253,18 @@ whose grammar has all of its text or can't go on, and says to the mover what sta
 the turn was so, it is so again after it, for the engine as it is then and for the mover after all of these orders. The same
 holds for `Books::tidy`, which clears up after requests that have ended.
 
+Between two turns the driver ends requests that nobody wants any more, lets others begin, wait and begin anew, and gives memory
+back. `Books::prepare` and `Books::make_room` are proved to keep all of this right (`Matches` in `drive/specs/Matches.antt`):
+if what is remembered of the slots is so, and `stage` agrees with the mover, then the orders that wait afterwards are ones that
+the mover may take, one after the other (`Told` in `begin/specs/Told.antt`), and after them what is remembered is so again. No
+slot that a request has is open then, other than that of a chunk that has stopped between two layers. `told-agrees` in
+`begin/lemmas/Told.antt` adds that `stage` still agrees with the mover after them.
+
+A request may only end while no other order waits, or `stage` would give the wrong length for its slot. `prepare` keeps to that,
+and its proof needs it (`agreed-again` in `drive/proofs/Preparing.antt`).
+
 Not proved: these theorems aren't joined to one about the whole time that the engine runs. That would need the `World` as a part
-of `Drive`. What is missing is that the driver keeps `Fits` between two turns: when requests get their slots, wait and begin
-anew.
+of `Drive`, and what it is while a turn is on its way.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

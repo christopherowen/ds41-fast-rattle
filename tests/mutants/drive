@@ -532,3 +532,40 @@ return masked.len() <= 1 };
         orders.append(&mut self.orders);
         self.orders = orders;
         self.blame(parts.as_slice(), answers.as_slice());
+----
+                    stopped = Some(rows[0].from);
+=>
+                    stopped = Some(rows[0].from / 2);
+----
+            if part.slot == slot {
+                let mut parts = Vec::new();
+=>
+            if part.slot != slot {
+                let mut parts = Vec::new();
+----
+                let known = stage.known(slot);
+=>
+                let known = stage.known(0);
+----
+        while self.orders.len() == 0 && tries > 0 {
+=>
+        while tries > 0 {
+----
+        if !self.pasts.past(slot).waits {
+=>
+        if !self.pasts.past(slot).waits && slot == 0 {
+----
+                    self.orders.append(&mut orders);
+                    self.forms.mask(id, &[], 0, &mut masks);
+=>
+                    orders.append(&mut self.orders);
+                    self.orders = orders;
+                    self.forms.mask(id, &[], 0, &mut masks);
+----
+                (None, Some(ways)) => ways,
+=>
+                (_, Some(ways)) => ways,
+----
+            let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
+=>
+            let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), 0);

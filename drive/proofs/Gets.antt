@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Gets ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.admit.specs.Memory use start_at
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start
 from Rattle.begin.specs use Begins, Begins_well, Is_clean, all_starts, first_orders, forget, left_over, new_slot, way_at

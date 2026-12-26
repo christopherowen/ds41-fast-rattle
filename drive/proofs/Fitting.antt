@@ -3,14 +3,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Fitting {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stops_some, all_bare, forget, left_over
+from Rattle.begin.specs use Closed, Fits, Is_clean, Stops_some, all_bare, forget, left_over
 from Rattle.begin.specs.Lemmas.Lists use append-nil
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, lets-then
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.specs.Fitting use Empties, Makes_right, Ran_as
+from Rattle.drive.specs.Fitting use Empties, Ran_as
 from Rattle.drive.specs.Split use Keeps_right, cut_by, joins
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Cut, Order

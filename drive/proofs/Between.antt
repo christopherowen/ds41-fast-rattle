@@ -2,9 +2,9 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Between ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use Evicted
-from Rattle.begin.specs use Closed, Fits, Lets_go, Placed, has_job, is_kept, is_used, past_at, widened
+from Rattle.begin.specs use Closed, Fits, Lets_go, Placed, has_job, is_kept, is_used, widened
 from Rattle.begin.specs.Agrees use Same_place
 from Rattle.begin.specs.Lemmas.Lists use beyond, either, not-none, same-some, take-long, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut
@@ -18,8 +18,8 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.specs.Fitting use Empties, Makes_right
 from Rattle.drive.specs.Matches use Counted, Matches, Says, Says_counted
 from Rattle.drive.types use books-Books as Books
-from Rattle.orders.types use Cut, Order
-from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, part_for, part_of, text_of
+from Rattle.orders.types use Order
+from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part, Want
 from Rattle.stage.specs use known_of
 from Rattle.stage.types use Known, Stage
@@ -27,11 +27,11 @@ from Rattle.step.types use Stepper
 from Rattle.weave.specs use begun_part, chunk, is_begun, part_from
 from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
-from native.Bool use eqb, ltb
-from native.List use drop, get_or, length, length-take_of_le, take
-from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from native.Bool use eqb
+from native.List use get_or, length, length-take_of_le, take
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Nothing at all
