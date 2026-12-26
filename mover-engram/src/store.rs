@@ -153,6 +153,8 @@ struct Work {
 #[derive(Default)]
 struct State {
     stops: bool,
+    /// Ahead reads only populate the row cache. With no slots, demand must read again.
+    can_prefetch: bool,
     /// How often the disk has answered.
     beats: u64,
     layers: [Work; 2],
@@ -416,6 +418,7 @@ impl Store {
             }
             state.layers[late].kept.take().unwrap_or(Ok(()))?;
         }
+        state.can_prefetch = room > 0;
         Ok(())
     }
 
@@ -459,8 +462,11 @@ impl Store {
             return Ok(());
         }
         let queue = usize::from(fours.len() > FEW as usize);
-        let fours: Arc<[Four]> = fours.into();
         let mut state = self.shared.lock();
+        if !state.can_prefetch {
+            return Ok(());
+        }
+        let fours: Arc<[Four]> = fours.into();
         for work in &mut state.layers {
             work.ahead[queue].push_back(Later { fours: fours.clone(), read: 0 });
             if work.ahead[queue].len() > WAITING[queue] {
@@ -545,12 +551,14 @@ impl Store {
         let first = first.filter(|&first| 0 < first && first <= tokens);
         let first = first.ok_or_else(|| Error("the first half has no tokens, or too many".into()))?;
         let pass = Pass { tokens, first, whole: !shared };
-        let shares = [self.places(false, fours)?, self.places(true, fours)?]
-            .map(|places| split(&places, &pass, self.me, self.ranks));
+        // Validate both tables before issuing a ticket. Start L1 before building
+        // L14's per-peer lists so the worker can already resolve its misses.
+        let places = [self.places(false, fours)?, self.places(true, fours)?];
         check!(self.passes.begin(tokens), "a prompt's pass begins, and the last one hasn't ended");
-        let mut late = [false, true].into_iter();
-        let layers =
-            shares.map(|(lists, share)| Share { ticket: self.read(late.next() == Some(true), lists), ..share });
+        let layers = [false, true].map(|late| {
+            let (lists, share) = split(&places[usize::from(late)], &pass, self.me, self.ranks);
+            Share { ticket: self.read(late, lists), ..share }
+        });
         self.prompt = Some(Prompt { fours: fours.to_vec(), pass, layers });
         Ok(())
     }

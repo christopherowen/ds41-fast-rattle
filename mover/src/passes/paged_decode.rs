@@ -777,8 +777,13 @@ impl PagedPrefill {
         };
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
-        resident.before_prefill(rows_count as u32, &halves, false)?;
-        resident.prefill_mark(on, 0, "start");
+        // Let cold L1 reads run during WS_LOAN reclaim and first-touch of the
+        // prefill banks, as in the paired encoder. Engram owns separate buffers.
+        let early_engram = world_size == 2 && rows_count >= 512 && engram.is_present();
+        if !early_engram {
+            resident.before_prefill(rows_count as u32, &halves, false)?;
+            resident.prefill_mark(on, 0, "start");
+        }
         // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
         // uses in-place `rt_mhc_p21b_128t_kernel` (`start_layer` / `between_halves` / `end_layer` /
         // `update_twice`) + 3-stage warp-specialized TMA `tiles::sum_kept`, reusing `rows.next` as
@@ -815,6 +820,13 @@ impl PagedPrefill {
                 (Form::Many, None)
             };
             engram.begin(on, take(&mut slots.fours), engram_form, engram_first)?;
+            if early_engram {
+                if let Err(error) = resident.before_prefill(rows_count as u32, &halves, false) {
+                    engram.end()?;
+                    return Err(error);
+                }
+                resident.prefill_mark(on, 0, "start");
+            }
         } else {
             slots.fours.clear();
         }
