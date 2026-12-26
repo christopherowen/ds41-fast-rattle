@@ -1717,6 +1717,60 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// Appends additional `cold_items` into `self.data` (`staging`) starting at `start_slot`
+    /// without disturbing existing slots `0..start_slot`, and updates `self.addresses` on `stream`.
+    /// Used by same-layer `2×16K` Layer-Major Prefill reuse when Chunk 1 activates a few cold
+    /// experts not already staged by Chunk 0 (`0.00 ms` when empty!).
+    pub(crate) fn append_cold_on_stream<'a>(
+        &mut self,
+        stream: &Stream,
+        start_slot: usize,
+        cold_items: impl Iterator<Item = (u32, &'a [u8])>,
+    ) -> Result<()> {
+        check!(self.ready, "cannot append_cold_on_stream on uninitialized staging MatrixSlots");
+        let capacity = self.data.len() / self.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        let mut words = self.host_addresses.clone();
+        let mut any = false;
+        for (offset, (id, data)) in cold_items.enumerate() {
+            check!(data.len() == self.bytes, "wrong matrix size for appended cold expert {id}");
+            let slot = start_slot + offset;
+            let (slice_ptr, at) = slot_slice_ptr(base, slot, self.bytes, capacity, id)?;
+            let place =
+                words.get_mut(id as usize).ok_or_else(|| crate::error::Error(format!("no expert {id}")))?;
+            *place = slice_ptr_to_words(slice_ptr);
+            let dst_view = stream.write(&mut self.data, at..at + self.bytes)?;
+            // SAFETY: caller keeps `data` alive until `upload_done` event completes on `stream`.
+            unsafe {
+                sys::cuMemcpyHtoDAsync_v2(
+                    dst_view.cu_deviceptr(),
+                    data.as_ptr().cast(),
+                    self.bytes,
+                    stream.raw(),
+                )
+            }
+            .result()
+            .during("MatrixSlots append cold async copy")?;
+            any = true;
+        }
+        if !any {
+            return Ok(());
+        }
+        let addr_view = stream.write(&mut self.addresses, 0..words.len())?;
+        self.host_addresses = words;
+        unsafe {
+            sys::cuMemcpyHtoDAsync_v2(
+                addr_view.cu_deviceptr(),
+                self.host_addresses.as_ptr().cast(),
+                self.host_addresses.len() * size_of::<[u64; 2]>(),
+                stream.raw(),
+            )
+        }
+        .result()
+        .during("MatrixSlots append cold addr async copy")?;
+        Ok(())
+    }
+
     pub(crate) fn put_merged_with_resident<'a>(
         &mut self,
         device: &Device,

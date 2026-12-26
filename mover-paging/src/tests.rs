@@ -670,9 +670,10 @@ fn multi_hop_prefetcher_fuses_router_and_two_hop_without_mutating_residency() {
     let mut p0 = MultiHopPrefetcher::new();
     let mut p1 = MultiHopPrefetcher::new();
 
-    // Pick guaranteed non-resident experts in layers 1 and 2.
+    // Pick guaranteed non-resident experts in layers 1, 2, and 3.
     let cold_l1: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(1).is_resident(e)).take(3).collect();
     let cold_l2: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(2).is_resident(e)).take(3).collect();
+    let cold_l3: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(3).is_resident(e)).take(3).collect();
     let mut active_l0 = [0u64; BITMAP_WORDS];
     active_l0[0] = 0b11_1111; // experts 0..6
     let mut active_l1 = [0u64; BITMAP_WORDS];
@@ -683,9 +684,14 @@ fn multi_hop_prefetcher_fuses_router_and_two_hop_without_mutating_residency() {
     for &e in &cold_l2 {
         active_l2[(e as usize) >> 6] |= 1u64 << ((e as usize) & 63);
     }
+    let mut active_l3 = [0u64; BITMAP_WORDS];
+    for &e in &cold_l3 {
+        active_l3[(e as usize) >> 6] |= 1u64 << ((e as usize) & 63);
+    }
 
-    // Train correlated L0 -> L1 -> L2 cold path over 64 tokens so both 1-hop and 2-hop earn precision.
+    // Train correlated L0 -> L1 -> L2 -> L3 cold path over 64 tokens so 1-hop, 2-hop, and 3-hop earn precision.
     let mut saw_hop2 = false;
+    let mut saw_hop3 = false;
     for _ in 0..64 {
         let plan0 = p0.on_request_fused(0, &active_l0, &[], &[cold_l1[0]], &res, 4);
         let plan1 = p1.on_request_fused(0, &active_l0, &[], &[cold_l1[0]], &res, 4);
@@ -696,13 +702,40 @@ fn multi_hop_prefetcher_fuses_router_and_two_hop_without_mutating_residency() {
             assert!(plan0.hop2.eids[..plan0.hop2.count].iter().all(|e| cold_l2.contains(e)));
             saw_hop2 = true;
         }
+        if plan0.hop3.count > 0 {
+            assert_eq!(plan0.hop3.layer, 3);
+            assert!(plan0.hop3.eids[..plan0.hop3.count].iter().all(|e| cold_l3.contains(e)));
+            saw_hop3 = true;
+        }
         p0.on_request_fused(1, &active_l1, &cold_l1, &[], &res, 4);
         p1.on_request_fused(1, &active_l1, &cold_l1, &[], &res, 4);
         p0.on_request_fused(2, &active_l2, &cold_l2, &[], &res, 4);
         p1.on_request_fused(2, &active_l2, &cold_l2, &[], &res, 4);
+        p0.on_request_fused(3, &active_l3, &cold_l3, &[], &res, 4);
+        p1.on_request_fused(3, &active_l3, &cold_l3, &[], &res, 4);
     }
     assert!(saw_hop2, "2-hop L0 -> L2 prefetcher should activate once precision gate is cleared");
+    assert!(saw_hop3, "3-hop L0 -> L3 prefetcher should activate once precision gate is cleared");
     assert_eq!(res.state_digest(), digest_before, "prefetching must NEVER mutate residency directory");
+
+    // Verify hop2/hop3 still learn & fire even when an intermediate all-hit hint (L1) is dropped!
+    let mut skipped = MultiHopPrefetcher::new();
+    let mut saw_skip_hop2 = false;
+    let mut saw_skip_hop3 = false;
+    for _ in 0..40 {
+        let plan = skipped.on_request_fused(0, &active_l0, &[], &[], &res, 4);
+        if plan.hop2.count > 0 {
+            saw_skip_hop2 = true;
+        }
+        if plan.hop3.count > 0 {
+            saw_skip_hop3 = true;
+        }
+        // Intentionally skip L1 (simulating overwritten 1-slot doorbell all-hit hint)!
+        skipped.on_request_fused(2, &active_l2, &cold_l2, &[], &res, 4);
+        skipped.on_request_fused(3, &active_l3, &cold_l3, &[], &res, 4);
+    }
+    assert!(saw_skip_hop2, "2-hop L0 -> L2 must learn even when L1 hint is skipped");
+    assert!(saw_skip_hop3, "3-hop L0 -> L3 must learn even when L1 hint is skipped");
 }
 
 #[test]

@@ -399,6 +399,7 @@ pub fn plan_router_lookahead_with<F: Fn(usize, u16) -> bool>(
 pub struct MultiHopPlan {
     pub hop1: LookaheadPlan,
     pub hop2: LookaheadPlan,
+    pub hop3: LookaheadPlan,
 }
 
 #[derive(Clone, Debug)]
@@ -407,13 +408,23 @@ pub struct MultiHopPrefetcher {
     edges_hop2: NextLayerEdges,
     hit_rate_hop2: [u32; NextLayerPredictor::CONFIDENCE_BINS],
     bin_samples_hop2: [u32; NextLayerPredictor::CONFIDENCE_BINS],
-    ring_prev: [Vec<u16>; 2],
-    ring_layers: [usize; 2],
+    edges_hop3: NextLayerEdges,
+    hit_rate_hop3: [u32; NextLayerPredictor::CONFIDENCE_BINS],
+    bin_samples_hop3: [u32; NextLayerPredictor::CONFIDENCE_BINS],
+    /// 4-slot layer-indexed observation ring (`layer & 3`) so `L -> L+2` and `L -> L+3` edges still
+    /// learn cleanly even when an intermediate all-hit doorbell mailbox hint is overwritten!
+    obs_prev: [Vec<u16>; 4],
+    obs_layer: [usize; 4],
     /// 2-slot parity ring (`target_layer & 1`) so L->L+2 guesses are never overwritten by L+1->L+3.
     guesses_hop2: [[Guess; LOOKAHEAD_MAX_EXPERTS]; 2],
     num_guesses_hop2: [usize; 2],
     guess_target_hop2: [usize; 2],
     stats_hop2: LookaheadStats,
+    /// 3-slot parity ring (`target_layer % 3`) so L->L+3 guesses are never overwritten by L+1->L+4 or L+2->L+5.
+    guesses_hop3: [[Guess; LOOKAHEAD_MAX_EXPERTS]; 3],
+    num_guesses_hop3: [usize; 3],
+    guess_target_hop3: [usize; 3],
+    stats_hop3: LookaheadStats,
 }
 
 impl Default for MultiHopPrefetcher {
@@ -429,12 +440,19 @@ impl MultiHopPrefetcher {
             edges_hop2: NextLayerEdges::new(),
             hit_rate_hop2: [NextLayerPredictor::INIT_HIT_RATE; NextLayerPredictor::CONFIDENCE_BINS],
             bin_samples_hop2: [0; NextLayerPredictor::CONFIDENCE_BINS],
-            ring_prev: [Vec::with_capacity(EXPERTS), Vec::with_capacity(EXPERTS)],
-            ring_layers: [LAYERS, LAYERS],
+            edges_hop3: NextLayerEdges::new(),
+            hit_rate_hop3: [NextLayerPredictor::INIT_HIT_RATE; NextLayerPredictor::CONFIDENCE_BINS],
+            bin_samples_hop3: [0; NextLayerPredictor::CONFIDENCE_BINS],
+            obs_prev: std::array::from_fn(|_| Vec::with_capacity(EXPERTS)),
+            obs_layer: [LAYERS; 4],
             guesses_hop2: [[Guess::default(); LOOKAHEAD_MAX_EXPERTS]; 2],
             num_guesses_hop2: [0, 0],
             guess_target_hop2: [LAYERS, LAYERS],
             stats_hop2: LookaheadStats::default(),
+            guesses_hop3: [[Guess::default(); LOOKAHEAD_MAX_EXPERTS]; 3],
+            num_guesses_hop3: [0, 0, 0],
+            guess_target_hop3: [LAYERS, LAYERS, LAYERS],
+            stats_hop3: LookaheadStats::default(),
         }
     }
 
@@ -446,8 +464,12 @@ impl MultiHopPrefetcher {
         self.stats_hop2
     }
 
+    pub const fn hop3_stats(&self) -> LookaheadStats {
+        self.stats_hop3
+    }
+
     /// Processes served layer `layer` (`active`, `cold`) and optional exact router/draft hints
-    /// for `layer + 1`, returning fused `hop1` (`layer + 1`) + `hop2` (`layer + 2`) plans.
+    /// for `layer + 1`, returning fused `hop1` (`L+1`) + `hop2` (`L+2`) + `hop3` (`L+3`) plans.
     pub fn on_request_fused(
         &mut self,
         layer: usize,
@@ -482,12 +504,13 @@ impl MultiHopPrefetcher {
             return out;
         }
         let budget = max_total.min(LOOKAHEAD_PLAN_CAPACITY);
-        let slot = layer & 1;
+        let slot2 = layer & 1;
+        let slot3 = layer % 3;
 
-        // Score & learn 2-hop edges when we observed `layer - 2` two requests ago.
-        if self.guess_target_hop2[slot] == layer {
-            for i in 0..self.num_guesses_hop2[slot] {
-                let g = self.guesses_hop2[slot][i];
+        // Score & learn 2-hop edges (`layer - 2 -> layer`), resilient to skipped `layer - 1` hints!
+        if self.guess_target_hop2[slot2] == layer {
+            for i in 0..self.num_guesses_hop2[slot2] {
+                let g = self.guesses_hop2[slot2][i];
                 let right = cold.contains(&g.eid);
                 let bin = NextLayerPredictor::bin_of(g.confidence);
                 let shift = if self.bin_samples_hop2[bin] < NextLayerPredictor::WARMUP_SAMPLES {
@@ -508,27 +531,60 @@ impl MultiHopPrefetcher {
                 self.stats_hop2.planned_right += u64::from(g.planned && right);
             }
         }
-        if self.ring_layers[0] + 2 == layer {
-            for &src in &self.ring_prev[0] {
-                self.edges_hop2.learn(self.ring_layers[0], src, active, cold);
+        if layer >= 2 {
+            let s2 = (layer - 2) & 3;
+            if self.obs_layer[s2] == layer - 2 {
+                for &src in &self.obs_prev[s2] {
+                    self.edges_hop2.learn(layer - 2, src, active, cold);
+                }
             }
         }
 
-        // Advance 2-slot active-expert history ring.
-        self.ring_layers[0] = self.ring_layers[1];
-        self.ring_prev.swap(0, 1);
-        self.ring_layers[1] = layer;
-        self.ring_prev[1].clear();
+        // Score & learn 3-hop edges (`layer - 3 -> layer`), resilient to skipped `layer - 2`/`layer - 1`!
+        if self.guess_target_hop3[slot3] == layer {
+            for i in 0..self.num_guesses_hop3[slot3] {
+                let g = self.guesses_hop3[slot3][i];
+                let right = cold.contains(&g.eid);
+                let bin = NextLayerPredictor::bin_of(g.confidence);
+                let shift = if self.bin_samples_hop3[bin] < NextLayerPredictor::WARMUP_SAMPLES {
+                    NextLayerPredictor::WARMUP_RATE_SHIFT
+                } else {
+                    NextLayerPredictor::RATE_SHIFT
+                };
+                self.bin_samples_hop3[bin] = self.bin_samples_hop3[bin].saturating_add(1);
+                let rate = &mut self.hit_rate_hop3[bin];
+                if right {
+                    *rate += (NextLayerPredictor::ONE - *rate) >> shift;
+                } else {
+                    *rate -= *rate >> shift;
+                }
+                self.stats_hop3.guesses += 1;
+                self.stats_hop3.guesses_right += u64::from(right);
+                self.stats_hop3.planned += u64::from(g.planned);
+                self.stats_hop3.planned_right += u64::from(g.planned && right);
+            }
+        }
+        if layer >= 3 {
+            let s3 = (layer - 3) & 3;
+            if self.obs_layer[s3] == layer - 3 {
+                for &src in &self.obs_prev[s3] {
+                    self.edges_hop3.learn(layer - 3, src, active, cold);
+                }
+            }
+        }
+
+        // Record current layer in 4-slot layer-indexed observation ring.
+        let obs_slot = layer & 3;
+        self.obs_layer[obs_slot] = layer;
+        self.obs_prev[obs_slot].clear();
         for e in 0..EXPERTS as u16 {
             if ((active[(e as usize) >> 6] >> ((e as usize) & 63)) & 1) != 0 {
-                self.ring_prev[1].push(e);
+                self.obs_prev[obs_slot].push(e);
             }
         }
 
-        // Priority 1: exact router / speculative-draft hints for L+1 (always non-resident, deduped).
+        // Exact router / speculative-draft hints + 1-hop statistical edges for L+1.
         let mut hop1 = plan_router_lookahead_with(layer + 1, router_hints_next, &is_resident, budget);
-
-        // Priority 2: learned 1-hop statistical edges for L+1 (fills remaining budget up to `budget`).
         let stat_hop1 = self.hop1.on_request_with(layer, active, cold, &is_resident, budget);
         for &eid in &stat_hop1.eids[..stat_hop1.count] {
             if hop1.count >= budget {
@@ -541,13 +597,14 @@ impl MultiHopPrefetcher {
         }
         out.hop1 = hop1;
 
-        // Priority 3: learned 2-hop `L -> L+2` lookahead for the deeper ~0.85 ms hide window.
-        self.num_guesses_hop2[slot] = 0;
-        self.guess_target_hop2[slot] = LAYERS;
-        let rem_budget = budget.saturating_sub(out.hop1.count).min(LOOKAHEAD_MAX_EXPERTS);
+        // Deep-runway 2-hop `L -> L+2` lookahead (~1.5 ms hide window): independent cap (`2.min(budget)`)
+        // so statistical `hop1` NEVER starves `hop2`!
+        let deep_cap = 2usize.min(budget).min(LOOKAHEAD_MAX_EXPERTS);
+        self.num_guesses_hop2[slot2] = 0;
+        self.guess_target_hop2[slot2] = LAYERS;
         if layer + 2 < LAYERS {
             let mut miss = [NextLayerPredictor::ONE; EXPERTS];
-            for &src in &self.ring_prev[1] {
+            for &src in &self.obs_prev[obs_slot] {
                 for &entry in self.edges_hop2.row(layer, src) {
                     if entry == NextLayerEdges::EMPTY {
                         continue;
@@ -562,29 +619,77 @@ impl MultiHopPrefetcher {
                 if confidence == 0 || is_resident(layer + 2, e) {
                     continue;
                 }
-                let mut pos = self.num_guesses_hop2[slot];
-                while pos > 0 && self.guesses_hop2[slot][pos - 1].confidence < confidence {
+                let mut pos = self.num_guesses_hop2[slot2];
+                while pos > 0 && self.guesses_hop2[slot2][pos - 1].confidence < confidence {
                     pos -= 1;
                 }
                 if pos >= LOOKAHEAD_MAX_EXPERTS {
                     continue;
                 }
-                self.num_guesses_hop2[slot] = (self.num_guesses_hop2[slot] + 1).min(LOOKAHEAD_MAX_EXPERTS);
-                for k in (pos + 1..self.num_guesses_hop2[slot]).rev() {
-                    self.guesses_hop2[slot][k] = self.guesses_hop2[slot][k - 1];
+                self.num_guesses_hop2[slot2] = (self.num_guesses_hop2[slot2] + 1).min(LOOKAHEAD_MAX_EXPERTS);
+                for k in (pos + 1..self.num_guesses_hop2[slot2]).rev() {
+                    self.guesses_hop2[slot2][k] = self.guesses_hop2[slot2][k - 1];
                 }
-                self.guesses_hop2[slot][pos] = Guess { eid: e, confidence, planned: false };
+                self.guesses_hop2[slot2][pos] = Guess { eid: e, confidence, planned: false };
             }
-            self.guess_target_hop2[slot] = layer + 2;
+            self.guess_target_hop2[slot2] = layer + 2;
             out.hop2.layer = layer + 2;
-            for i in 0..self.num_guesses_hop2[slot] {
-                let g = &mut self.guesses_hop2[slot][i];
+            for i in 0..self.num_guesses_hop2[slot2] {
+                let g = &mut self.guesses_hop2[slot2][i];
                 let bin = NextLayerPredictor::bin_of(g.confidence);
                 let rate = NextLayerPredictor::effective_hit_rate(&self.hit_rate_hop2, &self.bin_samples_hop2, bin);
-                g.planned = out.hop2.count < rem_budget && rate >= NextLayerPredictor::MIN_PRECISION;
+                g.planned = out.hop2.count < deep_cap && rate >= NextLayerPredictor::MIN_PRECISION;
                 if g.planned {
                     out.hop2.eids[out.hop2.count] = g.eid;
                     out.hop2.count += 1;
+                }
+            }
+        }
+
+        // Deep-runway 3-hop `L -> L+3` lookahead (~2.2 ms hide window): completes 100% before `L+3`
+        // even when `L+1` and `L+2` are both all-hit!
+        self.num_guesses_hop3[slot3] = 0;
+        self.guess_target_hop3[slot3] = LAYERS;
+        if layer + 3 < LAYERS {
+            let mut miss = [NextLayerPredictor::ONE; EXPERTS];
+            for &src in &self.obs_prev[obs_slot] {
+                for &entry in self.edges_hop3.row(layer, src) {
+                    if entry == NextLayerEdges::EMPTY {
+                        continue;
+                    }
+                    let target = NextLayerEdges::eid_of(entry) as usize;
+                    let w = NextLayerEdges::weight_of(entry);
+                    miss[target] = ((u64::from(miss[target]) * u64::from(128 - w)) >> 7) as u32;
+                }
+            }
+            for e in 0..EXPERTS as u16 {
+                let confidence = NextLayerPredictor::ONE - miss[e as usize];
+                if confidence == 0 || is_resident(layer + 3, e) {
+                    continue;
+                }
+                let mut pos = self.num_guesses_hop3[slot3];
+                while pos > 0 && self.guesses_hop3[slot3][pos - 1].confidence < confidence {
+                    pos -= 1;
+                }
+                if pos >= LOOKAHEAD_MAX_EXPERTS {
+                    continue;
+                }
+                self.num_guesses_hop3[slot3] = (self.num_guesses_hop3[slot3] + 1).min(LOOKAHEAD_MAX_EXPERTS);
+                for k in (pos + 1..self.num_guesses_hop3[slot3]).rev() {
+                    self.guesses_hop3[slot3][k] = self.guesses_hop3[slot3][k - 1];
+                }
+                self.guesses_hop3[slot3][pos] = Guess { eid: e, confidence, planned: false };
+            }
+            self.guess_target_hop3[slot3] = layer + 3;
+            out.hop3.layer = layer + 3;
+            for i in 0..self.num_guesses_hop3[slot3] {
+                let g = &mut self.guesses_hop3[slot3][i];
+                let bin = NextLayerPredictor::bin_of(g.confidence);
+                let rate = NextLayerPredictor::effective_hit_rate(&self.hit_rate_hop3, &self.bin_samples_hop3, bin);
+                g.planned = out.hop3.count < deep_cap && rate >= NextLayerPredictor::MIN_PRECISION;
+                if g.planned {
+                    out.hop3.eids[out.hop3.count] = g.eid;
+                    out.hop3.count += 1;
                 }
             }
         }
