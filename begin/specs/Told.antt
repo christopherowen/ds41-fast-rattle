@@ -6,18 +6,19 @@ from Rattle.admit.types use memory-Start as Start
 from Rattle.begin.specs.Mover use May, World, admitted, does
 from Rattle.begin.specs.Runs use Cut_well, shorter
 from Rattle.orders.types use Cut, Order, Sampling
+from Rattle.stage.specs use all_below
 from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.Bool use true
 from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
 
--- These change nothing that `World` has. Whether the mover takes them, `stage` says.
+-- These change nothing that `World` has.
 abbrev pub Neutral : Order → Type 0
 Neutral (Order.Map _) = ⊤
 Neutral (Order.Unmap _) = ⊤
 Neutral Order.Warm = ⊤
 Neutral (Order.Draft _ _) = ⊤
-Neutral (Order.Choose _) = ⊤
-Neutral Order.Experts = ⊤
-Neutral (Order.Follow _ _ _) = ⊤
 Neutral (Order.Look _ _ _ _) = ⊤
 Neutral (Order.Place _ _ _) = ⊤
 Neutral (Order.Discard _) = ⊤
@@ -35,7 +36,8 @@ pub data Told : List Order → (before after : World) → Type 0 where
   obeyed : {rest : List Order} {before after : World} (order : Order) → May order before → Told rest (does order before) after
       → Told (order ∷ rest) before after
   -- A mask is for the next choice, and for nothing after it.
-  masked : {rest : List Order} {before after : World} (rows words : List ℕ) (slots : List Sampling) → Told rest before after
+  masked : {rest : List Order} {before after : World} (rows words : List ℕ) (slots : List Sampling)
+      → May (Order.Choose slots) before → all_below (length slots) rows ≡ true → Told rest before after
       → Told (Order.Mask rows words ∷ Order.Choose slots ∷ rest) before after
   shortened : {rest : List Order} {before after : World} (cuts : List Cut) → Cut_well cuts before
       → Told rest (shorter cuts before) after → Told (Order.Shorten cuts ∷ rest) before after

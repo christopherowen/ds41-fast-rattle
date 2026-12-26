@@ -33,6 +33,7 @@ pub mod Spare
 pub mod Split
 pub mod Stepping
 pub mod Stopped
+pub mod Taking
 pub mod Telling
 pub mod Turned
 pub mod Turning

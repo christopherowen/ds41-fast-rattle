@@ -2,19 +2,21 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Agrees use Agrees
-from Rattle.begin.specs.Lemmas.Agrees use one-taken, used-agrees
+from Rattle.begin.specs.Lemmas.Agrees use choose-taken, one-taken, used-agrees
 from Rattle.begin.specs.Lemmas.Runs use cuts-agree, first-step, if-some
 from Rattle.begin.specs.Lemmas.Told use gets-agrees, neutral-agrees, told-both, told-none
 from Rattle.begin.specs.Mover use May, World, admitted, does
 from Rattle.begin.specs.Runs use shorter
-from Rattle.begin.specs.Settled use Leads, No_map, Plain, Settled
-from Rattle.begin.specs.Told use Told
+from Rattle.begin.specs.Settled use All_get_out, Leads, No_map, Gets_out, Plain, Settled
+from Rattle.begin.specs.Told use Neutral, Told
+from Rattle.orders.specs use Not_memory
 from Rattle.orders.types use Order
 from Rattle.stage.specs use all_below, each, give, may_choose, used
 from Rattle.stage.types use Stage
 from native.List use length
 from std.Bool use ◌&&◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -28,6 +30,7 @@ settled-from {Good} {stage} {orders} plain = record {
   rest = orders;
   are = refl;
   no_map = _;
+  get_out = _;
   then = λ _ is. subst (λ stage. Plain Good stage orders) (same-stage is) plain;
 }
 
@@ -51,6 +54,7 @@ settled-more more leads settled = record {
   rest = settled.rest ++ more;
   are = ap (◌++ more) settled.are ∙ append_assoc settled.first settled.rest more;
   no_map = settled.no_map;
+  get_out = settled.get_out;
   then = λ next taken.
     let (now, agrees, middle, told, good) = settled.then next taken in
     let (last, later, better) = leads middle good in
@@ -60,20 +64,21 @@ settled-more more leads settled = record {
 pub settled-as : {Good Better : World → Type 0} {stage : Stage} {orders : List Order} → ((world : World) → Good world → Better world)
     → Settled Good stage orders → Settled Better stage orders
 settled-as better settled = record {
-  first = settled.first; rest = settled.rest; are = settled.are; no_map = settled.no_map;
+  first = settled.first; rest = settled.rest; are = settled.are; no_map = settled.no_map; get_out = settled.get_out;
   then = λ next taken.
     let (now, agrees, last, told, good) = settled.then next taken in
     (now, agrees, last, told, better last good);
 }
 
 -- This order changes nothing in `stage`, so it may go before all others.
-pub settled-before : {Good : World → Type 0} {stage : Stage} {orders : List Order} (order : Order) → No_map [ order ]
+pub settled-before : {Good : World → Type 0} {stage : Stage} {orders : List Order} (order : Order) → No_map [ order ] → Gets_out order stage
     → ((next : Stage) → give order stage ≡ some next → next ≡ stage) → Settled Good stage orders → Settled Good stage (order ∷ orders)
-settled-before {Good} {stage} order no_map same settled = record {
+settled-before {Good} {stage} order no_map out same settled = record {
   first = order ∷ settled.first;
   rest = settled.rest;
   are = ap (order ∷◌) settled.are;
   no_map = both order settled.first no_map settled.no_map;
+  get_out = (out, λ next given. subst (All_get_out settled.first) (sym (same next given)) settled.get_out);
   then = λ next taken.
     let (middle, given, others) = first-step give order settled.first stage next taken in
     settled.then next (subst (λ stage. each give settled.first (some stage) ≡ some next) (same middle given) others);
@@ -98,7 +103,7 @@ told-first {Good} {last = last} {stage = stage} {next = next} order rest (Told.o
     subst (Settled Good next) others
       (settled-from (_, subst (Agrees _) (same-stage (sym same ∙ ap (λ order. give order stage) is ∙ given)) now, last, later, good))
 told-first {Good} {now = now} {last = last} {stage = stage} {next = next} order rest
-    (Told.masked {rest = more} rows words slots later) good are agrees given =
+    (Told.masked {rest = more} rows words slots may below later) good are agrees given =
     let (is, others) : (Order.Mask rows words ≡ order) × (Order.Choose slots ∷ more ≡ rest) = grind only are in
     let ready : Stage = record (used stage) { masked = rows } in
     let has : ready ≡ next = same-stage (ap (λ order. give order stage) is ∙ given) in
@@ -107,6 +112,7 @@ told-first {Good} {now = now} {last = last} {stage = stage} {next = next} order 
       rest = more;
       are = refl;
       no_map = _;
+      get_out = (inr (choose-taken slots rows {world = now} {stage = stage} may below agrees), λ _ _. tt);
       then = λ after chosen.
         let (then, given, done) = first-step give (Order.Choose slots) [] ready after chosen in
         let (_, made) = if-some (may_choose ready slots && all_below (length slots) rows) given in
@@ -125,24 +131,25 @@ told-first {Good} {now = now} {stage = stage} {next = next} order rest (Told.get
 pub settled-tells : {Good : World → Type 0} {stage next : Stage} (order : Order) (rest : List Order)
     → Settled Good stage (order ∷ rest) → give order stage ≡ some next → Settled Good next rest
 settled-tells {Good} {stage} {next} order rest settled given =
-    on settled.first settled.rest settled.are settled.no_map settled.then
+    on settled.first settled.rest settled.are settled.no_map settled.get_out settled.then
   where
     without : (one : Order) (more : List Order) → No_map (one ∷ more) → No_map more
     without (Order.Map _) _ never = absurd never
     without _ _ none = none
 
-    on : (first others : List Order) → order ∷ rest ≡ first ++ others → No_map first
+    on : (first others : List Order) → order ∷ rest ≡ first ++ others → No_map first → All_get_out first stage
         → ((next : Stage) → each give first (some stage) ≡ some next → Plain Good next others) → Settled Good next rest
-    on [] others are _ then =
+    on [] others are _ _ then =
         let (_, agrees, last, told, good) = then stage refl in
         told-first {Good = Good} order rest told good (sym are) agrees given
-    on (one ∷ more) others are none then =
+    on (one ∷ more) others are none (_, later) then =
         let (is, same) : (order ≡ one) × (rest ≡ more ++ others) = grind only are in
         record {
           first = more;
           rest = others;
           are = same;
           no_map = without one more none;
+          get_out = later next (ap (λ order. give order stage) (sym is) ∙ given);
           then = λ after taken.
             then after (ap (each give more) (ap (λ order. give order stage) (sym is) ∙ given) ∙ taken);
         }
@@ -158,7 +165,7 @@ map-first {last = last} slabs rest (Told.neutral {rest = more} {before = now} on
 map-first {now = now} slabs rest (Told.obeyed one may _) _ are _ _ =
     let is : one ≡ Order.Map slabs = grind only are in
     absurd (subst (λ order. May order now) is may)
-map-first slabs rest (Told.masked _ _ _ _) _ never _ _ = absurd (grind only never)
+map-first slabs rest (Told.masked _ _ _ _ _ _) _ never _ _ = absurd (grind only never)
 map-first slabs rest (Told.shortened _ _ _) _ never _ _ = absurd (grind only never)
 map-first {Good} {now = now} {stage = stage} {next = next} slabs rest (Told.gets start slot salt later) good are agrees given =
     map-first {Good = Good} {now = admitted start slot salt now} {stage = stage} {next = next} slabs rest later good are
@@ -180,16 +187,80 @@ settled-map {Good} {stage} {next} slabs rest settled given =
         absurd (subst (λ one. No_map (one ∷ more)) is none)
 
 -- This order only has `stage` forget its drafts, and nothing else waits.
-pub settled-uses : {Good : World → Type 0} {stage : Stage} {now : World} (order : Order) → No_map [ order ]
+pub settled-uses : {Good : World → Type 0} {stage : Stage} {now : World} (order : Order) → No_map [ order ] → Gets_out order stage
     → ((next : Stage) → give order stage ≡ some next → next ≡ used stage) → Agrees now stage → Good now
     → Settled Good stage [ order ]
-settled-uses {Good} {stage} {now} order no_map uses agrees good = record {
+settled-uses {Good} {stage} {now} order no_map out uses agrees good = record {
   first = [ order ];
   rest = [];
   are = refl;
   no_map = no_map;
+  get_out = (out, λ _ _. tt);
   then = λ next taken.
     let (middle, given, done) = first-step give order [] stage next taken in
     let same : used stage ≡ next = sym (uses middle given) ∙ same-stage done in
     (now, subst (Agrees now) same (used-agrees agrees), now, Told.nothing_more, good);
 }
+
+-- ## `stage` takes the next order
+
+told-out : {orders : List Order} {now last : World} {stage : Stage} (order : Order) (rest : List Order)
+    → Told orders now last → orders ≡ order ∷ rest → Agrees now stage → Not_memory order → Gets_out order stage
+told-out order rest Told.nothing_more never _ _ = absurd (grind only never)
+told-out {stage = stage} order rest (Told.neutral {rest = more} one same later) are agrees plain =
+    let (is, _) : (one ≡ order) × (more ≡ rest) = grind only are in
+    subst (λ order. Gets_out order stage) is (always one same (subst Not_memory (sym is) plain))
+  where
+    always : (one : Order) → Neutral one → Not_memory one → Gets_out one stage
+    always Order.Warm _ _ = inr (_, refl)
+    always (Order.Look _ _ _ _) _ _ = inl tt
+    always (Order.Discard _) _ _ = inl tt
+    always (Order.Draft _ _) _ _ = inl tt
+    always (Order.Place _ _ _) _ _ = inl tt
+    always (Order.Map _) _ never = absurd never
+    always (Order.Unmap _) _ never = absurd never
+    always (Order.Load _ _ _ _ _ _) never _ = absurd never
+    always (Order.Run _ _ _) never _ = absurd never
+    always (Order.RunScored _ _ _) never _ = absurd never
+    always (Order.Shorten _) never _ = absurd never
+    always (Order.Fork _ _ _) never _ = absurd never
+    always (Order.Join _ _ _) never _ = absurd never
+    always (Order.Keep _ _ _) never _ = absurd never
+    always (Order.Restore _ _ _) never _ = absurd never
+    always (Order.Forget _) never _ = absurd never
+    always (Order.Reset _) never _ = absurd never
+    always (Order.Replay _ _ _) never _ = absurd never
+    always (Order.Choose _) never _ = absurd never
+    always (Order.Ahead _ _ _) never _ = absurd never
+    always Order.Stop never _ = absurd never
+    always Order.Experts never _ = absurd never
+    always (Order.Follow _ _ _) never _ = absurd never
+    always (Order.Mask _ _) never _ = absurd never
+    always (Order.Row _) never _ = absurd never
+told-out {stage = stage} order rest (Told.obeyed {rest = more} one may later) are agrees _ =
+    let (is, _) : (one ≡ order) × (more ≡ rest) = grind only are in
+    let (next, given, _) = one-taken one {stage = stage} may agrees in
+    subst (λ order. Gets_out order stage) is (inr (next, given))
+told-out {stage = stage} order rest (Told.masked {rest = more} rows words slots _ _ later) are _ _ =
+    let (is, _) : (Order.Mask rows words ≡ order) × (Order.Choose slots ∷ more ≡ rest) = grind only are in
+    subst (λ order. Gets_out order stage) is (inr (_, refl))
+told-out {stage = stage} order rest (Told.shortened {rest = more} cuts _ later) are _ _ =
+    let (is, _) : (Order.Shorten cuts ≡ order) × (more ≡ rest) = grind only are in
+    subst (λ order. Gets_out order stage) is (inl tt)
+told-out {now = now} {stage = stage} order rest (Told.gets start slot salt later) are agrees plain =
+    told-out {now = admitted start slot salt now} {stage = stage} order rest later are
+      (gets-agrees start slot salt {world = now} {stage = stage} agrees) plain
+
+-- The one for memory is `drive`'s to prove.
+pub settled-out : {Good : World → Type 0} {stage : Stage} (order : Order) (rest : List Order)
+    → Settled Good stage (order ∷ rest) → Not_memory order → Gets_out order stage
+settled-out {Good} {stage} order rest settled plain =
+    on settled.first settled.rest settled.are settled.get_out settled.then
+  where
+    on : (first others : List Order) → order ∷ rest ≡ first ++ others → All_get_out first stage
+        → ((next : Stage) → each give first (some stage) ≡ some next → Plain Good next others) → Gets_out order stage
+    on [] others are _ then =
+        let (_, agrees, _, told, _) = then stage refl in told-out order rest told (sym are) agrees plain
+    on (one ∷ more) others are (out, _) _ =
+        let (is, _) : (order ≡ one) × (rest ≡ more ++ others) = grind only are in
+        subst (λ order. Gets_out order stage) (sym is) out

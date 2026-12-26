@@ -189,6 +189,7 @@ impl-Drive-new-invariant_of-result it =
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
       memory = it.open.ensures.slabs it.new-stage.result.mapped
           (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
+      taken = (tt, tt);
     }
 
 pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal

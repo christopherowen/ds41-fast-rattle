@@ -282,8 +282,10 @@ once had a message for the other case, that requests were left and nothing could
 What it doesn't say:
 
 - That the driver never stops with an error. Two are left. If `stage` doesn't take an order, the engine ends, and the theorem is
-  about the orders that it takes. It takes all that are for memory (see "The memory of the pages"). For the others it is
-  proved only in part. If the mover's answer doesn't fit its order, the engine ends too.
+  about the orders that it takes. It always takes all that are for memory (see "The memory of the pages"), for checkpoints
+  and for prompts that begin or go on, the masks, the choice of a first token, and the question for the experts (`ensures takes`
+  of `tell`). For the others that isn't proved yet, and `Unsure` in `begin/specs/Settled.antt` has their list. For a `Run` it isn't
+  either. If the mover's answer doesn't fit its order, the engine ends as well.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |

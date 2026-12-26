@@ -10,8 +10,7 @@ from Rattle.begin.specs.Mover use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order, Sampling
 from Rattle.stage.specs use
-    ahead, all_below, each, forget, fresh, give, has_all, has_point, in_fork, is_half, is_whole, keep, known_of, lesser, many,
-    may_choose, is_shared, point_of, put, ran_of, replay, reset, restore_point, used, without
+    ahead, all_below, each, forget, fresh, give, has_all, has_point, if_so, in_fork, is_half, is_shared, is_whole, keep, known_of, lesser, many, may_choose, point_of, put, ran_of, replay, reset, restore_point, used, without
 from Rattle.stage.specs use start as start_stage
 from Rattle.stage.types use Half, Known, Point, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -565,7 +564,7 @@ mod _ {slot from_ : ℕ} {tokens : List ℕ} {world : World} {stage : Stage}
         ∙ ap (λ test. cond test (some (put slot (record now_known { last = lesser 16 ran }) stage)) none) test_three
         ∙ is, now)
 
-may-choose : (slots : List Sampling) {world : World} {stage : Stage} → All_ready slots world → Agrees world stage
+pub may-choose : (slots : List Sampling) {world : World} {stage : Stage} → All_ready slots world → Agrees world stage
     → may_choose stage slots ≡ true
 may-choose [] _ _ = refl
 may-choose (one ∷ rest) {world} {stage} ((whole, tokens, has, count, ready), others) agrees =
@@ -612,6 +611,19 @@ one-taken (Order.Place _ _ _) never _ = absurd never
 one-taken (Order.Discard _) never _ = absurd never
 one-taken (Order.Mask _ _) never _ = absurd never
 one-taken (Order.Row _) never _ = absurd never
+
+-- `may_choose` doesn't look at the masks.
+pub choose-taken : (slots : List Sampling) (rows : List ℕ) {world : World} {stage : Stage} → All_ready slots world
+    → all_below (length slots) rows ≡ true → Agrees world stage
+    → (next : Stage) × (give (Order.Choose slots) (record (used stage) { masked = rows }) ≡ some next)
+choose-taken slots rows {world} {stage} ready below agrees =
+    let ready_now : Stage = record (used stage) { masked = rows } in
+    (used ready_now, ap (λ test. if_so test (used ready_now)) (conj (as-before slots ∙ may-choose slots ready agrees) below))
+  where
+    as-before : (slots : List Sampling) → may_choose (record (used stage) { masked = rows }) slots ≡ may_choose stage slots
+    as-before [] = refl
+    as-before (one ∷ rest) = ap (λ others. (is_whole stage one.slot && ((has_all (known_of stage one.slot) && (known_of stage one.slot).end)
+      && eqb (one.position + 1) (known_of stage one.slot).length)) && others) (as-before rest)
 
 -- All slots are fresh at the start, and `known_of` says the same of a slot that isn't there.
 all-fresh : (count slot : ℕ) → get_or (many count fresh) slot fresh ≡ fresh

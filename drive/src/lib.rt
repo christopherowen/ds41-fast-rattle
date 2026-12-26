@@ -10,15 +10,17 @@
 #![total(derives)]
 
 ghost { from Rattle.begin.specs.Agrees use Agrees };
+ghost { from Rattle.begin.specs.Settled use Gets_out, Unsure };
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Memory use Slabs_so, Waits_so, mapped_in };
 ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
+ghost { from Rattle.drive.specs.Taken use Can_ask, Taken_so };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
-ghost { from Rattle.orders.specs use Not_memory, kind, may_end };
+ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -140,6 +142,7 @@ pub struct Drive {
     ghost steps: { Steps doing sent stage held books.orders books.pasts },
     ghost more: { Has_more doing },
     ghost memory: { Slabs_so doing sent stage held books },
+    ghost taken: { Taken_so doing sent stage held },
 }
 
 impl Drive {
@@ -542,6 +545,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     ensures means { Means result }
     requires steps { Steps doing Sent.Nothing stage (some order) books.orders books.pasts }
     requires memory { Slabs_so doing Sent.Nothing stage (some order) books }
+    requires taken { Gets_out order stage × Can_ask doing stage }
     ensures sent { Comes_sent result }
 {
     Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
@@ -578,7 +582,7 @@ fn words_of(drive: &Drive) -> usize
     }
 }
 
-/// The mover gets the held order. Nothing if it wouldn't take it, which is never so for an order for memory.
+/// The mover gets the held order. Nothing if it wouldn't take it, which is never so but for those that are `Unsure`.
 #[total]
 fn tell(drive: Drive) -> Option<(Drive, Order)>
     ensures given {
@@ -594,7 +598,7 @@ fn tell(drive: Drive) -> Option<(Drive, Order)>
         (after : _) (order : _) → result ≡ Some (after, order)
         → after.sent ≡ awaited_by order
     }
-    ensures takes { (order : _) → result ≡ None → drive.held ≡ Some order → Not_memory order }
+    ensures takes { (order : _) → result ≡ None → drive.held ≡ Some order → Unsure order }
 {
     let Drive { books, doing, stage, shown, sent: _, held } = drive;
     let order = held?;
@@ -622,6 +626,7 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
     requires { May_go row }
     requires steps { Steps drive.doing sent drive.stage drive.held drive.books.orders drive.books.pasts }
     requires memory { Slabs_so drive.doing sent drive.stage drive.held drive.books }
+    requires taken { Taken_so drive.doing sent drive.stage drive.held }
     ensures goes { (after : _) (order : _) → result ≡ Next.Order after order → Goes row order }
     ensures same {
         (after : _) (order : _) → result ≡ Next.Order after order → (after.stage ≡ drive.stage) × (after.shown ≡ drive.shown)

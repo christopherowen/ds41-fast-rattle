@@ -24,7 +24,7 @@ ghost {
         saves_more, slot_in, spoiled_of, start_of, stays, still_full, way_at, way_end, whole_for, widened
 };
 ghost { from Rattle.begin.specs.Faults use Sources, Traced, Untouched, allowed, began, gets, marked, origin_at };
-ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, World, after };
+ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, Whole_slot, World, after };
 ghost { from Rattle.begin.specs.Shown use Limited, Shown_well, Stays };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.admit.specs.Crowd use All_go, Crowd, Enough, place_of };
@@ -269,6 +269,7 @@ impl Pasts {
             → (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
             → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
                 × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
+                × Whole_slot it.slot (after it.orders world) × ((after it.orders world).ready it.slot ≡ true)
         }
         ensures plain { (it : _) → result ≡ Some it → No_memory it.orders }
     {

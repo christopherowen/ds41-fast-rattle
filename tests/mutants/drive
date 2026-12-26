@@ -636,3 +636,15 @@ number(backing.mapped.len()).saturating_add(1)
                 let order = Order::Unmap { slabs: books.refused(us) };
 =>
                 let order = Order::Map { slabs: books.refused(us) };
+----
+slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+=>
+slots.push(Sampling { slot, position: prompt, sample: one.request.sample });
+----
+                    self.forms.mask(id, &[], 0, &mut masks);
+=>
+                    self.forms.mask(id, &[], 1, &mut masks);
+----
+    if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
+=>
+    if books.wants_experts(run.engine(), run.parts()) {

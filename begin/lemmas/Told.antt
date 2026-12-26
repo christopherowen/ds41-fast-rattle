@@ -11,7 +11,7 @@ from Rattle.begin.specs.Runs use one_cut, shorter
 from Rattle.begin.specs.Told use All_neutral, Neutral, Told
 from Rattle.orders.types use Cut, Order, Sampling
 from Rattle.stage.specs use
-    all_below, draft, drafts_of, each, give, if_so, is_whole, map_one, may_choose, may_draft, may_follow, unmap_one, used
+    all_below, draft, drafts_of, each, give, if_so, is_whole, map_one, may_choose, may_draft, unmap_one, used
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
@@ -27,7 +27,7 @@ pub told-both : {first second : List Order} {before middle after : World} → To
 told-both Told.nothing_more later = later
 told-both (Told.neutral order is rest) later = Told.neutral order is (told-both rest later)
 told-both (Told.obeyed order may rest) later = Told.obeyed order may (told-both rest later)
-told-both (Told.masked rows words slots rest) later = Told.masked rows words slots (told-both rest later)
+told-both (Told.masked rows words slots may fits rest) later = Told.masked rows words slots may fits (told-both rest later)
 told-both (Told.shortened cuts well rest) later = Told.shortened cuts well (told-both rest later)
 told-both (Told.gets start slot salt rest) later = Told.gets start slot salt (told-both rest later)
 
@@ -36,7 +36,7 @@ pub told-none : {orders : List Order} {before after : World} → Told orders bef
 told-none Told.nothing_more _ = refl
 told-none (Told.neutral _ _ _) never = absurd (grind only never)
 told-none (Told.obeyed _ _ _) never = absurd (grind only never)
-told-none (Told.masked _ _ _ _) never = absurd (grind only never)
+told-none (Told.masked _ _ _ _ _ _) never = absurd (grind only never)
 told-none (Told.shortened _ _ _) never = absurd (grind only never)
 told-none (Told.gets _ _ _ _) never = absurd (grind only never)
 
@@ -68,7 +68,7 @@ pub told-shut : {orders : List Order} {before after : World} (slot : ℕ) → To
 told-shut _ Told.nothing_more shut = shut
 told-shut slot (Told.neutral _ _ rest) shut = told-shut slot rest shut
 told-shut {before = before} slot (Told.obeyed order _ rest) shut = told-shut slot rest (one-shut order before slot shut)
-told-shut slot (Told.masked _ _ _ rest) shut = told-shut slot rest shut
+told-shut slot (Told.masked _ _ _ _ _ rest) shut = told-shut slot rest shut
 told-shut {before = before} slot (Told.shortened cuts _ rest) shut = told-shut slot rest (cuts-shut cuts before slot shut)
 told-shut {before = before} slot (Told.gets start own salt rest) shut =
     told-shut slot rest (gets-shut start own salt slot before shut)
@@ -122,13 +122,6 @@ neutral-agrees (Order.Draft count slots) {world} {stage} _ is agrees =
     subst (Agrees world) made
       (beside-agrees stage.mapped (drafts_of count (length slots)) stage.routed {world = world} {stage = used stage}
         (used-agrees agrees))
-neutral-agrees (Order.Choose slots) {stage = stage} _ is agrees =
-    let (_, made) = if-some (may_choose stage slots && all_below (length slots) stage.masked) is in
-    subst (Agrees _) made (used-agrees agrees)
-neutral-agrees Order.Experts {stage = stage} _ is agrees =
-    let (_, made) = if-some (ltb 0 stage.routed) is in subst (Agrees _) made agrees
-neutral-agrees (Order.Follow before _ wanted) {stage = stage} _ is agrees =
-    let (_, made) = if-some (may_follow stage before wanted) is in subst (Agrees _) made agrees
 neutral-agrees (Order.Look _ _ _ _) _ is agrees = subst (Agrees _) (same-some is) (used-agrees agrees)
 neutral-agrees (Order.Place slot _ _) {stage = stage} _ is agrees =
     let (_, made) = if-some (is_whole stage slot) is in subst (Agrees _) made (used-agrees agrees)
@@ -145,6 +138,9 @@ neutral-agrees (Order.Forget _) never _ _ = absurd never
 neutral-agrees (Order.Reset _) never _ _ = absurd never
 neutral-agrees (Order.Replay _ _ _) never _ _ = absurd never
 neutral-agrees (Order.Ahead _ _ _) never _ _ = absurd never
+neutral-agrees (Order.Choose _) never _ _ = absurd never
+neutral-agrees Order.Experts never _ _ = absurd never
+neutral-agrees (Order.Follow _ _ _) never _ _ = absurd never
 neutral-agrees Order.Stop never _ _ = absurd never
 neutral-agrees (Order.Mask _ _) never _ _ = absurd never
 neutral-agrees (Order.Row _) never _ _ = absurd never
@@ -190,7 +186,7 @@ told-agrees {stage = stage} {last = last} (Told.obeyed {rest = rest} order may l
     let (next, given, others) = first-step give order rest stage last is in
     let (taken, same, now) = one-taken order {stage = stage} may agrees in
     told-agrees {stage = next} {last = last} later others (subst (Agrees _) (same-some (sym same ∙ given)) now)
-told-agrees {stage = stage} {last = last} (Told.masked {rest = rest} rows words slots later) is agrees =
+told-agrees {stage = stage} {last = last} (Told.masked {rest = rest} rows words slots _ _ later) is agrees =
     let ready : Stage = record (used stage) { masked = rows } in
     let (next, given, others) = first-step give (Order.Choose slots) rest ready last is in
     let (_, made) = if-some (may_choose ready slots && all_below (length slots) rows) given in

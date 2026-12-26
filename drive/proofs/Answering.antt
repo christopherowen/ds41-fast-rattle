@@ -10,11 +10,13 @@ from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Landing use lands-settled
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
+from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
 from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Steps use Goes_so, Steps
+from Rattle.drive.specs.Taken use If_held
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.specs use No_memory
 from Rattle.orders.types use Order
@@ -36,12 +38,12 @@ goes-with drive {doing} {sent} does out goes = subst (λ doing. In_all drive doi
 
 -- The turn's rows have been counted, and nothing more goes out for it.
 rests-then : {Good : World → Type 0} {stage : Stage} {held : Option Order} {orders : List Order}
-    → (held ≡ none) ⊎ (held ≡ some Order.Experts) → Settled Good stage orders → Settled Good stage (waiting held orders)
-rests-then {Good} {stage} {held} {orders} (inl none_held) settled =
+    → If_held stage held → (held ≡ none) ⊎ (held ≡ some Order.Experts) → Settled Good stage orders → Settled Good stage (waiting held orders)
+rests-then {Good} {stage} {held} {orders} _ (inl none_held) settled =
     subst (λ held. Settled Good stage (waiting held orders)) (sym none_held) settled
-rests-then {Good} {stage} {held} {orders} (inr experts) settled =
+rests-then {Good} {stage} {held} {orders} taken (inr experts) settled =
     subst (λ held. Settled Good stage (waiting held orders)) (sym experts)
-      (settled-before Order.Experts _ (λ next given. sym (if-some (ltb 0 stage.routed) given).1) settled)
+      (settled-before Order.Experts _ (subst (If_held stage) experts taken) (λ next given. sym (if-some (ltb 0 stage.routed) given).1) settled)
 
 pub impl-Drive-heard-invariant_of-result-in-Rests : goal.impl-Drive-heard-invariant_of-result-in-Rests-goal
 impl-Drive-heard-invariant_of-result-in-Rests it =
@@ -58,6 +60,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
           (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
+      taken = (none-held (taken-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.taken).0, tt);
     }
 
 pub impl-Drive-heard-unwrap-stage-allowed : goal.impl-Drive-heard-unwrap-stage-allowed-goal
@@ -83,6 +86,8 @@ impl-Drive-heard-invariant_of-result-in-Full it =
               (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value)));
       memory = inl (it.refused.ensures.slabs.0,
         subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
+      taken = (none-held (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0,
+        maps-between old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps));
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Tokens : goal.impl-Drive-heard-invariant_of-result-in-Tokens-goal
@@ -96,12 +101,14 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
       memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
           (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
+      taken = taken-with old refl it.in-First.is it.ranges.self-invariant.taken;
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Asks : goal.impl-Drive-heard-invariant_of-result-in-Asks-goal
 impl-Drive-heard-invariant_of-result-in-Asks it =
     let old = it.args.self in
     let (none_wait, (held, ran)) = goes-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.steps in
+    let asked = taken-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.taken in
     let stepper = it.in-Some.field-0 in
     let new = it.borrow-land.new in
     let settled : Settled (Matches new.pasts stepper.inner) old.stage new.orders =
@@ -109,9 +116,10 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
         (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
     record {
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
-      steps = rests-then {Good = Matches new.pasts stepper.inner} held settled;
+      steps = rests-then {Good = Matches new.pasts stepper.inner} asked.0 held settled;
       memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
           (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
+      taken = (asked.0, tt);
     }
 
 pub impl-Drive-heard-end-requires-clause-steps : goal.impl-Drive-heard-end-requires-clause-steps-goal
@@ -144,4 +152,5 @@ impl-Drive-heard-invariant_of-result-in-Some it =
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
       memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
+      taken = (none-held none_held, tt);
     }

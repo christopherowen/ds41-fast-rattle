@@ -15,6 +15,7 @@ pub mod Sent
 pub mod Split
 pub mod Steps
 pub mod Stops
+pub mod Taken
 pub mod Turns
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌

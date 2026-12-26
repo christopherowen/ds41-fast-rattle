@@ -19,7 +19,7 @@ from Rattle.begin.specs use
     donors_of, from_checkpoint, from_pages, from_running, if_some, is_kept, max_of, offered, past_at, plan_of, replay,
     saves_more, slot_at, way_end, whole_for
 from Rattle.begin.specs.Faults use allowed, origin_at
-from Rattle.begin.specs.Mover use Check, Obeys, Place, World, after, restored
+from Rattle.begin.specs.Mover use Check, Obeys, Place, Whole_slot, World, after, restored
 from Rattle.begin.specs.Shown use Stays
 from Rattle.begin.types use Pasts, Way, Whole, parked-Offer as Offer
 from Rattle.gallery.types use prefix_image-Mark as Mark
@@ -481,10 +481,14 @@ whole-right : {pasts : Pasts} {engine : Engine} {world : World} {prompt : List �
     → Obeys [ Order.Restore offer.slot (length prompt) offer.slot ] world
       × Fits pasts engine (after [ Order.Restore offer.slot (length prompt) offer.slot ] world)
       × ((after [ Order.Restore offer.slot (length prompt) offer.slot ] world).places offer.slot ≡ Place.Has prompt)
+      × Whole_slot offer.slot (after [ Order.Restore offer.slot (length prompt) offer.slot ] world)
+      × ((after [ Order.Restore offer.slot (length prompt) offer.slot ] world).ready offer.slot ≡ true)
 whole-right {pasts} {engine} {world} {prompt} fits clean some many one offer parked (slot, _, its) =
     subst (λ slot. Obeys [ Order.Restore slot (length prompt) slot ] world
         × Fits pasts engine (after [ Order.Restore slot (length prompt) slot ] world)
-        × ((after [ Order.Restore slot (length prompt) slot ] world).places slot ≡ Place.Has prompt)) (sym slot)
+        × ((after [ Order.Restore slot (length prompt) slot ] world).places slot ≡ Place.Has prompt)
+        × Whole_slot slot (after [ Order.Restore slot (length prompt) slot ] world)
+        × ((after [ Order.Restore slot (length prompt) slot ] world).ready slot ≡ true)) (sym slot)
       ( (((omega only (inside, fits.size.1), was.closed kept_is), it, there, as_long ∙ kept, same_salt
           ∙ sym of.salt), _)
       , record {
@@ -512,7 +516,9 @@ whole-right {pasts} {engine} {world} {prompt} fits clean some many one offer par
           others = fits.others;
         }
       , at-same one.slot (restored (world.checks one.slot) (world.places one.slot)) world.places
-          ∙ ap (λ check. restored check (world.places one.slot)) there ∙ ap Place.Has are )
+          ∙ ap (λ check. restored check (world.places one.slot)) there ∙ ap Place.Has are
+      , (omega only (inside, fits.size.1), was.closed kept_is)
+      , at-same one.slot true world.ready )
   where
     kept : (past_at one.slot pasts).kept ≡ length prompt
     kept = omega only (its.fits.0, its.fits.1, many)
@@ -616,11 +622,13 @@ impl-Pasts-whole-returns-clause-right it whole is world fits clean =
         → whole_for it.args.self.now.origins.slots (length it.args.prompt.now) best ≡ Some whole
         → Obeys whole.orders world × Fits it.args.self.now it.args.engine.now (after whole.orders world)
           × ((after whole.orders world).places whole.slot ≡ Place.Has it.args.prompt.now)
+          × Whole_slot whole.slot (after whole.orders world) × ((after whole.orders world).ready whole.slot ≡ true)
     right None _ never = absurd (not-none (sym never))
     right (Some offer) ((at, one, _, found, offers), _) is =
         subst (λ (whole : Whole). Obeys whole.orders world
             × Fits it.args.self.now it.args.engine.now (after whole.orders world)
-            × ((after whole.orders world).places whole.slot ≡ Place.Has it.args.prompt.now)) (same-some is)
+            × ((after whole.orders world).places whole.slot ≡ Place.Has it.args.prompt.now)
+            × Whole_slot whole.slot (after whole.orders world) × ((after whole.orders world).ready whole.slot ≡ true)) (same-some is)
           (whole-right {pasts = it.args.self.now} {engine = it.args.engine.now} {prompt = it.args.prompt.now}
             {marks = it.args.marks.now} {salt = it.args.salt} {least = max_of 256 (length it.args.prompt.now)}
             {limits = allowed it.args.self.now.origins.slots it.args.limits.now}

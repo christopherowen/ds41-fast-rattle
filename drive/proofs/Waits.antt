@@ -182,16 +182,16 @@ waits-told {mapping} {has} order rest stage next waits given =
     subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep order stage next tt given)) (waits-rest _ rest tt waits)
 
 -- `stage` takes the next order if it is for memory.
-pub takes-memory : {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order) (stage : Stage)
-    → Waits_so mapping has stage.mapped (order ∷ rest) → give order stage ≡ none → Not_memory order
-takes-memory {has = has} (Order.Map slabs) rest stage waits never =
+pub taken-memory : {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order) (stage : Stage)
+    → Waits_so mapping has stage.mapped (order ∷ rest) → (Not_memory order → ⊥) → (next : Stage) × (give order stage ≡ some next)
+taken-memory {has = has} (Order.Map slabs) rest stage waits _ =
     let (same, plain, is, lack) = map-first slabs rest waits in
     let turns : Each_turns false slabs stage.mapped =
       subst (Each_turns false slabs) (sym is) (subst (λ slabs. Each_turns false slabs has) (sym same) lack) in
-    absurd (grind only (maps slabs stage turns, never))
-takes-memory (Order.Unmap slabs) rest stage waits never =
-    let (_, _, _, lose) = unmap-first slabs rest waits in absurd (grind only (unmaps slabs stage lose, never))
-takes-memory _ _ _ _ _ = tt
+    (_, maps slabs stage turns)
+taken-memory (Order.Unmap slabs) rest stage waits _ =
+    let (_, _, _, lose) = unmap-first slabs rest waits in (_, unmaps slabs stage lose)
+taken-memory _ _ _ _ plain = absurd (plain tt)
 
 -- ## The answer to a `Map`
 

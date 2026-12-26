@@ -9,6 +9,7 @@ from Rattle.stage.specs use each, give
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use ⊤
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -17,6 +18,28 @@ abbrev pub No_map : List Order → Type 0
 No_map [] = ⊤
 No_map (Order.Map _ ∷ _) = ⊥
 No_map (_ ∷ rest) = No_map rest
+
+-- It isn't proved yet that the mover can take these whenever they come. `stage` says that, and of those with pictures `shown`.
+abbrev pub Unsure : Order → Type 0
+Unsure (Order.Draft _ _) = ⊤
+Unsure (Order.Shorten _) = ⊤
+Unsure (Order.Fork _ _ _) = ⊤
+Unsure (Order.Join _ _ _) = ⊤
+Unsure (Order.Follow _ _ _) = ⊤
+Unsure (Order.Look _ _ _ _) = ⊤
+Unsure (Order.Place _ _ _) = ⊤
+Unsure (Order.Discard _) = ⊤
+Unsure _ = ⊥
+
+abbrev pub Taken : Order → Stage → Type 0
+Taken order stage = (next : Stage) × (give order stage ≡ some next)
+
+abbrev pub Gets_out : Order → Stage → Type 0
+Gets_out order stage = Unsure order ⊎ Taken order stage
+
+abbrev pub All_get_out : List Order → Stage → Type 0
+All_get_out [] _ = ⊤
+All_get_out (order ∷ rest) stage = Gets_out order stage × ((next : Stage) → give order stage ≡ some next → All_get_out rest next)
 
 -- These orders lead from this world to one that is as it should be.
 abbrev pub Leads : (World → Type 0) → List Order → World → Type 0
@@ -28,10 +51,11 @@ Plain Good stage orders = (now : World) × Agrees now stage × (last : World) ×
 
 -- `stage` may be about to agree, and not agree yet: a mask has gone out and the choice hasn't, or a turn has run and nobody
 -- has said what stays of it. So `first` has the orders that have to go out before it does. If it takes them all, it agrees.
--- If it doesn't, the engine stops with an error, and no order goes out any more.
+-- If it doesn't take one, the engine stops with an error, and no order goes out any more. That can only be one that is `Unsure`.
 pub record Settled (Good : World → Type 0) (stage : Stage) (orders : List Order) : Type 0 where
   pub first : List Order
   pub rest : List Order
   pub are : orders ≡ first ++ rest
   pub no_map : No_map first
+  pub get_out : All_get_out first stage
   pub then : (next : Stage) → each give first (some stage) ≡ some next → Plain Good next rest

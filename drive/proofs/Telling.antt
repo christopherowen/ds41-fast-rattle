@@ -3,18 +3,24 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Telling {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌<◌
+from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Stepping use steps-map, steps-sent, steps-tell
-from Rattle.drive.crate.proofs.Waits use takes-memory, waits-told
+from Rattle.drive.crate.proofs.Taking use none-taken, taken-with
+from Rattle.drive.crate.proofs.Waits use waits-told
 from Rattle.drive.specs.Memory use Slabs_so
 from Rattle.drive.specs.Steps use Steps, awaited_by
+from Rattle.drive.specs.Taken use Can_ask, Taken_so
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.types use Order
 from Rattle.stage.specs use give
 from Rattle.stage.types use Stage
+from native.Bool use ltb
 from std.List use List
+from std.Logic use inl, inr
 from std.Option use none, some
-from std.Path use subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 at-hand : (drive : Drive) {order : Order} → drive.sent ≡ Sent.Nothing → drive.held ≡ some order
     → Steps drive.doing drive.sent drive.stage drive.held drive.books.orders drive.books.pasts
@@ -42,6 +48,21 @@ steps-out doing (Order.Look number high wide patches) steps given =
     steps-sent doing (Sent.Look number) _ (steps-tell doing steps given)
 steps-out doing order steps given = steps-sent doing Sent.Plain _ (steps-tell doing steps given)
 
+-- Only the question for the experts goes out then, and it changes nothing.
+still-asks : (doing : Doing) {stage next : Stage} {order : Order} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next → Can_ask doing stage → Can_ask doing next
+still-asks (Doing.Asks run flight forks _ _) {stage} {next} {order} (_, (are, _)) given asks = elim are [
+  | inl never ↦ absurd (grind only never)
+  | inr are ↦
+      let is : order ≡ Order.Experts = grind only are in
+      let same : stage ≡ next = (if-some (ltb 0 stage.routed) (ap (λ order. give order stage) (sym is) ∙ given)).1 in
+      subst (λ (stage : Stage). 0 < stage.routed) same asks
+]
+still-asks (Doing.Rests _) _ _ _ = tt
+still-asks (Doing.Layers _ _) _ _ _ = tt
+still-asks (Doing.Turn _ _ _) _ _ _ = tt
+still-asks (Doing.Tries _ _ _) _ _ _ = tt
+
 pub tell-invariant_of-result : goal.tell-invariant_of-result-goal
 tell-invariant_of-result it =
     let drive = it.args.drive in
@@ -54,10 +75,17 @@ tell-invariant_of-result it =
           (steps-out drive.doing order (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps) given);
       memory = subst (λ sent. Slabs_so drive.doing sent next none drive.books) (sym it.awaited.ensures.value)
           (waits-told order drive.books.orders it.args.drive.stage next (slabs-at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.memory) given);
+      taken = (none-taken it.awaited.result,
+        still-asks drive.doing (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps) given
+          it.ranges.drive-invariant.taken.1);
     }
 
 pub tell-returns-in_err-give-clause-takes : goal.tell-returns-in_err-give-clause-takes-goal
 tell-returns-in_err-give-clause-takes it order never held =
     let drive = it.args.drive in
-    takes-memory order drive.books.orders drive.stage (slabs-at-hand drive it.requires.nothing held it.ranges.drive-invariant.memory)
-      (grind only (it.give.ensures.value, it.in_err-give.is, held, it.in_ok-held.is))
+    let (taken, _) = subst (λ held. Taken_so drive.doing Sent.Nothing drive.stage held) held
+        (taken-with drive refl it.requires.nothing it.ranges.drive-invariant.taken) in
+    elim taken [
+      | inl unsure ↦ unsure
+      | inr (next, given) ↦ absurd (grind only (given, it.give.ensures.value, it.in_err-give.is, held, it.in_ok-held.is))
+    ]

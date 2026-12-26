@@ -73,6 +73,7 @@ fly-invariant_of-result it =
           (sym (it.pass.ensures.pasts sent sends ∙ same.1)) (ran-more {run = run} {flight = flight} ran masks goes)));
       memory = passes it.args.books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends ∙ same.0)
           ((it.pass.ensures.slabs sent sends).0 ∙ mapping) it.requires.memory;
+      taken = (tt, tt);
     }
 
 pub try_out-invariant_of-result : goal.try_out-invariant_of-result-goal
@@ -110,6 +111,7 @@ try_out-invariant_of-result it =
             goes = goes; idle = idle; tries = takes;
           })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
+      taken = (tt, tt);
     }
 
 pub slice-invariant_of-result : goal.slice-invariant_of-result-goal
@@ -141,4 +143,5 @@ slice-invariant_of-result it =
       steps = (it.pass.ensures.orders sent sends ∙ empty,
         subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
+      taken = (tt, tt);
     }
