@@ -649,9 +649,9 @@ impl OcoDepthCalibrator {
     }
 }
 
-/// Calibrated single-stream (`C=1`) verify latency in microseconds (integer math, zero floats)
+/// Legacy single-stream (`C=1`) verify latency in microseconds (integer math, zero floats)
 /// anchored to measured GB10 silicon (`TP2`: `39.0 ms` base + `2.0 ms/row` hot, `~16 ms` NVMe
-/// at `p_cold = 0.10` -> `+3.8 ms/row`; `p_cold` clamped `<= 0.40` matching `ds41_tp3_cost_scale.hpp`).
+/// at `p_cold = 0.10` -> `+3.8 ms/row`; `p_cold` clamped `<= 0.40`).
 /// Used by `select_stream_prices_k` and lockstep renewal-rate tracking so `C=1` Dinkelbach
 /// pruning reflects real marginal row cost instead of multi-stream worst-case cold penalties.
 #[inline]
@@ -667,6 +667,33 @@ pub const fn stream_verify_step_us(world: WorldSize, k: usize, p_cold_q16: u32) 
     base_us + (k as u64) * row_us
 }
 
+/// Single-stream price model shared by draft pruning and the renewal-rate estimate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamPriceCurve {
+    #[default]
+    Legacy,
+    Tp2V019,
+}
+
+impl StreamPriceCurve {
+    /// v0.19 `TreeCostV2Config::scale_step_ms` and `kTwoRankStream` in
+    /// `ds41_tp3_cost_scale.hpp`. For p = min(p_cold, 0.5), the first row costs
+    /// 21 ms * (1.68 + 5p), each additional row (34.87 - 21) / 7 ms * (2.45 + 20p).
+    /// Use a common denominator so we round the total only once to the nearest microsecond.
+    pub fn verify_step_us(self, world: WorldSize, k: usize, p_cold_q16: u32) -> u64 {
+        if self != Self::Tp2V019 || world != WorldSize::Two {
+            return stream_verify_step_us(world, k, p_cold_q16);
+        }
+        let q = Q16_ONE as u64;
+        let pc = (p_cold_q16 as u64).min(q / 2);
+        let first = 21_000 * 7 * (168 * q + 500 * pc);
+        let extra = 13_870 * (245 * q + 2_000 * pc);
+        let denom = 700 * q;
+        let rows = k.min(MAX_SPEC_K as usize) as u64;
+        (first + rows * extra + denom / 2) / denom
+    }
+}
+
 /// Pure-integer Dinkelbach renewal-priced linear cutoff for `C=1, T=0` (`DS41_STREAM_PRICES=1`):
 /// selects `k_star in 0..=q_confs_q16.len()` maximizing `E[emit(k)] - lambda * T_ver(1 + k, p_cold)`
 /// using OCO-calibrated per-depth `Drafts::sure` probabilities `q_confs_q16` and the calibrated
@@ -674,11 +701,23 @@ pub const fn stream_verify_step_us(world: WorldSize, k: usize, p_cold_q16: u32) 
 /// On hot steps (`+2.0 ms/row`), keeps profitable depth-4/5 drafts down to `S_5 >= 0.09`;
 /// on cold steps (`+3.8..6.5 ms/row`), prunes dead tails cleanly without collapsing `C=1` to `K=1..2`.
 /// Mirrors `tp_exec/src/lib.rt::stream_prices_clamp_k` (`result <= q_confs_q16.len()`).
-pub fn select_stream_prices_k(
+pub fn select_stream_prices_k(q_confs_q16: &[u32], world: WorldSize, p_cold_q16: u32, renewal_tps_x1000: u64) -> usize {
+    select_stream_prices_k_with_curve(
+        q_confs_q16,
+        world,
+        p_cold_q16,
+        renewal_tps_x1000,
+        StreamPriceCurve::Legacy,
+    )
+}
+
+/// Selects a prefix using the same objective and fail-safe for either cost curve.
+pub fn select_stream_prices_k_with_curve(
     q_confs_q16: &[u32],
     world: WorldSize,
     p_cold_q16: u32,
     renewal_tps_x1000: u64,
+    curve: StreamPriceCurve,
 ) -> usize {
     let k_avail = q_confs_q16.len();
     if k_avail == 0 {
@@ -699,7 +738,7 @@ pub fn select_stream_prices_k(
             reach_q16 = (reach_q16 * q_confs_q16[k - 1] as u64) / Q16_ONE as u64;
             emit_q16 += reach_q16;
         }
-        let ver_us = stream_verify_step_us(world, k, p_cold_q16) as i128;
+        let ver_us = curve.verify_step_us(world, k, p_cold_q16) as i128;
         // Scale by 10^9 so both terms are exact integer units of (Q16 * 10^-9 tokens):
         //   E_q16 * 10^9 - (lambda_mtps * ver_us * Q16)
         // since (millitokens/s) * (us) = 10^-3 * 10^-6 = 10^-9 tokens!
@@ -1461,6 +1500,51 @@ mod tests {
         assert!(q_shallow > 36_045, "calibrated q={q_shallow} should lift above raw p1=36045");
         assert!(q_deep < q_shallow, "depth >= 5 penalty should reduce calibrated q");
         assert!(s_shallow > 0 && s_shallow + q_shallow <= Q16_ONE + 1);
+    }
+
+    #[test]
+    fn tp2_v019_stream_prices_round_total_and_bound_cold_rate() {
+        let curve = StreamPriceCurve::Tp2V019;
+        let us = |k, pc| curve.verify_step_us(WorldSize::Two, k, pc);
+        assert_eq!(us(0, 0), 35_280);
+        assert_eq!(us(5, 0), 59_553);
+        assert_eq!(us(0, 328), 35_806);
+        assert_eq!(us(1, 328), 40_858);
+        assert_eq!(us(5, 6_554), 89_869);
+        assert_eq!(us(8, Q16_ONE / 2), 285_130);
+        assert_eq!(us(8, u32::MAX), us(8, Q16_ONE / 2));
+        for world in [WorldSize::One, WorldSize::Three, WorldSize::Four] {
+            assert_eq!(
+                curve.verify_step_us(world, 5, 6_554),
+                stream_verify_step_us(world, 5, 6_554)
+            );
+        }
+    }
+
+    #[test]
+    fn tp2_v019_trims_only_the_neural_tail_and_preserves_greedy_prefix() {
+        let select = |qs: &[u32], pc| {
+            select_stream_prices_k_with_curve(qs, WorldSize::Two, pc, 42_000, StreamPriceCurve::Tp2V019)
+        };
+        let prose = [47_186; 5]; // 0.72
+        assert_eq!(select(&prose, 0), 4);
+        assert_eq!(select(&prose, 6_554), 3);
+        assert_eq!(select(&prose, 16_384), 1);
+        assert_eq!(select(&[Q16_ONE; 8], 6_554), 8);
+        assert_eq!(select(&[Q16_ONE + 1, 0], 0), 2);
+        assert_eq!(select(&[], 0), 0);
+        let drafts = [10, 11, 12, 13, 14];
+        for pc in [0, 6_554, 16_384, Q16_ONE / 2] {
+            let k = select(&prose, pc);
+            for mismatch in 0..=drafts.len() {
+                let mut winners = [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15)];
+                winners[mismatch] = Some(42);
+                let out =
+                    crate::spec::verify_speculative_greedy(&drafts[..k], &winners[..=k], k as u32, None, 16).unwrap();
+                let expected: Vec<_> = winners[..=mismatch.min(k)].iter().flatten().copied().collect();
+                assert_eq!(out.emitted, expected);
+            }
+        }
     }
 
     #[test]

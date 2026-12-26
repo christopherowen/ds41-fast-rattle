@@ -32,6 +32,7 @@ use batch::{Batch, DEEPEST, ROWS, Shape};
 use body::{Body, DraftScratch, DraftWorkspace, With};
 use ds41_draft_body::choice::Choice;
 use graphs::Graphs;
+use mover_exec::tree::StreamPriceCurve;
 use rollout::Rollout;
 use std::sync::atomic::{AtomicU32, Ordering};
 use window::{Row, Taps, Tools, Window};
@@ -634,6 +635,11 @@ pub struct PldSpecController {
     tree_cfg: mover_exec::tree::SpecTreeConfig,
     alt_gov: mover_exec::tree::AltBranchGovernor,
     oco: mover_exec::tree::OcoDepthCalibrator,
+    /// Dynamic TP2 neural proposals only. Fixed-K and copy proposals bypass choose_early_stop_k.
+    c1_neural_max_k: u32,
+    c1_curve: Option<StreamPriceCurve>,
+    /// Both ranks arm this on proposal and consume it on observation, including K=0.
+    step_curve: StreamPriceCurve,
     /// Lockstep EMA renewal rate in millitokens/s (modeled step time, zero wall-clock jitter).
     renewal_tps_x1000: u64,
     /// Calibrated pre-OCO `q_d` probabilities from the most recent DSpark draft for causal OCO update.
@@ -652,8 +658,27 @@ impl PldSpecController {
             mover_exec::WorldSize::Two => 45_000,
             _ => 80_000,
         };
+        // Read once per controller. Set the same values on both ranks for lockstep drafting.
+        let tp2 = world == mover_exec::WorldSize::Two;
+        let c1_curve = if !dspark_stream_prices_enabled() {
+            None
+        } else if tp2 && std::env::var("DS41_TP2_C1_PRICES_V019").as_deref() == Ok("1") {
+            Some(StreamPriceCurve::Tp2V019)
+        } else {
+            Some(StreamPriceCurve::Legacy)
+        };
+        // Five avoids the 7/8-step neural rollout on structured prompts. SAM and PLD
+        // retain their own budgets. Ignore invalid or out-of-range overrides.
+        let c1_neural_max_k = std::env::var("DS41_TP2_C1_NEURAL_MAX_K")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|k| tp2 && (1..=mover_exec::spec::MAX_SPEC_K).contains(k))
+            .unwrap_or(mover_exec::spec::MAX_SPEC_K);
         Ok(Self {
             world,
+            c1_curve,
+            c1_neural_max_k,
+            step_curve: StreamPriceCurve::Legacy,
             pld: mover_exec::spec::PldPlanner::new(world),
             sam: mover_exec::sam::SamChainDrafter::new(),
             governor: mover_exec::spec::DynamicKGovernor::new(cfg),
@@ -795,8 +820,16 @@ impl PldSpecController {
     /// steps skip GPU rollout steps that `dead_rows` would immediately prune.
     /// For single-stream (`active_reqs == 1`), keeps `min_k = min(base_k, 5)` (`Shape::LEAST = 5`,
     /// which MTP layers 0–1 already execute in parallel) so `C=1` prose is never pre-starved below
-    /// `K=5` before per-token `Drafts::sure` (`dead_rows`) inspects the actual step confidences.
+    /// `K=5` before per-token `Drafts::sure` (`dead_rows`) inspects the actual step confidences,
+    /// subject to the caller's budget and optional `DS41_TP2_C1_NEURAL_MAX_K` cap.
     pub fn choose_early_stop_k(&mut self, active_reqs: u32, max_k: u32, enable_early_stop: bool) -> u32 {
+        let max_k = if active_reqs == 1 {
+            self.step_curve = self.c1_curve.unwrap_or_default();
+            max_k.min(self.c1_neural_max_k)
+        } else {
+            self.step_curve = StreamPriceCurve::Legacy;
+            max_k
+        };
         let base_k = self.choose_batch_gated_k(active_reqs, max_k);
         let min_k = if active_reqs == 1 {
             base_k.min(mover_exec::spec::USUAL_DRAFT_DEPTH)
@@ -868,11 +901,10 @@ impl PldSpecController {
     /// - On `active_reqs == 1` with `DS41_STREAM_PRICES=1` (default ON): feeds DSpark's trained
     ///   per-token confidence head (`Drafts::sure` = `o.conf`, with `Drafts::seen` fallback) into
     ///   the per-request bounded `OcoDepthCalibrator` + silicon-calibrated Dinkelbach renewal
-    ///   pricing (`select_stream_prices_k` using `stream_verify_step_us`), keeping profitable
-    ///   depth-4/5 drafts while trimming truly dead tails without double-penalizing prose.
+    ///   pricing. `DS41_TP2_C1_PRICES_V019=1` opts dynamic TP2 steps into the v0.19 row cost.
     /// - On `active_reqs > 1` or `DS41_STREAM_PRICES=0`: falls back cleanly to `prune_dspark_drafts`.
     pub fn prune_dspark_drafts_adaptive(&mut self, drafts: &Drafts, active_reqs: u32, p_cold_q16: u32) -> Vec<u32> {
-        if active_reqs != 1 || !dspark_stream_prices_enabled() {
+        if active_reqs != 1 || self.c1_curve.is_none() {
             self.last_draft_qs_q16.clear();
             return self.prune_dspark_drafts(drafts, p_cold_q16);
         }
@@ -891,11 +923,12 @@ impl PldSpecController {
             raw_qs.push(conf);
             cal_qs.push(self.oco.calibrate_q_q16(idx, conf));
         }
-        let keep = mover_exec::tree::select_stream_prices_k(
+        let keep = mover_exec::tree::select_stream_prices_k_with_curve(
             &cal_qs,
             self.world,
             p_cold_q16,
             self.renewal_tps_x1000,
+            self.step_curve,
         );
         raw_qs.truncate(keep);
         self.last_draft_qs_q16 = raw_qs;
@@ -917,7 +950,7 @@ impl PldSpecController {
             self.last_draft_qs_q16.clear();
         }
         let dk_cfg = self.governor.config();
-        let ver_us = mover_exec::tree::stream_verify_step_us(
+        let ver_us = std::mem::take(&mut self.step_curve).verify_step_us(
             self.world,
             verify_rows.saturating_sub(1) as usize,
             telemetry.p_cold_q16,
@@ -1416,6 +1449,49 @@ mod tests {
     }
 
     #[test]
+    fn tp2_c1_neural_limits_are_scoped_to_one_dynamic_step() {
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        ctrl.c1_curve = Some(StreamPriceCurve::Tp2V019);
+        ctrl.c1_neural_max_k = 5;
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        let drafts = [10, 11, 12, 13, 14];
+        let winners = [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15)];
+        for _ in 0..2 {
+            ctrl.verify_linear_and_observe(&drafts, &winners, None, 32, hot)
+                .unwrap();
+        }
+        // Fixed K bypasses choose_early_stop_k. Multi-stream still promotes to seven.
+        assert_eq!(ctrl.step_curve, StreamPriceCurve::Legacy);
+        assert_eq!(ctrl.choose_early_stop_k(2, 7, false), 7);
+        assert_eq!(ctrl.step_curve, StreamPriceCurve::Legacy);
+        assert_eq!(ctrl.choose_early_stop_k(1, 7, false), 5);
+        assert_eq!(ctrl.step_curve, StreamPriceCurve::Tp2V019);
+        let previous = ctrl.renewal_tps_x1000;
+        ctrl.observe_telemetry(hot);
+        assert_eq!(ctrl.renewal_tps_x1000, (previous * 7 + 1_000_000_000 / 35_280) / 8);
+        assert_eq!(ctrl.step_curve, StreamPriceCurve::Legacy);
+        ctrl.append_tokens(&[10, 20, 30, 35, 40, 50, 60, 61, 62, 63, 10, 20, 30, 35]);
+        assert_eq!(ctrl.propose_pld(1, 6), vec![40, 50, 60, 61, 62, 63]);
+        assert_eq!(ctrl.step_curve, StreamPriceCurve::Legacy);
+    }
+
+    #[test]
+    fn tp2_c1_reprices_dynamic_drafts_only() {
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        ctrl.c1_curve = Some(StreamPriceCurve::Tp2V019);
+        ctrl.c1_neural_max_k = 5;
+        ctrl.renewal_tps_x1000 = 42_000;
+        let prop = Drafts {
+            tokens: vec![Some(10), Some(11), Some(12), Some(13), Some(14)],
+            sure: vec![0.72f32.to_bits(); 5],
+            ..Drafts::default()
+        };
+        assert_eq!(ctrl.prune_dspark_drafts_adaptive(&prop, 1, 6_554).len(), 5);
+        ctrl.choose_early_stop_k(1, 5, false);
+        assert_eq!(ctrl.prune_dspark_drafts_adaptive(&prop, 1, 6_554), vec![10, 11, 12]);
+    }
+
+    #[test]
     fn pld_spec_controller_candidate90_policies() {
         assert_eq!(default_dead_rows_tau_q16(2), 16_384);
         assert_eq!(default_dead_rows_tau_q16(1), 19_661);
@@ -1425,6 +1501,9 @@ mod tests {
 
         let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
         let tel = mover_exec::PagingTelemetry { layer_hits: 40, layer_misses: 0, p_cold_q16: 0 };
+        // Exercise the legacy policy independently of any experimental environment overrides.
+        ctrl.c1_curve = Some(StreamPriceCurve::Legacy);
+        ctrl.c1_neural_max_k = mover_exec::spec::MAX_SPEC_K;
         // Two consecutive full 5-draft accepts unlock depth 7 for C<=2 while keeping C>=3 at <=5.
         for _ in 0..2 {
             let d = [10u32, 11, 12, 13, 14];
