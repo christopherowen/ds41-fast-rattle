@@ -42,6 +42,15 @@ const MIXES: usize = 3 * 24 * 2;
 const PROJECTS: usize = (QUERIES + KEYS) / 8;
 const LOCAL_PROJECTS: usize = (QUERY + HEAD_WIDTH) / 8;
 const SHARES: usize = 3 * 10;
+/// TP2 (`W = 2`) sharded QKV + mHC geometry: exact 32-row FP8 scale boundaries (`640` Q + `256` KV per rank,
+/// plus `5` whole 4-split mHC groups = `240` u16 = `480` B/row for `m <= SHARES_MIXES`).
+const QUERIES_TP2: usize = QUERY / 2;
+const KEYS_TP2: usize = HEAD_WIDTH / 2;
+const MIXES_TP2: usize = 5 * 24 * 2;
+const PROJECTS_TP2: usize = (QUERIES_TP2 + KEYS_TP2) / 8;
+const SHARES_TP2: usize = 3 * 20;
+const GROUPS_TP4: usize = 3 * 3;
+const GROUPS_TP2: usize = 3 * 5;
 /// The TP4 baseline head count per rank.
 const OWN: usize = HEADS / RANKS;
 /// Up to so many rows a kernel begins while the one before it still runs, and the entries of a row are read in parts.
@@ -131,13 +140,19 @@ impl Few {
                 weights.rank,
                 packed.count(),
             );
+            let shard_qkv = tp2_shard_qkv_enabled();
+            eprintln!(
+                "TP2_SHARD_QKV rank={} enabled={shard_qkv} shard_mhc={}",
+                weights.rank,
+                shard_qkv && tp2_shard_mhc_enabled(),
+            );
         }
         let told = device.zeros::<u64>("d_mhc_shard_seq", 1)?;
         device.settle()?;
         Ok(Self {
             layers,
             found: device.zeros("d_topk_phys", FEW * TOP)?,
-            groups: device.zeros("d_mhc_shard_grp_ctr", 9)?,
+            groups: device.zeros("d_mhc_shard_grp_ctr", GROUPS_TP2)?,
             told: told.open()?,
             begins: device.event("ev_l2pf_trigger")?,
             shared: device.event("ev_mhc_shard_tx_done")?,
@@ -168,7 +183,7 @@ impl Rows {
             &*stream.read(&mix.function, ..)?.of()?,
             m as u32,
             &mut *stream.write(&mut self.parts, ..m * 24 * 10)?,
-            &*stream.write(groups, ..)?.shared()?,
+            &*stream.write(groups, ..GROUPS_TP4)?.shared()?,
             rank as u32,
             &*memory.control()?,
             &*memory.state()?,
@@ -202,6 +217,66 @@ impl Rows {
             &*memory.slab()?,
             &*told,
             (m * (QUERIES + KEYS) / 2) as u32,
+            m as u32,
+            &*stream.read(&self.scale, ..m)?,
+            &*stream.read(&mix.scale, ..)?,
+            &*stream.read(&mix.base, ..)?,
+            &mut *stream.write(&mut self.next_weighed, ..m * 4)?,
+            &mut *stream.write(&mut self.shares, ..m * 4)?,
+            &mut *stream.write(&mut self.crossed, ..m * 16)?,
+        )?;
+        stream.record(&self.mixed[Half::Attention as usize])
+    }
+
+    /// TP2 (`W = 2`) counterpart of `send_mixes`: computes this rank's 20 of 40 K-splits (`5` whole groups of 4)
+    /// on `side.mhc` and writes `480 B/row` directly behind its `896` QKV BF16 elements in the ring TX slab.
+    fn send_mixes_tp2(&mut self, on: On<'_>, mix: &Mix, rank: usize, m: usize, few: &mut Few) -> Result<()> {
+        let (On { kernels, ring, .. }, stream, memory) = (on, &on.side.mhc, on.ring.memory()?);
+        on.stream.record(&self.fork)?;
+        stream.wait_for(&self.fork)?;
+        let Few { groups, told, shared, .. } = few;
+        let program = &kernels.streams.project_share_tp2;
+        program.project_share_tp2(
+            stream,
+            &*kernels.two([3, 20], [128, 1], |shape| program.prepare_project_share_tp2(shape))?,
+            &*stream.read(&self.streams, ..m * 4 * HIDDEN)?.of()?,
+            &*stream.read(&mix.function, ..)?.of()?,
+            m as u32,
+            &mut *stream.write(&mut self.parts, ..m * 24 * 20)?,
+            &*stream.write(groups, ..GROUPS_TP2)?.shared()?,
+            rank as u32,
+            &*memory.control()?,
+            &*memory.state()?,
+            &*memory.waves()?,
+            &*memory.slab()?,
+            tp2_mhc_begin_f32(m) as u32,
+            tp2_qkv_wave_ctas(true) as u32,
+            tp2_qkv_ag_elems(m, true) as u64,
+            ring.flags()?,
+            &mut *tells(told)?,
+        )?;
+        stream.record(shared)
+    }
+
+    /// TP2 (`W = 2`) counterpart of `balance_sent`: sums 5 + 5 whole groups from the Direct-MR QKV+mHC ring slot
+    /// in exact ascending order (0-ULP identical to unsharded 40-split) and runs Sinkhorn on `side.mhc`.
+    fn balance_sent_tp2(&mut self, on: On<'_>, mix: &Mix, starts: bool, m: usize, few: &Few) -> Result<()> {
+        let (kernels, stream, memory) = (on.kernels, &on.side.mhc, on.ring.memory()?);
+        on.stream.record(&self.fork)?;
+        stream.wait_for(&self.fork)?;
+        if starts {
+            self.measure(On { stream, ..on }, m)?;
+        }
+        // SAFETY: both wave kernels have finished before `wait_placed` and `fork`.
+        let told = unsafe { few.told.plain::<u64>(..) }?;
+        let program = &kernels.streams.project_shares;
+        program.balance_shares_tp2(
+            stream,
+            &*kernels.one(1, 128, |shape| program.prepare_balance_shares_tp2(shape))?,
+            &*memory.state()?,
+            &*memory.slab()?,
+            &*told,
+            tp2_mhc_begin_f32(m) as u32,
             m as u32,
             &*stream.read(&self.scale, ..m)?,
             &*stream.read(&mix.scale, ..)?,
@@ -249,7 +324,31 @@ impl Attention {
         let most = rows.scale.len();
         check!(m <= most, "attention rows {m} exceed Rows capacity {most}");
         let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
-        if attn_fused_qkv_pdl_enabled() {
+        let sharded_tp2 = weights.ranks == 2 && tp2_shard_qkv_enabled();
+        let shares_mixes_tp2 = sharded_tp2 && m <= SHARES_MIXES && tp2_shard_mhc_enabled();
+        if sharded_tp2 {
+            // Opt-in TP2 (`DS41_TP2_SHARD_QKV=1`) 0-ULP sharded QKV (640 Q + 256 KV per rank, halving QKV
+            // weight bandwidth across all 40 layers = ~367 MB/step/rank saved) + optional piggybacked 5+5
+            // sharded mHC (`m <= 8`, ~39 MB/step/rank saved) over the TP2 Direct-MR RoCE ring, prefetching
+            // `wq_b` during the wait and running fused PDL `norm_projections_tp2_early` directly from the slab.
+            if shares_mixes_tp2 {
+                rows.send_mixes_tp2(on, mix, rank, m, &mut self.few)?;
+            }
+            self.few.project_tp2(on, own, rank, m, shares_mixes_tp2, rows)?;
+            let count = tp2_qkv_ag_elems(m, shares_mixes_tp2);
+            if shares_mixes_tp2 {
+                stream.wait_for(&self.few.shared)?;
+            }
+            let from = shard.up_head_start * HEAD_WIDTH * QUERY;
+            let ahead_len = WAITS_BYTES.min(own.up.weight.len().saturating_sub(from));
+            let ahead =
+                (m <= WAITS && ahead_len > 0).then(|| stream.read(&own.up.weight, from..from + ahead_len)).transpose()?;
+            ring.wait_placed(stream, count, ahead.as_ref())?;
+            if shares_mixes_tp2 {
+                rows.balance_sent_tp2(on, mix, half.starts, m, &self.few)?;
+            }
+            self.norms_few_tp2(on, own, number, m, pass, rows)?;
+        } else if attn_fused_qkv_pdl_enabled() {
             // Unbroken PDL chain across all 40 attention layers (ZERO cubin rebuild!):
             // `end_*_early (L-1 MoE)` -> `project_queries_{8,16,32,48}_wide_early` (224 CTAs, local `!sending` mode,
             // writing `[queries, keys]` contiguously at `[most * SHARED_KEYS - m * 2560 .. most * SHARED_KEYS + m * 1024]`
@@ -296,7 +395,9 @@ impl Attention {
         crate::decode_timing::projection(kernels, stream, number, "attn_qkv")?;
         self.queries_few(on, own, shard, number, m, pass, rows)?;
         crate::decode_timing::projection(kernels, stream, number, "attn_wqb")?;
-        rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
+        if !shares_mixes_tp2 {
+            rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
+        }
         if layer.compressor.is_some() {
             side.wait_for_aux(stream)?;
         }
@@ -460,6 +561,39 @@ impl Attention {
         } else {
             launch!(norm_projections_shared, prepare_norm_projections_shared)
         }
+        Ok(())
+    }
+
+    /// TP2 (`W = 2`) direct-MR counterpart of `norms_few`: unpacks rank 0 (`[0..640)` Q, `[0..256)` KV) and
+    /// rank 1 (`[640..1280)` Q, `[256..512)` KV) straight from the ring TX/RX slab via `norm_projections_tp2_early`,
+    /// normalizing+RoPE+FP8QDQ `keys` and normalizing+FP8 `queries` in one fused PDL-chained kernel.
+    fn norms_few_tp2(
+        &self, on: On<'_>, own: &weights::Attention, number: usize, m: usize, pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let (most, memory) = (rows.scale.len(), ring.memory()?);
+        let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + m * 2 * QUERY;
+        let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
+        let ([], [queries, keys]) = stream.parts(&mut rows.shared, [], [queries, keys])?;
+        let program = &kernels.streams.norm_projections_tp2_early;
+        program.norm_projections_tp2_early(
+            stream,
+            &*kernels.two([2, m], [256, 1], |shape| program.prepare_norm_projections_tp2_early(shape))?,
+            &*stream.nothing()?,
+            &*memory.state()?,
+            &*memory.slab()?,
+            &mut *queries.of()?,
+            &mut *keys.of()?,
+            &*stream.read(&own.query_norm, ..)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&own.key_norm, ..)?,
+            &*pass.read(stream, Part::Positions)?.of()?,
+            &*self.speeds_of(stream, number)?,
+            &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
+            m as u32,
+            EPSILON,
+        )?;
         Ok(())
     }
 
@@ -769,6 +903,58 @@ impl Few {
                     (HIDDEN / SCALED) as u32,
                     (rank * QUERIES) as u32,
                     (rank * KEYS) as u32,
+                )?
+            }};
+        }
+        match m {
+            ..=8 => launch!(project_queries_8_wide_early, prepare_project_queries_8_wide_early, 8),
+            ..=16 => launch!(project_queries_16_wide_early, prepare_project_queries_16_wide_early, 16),
+            ..=32 => launch!(project_queries_32_wide_early, prepare_project_queries_32_wide_early, 32),
+            ..=48 => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
+            ..=EARLY => launch!(project_queries_64_wide_early, prepare_project_queries_64_wide_early, 64),
+            _ => launch!(project_queries_32, prepare_project_queries_32, 32),
+        }
+        Ok(())
+    }
+
+    /// TP2 (`W = 2`) sharded QKV projection straight into the Direct-MR ring TX slab: computes rank `rank`'s
+    /// disjoint half of `W_q_a` (`640` rows) and `W_kv_a` (`256` rows) in `112` CTAs, optionally sharing the
+    /// wave arrival counter with `send_mixes_tp2` (`+60` CTAs = `172` total) on `m <= SHARES_MIXES`.
+    fn project_tp2(
+        &self, on: On<'_>, own: &weights::Attention, rank: usize, m: usize, shares_mixes: bool, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let memory = ring.memory()?;
+        let (q_first, kv_first) = tp2_qkv_row_starts(rank);
+        let (extra, count) =
+            if shares_mixes { (SHARES_TP2 as u32, tp2_qkv_ag_elems(m, true) as u64) } else { (0, 0) };
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $tall:literal) => {{
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([PROJECTS_TP2, m.div_ceil($tall)], [128, 1], |shape| program.$prepare(shape))?,
+                    &*stream.read(&rows.codes, ..m * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..m * HIDDEN / SCALED)?.of()?,
+                    &*stream.read(&own.down.weight, ..)?.of()?,
+                    &*stream.read(&own.down.scale, ..)?.of()?,
+                    &*stream.read(&own.keys.weight, ..)?.of()?,
+                    &*stream.read(&own.keys.scale, ..)?.of()?,
+                    &mut *stream.nothing_mut()?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    ring.flags()?,
+                    extra,
+                    count,
+                    &mut *if shares_mixes { tells(&self.told)? } else { stream.nothing_mut()? },
+                    m as u32,
+                    QUERIES_TP2 as u32,
+                    KEYS_TP2 as u32,
+                    (HIDDEN / SCALED) as u32,
+                    q_first as u32,
+                    kv_first as u32,
                 )?
             }};
         }
@@ -1213,6 +1399,49 @@ fn tp2_raw_wob_grid(wide: bool) -> [usize; 2] {
     [HIDDEN / if wide { 32 } else { 16 }, 1]
 }
 
+/// Parse an opt-in boolean env flag (default OFF unless explicitly `"1"|"true"|"yes"`).
+fn parse_opt_in_bool(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1" | "true" | "TRUE" | "yes" | "YES"))
+}
+
+/// Parse an opt-out boolean env flag (default ON unless explicitly `"0"|"false"|"no"`).
+fn parse_opt_out_bool(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "false" | "FALSE" | "no" | "NO"))
+}
+
+/// Opt-in TP2 sharded QKV attention down-projection (`DS41_TP2_SHARD_QKV=1`, default OFF).
+fn tp2_shard_qkv_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| parse_opt_in_bool(std::env::var("DS41_TP2_SHARD_QKV").ok().as_deref()))
+}
+
+/// Piggyback TP2 5+5 sharded mHC onto the QKV Direct-MR wave for `m <= 8` when `DS41_TP2_SHARD_QKV=1`
+/// (default ON when QKV sharding is enabled; set `DS41_TP2_SHARD_MHC=0` to isolate QKV-only).
+fn tp2_shard_mhc_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| parse_opt_out_bool(std::env::var("DS41_TP2_SHARD_MHC").ok().as_deref()))
+}
+
+/// Starting `(q_row, kv_row)` for `rank in 0..2` on TP2 (exact 32-row FP8 scale boundaries).
+const fn tp2_qkv_row_starts(rank: usize) -> (usize, usize) {
+    (rank * QUERIES_TP2, rank * KEYS_TP2)
+}
+
+/// Per-rank BF16 element count sent in the TP2 Direct-MR QKV allgather (plus optional 5-group mHC tail).
+const fn tp2_qkv_ag_elems(m: usize, shares_mixes: bool) -> usize {
+    m * if shares_mixes { QUERIES_TP2 + KEYS_TP2 + MIXES_TP2 } else { QUERIES_TP2 + KEYS_TP2 }
+}
+
+/// Starting f32 element offset of the 5-group mHC payload inside each rank's TP2 ring TX/RX slab.
+const fn tp2_mhc_begin_f32(m: usize) -> usize {
+    m * (QUERIES_TP2 + KEYS_TP2) / 2
+}
+
+/// Total CTAs participating in the TP2 Direct-MR QKV wave arrival counter (`waves.projected`).
+const fn tp2_qkv_wave_ctas(shares_mixes: bool) -> usize {
+    if shares_mixes { PROJECTS_TP2 + SHARES_TP2 } else { PROJECTS_TP2 }
+}
+
 /// Enable PDL-chained local `project_queries_*_wide_early` + fused `norm_projections_early` on TP1–TP3
 /// decode attention (default ON; set `DS41_ATTN_FUSED_QKV_PDL=0` to fall back to `whole::down` + dual norms).
 fn attn_fused_qkv_pdl_enabled() -> bool {
@@ -1343,5 +1572,164 @@ mod tests {
 
         assert_eq!(tp2_raw_wob_grid(true), [160, 1]);
         assert_eq!(tp2_raw_wob_grid(false), [320, 1]);
+    }
+
+    #[test]
+    fn tp2_shard_qkv_env_flags_default_off_and_parse() {
+        assert!(!parse_opt_in_bool(None));
+        assert!(!parse_opt_in_bool(Some("")));
+        assert!(!parse_opt_in_bool(Some("0")));
+        assert!(!parse_opt_in_bool(Some("false")));
+        assert!(parse_opt_in_bool(Some("1")));
+        assert!(parse_opt_in_bool(Some(" true ")));
+        assert!(parse_opt_in_bool(Some("YES")));
+
+        assert!(parse_opt_out_bool(None));
+        assert!(parse_opt_out_bool(Some("1")));
+        assert!(!parse_opt_out_bool(Some("0")));
+        assert!(!parse_opt_out_bool(Some(" false ")));
+    }
+
+    #[test]
+    fn tp2_shard_qkv_geometry_offsets_and_slot_bounds() {
+        // Exact 32-row FP8 scale boundaries and disjoint full coverage across ranks 0..2.
+        assert_eq!(QUERIES_TP2, 640);
+        assert_eq!(KEYS_TP2, 256);
+        assert_eq!(QUERIES_TP2 % SCALED, 0);
+        assert_eq!(KEYS_TP2 % SCALED, 0);
+        assert_eq!(2 * QUERIES_TP2, QUERY);
+        assert_eq!(2 * KEYS_TP2, HEAD_WIDTH);
+        assert_eq!(PROJECTS_TP2, 112);
+        assert_eq!(SHARES_TP2, 60);
+        assert_eq!(GROUPS_TP2, 15);
+        assert_eq!(tp2_qkv_row_starts(0), (0, 0));
+        assert_eq!(tp2_qkv_row_starts(1), (640, 256));
+        assert_eq!(tp2_qkv_wave_ctas(false), 112);
+        assert_eq!(tp2_qkv_wave_ctas(true), 172);
+
+        // Ring slot capacity (`AREA = 12 MiB`).
+        const RING_SLOT_BYTES: usize = 12 << 20;
+        for m in 1..=TIGHT {
+            let elems_qkv = tp2_qkv_ag_elems(m, false);
+            assert_eq!(elems_qkv, m * 896);
+            assert_eq!(elems_qkv * 2, m * 1792);
+            assert!((elems_qkv * 2).is_multiple_of(32));
+            assert!(elems_qkv * 2 <= RING_SLOT_BYTES);
+
+            if m <= SHARES_MIXES {
+                let elems_mhc = tp2_qkv_ag_elems(m, true);
+                let begin_f32 = tp2_mhc_begin_f32(m);
+                assert_eq!(begin_f32, m * 448);
+                assert_eq!(begin_f32 * 4, elems_qkv * 2);
+                assert!((begin_f32 * 4).is_multiple_of(32));
+                assert_eq!(elems_mhc, m * 1136);
+                assert_eq!(elems_mhc * 2, m * 2272);
+                assert_eq!(begin_f32 * 4 + m * 5 * 24 * 4, elems_mhc * 2);
+                assert!(elems_mhc * 2 <= RING_SLOT_BYTES);
+            }
+        }
+    }
+
+    #[test]
+    fn tp2_shard_qkv_norm_unpack_indexing_bit_exact() {
+        // Mirrors `project_queries_*` writes into each rank's TX slab and `eight_of(..., ranks = 2)`
+        // reads inside `norm_projections_tp2_early` for every `m in 1..=16` and `rank in 0..2`.
+        for m in 1..=16usize {
+            let q_quads_per_rank = QUERIES_TP2 / 8; // 80
+            let kv_quads_per_rank = KEYS_TP2 / 8; // 32
+            let slot_quads = m * (q_quads_per_rank + kv_quads_per_rank);
+
+            // Populate distinct bit-tags per (matrix, row, global_quad_col) in each rank's TX slab.
+            let mut slabs = [vec![0u64; slot_quads], vec![0u64; slot_quads]];
+            for rank in 0..2usize {
+                for row in 0..m {
+                    for c in 0..q_quads_per_rank {
+                        let global_col = rank * q_quads_per_rank + c;
+                        let tag = (1u64 << 48) | ((row as u64) << 16) | (global_col as u64);
+                        slabs[rank][row * q_quads_per_rank + c] = tag;
+                    }
+                    for c in 0..kv_quads_per_rank {
+                        let global_col = rank * kv_quads_per_rank + c;
+                        let tag = (2u64 << 48) | ((row as u64) << 16) | (global_col as u64);
+                        slabs[rank][m * q_quads_per_rank + row * kv_quads_per_rank + c] = tag;
+                    }
+                }
+            }
+
+            // Simulate `eight_of(..., ranks = 2)` for every row and thread on BOTH ranks.
+            for _self_rank in 0..2usize {
+                for row in 0..m {
+                    // Keys block (`second = true`, threads `0..64`).
+                    for thread in 0..64usize {
+                        let each = 64 / 2;
+                        let src_rank = thread / each;
+                        let at = m * (160 / 2) + row * each + thread % each;
+                        let got = slabs[src_rank][at];
+                        let want = (2u64 << 48) | ((row as u64) << 16) | (thread as u64);
+                        assert_eq!(got, want, "m={m} row={row} kv thread={thread}");
+                    }
+                    // Queries block (`second = false`, threads `0..160`).
+                    for thread in 0..160usize {
+                        let each = 160 / 2;
+                        let src_rank = thread / each;
+                        let at = row * each + thread % each;
+                        let got = slabs[src_rank][at];
+                        let want = (1u64 << 48) | ((row as u64) << 16) | (thread as u64);
+                        assert_eq!(got, want, "m={m} row={row} q thread={thread}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tp2_shard_mhc_5plus5_sum_bit_exact_with_split40() {
+        // Adversarial non-associative floats across all 40 K-splits and 24 columns for m = 1..=8.
+        for m in 1..=SHARES_MIXES {
+            let mut splits = vec![0.0f32; m * 24 * 40];
+            for (idx, v) in splits.iter_mut().enumerate() {
+                let sign = if idx % 3 == 0 { -1.0f32 } else { 1.0f32 };
+                let exp = ((idx * 7) % 13) as i32 - 6;
+                *v = sign * (1.0f32 + ((idx * 17) % 97) as f32 / 100.0f32) * 2.0f32.powi(exp);
+            }
+
+            // Simulate `project_share_tp2`: rank 0 writes splits 0..20 (5 groups), rank 1 writes 20..40 (5 groups).
+            let mut slab_f32 = [vec![0.0f32; m * 120], vec![0.0f32; m * 120]];
+            for rank in 0..2usize {
+                for row in 0..m {
+                    for col in 0..24usize {
+                        for group in 0..5usize {
+                            let base = (row * 24 + col) * 40 + rank * 20 + group * 4;
+                            let gsum = (splits[base] + splits[base + 1]) + (splits[base + 2] + splits[base + 3]);
+                            slab_f32[rank][(row * 5 + group) * 24 + col] = gsum;
+                        }
+                    }
+                }
+            }
+
+            // Compare `balance_shares_tp2` vs unsharded `sum_in_40!` bit-for-bit (`to_bits`).
+            for row in 0..m {
+                for col in 0..24usize {
+                    let mut ref_sum = 0.0f32;
+                    for word in 0..10usize {
+                        let base = (row * 24 + col) * 40 + word * 4;
+                        ref_sum += (splits[base] + splits[base + 1]) + (splits[base + 2] + splits[base + 3]);
+                    }
+                    let load = |rank: usize, g: usize| slab_f32[rank][row * 120 + g * 24 + col];
+                    let sharded = 0.0f32
+                        + load(0, 0)
+                        + load(0, 1)
+                        + load(0, 2)
+                        + load(0, 3)
+                        + load(0, 4)
+                        + load(1, 0)
+                        + load(1, 1)
+                        + load(1, 2)
+                        + load(1, 3)
+                        + load(1, 4);
+                    assert_eq!(sharded.to_bits(), ref_sum.to_bits(), "m={m} row={row} col={col}");
+                }
+            }
+        }
     }
 }

@@ -769,6 +769,70 @@ in_40!(
     }
 );
 
+in_40!(
+    /// `rt_mhc_shard3_tx_dmr_kernel<5>` (include/ds41_mhc_sharded.cuh:425): TP2 (`W = 2`) counterpart of
+    /// `project_share` for up to eight rows. Each rank owns 20 of the 40 K-splits (`[0..20)` on rank 0, `[20..40)` on
+    /// rank 1) = 5 whole groups of 4 splits with zero cut groups. The last block of each group reduces its 4 splits in
+    /// exact `(s0 + s1) + (s2 + s3)` order directly into the ring's send buffer at f32 offset
+    /// `begin + (row * 5 + group) * 24 + column`.
+    project_share_tp2, 1, 128, 4, 4, true, 20, from (rank as usize * 20),
+    requires (parts.len() == 480 * rows, rows <= 8, rank < 2, groups.len() == 15, control.len() == 1, state.len() == 1,
+        waves.len() == 1, told.len() == 1),
+    (
+        streams, weights, rows, mut parts: DisjointSlice<f32, Grid>, groups: &[DeviceAtomicU32], rank: u32,
+        control: &[Control], state: &[State], waves: &[Waves], slab: &[Word<u8>], begin: u32, all: u32, count: u64,
+        flags: u32, mut told: DisjointSlice<u64, Grid>
+    ),
+    |thread, tile, lane, eight, sums| {
+        let place = thread::blockIdx_y() as usize;
+        let group = place / 4;
+        let start = group * 4;
+        let (control, state, waves) = (&control[0], &state[0], &waves[0]);
+        if tile == 0 {
+            let (row, column) = (lane / 4, eight * 8 + lane % 4 * 2);
+            let parts = Sink::of(&mut parts);
+            if row < rows {
+                #[unroll]
+                for k in 0..2usize {
+                    let sum = sums[0][k] + (sums[1][k] + sums[2][k]);
+                    parts.cast::<u32>().store((row * 24 + column + k) * 20 + place, sum.to_bits());
+                }
+            }
+            fence::threadfence();
+            warp::sync_mask(u32::MAX);
+            let last = lane == 0 && last_of(&groups[eight * 5 + group], 4);
+            if warp::shuffle(last as u32, 0) != 0 {
+                warp::sync_mask(u32::MAX);
+                fence::threadfence();
+                let next = state.seq.get().wrapping_add(1);
+                if wait_for_shared_credit(control, state, next) {
+                    warp::sync_mask(u32::MAX);
+                    if row < rows {
+                        let to = Slab(slab).at(state.send[state.slot_of(next)].get()).cast::<u32>();
+                        let to = to.from(begin as usize + (row * 5 + group) * 24 + column);
+                        let mut both = [0.0f32; 2];
+                        #[unroll]
+                        for k in 0..2usize {
+                            let from = parts.read().from((row * 24 + column + k) * 20 + start);
+                            both[k] = (from.past(0) + from.past(1)) + (from.past(2) + from.past(3));
+                        }
+                        #[unroll]
+                        for k in 0..2usize {
+                            to.store(k, both[k].to_bits());
+                        }
+                    }
+                    fence::threadfence_system();
+                }
+            }
+            warp::sync_mask(u32::MAX);
+            if lane == 0 && last_of(&waves.projected, all) {
+                let order = Send { op: GATHER, flags, count, width: 2 };
+                put!(told, 0, state.signal(control, &order, false, -1));
+            }
+        }
+    }
+);
+
 #[cuda_module]
 pub mod shares {
     use super::*;
@@ -807,6 +871,54 @@ pub mod shares {
                     };
                     let (a, b, c, d) = (three(a), three(b), three(c), three(d));
                     0.0 + a.0 + a.1 + (a.2 + b.0) + b.1 + b.2 + c.0 + c.1 + (c.2 + d.0) + d.1 + d.2
+                }
+            );
+            row += 8;
+        }
+    }
+
+    /// `rt_mhc_shard2_dmr_rx_sinkhorn_kernel` (include/ds41_mhc_sharded.cuh:373): TP2 (`W = 2`) counterpart of
+    /// `balance_shares`. Reads 5 whole 4-split sums per rank from collective `told` at f32 offset `begin` via
+    /// `state.part_world(..., 2)`, accumulates the 10 groups in exact ascending order (0-ULP bit-identical to
+    /// `project_16_in_40_paired`), and runs 20-round Sinkhorn.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        state.len() == 1, told.len() == 1, scales.len() == rows,
+    ))]
+    pub fn balance_shares_tp2(
+        state: &[State], slab: &[Word<u8>], told: &[u64], begin: u32, rows: u32, scales: &[f32], factors: &[f32],
+        offsets: &[f32], mut before: DisjointSlice<f32>, mut after: DisjointSlice<f32>, mut matrix: DisjointSlice<f32>,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if thread::blockIdx_x() != 0 || state.failed.get() != 0 {
+            return;
+        }
+        let slot = state.slot_of(told[0]);
+        let own = state.send[slot].get();
+        let of =
+            |rank: u32| Slab(slab).at(state.part_world(slot, rank, own, 2)).cast::<f32>().read().from(begin as usize);
+        let (a, b) = (of(0), of(1));
+        let thread = thread::threadIdx_x() as usize;
+        let lane = thread as u32 % 32;
+        let mut row = thread / 16;
+        while row < rows as usize {
+            balance!(
+                row, lane % 16, lane & 16, scales[row], factors, offsets, before, after, matrix,
+                |at| {
+                    let five = |from: Span<f32>| {
+                        let base = row * 120 + at;
+                        (
+                            from.past(base),
+                            from.past(base + 24),
+                            from.past(base + 48),
+                            from.past(base + 72),
+                            from.past(base + 96),
+                        )
+                    };
+                    let (a, b) = (five(a), five(b));
+                    0.0 + a.0 + a.1 + a.2 + a.3 + a.4 + b.0 + b.1 + b.2 + b.3 + b.4
                 }
             );
             row += 8;
