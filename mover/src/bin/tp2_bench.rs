@@ -277,6 +277,7 @@ impl Args {
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
+                         [--speedbench-30] [--speedbench-prompts PATH] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
                          [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--no-corpus-sam] [--no-early-stop-draft] [--c1-tree] \
@@ -852,8 +853,8 @@ fn run() -> Result<()> {
     }
 
     let eval_cases: Vec<EvalCase> = if args.speedbench_30 {
-        // Matched 30-prompt apples-to-apples speedbench (`max_tokens=160`, `T=0`, persistent warm session
-        // across code/prose/structured/qa + final `golden_exact` `SPEC_EXACT_VS_K0` spot check).
+        // The built-in prompts are synthetic. A custom file can supply Quick inputs,
+        // but this is still an in-process benchmark with fixed-length decoding.
         let prompts_30: Vec<(String, Vec<u32>)> = if let Some(ref custom) = args.speedbench_prompts {
             custom.clone()
         } else {
@@ -2241,13 +2242,20 @@ fn run() -> Result<()> {
         };
         let cat_gm = |k: &str| sb30_by_cat.get(k).map_or(0.0, |v| geomean_of(v));
         println!(
-            "SPEEDBENCH_30_SUMMARY prompts={} code_tok_s={:.2} prose_tok_s={:.2} structured_tok_s={:.2} qa_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS",
+            "SPEEDBENCH_30_SUMMARY prompts={} code_tok_s={:.2} prose_tok_s={:.2} structured_tok_s={:.2} qa_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS \
+             agentic_tok_s={:.2} longctx_tok_s={:.2} multilingual_tok_s={:.2} source={} warmup_steps={} decode_steps={}",
             sb30_all.len(),
             cat_gm("code"),
             cat_gm("prose"),
             cat_gm("structured"),
             cat_gm("qa"),
-            geomean_of(&sb30_all)
+            geomean_of(&sb30_all),
+            cat_gm("agentic"),
+            cat_gm("longctx"),
+            cat_gm("multilingual"),
+            if args.speedbench_prompts.is_some() { "file" } else { "synthetic" },
+            args.warmup_steps,
+            args.decode_steps,
         );
     }
 
