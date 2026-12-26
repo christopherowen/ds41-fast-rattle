@@ -445,6 +445,18 @@ impl PagedLoaded {
                     }
                 }
             }
+            Order::Branch { slot, base, branches } => {
+                self.slots.split(&self.gpu.stream, slot, base, branches)?;
+            }
+            Order::Join { slot, winner, kept } => {
+                let Self { gpu, slots, drafter, .. } = self;
+                let on = gpu.on();
+                if let Some(stay) = slots.join(on, slot, winner, kept)? {
+                    if let Some(d) = drafter.as_mut() {
+                        d.take_rows_for_world(on, slots, &stay)?;
+                    }
+                }
+            }
             Order::Reset { slots: ids } => {
                 if let Some(d) = self.drafter.as_mut() {
                     ids.iter().try_for_each(|&slot| d.forget_slot(slot, 0))?;
