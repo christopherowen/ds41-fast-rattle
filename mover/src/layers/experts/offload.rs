@@ -158,6 +158,11 @@ pub struct OffloadState {
     /// Deterministic monotonic LRU clock (zero wall-clock inputs -> 100% lockstep across TP2 ranks).
     step_clock: u64,
     last_used: Vec<[u64; EXPERTS]>,
+    /// Saturating pure-integer access frequency `[layer][expert]` protecting genuinely hot domain
+    /// experts against one-shot eviction noise while preserving `corouted-next` as primary signal.
+    freq: Vec<[u32; EXPERTS]>,
+    /// Observed cold misses per layer (pure-integer lockstep) driving adaptive `WS_LOAN` allocation.
+    layer_misses: [u64; LAYERS],
     /// True iff `resident_layers[layer]` has had its resident shards materialized on GPU.
     layer_materialized: [bool; LAYERS],
     /// Per-layer base capacities `[0..40]`.
@@ -212,12 +217,33 @@ pub(crate) fn prefill_seed_max_env() -> usize {
 /// Computes deterministic per-layer `WS_LOAN` slot distribution across `0..LAYERS` from `pool_slots`
 /// idle staging GPU slots, weighted by `CapProfile::Routed`, respecting `base_caps[l] + loan[l] <= 384`.
 pub fn plan_ws_loan_caps(base_caps: &[u32; LAYERS], pool_slots: usize) -> ([u32; LAYERS], [usize; LAYERS]) {
+    plan_ws_loan_caps_adaptive(base_caps, pool_slots, &[0u64; LAYERS])
+}
+
+/// Adaptive miss-weighted `WS_LOAN` slot distribution (`base_caps[l] + loan[l] <= 384`,
+/// `sum(loan) <= pool_slots` — exact conservation invariant from `paging/` AnTT!).
+/// Blends static `CapProfile::Routed` weights 50/50 with observed per-layer cold miss shares once
+/// misses accumulate so high-miss layers absorb the idle staging slots!
+pub fn plan_ws_loan_caps_adaptive(
+    base_caps: &[u32; LAYERS],
+    pool_slots: usize,
+    layer_misses: &[u64; LAYERS],
+) -> ([u32; LAYERS], [usize; LAYERS]) {
     let mut loaned = [0u32; LAYERS];
     let mut offsets = [0usize; LAYERS];
     if pool_slots == 0 {
         return (loaned, offsets);
     }
-    let weights = cap_profile_weights_ppm(CapProfile::Routed);
+    let static_w = cap_profile_weights_ppm(CapProfile::Routed);
+    let total_misses: u64 = layer_misses.iter().sum();
+    let weights: [u32; LAYERS] = if total_misses == 0 {
+        static_w
+    } else {
+        std::array::from_fn(|l| {
+            let miss_ppm = ((u128::from(layer_misses[l]) * 1_000_000u128) / u128::from(total_misses)) as u32;
+            (static_w[l] / 2).saturating_add(miss_ppm / 2).max(1)
+        })
+    };
     let mut remaining = pool_slots as u32;
     let mut order: [usize; LAYERS] = std::array::from_fn(|l| l);
     order.sort_by(|&a, &b| weights[b].cmp(&weights[a]).then_with(|| a.cmp(&b)));
@@ -301,6 +327,8 @@ impl OffloadState {
             slot_owner: vec![[None; EXPERTS]; LAYERS],
             step_clock: 0,
             last_used: vec![[0; EXPERTS]; LAYERS],
+            freq: vec![[0; EXPERTS]; LAYERS],
+            layer_misses: [0; LAYERS],
             layer_materialized: [false; LAYERS],
             base_caps,
             loaned_caps: [0; LAYERS],
@@ -332,12 +360,13 @@ impl OffloadState {
     }
 
     /// Activates `WS_LOAN` for decode passes, lending `pool_slots` idle staging GPU slots across
-    /// layers weighted by `CapProfile::Routed` (`+384` free resident experts on TP2 -> ~10,838/node!).
+    /// layers adaptively weighted by `CapProfile::Routed` + observed `layer_misses`
+    /// (`+384` free resident experts on TP2 -> ~11,121+/node!).
     pub fn activate_ws_loan(&mut self, pool_slots: usize) -> u32 {
         if !self.mode.uses_nvme_offload() || pool_slots == 0 || self.loan_active {
             return self.total_loaned_slots();
         }
-        let (loaned, offsets) = plan_ws_loan_caps(&self.base_caps, pool_slots);
+        let (loaned, offsets) = plan_ws_loan_caps_adaptive(&self.base_caps, pool_slots, &self.layer_misses);
         let total: u32 = loaned.iter().sum();
         if total > 0 {
             self.loaned_caps = loaned;
@@ -345,6 +374,44 @@ impl OffloadState {
             self.loan_active = true;
         }
         total
+    }
+
+    /// Touches `last_used`, `freq`, and `corouting` on ALL-HIT decode layers (which represent
+    /// ~70-80% of all layers!) so genuinely hot experts never stay at stale `last_used == 0`
+    /// and `corouted-next` observes every co-routing transition.
+    pub fn touch_all_hit(&mut self, layer: usize, active: &[u32]) {
+        if layer >= LAYERS || !self.mode.uses_nvme_offload() {
+            return;
+        }
+        self.step_clock = self.step_clock.wrapping_add(1);
+        let now = self.step_clock;
+        let mut active_bitmap = [0u64; BITMAP_WORDS];
+        let mut need_decay = false;
+        for &eid in active {
+            if (eid as usize) >= EXPERTS {
+                continue;
+            }
+            active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
+            if let Some(slot) = self.hot_slots[layer][eid as usize] {
+                self.last_used[layer][slot as usize] = now;
+            }
+            let f = &mut self.freq[layer][eid as usize];
+            *f = f.saturating_add(1);
+            if *f >= 4096 {
+                need_decay = true;
+            }
+        }
+        if need_decay {
+            for f in &mut self.freq[layer] {
+                *f >>= 1;
+            }
+        }
+        if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
+            self.corouting[layer].record_step(&active_bitmap);
+        }
+        if !cold_candidates.is_empty() {
+            self.layer_misses[layer] = self.layer_misses[layer].saturating_add(cold_candidates.len() as u64);
+        }
     }
 
     /// Clamps logical resident capacities down to a cross-rank agreed `[u32; LAYERS]` vector
@@ -410,9 +477,15 @@ impl OffloadState {
         let mut active_mask = [false; EXPERTS];
         self.step_clock = self.step_clock.wrapping_add(1);
         let now = self.step_clock;
+        let mut need_decay = false;
         for &eid in active {
             check!((eid as usize) < EXPERTS, "expert {eid} out of range");
             active_mask[eid as usize] = true;
+            let f = &mut self.freq[layer][eid as usize];
+            *f = f.saturating_add(1);
+            if *f >= 4096 {
+                need_decay = true;
+            }
             if !self.mode.uses_nvme_offload() {
                 hot_count += 1;
             } else if let Some(slot) = self.hot_slots[layer][eid as usize] {
@@ -420,6 +493,11 @@ impl OffloadState {
                 self.last_used[layer][slot as usize] = now;
             } else {
                 cold.push(eid);
+            }
+        }
+        if need_decay {
+            for f in &mut self.freq[layer] {
+                *f >>= 1;
             }
         }
         let tel = PagingTelemetry::from_counts(hot_count, cold.len() as u32);
@@ -443,16 +521,18 @@ impl OffloadState {
         };
 
         // Collect all evictable slots in 0..cap (empty slots first, then unpinned non-active slots
-        // ordered by lowest `corouted-next` keep_score -> oldest `last_used` -> ascending `slot`).
-        let mut candidates: Vec<(u8, i64, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
+        // ordered by lowest `corouted-next` keep_score -> lowest frequency tier -> oldest `last_used`
+        // -> ascending `slot`).
+        let mut candidates: Vec<(u8, i64, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
         for s in 0..cap {
             if self.inflight_pins[layer][s] > 0 {
                 continue;
             }
             match self.slot_owner[layer][s] {
-                None => candidates.push((0, i64::MIN, 0, s, None)),
+                None => candidates.push((0, i64::MIN, 0, 0, s, None)),
                 Some(owner) if !active_mask[owner as usize] => {
-                    candidates.push((1, keep_scores[owner as usize], self.last_used[layer][s], s, Some(owner)));
+                    let freq_tier = (self.freq[layer][owner as usize] >> 1).min(16);
+                    candidates.push((1, keep_scores[owner as usize], freq_tier, self.last_used[layer][s], s, Some(owner)));
                 }
                 Some(_) => {}
             }
@@ -460,11 +540,13 @@ impl OffloadState {
         if candidates.len() < cold.len() {
             return Ok(PromotionPlan::StagingFallback(tel));
         }
-        candidates.sort_unstable_by_key(|&(empty_rank, keep, used, slot, _)| (empty_rank, keep, used, slot));
+        candidates.sort_unstable_by_key(|&(empty_rank, keep, f_tier, used, slot, _)| {
+            (empty_rank, keep, f_tier, used, slot)
+        });
         let replacements = cold
             .into_iter()
             .zip(candidates.into_iter())
-            .map(|(new_eid, (_, _, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
+            .map(|(new_eid, (_, _, _, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
             .collect();
         Ok(PromotionPlan::PromoteInPlace { replacements, telemetry: tel })
     }
@@ -480,6 +562,9 @@ impl OffloadState {
         check!(layer < LAYERS, "layer {layer} out of range");
         let cap = (self.base_caps[layer] + if self.loan_active { self.loaned_caps[layer] } else { 0 }) as usize;
         let now = self.step_clock;
+        if !replacements.is_empty() {
+            self.layer_misses[layer] = self.layer_misses[layer].saturating_add(replacements.len() as u64);
+        }
         for &SlotReplacement { slot, old_eid, new_eid } in replacements {
             check!(slot < cap && (new_eid as usize) < EXPERTS, "bad promotion ({slot}, {new_eid})");
             check!(self.slot_owner[layer][slot] == old_eid, "stale victim at slot {slot} in layer {layer}");
@@ -524,9 +609,19 @@ impl OffloadState {
         let cap = self.base_caps[layer] as usize;
         let mut counts = [0u32; EXPERTS];
         let mut cold_candidates: Vec<(u32, u32)> = Vec::new();
+        let mut active_bitmap = [0u64; BITMAP_WORDS];
+        let mut need_decay = false;
         for &(eid, cnt) in active_counts {
             check!((eid as usize) < EXPERTS, "prefill seed expert {eid} out of range");
             counts[eid as usize] = cnt;
+            if cnt > 0 {
+                active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
+                let f = &mut self.freq[layer][eid as usize];
+                *f = f.saturating_add(cnt.min(64));
+                if *f >= 4096 {
+                    need_decay = true;
+                }
+            }
             if let Some(slot) = self.hot_slots[layer][eid as usize] {
                 if cnt > 0 && (slot as usize) < cap {
                     self.last_used[layer][slot as usize] = now;
@@ -534,6 +629,17 @@ impl OffloadState {
             } else if cnt > 0 {
                 cold_candidates.push((cnt, eid));
             }
+        }
+        if need_decay {
+            for f in &mut self.freq[layer] {
+                *f >>= 1;
+            }
+        }
+        if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
+            self.corouting[layer].record_step(&active_bitmap);
+        }
+        if !cold_candidates.is_empty() {
+            self.layer_misses[layer] = self.layer_misses[layer].saturating_add(cold_candidates.len() as u64);
         }
         if cold_candidates.is_empty() {
             return Ok(Vec::new());

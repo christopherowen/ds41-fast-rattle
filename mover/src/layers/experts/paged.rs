@@ -1270,7 +1270,10 @@ impl DoorbellProxy {
                         }
                         let targets = shared_bg
                             .lock()
-                            .map(|mut g| g.plan_lookahead(h_layer, &h_active, &[]))
+                            .map(|mut g| {
+                                g.offload.touch_all_hit(h_layer, &h_active);
+                                g.plan_lookahead(h_layer, &h_active, &[])
+                            })
                             .unwrap_or_default();
                         if !targets.is_empty() {
                             prefetch_targets_parallel(
@@ -3031,6 +3034,9 @@ impl Experts<Paged> {
                     if let Some(shared) = &self.few.shared
                         && let Ok(mut g) = shared.lock()
                     {
+                        // Train `MultiHopPrefetcher` on prefill layer transitions so decode step 1
+                        // starts with warm L -> L+1 & L -> L+2 edges immediately!
+                        let _ = g.plan_lookahead(layer, &active, &cold_ids);
                         g.pass_stats.staging_fallback_layers += 1;
                         g.pass_stats.prefill_seeded += seeded_count;
                         g.pass_stats.hot_experts += tel.layer_hits;

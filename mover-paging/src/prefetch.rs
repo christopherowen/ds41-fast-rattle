@@ -155,6 +155,7 @@ struct Guess {
 pub struct NextLayerPredictor {
     edges: NextLayerEdges,
     hit_rate: [u32; Self::CONFIDENCE_BINS],
+    bin_samples: [u32; Self::CONFIDENCE_BINS],
     guesses: [Guess; LOOKAHEAD_MAX_EXPERTS],
     num_guesses: usize,
     prev: Vec<u16>,
@@ -172,12 +173,16 @@ impl NextLayerPredictor {
     pub const CONFIDENCE_BINS: usize = 16;
     pub const ONE: u32 = 1 << 16;
     pub const MIN_PRECISION: u32 = Self::ONE / 5; // 20% hit-rate gate
-    pub const RATE_SHIFT: u32 = 6;
+    pub const INIT_HIT_RATE: u32 = Self::MIN_PRECISION / 2; // 10% prior (< MIN_PRECISION -> zero blind cold-start!)
+    pub const WARMUP_SAMPLES: u32 = 16;
+    pub const WARMUP_RATE_SHIFT: u32 = 3; // 1/8 fast EMA during first 16 observations/bin
+    pub const RATE_SHIFT: u32 = 6; // 1/64 steady-state EMA
 
     pub fn new() -> Self {
         Self {
             edges: NextLayerEdges::new(),
-            hit_rate: [0; Self::CONFIDENCE_BINS],
+            hit_rate: [Self::INIT_HIT_RATE; Self::CONFIDENCE_BINS],
+            bin_samples: [0; Self::CONFIDENCE_BINS],
             guesses: [Guess::default(); LOOKAHEAD_MAX_EXPERTS],
             num_guesses: 0,
             prev: Vec::with_capacity(EXPERTS),
@@ -188,7 +193,8 @@ impl NextLayerPredictor {
 
     pub fn reset(&mut self) {
         self.edges.clear();
-        self.hit_rate = [0; Self::CONFIDENCE_BINS];
+        self.hit_rate = [Self::INIT_HIT_RATE; Self::CONFIDENCE_BINS];
+        self.bin_samples = [0; Self::CONFIDENCE_BINS];
         self.num_guesses = 0;
         self.prev.clear();
         self.prev_layer = LAYERS;
@@ -202,6 +208,24 @@ impl NextLayerPredictor {
     #[inline]
     fn bin_of(confidence: u32) -> usize {
         ((confidence / (Self::ONE / Self::CONFIDENCE_BINS as u32)) as usize).min(Self::CONFIDENCE_BINS - 1)
+    }
+
+    #[inline]
+    fn effective_hit_rate(
+        hit_rate: &[u32; Self::CONFIDENCE_BINS],
+        samples: &[u32; Self::CONFIDENCE_BINS],
+        bin: usize,
+    ) -> u32 {
+        if samples[bin] >= 2 {
+            return hit_rate[bin];
+        }
+        let mut best = hit_rate[bin];
+        for k in (0..bin).rev() {
+            if samples[k] > 0 && hit_rate[k] > best {
+                best = hit_rate[k];
+            }
+        }
+        best
     }
 
     pub fn on_request(
@@ -253,7 +277,9 @@ impl NextLayerPredictor {
         let cap = max_experts.min(LOOKAHEAD_MAX_EXPERTS);
         for i in 0..self.num_guesses {
             let g = &mut self.guesses[i];
-            g.planned = plan.count < cap && self.hit_rate[Self::bin_of(g.confidence)] >= Self::MIN_PRECISION;
+            let bin = Self::bin_of(g.confidence);
+            let rate = Self::effective_hit_rate(&self.hit_rate, &self.bin_samples, bin);
+            g.planned = plan.count < cap && rate >= Self::MIN_PRECISION;
             if g.planned {
                 plan.eids[plan.count] = g.eid;
                 plan.count += 1;
@@ -266,11 +292,18 @@ impl NextLayerPredictor {
         for i in 0..self.num_guesses {
             let g = self.guesses[i];
             let right = cold.contains(&g.eid);
-            let rate = &mut self.hit_rate[Self::bin_of(g.confidence)];
-            if right {
-                *rate += (Self::ONE - *rate) >> Self::RATE_SHIFT;
+            let bin = Self::bin_of(g.confidence);
+            let shift = if self.bin_samples[bin] < Self::WARMUP_SAMPLES {
+                Self::WARMUP_RATE_SHIFT
             } else {
-                *rate -= *rate >> Self::RATE_SHIFT;
+                Self::RATE_SHIFT
+            };
+            self.bin_samples[bin] = self.bin_samples[bin].saturating_add(1);
+            let rate = &mut self.hit_rate[bin];
+            if right {
+                *rate += (Self::ONE - *rate) >> shift;
+            } else {
+                *rate -= *rate >> shift;
             }
             self.stats.guesses += 1;
             self.stats.guesses_right += u64::from(right);
@@ -370,6 +403,7 @@ pub struct MultiHopPrefetcher {
     hop1: NextLayerPredictor,
     edges_hop2: NextLayerEdges,
     hit_rate_hop2: [u32; NextLayerPredictor::CONFIDENCE_BINS],
+    bin_samples_hop2: [u32; NextLayerPredictor::CONFIDENCE_BINS],
     ring_prev: [Vec<u16>; 2],
     ring_layers: [usize; 2],
     /// 2-slot parity ring (`target_layer & 1`) so L->L+2 guesses are never overwritten by L+1->L+3.
@@ -390,7 +424,8 @@ impl MultiHopPrefetcher {
         Self {
             hop1: NextLayerPredictor::new(),
             edges_hop2: NextLayerEdges::new(),
-            hit_rate_hop2: [0; NextLayerPredictor::CONFIDENCE_BINS],
+            hit_rate_hop2: [NextLayerPredictor::INIT_HIT_RATE; NextLayerPredictor::CONFIDENCE_BINS],
+            bin_samples_hop2: [0; NextLayerPredictor::CONFIDENCE_BINS],
             ring_prev: [Vec::with_capacity(EXPERTS), Vec::with_capacity(EXPERTS)],
             ring_layers: [LAYERS, LAYERS],
             guesses_hop2: [[Guess::default(); LOOKAHEAD_MAX_EXPERTS]; 2],
@@ -451,11 +486,18 @@ impl MultiHopPrefetcher {
             for i in 0..self.num_guesses_hop2[slot] {
                 let g = self.guesses_hop2[slot][i];
                 let right = cold.contains(&g.eid);
-                let rate = &mut self.hit_rate_hop2[NextLayerPredictor::bin_of(g.confidence)];
-                if right {
-                    *rate += (NextLayerPredictor::ONE - *rate) >> NextLayerPredictor::RATE_SHIFT;
+                let bin = NextLayerPredictor::bin_of(g.confidence);
+                let shift = if self.bin_samples_hop2[bin] < NextLayerPredictor::WARMUP_SAMPLES {
+                    NextLayerPredictor::WARMUP_RATE_SHIFT
                 } else {
-                    *rate -= *rate >> NextLayerPredictor::RATE_SHIFT;
+                    NextLayerPredictor::RATE_SHIFT
+                };
+                self.bin_samples_hop2[bin] = self.bin_samples_hop2[bin].saturating_add(1);
+                let rate = &mut self.hit_rate_hop2[bin];
+                if right {
+                    *rate += (NextLayerPredictor::ONE - *rate) >> shift;
+                } else {
+                    *rate -= *rate >> shift;
                 }
                 self.stats_hop2.guesses += 1;
                 self.stats_hop2.guesses_right += u64::from(right);
@@ -535,7 +577,8 @@ impl MultiHopPrefetcher {
             for i in 0..self.num_guesses_hop2[slot] {
                 let g = &mut self.guesses_hop2[slot][i];
                 let bin = NextLayerPredictor::bin_of(g.confidence);
-                g.planned = out.hop2.count < rem_budget && self.hit_rate_hop2[bin] >= NextLayerPredictor::MIN_PRECISION;
+                let rate = NextLayerPredictor::effective_hit_rate(&self.hit_rate_hop2, &self.bin_samples_hop2, bin);
+                g.planned = out.hop2.count < rem_budget && rate >= NextLayerPredictor::MIN_PRECISION;
                 if g.planned {
                     out.hop2.eids[out.hop2.count] = g.eid;
                     out.hop2.count += 1;
