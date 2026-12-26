@@ -6,7 +6,7 @@
 //! next one happens only when the worker has looked and found nothing to do. No network, GPU or scheduling delays are
 //! involved.
 
-use mover_ring::{check, error, layout, link, rounds, slab, sum};
+use mover_ring::{check, error, layout, rounds, slab, sum};
 use serve::{Server, Wires};
 use slab::{Slab, is_up, raise};
 use std::sync::Arc;
@@ -18,6 +18,13 @@ mod serve;
 const SEQ: u64 = 1;
 
 type Event = fn(&layout::Slot);
+
+mod link {
+    pub use mover_ring::link::{Direct, Patience};
+
+    /// Less than it really is, since some tests wait for its end.
+    pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+}
 
 mod cpu {
     pub use mover_ring::cpu::{go_first, stay_on};
@@ -95,13 +102,13 @@ mod sparknet {
     }
 }
 
-/// What rank `me` posts for this operation, with one rail for each piece.
-fn posts(
-    me: u32,
-    (op, items, width, flags): (u32, u64, u32, u32),
-    first: usize,
-    events: &[Event],
-) -> Vec<(u32, bool, usize)> {
+/// Whom rank `me` writes to, whether it is more than a flag, and after how many events.
+type Posts = Vec<(u32, bool, usize)>;
+/// The kind of an operation, its numbers and their width, and its flags.
+type Asked = (u32, u64, u32, u32);
+
+/// What rank `me` posts for this operation, with one rail for each piece, and what goes wrong.
+fn runs(me: u32, (op, items, width, flags): Asked, first: usize, events: &[Event]) -> (Posts, u32) {
     let slab = Arc::new(Slab::ordinary(me).unwrap());
     let slot = slab.slot(layout::slot_of(SEQ));
     slot.request.op.store(op, Relaxed);
@@ -113,11 +120,22 @@ fn posts(
 
     let wires = Wires::Cables(sparknet::Writer::new(slab.clone(), first, events.to_vec()));
     let server = Server::start(me, slab.clone(), wires, None).unwrap();
-    server.drain().unwrap();
+    // `drain` has the same patience as the worker, and might give up first.
+    while slab.fault() == layout::fault::NONE && !is_up(&slot.sent.0, SEQ) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let ends = server.drain();
     let Some(Wires::Cables(writer)) = server.stop() else { panic!("cable worker did not return") };
-    slab.is_well().unwrap();
-    assert!(is_up(&slot.sent.0, SEQ));
-    writer.posts
+    assert_eq!(ends.is_ok(), slab.fault() == layout::fault::NONE);
+    assert_eq!(ends.is_ok(), is_up(&slot.sent.0, SEQ));
+    (writer.posts, slab.fault())
+}
+
+/// The same for an operation that ends well.
+fn posts(me: u32, asked: Asked, first: usize, events: &[Event]) -> Posts {
+    let (posts, fault) = runs(me, asked, first, events);
+    assert_eq!(fault, layout::fault::NONE, "{}", layout::fault::why(fault));
+    posts
 }
 
 fn up(flag: &layout::Flag) {
@@ -158,6 +176,31 @@ fn sums_in_pairs_wait_for_both_neighbours_and_for_the_kernels() {
         let numbers = [(1, true, 2); 3];
         assert_eq!(seen, [&[(1, false, 0), (3, false, 0)][..], &numbers, &[(3, true, 5), (3, true, 6)]].concat());
     }
+}
+
+#[test]
+fn sums_in_pairs_that_never_come_are_only_late_on_this_rank_if_the_partner_sent() {
+    use layout::fault::{SILENT_GPU, TOO_LATE};
+    let ready: Event = |slot| [0, 2].into_iter().for_each(|area| up(&slot.phase[area]));
+    let first: Event = |slot| up(&slot.wave_came[1][0][0]);
+    let second: Event = |slot| up(&slot.came[1][0]);
+    let sums: Event = |slot| up(&slot.wave_ready[0]);
+    // What happens, how much goes to the partner and to the other neighbour, and who is late then.
+    let ends: [(&[Event], usize, usize, u32); 4] = [
+        (&[ready], 3, 0, TOO_LATE),
+        (&[ready, first, second], 3, 0, SILENT_GPU),
+        (&[ready, first, sums], 3, 1, TOO_LATE),
+        (&[ready, first, sums, second], 3, 1, SILENT_GPU),
+    ];
+    std::thread::scope(|scope| {
+        for (events, partner, other, late) in ends {
+            scope.spawn(move || {
+                let (posts, fault) = runs(0, (6, 600_000, 4, 0), 2, events);
+                let given = |to| posts.iter().filter(|post| post.0 == to && post.1).count();
+                assert_eq!((given(1), given(3), fault), (partner, other, late), "after {} events", events.len());
+            });
+        }
+    });
 }
 
 #[test]

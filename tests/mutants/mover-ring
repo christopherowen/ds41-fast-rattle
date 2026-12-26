@@ -306,3 +306,8 @@ let all_ready = self.part(before, before, &slot.phase[1]);
 return first_gap([ready.to_vec(), given.collect(), vec![all_ready]]);
 =>
 return first_gap([ready.to_vec(), given.collect()]);
+----
+            self.slab.is_well()?;
+            if ended {
+=>
+            if ended {

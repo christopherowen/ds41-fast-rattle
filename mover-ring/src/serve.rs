@@ -124,10 +124,12 @@ impl Server {
         let begun = self.slab.control().begun.load(Acquire);
         let mut patience = Patience::new(PATIENCE);
         loop {
-            if reached(self.seen.last.load(Acquire), begun) && self.seen.pending.load(Acquire) == 0 {
+            // The last one may have ended because it failed, so whether all is well comes after this.
+            let ended = reached(self.seen.last.load(Acquire), begun) && self.seen.pending.load(Acquire) == 0;
+            self.slab.is_well()?;
+            if ended {
                 return Ok(());
             }
-            self.slab.is_well()?;
             if !patience.lasts() {
                 let why = self.slab.late().unwrap_or_else(|| {
                     format!("{} writes to other ranks haven't ended", self.seen.pending.load(Acquire))
