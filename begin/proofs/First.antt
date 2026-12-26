@@ -11,7 +11,7 @@ from Rattle.begin.crate.proofs.Begin use
     first-here, goes-on-fits, lent, long-take, replay-fits, start-is, start_for
 from Rattle.begin.specs.Lemmas.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside,
     set-here, which
-from Rattle.begin.specs.Lemmas.Orders use after-both, at-same, obeys-both
+from Rattle.begin.specs.Lemmas.Orders use after-both, at-same, obeys-both, still-shut
 from Rattle.begin.crate.proofs.Slots use fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, obeys-sweep, one-swept, some-number, stays-old, without
@@ -266,7 +266,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
     stays_there' = check-stays old.slots engine None (middle adopt_way) (numbers adopt_way) got.slot
         (stays-old {new = None} got.slot engine refl ∙ uses)
 
-    closed' : adopt_from.opens got.slot ≡ false
+    pub closed' : adopt_from.opens got.slot ≡ false
     closed' = own'.closed (conj at_checkpoint'.3 (grind only (at_checkpoint'.0.held, at_checkpoint'.1)))
 
     has' : (after [ Order.Restore got.slot tokens got.slot ] adopt_from).places got.slot ≡ Place.Has check'.it.tokens
@@ -336,6 +336,23 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
           granted (Some (Way.Adopt donor tokens first as_full)) is in
       subst (λ slot. Fits_first donor tokens first as_full is allowed slot) its.gets.0
           (adopt donor tokens first as_full is allowed)
+
+  -- `Reset` closes the slot, and a parked one has nothing open.
+  first-shuts : (way : Option Way) → way_at ways got.choice ≡ way
+      → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one)
+      → (after (first_orders way got.slot job.prompt (text_of got.slot engine)) (swept_world way)).opens got.slot ≡ false
+  first-shuts None _ _ = at-same got.slot false (swept_world None).opens
+  first-shuts (Some (Way.Wait slot donor kept)) _ _ =
+      at-same got.slot false (swept_world (Some (Way.Wait slot donor kept))).opens
+  first-shuts (Some (Way.Replay donor from_ kept first)) _ _ =
+      at-same got.slot false (swept_world (Some (Way.Replay donor from_ kept first))).opens
+  first-shuts (Some (Way.Share donor tokens first as_full)) _ _ =
+      let start = swept_world (Some (Way.Share donor tokens first as_full)) in
+      still-shut (cond (ltb tokens job.prompt || ltb tokens 512) [] [ Order.Keep got.slot tokens got.slot ])
+        (after [ Order.Reset [ got.slot ], Order.Restore got.slot tokens donor ] start) got.slot
+        (at-same got.slot false start.opens)
+  first-shuts (Some (Way.Adopt donor tokens first as_full)) is sound =
+      closed' donor tokens first as_full is (sound (Way.Adopt donor tokens first as_full) refl)
 
   waits-well : (way : Option Way) → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one)
       → Waits_well got.slot engine (hold_for way job.id)
@@ -442,11 +459,12 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
     }
 
     pub all-well : Obeys result.orders (middle way) × Fits new engine (after result.orders (middle way))
-        × Waits_well got.slot engine result.hold
+        × Waits_well got.slot engine result.hold × ((after result.orders (middle way)).opens got.slot ≡ false)
     all-well =
         ( subst (λ orders. Obeys orders (middle way)) (sym begins.gives)
             (obeys-both (forget gone) orders (middle way)
               (obeys-sweep old.slots engine one (middle way) (numbers way))
               (subst (Obeys orders) (sym (after-forget gone (middle way))) first_ones.0))
         , subst (Fits new engine) (sym all_after) fits_after
-        , subst (Waits_well got.slot engine) (sym holds) (waits-well way sound) )
+        , subst (Waits_well got.slot engine) (sym holds) (waits-well way sound)
+        , ap (λ (world : World). world.opens got.slot) all_after ∙ first-shuts way is sound )

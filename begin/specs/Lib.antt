@@ -489,6 +489,7 @@ abbrev pub Begins_well : Pasts → Engine → Admitted → List Way → (salt : 
 Begins_well pasts engine got ways salt result world =
     let middle = admitted (start_at (all_starts ways) got.choice) got.slot salt world in
     Obeys result.orders middle × Fits pasts engine (after result.orders middle) × Waits_well got.slot engine result.hold
+      × ((after result.orders middle).opens got.slot ≡ false)
 
 -- Some slots aren't used any more, or their requests have ended, and nothing else has changed.
 pub record Lets_go (before after : Engine) : Type 0 where

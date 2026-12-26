@@ -134,7 +134,8 @@ impl-Pasts-begins-returns-clause-right it before world job text limits fits shor
     let (begins, holds) = impl-Pasts-begins-returns-clause-begins it job is_job in
     subst (λ start. Obeys it.borrow-push_first.new (admitted start got.slot salt world)
         × Fits new engine (after it.borrow-push_first.new (admitted start got.slot salt world))
-        × Waits_well got.slot engine it.hold_for.result)
+        × Waits_well got.slot engine it.hold_for.result
+        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false))
       (sym (start-is ways got.choice))
       (all-well {old = old} {before = before} {engine = engine} {world = world} {got = got} {ways = ways} {salt = salt}
         {job = job} {text = text} {limits = limits} fits short runs.prompt.0
@@ -301,7 +302,8 @@ impl-Pasts-begins-returns-clause-again it before world slot job limits fits shor
       ap (λ those. start_at those got.choice) plain ∙ start-is ways got.choice in
     subst (λ start. Obeys it.borrow-push_first.new (admitted start got.slot salt world)
         × Fits new engine (after it.borrow-push_first.new (admitted start got.slot salt world))
-        × Waits_well got.slot engine it.hold_for.result)
+        × Waits_well got.slot engine it.hold_for.result
+        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false))
       (sym (start-is ways got.choice))
       (all-well {old = old} {before = between} {engine = engine} {world = world} {got = got} {ways = ways} {salt = salt}
         {job = job} {text = text} {limits = limits} now short runs.prompt.0

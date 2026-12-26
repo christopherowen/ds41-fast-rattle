@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Lemmas.Lists use append-nil
 from Rattle.begin.specs use forget, left_over, nobody, stays
-from Rattle.begin.specs.Mover use All_there, Check, May, Obeys, World, after, at, does, forgets
+from Rattle.begin.specs.Mover use All_there, Check, May, Obeys, World, after, at, closes, does, forgets
 from Rattle.begin.types use Past
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order
@@ -23,6 +23,47 @@ pub at-other : {V : Type 0} (place other : ℕ) (what : V) (before : ℕ → V) 
     → at place what before other ≡ before other
 at-other place other what before differs =
     ap (λ test. cond test what (before other)) {x = eqb other place} {y = false} (grind only differs)
+
+-- None of these orders opens anything.
+closes-more : (slots : List ℕ) (opens : ℕ → Bool) (slot : ℕ) → opens slot ≡ false → closes slots opens slot ≡ false
+closes-more [] _ _ shut = shut
+closes-more (first ∷ rest) opens slot shut = closes-more rest (at first false opens) slot (on (eqb slot first))
+  where
+    on : (test : Bool) → cond test false (opens slot) ≡ false
+    on true = refl
+    on false = shut
+
+pub one-shut : (order : Order) (world : World) (slot : ℕ) → world.opens slot ≡ false → (does order world).opens slot ≡ false
+one-shut (Order.Reset slots) world slot shut = closes-more slots world.opens slot shut
+one-shut (Order.Keep _ _ _) _ _ shut = shut
+one-shut (Order.Restore _ _ _) _ _ shut = shut
+one-shut (Order.Forget _) _ _ shut = shut
+one-shut (Order.Replay _ _ _) _ _ shut = shut
+one-shut (Order.Ahead _ _ _) _ _ shut = shut
+one-shut (Order.Choose _) _ _ shut = shut
+one-shut (Order.Load _ _ _ _ _ _) _ _ shut = shut
+one-shut (Order.Map _) _ _ shut = shut
+one-shut (Order.Unmap _) _ _ shut = shut
+one-shut Order.Warm _ _ shut = shut
+one-shut (Order.Run _ _ _) _ _ shut = shut
+one-shut (Order.RunScored _ _ _) _ _ shut = shut
+one-shut (Order.Draft _ _) _ _ shut = shut
+one-shut (Order.Shorten _) _ _ shut = shut
+one-shut (Order.Fork _ _ _) _ _ shut = shut
+one-shut (Order.Join _ _ _) _ _ shut = shut
+one-shut Order.Stop _ _ shut = shut
+one-shut Order.Experts _ _ shut = shut
+one-shut (Order.Follow _ _ _) _ _ shut = shut
+one-shut (Order.Look _ _ _ _) _ _ shut = shut
+one-shut (Order.Place _ _ _) _ _ shut = shut
+one-shut (Order.Discard _) _ _ shut = shut
+one-shut (Order.Mask _ _) _ _ shut = shut
+one-shut (Order.Row _) _ _ shut = shut
+
+pub still-shut : (orders : List Order) (world : World) (slot : ℕ) → world.opens slot ≡ false
+    → (after orders world).opens slot ≡ false
+still-shut [] _ _ shut = shut
+still-shut (order ∷ rest) world slot shut = still-shut rest (does order world) slot (one-shut order world slot shut)
 
 pub after-both : (first second : List Order) (world : World)
     → after (first ++ second) world ≡ after second (after first world)
