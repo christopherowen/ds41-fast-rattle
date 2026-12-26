@@ -30,3 +30,15 @@ pub fn plane_prefix_skip(completed_bytes: usize, plane_start: usize, plane_len: 
     let passed = if completed_bytes > plane_start { completed_bytes - plane_start } else { 0 };
     if passed < plane_len { passed } else { plane_len }
 }
+
+/// Offset of the retained CED suffix for next-layer router sampling.
+/// An oversized request keeps the whole current input.
+#[total]
+pub fn prefill_guess_start(rows: usize, kept: usize) -> usize
+    ensures exact { result ≡ rows - kept }
+    ensures in_input { result ≤ rows }
+    ensures covers_suffix { kept ≤ rows → result + kept ≡ rows }
+    ensures sample_in_bounds { (i : ℕ) → i < kept → i < rows → result + i < rows }
+{
+    if rows > kept { rows - kept } else { 0 }
+}

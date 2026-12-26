@@ -35,7 +35,7 @@ use mover_paging::budget::{
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
-    GUESS_ROWS, PrefillRoutes, guess_slices, promotion_split, resume_after_hit, routed_only, speculative_layers,
+    GUESS_ROWS, PrefillRoutes, guess_retained, promotion_split, resume_after_hit, routed_only, speculative_layers,
     stage_misses,
 };
 use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
@@ -1350,6 +1350,7 @@ impl PrefillUring {
 }
 
 struct PrefillGuess {
+    kept: [usize; LAYERS],
     threshold: usize,
     ids: Pinned<u32>,
     /// Layer and length of the D2H copy queued alongside the current CSR.
@@ -1396,6 +1397,7 @@ impl PrefillStreamWorker {
             .unwrap_or(0);
         let guess = if prune_enabled && threshold > 0 {
             Some(PrefillGuess {
+                kept: [0; LAYERS],
                 threshold,
                 ids: device.pinned("h_prefill_guess_ids", GUESS_ROWS * CHOSEN)?,
                 queued: None,
@@ -1518,10 +1520,9 @@ impl PrefillStreamWorker {
         }
     }
 
-    fn can_guess(&self, layer: usize) -> bool {
-        self.guess.is_some()
-            && self.in_flight_layer == Some(layer)
-            && self.plan.get(layer + 1).is_some_and(|cold| !cold.is_empty())
+    fn guess_rows(&self, layer: usize) -> Option<usize> {
+        let kept = *self.guess.as_ref()?.kept.get(layer + 1)?;
+        (kept != 0 && self.in_flight_layer == Some(layer) && !self.plan.get(layer + 1)?.is_empty()).then_some(kept)
     }
 
     /// Called after the existing CSR synchronization, before either bank
@@ -3311,6 +3312,15 @@ impl PagedResident {
         self.experts.few.timeline = timing::Timeline::begin(tp2);
         self.experts.few.tp2_prefill = tp2;
         self.experts.few.paired_prefill = paired;
+        if let Some(guess) = self.experts.few.prefill_stream.as_mut().and_then(|pf| pf.guess.as_mut()) {
+            guess.kept.fill(0);
+            for half in halves {
+                // Paired L19 starts the read from chunk zero. Only chunk one goes on to L20.
+                if !paired || half.layer != mover_paging::ENCODER_LAYERS {
+                    guess.kept[half.layer] = half.kept();
+                }
+            }
+        }
         let limit = speculative_layers(tp2, halves.iter().map(|h| h.kept()));
         self.before_pass_layers(rows, false, false, limit)
     }
@@ -3569,12 +3579,12 @@ impl PagedResident {
             && count >= 512
             && !all_resident_hit
             && !on.stream.device().recording()
-            && self.experts.few.prefill_stream.as_ref().is_some_and(|pf| pf.can_guess(half.layer))
+            && let Some(kept) = self.experts.few.prefill_stream.as_ref().and_then(|pf| pf.guess_rows(half.layer))
             && !verify_experts_list_env()
             && let Some(next) = self.weights.layers.get(half.layer + 1)
         {
             let mut at = 0;
-            for range in guess_slices(count) {
+            for range in guess_retained(count, kept) {
                 let end = at + range.len();
                 self.experts.score(on, &next.forward, range, rows)?;
                 self.experts.pick(on, &next.forward, at..end, None, None)?;

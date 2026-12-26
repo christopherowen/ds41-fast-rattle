@@ -175,3 +175,17 @@ plane_prefix_skip-returns-clause-bounded it = omega only (plane_prefix_skip-retu
 pub plane_prefix_skip-returns-clause-covered : goal.plane_prefix_skip-returns-clause-covered-goal
 plane_prefix_skip-returns-clause-covered it positive =
     omega only (plane_prefix_skip-returns-clause-exact it, positive)
+
+pub prefill_guess_start-returns-clause-exact : goal.prefill_guess_start-returns-clause-exact-goal
+prefill_guess_start-returns-clause-exact it = omega
+
+pub prefill_guess_start-returns-clause-in_input : goal.prefill_guess_start-returns-clause-in_input-goal
+prefill_guess_start-returns-clause-in_input it = omega only (prefill_guess_start-returns-clause-exact it)
+
+pub prefill_guess_start-returns-clause-covers_suffix : goal.prefill_guess_start-returns-clause-covers_suffix-goal
+prefill_guess_start-returns-clause-covers_suffix it fits =
+    omega only (prefill_guess_start-returns-clause-exact it, fits)
+
+pub prefill_guess_start-returns-clause-sample_in_bounds : goal.prefill_guess_start-returns-clause-sample_in_bounds-goal
+prefill_guess_start-returns-clause-sample_in_bounds it i in_kept in_rows =
+    omega only (prefill_guess_start-returns-clause-exact it, in_kept, in_rows)

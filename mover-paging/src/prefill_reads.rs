@@ -71,6 +71,15 @@ pub fn guess_slices(rows: usize) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
+/// CED keeps a suffix of the current packed input. Sample only that suffix,
+/// falling back to the whole input if the next layer is not shorter.
+pub fn guess_retained(rows: usize, kept: usize) -> impl Iterator<Item = Range<usize>> {
+    let start = rows.saturating_sub(kept);
+    guess_slices(rows - start)
+        .filter(|range| !range.is_empty())
+        .map(move |range| start + range.start..start + range.end)
+}
+
 #[derive(Default)]
 pub struct PrefillRoutes {
     exact: OnceLock<[u64; BITMAP_WORDS]>,
@@ -169,6 +178,27 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ced_router_never_samples_trimmed_prefix_rows() {
+        assert_eq!(
+            guess_retained(16_384, 2414).collect::<Vec<_>>(),
+            [13970..16384]
+        );
+        for rows in [0usize, 512, 636, 2414, 4097, 16384] {
+            for kept in 0..=rows + 1 {
+                let mut end = rows.saturating_sub(kept);
+                let mut total = 0;
+                for range in guess_retained(rows, kept) {
+                    assert!(end <= range.start && !range.is_empty());
+                    end = range.end;
+                    total += range.len();
+                }
+                assert_eq!(end, rows);
+                assert_eq!(total, kept.min(rows).min(GUESS_ROWS));
+            }
+        }
+    }
 
     #[test]
     fn router_sample_is_disjoint_bounded_and_spans_the_input() {
