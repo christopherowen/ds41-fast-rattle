@@ -560,6 +560,7 @@ impl Bench {
     fn all(&mut self) -> Result<&mut Loaded> {
         match &mut self.mover {
             Mover::Has(all) => Ok(all),
+            Mover::Paged(_) => Err(Error::new("bells requires fully resident weights")),
             Mover::Waits(_) => Err(Error::new("the mover hasn't loaded")),
         }
     }
