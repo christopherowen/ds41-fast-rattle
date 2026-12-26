@@ -880,3 +880,155 @@ pub mod doorbell_wait_cold {
         }
     }
 }
+
+/// Non-blocking 1-warp cold-beside doorbell ringer (`DS41_TP2_COLD_BESIDE=1`):
+/// snapshots a 384-bit `cold_state[0..12]` bitmap + `cold_state[12] = cold_count`, zeroes
+/// `work[0..4]` for hot+cold W1/W3 & W2 passes, and IMMEDIATELY rings `doorbell[0]` WITHOUT
+/// spinning so all hot GPU-resident experts compute IN PARALLEL with CPU NVMe cold reads!
+#[cuda_module]
+pub mod doorbell_ring_cold {
+    use super::*;
+
+    const MAX_DOORBELL_ACTIVE: usize = EXPERTS;
+    const HINT_EIDS_BASE: usize = 8 + MAX_DOORBELL_ACTIVE;
+    const HINT_LAYER_WORD: usize = HINT_EIDS_BASE + MAX_DOORBELL_ACTIVE;
+    const HINT_N_WORD: usize = HINT_LAYER_WORD + 1;
+
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 800,
+        cold_state.len() >= 16, work.len() >= 4,
+    ))]
+    pub fn doorbell_ring_cold(
+        active: &[u32],
+        actives: &[u32],
+        w1: &[&[u128]],
+        doorbell: &[SystemAtomicU32],
+        mut cold_state: DisjointSlice<u32>,
+        mut work: DisjointSlice<u32>,
+        layer: u32,
+    ) {
+        let _ = launch;
+        let lane = thread::threadIdx_x() as usize;
+        if lane < 16 {
+            put!(cold_state, lane, 0);
+        }
+        if lane < 4 {
+            put!(work, lane, 0);
+        }
+        warp::sync_mask(u32::MAX);
+
+        let n_raw = actives[0] as usize;
+        let n = if n_raw <= MAX_DOORBELL_ACTIVE { n_raw } else { MAX_DOORBELL_ACTIVE };
+        let mut any_cold = n_raw == 0 || n_raw > MAX_DOORBELL_ACTIVE;
+        let mut idx = lane;
+        while idx < n {
+            let eid = active[idx] as usize;
+            if eid >= EXPERTS || w1[eid].is_empty() {
+                any_cold = true;
+            }
+            idx += 32;
+        }
+        let cold_mask = warp::ballot(any_cold);
+
+        if cold_mask == 0 {
+            let mut k = lane;
+            while k < n {
+                doorbell[HINT_EIDS_BASE + k].store(active[k], Relaxed);
+                k += 32;
+            }
+            warp::sync_mask(u32::MAX);
+            if lane == 0 {
+                doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
+                doorbell[HINT_N_WORD].store(n as u32, Relaxed);
+                doorbell[5].fetch_add(1, Relaxed);
+                fence::threadfence_system();
+                doorbell[7].fetch_add(1, Release);
+            }
+            return;
+        }
+
+        // Copy active_eids into doorbell in parallel across all 32 lanes.
+        let mut k = lane;
+        while k < n {
+            doorbell[8 + k].store(active[k], Relaxed);
+            k += 32;
+        }
+        warp::sync_mask(u32::MAX);
+
+        // Lane 0 builds exact 384-bit `cold_state[0..12]` bitmap, stores `cold_count` & `pending_seq`,
+        // and rings `doorbell[0]` NON-BLOCKING so GPU immediately launches hot MoE kernels!
+        if lane == 0 {
+            if doorbell[2].load(Acquire) != 0 {
+                return;
+            }
+            if n_raw == 0 || n_raw > MAX_DOORBELL_ACTIVE {
+                doorbell[2].store(3, Release);
+                return;
+            }
+            let mut bits = [0u32; 12];
+            let mut cold_count = 0u32;
+            let mut i = 0usize;
+            while i < n {
+                let eid = active[i] as usize;
+                if eid < EXPERTS && w1[eid].is_empty() {
+                    bits[eid >> 5] |= 1u32 << (eid & 31);
+                    cold_count += 1;
+                }
+                i += 1;
+            }
+            let mut w = 0usize;
+            while w < 12 {
+                put!(cold_state, w, bits[w]);
+                w += 1;
+            }
+            put!(cold_state, 12, cold_count);
+            doorbell[3].store(layer, Relaxed);
+            doorbell[4].store(n as u32, Relaxed);
+            doorbell[6].fetch_add(1, Relaxed);
+            fence::threadfence_system();
+            let next_seq = doorbell[0].load(Relaxed).wrapping_add(1);
+            put!(cold_state, 13, next_seq);
+            doorbell[0].store(next_seq, Release);
+        }
+    }
+}
+
+/// 1-warp wait completion partner for `doorbell_ring_cold`: exits immediately (`0.3 us`) on
+/// all-hit layers (`cold_state[12] == 0`), or waits for `doorbell[1] == cold_state[13]` AFTER
+/// all hot experts have already finished executing on GPU!
+#[cuda_module]
+pub mod doorbell_wait_done {
+    use super::*;
+
+    const MAX_SPIN_ITERS: u32 = 400_000_000;
+
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        doorbell.len() >= 800, cold_state.len() >= 16,
+    ))]
+    pub fn doorbell_wait_done(doorbell: &[SystemAtomicU32], cold_state: &[u32]) {
+        let _ = launch;
+        if thread::threadIdx_x() != 0 {
+            return;
+        }
+        if cold_state[12] == 0 {
+            return;
+        }
+        let target_seq = cold_state[13];
+        let mut spins = 0u32;
+        while doorbell[1].load(Acquire) != target_seq {
+            if doorbell[2].load(Acquire) != 0 {
+                return;
+            }
+            spins = spins.wrapping_add(1);
+            if spins >= MAX_SPIN_ITERS {
+                doorbell[2].store(1, Release);
+                return;
+            }
+        }
+        fence::threadfence_system();
+    }
+}

@@ -655,16 +655,22 @@ impl ExpbFile {
         Ok(flat)
     }
 
-    /// Zero-allocation parallel `O_DIRECT` reader for `DS41_PREFILL_STREAM=1`: streams `experts`
-    /// straight into 3 pre-allocated, pre-faulted flat plane buffers (`planes[p][i * w_bytes..]`)
-    /// reusing one persistent `64 KiB`-aligned scratch buffer per worker thread (eliminating all
-    /// per-expert `9 MB` `Vec` allocations and page faults to hit full ~5.8–6.4 GB/s NVMe speed).
+    /// Zero-allocation parallel `O_DIRECT` reader for `DS41_PREFILL_STREAM=1` and `DoorbellProxy`:
+    /// streams `experts` straight into 3 pre-allocated, pre-faulted flat plane buffers
+    /// (`planes[p][i * w_bytes..]`).
+    ///
+    /// When `direct_dst` is true (`PrefillStreamBank` regular `4096`-byte aligned host RAM) and
+    /// `!self.verify_sha256` and `w_bytes % 4096 == 0`, reads `W1` & `W3` (and `W2` if `off_w2` is
+    /// 4K-aligned) straight into `planes` via zero-copy `O_DIRECT` `pread` — eliminating `66–100%`
+    /// of host `memcpy`s, skipping scale bytes, and shrinking per-worker scratch from `9 MiB -> 3 MiB`
+    /// so 32 workers hit full ~6.4 GB/s NVMe speed in only ~96 MiB total scratch!
     pub fn read_weights_into_planes(
         &self,
         layer: usize,
         experts: &[u32],
         planes: &mut [&mut [u8]; 3],
         scratch: &mut [Vec<u8>],
+        direct_dst: bool,
     ) -> Result<()> {
         if experts.is_empty() {
             return Ok(());
@@ -681,6 +687,16 @@ impl ExpbFile {
         let chunk_size = experts.len().div_ceil(workers);
         let expb: &ExpbFile = self;
         let [p0, p1, p2] = planes;
+        let can_direct_w13 = direct_dst
+            && !self.verify_sha256
+            && w_bytes.is_multiple_of(4096)
+            && self.header.off_w1 == 0
+            && self.header.off_w3 == w_bytes
+            && (p0.as_ptr() as usize).is_multiple_of(4096)
+            && (p1.as_ptr() as usize).is_multiple_of(4096);
+        let can_direct_w2 = can_direct_w13
+            && self.header.off_w2.is_multiple_of(4096)
+            && (p2.as_ptr() as usize).is_multiple_of(4096);
         let results: Vec<Result<()>> = std::thread::scope(|scope| {
             let handles: Vec<_> = experts
                 .chunks(chunk_size)
@@ -691,15 +707,40 @@ impl ExpbFile {
                 .map(|((((eids, dst0), dst1), dst2), room)| {
                     scope.spawn(move || {
                         for (local_idx, &eid) in eids.iter().enumerate() {
-                            let (off, stride) = expb.read_verified_blob_into(layer, eid as usize, room)?;
-                            let blob = &room[off..off + stride];
                             let dst_off = local_idx * w_bytes;
-                            dst0[dst_off..dst_off + w_bytes]
-                                .copy_from_slice(&blob[expb.header.off_w1..expb.header.off_w1 + w_bytes]);
-                            dst1[dst_off..dst_off + w_bytes]
-                                .copy_from_slice(&blob[expb.header.off_w3..expb.header.off_w3 + w_bytes]);
-                            dst2[dst_off..dst_off + w_bytes]
-                                .copy_from_slice(&blob[expb.header.off_w2..expb.header.off_w2 + w_bytes]);
+                            if can_direct_w13 {
+                                let entry = expb.entry(layer, eid as usize)?;
+                                let base = entry.byte_offset;
+                                expb.file
+                                    .read_exact_at(&mut dst0[dst_off..dst_off + w_bytes], base)
+                                    .during(format_args!("DS41EXPB w1 ({layer}, {eid})"))?;
+                                expb.file
+                                    .read_exact_at(&mut dst1[dst_off..dst_off + w_bytes], base + w_bytes as u64)
+                                    .during(format_args!("DS41EXPB w3 ({layer}, {eid})"))?;
+                                let w2_start = base + expb.header.off_w2 as u64;
+                                if can_direct_w2 {
+                                    expb.file
+                                        .read_exact_at(&mut dst2[dst_off..dst_off + w_bytes], w2_start)
+                                        .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
+                                } else {
+                                    let (first, len) = expb_covering(w2_start, w_bytes, expb.header.total_file_bytes)?;
+                                    let buf = aligned(room, len);
+                                    expb.file
+                                        .read_exact_at(buf, first)
+                                        .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
+                                    let skip = (w2_start - first) as usize;
+                                    dst2[dst_off..dst_off + w_bytes].copy_from_slice(&buf[skip..skip + w_bytes]);
+                                }
+                            } else {
+                                let (off, stride) = expb.read_verified_blob_into(layer, eid as usize, room)?;
+                                let blob = &room[off..off + stride];
+                                dst0[dst_off..dst_off + w_bytes]
+                                    .copy_from_slice(&blob[expb.header.off_w1..expb.header.off_w1 + w_bytes]);
+                                dst1[dst_off..dst_off + w_bytes]
+                                    .copy_from_slice(&blob[expb.header.off_w3..expb.header.off_w3 + w_bytes]);
+                                dst2[dst_off..dst_off + w_bytes]
+                                    .copy_from_slice(&blob[expb.header.off_w2..expb.header.off_w2 + w_bytes]);
+                            }
                         }
                         Ok(())
                     })
@@ -908,9 +949,10 @@ impl ExpertFile {
         experts: &[u32],
         planes: &mut [&mut [u8]; 3],
         scratch: &mut [Vec<u8>],
+        direct_dst: bool,
     ) -> Result<()> {
         if let Some(expb) = &self.external {
-            return expb.read_weights_into_planes(layer, experts, planes, scratch);
+            return expb.read_weights_into_planes(layer, experts, planes, scratch, direct_dst);
         }
         let w_bytes = self.inner * (crate::model::HIDDEN / 2);
         let need = experts.len().checked_mul(w_bytes).ok_or_else(|| Error::new("plane buffer size overflow"))?;
