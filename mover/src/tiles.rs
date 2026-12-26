@@ -255,7 +255,7 @@ pub const SUM_KEPT_SCRATCH_BYTES: usize = SUM_KEPT_BLOCKS * 16_384 * size_of::<[
 /// 3-stage warp-specialized TMA `wo_b` (`rt_tma_ws_wob_128x128_k128_s3_6mb_kernel`, dedicated TMA producer
 /// warp 8, 48 persistent CTAs, `evict_last` L2 weight pinning) using caller-provided `6.0 MiB` `kept` scratch.
 pub fn sum_kept(
-    on: On<'_>, x: &Matrix<'_>, out: &Fp8, to: Write<'_, u16>, kept: Write<'_, [f32; 2]>,
+    on: On<'_>, x: &Matrix<'_>, out: &Fp8, to: Write<'_, u16>, mut kept: Write<'_, [f32; 2]>,
 ) -> Result<()> {
     let On { kernels, stream, .. } = on;
     let m = x.rows;
