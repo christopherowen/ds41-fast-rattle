@@ -5,8 +5,10 @@ Run with Python 3.10+, cargo and rustc. No model, CUDA, or network required.
 python3 -B tools/tp2_copy_replay.py kernels/target/astra-quick.ids /tmp/{ca80,a49}_quick30_r0.log
 """
 import argparse
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +18,7 @@ from tp2_quick_report import IDS_SHA, manifest, read_run, verified
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "kernels/target/tp2-copy-replay"
+LOCAL = {"exact", "pld", "skeleton"}
 
 
 def build():
@@ -116,7 +119,7 @@ def skeleton_bounds(hits, actual):
     """
     choices = defaultdict(set)
     for h in hits:
-        if h.source in {"skeleton", "exact", "pld"}:
+        if h.source in LOCAL:
             choices[h.pos].add((h.count, h.accepted, h.source == "skeleton"))
     if any(len({a == 0 for _, a, _ in options}) > 1 for options in choices.values()):
         raise ValueError("zero status changed with cap")
@@ -142,6 +145,136 @@ def skeleton_bounds(hits, actual):
     if not valid:
         raise ValueError("observed counters inconsistent with replayed local choices")
     return min(lo for lo, _ in valid), max(hi for _, hi in valid)
+
+
+# (credit only exact local copies, minimum suffix match to allow K > 5).
+# Measure each gate with and without the feedback change.
+POLICIES = ((False, 8), (False, 16), (True, 0), (True, 8), (True, 16))
+ROW_MS = (5.44, 9.55, 10.1)  # Same sensitivity range as tp2_c1_report.
+METRICS = ("changed", "delta_rows", "delta_accepted", *(f"balance@{v:g}" for v in ROW_MS))
+
+
+def local_pairs(small, large):
+    """The two replayed local caps must offer prefixes of the same prediction."""
+    def index(events):
+        d = {}
+        for h in events:
+            if h.source in LOCAL:
+                key = h.case, h.pos
+                if h.depth or key in d:
+                    raise ValueError("duplicate or chained local proposal")
+                d[key] = h
+        return d
+
+    low, high = index(small), index(large)
+    if low.keys() != high.keys():
+        raise ValueError("local eligibility changed with cap")
+    pairs = defaultdict(list)
+    for key in sorted(low):
+        a, b = low[key], high[key]
+        if (a.source != b.source or a.match != b.match or not 0 < b.count <= 8
+                or not 0 <= b.accepted <= b.count or a.tokens != b.tokens[:5]
+                or a.accepted != min(a.count, b.accepted)):
+            raise ValueError(f"inconsistent cap replays at {key}")
+        pairs[a.case].append((a, b))
+    return pairs
+
+
+def feedback_bounds(pairs, counts, ms_per_token):
+    """Bound one-step changes conditional on earlier *observed* copy outcomes.
+
+    Search ordered nonoverlapping local starts consistent with the four measured
+    counters. At position 1 the actual cap is 5. Immediately after a local copy
+    its actual outcome fixes the cap and the next eligible copy is mandatory.
+    Across gaps we relax all neural/corpus transitions and admit either cap.
+    Exact local SAM and PLD are proxies for an exact copy. Preserve their last
+    full-hit bit across neural, corpus and structural steps. Only vary the cap,
+    never send earlier counterfactual tokens to later proposals.
+
+    Each metric has its own feasible history. The balance for each price uses
+    paired changes in rows and accepted tokens on the same baseline path.
+    """
+    positions = [a.pos for a, _ in pairs]
+    zeros = (0,) * (len(METRICS) * len(POLICIES))
+
+    @lru_cache(None)
+    def search(i, needed, rows, hits, zero, full, forced):
+        if (not 0 <= zero <= needed <= len(pairs) - i or not needed <= rows <= 8 * needed
+                or not needed - zero <= hits <= min(rows - zero, 8 * (needed - zero))):
+            return None
+        if not needed:
+            return (zeros, zeros) if forced is None else None
+        # A skipped start is inside an unknown earlier step.
+        best = search(i + 1, needed, rows, hits, zero, full, None) if forced is None else None
+        low, high = pair = pairs[i]
+        choices = [pair[forced]] if forced is not None else set(pair)
+        for h in choices:
+            next_pos = h.pos + 1 + h.accepted
+            j = bisect_left(positions, next_pos, i + 1)
+            actual_full = h.accepted == h.count
+            adjacent = int(actual_full) if j < len(pairs) and positions[j] == next_pos else None
+            later = search(j, needed - 1, rows - h.count, hits - h.accepted, zero - int(h.accepted == 0),
+                           full if h.source == "skeleton" else actual_full, adjacent)
+            if later is None:
+                continue
+            diff = []
+            for exact_only, threshold in POLICIES:
+                wide = full if exact_only else h == high
+                alt = high if wide and h.match >= threshold else low
+                dr, da = alt.count - h.count, alt.accepted - h.accepted
+                diff.extend((int(alt != h), dr, da))
+                diff.extend(da * ms_per_token - dr * price for price in ROW_MS)
+            lo, hi = (tuple(a + b for a, b in zip(edge, diff)) for edge in later)
+            if best is None:
+                best = lo, hi
+            else:
+                best = tuple(map(min, best[0], lo)), tuple(map(max, best[1], hi))
+        return best
+
+    result = search(0, counts["steps"], counts["draft_rows"], counts["accepted"], counts["zero"],
+                    False, 0 if positions and positions[0] == 1 else None)
+    search.cache_clear()
+    if result is None:
+        raise ValueError("no ordered local history fits baseline copy counters")
+    lo, hi = result
+    width = len(METRICS)
+    result = {}
+    for i, policy in enumerate(POLICIES):
+        j = i * width
+        result[policy] = dict(zip(METRICS, zip(lo[j:j+width], hi[j:j+width])))
+    return result
+
+
+def feedback_report(records, hits):
+    pairs = local_pairs(hits["base5"], hits["base8"])
+    print("Cap 8 vs 5 at overlapping local starts, including the final budget clip")
+    for lo, hi in ((0, 6), (6, 8), (8, 16), (16, float("inf"))):
+        changed = [(a, b) for options in pairs.values() for a, b in options if lo <= a.match < hi and a != b]
+        rows = sum(b.count - a.count for a, b in changed)
+        accepted = sum(b.accepted - a.accepted for a, b in changed)
+        band = f"{lo}..{hi-1}" if lo < 16 else "16+"
+        print(f"  match={band} starts={len(changed)} extra_rows={rows} extra_accepted={accepted} "
+              f"cases_with_gain={len({a.case for a, b in changed if b.accepted > a.accepted})}")
+    if not any("sources" in r for r in records.values()):
+        return
+    bounds = []
+    for name, row in records.items():
+        counts = row["sources"].get("local", dict(steps=0, draft_rows=0, accepted=0, zero=0))
+        try:
+            bounds.append(feedback_bounds(pairs[name], counts, 1000 / row["per_stream_tok_s"]))
+        except ValueError as error:
+            raise ValueError(f"{name}: {error}") from error
+    print("Feedback=exact arms cap 8 after a full local PLD or exact SAM hit. Neural, corpus and structural steps preserve the bit.")
+    print("One-step changes vs baseline, conditional on observed prior copies. Unknown gaps allow either baseline cap.")
+    print("Balance in ms = extra accepted × case ms/token − extra rows × assumed ms/row. Positive favors the change.")
+    print("Bounds are independent. No estimate of new step boundaries or speed.")
+    for policy in POLICIES:
+        fields = []
+        for label in METRICS:
+            lo, hi = (sum(case[policy][label][end] for case in bounds) for end in (0, 1))
+            fields.append(f"{label}={lo:.0f}..{hi:.0f}")
+        exact, threshold = policy
+        print(f"  feedback={'exact' if exact else 'baseline'} min_match_to_widen={threshold}", *fields)
 
 
 def observed(records, hits):
@@ -197,6 +330,7 @@ def match_group(h):
 def report(records, hits, baseline_policy):
     if baseline_policy:
         observed(records, hits)
+        feedback_report(records, hits)
     else:
         print("Nonbaseline copy policy recorded. Skipping attribution of actual misses.")
     starts = sum(len(r["tokens"]) - 2 for r in records.values())
