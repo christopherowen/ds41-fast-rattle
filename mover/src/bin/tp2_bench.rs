@@ -23,6 +23,8 @@ mod audit;
 mod joint;
 #[path = "tp2_bench/length.rs"]
 mod length;
+#[path = "tp2_bench/paired.rs"]
+mod paired;
 #[path = "tp2_bench/replay.rs"]
 mod replay;
 #[path = "tp2_bench/step.rs"]
@@ -1366,31 +1368,23 @@ fn run() -> Result<()> {
             && matches!(std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref(), Ok("1" | "idle"));
         let t_prefill = Instant::now();
         for (slot_idx, prompt) in eval_case.prompts.into_iter().enumerate() {
-        let slot_id = slot_idx as u32;
-        let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
-        let mut slot_tables: [Vec<u32>; 4] = Default::default();
-        let mut first_tok_local: Option<u32> = None;
-        let lm_eligible = PagedPrefill::layer_major_enabled()
-            && args.world_size == 2
-            && mover_exec::prefill::plan_tp2_layer_major_pair(
-                mover_exec::WorldSize::Two,
-                prompt.len() as u32,
-                args.max_rows,
-                7_400,
-                3_072,
-            )
-            .is_some();
-        let mut ci = 0usize;
-        while ci < chunks.len() {
-            let span = chunks[ci];
-            let can_pair = lm_eligible
+            let slot_id = slot_idx as u32;
+            let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
+            let mut slot_tables: [Vec<u32>; 4] = Default::default();
+            let mut first_tok_local: Option<u32> = None;
+            let lm_eligible = args.world_size == 2 && args.max_rows >= 12_288 && PagedPrefill::layer_major_enabled();
+            let mut ci = 0usize;
+            while ci < chunks.len() {
+                let span = chunks[ci];
+                let can_pair = lm_eligible
                 && ci + 1 < chunks.len()
                 && !span.is_last
                 && span.len == chunks[ci + 1].len
                 && span.len >= 8_192
                 // Each TP2 half needs an even stride without rounding into the other half.
                 && (span.len & 3) == 0
-                && (prompt.len() as u32).saturating_sub(span.start + span.len) >= mover_exec::prefill::CED_L20_TAIL;
+                && (prompt.len() as u32).saturating_sub(span.start + span.len) >= mover_exec::prefill::CED_L20_TAIL
+                && paired::admit(&mut ctrl, args.rank, slot_id, span.start, prompt.len() as u32, args.max_rows)?;
             if can_pair {
                 let span1 = chunks[ci + 1];
                 let end0 = (span.start + span.len) as usize;

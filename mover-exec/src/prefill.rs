@@ -795,10 +795,9 @@ pub fn trace_chunked_prefill(
     Ok(trace)
 }
 
-/// Extra per-rank transient checkpoint RAM (MiB) required to run 2×16K `L0..L19` Layer-Major
-/// under TP2 `Form::Blocks` SP (`sp_own = 8,192` rows):
-/// - `streams` (`8,192 * 4 * 5,120 * 2 B` = `320.0 MiB`) + `weighed` (`0.125 MiB`) -> `321 MiB`/rank.
-/// (`0 MiB` permanent decode VRAM when allocated transiently on `>= 2`-chunk long prompts.)
+/// Conservative per-rank allowance for the second pass, attention state and
+/// Engram staging during paired prefill. C1 borrows the peer half of streams.
+/// Keep the 321 MiB bound used by `tp2_layer_major_eligible`.
 pub const TP2_LM_EXTRA_SP_MIB: u64 = 321;
 
 /// Safety headroom (MiB) preserved above `min_free_mib` before enabling 2×16K `L0..L19` Layer-Major.
@@ -839,7 +838,7 @@ pub fn plan_tp2_layer_major_pair(
     if world != WorldSize::Two || max_chunk < 12_288 || total_tokens <= max_chunk {
         return None;
     }
-    if free_mib < min_free_mib.saturating_add(TP2_LM_SAFETY_HEADROOM_MIB + TP2_LM_EXTRA_SP_MIB) {
+    if free_mib < min_free_mib.checked_add(TP2_LM_SAFETY_HEADROOM_MIB + TP2_LM_EXTRA_SP_MIB)? {
         return None;
     }
     let chunks = partition_prompt_chunks(total_tokens, max_chunk, TP2_EVEN_ROWS_DEFAULT).ok()?;
@@ -1141,6 +1140,7 @@ mod tests {
 
         // Tight RAM (< 3072 + 512 + 321 = 3905 MiB) -> declines safely.
         assert!(plan_tp2_layer_major_pair(WorldSize::Two, 32_768, 16_384, 3_900, 3_072).is_none());
+        assert!(plan_tp2_layer_major_pair(WorldSize::Two, 32_768, 16_384, u64::MAX, u64::MAX).is_none());
         // Single 16K chunk or non-TP2 -> None.
         assert!(plan_tp2_layer_major_pair(WorldSize::Two, 16_384, 16_384, 7_400, 3_072).is_none());
         assert!(plan_tp2_layer_major_pair(WorldSize::Four, 32_768, 16_384, 7_400, 3_072).is_none());
