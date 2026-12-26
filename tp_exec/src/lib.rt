@@ -550,6 +550,45 @@ pub fn early_stop_clamp_k(last_live: u32, min_k: u32, max_k: u32) -> u32
     }
 }
 
+/// Maximum concurrent fork branches supported by `Slots::split` (`pass::BRANCHES = 4`).
+const MAX_MULTI_FORKS: u32 = 4;
+/// Cold-miss EWMA threshold (Q16, `0.05 = 3277`) below which multi-fork (`2..=3` branches) activates.
+const MULTI_FORK_MAX_P_COLD_Q16: u32 = 3277;
+
+/// Pure-integer cold-miss gate for multi-fork `SpecTree` branch count:
+/// allows up to 3 concurrent zero-draft-cost forks on hot steps (`p_cold_q16 <= 3277`),
+/// caps to `<= 1` branch on warmer steps, and never exceeds hardware `BRANCHES = 4`.
+#[total]
+pub fn multi_fork_limit(p_cold_q16: u32, max_forks: u32) -> u32
+    ensures bounded_hw { result ≤ 4 }
+    ensures bounded_req { result ≤ max_forks }
+    ensures hot_capped_3 { p_cold_q16 ≤ 3277 → result ≤ 3 }
+    ensures cold_capped_1 { 3277 < p_cold_q16 → result ≤ 1 }
+{
+    if max_forks == 0 {
+        return 0;
+    }
+    let cap = if p_cold_q16 <= MULTI_FORK_MAX_P_COLD_Q16 { 3 } else { 1 };
+    let capped = if max_forks < cap { max_forks } else { cap };
+    if capped > MAX_MULTI_FORKS { MAX_MULTI_FORKS } else { capped }
+}
+
+/// Pairwise-disjoint scratch KV page allocator for multi-fork branches (`branch < 4`, `src < 4`, `half < 2`):
+/// guarantees zero KV page aliasing between any two branches, between any two KV sources, and against
+/// all primary slot pages `< base_scratch`.
+#[total]
+pub fn dag_scratch_page_id(base_scratch: u32, branch_idx: u32, src_idx: u32, half_idx: u32) -> u32
+    requires valid_base { base_scratch ≤ 1000000 }
+    requires valid_branch { branch_idx < 4 }
+    requires valid_src { src_idx < 4 }
+    requires valid_half { half_idx < 2 }
+    ensures disjoint_from_primary { base_scratch ≤ result }
+    ensures exact_slot { result ≡ base_scratch + branch_idx * 8 + src_idx * 2 + half_idx }
+    ensures bounded_span { result < base_scratch + 32 }
+{
+    base_scratch + branch_idx * 8 + src_idx * 2 + half_idx
+}
+
 // ============================================================================
 // 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
 // ============================================================================

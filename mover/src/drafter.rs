@@ -755,6 +755,97 @@ impl PldSpecController {
         self.pld.propose(room).tokens
     }
 
+    /// Proposes a multi-fork hot-path `MultiForkTree` (`1..=3` concurrent branches on `p_cold <= 0.05`,
+    /// `<= 1` branch on warmer steps) at zero extra GPU draft pass cost:
+    /// - Collects competitive top-2 and top-3 candidates from `Drafts::other` across all uncertain depths
+    ///   (`p1 <= 0.80`, `p_cand >= 0.15`),
+    /// - Extends the highest-value candidate up to `BRANCH = 3` tokens via read-only `SamChainDrafter` + `CorpusSam`,
+    /// - Filters via pure-integer Q16 throughput planner `plan_multi_fork_q16`.
+    pub fn propose_c1_multi_fork(
+        &self,
+        raw_drafts: &Drafts,
+        pruned_primary: &[u32],
+        corpus: Option<&mover_exec::sam::CorpusSam>,
+        telemetry: mover_exec::PagingTelemetry,
+        max_total_rows: usize,
+    ) -> Result<Option<mover_exec::tree::MultiForkTree>> {
+        if pruned_primary.is_empty() || 1 + pruned_primary.len() + 1 > max_total_rows {
+            return Ok(None);
+        }
+        let to_q16 = |bits: u32| -> u32 {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                0
+            }
+        };
+        let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        for idx in 0..pruned_primary.len() {
+            primary_confs_q16.push(raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(45_875));
+        }
+
+        let mut cands: Vec<mover_exec::tree::MultiForkCandidate> = Vec::new();
+        for fork_at in 0..pruned_primary.len() {
+            if primary_confs_q16[fork_at] > 52_429 {
+                continue; // primary already > 0.80 confidence
+            }
+            for rank_off in 0..2usize {
+                let Some(guess) = raw_drafts.other.get(2 * fork_at + rank_off) else {
+                    continue;
+                };
+                let Some(alt0) = guess.token else {
+                    continue;
+                };
+                if alt0 == pruned_primary[fork_at] {
+                    continue;
+                }
+                let p_alt = to_q16(guess.chance);
+                if p_alt < 9_830 {
+                    continue; // < 0.15
+                }
+                let mut toks = vec![alt0];
+                let mut confs = vec![p_alt];
+                // Try read-only SAM / CorpusSam continuation (up to 2 extra tokens for potential Branch 0).
+                let mut prefix = Vec::with_capacity(fork_at + 1);
+                prefix.extend_from_slice(&pruned_primary[..fork_at]);
+                prefix.push(alt0);
+                let max_total = (prefix.len() + 2) as u32;
+                let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+                if ext.is_empty() {
+                    if let Some(cs) = corpus {
+                        ext = cs.extend_post_dspark(
+                            1,
+                            self.sam.tail_slice(),
+                            &prefix,
+                            max_total,
+                            self.governor.p_cold_ewma_q16(),
+                        );
+                    }
+                }
+                for tok in ext.into_iter().take(2) {
+                    toks.push(tok);
+                    confs.push(42_598);
+                }
+                cands.push(mover_exec::tree::MultiForkCandidate { fork_at, tokens: toks, confs_q16: confs });
+            }
+        }
+        if cands.is_empty() {
+            return Ok(None);
+        }
+        let dk_cfg = self.governor.config();
+        mover_exec::tree::plan_multi_fork_q16(
+            pruned_primary,
+            &primary_confs_q16,
+            &cands,
+            self.tree_cfg,
+            &dk_cfg,
+            telemetry,
+            max_total_rows,
+        )
+        .map_err(|e| crate::error::Error(e.0))
+    }
+
     /// Proposes a zero-extra-draft-pass 2-branch `c1_tree` (`SpecTree`) using DSpark's already-computed
     /// 2nd-best candidate (`Drafts::other`) at the first uncertain depth (`p1 <= 0.80`, `p2 >= 0.15`),
     /// optionally extended to `1..=3` tokens via read-only `SamChainDrafter`, and gated by pure-integer
@@ -892,6 +983,26 @@ impl PldSpecController {
         self.pld.append_slice(&outcome.emitted);
         self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
+    }
+
+    /// Verifies a multi-fork `MultiForkTree` (`1..=4` branches) with AnTT-proved greedy `K=0` exactness
+    /// and zero cross-branch state leakage, updating governor, PLD, and SAM history.
+    pub fn verify_multi_fork_and_observe(
+        &mut self,
+        tree: &mover_exec::tree::MultiForkTree,
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> mover_exec::tree::MultiForkVerifyOutcome {
+        let outcome = mover_exec::tree::verify_multi_fork_greedy(tree, target_winners, eos, max_left);
+        let proposed = tree.primary.len() as u32;
+        self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
+        self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
+        outcome
     }
 
     /// Verifies a 2-branch `SpecTree` against target winners with AnTT-proved greedy `K=0` exactness

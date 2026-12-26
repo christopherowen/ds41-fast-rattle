@@ -514,6 +514,365 @@ pub fn verify_tree_greedy(
     }
 }
 
+/// Maximum concurrent fork branches supported by `Slots::split` (`mover/src/pass.rs::BRANCHES = 4`).
+pub const MAX_MULTI_FORKS: usize = 4;
+/// Maximum cold-miss EWMA (Q16, `0.05 = 3_277`) under which multi-fork (`2..=3` branches) activates.
+pub const MULTI_FORK_MAX_P_COLD_Q16: u32 = 3_277;
+/// Maximum tokens allowed on primary branch 0 (`mover/src/branches.rs::BRANCH = 3`); branches 1.. allow 1.
+pub const PRIMARY_BRANCH_MAX_LEN: usize = 3;
+
+/// Pure-integer cold-miss gate for multi-fork `SpecTree` branch count.
+/// Mirrors `tp_exec/src/lib.rt::multi_fork_limit` 1:1.
+#[inline]
+pub const fn multi_fork_limit(p_cold_q16: u32, max_forks: u32) -> u32 {
+    if max_forks == 0 {
+        return 0;
+    }
+    let cap = if p_cold_q16 <= MULTI_FORK_MAX_P_COLD_Q16 { 3 } else { 1 };
+    let capped = if max_forks < cap { max_forks } else { cap };
+    if capped > MAX_MULTI_FORKS as u32 { MAX_MULTI_FORKS as u32 } else { capped }
+}
+
+/// Pure-integer pairwise-disjoint scratch KV page allocator for multi-fork branches (`b < 4`, `src < 4`, `half < 2`).
+/// Mirrors `tp_exec/src/lib.rt::dag_scratch_page_id` 1:1 (zero page aliasing across branches/sources/primary!).
+#[inline]
+pub const fn dag_scratch_page_id(base_scratch: u32, branch_idx: u32, src_idx: u32, half_idx: u32) -> u32 {
+    base_scratch + branch_idx * 8 + src_idx * 2 + half_idx
+}
+
+/// One speculative fork branch attached to `primary` at depth `fork_at`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeBranch {
+    pub fork_at: usize,
+    pub tokens: Vec<u32>,
+}
+
+/// Candidate fork passed to `plan_multi_fork_q16`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkCandidate {
+    pub fork_at: usize,
+    pub tokens: Vec<u32>,
+    pub confs_q16: Vec<u32>,
+}
+
+/// Hardware-exact multi-fork speculative DAG matching `Slots::split` (`BRANCHES = 4`, branch 0 len `1..=3`,
+/// branches `1..` len `1`, pairwise distinct `(fork_at, tokens[0])`, zero duplicate fork tokens).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkTree {
+    pub primary: Vec<u32>,
+    pub branches: Vec<TreeBranch>,
+}
+
+impl MultiForkTree {
+    pub fn new(primary: Vec<u32>, branches: Vec<TreeBranch>, max_rows: usize) -> Result<Self> {
+        if branches.len() > MAX_MULTI_FORKS {
+            return Err(err(format!("too many fork branches {} > {MAX_MULTI_FORKS}", branches.len())));
+        }
+        let mut total = 1 + primary.len();
+        for (idx, b) in branches.iter().enumerate() {
+            let max_len = if idx == 0 { PRIMARY_BRANCH_MAX_LEN } else { 1 };
+            if b.tokens.is_empty() || b.tokens.len() > max_len {
+                return Err(err(format!("branch {idx} len {} not in 1..={max_len}", b.tokens.len())));
+            }
+            if b.fork_at > primary.len() {
+                return Err(err(format!("branch {idx} fork_at {} > primary.len() {}", b.fork_at, primary.len())));
+            }
+            if b.fork_at < primary.len() && b.tokens[0] == primary[b.fork_at] {
+                return Err(err(format!("branch {idx} duplicates primary token at depth {}", b.fork_at)));
+            }
+            for prev in &branches[..idx] {
+                if prev.fork_at == b.fork_at && prev.tokens[0] == b.tokens[0] {
+                    return Err(err(format!(
+                        "branch {idx} duplicates sibling fork token {} at depth {}",
+                        b.tokens[0], b.fork_at
+                    )));
+                }
+            }
+            total += b.tokens.len();
+        }
+        if total > max_rows {
+            return Err(err(format!("multi-fork tree rows {total} exceeds max_rows {max_rows}")));
+        }
+        Ok(Self { primary, branches })
+    }
+
+    #[inline]
+    pub fn total_rows(&self) -> usize {
+        1 + self.primary.len() + self.branches.iter().map(|b| b.tokens.len()).sum::<usize>()
+    }
+
+    #[inline]
+    pub fn has_forks(&self) -> bool {
+        !self.branches.is_empty()
+    }
+
+    /// Starting verify-pass row offset of branch `b_idx` (`>= 1 + primary.len()`).
+    pub fn branch_row_offset(&self, b_idx: usize) -> usize {
+        let mut off = 1 + self.primary.len();
+        for b in &self.branches[..b_idx] {
+            off += b.tokens.len();
+        }
+        off
+    }
+}
+
+/// Lossless verification outcome for a multi-fork speculative DAG (`MultiForkTree`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkVerifyOutcome {
+    pub tokens: Vec<u32>,
+    pub accepted_drafts: usize,
+    pub winning_branch: Option<usize>,
+    pub kept_branch_rows: usize,
+    pub reason: Option<StopReason>,
+}
+
+/// Pure-integer Q16 multi-fork planner (`1..=3` branches on hot `p_cold <= 0.05` steps, `1` branch when warmer,
+/// linear fallback when cost/gain hysteresis does not pass).
+pub fn plan_multi_fork_q16(
+    primary: &[u32],
+    primary_confs_q16: &[u32],
+    candidates: &[MultiForkCandidate],
+    tree_cfg: SpecTreeConfig,
+    dk_cfg: &DynamicKConfig,
+    telemetry: PagingTelemetry,
+    max_total_rows: usize,
+) -> Result<Option<MultiForkTree>> {
+    if !tree_cfg.enabled || primary.is_empty() || candidates.is_empty() || primary.len() != primary_confs_q16.len() {
+        return Ok(None);
+    }
+    let p_cold = telemetry.p_cold_q16;
+    if p_cold > tree_cfg.max_cold_rate_q16 {
+        return Ok(None);
+    }
+    let max_forks = multi_fork_limit(p_cold, 3) as usize;
+    if max_forks == 0 {
+        return Ok(None);
+    }
+
+    let k1 = primary.len();
+    let max_rows = max_total_rows.min(16);
+    if 1 + k1 + 1 > max_rows {
+        return Ok(None);
+    }
+
+    // Score each candidate by expected marginal accepted tokens (`expected_alt_gain_q16`).
+    let mut ranked: Vec<(u64, usize)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            if c.tokens.is_empty() || c.tokens.len() != c.confs_q16.len() || c.fork_at > k1 {
+                return None;
+            }
+            if c.fork_at < k1 && c.tokens[0] == primary[c.fork_at] {
+                return None;
+            }
+            let gain = expected_alt_gain_q16(primary_confs_q16, c.fork_at, &c.confs_q16);
+            (gain > 0).then_some((gain, i))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let draft_us = dk_cfg.draft_pass_us as u64
+        + (k1 as u64) * (dk_cfg.draft_depth_us as u64 + dk_cfg.draft_token_us as u64);
+    let cost_lin = estimate_verify_step_us(k1, 0, dk_cfg, p_cold) + draft_us;
+    let exp_lin = expected_linear_tokens_q16(primary_confs_q16);
+
+    let mut chosen: Vec<TreeBranch> = Vec::new();
+    let mut cur_rows = 1 + k1;
+    let mut cur_exp = exp_lin;
+    let mut cur_cost = cost_lin;
+
+    for (_, idx) in ranked {
+        if chosen.len() >= max_forks {
+            break;
+        }
+        let cand = &candidates[idx];
+        // Enforce pairwise distinct `(fork_at, tokens[0])`.
+        if chosen.iter().any(|b| b.fork_at == cand.fork_at && b.tokens[0] == cand.tokens[0]) {
+            continue;
+        }
+        let max_len = if chosen.is_empty() { PRIMARY_BRANCH_MAX_LEN } else { 1 };
+        let avail = max_rows.saturating_sub(cur_rows).min(max_len).min(cand.tokens.len());
+        if avail == 0 {
+            continue;
+        }
+        // Pick the best prefix length `1..=avail` by throughput ratio `E[tokens] / T_verify(rows)`.
+        let mut best_len = 0usize;
+        let mut best_exp = cur_exp;
+        let mut best_cost = cur_cost;
+        for take_len in 1..=avail {
+            let gain = expected_alt_gain_q16(primary_confs_q16, cand.fork_at, &cand.confs_q16[..take_len]);
+            let cand_exp = cur_exp + gain;
+            let extra_alt = (cur_rows + take_len).saturating_sub(1 + k1);
+            let cand_cost = estimate_verify_step_us(k1, extra_alt, dk_cfg, p_cold) + draft_us;
+            if cand_cost == 0 {
+                continue;
+            }
+            let min_bps = if chosen.is_empty() { tree_cfg.min_gain_bps as u128 } else { 150u128 };
+            let lhs = (cand_exp as u128) * (best_cost as u128) * 10_000u128;
+            let rhs = (best_exp as u128) * (cand_cost as u128) * (10_000u128 + min_bps);
+            if lhs >= rhs {
+                best_len = take_len;
+                best_exp = cand_exp;
+                best_cost = cand_cost;
+            }
+        }
+        if best_len > 0 {
+            chosen.push(TreeBranch { fork_at: cand.fork_at, tokens: cand.tokens[..best_len].to_vec() });
+            cur_rows += best_len;
+            cur_exp = best_exp;
+            cur_cost = best_cost;
+        }
+    }
+
+    if chosen.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(MultiForkTree::new(primary.to_vec(), chosen, max_rows)?))
+    }
+}
+
+/// Exact lossless greedy verification for a multi-fork speculative DAG (`MultiForkTree`).
+///
+/// Guarantees:
+/// - Output `tokens` is 100% bit-identical to `K=0` greedy target decode across all branches.
+/// - Faults strictly inside unchosen branches are NEVER read and NEVER poison the winning path.
+/// - Any fault on the winning path rolls back atomically to `([], 0, None, 0, Some(Fault))`.
+pub fn verify_multi_fork_greedy(
+    tree: &MultiForkTree,
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> MultiForkVerifyOutcome {
+    if left == 0 {
+        return MultiForkVerifyOutcome {
+            tokens: Vec::new(),
+            accepted_drafts: 0,
+            winning_branch: None,
+            kept_branch_rows: 0,
+            reason: Some(StopReason::Length),
+        };
+    }
+
+    let k1 = tree.primary.len();
+    let mut tokens = Vec::with_capacity(left.min(tree.total_rows()));
+    let mut accepted_drafts = 0usize;
+
+    let rollback = || MultiForkVerifyOutcome {
+        tokens: Vec::new(),
+        accepted_drafts: 0,
+        winning_branch: None,
+        kept_branch_rows: 0,
+        reason: Some(StopReason::Fault),
+    };
+
+    let mut row = 0usize;
+    while row <= k1 {
+        let Some(Some(tok)) = given.get(row).copied() else {
+            return rollback();
+        };
+        if tok >= VOCABULARY {
+            return rollback();
+        }
+        tokens.push(tok);
+
+        if eos == Some(tok) {
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: None,
+                kept_branch_rows: 0,
+                reason: Some(StopReason::End),
+            };
+        }
+        if tokens.len() >= left {
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: None,
+                kept_branch_rows: 0,
+                reason: Some(StopReason::Length),
+            };
+        }
+
+        if row < k1 && tok == tree.primary[row] {
+            accepted_drafts += 1;
+            row += 1;
+            continue;
+        }
+
+        // Check if any fork branch starts at `row` with `tokens[0] == tok` (guaranteed unique!).
+        if let Some((b_idx, branch)) = tree
+            .branches
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.fork_at == row && b.tokens[0] == tok)
+        {
+            accepted_drafts += 1;
+            let base_off = tree.branch_row_offset(b_idx);
+            let mut j = 0usize;
+            while j < branch.tokens.len() {
+                let b_row = base_off + j;
+                let Some(Some(b_tok)) = given.get(b_row).copied() else {
+                    return rollback();
+                };
+                if b_tok >= VOCABULARY {
+                    return rollback();
+                }
+                tokens.push(b_tok);
+                let kept_b = j + 1;
+                if eos == Some(b_tok) {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: Some(StopReason::End),
+                    };
+                }
+                if tokens.len() >= left {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: Some(StopReason::Length),
+                    };
+                }
+                if j + 1 < branch.tokens.len() && b_tok == branch.tokens[j + 1] {
+                    accepted_drafts += 1;
+                    j += 1;
+                } else {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: None,
+                    };
+                }
+            }
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: Some(b_idx),
+                kept_branch_rows: branch.tokens.len(),
+                reason: None,
+            };
+        }
+
+        break;
+    }
+
+    MultiForkVerifyOutcome {
+        tokens,
+        accepted_drafts,
+        winning_branch: None,
+        kept_branch_rows: 0,
+        reason: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,5 +1050,96 @@ mod tests {
         let (_, cold_dec) =
             plan_spec_tree_q16(&primary, &primary_confs, 1, &alt, &alt_confs, tree_cfg, &dk_cfg, cold_tel).unwrap();
         assert!(!cold_dec.use_fork);
+    }
+
+    #[test]
+    fn multi_fork_verify_matches_k0_across_all_3_branches_and_isolates_unchosen_faults() {
+        let history = vec![7u32, 13, 29, 41];
+        let truth = run_k0(&history, 8);
+
+        // Primary misses at depth 0, 1, or 2; attach 3 concurrent branches covering depth 0 (top-2, 2 toks),
+        // depth 0 (top-3, 1 tok), and depth 1 (top-2, 1 tok).
+        let primary = vec![truth[0], 900, 901, 902];
+        let branches = vec![
+            TreeBranch { fork_at: 1, tokens: vec![truth[1], truth[2]] },
+            TreeBranch { fork_at: 0, tokens: vec![800] },
+            TreeBranch { fork_at: 1, tokens: vec![801] },
+        ];
+        let tree = MultiForkTree::new(primary, branches, 16).unwrap();
+        assert_eq!(tree.total_rows(), 1 + 4 + 2 + 1 + 1);
+
+        // Evaluate ground truth on every row of the multi-fork DAG.
+        let mut given = vec![None; tree.total_rows()];
+        let mut h = history.clone();
+        given[0] = Some(run_k0(&h, 1)[0]);
+        for (i, &d) in tree.primary.iter().enumerate() {
+            h.push(d);
+            given[i + 1] = Some(run_k0(&h, 1)[0]);
+        }
+        for (b_idx, b) in tree.branches.iter().enumerate() {
+            let off = tree.branch_row_offset(b_idx);
+            let mut hb = history.clone();
+            hb.extend_from_slice(&tree.primary[..b.fork_at]);
+            for (j, &t) in b.tokens.iter().enumerate() {
+                hb.push(t);
+                given[off + j] = Some(run_k0(&hb, 1)[0]);
+            }
+        }
+        // Poison unchosen branches (1 and 2) AND unchosen primary tail (rows 2..=4): must NOT affect winning branch 0!
+        given[2] = None;
+        given[3] = Some(u32::MAX);
+        given[tree.branch_row_offset(1)] = None;
+        given[tree.branch_row_offset(2)] = Some(u32::MAX);
+
+        let out = verify_multi_fork_greedy(&tree, &given, None, 10);
+        assert_eq!(out.winning_branch, Some(0));
+        assert_eq!(out.kept_branch_rows, 2);
+        assert_eq!(out.reason, None);
+        assert_eq!(out.tokens, run_k0(&history, 4));
+    }
+
+    #[test]
+    fn multi_fork_planner_expands_to_3_forks_when_hot_and_gates_to_1_when_cold() {
+        let dk_cfg = DynamicKConfig::for_world(WorldSize::Two);
+        let tree_cfg = SpecTreeConfig::for_world(WorldSize::Two);
+        let hot_tel = PagingTelemetry::from_counts(40, 0); // 0% cold (<= 5%)
+        let warm_tel = PagingTelemetry::from_counts(36, 4); // 10% cold (> 5%)
+
+        let primary = [10u32, 20, 30, 40, 50];
+        let primary_confs = [32_768u32, 32_768, 45_875, 45_875, 45_875]; // [0.50, 0.50, 0.70, ...]
+        let cands = vec![
+            MultiForkCandidate { fork_at: 0, tokens: vec![91, 92], confs_q16: vec![22_938, 52_429] },
+            MultiForkCandidate { fork_at: 0, tokens: vec![93], confs_q16: vec![16_384] },
+            MultiForkCandidate { fork_at: 1, tokens: vec![94], confs_q16: vec![22_938] },
+        ];
+
+        let hot_tree = plan_multi_fork_q16(&primary, &primary_confs, &cands, tree_cfg, &dk_cfg, hot_tel, 16)
+            .unwrap()
+            .expect("hot step should pick multi-fork tree");
+        assert!(hot_tree.branches.len() >= 2, "expected multi-fork on 0% cold step, got {:?}", hot_tree.branches);
+        assert!(hot_tree.branches.len() <= 3);
+        assert!(hot_tree.branches[0].tokens.len() <= 3);
+        for b in &hot_tree.branches[1..] {
+            assert_eq!(b.tokens.len(), 1);
+        }
+
+        // At 10% cold (> 5%), `multi_fork_limit` strictly caps to <= 1 branch.
+        if let Some(warm_tree) =
+            plan_multi_fork_q16(&primary, &primary_confs, &cands, tree_cfg, &dk_cfg, warm_tel, 16).unwrap()
+        {
+            assert!(warm_tree.branches.len() <= 1);
+        }
+
+        // Verify scratch KV page IDs are strictly pairwise disjoint across all 4 branches x 4 sources x 2 pages.
+        let mut seen = std::collections::BTreeSet::new();
+        for b in 0..4u32 {
+            for s in 0..4u32 {
+                for h in 0..2u32 {
+                    let p = dag_scratch_page_id(100, b, s, h);
+                    assert!(p >= 100);
+                    assert!(seen.insert(p), "duplicate scratch page {p}");
+                }
+            }
+        }
     }
 }
