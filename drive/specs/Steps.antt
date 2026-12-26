@@ -16,7 +16,7 @@ from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
 from Rattle.orders.types use Asked, Order
-from Rattle.serve.specs use job_of
+from Rattle.serve.specs use Planned, job_of
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.stage.specs use give, used
 from Rattle.stage.types use Stage
@@ -39,6 +39,7 @@ parts_in run = run.step.pass.parts
 
 -- What the mover had when the turn began. Of those who don't run in it, only a chunk that has stopped is open.
 pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
+  pub planned : Planned (engine_in run) (parts_in run)
   pub fits : Fits pasts (engine_in run) world
   pub shut : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → is_begun slot run.step.begun ≡ false
       → Not_in slot (parts_in run) → world.opens slot ≡ false

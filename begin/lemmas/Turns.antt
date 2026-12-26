@@ -493,7 +493,8 @@ unmasked asked work stage rows is =
         none) (bare ∙ sym may) ∙ is
 
 one-agrees : {texts : ℕ → List ℕ} (asked : List Asked) (work : Work) {world : World} {stage ready last : Stage}
-    → With_masks stage ready → run asked work ready ≡ some last → Asks_well work.kind texts asked work.parts → Agrees world stage
+    → With_masks stage ready → run asked work ready ≡ some last
+    → (ltb work.to 40 ≡ false → Asks_well work.kind texts asked work.parts) → Agrees world stage
     → Agrees (ran texts asked work world) last
 one-agrees {texts} asked work {world} {stage} {ready} {last} masks is asks agrees = elim masks [
       | inl same ↦ run-agrees {texts = texts} asked work {world = world} {stage = stage} {last = last}
@@ -511,8 +512,8 @@ runs-agree {texts} ((asked, work) ∷ rest) {world} {stage} {last} (ready, next,
     let now : Agrees (all_ran texts asked work.parts world) next =
       subst (λ world. Agrees world next)
         (ap (λ test. cond test (all_stopped work.parts world) (all_ran texts asked work.parts world)) whole)
-        (one-agrees {texts = texts} asked work {world = world} {stage = stage} {ready = ready} {last = next} masks first asks
-          agrees) in
+        (one-agrees {texts = texts} asked work {world = world} {stage = stage} {ready = ready} {last = next} masks first
+          (λ _. asks) agrees) in
     subst (λ world. Agrees world last)
       (sym (all-ran-both texts asked (all_asked rest) work.parts (all_parts rest) world (same-count asked work ready first)))
       (runs-agree {texts = texts} rest {world = all_ran texts asked work.parts world} {stage = next} {last = last} later others now)
@@ -710,14 +711,13 @@ stopped-fits (row ∷ rest) jobs fits =
 -- before the rest of the chunk has run.
 pub piece-agrees : {pasts : Pasts} {engine : Engine} (asked : List Asked) (work : Work) {world : World} {stage ready last : Stage}
     → work.to < 40 → With_masks stage ready → run asked work ready ≡ some last
-    → Asks_well work.kind (texts_of engine) asked work.parts
     → ((place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → (job : Job) × (job_of row.slot engine ≡ Some job))
     → Fits pasts engine world → Agrees world stage
     → Fits pasts engine (all_stopped work.parts world) × Agrees (all_stopped work.parts world) last
-piece-agrees {engine = engine} asked work {world} {stage} {ready} {last} early masks is asks jobs fits agrees =
+piece-agrees {engine = engine} asked work {world} {stage} {ready} {last} early masks is jobs fits agrees =
     let stops : ltb work.to 40 ≡ true = grind only early in
     (stopped-fits work.parts jobs fits,
       subst (λ world. Agrees world last)
         (ap (λ test. cond test (all_stopped work.parts world) (all_ran (texts_of engine) asked work.parts world)) stops)
         (one-agrees {texts = texts_of engine} asked work {world = world} {stage = stage} {ready = ready} {last = last} masks is
-          asks agrees))
+          (λ late. absurd (grind only (late, stops))) agrees))

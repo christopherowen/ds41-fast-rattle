@@ -5,13 +5,26 @@ mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌+◌
 from Rattle.drive.crate.proofs.Stepping use masks-wait, ran-more
+from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.specs.Lemmas.Settled use settled-now
+from Rattle.begin.specs.Settled use Settled
+from Rattle.drive.crate.proofs.Layers use slice-keeps, widened-slot
 from Rattle.drive.crate.proofs.Sent use fly-returns-clause-sends
-from Rattle.drive.specs.Steps use Comes_so, Ran_to, Steps
+from Rattle.drive.crate.proofs.Split use try_out-returns-clause-sends, turn-split
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Steps use Comes_so, Ran_to, Steps, Tried_out, engine_in
 from Rattle.drive.types use Comes, Doing, Sent
-from native.List use take
-from std.List use []
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
+from Rattle.orders.types use Order
+from Rattle.serve.specs use Planned, text_of
+from Rattle.serve.specs.Forks use Forked
+from Rattle.stage.specs use give
+from native.List use get_or, take
+from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Option use none
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub fly-returns-clause-steps : goal.fly-returns-clause-steps-goal
@@ -30,5 +43,59 @@ fly-returns-clause-steps it (empty, (ran_out, ran, (masks, _))) = elim it.match-
         subst Comes_so (sym way.value-2-is) (orders, (refl,
           subst (λ pasts. Ran_to pasts it.args.run it.args.flight (take (it.args.flight.at + 1) it.args.flight.forwards) sent.1)
             (sym pasts) (ran-more {run = it.args.run} {flight = it.args.flight} ran masks goes)))
+    | inr way ↦ subst Comes_so (sym way.value-2-is) _
+  ]
+
+pub try_out-returns-clause-steps : goal.try_out-returns-clause-steps-goal
+try_out-returns-clause-steps it (empty, tries) = elim it.match-pass.branch [
+    | inl way ↦
+        let sent = way.in-Some-pass.field-0 in
+        let run = it.args.run in
+        let sends = try_out-returns-clause-sends it _ _ way.value-2-is tries.has_some in
+        let given : give (Order.Fork tries.part.slot tries.part.from (said_of it.args.forks)) tries.start ≡ some it.args.stage =
+          elim tries.waits [
+          | inl (never, _) ↦ absurd (grind only never)
+          | inr (_, given) ↦ given
+        ] in
+        let (shapes, flies) = tries.flies in
+        let planned = subst (Planned (engine_in run)) tries.only_part tries.begins.planned in
+        let flies_it = subst (λ parts. Flies (engine_in run) parts it.args.flight shapes) tries.only_part flies in
+        let fit = subst (λ parts. Forked (engine_in run) parts it.args.forks) tries.only_part it.requires.fit in
+        let (how, asked, words, one, _, goes, idle, takes) =
+          turn-split {𝓁} {part = tries.part} planned flies_it fit {stage = tries.start} tries.has_some given sends in
+        subst Comes_so (sym way.value-2-is) (it.pass.ensures.orders sent way.in-Some-pass.is ∙ empty, (refl, tries.has_some,
+          subst (λ pasts. Tried_out pasts run it.args.flight it.args.forks sent.1) (sym (it.pass.ensures.pasts sent way.in-Some-pass.is))
+            (record {
+              first = tries.first; start = tries.start; part = tries.part; one = one; asked = asked;
+              agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies;
+              goes = goes; idle = idle; tries = takes;
+            })))
+    | inr way ↦ subst Comes_so (sym way.value-2-is) _
+  ]
+
+pub slice-returns-clause-steps : goal.slice-returns-clause-steps-goal
+slice-returns-clause-steps it (empty, settled) = elim it.match-pass.branch [
+    | inl way ↦
+        let sent = way.in-Some-pass.field-0 in
+        let books = it.args.books in
+        let inner = it.args.stepper.inner in
+        let part = it.in-Some.field-0 in
+        let (world, agrees, matches) = settled-now settled in
+        let (how, own, words, _, _, runs) = it.pass.ensures.runs sent way.in-Some-pass.is refl in
+        let row = widened (past_at part.slot books.pasts) (text_of part.slot inner.engine) part in
+        let rows : it.as_slice-3.result.now ≡ [ row ] =
+          it.as_slice-3.ensures.value ∙ it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+            ∙ ap (all_widened books.pasts inner.engine)
+              (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+        let work = work_of books.others.copies it.engine-3.result.now
+          (record { kind = it.if-ends.kind; from = it.args.piece.from; to = it.args.piece.to; }) (picked it.as_slice-3.result.now [ 0 ]) in
+        let last = slice-keeps {pasts = books.pasts} {inner = inner} {world = world} {stage = it.args.stage} {last = sent.1} {part = part}
+          row own work (sym it.part-part.ensures.value ∙ it.in-Some.is)
+          (widened-slot (past_at part.slot books.pasts) (text_of part.slot inner.engine) part)
+          (ap (λ engine. all_rows engine (picked it.as_slice-3.result.now [ 0 ])) it.engine-3.ensures.value
+            ∙ ap (λ rows. [ rows_of inner.engine (get_or rows 0 nobody) ]) rows)
+          (omega only it.ranges.piece-invariant.inside) runs matches agrees in
+        subst Comes_so (sym way.value-2-is) (it.pass.ensures.orders sent way.in-Some-pass.is ∙ empty,
+          subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent way.in-Some-pass.is)) last)
     | inr way ↦ subst Comes_so (sym way.value-2-is) _
   ]

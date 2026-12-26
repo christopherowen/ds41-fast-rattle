@@ -206,7 +206,7 @@ row-keeps {past} {text = text} (Place.Again start _ _) part (again, _, _, large,
 
 -- ## The chunk that has stopped between two layers
 
-part-slot : {part : Part} (begun : Option Begun) {engine : Engine} → part_from begun engine ≡ Some part
+pub part-slot : {part : Part} (begun : Option Begun) {engine : Engine} → part_from begun engine ≡ Some part
     → (is_begun part.slot begun ≡ true) × (part.from ≡ held_by part.slot engine)
 part-slot None never = absurd (not-none (sym never))
 part-slot {part} (Some one) {engine} is =

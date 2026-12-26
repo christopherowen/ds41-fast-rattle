@@ -671,6 +671,9 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
         → Sends_tries run.step.pass.engine flight forks stage after.stage order
     }
     ensures works { Works_on (Doing.Tries run flight forks) result }
+    ensures steps {
+        Steps (Doing.Tries run flight forks) Sent.Nothing stage none books.orders books.pasts → Comes_so result
+    }
 {
     let Some(forward) = flight.forward() else {
         return Comes::Fault(Fault::Stall);
@@ -693,6 +696,7 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    ensures steps { Steps (Doing.Layers stepper piece) Sent.Nothing stage none books.orders books.pasts → Comes_so result }
 {
     let Some(part) = stepper.part() else {
         return Comes::Fault(Fault::Stall);

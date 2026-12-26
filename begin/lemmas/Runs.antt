@@ -532,8 +532,8 @@ have-run (some stage) is = (stage, refl, grind only is)
 
 -- `stage` has taken a `Run`. Both agree on what the mover has after it.
 pub run-agrees : {texts : ℕ → List ℕ} (asked : List Asked) (work : Work) {world : World} {stage last : Stage}
-    → run asked work stage ≡ some last → Asks_well work.kind texts asked work.parts → Agrees world stage
-    → Agrees (ran texts asked work world) last
+    → run asked work stage ≡ some last → (ltb work.to 40 ≡ false → Asks_well work.kind texts asked work.parts)
+    → Agrees world stage → Agrees (ran texts asked work world) last
 run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
     let whole = leaves_out work.kind asked work.parts in
     let first : Stage = begins (routed_by work) stage in
@@ -568,7 +568,7 @@ run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
               (sym (ap (λ test. cond test (all_stopped work.parts world) (all_ran texts asked work.parts world)) all_layers))
               (all-run {texts = texts} work.kind work.from work.to (prompt_of asked) whole all_layers asked work.parts
                 {world = world} first next may.count stepped may.apart
-                (goes-first (routed_by work) stage (eqb work.kind 2) asked work.parts may.goes) asks
+                (goes-first (routed_by work) stage (eqb work.kind 2) asked work.parts may.goes) (asks all_layers)
                 (leaves-out work.kind asked work.parts may.count) before)
       ] in
     let unforked : have_run next.forked ≡ next.forked = ap have_run after.forked ∙ sym after.forked in
