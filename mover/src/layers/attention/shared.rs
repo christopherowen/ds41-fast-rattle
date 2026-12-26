@@ -871,7 +871,7 @@ impl Attention {
         let On { stream, ring, .. } = on;
         check!(own.spread == Spread::Blocks, "layer {} has fourths that don't know their entries", half.layer);
         let entries = index::entries(&pass.texts(0..half.end), half.layer);
-        self.choose_shared(on, half, own, layer, 0..0, slots, pass, rows)?;
+        self.choose_shared(on, half, own, layer, 0..0, false, slots, pass, rows)?;
         let all = own.ranks * own.each;
         if entries > TOP {
             ring.gather(stream, &mut stream.write(&mut self.tops, ..all * TOP)?.of()?)?;
