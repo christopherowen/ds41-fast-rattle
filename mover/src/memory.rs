@@ -1099,15 +1099,18 @@ fn nowhere_words() -> [u64; 2] {
 /// Pure host-side address table transition for `MatrixSlots::replace_slots`, verifying bijection,
 /// slot bounds, non-duplicate slots/experts, and preserving all un-replaced expert pointers.
 /// Supports optional `WS_LOAN` backing (`loan_base`, `loan_offset`, `loan_cap`) for slots
-/// `base_capacity .. base_capacity + loan_cap`.
+/// `base_capacity .. base_capacity + loan_cap`. Only the agreed capacity defines
+/// this boundary. The physical allocation may have unused slots after Warm.
 pub(crate) fn apply_slot_replacements_with_loan(
     host_addresses: &mut [[u64; 2]],
     base: u64,
     bytes: usize,
+    physical_capacity: usize,
     base_capacity: usize,
     loan_backing: Option<(u64, usize, usize)>, // (staging_base, loan_slot_start, loan_cap)
     replacements: &[(usize, Option<u32>, u32)],
 ) -> Result<Vec<(bool, usize)>> {
+    check!(base_capacity <= physical_capacity, "agreed cap {base_capacity} exceeds allocation {physical_capacity}");
     let experts = host_addresses.len();
     let empty = nowhere_words();
     let loan_cap = loan_backing.map_or(0, |(_, _, c)| c);
@@ -1162,7 +1165,7 @@ fn apply_slot_replacements(
     capacity: usize,
     replacements: &[(usize, Option<u32>, u32)],
 ) -> Result<Vec<usize>> {
-    let dests = apply_slot_replacements_with_loan(host_addresses, base, bytes, capacity, None, replacements)?;
+    let dests = apply_slot_replacements_with_loan(host_addresses, base, bytes, capacity, capacity, None, replacements)?;
     Ok(dests.into_iter().map(|(_, at)| at).collect())
 }
 
@@ -1352,6 +1355,7 @@ impl MatrixSlots {
     pub(crate) fn replace_slots_with_loan_async(
         &mut self,
         stream: &Stream,
+        agreed_base: usize,
         loan_target: Option<(&mut MatrixSlots, usize, usize)>,
         stage_data: &mut Pinned<u8>,
         stage_addrs: &mut Pinned<[u64; 2]>,
@@ -1380,7 +1384,7 @@ impl MatrixSlots {
         let loan_meta = loan_target.as_ref().map(|(s, start, cap)| (s.data.memory.raw.cu_deviceptr(), *start, *cap));
         let mut next_host = self.host_addresses.clone();
         let dests =
-            apply_slot_replacements_with_loan(&mut next_host, base, self.bytes, base_capacity, loan_meta, &meta)?;
+            apply_slot_replacements_with_loan(&mut next_host, base, self.bytes, base_capacity, agreed_base, loan_meta, &meta)?;
         {
             let mut dst = stage_data.rewrite(stream, ..total_bytes)?;
             for (idx, &(_, _, _, data)) in replacements.iter().enumerate() {
@@ -1491,9 +1495,11 @@ impl MatrixSlots {
         for &(from_stage_slot, to_base_slot, eid) in moves {
             check!(from_stage_slot < stage_cap, "loan staging slot {from_stage_slot} >= {stage_cap}");
             let (slice_ptr, dst_at) = slot_slice_ptr(base_ptr, to_base_slot, self.bytes, base_cap, eid)?;
-            let src_at = from_stage_slot
-                .checked_mul(self.bytes)
-                .ok_or_else(|| crate::error::Error::new("loan staging offset overflow"))?;
+            let (source, src_at) = slot_slice_ptr(stage_ptr, from_stage_slot, self.bytes, stage_cap, eid)?;
+            check!(
+                self.host_addresses.get(eid as usize) == Some(&slice_ptr_to_words(source)),
+                "WS_LOAN expert {eid} does not point at staging slot {from_stage_slot}"
+            );
             // SAFETY: `staging.data` and `self.data` are disjoint GPU allocations and caller calls
             // `device.settle()` before reusing `staging` or launching kernels reading `self`.
             unsafe {
@@ -1857,6 +1863,30 @@ mod matrix_slots_tests {
     }
 
     #[test]
+    fn warm_clamp_uses_identical_loan_sources_on_unequal_ranks() {
+        let (base, stage, bytes) = (0x2_0000_0000u64, 0x3_0000_0000u64, 5120 * 1152 / 2);
+        for physical in [260, 261, 263, 300] {
+            let mut table = vec![nowhere_words(); 384];
+            let dests = apply_slot_replacements_with_loan(
+                &mut table, base, bytes, physical, 260, Some((stage, 12, 5)),
+                &[(259, None, 330), (260, None, 331), (262, None, 332), (264, None, 333)],
+            ).unwrap();
+            assert_eq!(dests, [(false, 259 * bytes), (true, 12 * bytes), (true, 14 * bytes), (true, 16 * bytes)]);
+            for (eid, slot) in [(331, 12), (332, 14), (333, 16)] {
+                let (src, _) = slot_slice_ptr(stage, slot, bytes, 17, eid).unwrap();
+                assert_eq!(table[eid as usize], slice_ptr_to_words(src));
+            }
+            let before = table.clone();
+            for (agreed, slot) in [(260, 265), (physical + 1, 0)] {
+                assert!(apply_slot_replacements_with_loan(
+                    &mut table, base, bytes, physical, agreed, Some((stage, 12, 5)), &[(slot, None, 350)],
+                ).is_err());
+                assert_eq!(table, before);
+            }
+        }
+    }
+
+    #[test]
     fn replace_slots_updates_only_victims_and_preserves_all_other_resident_pointers() {
         let cap = 200usize;
         let experts = 384usize;
@@ -1901,6 +1931,7 @@ mod matrix_slots_tests {
             &mut table,
             base,
             bytes,
+            cap,
             cap,
             Some((staging_base, 12, 10)),
             &[(cap, None, 370)],

@@ -2582,13 +2582,11 @@ fn service_doorbell_miss(
     };
 
     let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
-    let mut next_hosts: [Vec<[u64; 2]>; 3] = {
+    // Warm can shrink the logical base without reallocating the three device slabs.
+    // Promotion and reclaim must agree on the very first workspace-backed slot.
+    let (mut next_hosts, agreed_base) = {
         let guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
-        [
-            guard.host_addrs[layer][0].clone(),
-            guard.host_addrs[layer][1].clone(),
-            guard.host_addrs[layer][2].clone(),
-        ]
+        (guard.host_addrs[layer].clone(), guard.offload.base_caps()[layer] as usize)
     };
     let mut plane_dests: [Vec<(bool, usize)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let bytes = resident_ptrs[layer][0].3;
@@ -2601,6 +2599,7 @@ fn service_doorbell_miss(
             base_ptr,
             bytes,
             base_cap,
+            agreed_base,
             loan_backing,
             &meta,
         )?;
@@ -4189,7 +4188,7 @@ impl Experts<Paged> {
                 check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
             }
 
-            let (plan, loan_meta) = match &self.few.shared {
+            let (plan, loan_meta, agreed_base) = match &self.few.shared {
                 Some(shared) => {
                     let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
                     // Sync host_addrs from proxy before any main-thread replacement.
@@ -4228,9 +4227,9 @@ impl Experts<Paged> {
                     } else {
                         None
                     };
-                    (plan, lm)
+                    (plan, lm, g.offload.base_caps()[layer] as usize)
                 }
-                None => (PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)), None),
+                None => (PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)), None, 0),
             };
             let can_split = use_prefill_w1w3_tma
                 && prefill_hot_first_enabled_env()
@@ -4443,6 +4442,7 @@ impl Experts<Paged> {
                                     let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
                                     layer_slots[plane].replace_slots_with_loan_async(
                                         stream,
+                                        agreed_base,
                                         lt,
                                         &mut cold_stage[plane],
                                         &mut addr_stage[plane],
