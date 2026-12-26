@@ -185,8 +185,26 @@ impl Totals {
     }
 }
 
+/// Only a prompt with admissions needs a second immutable reader. Default,
+/// decode and fully cached paths still transfer the original vectors directly.
+enum Delivery {
+    Owned(Entries),
+    Shared(Arc<Entries>),
+}
+
+impl std::ops::Deref for Delivery {
+    type Target = Entries;
+
+    fn deref(&self) -> &Entries {
+        match self {
+            Self::Owned(entries) => entries,
+            Self::Shared(entries) => entries,
+        }
+    }
+}
+
 struct Loaded {
-    entries: Entries,
+    entries: Delivery,
     rows: (usize, usize),
     worker: Duration,
 }
@@ -198,9 +216,9 @@ struct Work {
     /// How many rows it is to keep from now on, and whether there was memory for them.
     room: Option<usize>,
     kept: Option<Result<()>>,
-    passes: VecDeque<(u64, Lists)>,
-    /// It reads for a pass now.
-    busy: bool,
+    passes: VecDeque<(u64, Lists, bool)>,
+    /// The ticket being read, if any.
+    busy: Option<u64>,
     /// Rows that are needed later: those of a few tokens, which come first, and those of many.
     ahead: [VecDeque<Later>; 2],
     done: Vec<(u64, Result<Loaded>)>,
@@ -214,6 +232,28 @@ struct Work {
     failed: Option<Error>,
     /// Memory for the next pass.
     spare: Vec<Entries>,
+}
+
+impl Work {
+    fn cancel(&mut self, ticket: u64) {
+        self.passes.retain(|(waiting, _, _)| *waiting != ticket);
+        if let Some(at) = self.done.iter().position(|(done, _)| *done == ticket) {
+            if let Ok(loaded) = self.done.swap_remove(at).1 {
+                self.recycle(loaded.entries);
+            }
+        } else if self.busy == Some(ticket) {
+            self.unwanted = Some(ticket);
+        }
+    }
+
+    // The exchange and the layer worker can finish in either order. Only
+    // the last owner may return the allocation to the writable spare list.
+    fn recycle(&mut self, delivery: Delivery) {
+        match delivery {
+            Delivery::Owned(entries) => self.spare.push(entries),
+            Delivery::Shared(entries) => self.spare.extend(Arc::into_inner(entries)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -233,6 +273,7 @@ struct State {
 struct Shared {
     idle_only: bool,
     pace_l14: bool,
+    defer_commit: bool,
     /// Only this L14 prompt ticket may yield. Cleared when its consumer arrives.
     paced_ticket: AtomicU64,
     timing: bool,
@@ -247,7 +288,7 @@ impl Shared {
     }
 
     /// `prefetch_worker_loop`
-    fn run(&self, late: usize, layer: &mut Layer, hash: &Hash, table: &Table, me: u32) {
+    fn run(&self, late: usize, layer: &mut Layer, me: u32, locate: impl Fn(&[Four]) -> Result<Vec<Place>>) {
         let beat = || self.lock().beats += 1;
         let mut scratch = Entries::default();
         let mut state = self.lock();
@@ -261,7 +302,7 @@ impl Shared {
                 continue;
             }
             let other = &state.layers[1 - late];
-            let other_busy = other.busy || !other.passes.is_empty();
+            let other_busy = other.busy.is_some() || !other.passes.is_empty();
             let own = &mut state.layers[late];
             let next = turn(late == 1, other_busy, own.passes.len(), own.ahead[0].len(), own.ahead[1].len());
             if defer_bulk(self.idle_only, next) {
@@ -273,40 +314,68 @@ impl Shared {
             match next {
                 Turn::Wait => state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner),
                 Turn::Pass => {
-                    let Some((ticket, lists)) = own.passes.pop_front() else { continue };
+                    let Some((ticket, lists, defer)) = own.passes.pop_front() else { continue };
                     let mut entries = own.spare.pop().unwrap_or_default();
-                    own.busy = true;
+                    own.busy = Some(ticket);
                     drop(state);
                     let start = self.timing.then(Instant::now);
                     let mut parked = Duration::ZERO;
                     let paced = late == 1 && self.pace_l14 && self.paced_ticket.load(Ordering::Acquire) == ticket;
-                    let read = if paced {
-                        let gate = |done, total| {
+                    let gate = |done, total| {
+                        if paced {
                             yield_to_bank(&mut parked, || {
                                 self.paced_ticket.load(Ordering::Acquire) == ticket
                                     && BANK_READS.load(Ordering::Acquire) != 0
                                     && may_yield(done, total, BANK_LAYER.load(Ordering::Relaxed))
                             });
-                        };
-                        layer.fetch_with_gate(&lists, &mut entries, beat, gate)
-                    } else {
-                        layer.fetch_counted(&lists, &mut entries, beat)
+                        }
                     };
-                    let read = read.map(|rows| Loaded {
-                        entries,
-                        rows,
-                        worker: start.map_or(Duration::ZERO, |start| start.elapsed()),
-                    });
+                    let mut pending = None;
+                    let read = layer
+                        .prepare(&lists, &mut entries, beat, gate, defer)
+                        .map(|(rows, admission)| {
+                            let entries = if let Some(admission) = admission {
+                                let entries = Arc::new(entries);
+                                pending = Some((admission, entries.clone()));
+                                Delivery::Shared(entries)
+                            } else {
+                                Delivery::Owned(entries)
+                            };
+                            Loaded {
+                                entries,
+                                rows,
+                                worker: start.map_or(Duration::ZERO, |start| start.elapsed()),
+                            }
+                        });
                     if paced && self.timing {
                         eprintln!("TP2_ENGRAM_PACE rank={me} layer=14 ticket={ticket} parked_us={}", parked.as_micros());
                     }
                     state = self.lock();
                     let own = &mut state.layers[late];
-                    own.busy = false;
+                    own.busy = None;
                     if own.unwanted.take_if(|unwanted| *unwanted == ticket).is_none() {
                         own.done.push((ticket, read));
+                    } else if let Ok(loaded) = read {
+                        own.recycle(loaded.entries);
                     }
                     self.changed.notify_all();
+                    // Publish first, including permission for L14 to start.
+                    // This thread remains the sole cache owner. Even an
+                    // abandoned completed ticket has the original LRU effect.
+                    if let Some((admission, entries)) = pending {
+                        drop(state);
+                        let start = self.timing.then(Instant::now);
+                        layer.commit(admission, &entries);
+                        if let Some(start) = start {
+                            eprintln!(
+                                "TP2_ENGRAM_COMMIT rank={me} layer={} ticket={ticket} commit_us={}",
+                                LAYERS[late],
+                                start.elapsed().as_micros(),
+                            );
+                        }
+                        state = self.lock();
+                        state.layers[late].recycle(Delivery::Shared(entries));
+                    }
                 }
                 next @ (Turn::Ahead | Turn::Later) => {
                     let queue = &mut own.ahead[usize::from(next == Turn::Later)];
@@ -317,7 +386,7 @@ impl Shared {
                     }
                     drop(state);
                     let start = self.timing.then(Instant::now);
-                    let read = places(hash, table, late == 1, &fours[read..end]).and_then(|places| {
+                    let read = locate(&fours[read..end]).and_then(|places| {
                         let own = places.into_iter().filter(|place| place.owner == me);
                         let lists = [own.map(|place| (0, place.local)).collect(), vec![], vec![], vec![]];
                         layer.fetch_counted(&lists, &mut scratch, beat)
@@ -458,6 +527,7 @@ impl Store {
             timing,
             idle_only: idle_lookahead(ranks),
             pace_l14: pace_l14(ranks),
+            defer_commit: ranks == 2 && std::env::var("DS41_ENGRAM_DEFER_COMMIT").as_deref() == Ok("1"),
             ..Shared::default()
         });
         let mut store = Self {
@@ -488,7 +558,7 @@ impl Store {
                 let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
                 let _ = says.send(said);
                 if let Some(mut layer) = layer {
-                    shared.run(late, &mut layer, &hash, &table, me);
+                    shared.run(late, &mut layer, me, |fours| places(&hash, &table, late == 1, fours));
                 }
             };
             let thread = std::thread::Builder::new().name(format!("engram-{}", LAYERS[late])).spawn(work);
@@ -580,17 +650,20 @@ impl Store {
     }
 
     /// Lets a thread read rows for a pass. The ticket is for `wait`.
-    fn read(&mut self, late: bool, lists: Lists, wide_prompt: bool) -> u64 {
+    fn read(&mut self, late: bool, lists: Lists, prompt_tokens: Option<u32>) -> u64 {
         self.tickets += 1;
-        if late && wide_prompt && self.shared.pace_l14 {
+        if late && prompt_tokens.is_some_and(|n| n >= 512) && self.shared.pace_l14 {
             self.shared.paced_ticket.store(self.tickets, Ordering::Release);
         }
-        self.shared.lock().layers[usize::from(late)].passes.push_back((self.tickets, lists));
+        let defer = prompt_tokens.is_some() && self.shared.defer_commit;
+        self.shared.lock().layers[usize::from(late)]
+            .passes
+            .push_back((self.tickets, lists, defer));
         self.shared.changed.notify_all();
         self.tickets
     }
 
-    fn wait(&self, late: bool, ticket: u64, prompt: bool) -> Result<Entries> {
+    fn wait(&self, late: bool, ticket: u64, prompt: bool) -> Result<Delivery> {
         // Also let a queued decode through if it arrives during a prompt.
         if late && self.shared.pace_l14 {
             self.shared.paced_ticket.store(0, Ordering::Release);
@@ -631,14 +704,14 @@ impl Store {
     }
 
     /// Gives the memory of a pass back.
-    fn reuse(&self, late: bool, entries: Entries, prompt: bool, stage: Option<Instant>) {
+    fn reuse(&self, late: bool, entries: Delivery, prompt: bool, stage: Option<Instant>) {
         let elapsed = stage.map(|start| start.elapsed());
         let mut state = self.shared.lock();
         let own = &mut state.layers[usize::from(late)];
         if let Some(time) = elapsed {
             own.demand[usize::from(prompt)].stage += time;
         }
-        own.spare.push(entries);
+        own.recycle(entries);
         if prompt && let Some((ticket, mut sample)) = own.prompt_sample.take() {
             drop(state);
             sample.stage = elapsed.unwrap_or_default();
@@ -670,7 +743,10 @@ impl Store {
         check!(self.passes.begin(tokens), "a prompt's pass begins, and the last one hasn't ended");
         let layers = [false, true].map(|late| {
             let (lists, share) = split(&places[usize::from(late)], &pass, self.me, self.ranks);
-            Share { ticket: self.read(late, lists, tokens >= 512), ..share }
+            Share {
+                ticket: self.read(late, lists, Some(tokens)),
+                ..share
+            }
         });
         self.prompt = Some(Prompt { fours: fours.to_vec(), pass, layers });
         Ok(())
@@ -740,7 +816,7 @@ impl Store {
         let tokens = fours.len() as u32;
         let (lists, _) =
             split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me, self.ranks);
-        let ticket = self.read(late, lists, false);
+        let ticket = self.read(late, lists, None);
         let entries = self.wait(late, ticket, false)?;
         self.had = Some(SystemTime::now());
         let stage = self.shared.timing.then(Instant::now);
@@ -803,9 +879,7 @@ impl Store {
         let Some(prompt) = self.prompt.take() else { return Ok(()) };
         let mut state = self.shared.lock();
         for (work, Share { ticket, .. }) in state.layers.iter_mut().zip(prompt.layers) {
-            work.passes.retain(|(waiting, _)| *waiting != ticket);
-            work.done.retain(|(done, _)| *done != ticket);
-            work.unwanted = work.busy.then_some(ticket);
+            work.cancel(ticket);
         }
         Ok(())
     }
@@ -835,6 +909,98 @@ impl Drop for Store {
 mod tests {
     use super::*;
     use crate::rules::sent;
+
+    #[test]
+    fn cancelling_a_later_prompt_preserves_the_active_cancellation() {
+        let mut work = Work {
+            busy: Some(1),
+            ..Work::default()
+        };
+        work.passes.push_back((2, Default::default(), true));
+        work.cancel(1);
+        work.cancel(2);
+        assert_eq!(work.unwanted, Some(1));
+        assert!(work.passes.is_empty());
+        let entries = Arc::new(Entries::default());
+        let loaded = Loaded {
+            entries: Delivery::Shared(entries.clone()),
+            rows: (0, 0),
+            worker: Duration::ZERO,
+        };
+        work.done.push((3, Ok(loaded)));
+        work.cancel(3);
+        assert!(work.done.is_empty() && work.spare.is_empty());
+        work.recycle(Delivery::Shared(entries));
+        assert_eq!(work.spare.len(), 1);
+    }
+
+    #[test]
+    fn last_reader_recycles_exactly_once() {
+        for host_first in [true, false] {
+            let mut work = Work::default();
+            let mut entries = Entries::default();
+            entries[1].resize(ENTRY, 17);
+            let ptr = entries[1].as_ptr();
+            let host = Arc::new(entries);
+            let worker = Arc::clone(&host);
+            let (first, last) = if host_first { (host, worker) } else { (worker, host) };
+            work.recycle(Delivery::Shared(first));
+            assert!(work.spare.is_empty());
+            assert_eq!(last[1], [17; ENTRY]);
+            work.recycle(Delivery::Shared(last));
+            assert_eq!(work.spare.len(), 1);
+            assert_eq!(work.spare[0][1].as_ptr(), ptr);
+        }
+    }
+
+    #[test]
+    fn deferred_worker_commits_before_next_ticket_and_propagates_read_errors() {
+        for late in [0, 1] {
+            for cancel in [false, true] {
+                let shared = Shared::default();
+                let mut layer = crate::layer::test_layer("worker", 3);
+                let lists = [vec![(0, 0), (1, 14)], vec![], vec![], vec![(2, 29), (3, 0)]];
+                {
+                    let mut state = shared.lock();
+                    let work = &mut state.layers[late];
+                    work.unwanted = cancel.then_some(1);
+                    work.passes.push_back((1, lists.clone(), true));
+                    work.passes
+                        .push_back((2, [vec![(0, 30)], vec![], vec![], vec![]], true));
+                    work.passes.push_back((3, lists, false));
+                }
+                std::thread::scope(|scope| {
+                    scope.spawn(|| shared.run(late, &mut layer, 0, |_| unreachable!()));
+                    let count = if cancel { 2 } else { 3 };
+                    let (mut state, _) = shared.changed.wait_timeout_while(
+                        shared.lock(),
+                        Duration::from_secs(5),
+                        |s| s.layers[late].done.len() < count,
+                    ).unwrap();
+                    state.stops = true;
+                    shared.changed.notify_all();
+                    assert_eq!(state.layers[late].done.len(), count);
+                });
+                let mut done = std::mem::take(&mut shared.lock().layers[late].done).into_iter();
+                if !cancel {
+                    let (ticket, result) = done.next().unwrap();
+                    let loaded = result.unwrap();
+                    assert_eq!((ticket, loaded.rows), (1, (4, 3)));
+                    assert!(matches!(loaded.entries, Delivery::Shared(_)));
+                    assert_eq!(loaded.entries[3][4..ENTRY], [30; ROW]);
+                }
+                let (ticket, err) = done.next().unwrap();
+                assert_eq!(ticket, 2);
+                assert!(err.is_err());
+                let (ticket, result) = done.next().unwrap();
+                let loaded = result.unwrap();
+                assert_eq!((ticket, loaded.rows), (3, (4, 0)));
+                assert!(matches!(loaded.entries, Delivery::Owned(_)));
+                assert_eq!(loaded.entries[0][4..ENTRY], [1; ROW]);
+                assert_eq!(loaded.entries[3][ENTRY + 4..], [1; ROW]);
+            }
+        }
+    }
 
     #[test]
     fn l14_only_yields_while_ahead_of_its_share() {

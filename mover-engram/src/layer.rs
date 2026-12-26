@@ -23,6 +23,13 @@ pub type Lists = [Vec<(u32, u64)>; 4];
 /// The same with their bytes, as they are sent: the number, and the row.
 pub type Entries = [Vec<u8>; 4];
 
+/// First occurrence of each distinct miss in the flattened peer lists. These
+/// vectors already exist during scatter. No row bytes are duplicated here.
+pub(crate) struct Admission {
+    rows: Vec<u64>,
+    first: Vec<usize>,
+}
+
 type HelperCpus = [usize; READERS - 1];
 
 /// Extra io_uring submitters inherit the L1 worker's CPU 7 on Linux. Allow an explicit choice of
@@ -252,6 +259,19 @@ impl Layer {
         beat: impl Fn(),
         gate: impl FnMut(usize, usize),
     ) -> Result<(usize, usize)> {
+        self.prepare(lists, out, beat, gate, false).map(|(counts, _)| counts)
+    }
+
+    /// A deferred ticket must be committed by this same worker before its
+    /// next cache operation. Failed reads never produce an admission.
+    pub(crate) fn prepare(
+        &mut self,
+        lists: &Lists,
+        out: &mut Entries,
+        beat: impl Fn(),
+        gate: impl FnMut(usize, usize),
+        defer: bool,
+    ) -> Result<((usize, usize), Option<Admission>)> {
         let asked: Vec<u64> = lists.iter().flatten().map(|&(_, local)| local).collect();
         check!(asked.iter().all(|&local| local < self.own), "a row that this rank doesn't have");
         // The bytes of each row in `out`, in the order of `asked`.
@@ -315,10 +335,37 @@ impl Layer {
         }
         // If there are more than the cache has room for, then only the last ones would stay.
         let skipped = missing.rows.len().saturating_sub(self.cache.room());
+        let counts = (asked.len(), missing.rows.len());
+        if defer && skipped < missing.rows.len() {
+            return Ok((
+                counts,
+                Some(Admission {
+                    rows: missing.rows,
+                    first,
+                }),
+            ));
+        }
         for (slot, &index) in self.cache.keep(&missing.rows[skipped..]).into_iter().zip(&first[skipped..]) {
             self.kept[slot * ROW..(slot + 1) * ROW].copy_from_slice(to[index]);
         }
-        Ok((asked.len(), missing.rows.len()))
+        Ok((counts, None))
+    }
+
+    pub(crate) fn commit(&mut self, admission: Admission, entries: &Entries) {
+        let Admission { rows, first } = admission;
+        let skipped = rows.len().saturating_sub(self.cache.room());
+        let mut peer = 0;
+        let mut base = 0;
+        // once() emits rows in first-occurrence order, so the flattened
+        // source indices increase even across duplicates and empty peers.
+        for (slot, &index) in self.cache.keep(&rows[skipped..]).into_iter().zip(&first[skipped..]) {
+            while index >= base + entries[peer].len() / ENTRY {
+                base += entries[peer].len() / ENTRY;
+                peer += 1;
+            }
+            let end = (index - base + 1) * ENTRY;
+            self.kept[slot * ROW..(slot + 1) * ROW].copy_from_slice(&entries[peer][end - ROW..end]);
+        }
     }
 
     /// Reads rows that differ, and gives each to `take` with its place in `rows`.
@@ -403,9 +450,85 @@ impl Layer {
     }
 }
 
+/// A regular file works with pread on hosts without io_uring.
+#[cfg(test)]
+pub(crate) fn test_layer(name: &str, room: usize) -> Layer {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!("engram-commit-{name}-{}", std::process::id()));
+    let mut image = vec![0; 3 * PAGE as usize];
+    for id in 0..30 {
+        let pos = at(PAGE, id) as usize;
+        image[pos..pos + ROW].fill(id as u8 + 1);
+    }
+    std::fs::File::create_new(&path).unwrap().write_all(&image).unwrap();
+    let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0).unwrap());
+    let disk = Disk::One(Box::new(Reader::open(&path, &buffer).unwrap()));
+    std::fs::remove_file(&path).unwrap();
+    let table = Arc::new(Table {
+        path,
+        start: PAGE,
+        pieces: Vec::new(),
+        mark: [0; 32],
+    });
+    let mut layer = Layer {
+        table,
+        own: 30,
+        disk,
+        buffer,
+        cache: Cache::new(0).unwrap(),
+        kept: Vec::new(),
+    };
+    layer.keep(room).unwrap();
+    layer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_disk_read_never_admits_a_partial_prompt() {
+        let mut layer = test_layer("short", 3);
+        let mut out = Entries::default();
+        let original = [vec![(0, 14)], vec![], vec![], vec![]];
+        layer.fetch(&original, &mut out, || ()).unwrap();
+        let before = layer.kept.clone();
+        // The last row of this table would require another physical page.
+        layer.own = 31;
+        let beyond_file = [vec![(0, 0), (1, 30)], vec![], vec![], vec![]];
+        assert!(layer.prepare(&beyond_file, &mut out, || (), |_, _| (), true).is_err());
+        assert_eq!(layer.kept, before);
+        assert_eq!(layer.cache.look(&[14, 0, 30]), [Some(0), None, None]);
+    }
+
+    #[test]
+    fn deferred_admission_matches_bytes_hits_and_eviction_order() {
+        let mut eager = test_layer("eager", 0);
+        let mut deferred = test_layer("deferred", 0);
+        for room in [0, 1, 3, 5, 30] {
+            eager.keep(room).unwrap();
+            deferred.keep(room).unwrap();
+            for lists in [
+                [vec![], vec![(42, 0), (1, 14)], vec![], vec![(8, 15), (3, 0), (7, 29)]],
+                [vec![(0, 15), (9, 15)], vec![], vec![(1, 14)], vec![]],
+                [vec![], vec![], vec![], vec![(1, 5), (4, 6), (7, 7), (8, 29), (3, 5)]],
+                [vec![(2, 7), (1, 0)], vec![(77, 29)], vec![(5, 14)], vec![(9, 7)]],
+            ] {
+                let (mut a, mut b) = (Entries::default(), Entries::default());
+                let expected = eager.fetch_counted(&lists, &mut a, || ()).unwrap();
+                let before = deferred.kept.clone();
+                let (got, admission) = deferred.prepare(&lists, &mut b, || (), |_, _| (), true).unwrap();
+                assert_eq!(got, expected);
+                assert_eq!(a, b);
+                assert_eq!(deferred.kept, before);
+                assert_eq!(admission.is_some(), room > 0 && got.1 > 0);
+                if let Some(admission) = admission {
+                    deferred.commit(admission, &b);
+                }
+                assert_eq!(deferred.kept, eager.kept);
+            }
+        }
+    }
 
     #[test]
     fn every_sector_span_preserves_all_packed_rows_and_scale_bytes() {
