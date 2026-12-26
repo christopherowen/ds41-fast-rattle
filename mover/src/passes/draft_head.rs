@@ -102,7 +102,8 @@ impl DraftHead {
         )?;
         let packed = {
             let host_codes = device.get_now(&codes, ..)?;
-            // Free temporary int8/norm/bound buffers before allocating SevenBits (~166 MiB peak saving on TP2).
+            // Wait for `pack_draft` to finish reading `codes` before freeing temp GPU buffers (~166 MiB peak saving on TP2).
+            device.settle()?;
             drop((codes, norms, bounds));
             SevenBits::of(&host_codes)
         };
