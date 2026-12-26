@@ -30,6 +30,9 @@ pub struct Graphs {
     /// How often a rare one ran without a graph.
     seen: HashMap<Key, u32>,
     runs: u64,
+    replays: u64,
+    captures: u64,
+    eager: u64,
 }
 
 /// Cross-track CUDA graph eligibility gate (`PARITY_PLAN.md` Section 5 & `tp_exec/src/lib.rt::is_graph_eligible`).
@@ -100,6 +103,11 @@ impl Graphs {
         self.kept.is_empty()
     }
 
+    /// `(cached_entries, replays, captures, eager_runs)`.
+    pub fn stats(&self) -> (usize, u64, u64, u64) {
+        (self.kept.len(), self.replays, self.captures, self.eager)
+    }
+
     /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give`
     /// isn't called. `exec_decode_segment`.
     ///
@@ -120,16 +128,19 @@ impl Graphs {
     ) -> Result<()> {
         self.runs += 1;
         if !gate.is_capturable() {
+            self.eager += 1;
             return give();
         }
         if let Some(kept) = self.kept.get_mut(&key) {
             kept.used = self.runs;
+            self.replays += 1;
             return stream.run(&kept.graph);
         }
         if !is_usual(&key) {
             let seen = self.seen.entry(key).or_default();
             if *seen < RARE {
                 *seen += 1;
+                self.eager += 1;
                 return give();
             }
         }
@@ -139,6 +150,7 @@ impl Graphs {
             let oldest = self.kept.iter().min_by_key(|(key, kept)| (is_usual(key), kept.used)).map(|(key, _)| *key);
             oldest.map(|key| self.kept.remove(&key));
         }
+        self.captures += 1;
         let kept = self.kept.entry(key).insert_entry(Kept { graph, used: self.runs });
         stream.run(&kept.get().graph)
     }

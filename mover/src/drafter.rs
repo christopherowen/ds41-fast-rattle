@@ -77,6 +77,11 @@ impl Drafter {
         self.last = None;
     }
 
+    /// `(cached_entries, replays, captures, eager_runs)` for the drafter's CUDA graph cache.
+    pub fn graph_stats(&self) -> (usize, u64, u64, u64) {
+        self.graphs.stats()
+    }
+
     /// Generic TP1–TP4 neural DSpark drafting for `PagedLoaded` (`Weights<PagedExperts>` or any `Weights<E>`),
     /// using our compiled SM121a `*_1152` kernels on TP2 and standalone `DraftScratch`.
     #[allow(clippy::too_many_arguments)]
@@ -682,6 +687,12 @@ impl PldSpecController {
             telemetry,
         )
         .map_err(|e| crate::error::Error(e.0))
+    }
+
+    /// Feeds live per-step paging telemetry into `DynamicKGovernor` on `K=0` / empty-draft steps
+    /// so `p_cold_ewma_q16` and `k0_probe` stay current even when no speculative drafts were proposed.
+    pub fn observe_telemetry(&mut self, telemetry: mover_exec::PagingTelemetry) {
+        self.governor.observe_step(telemetry, 0, 0, 1, None);
     }
 
     /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
