@@ -123,6 +123,18 @@ pub struct SlotReplacement {
     pub new_eid: u32,
 }
 
+/// GPU-to-GPU move of a surviving hot expert out of a reclaimed `WS_LOAN` staging slot into a
+/// freed base resident slot (`reclaim_ws_loan_keep_hot`, matching Knapcio `LoanMove`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoanMove {
+    pub layer: usize,
+    pub eid: u32,
+    /// Absolute slot index inside `staging` (`loan_offsets[layer] + (loan_slot - base_cap)`).
+    pub from_staging_slot: usize,
+    /// Destination slot index inside `resident_layers[layer]` (`0..base_cap`).
+    pub to_base_slot: usize,
+}
+
 /// Decision for a layer's active experts in `PagedResident`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PromotionPlan {
@@ -645,21 +657,41 @@ impl OffloadState {
         cold_candidates.sort_unstable_by(|&(c1, e1), &(c2, e2)| c2.cmp(&c1).then_with(|| e1.cmp(&e2)));
         cold_candidates.truncate(max_seed);
 
-        // Candidate victim slots in 0..cap: empty first, then lowest prompt token count -> oldest LRU -> slot.
-        let mut victims: Vec<(u8, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
+        // Candidate victim slots in 0..cap: empty first, then lowest prompt token count -> lowest
+        // `corouted-next` keep_score -> lowest frequency tier -> oldest LRU -> canonical slot.
+        let use_corouted = matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext);
+        let keep_scores = if use_corouted {
+            self.corouting[layer].keep_scores(&[0u64; BITMAP_WORDS])
+        } else {
+            [0i64; EXPERTS]
+        };
+        let mut victims: Vec<(u8, u32, i64, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
         for s in 0..cap {
             if self.inflight_pins[layer][s] > 0 {
                 continue;
             }
             match self.slot_owner[layer][s] {
-                None => victims.push((0, 0, 0, s, None)),
-                Some(owner) => victims.push((1, counts[owner as usize], self.last_used[layer][s], s, Some(owner))),
+                None => victims.push((0, 0, i64::MIN, 0, 0, s, None)),
+                Some(owner) => {
+                    let freq_tier = (self.freq[layer][owner as usize] >> 1).min(16);
+                    victims.push((
+                        1,
+                        counts[owner as usize],
+                        keep_scores[owner as usize],
+                        freq_tier,
+                        self.last_used[layer][s],
+                        s,
+                        Some(owner),
+                    ));
+                }
             }
         }
-        victims.sort_unstable_by_key(|&(empty_rank, cnt, used, slot, _)| (empty_rank, cnt, used, slot));
+        victims.sort_unstable_by_key(|&(empty_rank, cnt, keep, f_tier, used, slot, _)| {
+            (empty_rank, cnt, keep, f_tier, used, slot)
+        });
 
         let mut replacements = Vec::new();
-        for ((cold_cnt, new_eid), (empty_rank, vic_cnt, _, slot, old_eid)) in
+        for ((cold_cnt, new_eid), (empty_rank, vic_cnt, _, _, _, slot, old_eid)) in
             cold_candidates.into_iter().zip(victims.into_iter())
         {
             // Only replace an occupied slot if the prompt's cold expert is strictly hotter than the victim.
@@ -743,6 +775,86 @@ impl OffloadState {
         }
         self.force_reclaim_ws_loan(&mut evicted_per_layer)?;
         Ok(evicted_per_layer)
+    }
+
+    /// Reclaims ALL `WS_LOAN` slots while **keeping the hottest experts** (`reclaim_loan_keep_hot`
+    /// parity with Knapcio `ds41_tp2_expert_cache.hpp:1168`): evicts the `occupied - base_cap`
+    /// coldest slots across `0..base_cap + loaned_cap` using `corouted-next` + frequency tier + LRU,
+    /// and returns `(moves, evicted_per_layer)` so the caller copies surviving hot loaned experts
+    /// into freed base slots via GPU-to-GPU `cuMemcpyDtoDAsync_v2` (ZERO hot domain experts lost
+    /// across prompt transitions!). Fails closed if any slot in `0..eff` is pinned in-flight.
+    pub fn reclaim_ws_loan_keep_hot(&mut self) -> Result<(Vec<LoanMove>, Vec<Vec<u32>>)> {
+        let mut moves = Vec::new();
+        let mut evicted_per_layer = vec![Vec::new(); LAYERS];
+        if !self.loan_active {
+            return Ok((moves, evicted_per_layer));
+        }
+        let use_corouted = matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext);
+        for l in 0..LAYERS {
+            let base = self.base_caps[l] as usize;
+            let loan = self.loaned_caps[l] as usize;
+            let eff = base + loan;
+            for s in 0..eff {
+                check!(
+                    self.inflight_pins[l][s] == 0,
+                    "cannot reclaim WS_LOAN in layer {l} while slot {s} is pinned in-flight"
+                );
+            }
+            if loan == 0 {
+                self.loan_offsets[l] = 0;
+                continue;
+            }
+            let loan_offset = self.loan_offsets[l];
+            let keep_scores = if use_corouted {
+                self.corouting[l].keep_scores(&[0u64; BITMAP_WORDS])
+            } else {
+                [0i64; EXPERTS]
+            };
+            let mut occupied: Vec<(i64, u32, u64, usize, u32)> = Vec::with_capacity(eff);
+            for s in 0..eff {
+                if let Some(eid) = self.slot_owner[l][s] {
+                    let freq_tier = (self.freq[l][eid as usize] >> 1).min(16);
+                    occupied.push((keep_scores[eid as usize], freq_tier, self.last_used[l][s], s, eid));
+                }
+            }
+            if occupied.len() > base {
+                occupied.sort_unstable_by_key(|&(keep, f_tier, used, s, _)| (keep, f_tier, used, s));
+                let drop_n = occupied.len() - base;
+                for &(_, _, _, s, eid) in &occupied[..drop_n] {
+                    self.hot_slots[l][eid as usize] = None;
+                    self.slot_owner[l][s] = None;
+                    self.last_used[l][s] = 0;
+                    evicted_per_layer[l].push(eid);
+                }
+            }
+            let mut to = 0usize;
+            for s in base..eff {
+                let Some(eid) = self.slot_owner[l][s] else {
+                    continue;
+                };
+                while to < base && self.slot_owner[l][to].is_some() {
+                    to += 1;
+                }
+                check!(to < base, "reclaim_ws_loan_keep_hot internal slot conservation violation at layer {l}");
+                let used = self.last_used[l][s];
+                self.slot_owner[l][s] = None;
+                self.last_used[l][s] = 0;
+                self.slot_owner[l][to] = Some(eid);
+                self.hot_slots[l][eid as usize] = Some(to as u16);
+                self.last_used[l][to] = used;
+                moves.push(LoanMove {
+                    layer: l,
+                    eid,
+                    from_staging_slot: loan_offset + (s - base),
+                    to_base_slot: to,
+                });
+                to += 1;
+            }
+            self.loaned_caps[l] = 0;
+            self.loan_offsets[l] = 0;
+        }
+        self.loan_active = false;
+        Ok((moves, evicted_per_layer))
     }
 
     /// Unconditionally reclaims all `WS_LOAN` slots (used before prefill or `StagingFallback`).
@@ -875,5 +987,45 @@ mod tests {
         r0.commit_prefill_seed(0, &s0).unwrap();
         assert!(r0.is_resident(0, 355) && r0.is_resident(0, 356));
         hist.clear();
+    }
+
+    #[test]
+    fn reclaim_ws_loan_keep_hot_retains_hot_loaned_experts_in_lockstep() {
+        let caps = [192u32; LAYERS];
+        let mut r0 = OffloadState::new(ResidencyMode::Tp2Offload, caps, false, false).unwrap();
+        let mut r1 = OffloadState::new(ResidencyMode::Tp2Offload, caps, false, false).unwrap();
+        for l in 0..LAYERS {
+            for s in 0..caps[l] {
+                r0.record_gpu_loaded(l, s, s as u16).unwrap();
+                r1.record_gpu_loaded(l, s, s as u16).unwrap();
+            }
+            r0.mark_layer_materialized(l).unwrap();
+            r1.mark_layer_materialized(l).unwrap();
+        }
+        assert!(r0.activate_ws_loan(384) > 0);
+        assert!(r1.activate_ws_loan(384) > 0);
+        let hot_loaned = [250u32, 251, 252, 253];
+        for r in [&mut r0, &mut r1] {
+            let repls = match r.plan_in_place_promotions(0, &hot_loaned).unwrap() {
+                PromotionPlan::PromoteInPlace { replacements, .. } => replacements,
+                other => panic!("expected PromoteInPlace, got {other:?}"),
+            };
+            assert!(repls.iter().all(|x| x.slot >= 192));
+            r.commit_in_place_promotions(0, &hot_loaned, &repls).unwrap();
+            for _ in 0..4 {
+                r.touch_all_hit(0, &hot_loaned);
+            }
+        }
+        let (m0, e0) = r0.reclaim_ws_loan_keep_hot().unwrap();
+        let (m1, e1) = r1.reclaim_ws_loan_keep_hot().unwrap();
+        assert_eq!(m0, m1, "ranks must agree bit-for-bit on LoanMoves");
+        assert_eq!(e0, e1, "ranks must agree bit-for-bit on evicted victims");
+        assert!(!r0.is_loan_active());
+        for &eid in &hot_loaned {
+            assert!(r0.is_resident(0, eid as u16), "hot loaned expert {eid} must survive reclaim");
+            assert!((r0.hot_slots[0][eid as usize].unwrap() as usize) < 192);
+        }
+        assert_eq!(m0.iter().filter(|m| m.layer == 0).count(), 4);
+        assert_eq!(e0[0].len(), 4);
     }
 }

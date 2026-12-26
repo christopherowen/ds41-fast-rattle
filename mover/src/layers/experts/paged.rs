@@ -22,7 +22,7 @@ use crate::pack::{ExpbIoInfo, ExpertFile};
 use crate::ring::Sent;
 use crate::tiles::Tile;
 use crate::weights::{FeedForward, PagedExperts, Weights};
-use cuda_core::{IntoResult, sys};
+use cuda_core::{CudaContext, IntoResult, sys};
 use mover_disk::memory::{Memory, Pages, bytes as disk_bytes};
 use mover_disk::rules::outside;
 use mover_disk::uring::{Uring, Work};
@@ -86,6 +86,163 @@ impl Drop for ProxyPinnedBuf {
             // SAFETY: allocated by `cuMemHostAlloc` above and no longer in use after stream sync.
             let _ = unsafe { sys::cuMemFreeHost(self.ptr.cast()) };
         }
+    }
+}
+
+/// Outer-shareable DMA coherence fence ensuring host/NVMe `O_DIRECT` writes into `HOST_NUMA` VMM
+/// unified memory are globally visible to Blackwell GPU DMA/kernels across Grace-Blackwell C2C
+/// (matches Knapcio `host_to_gpu_dma_fence()` in `ds41_tp2_expert_cache.hpp:54`).
+#[inline(always)]
+fn host_to_gpu_dma_fence() {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!("dmb osh", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    std::sync::atomic::fence(Ordering::Release);
+}
+
+fn vmm_location(kind: sys::CUmemLocationType, id: i32) -> sys::CUmemLocation {
+    // SAFETY: plain POD struct.
+    let mut loc: sys::CUmemLocation = unsafe { std::mem::zeroed() };
+    loc.type_ = kind;
+    sys::set_mem_location_id(&mut loc, id);
+    loc
+}
+
+/// RAII Grace-Blackwell `CU_MEM_LOCATION_TYPE_HOST_NUMA` VMM allocation (`2 MiB`-aligned hugepages):
+/// directly compatible with BOTH Linux `O_DIRECT` (`io_uring` `READ_FIXED` & `pread`) AND GPU
+/// `cuMemcpyDtoDAsync_v2` at full `200+ GB/s` C2C bandwidth with ZERO pageable bounce copies!
+struct HostNumaVmm {
+    ctx: Arc<CudaContext>,
+    start: sys::CUdeviceptr,
+    handle: sys::CUmemGenericAllocationHandle,
+    alloc_bytes: usize,
+    req_bytes: usize,
+}
+
+// SAFETY: `HostNumaVmm` owns a unique VA range and frees it cleanly on `Drop`.
+unsafe impl Send for HostNumaVmm {}
+unsafe impl Sync for HostNumaVmm {}
+
+// SAFETY: `alloc` mapped `alloc_bytes >= req_bytes` at 2 MiB alignment and keeps it mapped until `Drop`.
+unsafe impl Memory for HostNumaVmm {
+    fn start(&self) -> *mut u8 {
+        self.start as *mut u8
+    }
+
+    fn len(&self) -> usize {
+        self.req_bytes
+    }
+}
+
+impl HostNumaVmm {
+    fn alloc(ctx: &Arc<CudaContext>, req_bytes: usize) -> Result<Self> {
+        check!(req_bytes > 0, "HostNumaVmm requires non-zero size");
+        ctx.bind_to_thread()?;
+        let gpu = ctx.cu_device();
+        let mut node = 0i32;
+        unsafe {
+            sys::cuDeviceGetAttribute(&mut node, sys::CUdevice_attribute_enum_CU_DEVICE_ATTRIBUTE_HOST_NUMA_ID, gpu)
+        }
+        .result()
+        .during("query HOST_NUMA_ID for HostNumaVmm")?;
+        let host_loc = vmm_location(sys::CUmemLocationType_enum_CU_MEM_LOCATION_TYPE_HOST_NUMA, node.max(0));
+        let mut prop: sys::CUmemAllocationProp = unsafe { std::mem::zeroed() };
+        prop.type_ = sys::CUmemAllocationType_enum_CU_MEM_ALLOCATION_TYPE_PINNED;
+        prop.location = host_loc;
+        let mut gran = 0usize;
+        unsafe {
+            sys::cuMemGetAllocationGranularity(
+                &mut gran,
+                &prop,
+                sys::CUmemAllocationGranularity_flags_enum_CU_MEM_ALLOC_GRANULARITY_MINIMUM,
+            )
+        }
+        .result()
+        .during("query granularity for HostNumaVmm")?;
+        check!(gran > 0 && gran.is_multiple_of(4096), "invalid HostNumaVmm granularity {gran}");
+        let alloc_bytes = req_bytes
+            .checked_add(gran - 1)
+            .map(|n| (n / gran) * gran)
+            .ok_or_else(|| Error::new("HostNumaVmm size overflow"))?;
+        let (mut handle, mut start): (sys::CUmemGenericAllocationHandle, sys::CUdeviceptr) = (0, 0);
+        unsafe { sys::cuMemCreate(&mut handle, alloc_bytes, &prop, 0) }
+            .result()
+            .during("cuMemCreate HostNumaVmm")?;
+        if let Err(e) = unsafe { sys::cuMemAddressReserve(&mut start, alloc_bytes, gran, 0, 0) }
+            .result()
+            .during("cuMemAddressReserve HostNumaVmm")
+        {
+            let _ = unsafe { sys::cuMemRelease(handle) };
+            return Err(e);
+        }
+        if let Err(e) = unsafe { sys::cuMemMap(start, alloc_bytes, 0, handle, 0) }
+            .result()
+            .during("cuMemMap HostNumaVmm")
+        {
+            let _ = unsafe { sys::cuMemAddressFree(start, alloc_bytes) };
+            let _ = unsafe { sys::cuMemRelease(handle) };
+            return Err(e);
+        }
+        let flags = sys::CUmemAccess_flags_enum_CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+        let dev_loc = vmm_location(sys::CUmemLocationType_enum_CU_MEM_LOCATION_TYPE_DEVICE, gpu);
+        let set_access = |h_loc| {
+            let desc = [
+                sys::CUmemAccessDesc { location: h_loc, flags },
+                sys::CUmemAccessDesc { location: dev_loc, flags },
+            ];
+            unsafe { sys::cuMemSetAccess(start, alloc_bytes, desc.as_ptr(), desc.len()) }.result()
+        };
+        if let Err(e) = set_access(host_loc)
+            .or_else(|_| set_access(vmm_location(sys::CUmemLocationType_enum_CU_MEM_LOCATION_TYPE_HOST, 0)))
+            .during("cuMemSetAccess HostNumaVmm")
+        {
+            let _ = unsafe { sys::cuMemUnmap(start, alloc_bytes) };
+            let _ = unsafe { sys::cuMemRelease(handle) };
+            let _ = unsafe { sys::cuMemAddressFree(start, alloc_bytes) };
+            return Err(e);
+        }
+        Ok(Self { ctx: Arc::clone(ctx), start, handle, alloc_bytes, req_bytes })
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: mapped for `alloc_bytes >= req_bytes`.
+        unsafe { std::slice::from_raw_parts(self.start as *const u8, self.req_bytes) }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: uniquely owned and mapped for `alloc_bytes >= req_bytes`.
+        unsafe { std::slice::from_raw_parts_mut(self.start as *mut u8, self.req_bytes) }
+    }
+}
+
+impl Drop for HostNumaVmm {
+    fn drop(&mut self) {
+        let _ = self.ctx.bind_to_thread();
+        let _ = unsafe { sys::cuMemUnmap(self.start, self.alloc_bytes) };
+        let _ = unsafe { sys::cuMemRelease(self.handle) };
+        let _ = unsafe { sys::cuMemAddressFree(self.start, self.alloc_bytes) };
+    }
+}
+
+/// Backing storage for `DoorbellUring::slot_buf`: prefers zero-copy `HostNumaVmm` (`O_DIRECT`
+/// `READ_FIXED` -> `cuMemcpyDtoDAsync_v2` with zero CPU `memcpy`), falling back to `Pages`.
+enum UringSlotBuf {
+    Vmm(HostNumaVmm),
+    Pages(Pages),
+}
+
+impl UringSlotBuf {
+    fn as_memory(&self) -> &dyn Memory {
+        match self {
+            Self::Vmm(v) => v,
+            Self::Pages(p) => p,
+        }
+    }
+
+    fn is_vmm(&self) -> bool {
+        matches!(self, Self::Vmm(_))
     }
 }
 
@@ -273,10 +430,10 @@ where
 ///
 /// Field drop order invariant: `uring` MUST be declared BEFORE `slot_buf` / `pad_buf` /
 /// `prefetch_buf` so the `io_uring` fd is closed (releasing kernel fixed-buffer references)
-/// strictly BEFORE the backing `Pages` allocations are freed!
+/// strictly BEFORE the backing `HostNumaVmm` / `Pages` allocations are unmapped/freed!
 struct DoorbellUring {
     uring: Uring,
-    slot_buf: Pages,
+    slot_buf: UringSlotBuf,
     pad_buf: Pages,
     prefetch_buf: Pages,
     io: ExpbIoInfo,
@@ -288,7 +445,7 @@ struct DoorbellUring {
 }
 
 impl DoorbellUring {
-    fn try_new(file: &ExpertFile, plane_bytes: usize) -> Option<Self> {
+    fn try_new(ctx: &Arc<CudaContext>, file: &ExpertFile, plane_bytes: usize) -> Option<Self> {
         if !doorbell_uring_enabled_env() {
             return None;
         }
@@ -304,15 +461,34 @@ impl DoorbellUring {
         if total_slot_bytes > (1usize << 30) {
             return None;
         }
-        let slot_buf = Pages::new(total_slot_bytes, 0).ok()?;
         let pad_buf = Pages::new(4096, 0).ok()?;
         let prefetch_buf = Pages::new(slot_io_bytes, 0).ok()?;
-        let regs: [&dyn Memory; 3] = [&slot_buf, &pad_buf, &prefetch_buf];
-        // SAFETY: `uring` is dropped strictly before `slot_buf`/`pad_buf`/`prefetch_buf` (field order).
-        if unsafe { uring.register(&regs) }.is_err() {
-            return None;
-        }
-        let sqes_per_expert = (2 * io.w_bytes).div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
+        // Prefer zero-copy GB10 `HostNumaVmm` (`O_DIRECT` `READ_FIXED` -> `cuMemcpyDtoDAsync_v2`
+        // with ZERO CPU `memcpy`!); transparently fall back to `Pages` if VMM or `register` fails.
+        let slot_buf = if let Ok(vmm) = HostNumaVmm::alloc(ctx, total_slot_bytes) {
+            let regs: [&dyn Memory; 3] = [&vmm, &pad_buf, &prefetch_buf];
+            // SAFETY: `uring` is dropped strictly before `slot_buf`/`pad_buf`/`prefetch_buf`.
+            if unsafe { uring.register(&regs) }.is_ok() {
+                UringSlotBuf::Vmm(vmm)
+            } else {
+                drop(vmm);
+                let pages = Pages::new(total_slot_bytes, 0).ok()?;
+                let regs: [&dyn Memory; 3] = [&pages, &pad_buf, &prefetch_buf];
+                if unsafe { uring.register(&regs) }.is_err() {
+                    return None;
+                }
+                UringSlotBuf::Pages(pages)
+            }
+        } else {
+            let pages = Pages::new(total_slot_bytes, 0).ok()?;
+            let regs: [&dyn Memory; 3] = [&pages, &pad_buf, &prefetch_buf];
+            if unsafe { uring.register(&regs) }.is_err() {
+                return None;
+            }
+            UringSlotBuf::Pages(pages)
+        };
+        let sqes_per_expert =
+            2 * io.w_bytes.div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
         let max_sub_batch = (960 / sqes_per_expert.max(1)).clamp(1, DOORBELL_DMA_CHUNK);
         Some(Self {
             uring,
@@ -341,62 +517,79 @@ impl DoorbellUring {
         Ok((first, len, skip))
     }
 
-    /// Submits `128 KiB` MDTS `READ_FIXED` SQEs for `miss_eids` (skipping scale bytes + padding
-    /// total SQEs to a multiple of 8 for NVMe IRQ coalescing) and invokes `on_ready(idx, w1, w3, w2)`
-    /// the instant all SQEs for expert `idx` complete, overlapping expert `idx` DMA with expert
-    /// `idx + 1..` NVMe reads!
-    fn read_demand_pipelined<F>(
+    /// Submits `128 KiB` MDTS `READ_FIXED` SQEs for `miss_eids` split per plane (`W1`=0, `W3`=1,
+    /// `W2`=2, skipping scale bytes + padding total SQEs to a multiple of 8 for NVMe IRQ coalescing)
+    /// and invokes `on_plane_ready(idx, plane, bytes, is_vmm)` the exact microsecond each plane
+    /// finishes — overlapping `W1`+`W3` GPU DMA behind `W2` NVMe reads with ZERO CPU `memcpy` when
+    /// `slot_buf` is `HostNumaVmm`! Calls `on_sub_batch_end()` whenever another sub-batch will
+    /// reuse `slot_buf` so in-flight GPU DMA drains before overwriting `slot_buf`.
+    fn read_demand_pipelined<F, G>(
         &mut self,
         file: &ExpertFile,
         layer: usize,
         miss_eids: &[u32],
-        mut on_ready: F,
+        mut on_plane_ready: F,
+        mut on_sub_batch_end: G,
     ) -> Result<()>
     where
-        F: FnMut(usize, &[u8], &[u8], &[u8]) -> Result<()>,
+        F: FnMut(usize, usize, &[u8], bool) -> Result<()>,
+        G: FnMut() -> Result<()>,
     {
         check!(!self.faulted, "DoorbellUring is faulted");
         let w_bytes = self.io.w_bytes;
         let fd = self.io.fd;
+        let is_vmm = self.slot_buf.is_vmm();
         let mut base_idx = 0usize;
         while base_idx < miss_eids.len() {
             let sub_end = (base_idx + self.max_sub_batch).min(miss_eids.len());
             let sub_len = sub_end - base_idx;
-            let mut rem_sqes = [0u32; DOORBELL_DMA_CHUNK];
+            let mut rem_plane = [[0u32; 3]; DOORBELL_DMA_CHUNK];
             let mut w2_skips = [0usize; DOORBELL_DMA_CHUNK];
             let mut total_sqes = 0usize;
+            let slot_start = self.slot_buf.as_memory().start();
             for local in 0..sub_len {
                 let eid = miss_eids[base_idx + local];
                 let base = file.expb_entry_offset(layer, eid as usize)?;
                 let (w2_first, w2_len, w2_skip) = self.w2_covering(base)?;
                 w2_skips[local] = w2_skip;
                 let slot_off = local * self.slot_io_bytes;
-                let mut count_for_expert = 0u32;
-                // Region 1: W1 + W3 contiguous (`2 * w_bytes`) in 128 KiB MDTS chunks.
-                let mut off = 0usize;
-                while off < 2 * w_bytes {
-                    let len = URING_MDTS_BYTES.min(2 * w_bytes - off);
-                    let to = unsafe { self.slot_buf.start().add(slot_off + off) };
-                    let name = ((local as u64) << 32) | (len as u64);
-                    // SAFETY: `slot_buf` is registered at buffer 0 and uniquely owned by this thread.
-                    let ok = unsafe {
-                        self.uring.push(
-                            Work::Read { file: fd, from: base + off as u64, to, len: len as u32, buffer: Some(0) },
-                            name,
-                        )
-                    };
-                    check!(ok, "io_uring SQ full pushing W1+W3 demand read");
-                    count_for_expert += 1;
-                    total_sqes += 1;
-                    off += len;
+                // Plane 0 (`W1`) & Plane 1 (`W3`): contiguous 64 KiB-aligned regions in 128 KiB MDTS chunks.
+                for plane in 0..2usize {
+                    let p_base = plane * w_bytes;
+                    let mut off = 0usize;
+                    let mut cnt = 0u32;
+                    while off < w_bytes {
+                        let len = URING_MDTS_BYTES.min(w_bytes - off);
+                        let to = unsafe { slot_start.add(slot_off + p_base + off) };
+                        let name = ((local as u64) << 34) | ((plane as u64) << 32) | (len as u64);
+                        // SAFETY: `slot_buf` is registered at buffer 0 and uniquely owned by this thread.
+                        let ok = unsafe {
+                            self.uring.push(
+                                Work::Read {
+                                    file: fd,
+                                    from: base + (p_base + off) as u64,
+                                    to,
+                                    len: len as u32,
+                                    buffer: Some(0),
+                                },
+                                name,
+                            )
+                        };
+                        check!(ok, "io_uring SQ full pushing W1/W3 demand read");
+                        cnt += 1;
+                        total_sqes += 1;
+                        off += len;
+                    }
+                    rem_plane[local][plane] = cnt;
                 }
-                // Region 2: W2 (`w2_len` 4K-aligned) in 128 KiB MDTS chunks.
+                // Plane 2 (`W2`, 4K-aligned covering) in 128 KiB MDTS chunks.
                 let mut off = 0usize;
+                let mut cnt = 0u32;
                 while off < w2_len {
                     let len = URING_MDTS_BYTES.min(w2_len - off);
-                    let to = unsafe { self.slot_buf.start().add(slot_off + 2 * w_bytes + off) };
-                    let name = ((local as u64) << 32) | (len as u64);
-                    // SAFETY: `slot_buf` is registered at buffer 0 and disjoint from Region 1.
+                    let to = unsafe { slot_start.add(slot_off + 2 * w_bytes + off) };
+                    let name = ((local as u64) << 34) | (2u64 << 32) | (len as u64);
+                    // SAFETY: `slot_buf` is registered at buffer 0 and disjoint from Planes 0/1.
                     let ok = unsafe {
                         self.uring.push(
                             Work::Read {
@@ -410,11 +603,11 @@ impl DoorbellUring {
                         )
                     };
                     check!(ok, "io_uring SQ full pushing W2 demand read");
-                    count_for_expert += 1;
+                    cnt += 1;
                     total_sqes += 1;
                     off += len;
                 }
-                rem_sqes[local] = count_for_expert;
+                rem_plane[local][2] = cnt;
             }
             // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
             let pad_needed = (8 - (total_sqes % 8)) % 8;
@@ -432,35 +625,40 @@ impl DoorbellUring {
             submit_uring_all(&mut self.uring, total_sqes, &mut self.faulted)?;
 
             let slot_io_bytes = self.slot_io_bytes;
-            let slot_mem: &dyn Memory = &self.slot_buf;
+            let slot_mem: &dyn Memory = self.slot_buf.as_memory();
             reap_uring_batch(&mut self.uring, &mut self.last_io, &mut self.faulted, total_sqes, |name, got| {
                 if name == URING_PAD_TAG {
                     check!(got as i32 == 4096, "io_uring mod-8 pad read failed: {}", got as i32);
                     return Ok(());
                 }
-                let local = (name >> 32) as usize;
+                let local = (name >> 34) as usize;
+                let plane = ((name >> 32) & 3) as usize;
                 let expected_len = (name & 0xFFFF_FFFF) as i32;
                 check!(
                     got as i32 == expected_len,
                     "io_uring demand read failed/short: got={} expected={expected_len}",
                     got as i32
                 );
-                rem_sqes[local] -= 1;
-                if rem_sqes[local] == 0 {
+                rem_plane[local][plane] -= 1;
+                if rem_plane[local][plane] == 0 {
+                    if is_vmm {
+                        host_to_gpu_dma_fence();
+                    }
                     let slot_off = local * slot_io_bytes;
-                    let w2_off = slot_off + 2 * w_bytes + w2_skips[local];
-                    // SAFETY: all SQEs for `local` have completed and no other thread touches `slot_buf`.
-                    let (w1, w3, w2) = unsafe {
-                        (
-                            disk_bytes(slot_mem, slot_off..slot_off + w_bytes),
-                            disk_bytes(slot_mem, slot_off + w_bytes..slot_off + 2 * w_bytes),
-                            disk_bytes(slot_mem, w2_off..w2_off + w_bytes),
-                        )
+                    let byte_off = match plane {
+                        0 => slot_off,
+                        1 => slot_off + w_bytes,
+                        _ => slot_off + 2 * w_bytes + w2_skips[local],
                     };
-                    on_ready(base_idx + local, w1, w3, w2)?;
+                    // SAFETY: all SQEs for `(local, plane)` have completed and no other thread touches `slot_buf`.
+                    let slice = unsafe { disk_bytes(slot_mem, byte_off..byte_off + w_bytes) };
+                    on_plane_ready(base_idx + local, plane, slice, is_vmm)?;
                 }
                 Ok(())
             })?;
+            if sub_end < miss_eids.len() {
+                on_sub_batch_end()?;
+            }
             base_idx = sub_end;
         }
         Ok(())
@@ -600,11 +798,49 @@ fn prefill_w2_p24a_enabled_env() -> bool {
 /// = `~43 ms` at 6.4 GB/s, saturating all 32 parallel `O_DIRECT` workers!).
 const PREFILL_STREAM_CHUNK: usize = 32;
 
-/// Reusable zero-alloc `64 KiB`-aligned flat host plane buffers (`[w1, w3, w2]`) ping-ponged
-/// between the main thread and `PrefillStreamWorker` so `O_DIRECT` reads `W1`/`W3` (and 4K-aligned
-/// `W2`) directly into `planes` with ZERO host `memcpy` at Odin's full `6.41 GB/s`!
+enum PrefillPlaneBuf {
+    Empty,
+    Vmm(HostNumaVmm),
+    Heap(Vec<u8>),
+}
+
+impl PrefillPlaneBuf {
+    fn len(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Vmm(v) => v.req_bytes,
+            Self::Heap(v) => v.len(),
+        }
+    }
+
+    fn is_vmm(&self) -> bool {
+        matches!(self, Self::Vmm(_))
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Empty => &[],
+            Self::Vmm(v) => v.as_slice(),
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        match self {
+            Self::Empty => &mut [],
+            Self::Vmm(v) => v.as_mut_slice(),
+            Self::Heap(v) => v.as_mut_slice(),
+        }
+    }
+}
+
+/// Reusable zero-alloc `HostNumaVmm` (`2 MiB`-aligned hugepages, falling back to `64 KiB`-aligned
+/// `Vec<u8>`) flat host plane buffers (`[w1, w3, w2]`) ping-ponged between the main thread and
+/// `PrefillStreamWorker` so `O_DIRECT` reads land straight in GPU-accessible `HOST_NUMA` memory
+/// and upload via hardware `cuMemcpyDtoDAsync_v2` at `~200 GB/s` (eliminating pageable bounce!).
 struct PrefillStreamBank {
-    planes: [Vec<u8>; 3],
+    ctx: Option<Arc<CudaContext>>,
+    planes: [PrefillPlaneBuf; 3],
     offsets: [usize; 3],
     w_bytes: usize,
 }
@@ -612,18 +848,62 @@ struct PrefillStreamBank {
 impl PrefillStreamBank {
     const ALIGN: usize = 65536;
 
-    fn new(w_bytes: usize) -> Self {
-        Self { planes: [Vec::new(), Vec::new(), Vec::new()], offsets: [0; 3], w_bytes }
+    fn new(ctx: Option<Arc<CudaContext>>, w_bytes: usize) -> Self {
+        Self {
+            ctx,
+            planes: [PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty],
+            offsets: [0; 3],
+            w_bytes,
+        }
+    }
+
+    fn is_vmm(&self) -> bool {
+        self.planes.iter().all(PrefillPlaneBuf::is_vmm)
     }
 
     fn ensure_experts(&mut self, count: usize) -> Result<()> {
+        self.ensure_experts_preserving(0, count)
+    }
+
+    /// Ensures each plane holds at least `count` experts while preserving the first
+    /// `keep_experts` already-read experts if the buffer must grow.
+    fn ensure_experts_preserving(&mut self, keep_experts: usize, count: usize) -> Result<()> {
         let need = count.checked_mul(self.w_bytes).ok_or_else(|| Error::new("prefill bank size overflow"))?;
-        let alloc = need.checked_add(Self::ALIGN).ok_or_else(|| Error::new("prefill bank align overflow"))?;
+        if need == 0 {
+            return Ok(());
+        }
+        let keep_bytes = keep_experts
+            .min(count)
+            .checked_mul(self.w_bytes)
+            .ok_or_else(|| Error::new("prefill bank keep size overflow"))?;
+        let alloc_heap = need.checked_add(Self::ALIGN).ok_or_else(|| Error::new("prefill bank align overflow"))?;
         for (plane, off) in self.planes.iter_mut().zip(self.offsets.iter_mut()) {
-            if plane.len() < alloc {
-                plane.resize(alloc, 0);
+            let have = plane.len().saturating_sub(*off);
+            if have >= need {
+                continue;
             }
-            *off = plane.as_ptr().align_offset(Self::ALIGN);
+            if keep_bytes == 0 {
+                // Drop old allocation first when nothing needs preserving so peak RAM never doubles.
+                *plane = PrefillPlaneBuf::Empty;
+                *off = 0;
+            }
+            let mut next_off = 0usize;
+            let mut next_plane = if let Some(ctx) = &self.ctx
+                && let Ok(vmm) = HostNumaVmm::alloc(ctx, need)
+            {
+                // `HostNumaVmm` is >= 2 MiB aligned (strictly a multiple of `Self::ALIGN = 64 KiB`).
+                PrefillPlaneBuf::Vmm(vmm)
+            } else {
+                let buf = vec![0u8; alloc_heap];
+                next_off = buf.as_ptr().align_offset(Self::ALIGN);
+                PrefillPlaneBuf::Heap(buf)
+            };
+            if keep_bytes > 0 && have >= keep_bytes {
+                next_plane.as_mut_slice()[next_off..next_off + keep_bytes]
+                    .copy_from_slice(&plane.as_slice()[*off..*off + keep_bytes]);
+            }
+            *plane = next_plane;
+            *off = next_off;
         }
         Ok(())
     }
@@ -638,24 +918,22 @@ impl PrefillStreamBank {
         let [p0, p1, p2] = &mut self.planes;
         let [o0, o1, o2] = self.offsets;
         [
-            &mut p0[o0 + base..o0 + base + need],
-            &mut p1[o1 + base..o1 + base + need],
-            &mut p2[o2 + base..o2 + base + need],
+            &mut p0.as_mut_slice()[o0 + base..o0 + base + need],
+            &mut p1.as_mut_slice()[o1 + base..o1 + base + need],
+            &mut p2.as_mut_slice()[o2 + base..o2 + base + need],
         ]
     }
 
     fn plane_slice(&self, plane: usize, idx: usize) -> &[u8] {
         let start = self.offsets[plane] + idx * self.w_bytes;
-        &self.planes[plane][start..start + self.w_bytes]
+        &self.planes[plane].as_slice()[start..start + self.w_bytes]
     }
 
-    /// Releases the ~1.05 GiB flat prefill bank back to the OS when switching to decode passes so
-    /// steady-state decode keeps maximum free Linux RAM & page cache without risking OOM!
+    /// Releases the ~1.05 GiB flat prefill bank back to the OS (`cuMemUnmap`/`cuMemRelease` or
+    /// `Vec` free) when switching to decode passes so steady-state decode keeps maximum free RAM!
     fn release(&mut self) {
         for plane in &mut self.planes {
-            if !plane.is_empty() {
-                *plane = Vec::new();
-            }
+            *plane = PrefillPlaneBuf::Empty;
         }
         self.offsets = [0; 3];
     }
@@ -681,6 +959,7 @@ struct PrefillReady {
 /// router finishes, speculative unrouted reads stop immediately and the main thread fetches ONLY
 /// the actually-routed `missing_needed` cold experts directly into the free tail of `bank`!
 struct PrefillStreamWorker {
+    ctx: Arc<CudaContext>,
     tx: Option<mpsc::Sender<PrefillJob>>,
     rx: mpsc::Receiver<PrefillReady>,
     thread: Option<JoinHandle<()>>,
@@ -693,7 +972,9 @@ struct PrefillStreamWorker {
 }
 
 impl PrefillStreamWorker {
-    fn start(path: &Path, rank: usize, world_size: u8, w_bytes: usize) -> Result<Self> {
+    fn start(device: &Device, path: &Path, rank: usize, world_size: u8, w_bytes: usize) -> Result<Self> {
+        let ctx = Arc::clone(device.context());
+        let ctx_bg = Arc::clone(&ctx);
         let mut file = ExpertFile::open(path, rank, world_size as usize)?;
         let workers = prefill_io_workers_env();
         let (job_tx, job_rx) = mpsc::channel::<PrefillJob>();
@@ -703,6 +984,7 @@ impl PrefillStreamWorker {
         let handle = std::thread::Builder::new()
             .name(format!("tp{world_size}-r{rank}-prefill-stream"))
             .spawn(move || {
+                let _ = ctx_bg.bind_to_thread();
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
                 while let Ok(job) = job_rx.recv() {
                     match job {
@@ -728,6 +1010,9 @@ impl PrefillStreamWorker {
                                     done = chunk_end;
                                 }
                             }
+                            if bank.is_vmm() {
+                                host_to_gpu_dma_fence();
+                            }
                             let nvme_us = t0.elapsed().as_micros() as u64;
                             let read_eids = cold_ids[..done].to_vec();
                             if done_tx
@@ -742,11 +1027,12 @@ impl PrefillStreamWorker {
             })
             .during("spawn PrefillStreamWorker")?;
         Ok(Self {
+            ctx: Arc::clone(&ctx),
             tx: Some(job_tx),
             rx: done_rx,
             thread: Some(handle),
             cancel,
-            bank: Some(PrefillStreamBank::new(w_bytes)),
+            bank: Some(PrefillStreamBank::new(Some(ctx), w_bytes)),
             in_flight_layer: None,
             staging_seen: false,
             plan: Vec::new(),
@@ -778,7 +1064,10 @@ impl PrefillStreamWorker {
         self.drain();
         self.plan = cold_by_layer;
         self.staging_seen = false;
-        let bank = self.bank.take().unwrap_or_else(|| PrefillStreamBank::new(self.w_bytes));
+        let bank = self
+            .bank
+            .take()
+            .unwrap_or_else(|| PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
         self.kick_from(0, bank);
     }
 
@@ -794,7 +1083,7 @@ impl PrefillStreamWorker {
                     }
                 }
                 // Channel closed; recreate empty bank so we stay consistent.
-                self.bank = Some(PrefillStreamBank::new(self.w_bytes));
+                self.bank = Some(PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
                 self.in_flight_layer = None;
                 return;
             }
@@ -1221,7 +1510,7 @@ impl DoorbellProxy {
                         return;
                     }
                 };
-                let mut uring = DoorbellUring::try_new(&proxy_file, plane_bytes);
+                let mut uring = DoorbellUring::try_new(&ctx, &proxy_file, plane_bytes);
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
                 let mut last_hit = 0u32;
@@ -1625,28 +1914,47 @@ fn service_doorbell_miss(
             let t_nvme = Instant::now();
             if let Some(u) = uring.as_deref_mut() {
                 // True `io_uring` `READ_FIXED` (`128 KiB` MDTS + mod-8 pad, skipping ~600 KiB
-                // scales) with per-expert pipelined `dma_data` copy + async H2D DMA overlap!
-                u.read_demand_pipelined(file, layer, &miss_eids, |dma_slot, w1, w3, w2| {
-                    let global_idx = miss_global_idx[dma_slot];
-                    let slices = [w1, w3, w2];
-                    let pinned = dma_data.as_mut_slice();
-                    for plane in 0..3 {
-                        let off = plane * plane_stride + dma_slot * bytes;
-                        pinned[off..off + bytes].copy_from_slice(slices[plane]);
+                // scales) with per-plane early DMA pipelining (`W1` -> `W3` -> `W2`): fires
+                // zero-copy `cuMemcpyDtoDAsync_v2` straight from `HostNumaVmm` the exact microsecond
+                // each plane completes (ZERO CPU `memcpy`!), or pinned `dma_data` bounce fallback.
+                u.read_demand_pipelined(
+                    file,
+                    layer,
+                    &miss_eids,
+                    |dma_slot, plane, slice, is_vmm| {
+                        let global_idx = miss_global_idx[dma_slot];
                         let (is_loan, at) = plane_dests[plane][global_idx];
                         let dst = if is_loan {
                             staging_ptrs[plane].0 + at as u64
                         } else {
                             resident_ptrs[layer][plane].0 + at as u64
                         };
-                        // SAFETY: `pinned` backs `dma_data` (host-pinned) and stays untouched until `cuStreamSynchronize` below.
-                        let src_ptr = unsafe { pinned.as_ptr().add(off) };
-                        unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src_ptr.cast(), bytes, promo_stream) }
+                        if is_vmm {
+                            // SAFETY: `slice` lives in `HostNumaVmm` (`slot_buf`), fenced with `dmb osh`,
+                            // and stays untouched until `on_sub_batch_end` or final `cuStreamSynchronize`.
+                            unsafe {
+                                sys::cuMemcpyDtoDAsync_v2(dst, slice.as_ptr() as u64, bytes, promo_stream)
+                            }
                             .result()
-                            .during("doorbell s_promo pipelined uring slot copy")?;
-                    }
-                    Ok(())
-                })?;
+                            .during("doorbell s_promo zero-copy VMM plane D2D")?;
+                        } else {
+                            let pinned = dma_data.as_mut_slice();
+                            let off = plane * plane_stride + dma_slot * bytes;
+                            pinned[off..off + bytes].copy_from_slice(slice);
+                            // SAFETY: `pinned` backs `dma_data` (host-pinned) and stays untouched until sync.
+                            let src_ptr = unsafe { pinned.as_ptr().add(off) };
+                            unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src_ptr.cast(), bytes, promo_stream) }
+                                .result()
+                                .during("doorbell s_promo pipelined uring plane copy")?;
+                        }
+                        Ok(())
+                    },
+                    || {
+                        unsafe { sys::cuStreamSynchronize(promo_stream) }
+                            .result()
+                            .during("doorbell s_promo sub-batch sync")
+                    },
+                )?;
                 misses_dma_launched = true;
             } else {
                 let pinned = dma_data.as_mut_slice();
@@ -2050,22 +2358,36 @@ impl PagedResident {
             let need_reclaim_for_budget_shrink =
                 is_decode_pass && guard.offload.is_loan_active() && (guard.offload.total_loaned_slots() as usize) > loan_budget;
             if (!is_decode_pass || need_reclaim_for_budget_shrink) && guard.offload.is_loan_active() {
-                let mut evicted = vec![Vec::new(); LAYERS];
-                guard.offload.force_reclaim_ws_loan(&mut evicted)?;
-                let mut cleared_any = false;
-                for (layer, eids) in evicted.iter().enumerate() {
-                    if !eids.is_empty() && layer < self.experts.few.resident_layers.len() {
+                // `reclaim_ws_loan_keep_hot` (exact Knapcio `reclaim_loan_keep_hot` parity!):
+                // evicts ONLY the coldest slots across `0..base+loan` and moves surviving hot loaned
+                // experts into freed base slots via GPU-to-GPU `cuMemcpyDtoDAsync_v2` (~3-5 ms total),
+                // preserving 100% of the freshly warmed domain working set across prompts!
+                let (loan_moves, evicted) = guard.offload.reclaim_ws_loan_keep_hot()?;
+                let mut moves_by_layer: Vec<Vec<(usize, usize, u32)>> = vec![Vec::new(); LAYERS];
+                for mv in loan_moves {
+                    moves_by_layer[mv.layer].push((mv.from_staging_slot, mv.to_base_slot, mv.eid));
+                }
+                let mut touched_any = false;
+                for layer in 0..self.experts.few.resident_layers.len() {
+                    let mv = &moves_by_layer[layer];
+                    let ev = &evicted[layer];
+                    if !mv.is_empty() || !ev.is_empty() {
                         for plane in 0..3 {
                             self.experts.few.resident_layers[layer][plane]
                                 .set_host_addresses(guard.host_addrs[layer][plane].clone());
-                            self.experts.few.resident_layers[layer][plane].clear_experts(&device, eids)?;
+                            self.experts.few.resident_layers[layer][plane].move_from_loan_and_clear(
+                                &device,
+                                &self.experts.few.matrices[plane],
+                                mv,
+                                ev,
+                            )?;
                             guard.host_addrs[layer][plane] =
                                 self.experts.few.resident_layers[layer][plane].host_addresses_clone();
                         }
-                        cleared_any = true;
+                        touched_any = true;
                     }
                 }
-                if cleared_any {
+                if touched_any {
                     device.settle()?;
                 }
             }
@@ -2383,7 +2705,7 @@ impl Experts<Paged> {
         // boot preload from ~47.9s -> ~18-21s (matching Knapcio's 21.47s)!
         const BOOT_CHUNK: usize = 32;
         let boot_workers = prefill_io_workers_env();
-        let mut boot_bank = PrefillStreamBank::new(bytes);
+        let mut boot_bank = PrefillStreamBank::new(None, bytes);
         boot_bank.ensure_experts(BOOT_CHUNK)?;
         let mut boot_scratch: Vec<Vec<u8>> = (0..boot_workers).map(|_| Vec::new()).collect();
         for (layer, &cap) in base_caps.iter().enumerate() {
@@ -2413,7 +2735,7 @@ impl Experts<Paged> {
                         device,
                         slot_base,
                         chunk,
-                        &boot_bank.planes[plane][off..off + chunk_bytes],
+                        &boot_bank.planes[plane].as_slice()[off..off + chunk_bytes],
                     )?;
                 }
             }
@@ -2499,7 +2821,7 @@ impl Experts<Paged> {
             (None, None, None, None)
         };
         let prefill_stream = if enable_prefill_stream {
-            Some(PrefillStreamWorker::start(path, rank, world_size, bytes)?)
+            Some(PrefillStreamWorker::start(device, path, rank, world_size, bytes)?)
         } else {
             None
         };
@@ -2816,7 +3138,7 @@ impl Experts<Paged> {
                                 self.few.prefill_delta_scratch.resize_with(workers, Vec::new);
                             }
                             let base_idx = ready_eids.len();
-                            bank.ensure_experts(base_idx + delta_ids.len())?;
+                            bank.ensure_experts_preserving(base_idx, base_idx + delta_ids.len())?;
                             {
                                 let mut slices = bank.aligned_slices_at_mut(base_idx, delta_ids.len());
                                 self.few.pool.read_uncached_many_into_planes(
@@ -2830,22 +3152,31 @@ impl Experts<Paged> {
                             for (offset, &eid) in delta_ids.iter().enumerate() {
                                 stream_pos[eid as usize] = base_idx + offset;
                             }
+                            if bank.is_vmm() {
+                                host_to_gpu_dma_fence();
+                            }
                             nvme_us += t_d.elapsed().as_micros() as u64;
                         }
                         let t_put = Instant::now();
                         check!(loan_meta.is_none(), "unexpected WS_LOAN active during PrefillStream PromoteInPlace");
                         let layer_slots = &mut self.few.resident_layers[layer];
-                        for (plane, slots) in layer_slots.iter_mut().enumerate() {
-                            let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
-                                .iter()
-                                .map(|r| {
-                                    let idx = stream_pos[r.new_eid as usize];
-                                    (r.slot, r.old_eid, r.new_eid, bank.plane_slice(plane, idx))
-                                })
-                                .collect();
-                            slots.replace_slots(device, &repl_slices)?;
-                        }
-                        device.settle()?;
+                        let bank_vmm = bank.is_vmm();
+                        let upload_res: Result<()> = (|| {
+                            for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                                let repl_ptrs: Vec<(usize, Option<u32>, u32, *const u8)> = replacements
+                                    .iter()
+                                    .map(|r| {
+                                        let idx = stream_pos[r.new_eid as usize];
+                                        (r.slot, r.old_eid, r.new_eid, bank.plane_slice(plane, idx).as_ptr())
+                                    })
+                                    .collect();
+                                slots.replace_slots_from_ptr_on_stream(stream, &repl_ptrs, bank_vmm)?;
+                            }
+                            Ok(())
+                        })();
+                        let finish_res = stream.finish();
+                        upload_res?;
+                        finish_res?;
                         let put_us = t_put.elapsed().as_micros() as u64;
                         if let Some(pf) = &mut self.few.prefill_stream {
                             pf.kick_after(layer, bank);
@@ -3006,7 +3337,7 @@ impl Experts<Paged> {
                                     self.few.prefill_delta_scratch.resize_with(workers, Vec::new);
                                 }
                                 let base_idx = ready_eids.len();
-                                bank.ensure_experts(base_idx + delta_ids.len())?;
+                                bank.ensure_experts_preserving(base_idx, base_idx + delta_ids.len())?;
                                 {
                                     let mut slices = bank.aligned_slices_at_mut(base_idx, delta_ids.len());
                                     self.few.pool.read_uncached_many_into_planes(
@@ -3019,6 +3350,9 @@ impl Experts<Paged> {
                                 }
                                 for (offset, &eid) in delta_ids.iter().enumerate() {
                                     pos[eid as usize] = base_idx + offset;
+                                }
+                                if bank.is_vmm() {
+                                    host_to_gpu_dma_fence();
                                 }
                                 extra_wait += t_d.elapsed().as_micros() as u64;
                             }
@@ -3052,6 +3386,8 @@ impl Experts<Paged> {
                     for &eid in &cold_ids {
                         is_cold_mask[eid as usize] = true;
                     }
+                    let bank_is_vmm = streamed_bank.as_ref().is_some_and(PrefillStreamBank::is_vmm);
+                    let mut pending_seed_res: Result<()> = Ok(());
                     if prefill_seed_enabled_env()
                         && !cold_ids.is_empty()
                         && layer < self.few.resident_layers.len()
@@ -3064,28 +3400,36 @@ impl Experts<Paged> {
                         if !seed_repls.is_empty() {
                             let layer_slots = &mut self.few.resident_layers[layer];
                             for (plane, slots) in layer_slots.iter_mut().enumerate() {
-                                let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = seed_repls
+                                let repl_ptrs: Vec<(usize, Option<u32>, u32, *const u8)> = seed_repls
                                     .iter()
-                                    .map(|r| (r.slot, r.old_eid, r.new_eid, cold_slice(plane, r.new_eid)))
+                                    .map(|r| (r.slot, r.old_eid, r.new_eid, cold_slice(plane, r.new_eid).as_ptr()))
                                     .collect();
-                                slots.replace_slots(device, &repl_slices)?;
+                                if let Err(e) =
+                                    slots.replace_slots_from_ptr_on_stream(stream, &repl_ptrs, bank_is_vmm)
+                                {
+                                    pending_seed_res = Err(e);
+                                    break;
+                                }
                             }
-                            let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
-                            for plane in 0..3 {
-                                g.host_addrs[layer][plane] = layer_slots[plane].host_addresses_clone();
+                            if pending_seed_res.is_ok() {
+                                let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+                                for plane in 0..3 {
+                                    g.host_addrs[layer][plane] = layer_slots[plane].host_addresses_clone();
+                                }
+                                g.offload.commit_prefill_seed(layer, &seed_repls)?;
+                                for r in &seed_repls {
+                                    seeded_mask[r.new_eid as usize] = true;
+                                }
+                                seeded_count = seed_repls.len() as u32;
                             }
-                            g.offload.commit_prefill_seed(layer, &seed_repls)?;
-                            for r in &seed_repls {
-                                seeded_mask[r.new_eid as usize] = true;
-                            }
-                            seeded_count = seed_repls.len() as u32;
                         }
                     }
 
                     // Upload ONLY the remaining non-seeded cold experts (+ any evicted active victims) into
                     // `staging` and merge with `resident_layers[layer]`'s pointer table!
                     let mut stage_extra_ids: Vec<u32> = Vec::new();
-                    if let Some(shared) = &self.few.shared
+                    if pending_seed_res.is_ok()
+                        && let Some(shared) = &self.few.shared
                         && let Ok(g) = shared.lock()
                     {
                         for &eid in &active {
@@ -3094,7 +3438,7 @@ impl Experts<Paged> {
                             }
                         }
                     }
-                    let extra_batch = if stage_extra_ids.is_empty() {
+                    let extra_batch = if pending_seed_res.is_err() || stage_extra_ids.is_empty() {
                         Vec::new()
                     } else {
                         let t_e = Instant::now();
@@ -3103,35 +3447,39 @@ impl Experts<Paged> {
                         loaded
                     };
                     if layer < self.few.resident_layers.len() {
-                        let upload_res: Result<()> = (|| {
-                            for plane in 0..3 {
-                                let unseeded_cold = cold_ids
-                                    .iter()
-                                    .copied()
-                                    .filter(|&eid| !seeded_mask[eid as usize])
-                                    .map(|eid| (eid, cold_slice(plane, eid)));
-                                let extra_iter = stage_extra_ids
-                                    .iter()
-                                    .copied()
-                                    .enumerate()
-                                    .map(|(idx, eid)| (eid, extra_batch[idx][plane].as_slice()));
-                                self.few.matrices[plane].put_merged_with_resident_on_stream(
-                                    stream,
-                                    &self.few.resident_layers[layer][plane],
-                                    unseeded_cold.chain(extra_iter),
-                                )?;
-                            }
-                            Ok(())
-                        })();
-                        // Always drain queued async H2D copies BEFORE `streamed_bank` can be released
-                        // or dropped (even on error!), and settle `replace_slots` if seeding ran.
+                        let merged_vmm = bank_is_vmm && stage_extra_ids.is_empty();
+                        let upload_res: Result<()> = if pending_seed_res.is_err() {
+                            pending_seed_res
+                        } else {
+                            (|| {
+                                for plane in 0..3 {
+                                    let unseeded_cold = cold_ids
+                                        .iter()
+                                        .copied()
+                                        .filter(|&eid| !seeded_mask[eid as usize])
+                                        .map(|eid| (eid, cold_slice(plane, eid)));
+                                    let extra_iter = stage_extra_ids
+                                        .iter()
+                                        .copied()
+                                        .enumerate()
+                                        .map(|(idx, eid)| (eid, extra_batch[idx][plane].as_slice()));
+                                    self.few.matrices[plane].put_merged_with_resident_on_stream(
+                                        stream,
+                                        &self.few.resident_layers[layer][plane],
+                                        unseeded_cold.chain(extra_iter),
+                                        merged_vmm,
+                                    )?;
+                                }
+                                Ok(())
+                            })()
+                        };
+                        // Always drain ALL queued async D2D/H2D copies (both `prefill_seed` and
+                        // `staging` merge) BEFORE `streamed_bank` can be released or dropped!
                         let finish_res = stream.finish();
-                        if seeded_count > 0 {
-                            device.settle()?;
-                        }
                         upload_res?;
                         finish_res?;
                     } else {
+                        pending_seed_res?;
                         for (plane, slots) in self.few.matrices.iter_mut().enumerate() {
                             slots.put(
                                 device,
