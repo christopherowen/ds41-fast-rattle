@@ -2285,6 +2285,7 @@ fn read_mem_available_mib() -> Option<u64> {
 /// 3. Default / `DS41_TP2_RESIDENT_CAP=auto`: live `/proc/meminfo` `MemAvailable` via fail-closed
 ///    `approve_moe_budget` (respecting `ABS_MIN_FREE_RAM_MIB = 3072 MiB` + staging + runtime headroom)
 ///    and `compute_layer_caps_for_total_slots` with `CapProfile::Routed` (~260–268 avg/layer on 128 GiB GB10).
+///    TP2 can pin a previously observed total with `DS41_TP2_TOTAL_SLOTS` inside this budget.
 pub(crate) fn solve_caps_from_budget(
     world_size: u8,
     observed_avail_mib: Option<u64>,
@@ -2304,6 +2305,12 @@ pub(crate) fn solve_caps_from_budget(
 
     let min_cap = if debug_small_cap_enabled() { 1 } else { world.min_layer_cap() };
     let weights_ppm = cap_profile_weights_ppm(profile);
+    let requested = if world == WorldSize::Two {
+        let value = std::env::var("DS41_TP2_TOTAL_SLOTS").ok();
+        replay_slots(value.as_deref(), cap_env, avg_cap_env, min_cap)?
+    } else {
+        None
+    };
 
     if let Some(raw) = cap_env.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")) {
         let cap: u32 = raw
@@ -2371,11 +2378,15 @@ pub(crate) fn solve_caps_from_budget(
                 approval.reason,
                 approval.effective_floor_mib
             );
-            let caps =
-                compute_layer_caps_for_total_slots(approval.approved_total_slots, &weights_ppm, min_cap)?;
+            let total = approved_replay_slots(requested, approval.approved_total_slots)?;
+            let caps = compute_layer_caps_for_total_slots(total, &weights_ppm, min_cap)?;
             Ok((caps, profile))
         }
         None => {
+            check!(
+                requested.is_none(),
+                "DS41_TP2_TOTAL_SLOTS requires a live MemAvailable budget"
+            );
             // Non-Linux fallback (e.g. macOS unit tests without /proc/meminfo).
             let fallback_avg = match world_size {
                 1 => min_cap,
@@ -2386,6 +2397,39 @@ pub(crate) fn solve_caps_from_budget(
             Ok((caps, profile))
         }
     }
+}
+
+/// A measured budget often isn't a multiple of forty. Turning it into an
+/// average changes the resident set, loan boundaries and cold/hot dispatch.
+/// Pin the exact total before physical allocation. A per-rank replay can
+/// reproduce asymmetry too. The regular lockstep clamp still applies.
+fn replay_slots(value: Option<&str>, cap: Option<&str>, avg: Option<&str>, floor: u32) -> Result<Option<u32>> {
+    let Some(raw) = value.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    check!(
+        cap.is_none_or(|c| c.trim().is_empty() || c.trim().eq_ignore_ascii_case("auto"))
+            && avg.is_none_or(|c| c.trim().is_empty()),
+        "DS41_TP2_TOTAL_SLOTS requires auto resident caps and no DS41_TP2_AVG_CAP"
+    );
+    let slots = raw
+        .parse::<u32>()
+        .map_err(|_| Error(format!("invalid DS41_TP2_TOTAL_SLOTS={raw:?}")))?;
+    let min = floor * LAYERS as u32;
+    check!(
+        (min..=MAX_TOTAL_SLOTS).contains(&slots),
+        "DS41_TP2_TOTAL_SLOTS={slots} outside [{min}..={MAX_TOTAL_SLOTS}]"
+    );
+    Ok(Some(slots))
+}
+
+fn approved_replay_slots(requested: Option<u32>, approved: u32) -> Result<u32> {
+    let total = requested.unwrap_or(approved);
+    check!(
+        total <= approved,
+        "DS41_TP2_TOTAL_SLOTS={total} exceeds the approved TP2 budget of {approved} slots"
+    );
+    Ok(total)
 }
 
 /// Keep the scale tables and the pool from the same open rank pack together.
@@ -7209,6 +7253,31 @@ mod tests {
         for row in [[0, 1, 2, 3, 4, 384], [0, 1, 2, 2, 3, 4], [0, 2, 1, 3, 4, 5]] {
             assert!(check_list(&row, &row).is_err());
         }
+    }
+
+    #[test]
+    fn replay_slot_count_matches_the_original_unequal_quick_layout() {
+        let weights = cap_profile_weights_ppm(CapProfile::Routed);
+        let local = |value| {
+            let n = replay_slots(Some(value), Some(" AUTO "), None, 192).unwrap();
+            let total = approved_replay_slots(n, 11_600).unwrap();
+            compute_layer_caps_for_total_slots(total, &weights, 192).unwrap()
+        };
+        let (a, b) = (local("11590"), local("11527"));
+        let agreed: [u32; LAYERS] = std::array::from_fn(|l| a[l].min(b[l]));
+        assert_eq!(agreed, b);
+        let digest = |caps: &[u32; LAYERS]| {
+            caps.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
+        };
+        assert_eq!(digest(&agreed), 0xb8fd_dd15_c72d_ed6c);
+        assert_eq!(digest(&local("11587")), 0xc491_c9ec_110f_3b78);
+        assert_eq!(approved_replay_slots(None, 11_587).unwrap(), 11_587);
+        assert!(approved_replay_slots(Some(11_527), 11_526).is_err());
+        for bad in ["0", "-1", "7679", "15361", "11.5k"] {
+            assert!(replay_slots(Some(bad), None, None, 192).is_err());
+        }
+        assert!(replay_slots(Some("11527"), Some("267"), None, 192).is_err());
+        assert!(replay_slots(Some("11527"), None, Some("267"), 192).is_err());
     }
 
     #[test]
