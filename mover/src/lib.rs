@@ -7,6 +7,7 @@ pub mod cards;
 pub mod cluster;
 pub mod cublas;
 pub mod cublaslt;
+mod decode_timing;
 pub mod device;
 pub mod digests;
 pub mod drafter;

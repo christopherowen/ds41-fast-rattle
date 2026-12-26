@@ -3527,6 +3527,7 @@ impl PagedResident {
         all_resident_hit: bool,
     ) -> Result<Option<Sent>> {
         let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
+        crate::decode_timing::mark(on.stream, half.layer, "moe_finish")?;
         self.log_pass_stats_if_last(on, half.layer);
         Ok(sent)
     }
@@ -3542,6 +3543,7 @@ impl PagedResident {
         all_resident_hit: bool,
     ) -> Result<PagingTelemetry> {
         let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
+        crate::decode_timing::mark(on.stream, half.layer, "moe_finish")?;
         let layer = &self.weights.layers[half.layer];
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
         rows.sum_and_share(on, mix, half.kept(), sent)?;
@@ -3613,6 +3615,7 @@ impl PagedResident {
         } else {
             self.experts.begin_short(on, weights, half, images, rows)?;
         }
+        crate::decode_timing::mark(on.stream, half.layer, "shared_router")?;
         self.prefill_mark(on, half.layer, "router");
         // After scatter_pairs, the unsorted IDs, shares and scores are scratch.
         // Verification still needs the original IDs. The next gate sees this
@@ -4944,6 +4947,7 @@ impl Experts<Paged> {
                 }};
             }
 
+            crate::decode_timing::mark(stream, layer, "doorbell")?;
             // Pass 1: HOT experts (`hot_indices`) overlap 100% with DoorbellProxy NVMe + DMA!
             if use_decode_stream {
                 launch_strip_subset!(hot_indices, 14..15, 0..2);
@@ -4968,6 +4972,7 @@ impl Experts<Paged> {
                 )?;
             }
 
+            crate::decode_timing::mark(stream, layer, "moe_hot")?;
             // Wait only for remaining cold NVMe delta (instant 0.3 us exit on all-hit layers).
             {
                 let wait_prog = &kernels.moe.doorbell_wait_done;
@@ -4979,6 +4984,7 @@ impl Experts<Paged> {
                 )?;
             }
 
+            crate::decode_timing::mark(stream, layer, "cold_wait")?;
             // Pass 2: COLD experts (`cold_indices`, instant 0.3 us exit on all-hit layers).
             if use_decode_stream {
                 launch_strip_subset!(cold_indices, 12..13, 2..4);
@@ -5003,6 +5009,7 @@ impl Experts<Paged> {
                 )?;
             }
 
+            crate::decode_timing::mark(stream, layer, "moe_cold")?;
             stream.wait_for(&self.shared_made)?;
             let program = &kernels.moe.shared;
             if moe_direct_mr_enabled_env() && ring.world_size() >= 2 && let Ok(memory) = ring.memory() {
