@@ -575,13 +575,24 @@ impl Readers {
     /// everything again. But if the disk may still write into the buffer, then nothing is read any more: all readers
     /// share it.
     pub fn read(&mut self, parts: &[&[Read]], to: &Arc<dyn Memory>) -> Result<()> {
+        self.read_with(parts, to, |_| {})
+    }
+
+    /// As `read`, with a setup hook on each extra submitter (indices start at 0). Never touches the calling thread.
+    pub fn read_with(&mut self, parts: &[&[Read]], to: &Arc<dyn Memory>, setup: impl Fn(usize) + Sync) -> Result<()> {
         check!(parts.len() <= self.readers.len(), "{} parts are too many", parts.len());
         check!(!self.has_lost(), "the disk may still write into the buffer");
         let (Some((first, others)), Some((own, rest))) = (self.readers.split_first_mut(), parts.split_first()) else {
             return Ok(());
         };
         let done = std::thread::scope(|scope| {
-            let threads = others.iter_mut().zip(rest).map(|(reader, part)| scope.spawn(|| reader.read(part, to)));
+            let setup = &setup;
+            let threads = others.iter_mut().zip(rest).enumerate().map(|(i, (reader, part))| {
+                scope.spawn(move || {
+                    setup(i);
+                    reader.read(part, to)
+                })
+            });
             let threads: Vec<_> = threads.collect();
             let own = first.read(own, to);
             let one = |thread: ScopedJoinHandle<'_, _>| {

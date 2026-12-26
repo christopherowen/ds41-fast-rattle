@@ -6,7 +6,7 @@ use crate::error::{During, Error, Result};
 use crate::files::Table;
 use crate::memory::{Memory, Pages, bytes};
 use crate::rules::{Cache, PAGE, ROW as WIDE, Run, at, held, is_ordered, once, runs};
-use mover_disk::reader::{Reader, Readers};
+use mover_disk::reader::{READERS, Reader, Readers};
 use mover_disk::rules::Read;
 use mover_ring::hosts::{ENTRY, ROW};
 use std::sync::Arc;
@@ -23,9 +23,26 @@ pub type Lists = [Vec<(u32, u64)>; 4];
 /// The same with their bytes, as they are sent: the number, and the row.
 pub type Entries = [Vec<u8>; 4];
 
+type HelperCpus = [usize; READERS - 1];
+
+/// Extra io_uring submitters inherit the L1 worker's CPU 7 on Linux. Allow an explicit choice of
+/// separate cores for large misses without assuming which cores the ring and doorbell have reserved.
+fn helper_cpus(value: &str) -> Option<HelperCpus> {
+    let mut fields = value.split(',');
+    let mut cpus = [0; READERS - 1];
+    for i in 0..cpus.len() {
+        let cpu = fields.next()?.trim().parse().ok()?;
+        if cpus[..i].contains(&cpu) {
+            return None;
+        }
+        cpus[i] = cpu;
+    }
+    fields.next().is_none().then_some(cpus)
+}
+
 enum Disk {
     One(Box<Reader>),
-    Several(Readers),
+    Several(Readers, Option<HelperCpus>),
 }
 
 pub struct Layer {
@@ -58,13 +75,14 @@ impl Layer {
     pub fn open(table: Arc<Table>, me: u32, several: bool) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
         let disk = if several {
-            Disk::Several(Readers::open(&table.path, &buffer)?)
+            let cpus = std::env::var("DS41_ENGRAM_READER_CPUS").ok().and_then(|s| helper_cpus(&s));
+            Disk::Several(Readers::open(&table.path, &buffer)?, cpus)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
         let first = match &disk {
             Disk::One(reader) => reader,
-            Disk::Several(readers) => readers.any(),
+            Disk::Several(readers, _) => readers.any(),
         };
         // ds41-fast would go on without them, and each pass would wait for the disk.
         check!(first.is_direct(), "{}: the file system can't read around its cache (O_DIRECT)", table.path.display());
@@ -141,10 +159,17 @@ impl Layer {
             let reads: Vec<Read> = load.iter().map(read).collect();
             let done = match &mut self.disk {
                 Disk::One(reader) => reader.read(&reads, &self.buffer),
-                Disk::Several(readers) => {
+                Disk::Several(readers, cpus) => {
                     let parts = if rows.len() < MANY { 1 } else { readers.count() };
                     let parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
-                    readers.read(&parts, &self.buffer)
+                    if let Some(cpus) = *cpus {
+                        readers.read_with(&parts, &self.buffer, |i| {
+                            // A restricted cpuset can refuse a CPU. Retain inherited affinity then.
+                            let _ = mover_ring::cpu::stay_on(cpus[i]);
+                        })
+                    } else {
+                        readers.read(&parts, &self.buffer)
+                    }
                 }
             };
             done.during(self.table.path.display())?;
@@ -169,6 +194,14 @@ impl Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_placement_requires_one_distinct_cpu_per_helper() {
+        assert_eq!(helper_cpus("17, 18,16"), Some([17, 18, 16]));
+        for bad in ["", "17,18", "17,17,16", "17,-1,16", "17,18,16,15"] {
+            assert_eq!(helper_cpus(bad), None);
+        }
+    }
 
     #[test]
     fn loads_fill_the_buffer_and_no_more() {
