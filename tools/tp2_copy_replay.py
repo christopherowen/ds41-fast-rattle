@@ -244,6 +244,8 @@ def main():
                                                     "spec_k": "8", "c1_tree": "0/0/0"}.items()):
                     raise ValueError("need hybrid, --spec-k 8, no warmup, no tree")
         records = read_run(lines, manifest(ids))
+        if any(row["policy"] != "fixed" for row in records.values()):
+            raise ValueError("copy replay needs fixed lengths because its position comparisons assume complete answers")
         print(log)
         if baseline is not None:
             diffs = [(case, j) for case, row in records.items()

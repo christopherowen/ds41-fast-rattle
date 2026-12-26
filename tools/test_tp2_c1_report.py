@@ -9,6 +9,11 @@ class AuditTest(unittest.TestCase):
                      "draft_us=4800 step_us=76000 sure=65000,24000,31000 seen=2,2,2 second=-1,-1,-1")
         self.totals = "TP2_CHAINS name=code steps=1 raw=3 kept=1 hits=1 cuts=1 extra=1 extra_hits=1"
 
+    def test_reject_eos_censored_transcripts(self):
+        for marker in ("TP2_STEP_CONFIG speedbench_eos=true", "BENCH_RESULT length_policy=eos"):
+            with self.assertRaisesRegex(ValueError, "censors"):
+                parse([self.line, self.totals, marker])
+
     def test_copy_recovery_does_not_count_as_lost(self):
         stats = summary(parse([self.line, self.totals])["code"])
         self.assertEqual((stats["cut"], stats["cut_correct"], stats["lost"]), (2, 2, 1))

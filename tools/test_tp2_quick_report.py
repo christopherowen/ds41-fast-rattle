@@ -17,6 +17,58 @@ class QuickReport(unittest.TestCase):
         ] + ["SPEC_EXACT_VS_K0 PASS (65/65 tokens bit-exact)",
              "SPEEDBENCH_30_SUMMARY source=file prompts=30 spec_exact=PASS warmup_steps=0 decode_steps=159"]
 
+    def eos_run(self, first=None, k=8):
+        lines = ["TP2_STEP_CONFIG rank=0 speedbench_eos=true"]
+        total = 0
+        for i, line in enumerate(self.lines[:30]):
+            tokens = first if i == 0 and first is not None else [2] * 160
+            n = len(tokens) - 1
+            total += n
+            steps = n if not k else (n + 2) // 3
+            fields = (f"spec_k={k} decode_steps={n} decode_limit=159 length_policy=eos verify_batches={steps} "
+                      f"accepted_drafts={n - steps} emitted_tokens={n} accepted_per_step={(n-steps)/max(1, steps):.2f} "
+                      f"emitted_per_step={n/max(1, steps):.2f} per_stream_tok_s={33.25 if n else 0}")
+            lines.append(line.split("spec_k=")[0] + fields + " avg_hot_experts=780 avg_cold_experts=12 "
+                         f"nvme_ms_mean=18 draft_ms_mean=6 tokens={tokens}")
+        lines.extend([self.lines[-2], self.lines[-1] + f" length_policy=eos emitted_tokens={total} "
+                      f"eos_prompts={int(bool(first and first[-1] == 1))}"])
+        return lines
+
+    def test_eos_counts_actual_decode_tokens_and_agrees_with_k0(self):
+        for first in ([2, 2, 2, 1], [1], [2] * 159 + [1]):
+            with self.subTest(length=len(first)):
+                run = read_run(self.eos_run(first), self.cases)
+                compare(run, read_run(self.eos_run(first, k=0), self.cases))
+                text = io.StringIO()
+                with redirect_stdout(text):
+                    report(run)
+                self.assertIn(f"generated_ids={29*160+len(first)}", text.getvalue())
+                self.assertIn(f"prompts_with_early_eos={int(len(first)<160)}", text.getvalue())
+                self.assertIn("emitted/step=3.00 hot/tok=260.00", text.getvalue())
+                self.assertIn("geomean=0.00" if len(first) == 1 else "geomean=33.25", text.getvalue())
+
+    def test_eos_mismatch_including_strict_prefix_is_diagnosed(self):
+        base = read_run(self.eos_run([2, 1]), self.cases)
+        other = read_run(self.eos_run([2, 2, 1]), self.cases)
+        with self.assertRaisesRegex(ValueError, "token 1.*lengths 2 vs 3.*replay 0"):
+            compare(base, other)
+        other["sb30_code_00"]["tokens"] = [2]
+        with self.assertRaisesRegex(ValueError, "token 1.*1 vs end.*lengths 2 vs 1"):
+            compare(base, other)
+        with self.assertRaisesRegex(ValueError, "length policies"):
+            compare(read_run(self.lines, self.cases), read_run(self.eos_run(), self.cases))
+
+    def test_eos_boundaries_and_counts_fail_closed(self):
+        for tokens in [[2, 2], [2, 1, 1], [1] + [2]*159, [129280, 1]]:
+            with self.subTest(tokens=tokens), self.assertRaises(ValueError):
+                read_run(self.eos_run(tokens), self.cases)
+        for old, new in [("speedbench_eos=true", "speedbench_eos=false"), ("decode_limit=159", "decode_limit=160"),
+                         ("eos_prompts=1", "eos_prompts=0"), ("emitted_tokens=4614", "emitted_tokens=4615"),
+                         ("length_policy=eos emitted_tokens=", "length_policy=fixed emitted_tokens="),
+                         ("accepted_drafts=2 ", "accepted_drafts=1 ")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                read_run([line.replace(old, new) for line in self.eos_run([2, 2, 2, 1])], self.cases)
+
     def test_step_weighting_and_equal_outputs(self):
         run = read_run(self.lines, self.cases)
         compare(run, read_run(self.lines, self.cases))

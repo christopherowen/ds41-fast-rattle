@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Check fixed-length tp2_bench Quick logs, compare every token and price the expert traffic."""
+"""Check fixed-length or EOS-limited tp2_bench Quick logs, compare every token and price the expert traffic."""
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
 import hashlib
 import json
 import math
+from itertools import zip_longest
 from pathlib import Path
 from statistics import geometric_mean
 
 from tp2_speedbench import IDS_SHA, verified
+
+EOS = 1
+QUICK_CAP = 159  # excludes the token produced by prefill
 
 
 def manifest(ids):
@@ -25,7 +29,12 @@ def read_run(lines, cases):
     chains = {}
     summaries = []
     exact = False
+    configured = set()
     for line in lines:
+        if "TP2_STEP_CONFIG " in line:
+            opts = dict(w.split("=", 1) for w in line.split() if "=" in w)
+            if "speedbench_eos" in opts:
+                configured.add({"true": "eos", "false": "fixed"}[opts["speedbench_eos"]])
         if "SPEC_EXACT_VS_K0 PASS (65/65 " in line:
             exact = True
         if "SPEEDBENCH_30_SUMMARY " in line:
@@ -65,41 +74,56 @@ def read_run(lines, cases):
         data = dict(w.split("=", 1) for w in fields.split() if "=" in w)
         name = data["preset"]
         if name == "golden_exact":
+            if data.get("length_policy", "fixed") != "fixed":
+                raise ValueError("the separate golden check must stay fixed")
             continue
         if name not in cases or name in records:
             raise ValueError(f"unexpected or duplicate case {name}")
         cat, length = cases[name]
+        policy = data.get("length_policy", "fixed")
+        if policy not in ("fixed", "eos"):
+            raise ValueError(f"unknown length policy for {name}")
         if any(int(data[key]) != expected for key, expected in
-               (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0),
-                ("decode_steps", 159), ("prefill_len", length))):
+               (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0), ("prefill_len", length))):
             raise ValueError(f"{name} has mismatched geometry or input length")
+        if int(data.get("decode_limit", QUICK_CAP if policy == "fixed" else -1)) != QUICK_CAP:
+            raise ValueError(f"invalid decode limit for {name}")
+        emitted = int(data["decode_steps"])
         tokens = json.loads(output)
-        if not isinstance(tokens, list) or len(tokens) != 160 or any(type(t) is not int or t < 0 for t in tokens):
+        if (not isinstance(tokens, list) or not 0 <= emitted <= QUICK_CAP or len(tokens) != emitted + 1
+                or any(type(t) is not int or not 0 <= t < 129280 for t in tokens)):
             raise ValueError(f"invalid generated tokens for {name}")
+        if policy == "fixed":
+            if emitted != QUICK_CAP:
+                raise ValueError(f"fixed length expected for {name}")
+        elif EOS in tokens[:-1] or (emitted < QUICK_CAP and tokens[-1] != EOS):
+            raise ValueError(f"invalid EOS boundary for {name}")
         values = {k: float(data[k]) for k in ("per_stream_tok_s", "avg_hot_experts", "avg_cold_experts",
                                                "nvme_ms_mean", "draft_ms_mean")}
-        if any(not math.isfinite(v) or v < 0 for v in values.values()) or not values["per_stream_tok_s"]:
+        if (any(not math.isfinite(v) or v < 0 for v in values.values())
+                or bool(values["per_stream_tok_s"]) != bool(emitted)):
             raise ValueError(f"invalid measurements for {name}")
         steps = int(data["verify_batches"])
-        if not 1 <= steps <= 159:
+        if not 0 <= steps <= emitted or bool(steps) != bool(emitted):
             raise ValueError(f"invalid verify count for {name}")
         k = int(data["spec_k"])
-        if not 0 <= k <= 8 or (k == 0 and steps != 159):
+        if not 0 <= k <= 8 or (k == 0 and steps != emitted):
             raise ValueError(f"inconsistent speculative depth or K0 step count for {name}")
-        # Legacy accepted_per_step counted emissions. New logs include exact
-        # integer totals and distinguish successful drafts from target tokens.
-        if any(key in data for key in ("emitted_per_step", "accepted_drafts", "emitted_tokens")):
-            if (int(data["emitted_tokens"]) != 159 or int(data["accepted_drafts"]) != 159 - steps
-                    or not math.isclose(float(data["accepted_per_step"]), (159 - steps) / steps, abs_tol=0.00501)
-                    or not math.isclose(float(data["emitted_per_step"]), 159 / steps, abs_tol=0.00501)):
+        # Legacy accepted_per_step counted emissions. Modern verifiers exclude
+        # the terminal winner from accepted drafts, even if it matched EOS.
+        if policy == "eos" or any(key in data for key in ("emitted_per_step", "accepted_drafts", "emitted_tokens")):
+            if (int(data["emitted_tokens"]) != emitted or int(data["accepted_drafts"]) != emitted - steps
+                    or not math.isclose(float(data["accepted_per_step"]), (emitted - steps) / max(steps, 1), abs_tol=0.00501)
+                    or not math.isclose(float(data["emitted_per_step"]), emitted / max(steps, 1), abs_tol=0.00501)):
                 raise ValueError(f"inconsistent accepted vs emitted counts for {name}")
-        records[name] = dict(category=cat, tokens=tokens, steps=steps, k=k, **values)
+        records[name] = dict(category=cat, tokens=tokens, steps=steps, k=k, policy=policy, emitted=emitted, **values)
     if list(records) != list(cases) or len(summaries) != 1 or not exact:
         raise ValueError("need one ordered Quick run and the separate 65/65 K0 check")
     if sources:
         for name, record in records.items():
             entries = list(sources[name].values())
-            if (sum(s["emitted"] for s in entries) != 159 or
+            if (sum(s["emitted"] for s in entries) != record["emitted"] or
+                    sum(s["accepted"] for s in entries) != record["emitted"] - record["steps"] or
                     sum(s["steps"] for s in entries) != record["steps"]):
                 raise ValueError(f"incomplete proposal counters for {name}")
             record["sources"] = sources[name]
@@ -122,24 +146,35 @@ def read_run(lines, cases):
     if len({r["k"] for r in records.values()}) != 1:
         raise ValueError("inconsistent --spec-k across prompts")
     summary = summaries[0]
+    policy = summary.get("length_policy", "fixed")
+    if {r["policy"] for r in records.values()} != {policy} or configured - {policy}:
+        raise ValueError("inconsistent length policy across cases, configuration and summary")
+    if policy == "eos" or "emitted_tokens" in summary or "eos_prompts" in summary:
+        emitted = sum(r["emitted"] for r in records.values())
+        stopped = sum(policy == "eos" and r["tokens"][-1] == EOS for r in records.values())
+        if int(summary.get("emitted_tokens", -1)) != emitted or int(summary.get("eos_prompts", -1)) != stopped:
+            raise ValueError("inconsistent suite emission or EOS counts")
     if summary.get("golden_spec_exact", summary.get("spec_exact")) != "PASS":
         raise ValueError("separate golden sentinel did not pass")
-    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps="159").items():
+    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps=str(QUICK_CAP)).items():
         if summary[key] != want:
             raise ValueError(f"unexpected {key} in summary")
     return records
 
 
 def compare(base, other):
+    if list(base) != list(other) or any(base[n]["policy"] != other[n]["policy"] for n in base):
+        raise ValueError("cannot compare different prompt order or length policies")
     failures = []
     different = 0
     for index, name in enumerate(base):
-        pairs = zip(base[name]["tokens"], other[name]["tokens"], strict=True)
+        left, right = base[name]["tokens"], other[name]["tokens"]
+        pairs = zip_longest(left, right, fillvalue="end")
         changes = [(i, a, b) for i, (a, b) in enumerate(pairs) if a != b]
         if changes:
             i, a, b = changes[0]
             failures.append(f"{name} first mismatch at zero-based token {i}, {a} vs {b} "
-                            f"({len(changes)} different IDs, --speedbench-replay {index})")
+                            f"({len(changes)} different IDs, lengths {len(left)} vs {len(right)}, --speedbench-replay {index})")
             different += len(changes)
     if failures:
         noun = "prompt" if len(failures) == 1 else "prompts"
@@ -147,19 +182,23 @@ def compare(base, other):
 
 
 def report(records):
-    print(f"spec_k={next(iter(records.values()))['k']}")
+    first = next(iter(records.values()))
+    print(f"spec_k={first['k']} length_policy={first['policy']}")
     by_cat = defaultdict(list)
     for row in records.values():
         by_cat[row["category"]].append(row)
     by_cat["all"] = list(records.values())
     for name, rows in by_cat.items():
-        emitted = len(rows) * 159
+        emitted = sum(r["emitted"] for r in rows)
+        if not emitted:
+            print(f"{name} n={len(rows)} geomean=0.00 no decode tokens")
+            continue
         steps = sum(r["steps"] for r in rows)
         def per_token(key):
             return sum(r[key] * r["steps"] for r in rows) / emitted
         hot = per_token("avg_hot_experts")
         cold = per_token("avg_cold_experts")
-        tps = geometric_mean(r["per_stream_tok_s"] for r in rows)
+        tps = geometric_mean(r["per_stream_tok_s"] for r in rows) if all(r["emitted"] for r in rows) else 0.0
         print(f"{name} n={len(rows)} geomean={tps:.2f} emitted/step={emitted/steps:.2f} "
               f"hot/tok={hot:.2f} cold/tok={cold:.2f} packed_MiB/tok={(hot+cold)*8.4375:.1f} "
               f"proxy_ms/tok={per_token('nvme_ms_mean'):.2f} draft_ms/tok={per_token('draft_ms_mean'):.2f}")
@@ -181,7 +220,8 @@ def report(records):
                   f"after_cut={chains['refill_hits']}/{chains['refill']} same_first={chains['same_first']}")
     outputs = [r["tokens"] for r in records.values()]
     digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
-    print(f"output_sha256={digest} prompts_with_early_eos={sum(1 in t[:-1] for t in outputs)}")
+    early = sum(EOS in t[:QUICK_CAP] for t in outputs)
+    print(f"output_sha256={digest} prompts_with_early_eos={early} generated_ids={sum(map(len, outputs))}")
 
 
 if __name__ == "__main__":
@@ -195,12 +235,12 @@ if __name__ == "__main__":
         for log in args.logs:
             with log.open() as lines:
                 run = read_run(lines, cases)
-            print(f"{log} fixed length, per-rank plane estimates, proxy service may overlap")
+            print(f"{log} per-rank plane estimates, proxy service may overlap")
             report(run)
             if baseline is None:
                 baseline = run
             else:
                 compare(baseline, run)
-                print("All 4800 emitted IDs agree with the first log.")
+                print(f"All {sum(len(r['tokens']) for r in run.values())} emitted IDs agree with the first log.")
     except (OSError, ValueError, KeyError) as e:
         parser.error(str(e))

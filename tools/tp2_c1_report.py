@@ -23,6 +23,8 @@ def parse(lines):
     by_case = defaultdict(list)
     chains = {}
     for line in lines:
+        if "length_policy=eos" in line or "speedbench_eos=true" in line:
+            raise ValueError("C1 cut audit needs fixed lengths because EOS censors the unverified suffix")
         marker = next((m for m in ("TP2_C1_AUDIT ", "TP2_CHAINS ") if m in line), None)
         if not marker:
             continue

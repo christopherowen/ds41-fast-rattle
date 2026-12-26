@@ -71,6 +71,7 @@ impl StepControl {
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
         let replay_layers = world == 2 && std::env::var("DS41_TP2_REPLAY_LAYERS").as_deref() == Ok("1");
+        let eos_audit = args.speedbench_eos && std::env::var("DS41_TP2_C1_AUDIT").as_deref() == Ok("1");
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
@@ -111,6 +112,8 @@ impl StepControl {
                 u32::from(args.no_early_stop_draft),
                 u32::from(args.prefill_suite),
                 u32::from(args.speedbench_30),
+                u32::from(args.speedbench_eos),
+                u32::from(eos_audit),
                 u32::from(args.eval_suite),
                 args.decode_steps as u32,
                 args.warmup_steps as u32,
@@ -122,7 +125,7 @@ impl StepControl {
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, copy and depth policies, G16 head, compact scales, replay index, K, mode, tree, warmup and labeled prompt manifest across ranks: {all:?}"
+                "match TP2 control, copy and depth policies, G16 head, compact scales, replay index, K, mode, tree, warmup, length policy, EOS audit and labeled prompt manifest across ranks: {all:?}"
             );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(
@@ -130,10 +133,14 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} compact_scales={compact_scales} chain={} tree={} replay={:?}",
-                !args.no_sam_chain, args.c1_tree, args.speedbench_replay
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={}",
+                !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos
             );
         }
+        check!(
+            !eos_audit,
+            "DS41_TP2_C1_AUDIT needs fixed-length decoding because it scores proposals after a cut. Omit --speedbench-eos."
+        );
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();
         Ok(Self {
             roce,

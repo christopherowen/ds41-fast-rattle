@@ -70,14 +70,14 @@ impl Scores {
         name: &str,
         rank: u32,
         other: &Self,
-        decoded: usize,
+        decoded: (usize, usize),
         common: usize,
     ) -> Result<()> {
         check!(
-            self.1.len() == decoded && other.1.len() == decoded,
+            self.1.len() == decoded.0 && other.1.len() == decoded.1,
             "decode layer replay length mismatch"
         );
-        check!(common <= decoded, "more common inputs than decoded rows");
+        check!(common <= decoded.0.min(decoded.1), "more common inputs than decoded rows");
         if let Some((at, place)) = self.first_layer_difference(other, common) {
             let layer = if place == 0 {
                 "embedding".to_owned()
@@ -100,9 +100,9 @@ impl Scores {
         self.0.iter().zip(&other.0).position(|(a, b)| a != b).map(|i| i + 1)
     }
 
-    pub(super) fn report(&self, name: &str, other: &Self, decoded: usize) -> Result<()> {
+    pub(super) fn report(&self, name: &str, other: &Self, decoded: (usize, usize)) -> Result<()> {
         check!(
-            self.0.len() == decoded && other.0.len() == decoded,
+            self.0.len() == decoded.0 && other.0.len() == decoded.1,
             "scored replay length mismatch"
         );
         if let Some(at) = self.first_difference(other) {
@@ -112,8 +112,15 @@ impl Scores {
                 f64::from_bits(a),
                 f64::from_bits(b)
             );
+        } else if decoded.0 != decoded.1 {
+            println!(
+                "TP2_REPLAY_SCORES name={name} first_difference={} spec_decoded={} k0_decoded={}",
+                decoded.0.min(decoded.1) + 1,
+                decoded.0,
+                decoded.1
+            );
         } else {
-            println!("TP2_REPLAY_SCORES name={name} first_difference=none decoded={decoded}");
+            println!("TP2_REPLAY_SCORES name={name} first_difference=none decoded={}", decoded.0);
         }
         Ok(())
     }
@@ -136,7 +143,10 @@ mod tests {
         k0.1[1][LAYERS] = 3;
         k0.1[1][15] = 4;
         assert_eq!(spec.first_layer_difference(&k0, 2), Some((2, 15)));
-        assert!(spec.report_layers("case", 1, &k0, 4, 3).is_err());
+        assert!(spec.report_layers("case", 1, &k0, (4, 3), 3).is_err());
+        k0.1.pop();
+        spec.report_layers("case", 1, &k0, (3, 2), 2).unwrap();
+        assert!(spec.report_layers("case", 1, &k0, (3, 2), 3).is_err());
         k0.1.pop();
         assert!(k0.retain_committed(1).is_err());
     }
@@ -156,6 +166,8 @@ mod tests {
         assert_eq!(spec.first_difference(&greedy), Some(3));
         assert!(spec.retain_committed(4).is_err());
         assert!(spec.unpack(&words[..4]).is_err());
-        assert!(spec.report("case", &greedy, 4).is_err());
+        assert!(spec.report("case", &greedy, (4, 3)).is_err());
+        greedy.0.pop();
+        spec.report("case", &greedy, (3, 2)).unwrap();
     }
 }
