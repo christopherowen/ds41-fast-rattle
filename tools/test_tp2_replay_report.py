@@ -42,6 +42,19 @@ class ReplayReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_replay(self.lines + self.lines, self.cases)
 
+    def test_tree_positions_use_logical_offsets_and_scores_use_physical_rows(self):
+        lines = [s.replace("tree=false", "tree=true") for s in self.lines]
+        lines[4] = lines[4].replace("source=Neural", "source=Tree") + " row_map=0,4,5"
+        _, steps, _ = read_replay(lines, self.cases)
+        self.assertIn("input_position=2737 source=Tree batch_start=1 row=4 rows=6", show_step(2, steps, 2736))
+        self.assertIn("row=0 rows=6", show_step(4, steps, 2736))
+        for bad in ["", "1,2,3", "0,1", "0,1,6", "0,1,1", "0,4,3", "0,2,4", "0,x,3"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                read_replay([s.replace("0,4,5", bad) for s in lines], self.cases)
+        for old, new in [("tree=true", "tree=false"), ("source=Tree", "source=Neural"), (" row_map=0,4,5", "")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                read_replay([s.replace(old, new) for s in lines], self.cases)
+
     def test_matching_tokens_and_scores(self):
         lines = [s.replace(str(self.spec), str(self.greedy)).replace("first_difference=57", "first_difference=none")
                   .replace("common_inputs=83", "common_inputs=159") for s in self.lines]

@@ -206,8 +206,8 @@ impl StepControl {
             );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(
-                !replay_layers || (args.speedbench_replay.is_some() && !args.c1_tree),
-                "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
+                !replay_layers || args.speedbench_replay.is_some(),
+                "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay"
             );
             eprintln!(
                 "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} \

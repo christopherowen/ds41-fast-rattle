@@ -120,6 +120,11 @@ impl Mover {
     /// Install once, before any capture. A replay probe stays alive across
     /// prompt resets so no cached graph can hold an obsolete device address.
     pub fn enable_tp2_decode_probe(&mut self) -> Result<()> {
+        self.enable_tp2_decode_probe_for(false)
+    }
+
+    /// A tree can visit more physical rows than a single slot can commit.
+    pub fn enable_tp2_decode_probe_for(&mut self, tree: bool) -> Result<()> {
         let Self::Paged(paged) = self else {
             return Err(Error::new("decode probe needs a loaded paged mover"));
         };
@@ -128,11 +133,11 @@ impl Mover {
             paged.decode.graph_cache_len() == 0 && paged.decode.probe.is_none(),
             "install the decode probe once before graph capture"
         );
-        paged.decode.probe = Some(crate::digests::DecodeProbe::new(&paged.gpu.device)?);
+        paged.decode.probe = Some(crate::digests::DecodeProbe::new(&paged.gpu.device, tree)?);
         Ok(())
     }
 
-    /// Called only immediately after a scored linear decode pass.
+    /// Called only immediately after a scored decode pass, before branch compaction.
     pub fn tp2_decode_digests(&self, count: usize) -> Result<Vec<[u64; LAYERS + 1]>> {
         if let Self::Paged(paged) = self
             && let Some(probe) = &paged.decode.probe

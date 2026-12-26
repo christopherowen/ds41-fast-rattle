@@ -1,5 +1,7 @@
-//! Inspect the existing greedy winner scores in a targeted linear replay.
+//! Inspect the existing winner scores in a targeted greedy replay.
 //! No extra GPU kernels or per-step peer transfers are needed.
+use mover_exec::tree::{MultiForkTree, MultiForkVerifyOutcome};
+
 use super::{Answer, Asked, Error, LAYERS, Mover, Obey, Order, Result, check};
 
 /// One entry per decoded output. The first token comes from prefill and has
@@ -88,6 +90,54 @@ impl Scores {
                 (row[0] != u32::MAX).then_some(row[0])
             })
             .collect())
+    }
+
+    /// Verify rows are [anchor, primary..., branch 0..., branch 1..., ...].
+    /// The primary row at the fork emits the sibling ID. Its *next* output
+    /// comes from the first row of the winning branch. Compact rank-local
+    /// scores in place before retain_committed drops the unused suffix.
+    pub(super) fn align_tree(
+        &mut self,
+        base: usize,
+        tree: &MultiForkTree,
+        outcome: &MultiForkVerifyOutcome,
+    ) -> Result<Vec<usize>> {
+        check!(
+            self.layers.is_empty() || self.layers.len() == self.rows.len(),
+            "incomplete tree layer trace"
+        );
+        check!(
+            self.rows.len().checked_sub(base) == Some(tree.total_rows()),
+            "wrong tree score count"
+        );
+        let n = outcome.tokens.len();
+        let kept = outcome.kept_branch_rows;
+        let Some(b) = outcome.winning_branch else {
+            check!(
+                kept == 0 && (1..=1 + tree.primary.len()).contains(&n),
+                "invalid primary score path"
+            );
+            return Ok((0..n).collect());
+        };
+        let branch = tree
+            .branches
+            .get(b)
+            .ok_or_else(|| Error("unknown winning branch".into()))?;
+        let prefix = branch.fork_at + 1;
+        check!(
+            (1..=branch.tokens.len()).contains(&kept) && n == prefix + kept,
+            "invalid branch score path"
+        );
+        let offset = tree.branch_row_offset(b);
+        // Both peers follow the broadcast path. Preserve any local ID or
+        // score disagreement for the collective peer check after replay.
+        self.rows
+            .copy_within(base + offset..base + offset + kept, base + prefix);
+        if !self.layers.is_empty() {
+            self.layers
+                .copy_within(base + offset..base + offset + kept, base + prefix);
+        }
+        Ok((0..prefix).chain(offset..offset + kept).collect())
     }
 
     pub(super) fn retain_committed(&mut self, emitted: usize) -> Result<()> {
@@ -193,6 +243,94 @@ impl Scores {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree_case() -> MultiForkTree {
+        use mover_exec::tree::TreeBranch;
+        MultiForkTree::new(
+            vec![10, 11, 12],
+            vec![
+                TreeBranch {
+                    fork_at: 0,
+                    tokens: vec![20, 21, 22],
+                },
+                TreeBranch {
+                    fork_at: 2,
+                    tokens: vec![30],
+                },
+            ],
+            8,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn map_tree_scores_after_an_earlier_step_including_terminal_and_primary_paths() {
+        use mover_exec::tree::verify_multi_fork_greedy;
+        let tree = tree_case();
+        // Rows 0..4 are the anchor and primary, 4..7 and 7..8 are the branches.
+        for (ids, eos, left, wanted) in [
+            ([20, 90, 91, 92, 21, 22, 23, 93], None, 10, vec![0, 4, 5, 6]),
+            ([20, 90, 91, 92, 21, 22, 23, 93], Some(22), 10, vec![0, 4, 5]),
+            ([20, 90, 91, 92, 21, 22, 23, 93], None, 2, vec![0, 4]),
+            ([20, 90, 91, 92, 21, 22, 23, 93], Some(20), 10, vec![0]),
+            ([10, 11, 30, 90, 91, 92, 93, 31], None, 10, vec![0, 1, 2, 7]),
+            ([10, 11, 12, 13, 90, 91, 92, 93], None, 10, vec![0, 1, 2, 3]),
+            ([10, 99, 12, 13, 90, 91, 92, 93], None, 10, vec![0, 1]),
+        ] {
+            let outcome = verify_multi_fork_greedy(&tree, &ids.map(Some), eos, left);
+            let mut spec = Scores::default();
+            spec.rows.push([5, 7, 9]);
+            let original: Vec<_> = ids.iter().enumerate().map(|(i, &id)| [id, i as u32, !id]).collect();
+            spec.rows.extend_from_slice(&original);
+            spec.layers = (0..spec.rows.len()).map(|i| [i as u64; LAYERS + 1]).collect();
+            assert_eq!(spec.align_tree(1, &tree, &outcome).unwrap(), wanted);
+            spec.retain_committed(1 + outcome.tokens.len()).unwrap();
+            assert_eq!(spec.rows[0], [5, 7, 9]);
+            let expected: Vec<_> = wanted.iter().map(|&i| original[i]).collect();
+            assert_eq!(spec.rows[1..], expected);
+            assert_eq!(spec.layers[0], [0; LAYERS + 1]);
+            for (i, &source) in wanted.iter().enumerate() {
+                assert_eq!(spec.layers[1 + i], [1 + source as u64; LAYERS + 1]);
+            }
+            assert_eq!(outcome.tokens, expected.iter().map(|r| r[0]).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn remap_local_disagreements_before_collective_validation() {
+        use mover_exec::tree::verify_multi_fork_greedy;
+        let tree = tree_case();
+        let ids = [10, 11, 30, 90, 91, 92, 93, 31];
+        let mut outcome = verify_multi_fork_greedy(&tree, &ids.map(Some), None, 10);
+        let frame = |row: usize, field: usize| {
+            let mut spec = Scores::default();
+            spec.rows.extend(ids.map(|id| [id, id + 1, id + 2]));
+            spec.rows[row][field] ^= 1;
+            spec.align_tree(0, &tree, &outcome).unwrap();
+            spec.retain_committed(4).unwrap();
+            spec.peer_frame(Some(5), &Scores::default(), Some(5))
+        };
+        let check = |peer| check_peers("tree", &[frame(3, 0), peer], &[5, 10, 11, 30, 31], &[5]);
+        check(frame(6, 2)).unwrap(); // local differences on rejected rows are immaterial
+        for field in 0..3 {
+            assert!(
+                check(frame(7, field))
+                    .unwrap_err()
+                    .0
+                    .contains("path=spec zero_based_token=4")
+            );
+        }
+        let mut spec = Scores::default();
+        spec.rows = vec![[0; 3]; tree.total_rows()];
+        assert!(spec.align_tree(1, &tree, &outcome).is_err());
+        spec.layers.push([0; LAYERS + 1]);
+        assert!(spec.align_tree(0, &tree, &outcome).is_err());
+        spec.layers.clear();
+        outcome.kept_branch_rows = 2;
+        assert!(spec.align_tree(0, &tree, &outcome).is_err());
+        outcome.winning_branch = Some(2);
+        assert!(spec.align_tree(0, &tree, &outcome).is_err());
+    }
 
     #[test]
     fn compare_committed_layers_in_token_order_after_a_cut() {

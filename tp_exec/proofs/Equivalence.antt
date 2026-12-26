@@ -986,3 +986,14 @@ pub tp2-engram-half-copy : (m r v : ℕ)
       × ((2 * r + 1) * 1600 + v ≡ r * 3200 + 1600 + v)
 tp2-engram-half-copy m r v hr hv =
     (omega only (hr, hv), omega)
+
+-- A tree replay emits the primary prefix through the fork, then copies
+-- the winning sibling's scores and layer rows from the physical batch.
+-- Only truncation follows the overlapping move.
+pub tp2-replay-branch-source : (base fork offset kept rows i : ℕ)
+    → fork < offset → offset + kept ≤ rows → i < kept
+    → (base + fork < base + (fork + 1) + i)
+      × ((base + (fork + 1) + i ≤ base + offset + i)
+      × (base + offset + i < base + rows))
+tp2-replay-branch-source base fork offset kept rows i hf hr hi =
+    (omega, (omega only hf, omega only (hr, hi)))

@@ -39,7 +39,7 @@ use mover::model::{LAYERS, PAGE, SOURCES, VOCABULARY, halves};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Drafts, Order, Sample};
 use mover::passes::PagedPrefill;
-use mover::passes::paged_decode::{MAX_FAST_DECODE_ROWS, MAX_FAST_DECODE_SLOTS};
+use mover::passes::paged_decode::{MAX_C1_TREE_ROWS, MAX_FAST_DECODE_ROWS, MAX_FAST_DECODE_SLOTS};
 use mover::pipe::Obey;
 use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
@@ -1029,7 +1029,7 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] warmed in {:.2}s", args.rank, t_warm.elapsed().as_secs_f64());
     }
     if step_control.replay_layers {
-        mover.enable_tp2_decode_probe()?;
+        mover.enable_tp2_decode_probe_for(args.c1_tree)?;
         eprintln!("TP2_REPLAY_LAYERS rank={} enabled=true diagnostic_only=true", args.rank);
     }
     ctrl.barrier(200)?;
@@ -1318,7 +1318,6 @@ fn run() -> Result<()> {
     let eval_case_count = args.speedbench_replay.map_or(eval_cases.len(), |index| index + 1);
     for (case_idx, eval_case) in eval_cases.into_iter().take(eval_case_count).enumerate() {
         let targeted = args.speedbench_replay == Some(case_idx);
-        let trace_scores = targeted && !args.c1_tree;
         let mut spec_scores = replay::Scores::default();
         let mut spec_first_local = None;
         let mut replay_steps = Vec::new();
@@ -1516,7 +1515,7 @@ fn run() -> Result<()> {
             }
             ci += 1;
         }
-        if trace_scores {
+        if targeted {
             spec_first_local = first_tok_local;
         }
         let first_tok = if args.rank == 0 {
@@ -1790,7 +1789,7 @@ fn run() -> Result<()> {
                     // steps, `<= 1` branch on warmer steps) using DSpark's 2nd/3rd-best candidates + SAM.
                     if !c1_joint && multi_fork_scratch_base.is_some() && active_c == 1 && !pruned.is_empty() {
                         let phase_left = target_limit - slots[slot_idx].emitted;
-                        let tree_max_rows = MAX_FAST_DECODE_ROWS.min(1 + phase_left.saturating_sub(1)).min(16);
+                        let tree_max_rows = MAX_FAST_DECODE_ROWS.min(1 + phase_left.saturating_sub(1)).min(MAX_C1_TREE_ROWS);
                         let corpus_ref = (!args.no_corpus_sam).then_some(&corpus_sam);
                         if let Some(tree) = slots[slot_idx].pld_ctrl.propose_c1_multi_fork(
                             &slice,
@@ -1967,7 +1966,7 @@ fn run() -> Result<()> {
         };
         let words = tables.write(&decode_work);
         tables.follow(&words)?;
-        let ans = spec_scores.run(&mut mover, trace_scores, asked, words)?;
+        let ans = spec_scores.run(&mut mover, targeted, asked, words)?;
         let mut local_frame: Vec<u32> = match ans {
             Answer::Tokens(toks) => {
                 check!(toks.len() == total_verify_rows, "expected {total_verify_rows} winners, got {}", toks.len());
@@ -2017,6 +2016,7 @@ fn run() -> Result<()> {
         let mut win_off = 0usize;
         let mut batch_accepted = 0usize;
         let mut batch_emitted = 0usize;
+        let mut tree_rows = None;
         if let Some(tree) = active_tree {
             let phase_left = target_limit - slots[0].emitted;
             let s = &mut slots[0];
@@ -2028,6 +2028,9 @@ fn run() -> Result<()> {
                 "c1_tree verify returned 0 tokens (reason={:?})",
                 outcome.reason
             );
+            if targeted {
+                tree_rows = Some(spec_scores.align_tree(s.emitted, &tree, &outcome)?);
+            }
             source = Proposal::Tree;
             batch_accepted = outcome.accepted_drafts;
             let n = outcome.tokens.len();
@@ -2100,9 +2103,9 @@ fn run() -> Result<()> {
         }
         if targeted && args.rank == 0 {
             let end = slots[0].generated.len();
-            replay_steps.push((end - batch_emitted, end, source, total_verify_rows, batch_accepted));
+            replay_steps.push((end - batch_emitted, end, source, total_verify_rows, batch_accepted, tree_rows));
         }
-        if trace_scores {
+        if targeted {
             spec_scores.retain_committed(slots[0].emitted)?;
         }
         let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
@@ -2224,7 +2227,7 @@ fn run() -> Result<()> {
             };
             let words = tables.write(&w);
             tables.follow(&words)?;
-            let ans = k0_scores.run(&mut mover, trace_scores, vec![Asked { prompt: 0, sample }], words)?;
+            let ans = k0_scores.run(&mut mover, targeted, vec![Asked { prompt: 0, sample }], words)?;
             let local = match ans {
                 Answer::Tokens(toks) => toks.first().copied().flatten(),
                 other => return Err(Error(format!("unexpected K=0 decode answer: {other:?}"))),
@@ -2247,7 +2250,7 @@ fn run() -> Result<()> {
         let decoded = (spec.len() - 1, k0_gen.len() - 1);
         // Both peers should have the same reduced winners, before the
         // rank-0 broadcast. Check once after replay, outside both decode loops.
-        let peer_check = if trace_scores && args.world_size == 2 {
+        let peer_check = if targeted && args.world_size == 2 {
             let own = spec_scores.peer_frame(spec_first_local, &k0_scores, k0_first);
             let both = ctrl.allgather_words(args.rank, args.world_size, &own)?;
             let result = replay::check_peers(&eval_case.label, &both, spec, &k0_gen);
@@ -2263,16 +2266,17 @@ fn run() -> Result<()> {
             spec_scores.report_layers(&eval_case.label, args.rank, &k0_scores, decoded, common)?;
         }
         if targeted && args.rank == 0 {
-            for (start, end, source, rows, accepted) in replay_steps {
+            for (start, end, source, rows, accepted, tree_rows) in replay_steps {
+                let path = tree_rows.map_or_else(String::new, |map| {
+                    format!(" row_map={}", map.iter().map(usize::to_string).collect::<Vec<_>>().join(","))
+                });
                 println!(
-                    "TP2_REPLAY_STEP name={} start={start} end_exclusive={end} source={source:?} rows={rows} accepted={accepted}",
+                    "TP2_REPLAY_STEP name={} start={start} end_exclusive={end} source={source:?} rows={rows} accepted={accepted}{path}",
                     eval_case.label
                 );
             }
             println!("TP2_REPLAY_IDS name={} length_policy={length_policy} spec={spec:?} k0={k0_gen:?}", eval_case.label);
-            if trace_scores {
-                spec_scores.report(&eval_case.label, &k0_scores, decoded, common)?;
-            }
+            spec_scores.report(&eval_case.label, &k0_scores, decoded, common)?;
         }
         // Preserve the diagnostic IDs and layer reports on a peer mismatch.
         peer_check?;

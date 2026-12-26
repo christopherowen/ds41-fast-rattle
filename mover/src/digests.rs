@@ -77,20 +77,28 @@ fn digest_of(row: &[u16]) -> u64 {
     digest(row.chunks_exact(4).map(|four| four.iter().rev().fold(0, |word, &value| word << 16 | u64::from(value))))
 }
 
-/// A replay of a single linear decode needs at most nine rows, not a prompt's
-/// 128-row tail. Captured copies retain this allocation for the graph lifetime.
+/// A replay needs nine linear rows or up to sixteen primary and sibling rows.
+/// Captured copies retain this allocation for the graph lifetime.
 /// Place 0 is the embedding. Place L+1 is the output of zero-based layer L.
 pub(crate) struct DecodeProbe(Buffer<u16>);
 
 impl DecodeProbe {
-    pub(crate) fn new(device: &Device) -> Result<Self> {
-        let buffer = device.zeros("d_tp2_replay_layers", HEAD * crate::slots::UNSURE * STREAMS)?;
+    pub(crate) fn new(device: &Device, tree: bool) -> Result<Self> {
+        let rows = if tree {
+            crate::passes::paged_decode::MAX_C1_TREE_ROWS
+        } else {
+            crate::slots::UNSURE
+        };
+        let buffer = device.zeros("d_tp2_replay_layers", HEAD * rows * STREAMS)?;
         device.settle()?;
         Ok(Self(buffer))
     }
 
     pub(crate) fn save(&mut self, on: On<'_>, place: usize, rows: &Rows, count: usize) -> Result<()> {
-        check!(place < HEAD && (1..=crate::slots::UNSURE).contains(&count), "bad decode probe shape");
+        check!(
+            place < HEAD && (1..=self.0.len() / (HEAD * STREAMS)).contains(&count),
+            "bad decode probe shape"
+        );
         let width = count * STREAMS;
         let at = place * width;
         on.stream.copy(on.stream.write(&mut self.0, at..at + width)?, on.stream.read(&rows.streams, ..width)?)
@@ -98,7 +106,10 @@ impl DecodeProbe {
 
     /// Read once after the normal winner fence. Never add a host wait inside a graph.
     pub(crate) fn read(&self, device: &Device, count: usize) -> Result<Vec<[u64; HEAD]>> {
-        check!((1..=crate::slots::UNSURE).contains(&count), "bad decode probe count");
+        check!(
+            (1..=self.0.len() / (HEAD * STREAMS)).contains(&count),
+            "bad decode probe count"
+        );
         let data = device.get_now(&self.0, ..HEAD * count * STREAMS)?;
         Ok(decode_digests(&data, count))
     }
@@ -256,7 +267,7 @@ mod tests {
 
     #[test]
     fn decode_probe_transposes_all_places_without_crossing_row_boundaries() {
-        for count in 1..=crate::slots::UNSURE {
+        for count in 1..=crate::passes::paged_decode::MAX_C1_TREE_ROWS {
             let mut data = vec![0; count * HEAD * STREAMS];
             for (i, row) in data.chunks_exact_mut(STREAMS).enumerate() {
                 row[0] = (i / count) as u16;

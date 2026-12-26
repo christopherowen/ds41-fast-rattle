@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare one fixed-length, linear TP2 greedy replay with each saved Quick run.
+"""Compare one fixed-length TP2 greedy replay with each saved Quick run.
 
 python3 tools/tp2_replay_report.py QUICK.ids TARGET_R0.log BASE_R0.log OTHER_R0.log
 
@@ -40,10 +40,10 @@ def read_replay(lines, cases):
     name = ids["name"]
     if name not in cases or any(fields["name"] != name for fields in [peer, scores, *steps]):
         raise ValueError("replay target mismatch")
-    if (cfg["rank"] != "0" or cfg["tree"] != "false" or cfg["speedbench_eos"] != "false"
+    if (cfg["rank"] != "0" or cfg["tree"] not in {"false", "true"} or cfg["speedbench_eos"] != "false"
             or cfg["replay"] != f"Some({list(cases).index(name)})" or ids["length_policy"] != "fixed"
             or cfg["input_fnv64"] != input_fnv64(cases.values())):
-        raise ValueError("need matching Quick IDs and a linear fixed-length rank 0 replay")
+        raise ValueError("need matching Quick IDs and a fixed-length rank 0 replay")
     if peer["status"] != "PASS":
         raise ValueError("the peers disagree before broadcast")
     for path in ("spec", "k0"):
@@ -61,6 +61,18 @@ def read_replay(lines, cases):
         start, end, rows, accepted = (int(step[k]) for k in ("start", "end_exclusive", "rows", "accepted"))
         if start != cursor or not 1 <= end - start <= rows or accepted != end - start - 1:
             raise ValueError(f"invalid replay step starting at {start}")
+        if step["source"] == "Tree":
+            if cfg["tree"] != "true" or "row_map" not in step:
+                raise ValueError("tree replay needs a committed row map")
+            # The anchor starts at row 0. A single winning sibling may
+            # jump past the remaining primary and earlier siblings once.
+            path = [int(row) for row in step["row_map"].split(",")]
+            if (len(path) != end - start or path[0] != 0 or path[-1] >= rows
+                    or any(a >= b for a, b in zip(path, path[1:]))
+                    or sum(b != a + 1 for a, b in zip(path, path[1:])) > 1):
+                raise ValueError(f"invalid tree row map starting at {start}")
+        elif "row_map" in step:
+            raise ValueError("unexpected row map for linear step")
         cursor = end
     if cursor != QUICK_CAP + 1:
         raise ValueError("step trace does not cover the answer")
@@ -72,9 +84,10 @@ def show_step(index, steps, prompt_length):
         return "prefill"
     step = next(s for s in steps if int(s["start"]) <= index < int(s["end_exclusive"]))
     offset = index - int(step["start"])
+    row = int(step["row_map"].split(",")[offset]) if step["source"] == "Tree" else offset
     pos = prompt_length + index - 1
     return (f"input_position={pos} source={step['source']} batch_start={step['start']} "
-            f"row={offset} rows={step['rows']} accepted={step['accepted']}")
+            f"row={row} rows={step['rows']} accepted={step['accepted']}")
 
 
 def compare_replay(ids, steps, score_at, cases, runs):

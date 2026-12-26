@@ -47,6 +47,8 @@ const EARLY: usize = 16;
 pub const MAX_FAST_DECODE_SLOTS: usize = 8;
 /// Maximum decode rows supported by `Attention::run_few_for_world` packed `wo_b` (`8 * 6 = 48`).
 pub const MAX_FAST_DECODE_ROWS: usize = 48;
+/// Primary and all sibling rows together for one C1 verification.
+pub const MAX_C1_TREE_ROWS: usize = 16;
 /// TP2 MoE inner width per rank (`2304 / 2`).
 pub const TP2_INNER: usize = 1152;
 /// Prefill tile width for `down_32_by_64_1152` and `down_by_expert_1152`.
