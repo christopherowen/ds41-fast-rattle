@@ -856,9 +856,54 @@ pub fn plan_tp2_layer_major_pair(
     })
 }
 
+/// Kernel Split::of parameters for a TP2 full-SP W2 band. In ping-pong mode
+/// each rank owns one quarter from each half, packed in that order.
+pub fn tp2_w2_split(rows: usize, ping_pong: bool) -> Option<[u32; 5]> {
+    if !(12_288..=16_384).contains(&rows) || !rows.is_multiple_of(if ping_pong { 4 } else { 2 }) {
+        return None;
+    }
+    let own = rows as u32 / 2;
+    Some(if ping_pong {
+        [own, own, own / 2, own / 2, u32::MAX]
+    } else {
+        [own, 0, 0, 0, u32::MAX]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_w2_bands_preserve_owner_order_and_fit_the_ring() {
+        for rows in [12_288, 14_336, 16_384] {
+            for ping_pong in [false, true] {
+                let [own, at, first, second, turn] = tp2_w2_split(rows, ping_pong).unwrap();
+                assert_eq!(turn, u32::MAX);
+                assert!(own * 256 * 4 <= 12 * 1024 * 1024);
+                let mut written = [0, 0];
+                for row in 0..rows as u32 {
+                    // Mirror kernels/prefill/src/experts.rs Split::of.
+                    let (local, width, offset) = if at == 0 {
+                        (row, own, 0)
+                    } else if row < at {
+                        (row, first, 0)
+                    } else {
+                        (row - at, second, first)
+                    };
+                    let rank = (local / width) as usize;
+                    assert_eq!(rank, (row / (if ping_pong { own / 2 } else { own }) % 2) as usize);
+                    assert_eq!(offset + local % width, written[rank]);
+                    written[rank] += 1;
+                }
+                assert_eq!(written, [own, own]);
+            }
+        }
+        assert!(tp2_w2_split(16_386, false).is_none());
+        assert!(tp2_w2_split(12_286, true).is_none());
+        assert!(tp2_w2_split(12_289, false).is_none());
+        assert!(tp2_w2_split(12_290, true).is_none());
+    }
 
     #[test]
     fn even_rows_splits_24k_into_12k_plus_12k_and_preserves_coverage() {

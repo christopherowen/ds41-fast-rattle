@@ -19,7 +19,7 @@ use crate::long::experts::{PROCESSORS, TASKS, TILES};
 use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
 use crate::model::{EXPERTS, LAYERS};
 use crate::pack::{ExpbIoInfo, ExpertFile};
-use crate::ring::Sent;
+use crate::ring::{Band, Columns, Sent};
 use crate::tiles::Tile;
 use crate::weights::{FeedForward, PagedExperts, Weights};
 use cuda_core::{CudaContext, IntoResult, sys};
@@ -981,6 +981,14 @@ fn prefill_w2_p24a_enabled_env() -> bool {
     )
 }
 
+/// Requested only for full-SP prefill. Other MoE paths leave the original
+/// owner reduction in charge of rows.output.
+pub(super) struct OwnerOutput {
+    destination: std::ops::Range<usize>,
+    split: [u32; 5],
+    complete: bool,
+}
+
 /// Sub-batch size for cancellable speculative prefill NVMe streaming (`32` experts = ~`276 MiB`
 /// = `~43 ms` at 6.4 GB/s, saturating all 32 parallel `O_DIRECT` workers!).
 const PREFILL_STREAM_CHUNK: usize = 32;
@@ -1842,6 +1850,7 @@ pub struct PassPagingStats {
     pub prefill_seeded: u32,
     pub prefill_pruned: usize,
     pub staged_hits: u32,
+    pub direct_w2_layers: u32,
     pub loan_slots: u32,
     pub doorbell_layers: u32,
     pub nvme_us: u64,
@@ -1875,6 +1884,7 @@ struct AtomicPassPagingStats {
     resumed_bytes: AtomicU64,
     prefill_seeded: AtomicU32,
     staged_hits: AtomicU32,
+    direct_w2_layers: AtomicU32,
     loan_slots: AtomicU32,
     nvme_us: AtomicU64,
     prefill_bg_nvme_us: AtomicU64,
@@ -1896,6 +1906,7 @@ impl AtomicPassPagingStats {
         self.resumed_bytes.store(0, Ordering::Relaxed);
         self.prefill_seeded.store(0, Ordering::Relaxed);
         self.staged_hits.store(0, Ordering::Relaxed);
+        self.direct_w2_layers.store(0, Ordering::Relaxed);
         self.loan_slots.store(loan_slots, Ordering::Relaxed);
         self.nvme_us.store(0, Ordering::Relaxed);
         self.prefill_bg_nvme_us.store(0, Ordering::Relaxed);
@@ -1925,6 +1936,7 @@ impl AtomicPassPagingStats {
             prefill_seeded: self.prefill_seeded.load(Ordering::Relaxed),
             prefill_pruned: 0,
             staged_hits: self.staged_hits.load(Ordering::Relaxed),
+            direct_w2_layers: self.direct_w2_layers.load(Ordering::Relaxed),
             loan_slots: self.loan_slots.load(Ordering::Relaxed),
             doorbell_layers: hits + misses,
             nvme_us: self.nvme_us.load(Ordering::Relaxed),
@@ -3219,7 +3231,7 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
     ) -> Result<Option<Sent>> {
-        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit)?;
+        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
         self.log_pass_stats_if_last(on, half.layer);
         Ok(sent)
     }
@@ -3234,12 +3246,45 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
     ) -> Result<PagingTelemetry> {
-        let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit)?;
+        let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
         let layer = &self.weights.layers[half.layer];
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
         rows.sum_and_share(on, mix, half.kept(), sent)?;
         self.log_pass_stats_if_last(on, half.layer);
         Ok(tel)
+    }
+
+    /// Returns true when the W2 bands already reduced into the caller's owner rows.
+    pub fn run_layer_sp(
+        &mut self,
+        on: On<'_>,
+        half: Halves,
+        images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
+        all_resident_hit: bool,
+        destination: std::ops::Range<usize>,
+        ping_pong: bool,
+    ) -> Result<bool> {
+        let mut output = mover_exec::prefill::tp2_w2_split(half.kept(), ping_pong)
+            .filter(|_| {
+                self.world_size() == 2
+                    && on.ring.world_size() == 2
+                    && on.ring.capabilities().gpu_direct
+                    && std::env::var("DS41_TP2_PREFILL_ONE_W2").as_deref() == Ok("1")
+            })
+            .map(|split| OwnerOutput {
+                destination,
+                split,
+                complete: false,
+            });
+        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, output.as_mut())?;
+        check!(
+            sent.is_none(),
+            "unexpected direct-MR Sent on full-SP prefill layer {}",
+            half.layer
+        );
+        self.log_pass_stats_if_last(on, half.layer);
+        Ok(output.is_some_and(|out| out.complete))
     }
 
     fn run_layer_inner(
@@ -3249,6 +3294,7 @@ impl PagedResident {
         images: Option<&Buffer<u8>>,
         rows: &mut Rows,
         all_resident_hit: bool,
+        owner: Option<&mut OwnerOutput>,
     ) -> Result<(PagingTelemetry, Option<Sent>)> {
         let elig = self.graph_eligibility(all_resident_hit);
         if on.stream.device().recording() {
@@ -3278,6 +3324,7 @@ impl PagedResident {
             count,
             rows,
             all_resident_hit,
+            owner,
         )
     }
 
@@ -3717,6 +3764,7 @@ impl Experts<Paged> {
         count: usize,
         rows: &mut Rows,
         all_resident_hit: bool,
+        owner: Option<&mut OwnerOutput>,
     ) -> Result<(PagingTelemetry, Option<Sent>)> {
         let On { kernels, stream, ring, .. } = on;
         let device = stream.device();
@@ -5183,61 +5231,119 @@ impl Experts<Paged> {
                 };
                 let p24a_band_bytes = count * group * 256 * size_of::<f32>();
                 let p24a_band_range = parts.pairs.start..parts.pairs.start + p24a_band_bytes;
-                let ([outside], [band]) = stream.parts(&mut rows.shared, [parts.shared], [p24a_band_range])?;
                 let program = &kernels.prefill.down_1152;
-                program.down_1152(
-                    stream,
-                    &*kernels.one_sharing(PROCESSORS, 512, 65536, |s| program.prepare_down_1152(s))?,
-                    &*stream.read(&p.codes, ..pairs * inner)?.of()?,
-                    &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
-                    &*stream.read(&p.rows, ..pairs)?,
-                    &*stream.read(&p.slots, ..pairs)?,
-                    &*stream.read(&p.starts, ..)?,
-                    &*stream.nothing()?,
-                    &*stream.read(&p.active, ..)?,
-                    &*stream.read(&p.tile_expert, ..TILES)?,
-                    &*stream.read(&p.tile_first, ..TILES)?,
-                    &*stream.read(&p.tiles, ..)?,
-                    &*w2_q,
-                    &*stream.places(&experts.w2.scales)?,
-                    &*stream.places(&experts.w2.rows)?,
-                    &*outside.of()?,
-                    count as u32,
-                    false,
-                    &mut *band.of()?,
-                    &*stream.write(&mut p.turns, ..count * group)?.shared()?,
-                    &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
-                    false,
-                    &*stream.write(&mut p.next, ..1)?.shared()?,
-                    0,
-                    (HIDDEN / 256) as u32,
-                    group as u32,
-                    HIDDEN as u32,
-                    HIDDEN as u32,
-                    0,
-                    0,
-                    [count as u32, 0, 0, 0, u32::MAX],
-                    &*stream.nothing()?,
-                    0,
-                    &mut *stream.nothing_mut()?,
-                    0,
-                    0,
-                    0,
-                    false,
-                    true,
-                    true,
-                    false,
-                    false,
-                    false,
-                    true,
-                    &*stream.nothing()?,
-                    &*stream.nothing()?,
-                    &*stream.nothing()?,
-                    &*stream.nothing()?,
-                    0,
-                    &mut *stream.nothing_mut()?,
-                    &mut *stream.nothing_mut()?,
-                )?;
+                let direct = owner.is_some();
+                let hints = direct && std::env::var("DS41_TP2_PREFILL_W2_HINTS").as_deref() != Ok("0");
+                let (launches, tiles, stride, values, split) = if let Some(out) = &owner {
+                    check!(
+                        group == 1 && out.destination.len() == count / 2 * HIDDEN,
+                        "invalid TP2 W2 owner layout"
+                    );
+                    (HIDDEN / 256, 1, 256, count / 2 * 256, out.split)
+                } else {
+                    (
+                        1,
+                        HIDDEN / 256,
+                        HIDDEN,
+                        count * HIDDEN,
+                        [count as u32, 0, 0, 0, u32::MAX],
+                    )
+                };
+                // list_tiles_in_order zeroed all 32 counters. Each direct launch
+                // finishes one band, returning the per-row turns to zero.
+                for tile in 0..launches {
+                    let (reserved, mut slab) = if direct {
+                        let band = Band {
+                            at: 0,
+                            values,
+                            empty: values,
+                            empties: 0,
+                            ranks: 0,
+                            ahead: 1,
+                        };
+                        ring.reserve_band(stream, band, &mut stream.write(&mut rows.output, ..values)?)?;
+                        // SAFETY: only this launch uses reservation 0. The same
+                        // stream sends and consumes it before reusing the slot.
+                        unsafe { ring.memory()?.for_a_band() }?
+                    } else {
+                        (stream.nothing()?, stream.nothing_mut()?)
+                    };
+                    let ([outside], [band]) =
+                        stream.parts(&mut rows.shared, [parts.shared.clone()], [p24a_band_range.clone()])?;
+                    program.down_1152(
+                        stream,
+                        &*kernels.one_sharing(PROCESSORS, 512, 65536, |s| program.prepare_down_1152(s))?,
+                        &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                        &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
+                        &*stream.read(&p.rows, ..pairs)?,
+                        &*stream.read(&p.slots, ..pairs)?,
+                        &*stream.read(&p.starts, ..)?,
+                        &*stream.nothing()?,
+                        &*stream.read(&p.active, ..)?,
+                        &*stream.read(&p.tile_expert, ..TILES)?,
+                        &*stream.read(&p.tile_first, ..TILES)?,
+                        &*stream.read(&p.tiles, ..)?,
+                        &*w2_q,
+                        &*stream.places(&experts.w2.scales)?,
+                        &*stream.places(&experts.w2.rows)?,
+                        &*outside.of()?,
+                        count as u32,
+                        false,
+                        &mut *band.of()?,
+                        &*stream.write(&mut p.turns, ..count * group)?.shared()?,
+                        &mut *stream.write(&mut rows.output, ..values)?.of()?,
+                        false,
+                        &*stream.write(&mut p.next, tile..tile + 1)?.shared()?,
+                        tile as u32,
+                        tiles as u32,
+                        group as u32,
+                        HIDDEN as u32,
+                        stride as u32,
+                        (tile * 256) as u32,
+                        0,
+                        split,
+                        &*reserved,
+                        0,
+                        &mut *slab,
+                        0,
+                        0,
+                        0,
+                        false,
+                        !hints,
+                        true,
+                        hints,
+                        false,
+                        false,
+                        true,
+                        &*stream.nothing()?,
+                        &*stream.nothing()?,
+                        &*stream.nothing()?,
+                        &*stream.nothing()?,
+                        0,
+                        &mut *stream.nothing_mut()?,
+                        &mut *stream.nothing_mut()?,
+                    )?;
+                    if let Some(out) = &owner {
+                        ring.send_band(stream, values, 0)?;
+                        ring.sum_band(
+                            stream,
+                            &stream.read(&rows.output, ..values)?,
+                            values,
+                            &mut stream.write(&mut rows.next, out.destination.clone())?,
+                            Columns {
+                                row: HIDDEN,
+                                count: 256,
+                                from: tile * 256,
+                                split: 0,
+                                lag: 0,
+                            },
+                        )?;
+                    }
+                }
+                if let Some(out) = owner {
+                    self.few.atomic_stats.direct_w2_layers.fetch_add(1, Ordering::Relaxed);
+                    out.complete = true;
+                }
             } else {
                 stream.fill(&mut p.next, ..1, 0)?;
                 let ([outside], [band]) = stream.parts(&mut rows.shared, [parts.shared], [band_range])?;

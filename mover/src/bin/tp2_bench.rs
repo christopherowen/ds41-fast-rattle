@@ -1258,6 +1258,8 @@ fn run() -> Result<()> {
             cold: u32,
             pf_hits: u32,
             pruned: usize,
+            staged_hits: u32,
+            direct_w2_layers: u32,
         }
         let mut prefill_chunk_stats: Vec<PrefillChunkStat> = Vec::new();
         let mut total_prefill_tokens = 0usize;
@@ -1345,6 +1347,8 @@ fn run() -> Result<()> {
                     cold: cps.cold_experts,
                     pf_hits: cps.prefetch_hits,
                     pruned: cps.prefill_pruned,
+                    staged_hits: cps.staged_hits,
+                    direct_w2_layers: cps.direct_w2_layers,
                 });
                 if span1.is_last {
                     first_tok_local = match ans {
@@ -1394,6 +1398,8 @@ fn run() -> Result<()> {
                 cold: cps.cold_experts,
                 pf_hits: cps.prefetch_hits,
                 pruned: cps.prefill_pruned,
+                staged_hits: cps.staged_hits,
+                direct_w2_layers: cps.direct_w2_layers,
             });
             if span.is_last {
                 first_tok_local = match ans {
@@ -2097,7 +2103,7 @@ fn run() -> Result<()> {
             })
             .collect();
         println!(
-            "PREFILL_BREAKDOWN preset={} chunks={} total_ms={:.1} gpu_ms={:.1} nvme_ms={:.1} put_ms={:.1} cold={} pf_hits={} [{}] pruned={}",
+            "PREFILL_BREAKDOWN preset={} chunks={} total_ms={:.1} gpu_ms={:.1} nvme_ms={:.1} put_ms={:.1} cold={} pf_hits={} [{}] pruned={} staged_hits={} direct_w2_layers={}",
             eval_case.label,
             prefill_chunk_stats.len(),
             prefill_secs * 1000.0,
@@ -2107,7 +2113,9 @@ fn run() -> Result<()> {
             prefill_cold_sum,
             prefill_pf_hits_sum,
             chunks_detail.join("; "),
-            prefill_chunk_stats.iter().map(|c| c.pruned).sum::<usize>()
+            prefill_chunk_stats.iter().map(|c| c.pruned).sum::<usize>(),
+            prefill_chunk_stats.iter().map(|c| c.staged_hits).sum::<u32>(),
+            prefill_chunk_stats.iter().map(|c| c.direct_w2_layers).sum::<u32>()
         );
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \

@@ -541,9 +541,9 @@ impl PagedPrefill {
                         &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
                     )?;
                 }
-                let sent = resident.run_layer_sent(on, half, pass_cur.images(), rows, all_resident_hit)?;
-                check!(sent.is_none(), "layer-major prefill layer {l} returned unexpected direct-MR Sent");
-                {
+                if !resident.run_layer_sp(
+                    on, half, pass_cur.images(), rows, all_resident_hit, made_range.clone(), false,
+                )? {
                     let sums = on.stream.read(&rows.output, ..rows0 * HIDDEN)?;
                     let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
                     on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
@@ -938,18 +938,25 @@ impl PagedPrefill {
                         )?;
                     }
                 }
-                let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
-                check!(sent.is_none(), "full-SP ping-pong prefill layer {number} returned unexpected direct-MR Sent");
-                // Overlapped 2-half FP32->BF16 Reduce-Scatter on `side.comm`:
-                // Layer `L+1` Batch 0 starts immediately on `rows.mixed[0]` while `sum_to_owners(B1)` is in flight!
-                on.stream.record(&rows.fork)?;
-                on.side.comm.wait_for(&rows.fork)?;
-                for b in 0..2 {
-                    let out_range = b_rows[b].start * HIDDEN..b_rows[b].end * HIDDEN;
-                    let sums = on.side.comm.read(&rows.output, out_range)?;
-                    let mut own_bf16 = on.side.comm.write(&mut rows.next, made[b].clone())?;
-                    on.ring.sum_to_owners(&on.side.comm, &sums, &mut own_bf16)?;
-                    on.side.comm.record(&rows.mixed[b])?;
+                let direct = resident.run_layer_sp(
+                    on, *half, pass.images(), rows, all_resident_hit, made[0].start..made[1].end, true,
+                )?;
+                if direct {
+                    for event in &rows.mixed {
+                        on.stream.record(event)?;
+                    }
+                } else {
+                    // Overlapped 2-half FP32->BF16 Reduce-Scatter on `side.comm`:
+                    // Layer `L+1` Batch 0 starts immediately on `rows.mixed[0]` while `sum_to_owners(B1)` is in flight!
+                    on.stream.record(&rows.fork)?;
+                    on.side.comm.wait_for(&rows.fork)?;
+                    for b in 0..2 {
+                        let out_range = b_rows[b].start * HIDDEN..b_rows[b].end * HIDDEN;
+                        let sums = on.side.comm.read(&rows.output, out_range)?;
+                        let mut own_bf16 = on.side.comm.write(&mut rows.next, made[b].clone())?;
+                        on.ring.sum_to_owners(&on.side.comm, &sums, &mut own_bf16)?;
+                        on.side.comm.record(&rows.mixed[b])?;
+                    }
                 }
                 if half.goes_on {
                     pp_open = true;
@@ -1033,11 +1040,9 @@ impl PagedPrefill {
                         &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
                     )?;
                 }
-                let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
-                check!(sent.is_none(), "full-SP prefill layer {number} returned unexpected direct-MR Sent");
-                // 1-round `12 MiB` FP32 -> BF16 Reduce-Scatter directly into `rows.next[made_range]`
-                // (ZERO Round-2 AllGather, ZERO CPU `Summer`, ZERO `bf16_to_floats`!).
-                {
+                if !resident.run_layer_sp(
+                    on, *half, pass.images(), rows, all_resident_hit, made_range.clone(), false,
+                )? {
                     let sums = on.stream.read(&rows.output, ..count * HIDDEN)?;
                     let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
                     on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
