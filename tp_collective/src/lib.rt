@@ -22,7 +22,8 @@ ghost {
         encode_wr_id, epoch_of, has_read, is_committed, lands, latch_fault, line, next_seq,
         num_peers, op_is_bulk, op_is_rooted, paired_rs_expr, paired_rs_stage1, part_align,
         part_len, part_offset, peer_index, peer_rank, reduce_expr_at, remote_peer_index,
-        round1_disjoint_round2, slot_of, sources, tp1_wire_ops, uses_rx_credit, valid_world
+        round1_disjoint_round2, slot_of, sources, sp_all_rows, sp_stride, tp1_wire_ops,
+        uses_rx_credit, valid_world
 };
 ghost { from RattleGenerated.Prelude use None, Option, Some, cond };
 ghost { from native.Bool use eqb, leb, ltb };
@@ -219,6 +220,31 @@ pub fn partition_share(world: u32, total: u64, rank: u32) -> (u64, u64)
     let offset = rank as u64 * base;
     let len = if rank + 1 == world { total - offset } else { base };
     (offset, len)
+}
+
+/// Sequence-parallel (`Form::Blocks`) row stride per rank across `world in {1, 2, 3, 4}`.
+/// TP2 and TP3 round `ceil(m / world)` up to an even stride so 2:1 compressed KV pairs
+/// never straddle a rank boundary; guarantees lossless `W`-way partition/gather (`0..m`).
+#[total]
+pub fn sp_stride(world: u32, m: u32) -> u32
+    requires inside { (valid_world world ≡ true) × (m ≤ 1048576) }
+    ensures { result ≡ sp_stride world m }
+    ensures even_tp2 { world ≡ 2 → sp_stride world m % 2 ≡ 0 }
+    ensures even_tp3 { world ≡ 3 → sp_stride world m % 2 ≡ 0 }
+    ensures covers { m ≤ world * sp_stride world m }
+    ensures gather_exact { sp_all_rows world m ≡ line 0 m }
+{
+    if world == 1 {
+        m
+    } else if world == 2 {
+        let raw = (m + 1) / 2;
+        raw + (raw % 2)
+    } else if world == 3 {
+        let raw = (m + 2) / 3;
+        raw + (raw % 2)
+    } else {
+        (m + 3) / 4
+    }
 }
 
 /// Slot rotation index for operation `seq >= 1` (`(seq - 1) % 3`).

@@ -145,6 +145,37 @@ all_parts world total =
         (cond (eqb world 3) (part_span 3 total 0 ++ (part_span 3 total 1 ++ part_span 3 total 2))
           (part_span 4 total 0 ++ (part_span 4 total 1 ++ (part_span 4 total 2 ++ part_span 4 total 3)))))
 
+-- ## Sequence-Parallel (`Form::Blocks`) Prefill Partition & Gather Across W in {1, 2, 3, 4}
+--
+-- TP2 and TP3 round ceil(m / w) up to an even row stride so 2:1 compressed KV pairs
+-- never straddle rank boundaries.
+
+abbrev pub sp_stride : (world m : ℕ) → ℕ
+sp_stride world m =
+    cond (eqb world 1) m
+      (cond (eqb world 2) ((m + 1) / 2 + ((m + 1) / 2) % 2)
+        (cond (eqb world 3) ((m + 2) / 3 + ((m + 2) / 3) % 2)
+          ((m + 3) / 4)))
+
+abbrev pub sp_start : (world m rank : ℕ) → ℕ
+sp_start world m rank = min (rank * sp_stride world m) m
+
+abbrev pub sp_end : (world m rank : ℕ) → ℕ
+sp_end world m rank = min ((rank + 1) * sp_stride world m) m
+
+abbrev pub sp_len : (world m rank : ℕ) → ℕ
+sp_len world m rank = sp_end world m rank - sp_start world m rank
+
+abbrev pub sp_span : (world m rank : ℕ) → List ℕ
+sp_span world m rank = line (sp_start world m rank) (sp_len world m rank)
+
+abbrev pub sp_all_rows : (world m : ℕ) → List ℕ
+sp_all_rows world m =
+    cond (eqb world 1) (sp_span 1 m 0)
+      (cond (eqb world 2) (sp_span 2 m 0 ++ sp_span 2 m 1)
+        (cond (eqb world 3) (sp_span 3 m 0 ++ (sp_span 3 m 1 ++ sp_span 3 m 2))
+          (sp_span 4 m 0 ++ (sp_span 4 m 1 ++ (sp_span 4 m 2 ++ sp_span 4 m 3)))))
+
 -- ## Slot Rotation, Epoch Monotonicity, Tag Injectivity & Sound Causal Non-Aliasing
 
 abbrev pub slot_of : (seq : ℕ) → ℕ

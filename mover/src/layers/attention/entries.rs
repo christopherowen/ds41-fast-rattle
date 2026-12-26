@@ -95,17 +95,26 @@ impl Attention {
         }
     }
 
-    /// The same if each rank has a block of the rows in `rows.input`, from `input` on. The ring takes what it makes of
-    /// them to the others, and that is `beside` the kernels if there are some that don't wait for it.
+    /// The same if each rank has a block of the rows in `rows.input`, from `input` on (TP4 default).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compress_shared<E>(
         &self, on: On<'_>, layer: &Layer<E>, number: usize, which: Range<usize>, rank: usize, input: usize, beside: bool,
         slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
+        self.compress_shared_for_world(on, layer, number, which, rank, RANKS, input, beside, slots, pass, rows)
+    }
+
+    /// World-size-aware (`ranks in 2..=4`) sequence-parallel KV entry compression.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compress_shared_for_world<E>(
+        &self, on: On<'_>, layer: &Layer<E>, number: usize, which: Range<usize>, rank: usize, ranks: usize,
+        input: usize, beside: bool, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    ) -> Result<()> {
         let making = Making::new(on, layer, number, which, self.speeds_of(on.stream, number)?)?;
-        let (m, each) = (making.rows.len(), making.rows.len().div_ceil(RANKS));
+        let m = making.rows.len();
+        let each = crate::layers::plan::sp_stride_for_world(ranks, m);
         let own = (rank * each).min(m)..((rank + 1) * each).min(m);
-        let ways = Ways { rank, each, own: own.clone(), beside: beside.then_some((&self.ready, &self.arrived)) };
+        let ways = Ways { rank, ranks, each, own: own.clone(), beside: beside.then_some((&self.ready, &self.arrived)) };
         making.multiply(input, own, false, rows)?;
         let texts = pass.texts(making.rows.clone());
         match &texts[..] {
@@ -119,6 +128,7 @@ impl Attention {
 /// How the ranks share the rows.
 struct Ways<'a> {
     rank: usize,
+    ranks: usize,
     /// How many rows each has at most, and which ones this one has.
     each: usize,
     own: Range<usize>,
@@ -176,13 +186,28 @@ fn scalar_and_channel_scores() {
 
 impl Pairs {
     fn new(m: usize, each: usize, stride: usize) -> Result<Self> {
-        let last = m.checked_sub((RANKS - 1) * each).filter(|&last| last >= 1 + each % 2 * (m % 2));
+        Self::new_for_world(RANKS, m, each, stride)
+    }
+
+    fn new_for_world(ranks: usize, m: usize, each: usize, stride: usize) -> Result<Self> {
+        check!((2..=RANKS).contains(&ranks), "unsupported SP world size {ranks}");
+        let last = m.checked_sub((ranks - 1) * each).filter(|&last| last >= 1 + each % 2 * (m % 2));
         let last = last.ok_or_else(|| Error::new(format!("the last rank has no row of a pair among {m}")))?;
         let (split, odd) = (each % 2 == 1, m % 2 == 1);
-        let of = |rank: usize| if rank == RANKS - 1 { last - odd as usize } else { each };
-        let starts: [usize; RANKS] = std::array::from_fn(|rank| (split && rank % 2 == 1) as usize);
-        let counts: [usize; RANKS] = std::array::from_fn(|rank| (of(rank) - starts[rank]) / 2);
-        let firsts = std::array::from_fn(|rank| (rank * each + starts[rank]) / 2);
+        check!(!split || ranks == RANKS, "odd SP stride {each} on world_size={ranks} would split 2:1 pairs");
+        let of = |rank: usize| {
+            if rank >= ranks {
+                0
+            } else if rank == ranks - 1 {
+                last - odd as usize
+            } else {
+                each
+            }
+        };
+        let starts: [usize; RANKS] = std::array::from_fn(|rank| (rank < ranks && split && rank % 2 == 1) as usize);
+        let counts: [usize; RANKS] =
+            std::array::from_fn(|rank| if rank < ranks { (of(rank) - starts[rank]) / 2 } else { 0 });
+        let firsts = std::array::from_fn(|rank| if rank < ranks { (rank * each + starts[rank]) / 2 } else { 0 });
         let edges = std::array::from_fn(|rank| if rank % 2 == 0 { each - 1 } else { 0 });
         let apart = [(each - 1) / 2, (3 * each - 1) / 2];
         check!(counts.iter().sum::<usize>() + 2 * split as usize == m / 2, "some of {m} rows have no pair");
@@ -458,7 +483,7 @@ impl<'a> Making<'a> {
             on.wait_for(ready)?;
         }
         for (start, each) in all {
-            ring.gather(on, &mut on.write(&mut rows.shared, start..start + RANKS * each)?)?;
+            ring.gather(on, &mut on.write(&mut rows.shared, start..start + ways.ranks * each)?)?;
         }
         if let Some((_, arrived)) = ways.beside {
             on.record(arrived)?;
@@ -490,7 +515,7 @@ impl<'a> Making<'a> {
         // Each unpaired row has 512 key values and one or 512 scores. Only the wire stride includes padding.
         let raw = HEAD_WIDTH + self.width;
         let stride = row_stride(self.width);
-        let (pairs, first) = (Pairs::new(m, ways.each, stride)?, text.from / 2);
+        let (pairs, first) = (Pairs::new_for_world(ways.ranks, m, ways.each, stride)?, text.from / 2);
         let (keys, weights) = (places.keys(ways.own.clone()), places.weights(ways.own.clone(), self.width));
         let own = rank * pairs.most..rank * pairs.most + pairs.counts[rank];
         let pool = |on: &mut Rows, from: [Range<usize>; 2], to: Range<usize>, places: [usize; 4]| -> Result<()> {
@@ -517,9 +542,9 @@ impl<'a> Making<'a> {
             pool(rows, [keys.clone(), weights.clone()], places.pooled(own.clone()), steps)?;
         }
         // The rows that are sent as they are wait behind the pairs, because the entries take the place of all rows.
-        let aside = places.pooled(RANKS * pairs.most..RANKS * pairs.most).start;
+        let aside = places.pooled(ways.ranks * pairs.most..ways.ranks * pairs.most).start;
         let edge = pairs.edges.map(|(edges, _)| Some(edges[rank]));
-        let waits = pairs.waits.map(|row| (rank == RANKS - 1).then_some(row));
+        let waits = pairs.waits.map(|row| (rank == ways.ranks - 1).then_some(row));
         let mut extra = 0;
         for row in [edge, waits].into_iter().flatten() {
             let to = aside + extra..aside + extra + raw * 4;
@@ -548,7 +573,7 @@ impl<'a> Making<'a> {
             stream.copy(to, from)?;
         }
         self.share(ways, rows, [(places.keys, pairs.bytes)])?;
-        let all = places.keys..places.keys + RANKS * pairs.bytes;
+        let all = places.keys..places.keys + ways.ranks * pairs.bytes;
         if extra == 0 {
             // Then the entries of all ranks follow each other.
             let all = all.start..all.start + m / 2 * ENTRY;

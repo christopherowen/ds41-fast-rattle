@@ -7,11 +7,13 @@
 
 use super::back::MAPPED;
 use super::whole::{down, keep_window, up};
-use super::{Attention, Choosing, JOINED, HEADS_ROW, QUERY, SCORE, Spread, To, back, from_zero, index, source_for};
+use super::{
+    Attention, Choosing, HEADS_ROW, JOINED, QUERY, SCORE, Shard, Spread, To, back, from_zero, index, source_for,
+};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::On;
-use crate::layers::plan::TRIMS;
+use crate::layers::plan::{TRIMS, sp_stride_for_world};
 use crate::layers::{EPSILON, Form, Halves, Rows};
 use crate::layers::{SHARED_JOINED, SHARED_KEYS, SHARED_OUTPUTS, SHARED_QUERIES, SHARED_SEARCH};
 use crate::long::TOP;
@@ -41,6 +43,7 @@ const MANY: usize = super::BLOCKS * 8;
 struct Own {
     spread: Spread,
     rank: usize,
+    ranks: usize,
     /// Its rows in the buffers of the pass: blocks have the places there that they would have if this rank had all
     /// rows. Fourths are one after another from the start. The first ones only fill the window.
     here: Range<usize>,
@@ -51,8 +54,8 @@ struct Own {
 }
 
 impl Own {
-    fn new(half: &Halves, rank: usize) -> Result<Self> {
-        let (into, out) = (half.own(rank, half.from), half.own(rank, half.first));
+    fn new(half: &Halves, rank: usize, ranks: usize) -> Result<Self> {
+        let (into, out) = (half.own_for_world(ranks, rank, half.from), half.own_for_world(ranks, rank, half.first));
         let dealt = half.form == Form::Fourths;
         check!(!out.is_empty(), "rank {rank} has none of {} rows in layer {}", half.kept(), half.layer);
         check!(dealt || half.first == 0, "blocks of only some rows in layer {}", half.layer);
@@ -60,10 +63,11 @@ impl Own {
         Ok(Self {
             spread: if dealt { Spread::Fourths } else { Spread::Blocks },
             rank,
+            ranks,
             here: into.start - start..into.end - start,
             kept: out.start - start..out.end - start,
-            each: half.rows().div_ceil(RANKS),
-            each_kept: half.kept().div_ceil(RANKS),
+            each: if dealt { half.rows().div_ceil(ranks) } else { sp_stride_for_world(ranks, half.rows()) },
+            each_kept: if dealt { half.kept().div_ceil(ranks) } else { sp_stride_for_world(ranks, half.kept()) },
         })
     }
 }
@@ -80,7 +84,7 @@ impl Attention {
         &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (layer, own) = (&weights.layers[half.layer], Own::new(&half, weights.rank)?);
+        let (layer, own) = (&weights.layers[half.layer], Own::new(&half, weights.rank, weights.ranks)?);
         if own.spread == Spread::Fourths {
             let program = &kernels.prefill.cyclic;
             let (all, count) = (half.from..half.end, own.here.len());
@@ -120,7 +124,7 @@ impl Attention {
         let chose = self.holds.as_ref().is_some_and(|holds| holds.spread == Spread::Fourths);
         let all_heads = match own.spread {
             Spread::Fourths => layer.chooser.is_some() || chose,
-            _ => half.layer < TRIMS,
+            _ => half.layer < TRIMS || own.ranks != RANKS,
         };
         if all_heads {
             self.all_heads(on, half, &own, layer, slots, pass, rows)
@@ -141,7 +145,7 @@ impl Attention {
         // The keys of all rows in their order. Fourths come from the ring in another one, and are behind these first.
         let keys = start..start + m * KEYS;
         let sent = if own.spread == Spread::Fourths { keys.end.next_multiple_of(16) } else { start };
-        let sent = sent..sent + RANKS * own.each * KEYS;
+        let sent = sent..sent + own.ranks * own.each * KEYS;
         {
             let place = sent.start + own.rank * own.each * KEYS;
             let new = part(rows, SHARED_KEYS, &own.here, 2 * HEAD_WIDTH);
@@ -188,7 +192,9 @@ impl Attention {
         }
         if layer.compressor.is_some() && !half.is_compressed() {
             let input = own.here.start;
-            self.compress_shared(on, layer, number, 0..half.end, own.rank, input, false, slots, pass, rows)?;
+            self.compress_shared_for_world(
+                on, layer, number, 0..half.end, own.rank, own.ranks, input, false, slots, pass, rows,
+            )?;
         }
         if layer.chooser.is_some() {
             let (its, tops) = self.choose_shared(on, half, own, layer, sent, slots, pass, rows)?;
@@ -251,7 +257,7 @@ impl Attention {
         asks.blocks = match self.own_blocks {
             _ if number == TRIMS && stays => first,
             Some((row, at)) if number > TRIMS && entries > MANY => {
-                let before = half.own(own.rank, half.first).start.checked_sub(row);
+                let before = half.own_for_world(own.ranks, own.rank, half.first).start.checked_sub(row);
                 at.after(before.ok_or_else(|| Error::new("layer 20 left out rows that a later layer has"))?)
             }
             _ => To::Own(0),
@@ -261,7 +267,7 @@ impl Attention {
         }
         self.choose(on, &asks, slots, pass, rows)?;
         if number == TRIMS {
-            self.own_blocks = stays.then(|| (half.own(own.rank, half.first).start, asks.blocks));
+            self.own_blocks = stays.then(|| (half.own_for_world(own.ranks, own.rank, half.first).start, asks.blocks));
         }
         if !stays && entries > TOP {
             self.tell_others(on, half, own, between, rows)?;
@@ -269,7 +275,7 @@ impl Attention {
                 self.tell_blocks(on, half, own, rows)?;
             }
         }
-        Ok((half.own(own.rank, half.first), asks.tops))
+        Ok((half.own_for_world(own.ranks, own.rank, half.first), asks.tops))
     }
 
     /// Takes the own rows of the blocks of entries that layer 20 has chosen when each rank knew them for all rows.
@@ -296,7 +302,7 @@ impl Attention {
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
         let (kept, all, each) = (own.kept.len(), half.first..half.end, own.each_kept * BEST);
-        let packed = between.start..between.start + RANKS * each;
+        let packed = between.start..between.start + own.ranks * each;
         let (place, program) = (packed.start + own.rank * each, &kernels.prefill.cyclic);
         let blocks = |rows: usize| (rows * BEST / 16).div_ceil(256).min(BLOCKS);
         program.pack_best(
@@ -330,7 +336,7 @@ impl Attention {
         let counts = stream.write(candidates, all)?;
         let its_counts = stream.read(&dealt.candidates, ..each)?.of::<u8>()?;
         for (own_part, mut to, width) in [(its_blocks, blocks, super::BLOCKS), (its_counts, counts, 1)] {
-            let sent = start..start + RANKS * own_part.len();
+            let sent = start..start + own.ranks * own_part.len();
             ring.gather_from(stream, &own_part, &mut stream.write(&mut rows.shared, sent.clone())?)?;
             program.unpack_word_rows(
                 stream,
@@ -358,7 +364,11 @@ impl Attention {
             Spread::Fourths => pass.texts(half.from..half.end).first().map(|text| text.from as u32),
             _ => pass.inline,
         };
-        let known = if own.spread == Spread::Fourths { half.own(own.rank, half.first) } else { own.kept.clone() };
+        let known = if own.spread == Spread::Fourths {
+            half.own_for_world(own.ranks, own.rank, half.first)
+        } else {
+            own.kept.clone()
+        };
         let (tops, found) = self.known(own.spread, &known);
         let found = found.filter(|_| source.is_some());
         let several = origin.is_some() && m >= SEVERAL && (source.is_none() || found.is_some());
@@ -475,7 +485,7 @@ impl Attention {
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
         let (count, m, kept, most) = (own.here.len(), half.rows(), half.kept(), rows.scale.len());
-        let packed = 0..RANKS * own.each * PACKED;
+        let packed = 0..own.ranks * own.each * PACKED;
         let window = &kernels.prefill.window;
         {
             let place = own.rank * own.each * PACKED;
@@ -530,11 +540,12 @@ impl Attention {
                 )?;
             }
         }
-        self.queries(on, half, own.rank, &layer.attention, pass, rows)?;
+        let shard = Shard::of(own.rank, own.ranks, &layer.attention)?;
+        self.queries_sharded(on, half, shard, &layer.attention, pass, rows)?;
         if layer.chooser.is_some() {
             self.choose_and_tell(on, half, own, layer, slots, pass, rows)?;
         }
-        self.attend_whole(on, half, own.rank, &layer.attention, slots, pass, rows)?;
+        self.attend_whole_sharded(on, half, shard, &layer.attention, slots, pass, rows)?;
         keep_window(on, half, keys, slots, pass, rows)?;
         back_swapped(on, &layer.attention, half, own, rows)
     }
@@ -549,7 +560,7 @@ impl Attention {
         check!(own.spread == Spread::Blocks, "layer {} has fourths that don't know their entries", half.layer);
         let entries = index::entries(&pass.texts(0..half.end), half.layer);
         self.choose_shared(on, half, own, layer, 0..0, slots, pass, rows)?;
-        let all = RANKS * own.each;
+        let all = own.ranks * own.each;
         if entries > TOP {
             ring.gather(stream, &mut stream.write(&mut self.tops, ..all * TOP)?.of()?)?;
             ring.gather(stream, &mut stream.write(&mut self.chosen, ..all)?.of()?)?;
@@ -647,6 +658,7 @@ fn back_all(on: On<'_>, weights: &weights::Attention, m: usize, rows: &mut Rows)
 fn back_swapped(
     on: On<'_>, weights: &weights::Attention, half: Halves, own: &Own, rows: &mut Rows,
 ) -> Result<()> {
+    check!(own.ranks == RANKS, "back_swapped requires TP4 (world_size={})", own.ranks);
     /// What the heads of a rank make of a row, the numbers that a group makes, and the groups of a rank.
     const READS: usize = HEADS_ROW / RANKS;
     const MADE: usize = JOINED / GROUPS;
