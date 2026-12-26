@@ -418,7 +418,13 @@ impl PagedPrefill {
                 {
                     let weights = resident.weights();
                     if engram_active && weights.layers[number].engram.is_some() {
-                        engram.run(on, Halves { form: Form::Blocks, ..*half }, weights, pass.images(), rows)?;
+                        engram.run(
+                            on,
+                            crate::layers::Halves { form: Form::Blocks, ..*half },
+                            weights,
+                            pass.images(),
+                            rows,
+                        )?;
                     }
                     let layer = &weights.layers[number];
                     let whole = layer.chooser.is_some() || layer.compressor.is_some();
