@@ -1,0 +1,101 @@
+    if count <= all.len() { all.split_at(count).0 } else { all }
+=>
+    if count <= all.len() { all.split_at(count).1 } else { all }
+----
+    if third { guess.third } else { guess.second }
+=>
+    if third { guess.second } else { guess.third }
+----
+    if third { guess.third } else { guess.second }
+=>
+    if third { Some(guess.token) } else { guess.second }
+----
+    let Some(token) = token_at(guesses, branch.before, branch.third) else {
+=>
+    let Some(token) = token_at(guesses, branch.after, branch.third) else {
+----
+    Some(Side { before: branch.before, token, after: copied(first_of(tokens, branch.after as usize)) })
+=>
+    Some(Side { before: branch.after, token, after: copied(first_of(tokens, branch.after as usize)) })
+----
+    Some(Side { before: branch.before, token, after: copied(first_of(tokens, branch.after as usize)) })
+=>
+    Some(Side { before: branch.before, token, after: copied(first_of(tokens, branch.before as usize)) })
+----
+    Choice { count: plan.tree.depth, side, time: plan.time, hoped: plan.tokens }
+}
+
+/// The plan
+=>
+    Choice { count: 8, side, time: plan.time, hoped: plan.tokens }
+}
+
+/// The plan
+----
+    if terms.lonely { drafted.or_eight(terms.extra, terms.tested, plan) } else { plan }
+=>
+    if terms.tested { drafted.or_eight(terms.extra, terms.tested, plan) } else { plan }
+----
+    let free = terms.free && 2 <= token.len();
+=>
+    let free = terms.free && 1 <= token.len();
+----
+        Some(Side { before, token: other[4 * before as usize], after: Vec::new() })
+=>
+        Some(Side { before, token: other[4 * before as usize + 1], after: Vec::new() })
+----
+        Some(Side { before, token: other[4 * before as usize], after: Vec::new() })
+=>
+        Some(Side { before: 0, token: other[4 * before as usize], after: Vec::new() })
+----
+    let best = drafted.best(routes, terms.free, terms.worth, terms.extra);
+=>
+    let best = drafted.best(routes, true, terms.worth, terms.extra);
+----
+        drafted.ask(routes, terms.worth, terms.extra, tokens.len() as u32, best)
+=>
+        drafted.ask(routes, terms.worth, terms.extra, 2, best)
+----
+    if before == 0 && wanted as usize <= tokens.len() {
+=>
+    if before <= 1 && wanted as usize <= tokens.len() {
+----
+        let best = drafted.followed(routes, 0, tokens, seen, terms.worth, terms.extra, false, best);
+=>
+        let best = drafted.followed(routes, 0, tokens, seen, terms.worth, terms.extra, true, best);
+----
+        return (choice_of(guesses.as_slice(), ended(&drafted, terms, best), tokens), None);
+=>
+        return (choice_of(guesses.as_slice(), ended(&drafted, terms, best), seen), None);
+----
+    let Some(token) = token_at(guesses.as_slice(), before, false) else {
+=>
+    let Some(token) = token_at(guesses.as_slice(), before, true) else {
+----
+    (choice, Some(Question { before, token, wanted, guesses, drafted, best, terms }))
+=>
+    (choice, Some(Question { before, token, wanted: 1, guesses, drafted, best, terms }))
+----
+        let best = self.drafted.followed(routes, self.before, tokens, seen, worth, extra, true, self.best);
+=>
+        let best = self.drafted.followed(routes, self.before, tokens, seen, worth, extra, false, self.best);
+----
+        choice_of(self.guesses.as_slice(), ended(&self.drafted, self.terms, best), tokens)
+=>
+        choice_of(self.guesses.as_slice(), ended(&self.drafted, self.terms, best), &[])
+----
+        choice_of(self.guesses.as_slice(), ended(&self.drafted, self.terms, best), tokens)
+=>
+        choice_of(self.guesses.as_slice(), ended(&self.drafted, self.terms, self.best), tokens)
+----
+        let (row, rest) = left.split_at(EACH);
+=>
+        let (row, rest) = left.split_at(EACH - 1);
+----
+        routes.learn(tokens[at], row);
+=>
+        routes.learn(tokens[0], row);
+----
+        left = rest;
+=>
+        left = left;

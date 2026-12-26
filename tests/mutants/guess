@@ -1,0 +1,113 @@
+(one ^ (one >> 30))
+=>
+(one ^ (one >> 31))
+----
+    three ^ (three >> 31)
+=>
+    three
+----
+text[end - count + done]
+=>
+text[end - done - 1]
+----
+let three = if 3 <= end { number(text, end, 3, BASES[2]) } else { 0 };
+=>
+let three = if 3 <= end { number(text, end, 2, BASES[2]) } else { 0 };
+----
+LENGTHS[places.len()] <= end {
+=>
+LENGTHS[places.len()] < end {
+----
+let all = if table < 5 { own } else { own ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+=>
+let all = if table < 5 { own } else { own ^ 5_u64.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+----
+tag: if tag == 0 { 1 } else { tag } });
+=>
+tag: if tag == 0 { 0 } else { tag } });
+----
+if right { if sure < 7 { sure + 1 } else { 7 } }
+=>
+if right { sure + 1 }
+----
+    let used = if right && !shorter {
+=>
+    let used = if right {
+----
+    } else if right && entry.sure == 7 && entry.used == 0 {
+        1
+=>
+
+----
+    if !right && sure < 4 && (used == 0 || sure <= 2) {
+=>
+    if !right && sure < 4 && used == 0 {
+----
+long.used == 0 && 8 < trust
+=>
+long.used == 0 && 8 <= trust
+----
+    5 <= short.sure && (
+=>
+    4 <= short.sure && (
+----
+        Guess { entries, trust: 8, next: 0 }
+=>
+        Guess { entries, trust: 0, next: 0 }
+----
+let shorter = if let Some(below) = self.longest(places, table) {
+=>
+let shorter = if let Some(below) = self.longest(places, table + 1) {
+----
+self.empty(places, if first < 1 { 3 } else { first + 2 })
+=>
+self.empty(places, if first < 1 { 2 } else { first + 2 })
+----
+            self.entries[places[below].at as usize] = Entry { sure: told(short.sure, right), ..short };
+=>
+            self.entries[places[below].at as usize] = Entry { sure: told(short.sure, !right), ..short };
+----
+            table + 1
+=>
+            table
+----
+{ entry.token == token } else { false };
+=>
+{ entry.token == token } else { true };
+----
+used: entry.used / 2, ..entry
+=>
+used: 0, ..entry
+----
+if self.next + 1 < ENTRIES { self.next + 1 } else { 0 }
+=>
+if self.next + 1 < ENTRIES { self.next + 1 } else { 1 }
+----
+            self.age();
+=>
+            self.age();
+            self.age();
+----
+            if 3 <= table && entry.sure == 7 && 0 < entry.used {
+=>
+            if entry.sure == 7 && 0 < entry.used {
+----
+            if 3 <= table && entry.sure == 7 && 0 < entry.used {
+=>
+            if 3 <= table && entry.sure == 7 {
+----
+            recent.push(token);
+=>
+
+----
+        if drafts.len() < LEAST { Vec::new() } else { drafts }
+=>
+        drafts
+----
+text.len() - LONGEST };
+=>
+text.len() - LONGEST + 1 };
+----
+if trust < 15 { trust + 1 } else { 15 }
+=>
+if 0 < trust { trust - 1 } else { 0 }

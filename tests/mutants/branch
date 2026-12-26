@@ -1,0 +1,150 @@
+    (chance as u64 * of as u64 / ONE) as u32
+=>
+    (chance as u64 * of as u64 / (ONE + 1)) as u32
+----
+    old.tokens * 1024 + hurdle as u64 * (new.time as u64) <
+=>
+    old.tokens * 1024 + hurdle as u64 * (new.time as u64) + 1 <
+----
+        plain += BRANCH + branch.after * AFTER;
+=>
+        plain += BRANCH + branch.after * BRANCH;
+----
+    if known < 2 {
+=>
+    if known < 1 {
+----
+if beside { SHARED[known as usize - 2] + APART }
+=>
+if beside { SHARED[known as usize - 1] + APART }
+----
+    if let Some(chance) = read(bits) { chance } else { 0 }
+=>
+    if let Some(chance) = read(bits) { chance } else { SURE }
+----
+    if let Some(there) = there { there != token } else { false }
+=>
+    if let Some(there) = there { there != token } else { true }
+----
+        let mut at = 0;
+        while at < most && at < guesses.len() {
+=>
+        let mut at = 1;
+        while at < most && at < guesses.len() {
+----
+!are_same(guess.third, guess.second);
+=>
+!are_same(guess.third, Some(guess.token));
+----
+            if rest < sum {
+                two = (two as u64 * rest / sum) as u32;
+=>
+            if rest < sum {
+                two = rest as u32;
+----
+            rows.push(routes.find(guess.token));
+            others
+=>
+            rows.push(routes.find(last));
+            others
+----
+if depth == 1 || better(line, best, hurdle) {
+=>
+if depth == 1 || better(best, line, hurdle) {
+----
+best = self.beside(routes, &union, line, known, spread, hurdle, extra, best);
+=>
+best = self.beside(routes, &union, line, known, spread, hurdle, extra, line);
+----
+let line = Plan { tree, tokens: sum, time: time_of(tree, known, false, spread, extra) };
+=>
+let line = Plan { tree, tokens: sum, time: time_of(tree, known, false, spread, 0) };
+----
+best = self.tried(routes, union, line, known, spread, hurdle, extra, before, three, true, best);
+=>
+best = self.tried(routes, union, line, known, spread, hurdle, extra, before, three, false, best);
+----
+            reach = times(reach, self.first[before]);
+            before += 1;
+        }
+        best
+    }
+
+    /// The better one
+=>
+            before += 1;
+        }
+        best
+    }
+
+    /// The better one
+----
+if third { 1 } else { 0 }];
+=>
+if third { 0 } else { 1 }];
+----
+union.fresh(routes, &[], row);
+=>
+union.fresh(routes, &[], None);
+----
+            if depth == before {
+                gain
+=>
+            if depth <= before {
+                gain
+----
+line, known, spread, before, gain, chances, next, hurdle, extra, best);
+            }
+        }
+        best
+    }
+
+    /// The best of `best` and
+=>
+line, known, spread, before, now, chances, next, hurdle, extra, best);
+            }
+        }
+        best
+    }
+
+    /// The best of `best` and
+----
+            hit = times(hit, chances[after]);
+=>
+            hit = times(gain, chances[after]);
+----
+next.split_at(after).0, next[after]);
+=>
+next.split_at(0).0, next[after]);
+----
+if WORTH_ASKING < times(reach, self.second[before]) {
+=>
+if WORTH_ASKING < times(SURE, self.second[before]) {
+----
+let count = if before + 2 < most { 2 } else { 1 };
+=>
+let count = 1;
+----
+let there = if before != 0 { 0 } else if ready < count
+=>
+let there = if ready < count
+----
+next, hurdle, extra + QUESTION, best);
+=>
+next, hurdle, extra, best);
+----
+                return Some((branch.before, branch.after));
+=>
+                return Some((branch.after, branch.before));
+----
+            next.push(routes.find(tokens[at]));
+=>
+            next.push(routes.find(tokens[0]));
+----
+if asked { QUESTION } else { 0 }
+=>
+if asked { 0 } else { QUESTION }
+----
+            Plan { tree: Tree { depth: 8, branch: None }, tokens, time }
+=>
+            Plan { tree: Tree { depth: 7, branch: None }, tokens, time }

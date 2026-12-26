@@ -1,0 +1,295 @@
+-- What the parts of a step do together.
+from RattleGenerated.Prelude use ThisTarget
+mod Rounds ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.guess.crate.proofs.Tables use
+    length-less, length-put, place-found, right-at, right-less, right-put, right-set
+from Rattle.guess.specs use
+    All_right, Right, add, added, aged, best, best_from, better_of, compared, empty, entry_at, first_empty,
+    first_unused, is_weak, learned, less_from, less_used, longest, nowhere, older, one_aged, places_of, put, put_second,
+    says, second_start, taught, taught_from, taught_long, told, told_short, trusted
+from Rattle.guess.types use Entry, Guess, Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- ## Searches from the front
+
+pub unused-found : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → (entry_at entries places table).used ≡ 0 → first_unused entries places table (suc more) ≡ Some table
+unused-found entries places table more is =
+    let on : eqb (entry_at entries places table).used 0 ≡ true = grind only is in
+    ap (λ b. cond b (Some table) (first_unused entries places (suc table) more)) on
+
+pub unused-less : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → eqb (entry_at entries places table).used 0 ≡ false
+    → first_unused entries places table (suc more) ≡ first_unused entries places (suc table) more
+unused-less entries places table more on =
+    ap (λ b. cond b (Some table) (first_unused entries places (suc table) more)) on
+
+pub empty-found : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → (entry_at entries places table).tag ≡ 0 → first_empty entries places table (suc more) ≡ Some table
+empty-found entries places table more is =
+    let on : eqb (entry_at entries places table).tag 0 ≡ true = grind only is in
+    ap (λ b. cond b (Some table) (first_empty entries places (suc table) more)) on
+
+pub empty-less : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → eqb (entry_at entries places table).tag 0 ≡ false
+    → first_empty entries places table (suc more) ≡ first_empty entries places (suc table) more
+empty-less entries places table more on =
+    ap (λ b. cond b (Some table) (first_empty entries places (suc table) more)) on
+
+-- ## New entries
+
+pub put-is : (entries : List Entry) (places : List Place) (table token : ℕ) {place : Place}
+    → get_elem? places table ≡ Some place
+    → set entries place.at (record { token = token; tag = place.tag; sure = 4; used = 0; })
+        ≡ put entries places table token
+put-is entries places table token at =
+    ap (λ (p : Place). set entries p.at (record { token = token; tag = p.tag; sure = 4; used = 0; }))
+      (sym (place-found places table at))
+
+-- The same as `put`, done on what was borrowed.
+pub put-done : (entries : List Entry) (places : List Place) (table token : ℕ) {place : Place}
+    {before after new : List Entry} → get_elem? places table ≡ Some place → before ≡ entries → after ≡ new
+    → after ≡ set before place.at (record { token = token; tag = place.tag; sure = 4; used = 0; })
+    → new ≡ put entries places table token
+put-done entries places table token {place} at same out is =
+    sym out ∙ is
+      ∙ ap (λ l. set l place.at (record { token = token; tag = place.tag; sure = 4; used = 0; })) same
+      ∙ put-is entries places table token at
+
+abbrev pub made : (entries : List Entry) (trust next : ℕ) → Guess
+made entries trust next = record { entries = entries; trust = trust; next = next; }
+
+-- Where the search for a second place begins.
+pub second-at : (first value : ℕ) → ((first < 1) × (value ≡ 3)) ⊎ ((1 ≤ first) × (value ≡ first + 2))
+    → value ≡ second_start first
+second-at first value way = elim way [
+  | inl by ↦ grind only by
+  | inr by ↦ grind only by
+]
+
+pub add-done : (guess now : Guess) (places : List Place) (start token first value : ℕ) (second : Option ℕ)
+    {last : List Entry} → first_unused guess.entries places start (length places - start) ≡ Some first
+    → value ≡ second_start first → second ≡ first_empty guess.entries places value (length places - value)
+    → last ≡ put_second (put guess.entries places first token) places token second
+    → now ≡ made last guess.trust guess.next → now ≡ add guess places start token
+add-done guess now places start token first value second some value-is second-is last-is now-is =
+    let one = put guess.entries places first token in
+    let second-all =
+        second-is ∙ ap (λ s. first_empty guess.entries places s (length places - s)) value-is in
+    now-is
+      ∙ ap (λ l. made l guess.trust guess.next)
+          (last-is ∙ ap (put_second one places token) second-all
+            ∙ ap (added guess.entries places start token) (sym some))
+
+pub right-second : (entries : List Entry) (places : List Place) (token : ℕ) (second : Option ℕ) → All_right entries
+    → All_right (put_second entries places token second)
+right-second entries places token None all = all
+right-second entries places token (Some table) all = right-put entries places table token all
+
+pub length-second : (entries : List Entry) (places : List Place) (token : ℕ) (second : Option ℕ)
+    → length (put_second entries places token second) ≡ length entries
+length-second entries places token None = refl
+length-second entries places token (Some table) = length-put entries places table token
+
+pub right-added : (entries : List Entry) (places : List Place) (start token : ℕ) (first : Option ℕ)
+    → All_right entries → All_right (added entries places start token first)
+right-added entries places start token None all = right-less entries places start (length places - start) all
+right-added entries places start token (Some first) all =
+    right-second (put entries places first token) places token
+      (first_empty entries places (second_start first) (length places - second_start first))
+      (right-put entries places first token all)
+
+pub length-added : (entries : List Entry) (places : List Place) (start token : ℕ) (first : Option ℕ)
+    → length (added entries places start token first) ≡ length entries
+length-added entries places start token None = length-less entries places start (length places - start)
+length-added entries places start token (Some first) =
+    length-second (put entries places first token) places token
+        (first_empty entries places (second_start first) (length places - second_start first))
+      ∙ length-put entries places first token
+
+pub right-add : (guess : Guess) (places : List Place) (start token : ℕ) → Right guess
+    → Right (add guess places start token)
+right-add guess places start token all =
+    let first = first_unused guess.entries places start (length places - start) in
+    (length-added guess.entries places start token first ∙ all.0,
+      right-added guess.entries places start token first all.1, all.2, all.3)
+
+-- One more entry has lost some of its use.
+pub less-next : (entries : List Entry) (places : List Place) (start table : ℕ) (old : List Entry) (at : ℕ)
+    (entry : Entry) (used : ℕ) → start ≤ table → old ≡ less_from entries places start (table - start)
+    → at ≡ (get_or places table nowhere).at → entry_at old places table ≡ entry → used ≡ entry.used - 1
+    → set old at (record { token = entry.token; tag = entry.tag; sure = entry.sure; used = used; })
+        ≡ less_from entries places start (suc table - start)
+less-next entries places start table old at entry used from is at-is entry-is used-is =
+    let done = table - start in
+    let same = less_from entries places start done in
+    let Step = λ (list : List Entry) (t : ℕ).
+        set list (get_or places t nowhere).at (less_used (entry_at list places t)) in
+    let place : table ≡ start + done = omega only from in
+    let count : suc done ≡ suc table - start = omega only from in
+    ap (λ u. set old at (record { token = entry.token; tag = entry.tag; sure = entry.sure; used = u; })) used-is
+      ∙ ap (λ a. set old a (less_used entry)) at-is
+      ∙ ap (λ e. set old (get_or places table nowhere).at (less_used e)) (sym entry-is) ∙ ap (λ l. Step l table) is
+      ∙ ap (Step same) place ∙ ap (less_from entries places start) count
+
+-- ## Two entries are compared
+
+pub told-done : (entries : List Entry) (trust : ℕ) (places : List Place) (table below token : ℕ) (weak : Bool)
+    (long short : Entry) (now : List Entry) {place : Place} → get_elem? places below ≡ Some place
+    → entry_at entries places table ≡ long → entry_at entries places below ≡ short
+    → weak ≡ is_weak long short trust
+    → ((weak ≡ true)
+        × (now
+          ≡ set entries place.at
+              (record {
+                token = short.token;
+                tag = short.tag;
+                sure = told short.sure (eqb short.token token);
+                used = short.used;
+              })))
+      ⊎ ((weak ≡ false) × (now ≡ entries))
+    → now ≡ told_short entries trust places table below token
+told-done entries trust places table below token weak long short now {place} at long-is short-is weak-is way =
+    let With : ℕ → Entry → List Entry =
+        λ a e.
+          set entries a
+            (record {
+              token = e.token;
+              tag = e.tag;
+              sure = told e.sure (eqb e.token token);
+              used = e.used;
+            }) in
+    let known = entry_at entries places below in
+    let there = (get_or places below nowhere).at in
+    let weak-too : is_weak (entry_at entries places table) known trust ≡ weak =
+        ap (λ e. is_weak e known trust) long-is ∙ ap (λ e. is_weak long e trust) short-is ∙ sym weak-is in
+    let with-is : With place.at short ≡ With there known =
+        ap (λ (p : Place). With p.at short) (sym (place-found places below at)) ∙ ap (With there) (sym short-is) in
+    elim way [
+      | inl by ↦ by.1 ∙ with-is ∙ ap (λ b. cond b (With there known) entries) (sym (weak-too ∙ by.0))
+      | inr by ↦ by.1 ∙ ap (λ b. cond b (With there known) entries) (sym (weak-too ∙ by.0))
+    ]
+
+pub few-told : (sure : ℕ) (right : Bool) → sure ≤ 7 → told sure right ≤ 7
+few-told sure true few = grind only few
+few-told sure false few = omega only few
+
+pub few-trusted : (trust : ℕ) (long short : Entry) (token : ℕ) → trust ≤ 15 → trusted trust long short token ≤ 15
+few-trusted trust long short token few = grind only few
+
+pub right-told : (weak : Bool) (entries : List Entry) (at : ℕ) (entry : Entry) → All_right entries → entry.sure ≤ 7
+    → entry.used ≤ 3 → All_right (cond weak (set entries at entry) entries)
+right-told true entries at entry all sure used = right-set entries at entry all sure used
+right-told false entries at entry all sure used = all
+
+pub length-told : (weak : Bool) (entries : List Entry) (at : ℕ) (entry : Entry)
+    → length (cond weak (set entries at entry) entries) ≡ length entries
+length-told true entries at entry = length-set entries at entry
+length-told false entries at entry = refl
+
+pub right-compared : (guess : Guess) (places : List Place) (table below token : ℕ) → Right guess
+    → Right (compared guess places table below token)
+right-compared guess places table below token all =
+    let long = entry_at guess.entries places table in
+    let short = entry_at guess.entries places below in
+    let at = (get_or places below nowhere).at in
+    let weak = is_weak long short guess.trust in
+    let right = right-at guess.entries at all.1 in
+    let entry : Entry =
+        record {
+          token = short.token;
+          tag = short.tag;
+          sure = told short.sure (eqb short.token token);
+          used = short.used;
+        } in
+    (length-told weak guess.entries at entry ∙ all.0,
+      right-told weak guess.entries at entry all.1 (few-told short.sure (eqb short.token token) right.0) right.1,
+      few-trusted guess.trust long short token all.2, all.3)
+
+-- ## Entries grow old
+
+pub right-aged : (guess : Guess) → Right guess → Right (one_aged guess)
+right-aged guess all =
+    let entry = get_or guess.entries guess.next empty in
+    let right = right-at guess.entries guess.next all.1 in
+    let used : entry.used / 2 ≤ 3 = omega only right.1 in
+    (length-set guess.entries guess.next (older entry) ∙ all.0,
+      right-set guess.entries guess.next (older entry) all.1 right.0 used, all.2, grind only all.3)
+
+-- ## A token that is learned
+
+pub taught-none : (guess now : Guess) (places : List Place) (token : ℕ) (known : Bool)
+    → known ≡ says token (best guess.entries guess.trust places)
+    → longest guess.entries places (length places) ≡ None
+    → ((known ≡ true) × (now ≡ guess)) ⊎ ((known ≡ false) × (now ≡ add guess places 0 token))
+    → now ≡ taught guess places token
+taught-none guess now places token known known-is none way =
+    let From = λ (k : Bool) (o : Option ℕ). taught_from guess places token k o in
+    let on : taught guess places token ≡ cond known guess (add guess places 0 token) =
+        ap (From (says token (best guess.entries guess.trust places))) none
+          ∙ ap (λ k. From k None) (sym known-is) in
+    elim way [
+      | inl by ↦ by.1 ∙ sym (on ∙ ap (λ k. cond k guess (add guess places 0 token)) by.0)
+      | inr by ↦ by.1 ∙ sym (on ∙ ap (λ k. cond k guess (add guess places 0 token)) by.0)
+    ]
+
+pub taught-some : (guess middle now : Guess) (places : List Place) (table token : ℕ) (known : Bool)
+    → known ≡ says token (best guess.entries guess.trust places)
+    → longest guess.entries places (length places) ≡ Some table
+    → middle ≡ taught_long guess places table token (longest guess.entries places table)
+    → ((known ≡ true) × (now ≡ middle)) ⊎ ((known ≡ false) × (now ≡ add middle places (suc table) token))
+    → now ≡ taught guess places token
+taught-some guess middle now places table token known known-is some middle-is way =
+    let From = λ (k : Bool) (o : Option ℕ). taught_from guess places token k o in
+    let long = taught_long guess places table token (longest guess.entries places table) in
+    let on : taught guess places token ≡ cond known long (add long places (suc table) token) =
+        ap (From (says token (best guess.entries guess.trust places))) some
+          ∙ ap (λ k. From k (Some table)) (sym known-is) in
+    elim way [
+      | inl by ↦
+          by.1 ∙ middle-is ∙ sym (on ∙ ap (λ k. cond k long (add long places (suc table) token)) by.0)
+      | inr by ↦
+          by.1 ∙ ap (λ g. add g places (suc table) token) middle-is
+            ∙ sym (on ∙ ap (λ k. cond k long (add long places (suc table) token)) by.0)
+    ]
+
+-- ## The entry that counts
+
+pub best-none : (entries : List Entry) (trust : ℕ) (places : List Place)
+    → longest entries places (length places) ≡ None → best entries trust places ≡ None
+best-none entries trust places none = ap (best_from entries trust places) none
+
+pub best-long : (entries : List Entry) (trust : ℕ) (places : List Place) (table : ℕ)
+    → longest entries places (length places) ≡ Some table
+    → best entries trust places ≡ Some (better_of entries trust places table (longest entries places table))
+best-long entries trust places table some = ap (best_from entries trust places) some
+
+pub better-one : (entries : List Entry) (trust : ℕ) (places : List Place) (table : ℕ)
+    → longest entries places table ≡ None
+    → better_of entries trust places table (longest entries places table) ≡ (table, entry_at entries places table)
+better-one entries trust places table none = ap (better_of entries trust places table) none
+
+pub better-weak : (entries : List Entry) (trust : ℕ) (places : List Place) (table below : ℕ) (weak : Bool)
+    → longest entries places table ≡ Some below
+    → is_weak (entry_at entries places table) (entry_at entries places below) trust ≡ weak
+    → better_of entries trust places table (longest entries places table)
+        ≡ cond weak (below, entry_at entries places below) (table, entry_at entries places table)
+better-weak entries trust places table below weak some is =
+    ap (better_of entries trust places table) some
+      ∙ ap (λ b. cond b (below, entry_at entries places below) (table, entry_at entries places table)) is
+
+-- ## Texts
+
+pub learned-next : (guess : Guess) (text : List ℕ) (at : ℕ) → at < length text
+    → learned guess text at (length text - at)
+        ≡ learned (aged (taught guess (places_of text at) (get_or text at 0)) 4) text (suc at) (length text - suc at)
+learned-next guess text at inside =
+    let one : length text - at ≡ suc (length text - suc at) = omega only inside in
+    ap (learned guess text at) one

@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Guesses drafts for tests/guess_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "guess_run",
+    deps = [
+        "//guess",
+        "@rattle//library/std",
+    ],
+)

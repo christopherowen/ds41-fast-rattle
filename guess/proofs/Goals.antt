@@ -1,0 +1,693 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌
+use Rattle.guess.crate.needs {𝓁} as goal
+from Rattle.guess.crate.proofs.Rounds use
+    add-done, best-long, better-one, better-weak, empty-found, empty-less, learned-next, less-next, made, put-done,
+    right-add, right-aged, right-compared, second-at, taught-none, taught-some, told-done, unused-found, unused-less
+from Rattle.guess.crate.proofs.Tables use
+    all-empty, all-inside, chain-ends, chain-more, drop-end, drop-found, empties-right, entry-found, entry-is, in-range,
+    is-own, late, length-less, length-more, length-put, longest-found, longest-less, or-found, place-found, reached-all,
+    right-at, right-less, right-put, right-set
+from Rattle.guess.specs use
+    All_right, Right, add, added, aged, at_least, bases, best, chain, changed, compared, corrected, empty, entry_at,
+    first_empty, first_unused, is_weak, learned, lengths, less_from, less_used, longest, mix, mod64, next, nowhere,
+    number, older, one_aged, or_one, own, place_of, places_of, places_to, put, put_second, reached, recent, salts, says,
+    second_start, symbol, taught, taught_long, told, told_short, trusted, with_entries
+from Rattle.guess.types use Entry, Guess, Place
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## The number of a text
+
+pub number-loop-done-preserved : goal.number-loop-done-preserved-goal
+number-loop-done-preserved it =
+    let text = it.args.text.now in
+    let start = it.args.end - it.args.count in
+    let base = it.args.base in
+    let at = it.loop-done.done in
+    let next : suc at ≡ it.done.result = omega only it.done.is in
+    let token : get_or text (start + at) 0 ≡ it.element-text.value = or-found text (start + at) it.element-text.is in
+    let multiplied : it.wrapping_mul.result ≡ mod64 (number text start base at * base) =
+        it.wrapping_mul.ensures.value ∙ ap (λ n. mod64 (n * base)) it.loop-done.invariant.1 in
+    let one : it.symbol.result ≡ symbol (get_or text (start + at) 0) =
+        it.symbol.ensures.value ∙ ap symbol (sym token) in
+    (omega only (it.done.is, it.loop-done-test.is),
+      it.wrapping_add-sum.ensures.value ∙ ap (λ n. mod64 (n + it.symbol.result)) multiplied
+        ∙ ap (λ n. mod64 (mod64 (number text start base at * base) + n)) one ∙ ap (number text start base) next)
+
+-- ## Where a text leads
+
+pub places-loop-places-preserved : goal.places-loop-places-preserved-goal
+places-loop-places-preserved it =
+    let text = it.args.text.now in
+    let end = it.args.end in
+    let places = it.loop-places.places in
+    let n = length places in
+    let table = it.len-table.result in
+    let few : n < 8 = omega only (it.len.ensures.value, it.if-len-lt8.is) in
+    let long : get_or lengths n 0 ≡ it.element-value-2.value =
+        ap (λ t. get_or lengths t 0) (sym it.len-table.ensures.value) ∙ or-found lengths table it.element-value-2.is in
+    let base : get_or bases n 0 ≡ it.element-value-3.value =
+        ap (λ t. get_or bases t 0) (sym it.len-table.ensures.value) ∙ or-found bases table it.element-value-3.is in
+    let salt : get_or salts n 0 ≡ it.element-value-4.value =
+        ap (λ t. get_or salts t 0) (sym it.len-table.ensures.value) ∙ or-found salts table it.element-value-4.is in
+    let first : get_or lengths n 0 ≡ it.element-value.value =
+        ap (λ t. get_or lengths t 0) (sym it.len-then-len-lt8.ensures.value)
+          ∙ or-found lengths it.len-then-len-lt8.result it.element-value.is in
+    let enough : get_or lengths n 0 ≤ end = omega only (first, it.if-LENGTHS-end.is) in
+    let own-is : it.number-own.result ≡ own text end n =
+        it.number-own.ensures.value ∙ ap (λ c. number text (end - c) it.element-value-3.value c) (sym long)
+          ∙ ap (λ b. number text (end - get_or lengths n 0) b (get_or lengths n 0)) (sym base) in
+    let All = λ (short : Bool) (one : ℕ). cond short one (bit_xor one (mod64 (own text end 2 * 0xd6e8feb86659fd93))) in
+    let all-is : it.if-table-lt5.all ≡ All (ltb n 5) (own text end n) =
+        elim it.if-table-lt5.branch [
+          | inl way ↦
+              let short : ltb n 5 ≡ true = grind only (way.if-table-lt5.is, it.len-table.ensures.value) in
+              way.all-is ∙ own-is ∙ ap (λ b. All b (own text end n)) (sym short)
+          | inr way ↦
+              let not-short : ltb n 5 ≡ false = grind only (way.if-table-lt5.is, it.len-table.ensures.value) in
+              let three : it.if-end.three ≡ own text end 2 = elim it.if-end.branch [
+                | inl by ↦
+                    by.three-is ∙ by.number-three.ensures.value
+                      ∙ ap (λ b. number text (end - 3) b 3) (sym (or-found bases 2 by.element-value.is))
+                | inr by ↦
+                    let much = late n (omega only (way.if-table-lt5.is, it.len-table.ensures.value)) few in
+                    absurd (omega only (by.if-end.is, much, enough))
+              ] in
+              way.all-is ∙ way.all.is ∙ ap (λ o. bit_xor o way.wrapping_mul.result) own-is
+                ∙ ap (bit_xor (own text end n))
+                    (way.wrapping_mul.ensures.value ∙ ap (λ t. mod64 (t * 0xd6e8feb86659fd93)) three)
+                ∙ ap (λ b. All b (own text end n)) (sym not-short)
+        ] in
+    let mixed-is : it.mix-mixed.result ≡ mix (bit_xor (All (ltb n 5) (own text end n)) (get_or salts n 0)) =
+        it.mix-mixed.ensures.value ∙ ap (λ a. mix (bit_xor a it.element-value-4.value)) all-is
+          ∙ ap (λ s. mix (bit_xor (All (ltb n 5) (own text end n)) s)) (sym salt) in
+    let tag-is : it.if-tag-eq0.value ≡ or_one (it.mix-mixed.result / 65536 % 65536) =
+        elim it.if-tag-eq0.branch [
+          | inl way ↦ grind only (way.value-is, way.if-tag-eq0.is, it.tag.is)
+          | inr way ↦ grind only (way.value-is, way.if-tag-eq0.is, it.tag.is)
+        ] in
+    let Made : ℕ → ℕ → ℕ → Place = λ t tag mixed. record { at = t * 32768 + mixed % 32768; tag = tag; } in
+    let place-is =
+        ap (λ t. Made t it.if-tag-eq0.value it.mix-mixed.result) it.len-table.ensures.value
+          ∙ ap (λ g. Made n g it.mix-mixed.result) tag-is
+          ∙ ap (λ m. Made n (or_one (m / 65536 % 65536)) m) mixed-is in
+    let more : length it.borrow-push.new ≡ suc n = ap length it.push.ensures.value ∙ length-more places _ in
+    let on : leb (get_or lengths n 0) end ≡ true = grind only enough in
+    (omega only (more, few),
+      it.push.ensures.value ∙ ap (λ l. l ++ [ Made table it.if-tag-eq0.value it.mix-mixed.result ]) it.loop-places.invariant.1
+        ∙ ap (λ p. places_to text end n ++ [ p ]) place-is ∙ ap (places_to text end) (sym more),
+      ap (reached end) more ∙ ap (λ b. cond b (suc n) (reached end n)) on ∙ sym more)
+
+-- ## Nothing is known yet
+
+pub impl-Guess-new-loop-entries-preserved : goal.impl-Guess-new-loop-entries-preserved-goal
+impl-Guess-new-loop-entries-preserved it =
+    let old = it.loop-entries.entries in
+    let more : length it.borrow-push.new ≡ suc (length old) = ap length it.push.ensures.value ∙ length-more old _ in
+    (omega only (more, it.loop-entries-test.is, it.len.ensures.value),
+      it.push.ensures.value ∙ ap (λ l. l ++ [ empty ]) it.loop-entries.invariant.1 ∙ all-empty (length old)
+        ∙ ap (λ n. replicate n empty) (sym more))
+
+pub impl-Guess-new-returns-clause-right : goal.impl-Guess-new-returns-clause-right-goal
+impl-Guess-new-returns-clause-right it =
+    let size : length it.loop-entries.entries ≡ 262144 =
+        omega only (it.loop-entries.invariant.0, it.loop-entries-test.is, it.len.ensures.value) in
+    (size, subst All_right (sym it.loop-entries.invariant.1) (empties-right (length it.loop-entries.entries)),
+      omega only, omega only)
+
+-- ## Searches
+
+pub impl-Guess-longest-in_bounds-value : goal.impl-Guess-longest-in_bounds-value-goal
+impl-Guess-longest-in_bounds-value it =
+    in-range it.args.places.now it.left.result it.requires.0.0 it.requires.2 it.deref.ensures.value it.element-places.is
+
+pub impl-Guess-longest-returns-then-tag-tag-clause-is : goal.impl-Guess-longest-returns-then-tag-tag-clause-is-goal
+impl-Guess-longest-returns-then-tag-tag-clause-is it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let left = it.left.result in
+    let one : it.loop-left.left ≡ suc left = omega only (it.left.is, it.loop-left-test.is) in
+    let is = entry-is {entries = entries} places left it.deref.ensures.value it.element-places.is it.element-value.is in
+    let own = is-own entries places left it.element-places.is is ∙ grind only it.if-tag-tag.is in
+    sym (it.loop-left.invariant.1 ∙ ap (longest entries places) one ∙ longest-found entries places left own)
+
+pub impl-Guess-longest-loop-left-preserved : goal.impl-Guess-longest-loop-left-preserved-goal
+impl-Guess-longest-loop-left-preserved it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let left = it.left.result in
+    let one : it.loop-left.left ≡ suc left = omega only (it.left.is, it.loop-left-test.is) in
+    let is = entry-is {entries = entries} places left it.deref.ensures.value it.element-places.is it.element-value.is in
+    let own = is-own entries places left it.element-places.is is ∙ grind only it.if-tag-tag.is in
+    (omega only (one, it.loop-left.invariant.0),
+      it.loop-left.invariant.1 ∙ ap (longest entries places) one ∙ longest-less entries places left own)
+
+pub impl-Guess-unused-in_bounds-value : goal.impl-Guess-unused-in_bounds-value-goal
+impl-Guess-unused-in_bounds-value it =
+    in-range it.args.places.now it.loop-table.table it.requires.0.0 it.requires.1 it.deref.ensures.value
+      it.element-places.is
+
+pub impl-Guess-unused-returns-then-used-eq0-clause-is : goal.impl-Guess-unused-returns-then-used-eq0-clause-is-goal
+impl-Guess-unused-returns-then-used-eq0-clause-is it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let table = it.loop-table.table in
+    let one : length places - table ≡ suc (length places - suc table) =
+        omega only (it.loop-table-test.is, it.len.ensures.value) in
+    let is = entry-is {entries = entries} places table it.deref.ensures.value it.element-places.is it.element-value.is in
+    let used = ap (λ (e : Entry). e.used) is ∙ it.if-used-eq0.is in
+    sym (it.loop-table.invariant.2 ∙ ap (first_unused entries places table) one
+      ∙ unused-found entries places table (length places - suc table) used)
+
+pub impl-Guess-unused-loop-table-preserved : goal.impl-Guess-unused-loop-table-preserved-goal
+impl-Guess-unused-loop-table-preserved it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let table = it.loop-table.table in
+    let next : suc table ≡ it.table.result = omega only it.table.is in
+    let one : length places - table ≡ suc (length places - suc table) =
+        omega only (it.loop-table-test.is, it.len.ensures.value) in
+    let is = entry-is {entries = entries} places table it.deref.ensures.value it.element-places.is it.element-value.is in
+    let used = ap (λ (e : Entry). eqb e.used 0) is ∙ grind only it.if-used-eq0.is in
+    (omega only (next, it.loop-table.invariant.0), omega only (next, it.loop-table-test.is, it.len.ensures.value),
+      it.loop-table.invariant.2 ∙ ap (first_unused entries places table) one
+        ∙ unused-less entries places table (length places - suc table) used
+        ∙ ap (λ t. first_unused entries places t (length places - t)) next)
+
+pub impl-Guess-empty-in_bounds-value : goal.impl-Guess-empty-in_bounds-value-goal
+impl-Guess-empty-in_bounds-value it =
+    in-range it.args.places.now it.loop-table.table it.requires.0.0 it.requires.1 it.deref.ensures.value
+      it.element-places.is
+
+pub impl-Guess-empty-returns-then-tag-eq0-clause-is : goal.impl-Guess-empty-returns-then-tag-eq0-clause-is-goal
+impl-Guess-empty-returns-then-tag-eq0-clause-is it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let table = it.loop-table.table in
+    let one : length places - table ≡ suc (length places - suc table) =
+        omega only (it.loop-table-test.is, it.len.ensures.value) in
+    let is = entry-is {entries = entries} places table it.deref.ensures.value it.element-places.is it.element-value.is in
+    let tag = ap (λ (e : Entry). e.tag) is ∙ it.if-tag-eq0.is in
+    sym (it.loop-table.invariant ∙ ap (first_empty entries places table) one
+      ∙ empty-found entries places table (length places - suc table) tag)
+
+pub impl-Guess-empty-loop-table-preserved : goal.impl-Guess-empty-loop-table-preserved-goal
+impl-Guess-empty-loop-table-preserved it =
+    let entries = it.args.self.now.entries in
+    let places = it.args.places.now in
+    let table = it.loop-table.table in
+    let next : suc table ≡ it.table.result = omega only it.table.is in
+    let one : length places - table ≡ suc (length places - suc table) =
+        omega only (it.loop-table-test.is, it.len.ensures.value) in
+    let is = entry-is {entries = entries} places table it.deref.ensures.value it.element-places.is it.element-value.is in
+    let tag = ap (λ (e : Entry). eqb e.tag 0) is ∙ grind only it.if-tag-eq0.is in
+    it.loop-table.invariant ∙ ap (first_empty entries places table) one
+      ∙ empty-less entries places table (length places - suc table) tag
+      ∙ ap (λ t. first_empty entries places t (length places - t)) next
+
+-- ## The entry that counts
+
+pub impl-Guess-best-in_bounds-value : goal.impl-Guess-best-in_bounds-value-goal
+impl-Guess-best-in_bounds-value it =
+    in-range it.args.places.now it.in-Some.field-0 it.requires.0.0 it.requires.1 it.deref-long.ensures.value
+      it.element-places.is
+
+pub impl-Guess-best-in_bounds-value-2 : goal.impl-Guess-best-in_bounds-value-2-goal
+impl-Guess-best-in_bounds-value-2 it =
+    in-range it.args.places.now it.in-Some-longest.field-0 it.requires.0.0 it.requires.1 it.deref-short.ensures.value
+      it.element-places-2.is
+
+pub impl-Guess-best-returns-then-is_weak-clause-is : goal.impl-Guess-best-returns-then-is_weak-clause-is-goal
+impl-Guess-best-returns-then-is_weak-clause-is it =
+    let entries = it.args.self.now.entries in
+    let trust = it.args.self.now.trust in
+    let places = it.args.places.now in
+    let table = it.in-Some.field-0 in
+    let below = it.in-Some-longest.field-0 in
+    let some : longest entries places (length places) ≡ Some table =
+        ap (longest entries places) (sym it.len.ensures.value) ∙ sym it.longest-table.ensures.is ∙ it.in-Some.is in
+    let second : longest entries places table ≡ Some below = sym it.longest.ensures.is ∙ it.in-Some-longest.is in
+    let long = entry-is {entries = entries} places table it.deref-long.ensures.value it.element-places.is it.element-value.is in
+    let short =
+        entry-is {entries = entries} places below it.deref-short.ensures.value it.element-places-2.is it.element-value-2.is in
+    let weak : is_weak (entry_at entries places table) (entry_at entries places below) trust ≡ true =
+        ap (λ e. is_weak e (entry_at entries places below) trust) long
+          ∙ ap (λ e. is_weak it.element-value.value e trust) short ∙ sym it.is_weak.ensures.value
+          ∙ it.if-is_weak.is in
+    sym (best-long entries trust places table some
+      ∙ ap (λ o. Some o) (better-weak entries trust places table below true second weak)
+      ∙ ap (λ e. Some (below, e)) short)
+
+pub impl-Guess-best-returns-clause-is : goal.impl-Guess-best-returns-clause-is-goal
+impl-Guess-best-returns-clause-is it =
+    let entries = it.args.self.now.entries in
+    let trust = it.args.self.now.trust in
+    let places = it.args.places.now in
+    let table = it.in-Some.field-0 in
+    let some : longest entries places (length places) ≡ Some table =
+        ap (longest entries places) (sym it.len.ensures.value) ∙ sym it.longest-table.ensures.is ∙ it.in-Some.is in
+    let long = entry-is {entries = entries} places table it.deref-long.ensures.value it.element-places.is it.element-value.is in
+    let one = best-long entries trust places table some in
+    let last = ap (λ e. Some (table, e)) long in
+    elim it.after-match-longest-2.branch [
+      | inl way ↦
+          let below = way.in-Some-longest.field-0 in
+          let second : longest entries places table ≡ Some below =
+              sym it.longest.ensures.is ∙ way.in-Some-longest.is in
+          let short =
+              entry-is {entries = entries} places below way.deref-short.ensures.value way.element-places-2.is
+                way.element-value-2.is in
+          let weak : is_weak (entry_at entries places table) (entry_at entries places below) trust ≡ false =
+              ap (λ e. is_weak e (entry_at entries places below) trust) long
+                ∙ ap (λ e. is_weak it.element-value.value e trust) short ∙ sym way.is_weak.ensures.value
+                ∙ way.if-is_weak.is in
+          sym (one ∙ ap (λ o. Some o) (better-weak entries trust places table below false second weak) ∙ last)
+      | inr way ↦
+          sym (one
+            ∙ ap (λ o. Some o)
+                (better-one entries trust places table (sym it.longest.ensures.is ∙ way.in-None-longest.is))
+            ∙ last)
+    ]
+
+-- ## New entries
+
+pub impl-Guess-add-in_bounds-value : goal.impl-Guess-add-in_bounds-value-goal
+impl-Guess-add-in_bounds-value it =
+    let places = it.args.places.now in
+    let old = it.args.self.old.entries in
+    let table = it.loop-table.table in
+    let size : length it.loop-table.self-entries ≡ 262144 =
+        ap length it.loop-table.invariant.2 ∙ length-less old places it.args.start (table - it.args.start)
+          ∙ it.requires.0.0 in
+    subst (λ a. a < length it.deref-entry.result.now) (sym it.at.is)
+      (in-range places table size it.requires.1 it.deref-entry.ensures.value it.element-places.is)
+
+pub impl-Guess-add-in_bounds-value-2 : goal.impl-Guess-add-in_bounds-value-2-goal
+impl-Guess-add-in_bounds-value-2 it =
+    let places = it.args.places.now in
+    let old = it.args.self.old.entries in
+    let table = it.loop-table.table in
+    let size : length it.loop-table.self-entries ≡ 262144 =
+        ap length it.loop-table.invariant.2 ∙ length-less old places it.args.start (table - it.args.start)
+          ∙ it.requires.0.0 in
+    subst (λ a. a < length it.deref_mut.result.old) (sym it.at.is)
+      (in-range places table size it.requires.1 it.deref_mut.ensures.before it.element-places.is)
+
+pub impl-Guess-add-loop-table-preserved : goal.impl-Guess-add-loop-table-preserved-goal
+impl-Guess-add-loop-table-preserved it =
+    let places = it.args.places.now in
+    let entries = it.args.self.old.entries in
+    let start = it.args.start in
+    let table = it.loop-table.table in
+    let old = it.loop-table.self-entries in
+    let next : suc table ≡ it.table.result = omega only it.table.is in
+    let place = place-found places table it.element-places.is in
+    let at : it.at.result ≡ (get_or places table nowhere).at = it.at.is ∙ ap (λ (p : Place). p.at) (sym place) in
+    let entry : entry_at old places table ≡ it.element-value.value =
+        entry-is {entries = old} places table it.deref-entry.ensures.value it.element-places.is
+          (ap (get_elem? it.deref-entry.result.now) (sym it.at.is) ∙ it.element-value.is) in
+    let used : it.if-used.value ≡ it.element-value.value.used - 1 = elim it.if-used.branch [
+      | inl way ↦ way.value-is
+      | inr way ↦ omega only (way.value-is, way.if-used.is)
+    ] in
+    (omega only (next, it.loop-table.invariant.0), omega only (next, it.loop-table-test.is, it.len.ensures.value),
+      sym it.deref_mut.ensures.after ∙ it.end-value
+        ∙ ap (λ l. set l it.at.result
+            (record {
+              token = it.element-value.value.token;
+              tag = it.element-value.value.tag;
+              sure = it.element-value.value.sure;
+              used = it.if-used.value;
+            })) it.deref_mut.ensures.before
+        ∙ less-next entries places start table old it.at.result it.element-value.value it.if-used.value
+            it.loop-table.invariant.0 it.loop-table.invariant.2 at entry used
+        ∙ ap (λ t. less_from entries places start (t - start)) next)
+
+pub impl-Guess-add-returns-else-unused-clause-right : goal.impl-Guess-add-returns-else-unused-clause-right-goal
+impl-Guess-add-returns-else-unused-clause-right it =
+    let places = it.args.places.now in
+    let old = it.args.self.old.entries in
+    let start = it.args.start in
+    let done = it.loop-table.table - start in
+    let same = sym it.loop-table.invariant.2 in
+    subst Right (sym it.end-self)
+      (ap length it.loop-table.invariant.2 ∙ length-less old places start done ∙ it.requires.0.0,
+        subst All_right same (right-less old places start done it.requires.0.1), it.requires.0.2, it.requires.0.3)
+
+pub impl-Guess-add-in_bounds-value-3 : goal.impl-Guess-add-in_bounds-value-3-goal
+impl-Guess-add-in_bounds-value-3 it =
+    in-range it.args.places.now it.in-Some.field-0 it.requires.0.0 it.requires.1 it.deref_mut-2.ensures.before
+      it.element-places.is
+
+pub impl-Guess-add-in_bounds-value-4 : goal.impl-Guess-add-in_bounds-value-4-goal
+impl-Guess-add-in_bounds-value-4 it =
+    let places = it.args.places.now in
+    let entries = it.args.self.old.entries in
+    let first = it.in-Some.field-0 in
+    let token = it.args.token in
+    let one =
+        put-done entries places first token it.element-places.is it.deref_mut-2.ensures.before
+          it.deref_mut-2.ensures.after it.end-value in
+    let size = ap length one ∙ length-put entries places first token ∙ it.requires.0.0 in
+    in-range places it.in-Some-second.field-0 size it.requires.1 it.deref_mut-in-Some.ensures.before
+      it.element-places-2.is
+
+pub impl-Guess-add-returns-clause-is : goal.impl-Guess-add-returns-clause-is-goal
+impl-Guess-add-returns-clause-is it =
+    let places = it.args.places.now in
+    let old = it.args.self.old in
+    let first = it.in-Some.field-0 in
+    let token = it.args.token in
+    let one =
+        put-done old.entries places first token it.element-places.is it.deref_mut-2.ensures.before
+          it.deref_mut-2.ensures.after it.end-value in
+    let start : it.if-first-lt1.value ≡ second_start first = elim it.if-first-lt1.branch [
+      | inl way ↦ second-at first it.if-first-lt1.value (inl (way.if-first-lt1.is, way.value-is))
+      | inr way ↦ second-at first it.if-first-lt1.value (inr (way.if-first-lt1.is, way.value-is))
+    ] in
+    let last : it.after-match-second.self-entries
+        ≡ put_second (put old.entries places first token) places token it.empty-second.result =
+        elim it.after-match-second.branch [
+          | inl way ↦
+              let table = way.in-Some-second.field-0 in
+              way.self-entries-is
+                ∙ put-done (put old.entries places first token) places table token way.element-places-2.is
+                    (way.deref_mut-in-Some.ensures.before ∙ one) way.deref_mut-in-Some.ensures.after way.end-value-2
+                ∙ ap (put_second (put old.entries places first token) places token) (sym way.in-Some-second.is)
+          | inr way ↦
+              way.self-entries-is ∙ one
+                ∙ ap (put_second (put old.entries places first token) places token) (sym way.in-None-second.is)
+        ] in
+    add-done old it.args.self.new places it.args.start token first it.if-first-lt1.value it.empty-second.result
+      (sym it.unused-first.ensures.is ∙ it.in-Some.is) start it.empty-second.ensures.is last it.end-self
+
+pub impl-Guess-add-returns-clause-right : goal.impl-Guess-add-returns-clause-right-goal
+impl-Guess-add-returns-clause-right it =
+    subst Right (sym (impl-Guess-add-returns-clause-is it))
+      (right-add it.args.self.old it.args.places.now it.args.start it.args.token it.requires.0)
+
+-- ## What an entry learns
+
+pub impl-Guess-compare-in_bounds-value : goal.impl-Guess-compare-in_bounds-value-goal
+impl-Guess-compare-in_bounds-value it =
+    in-range it.args.places.now it.args.table it.requires.0.0 it.requires.1 it.deref-long.ensures.value
+      it.element-places.is
+
+pub impl-Guess-compare-in_bounds-value-2 : goal.impl-Guess-compare-in_bounds-value-2-goal
+impl-Guess-compare-in_bounds-value-2 it =
+    in-range it.args.places.now it.args.below it.requires.0.0 it.requires.1 it.deref-short.ensures.value
+      it.element-places-2.is
+
+pub impl-Guess-compare-in_bounds-value-3 : goal.impl-Guess-compare-in_bounds-value-3-goal
+impl-Guess-compare-in_bounds-value-3 it =
+    in-range it.args.places.now it.args.below it.requires.0.0 it.requires.1 it.deref_mut.ensures.before
+      it.element-places-2.is
+
+pub impl-Guess-compare-returns-clause-says : goal.impl-Guess-compare-returns-clause-says-goal
+impl-Guess-compare-returns-clause-says it =
+    let short =
+        entry-is {entries = it.args.self.old.entries} it.args.places.now it.args.below it.deref-short.ensures.value
+          it.element-places-2.is it.element-value-2.is in
+    it.right.is ∙ ap (λ (e : Entry). eqb e.token it.args.token) (sym short)
+
+pub impl-Guess-compare-returns-clause-is : goal.impl-Guess-compare-returns-clause-is-goal
+impl-Guess-compare-returns-clause-is it =
+    let old = it.args.self.old in
+    let entries = old.entries in
+    let places = it.args.places.now in
+    let table = it.args.table in
+    let below = it.args.below in
+    let token = it.args.token in
+    let long = it.element-value.value in
+    let short = it.element-value-2.value in
+    let at = it.element-places-2.value.at in
+    let long-is =
+        entry-is {entries = entries} places table it.deref-long.ensures.value it.element-places.is
+          it.element-value.is in
+    let short-is =
+        entry-is {entries = entries} places below it.deref-short.ensures.value it.element-places-2.is
+          it.element-value-2.is in
+    let With : List Entry → ℕ → List Entry =
+        λ list sure.
+          set list at (record { token = short.token; tag = short.tag; sure = sure; used = short.used; }) in
+    let entries-is =
+        told-done entries old.trust places table below token it.is_weak.result long short it.if-is_weak.self-entries
+          it.element-places-2.is long-is short-is it.is_weak.ensures.value
+          (elim it.if-is_weak.branch [
+            | inl way ↦
+                inl (way.if-is_weak.is,
+                  way.self-entries-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                    ∙ ap (λ l. With l way.told.result) way.deref_mut.ensures.before
+                    ∙ ap (With entries) (way.told.ensures.is ∙ ap (told short.sure) it.right.is))
+            | inr way ↦ inr (way.if-is_weak.is, way.self-entries-is)
+          ]) in
+    let trust-is =
+        it.trusted-trust.ensures.is ∙ ap (λ e. trusted old.trust e short token) (sym long-is)
+          ∙ ap (λ e. trusted old.trust (entry_at entries places table) e token) (sym short-is) in
+    it.end-self ∙ ap (λ l. made l it.trusted-trust.result old.next) entries-is
+      ∙ ap (λ t. made (told_short entries old.trust places table below token) t old.next) trust-is
+
+pub impl-Guess-compare-returns-clause-right : goal.impl-Guess-compare-returns-clause-right-goal
+impl-Guess-compare-returns-clause-right it =
+    subst Right (sym (impl-Guess-compare-returns-clause-is it))
+      (right-compared it.args.self.old it.args.places.now it.args.table it.args.below it.args.token it.requires.0)
+
+pub impl-Guess-correct-in_bounds-value : goal.impl-Guess-correct-in_bounds-value-goal
+impl-Guess-correct-in_bounds-value it =
+    subst (λ a. a < length it.deref-long.result.now) (sym it.at.is)
+      (in-range it.args.places.now it.args.table it.requires.0.0 it.requires.1 it.deref-long.ensures.value
+        it.element-places.is)
+
+pub impl-Guess-correct-changed-deref_mut-requires : goal.impl-Guess-correct-changed-deref_mut-requires-goal
+impl-Guess-correct-changed-deref_mut-requires it =
+    let entries = it.args.self.old.entries in
+    let places = it.args.places.now in
+    let long =
+        entry-is {entries = entries} places it.args.table it.deref-long.ensures.value it.element-places.is
+          (ap (get_elem? it.deref-long.result.now) (sym it.at.is) ∙ it.element-value.is) in
+    subst (λ (e : Entry). (e.sure ≤ 7) × (e.used ≤ 3)) long
+      (right-at entries (get_or places it.args.table nowhere).at it.requires.0.1)
+
+pub impl-Guess-correct-in_bounds-value-2 : goal.impl-Guess-correct-in_bounds-value-2-goal
+impl-Guess-correct-in_bounds-value-2 it =
+    let middle : Right it.after-match-longest.self = elim it.after-match-longest.branch [
+      | inl way ↦ subst Right (sym way.self-is) way.compare-shorter.ensures.right
+      | inr way ↦ subst Right (sym way.self-is) it.requires.0
+    ] in
+    subst (λ a. a < length it.deref_mut.result.old) (sym it.at.is)
+      (in-range it.args.places.now it.args.table middle.0 it.requires.1 it.deref_mut.ensures.before
+        it.element-places.is)
+
+pub impl-Guess-correct-returns-clause-right : goal.impl-Guess-correct-returns-clause-right-goal
+impl-Guess-correct-returns-clause-right it =
+    let before = it.after-match-longest.self in
+    let at = it.at.result in
+    let entry = it.changed-deref_mut.result in
+    let middle : Right before = elim it.after-match-longest.branch [
+      | inl way ↦ subst Right (sym way.self-is) way.compare-shorter.ensures.right
+      | inr way ↦ subst Right (sym way.self-is) it.requires.0
+    ] in
+    let entries-is =
+        sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ l. set l at entry) it.deref_mut.ensures.before in
+    subst Right (sym (it.end-self ∙ ap (λ l. made l before.trust before.next) entries-is))
+      (length-set before.entries at entry ∙ middle.0,
+        right-set before.entries at entry middle.1 it.changed-deref_mut.ensures.few.0
+          it.changed-deref_mut.ensures.few.1, middle.2, middle.3)
+
+pub impl-Guess-correct-returns-clause-is : goal.impl-Guess-correct-returns-clause-is-goal
+impl-Guess-correct-returns-clause-is it =
+    let old = it.args.self.old in
+    let places = it.args.places.now in
+    let table = it.args.table in
+    let token = it.args.token in
+    let before = it.after-match-longest.self in
+    let shorter = it.after-match-longest.shorter in
+    let entry = it.changed-deref_mut.result in
+    let known = entry_at old.entries places table in
+    let long =
+        entry-is {entries = old.entries} places table it.deref-long.ensures.value it.element-places.is
+          (ap (get_elem? it.deref-long.result.now) (sym it.at.is) ∙ it.element-value.is) in
+    let at-is : it.at.result ≡ (get_or places table nowhere).at =
+        it.at.is ∙ ap (λ (p : Place). p.at) (sym (place-found places table it.element-places.is)) in
+    let entry-is : entry ≡ changed known token shorter =
+        it.changed-deref_mut.ensures.is ∙ ap (λ e. changed e token shorter) (sym long) in
+    let entries-is : it.borrow-deref_mut.new
+        ≡ set before.entries (get_or places table nowhere).at (changed known token shorter) =
+        sym it.deref_mut.ensures.after ∙ it.end-value
+          ∙ ap (λ l. set l it.at.result entry) it.deref_mut.ensures.before
+          ∙ ap (λ a. set before.entries a entry) at-is
+          ∙ ap (set before.entries (get_or places table nowhere).at) entry-is in
+    let now-is : it.args.self.new ≡ corrected before places table token known shorter =
+        it.end-self ∙ ap (λ l. made l before.trust before.next) entries-is in
+    elim it.after-match-longest.branch [
+      | inl way ↦
+          let below = way.in-Some.field-0 in
+          let some = sym it.longest.ensures.is ∙ way.in-Some.is in
+          now-is
+            ∙ ap (λ g. corrected g places table token known shorter)
+                (way.self-is ∙ way.compare-shorter.ensures.is)
+            ∙ ap (corrected (compared old places table below token) places table token known)
+                (way.shorter-is ∙ way.compare-shorter.ensures.says)
+            ∙ ap (taught_long old places table token) (sym some)
+      | inr way ↦
+          let none = sym it.longest.ensures.is ∙ way.in-None.is in
+          now-is ∙ ap (λ g. corrected g places table token known shorter) way.self-is
+            ∙ ap (corrected old places table token known) way.shorter-is
+            ∙ ap (taught_long old places table token) (sym none)
+    ]
+
+pub impl-Guess-teach-returns-clause-is : goal.impl-Guess-teach-returns-clause-is-goal
+impl-Guess-teach-returns-clause-is it =
+    let old = it.args.self.old in
+    let now = it.args.self.new in
+    let text = it.args.text.now in
+    let places = it.as_slice-places.result.now in
+    let token = it.element-text.value in
+    let known = it.after-match-best.known in
+    let before = it.after-match-longest.self in
+    let places-are : places ≡ places_of text it.args.at =
+        it.as_slice-places.ensures.value ∙ it.places-places.ensures.value in
+    let token-is : token ≡ get_or text it.args.at 0 = sym (or-found text it.args.at it.element-text.is) in
+    let known-is : known ≡ says token (best old.entries old.trust places) = elim it.after-match-best.branch [
+      | inl way ↦
+          way.known-is ∙ way.known.is ∙ ap (says token) (sym (sym it.best.ensures.is ∙ way.in-Some.is))
+      | inr way ↦ way.known-is ∙ ap (says token) (sym (sym it.best.ensures.is ∙ way.in-None.is))
+    ] in
+    let long-is : longest old.entries places (length places) ≡ it.longest.result =
+        ap (longest old.entries places) (sym it.len.ensures.value) ∙ sym it.longest.ensures.is in
+    let done : now ≡ taught old places token = elim it.after-match-longest.branch [
+      | inl way ↦
+          let table = way.in-Some-longest.field-0 in
+          let start : it.after-match-longest.start ≡ suc table =
+              way.start-is ∙ way.start.is ∙ omega only in
+          taught-some old before now places table token known known-is (long-is ∙ way.in-Some-longest.is)
+            (way.self-is ∙ way.correct.ensures.is)
+            (elim it.if-not-known.branch [
+              | inl by ↦
+                  inr (by.if-not-known.is, by.add.ensures.is ∙ ap (λ s. add before places s token) start)
+              | inr by ↦ inl (by.if-not-known.is, by.end-self)
+            ])
+      | inr way ↦
+          taught-none old now places token known known-is (long-is ∙ way.in-None-longest.is)
+            (elim it.if-not-known.branch [
+              | inl by ↦
+                  inr (by.if-not-known.is,
+                    by.add.ensures.is ∙ ap (λ s. add before places s token) way.start-is
+                      ∙ ap (λ g. add g places 0 token) way.self-is)
+              | inr by ↦ inl (by.if-not-known.is, by.end-self ∙ way.self-is)
+            ])
+    ] in
+    done ∙ ap (λ p. taught old p token) places-are ∙ ap (taught old (places_of text it.args.at)) token-is
+
+-- ## Entries grow old
+
+pub impl-Guess-age-loop-left-preserved : goal.impl-Guess-age-loop-left-preserved-goal
+impl-Guess-age-loop-left-preserved it =
+    let trust = it.args.self.old.trust in
+    let entries = it.loop-left.self-entries in
+    let at = it.loop-left.self-next in
+    let guess = made entries trust at in
+    let entry = it.element-value.value in
+    let left = it.left.result in
+    let one : it.loop-left.left ≡ suc left = omega only (it.left.is, it.loop-left-test.is) in
+    let found : get_or entries at empty ≡ entry =
+        entry-found entries at
+          (ap (λ l. get_elem? l at) (sym it.deref-entry.ensures.value) ∙ it.element-value.is) in
+    let entries-is : it.borrow-deref_mut.new ≡ set entries at (older (get_or entries at empty)) =
+        sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ l. set l at (older entry)) it.deref_mut.ensures.before
+          ∙ ap (λ e. set entries at (older e)) (sym found) in
+    let next-is : it.if-next-lt262144.value ≡ cond (ltb (at + 1) 262144) (at + 1) 0 =
+        elim it.if-next-lt262144.branch [
+          | inl way ↦ grind only (way.value-is, way.if-next-lt262144.is)
+          | inr way ↦ grind only (way.value-is, way.if-next-lt262144.is)
+        ] in
+    let now-is : made it.borrow-deref_mut.new trust it.if-next-lt262144.value ≡ one_aged guess =
+        ap (λ l. made l trust it.if-next-lt262144.value) entries-is
+          ∙ ap (made (set entries at (older (get_or entries at empty))) trust) next-is in
+    (omega only (one, it.loop-left.invariant.0),
+      ap (λ g. aged g left) now-is ∙ ap (aged guess) (sym one) ∙ it.loop-left.invariant.1,
+      subst Right (sym now-is) (right-aged guess it.loop-left.invariant.2))
+
+pub impl-Guess-learn-loop-at-preserved : goal.impl-Guess-learn-loop-at-preserved-goal
+impl-Guess-learn-loop-at-preserved it =
+    let text = it.args.text.now in
+    let at = it.loop-at.at in
+    let next : it.at.result ≡ suc at = omega only it.at.is in
+    let inside : at < length text = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    (ap (λ a. learned it.borrow-age.new text a (length text - a)) next
+        ∙ ap (λ g. learned g text (suc at) (length text - suc at))
+            (it.age.ensures.is ∙ ap (λ g. aged g 4) it.teach.ensures.is)
+        ∙ sym (learned-next it.loop-at.self text at inside) ∙ it.loop-at.invariant.0, it.age.ensures.right)
+
+-- ## Drafts
+
+pub impl-Guess-drafts-loop-at-preserved : goal.impl-Guess-drafts-loop-at-preserved-goal
+impl-Guess-drafts-loop-at-preserved it =
+    let text = it.args.text.now in
+    let at = it.loop-at.at in
+    let before = it.loop-at.recent in
+    let token = it.element-text.value in
+    let next : it.at.result ≡ suc at = omega only it.at.is in
+    (omega only (next, it.loop-at-test.is, it.len-2.ensures.value),
+      ap (λ l. l ++ drop it.at.result text) it.push.ensures.value
+        ∙ ap (λ a. (before ++ [ token ]) ++ drop a text) next
+        ∙ append_assoc before [ token ] (drop (suc at) text)
+        ∙ ap (λ l. before ++ l) (sym (drop-found text at it.element-text.is)) ∙ it.loop-at.invariant.1)
+
+pub impl-Guess-drafts-loop-drafts-preserved : goal.impl-Guess-drafts-loop-drafts-preserved-goal
+impl-Guess-drafts-loop-drafts-preserved it =
+    let guess = it.args.self.now in
+    let old = it.loop-drafts.drafts in
+    let before = it.loop-drafts.recent in
+    let token = it.in-Some.field-0 in
+    let end = it.if-most-lt8.end in
+    let some : next guess before ≡ Some token =
+        ap (next guess) (sym it.as_slice.ensures.value) ∙ sym it.next-token.ensures.value ∙ it.in-Some.is in
+    let more : length it.borrow-push-3.new ≡ suc (length old) =
+        ap length it.push-3.ensures.value ∙ length-more old token in
+    let few : length old < end = omega only (it.loop-drafts-test.is, it.len-3.ensures.value) in
+    let one : suc (end - suc (length old)) ≡ end - length old = omega only few in
+    (omega only (more, few),
+      ap (λ l. l ++ chain guess it.borrow-push-2.new (end - length it.borrow-push-3.new)) it.push-3.ensures.value
+        ∙ ap (λ r. (old ++ [ token ]) ++ chain guess r (end - length it.borrow-push-3.new)) it.push-2.ensures.value
+        ∙ ap (λ n. (old ++ [ token ]) ++ chain guess (before ++ [ token ]) (end - n)) more
+        ∙ sym (chain-more guess old before (end - suc (length old)) some)
+        ∙ ap (λ n. old ++ chain guess before n) one ∙ it.loop-drafts.invariant.1)
+
+pub impl-Guess-drafts-returns-clause-is : goal.impl-Guess-drafts-returns-clause-is-goal
+impl-Guess-drafts-returns-clause-is it =
+    let guess = it.args.self.now in
+    let text = it.args.text.now in
+    let list = it.loop-drafts.drafts in
+    let before = it.loop-drafts.recent in
+    let end = it.if-most-lt8.end in
+    let end-is : end ≡ cond (ltb it.args.most 8) it.args.most 8 = elim it.if-most-lt8.branch [
+      | inl way ↦ grind only (way.end-is, way.if-most-lt8.is)
+      | inr way ↦ grind only (way.end-is, way.if-most-lt8.is)
+    ] in
+    let over : list ++ chain guess before (end - length list) ≡ list = elim it.after-loop-drafts.branch [
+      | inl way ↦
+          chain-ends guess list before (end - length list)
+            (ap (next guess) (sym way.as_slice.ensures.value) ∙ sym way.next-token.ensures.value ∙ way.in-None.is)
+      | inr way ↦
+          let none : end - length list ≡ 0 = omega only (way.loop-drafts-test.is, it.len-3.ensures.value) in
+          ap (λ n. list ++ chain guess before n) none ∙ append-nil list
+    ] in
+    let list-is : list ≡ chain guess (recent text) (cond (ltb it.args.most 8) it.args.most 8) =
+        sym over ∙ it.loop-drafts.invariant.1 ∙ ap (chain guess (recent text)) end-is in
+    let enough : it.if-len-lt4.value ≡ at_least list = elim it.if-len-lt4.branch [
+      | inl way ↦
+          let on : ltb (length list) 4 ≡ true = grind only (way.if-len-lt4.is, it.len-4.ensures.value) in
+          way.value-is ∙ way.new.ensures.value ∙ ap (λ b. cond b [] list) (sym on)
+      | inr way ↦
+          let off : ltb (length list) 4 ≡ false = grind only (way.if-len-lt4.is, it.len-4.ensures.value) in
+          way.value-is ∙ ap (λ b. cond b [] list) (sym off)
+    ] in
+    enough ∙ ap at_least list-is

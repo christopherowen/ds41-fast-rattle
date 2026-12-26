@@ -1,0 +1,235 @@
+//! What a pass checks of a slot that writes alone: how many of the drafter's tokens, and which token beside them.
+//!
+//! `tree` and `branch` choose by numbers only. Here a choice gets its tokens. What follows a second token may have to be
+//! asked first: then there is a `Question`, and a choice that is as good as any without the answer.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use branch::{Branch, Drafted, Plan};
+use misses::Guess;
+use routes::Routes;
+use std::vec::Vec;
+use tree::greedy;
+
+ghost { from Rattle.branch.specs use Right as Right_drafts, nothing, read_drafts };
+ghost { from Rattle.misses.specs use Each_within };
+ghost { from Rattle.routes.specs use Right as Known };
+ghost {
+    from Rattle.limbs.specs use
+        Behind, Choice_fits, Question_fits, Real_side, Right_question, answered, choice_of, drawn_of, ended,
+        learned_rows, plain_of, side_of, token_of
+};
+ghost { from native.List use drop, get_or, length, take };
+
+/// The experts of a row.
+const EACH: usize = 24;
+
+/// Another token in the place of a draft, and what may follow it.
+#[derive(Drop)]
+pub struct Side {
+    /// So many drafts are before it.
+    pub before: u32,
+    pub token: u32,
+    pub after: Vec<u32>,
+}
+
+/// What a pass checks.
+#[derive(Drop)]
+pub struct Choice {
+    /// So many of the drafter's tokens.
+    pub count: u32,
+    pub side: Option<Side>,
+    /// What the pass takes in microseconds.
+    pub time: u32,
+    /// The tokens that it brings on average, in parts of 2^30.
+    pub hoped: u64,
+}
+
+/// What a choice depends on beside the drafts.
+#[derive(Clone, Copy)]
+pub struct Terms {
+    /// There may be a branch.
+    pub free: bool,
+    /// What a microsecond is worth, from `earns`.
+    pub worth: u32,
+    /// The time that the length of the text adds.
+    pub extra: u32,
+    /// No other request runs or waits.
+    pub lonely: bool,
+    /// There was a pass with eight drafts.
+    pub tested: bool,
+}
+
+/// It is worth to know which `wanted` tokens would follow `token`, if it came after `before` drafts.
+#[derive(Drop)]
+pub struct Question {
+    pub before: u32,
+    pub token: u32,
+    pub wanted: u32,
+    guesses: Vec<Guess>,
+    drafted: Drafted,
+    best: Plan,
+    terms: Terms,
+}
+
+/// The first `count` of these, or all if there are fewer.
+#[total]
+fn first_of<T>(all: &[T], count: usize) -> &[T]
+    ensures { result.now ≡ take count all.now }
+{
+    if count <= all.len() { all.split_at(count).0 } else { all }
+}
+
+#[total]
+fn copied(all: &[u32]) -> Vec<u32>
+    ensures { result ≡ all.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(all);
+    copy
+}
+
+/// The second or the third token of a place, if there is one.
+#[total]
+fn token_at(guesses: &[Guess], at: u32, third: bool) -> Option<u32>
+    ensures { result ≡ token_of (get_or guesses.now at nothing) third }
+{
+    if guesses.len() <= at as usize {
+        return None;
+    }
+    let guess = guesses[at as usize];
+    if third { guess.third } else { guess.second }
+}
+
+/// The tokens of a branch. `tokens` are those that follow the second token that was asked for.
+#[total]
+fn side_of(guesses: &[Guess], branch: Branch, tokens: &[u32]) -> Option<Side>
+    ensures { result ≡ side_of guesses.now tokens.now (Some branch) }
+{
+    let Some(token) = token_at(guesses, branch.before, branch.third) else {
+        return None;
+    };
+    Some(Side { before: branch.before, token, after: copied(first_of(tokens, branch.after as usize)) })
+}
+
+#[total]
+fn choice_of(guesses: &[Guess], plan: Plan, tokens: &[u32]) -> Choice
+    ensures { result ≡ choice_of guesses.now tokens.now plan }
+{
+    let side = if let Some(branch) = plan.tree.branch { side_of(guesses, branch, tokens) } else { None };
+    Choice { count: plan.tree.depth, side, time: plan.time, hoped: plan.tokens }
+}
+
+/// The plan, or eight drafts if they bring more. Only a slot whose request is the only one has eight.
+#[total]
+fn ended(drafted: &Drafted, terms: Terms, plan: Plan) -> Plan
+    requires {
+        Right_drafts drafted.now × plan.tokens ≤ 8589934592 × plan.time ≤ 2000000 × terms.extra ≤ 1000000
+    }
+    ensures { result ≡ ended drafted.now terms plan }
+{
+    if terms.lonely { drafted.or_eight(terms.extra, terms.tested, plan) } else { plan }
+}
+
+/// The choice for a slot whose tokens are the likeliest ones. The lists are those of `tree::greedy`.
+#[total]
+pub fn plain(token: &[u32], sure: &[u32], seen: &[u32], other: &[u32], terms: Terms) -> Choice
+    requires {
+        length token.now ≤ 8 × (length sure.now ≡ length token.now) × (length seen.now ≡ length token.now)
+            × (length other.now ≡ 4 * length token.now) × terms.worth ≤ 268435456 × terms.extra ≤ 1000000
+    }
+    ensures is { result ≡ plain_of token.now sure.now seen.now other.now terms }
+    ensures few { result.count ≤ length token.now }
+    ensures real { Real_side token.now other.now terms.free result }
+{
+    // `can_try_spec_fork`: with one draft there is no branch.
+    let free = terms.free && 2 <= token.len();
+    let plan = greedy(token, sure, seen, other, free, terms.worth, terms.extra, terms.lonely, terms.tested);
+    let side = if let Some(before) = plan.tree.branch {
+        Some(Side { before, token: other[4 * before as usize], after: Vec::new() })
+    } else {
+        None
+    };
+    Choice { count: plan.tree.depth, side, time: plan.time, hoped: plan.tokens }
+}
+
+/// The choice for a slot whose tokens are drawn. `last` is the token before the drafts, and `guesses` are what the
+/// drafter says, as `misses` has raised it. Only the first `kept` count. `tokens` would follow the first draft's second
+/// token, and `seen` has their chances: they came with the drafts.
+#[total]
+pub fn drawn(
+    last: u32,
+    guesses: Vec<Guess>,
+    kept: usize,
+    routes: &Routes,
+    tokens: &[u32],
+    seen: &[u32],
+    terms: Terms,
+) -> (Choice, Option<Question>)
+    requires {
+        length guesses ≤ 8 × Each_within guesses × Known routes.now × (length seen.now ≡ length tokens.now)
+            × length tokens.now ≤ 4294967295 × terms.worth ≤ 268435456 × terms.extra ≤ 999920
+    }
+    ensures is { result ≡ drawn_of last guesses kept routes.now tokens.now seen.now terms }
+    ensures fits { Choice_fits guesses kept terms.free result.0 }
+    ensures behind { Behind 0 (get_or guesses 0 nothing).second tokens.now result.0.side }
+    ensures asks {
+        (question : _) → result.1 ≡ Some question → Right_question question × Question_fits guesses kept question
+    }
+{
+    let drafted = Drafted::new(last, guesses.as_slice(), kept, routes);
+    let best = drafted.best(routes, terms.free, terms.worth, terms.extra);
+    let asked = if terms.free {
+        drafted.ask(routes, terms.worth, terms.extra, tokens.len() as u32, best)
+    } else {
+        None
+    };
+    let Some((before, wanted)) = asked else {
+        return (choice_of(guesses.as_slice(), ended(&drafted, terms, best), &[]), None);
+    };
+    if before == 0 && wanted as usize <= tokens.len() {
+        let (tokens, seen) = (first_of(tokens, wanted as usize), first_of(seen, wanted as usize));
+        let best = drafted.followed(routes, 0, tokens, seen, terms.worth, terms.extra, false, best);
+        return (choice_of(guesses.as_slice(), ended(&drafted, terms, best), tokens), None);
+    }
+    let choice = choice_of(guesses.as_slice(), ended(&drafted, terms, best), &[]);
+    let Some(token) = token_at(guesses.as_slice(), before, false) else {
+        return (choice, None);
+    };
+    (choice, Some(Question { before, token, wanted, guesses, drafted, best, terms }))
+}
+
+impl Question {
+    /// The choice with the answer: the tokens that would follow, and their chances.
+    #[total]
+    pub fn answered(&self, routes: &Routes, tokens: &[u32], seen: &[u32]) -> Choice
+        requires {
+            Right_question self.now × Known routes.now × (length tokens.now ≡ self.now.wanted)
+                × (length seen.now ≡ self.now.wanted)
+        }
+        ensures is { result ≡ answered self.now routes.now tokens.now seen.now }
+        ensures fits { Choice_fits self.now.guesses (length self.now.drafted.first) true result }
+        ensures behind { Behind self.now.before (Some self.now.token) tokens.now result.side }
+    {
+        let Terms { worth, extra, .. } = self.terms;
+        let best = self.drafted.followed(routes, self.before, tokens, seen, worth, extra, true, self.best);
+        choice_of(self.guesses.as_slice(), ended(&self.drafted, self.terms, best), tokens)
+    }
+}
+
+/// These rows stay. `tokens` are what they read, and `experts` where they went: 24 for each row, or fewer rows.
+#[total]
+pub fn learn(routes: &mut Routes, tokens: &[u32], experts: &[Option<u32>])
+    requires { Known routes.old }
+    ensures right { Known routes.new }
+    ensures is { routes.new ≡ learned_rows routes.old tokens.now experts.now }
+{
+    let (mut left, mut at) = (experts, 0);
+    while at < tokens.len() && EACH <= left.len() {
+        let (row, rest) = left.split_at(EACH);
+        routes.learn(tokens[at], row);
+        left = rest;
+        at += 1;
+    }
+}

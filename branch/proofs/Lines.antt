@@ -1,0 +1,254 @@
+-- A line of drafts that gets one more, what it costs, and what is read from the lists.
+from RattleGenerated.Prelude use ThisTarget
+mod Lines {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.branch.crate.contracts {𝓁} use SHARED-value
+from Rattle.branch.crate.proofs.Best use true_or_not
+from Rattle.branch.crate.proofs.Rounds use part-of
+from Rattle.branch.crate.proofs.Sizes use
+    chance-at, chance-found, count-few, known-few, more-times, places-take, row-found, row-in, spread-few
+from Rattle.branch.specs use
+    certain, chances_of, count, follows, found, hoped, known, line_plan, line_rows, most_of, nothing, other_row, shared,
+    shared_out, time_of, unknown
+from Rattle.branch.types use Branch, Drafted, Plan, Tree
+from Rattle.misses.specs use Each_within, Within
+from Rattle.misses.types use Guess
+from Rattle.routes.specs use Places, find, fresh, spread
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use Chances, chance_of, price, prices, reach, tokens
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from native.Nat use div-le_of_le-mul
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## What is read
+
+pub row-is : (rows : List (Option ℕ)) (at : ℕ) {read : List (Option ℕ)} {one : Option ℕ} → read ≡ rows
+    → get_elem? read at ≡ Some one → get_or rows at None ≡ one
+row-is rows at same found = row-found rows at (ap (λ l. get_elem? l at) (sym same) ∙ found)
+
+pub place-in : (rows : List (Option ℕ)) (at : ℕ) {read : List (Option ℕ)} {one : Option ℕ} → Places rows
+    → read ≡ rows → get_elem? read at ≡ Some one → Places (one ∷ [])
+place-in rows at all same found =
+    subst (λ (row : Option ℕ). Places (row ∷ [])) (row-is rows at same found) (row-in rows at all)
+
+pub chance-is : (list : List ℕ) (at : ℕ) {read : List ℕ} {one : ℕ} → read ≡ list → get_elem? read at ≡ Some one
+    → get_elem? list at ≡ Some one
+chance-is list at same found = ap (λ l. get_elem? l at) (sym same) ∙ found
+
+pub chance-in : (list : List ℕ) (at : ℕ) {read : List ℕ} {one : ℕ} → Chances list → read ≡ list
+    → get_elem? read at ≡ Some one → one ≤ 1073741824
+chance-in list at all same found =
+    subst (λ n. n ≤ 1073741824) (chance-found list at (chance-is list at same found)) (chance-at list at all)
+
+pub more-of : {A : Type 0} (list : List A) (last : A) → length (list ++ (last ∷ [])) ≡ suc (length list)
+more-of [] _ = refl
+more-of (_ ∷ rest) last = ap suc (more-of rest last)
+
+pub zero-more : (n : ℕ) → n ≡ 0 + n
+zero-more n = omega only
+
+-- ## What a pass costs
+
+pub price-few : (at : ℕ) → get_or prices at 0 ≤ 38500
+unfolding prices
+price-few zero = omega only
+price-few (suc zero) = omega only
+price-few (suc (suc zero)) = omega only
+price-few (suc (suc (suc zero))) = omega only
+price-few (suc (suc (suc (suc zero)))) = omega only
+price-few (suc (suc (suc (suc (suc zero))))) = omega only
+price-few (suc (suc (suc (suc (suc (suc zero)))))) = omega only
+price-few (suc (suc (suc (suc (suc (suc (suc zero))))))) = omega only
+price-few (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = omega only
+price-few (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))) = omega only
+
+pub found-shared : (at : ℕ) {one : ℕ} → get_elem? SHARED-value at ≡ Some one → get_or shared at 0 ≡ one
+unfolding shared
+found-shared at found = chance-found SHARED-value at found
+
+pub line-costs : (drafted : Drafted) (routes : Routes) (extra depth : ℕ) {known-now spread-now : ℕ} → depth ≤ 7
+    → extra ≤ 1000000 → known-now ≡ known (line_rows drafted depth)
+    → spread-now ≡ spread routes (line_rows drafted depth)
+    → (depth ≤ 7) × (price depth extra + 0 ≤ 1050000) × (extra ≤ 1000000) × (known-now ≤ 8) × (spread-now ≤ 192)
+line-costs drafted routes extra depth few less known-is spread-is =
+    (few, omega only (price-few depth, less), less, omega only (few, known-is, known-few drafted depth),
+      omega only (few, spread-is, spread-few drafted routes depth))
+
+pub branch-costs : (extra depth after : ℕ) → extra ≤ 1000000 → after ≤ 2
+    → price depth extra + (1780 + after * 1890) ≤ 1050000
+branch-costs extra depth after less few = omega only (price-few depth, less, few)
+
+-- ## One more draft
+
+pub rows-first : (drafted : Drafted) {read : List (Option ℕ)} {one : Option ℕ} → read ≡ drafted.rows
+    → get_elem? read 0 ≡ Some one → (one ∷ []) ≡ line_rows drafted 0
+rows-first drafted same found = ap (λ (row : Option ℕ). row ∷ []) (sym (row-is drafted.rows 0 same found))
+
+pub rows-next : (drafted : Drafted) (depth next : ℕ) {read : List (Option ℕ)} {one : Option ℕ} → next ≡ suc depth
+    → read ≡ drafted.rows → get_elem? read next ≡ Some one
+    → (one ∷ line_rows drafted depth) ≡ line_rows drafted next
+rows-next drafted depth next is same found =
+    let old = line_rows drafted depth in
+    ap (λ (row : Option ℕ). row ∷ old) (sym (row-is drafted.rows next same found))
+      ∙ ap (λ n. get_or drafted.rows n None ∷ old) is ∙ ap (line_rows drafted) (sym is)
+
+pub now-next : (list : List ℕ) (depth next : ℕ) {read : List ℕ} {one now result : ℕ} → next ≡ suc depth
+    → now ≡ reach list depth → read ≡ list → get_elem? read depth ≡ Some one → result ≡ now * one / 1073741824
+    → result ≡ reach list next
+now-next list depth next next-is now-is same found is =
+    part-of list depth is now-is (chance-is list depth same found) ∙ ap (reach list) (sym next-is)
+
+pub sum-next : (list : List ℕ) (depth next : ℕ) {sum now result : ℕ} → next ≡ suc depth → sum ≡ tokens list depth
+    → now ≡ reach list next → result ≡ sum + now → result ≡ tokens list next
+sum-next list depth next {sum} {now} next-is sum-is now-is is =
+    is ∙ ap (λ s. s + now) sum-is ∙ ap (λ n. tokens list depth + n) (now-is ∙ ap (reach list) next-is)
+      ∙ ap (tokens list) (sym next-is)
+
+pub known-next : {rows after : List (Option ℕ)} {one : Option ℕ} {old more result : ℕ} → (one ∷ rows) ≡ after
+    → old ≡ known rows → more ≡ count one → result ≡ old + more → result ≡ known after
+known-next {rows} {more = more} rows-are old-is more-is is =
+    is ∙ ap (λ k. k + more) old-is ∙ ap (λ c. known rows + c) more-is ∙ ap known rows-are
+
+pub spread-next : (routes : Routes) {rows after : List (Option ℕ)} {one : Option ℕ} {old more result : ℕ}
+    → (one ∷ rows) ≡ after → old ≡ spread routes rows → more ≡ fresh routes rows one → result ≡ old + more
+    → result ≡ spread routes after
+spread-next routes {rows} {more = more} rows-are old-is more-is is =
+    is ∙ ap (λ k. k + more) old-is ∙ ap (λ c. spread routes rows + c) more-is ∙ ap (spread routes) rows-are
+
+abbrev pub plan : Tree → (tokens time : ℕ) → Plan
+plan tree tokens time = record { tree = tree; tokens = tokens; time = time; }
+
+pub line-is : (drafted : Drafted) (routes : Routes) (extra depth : ℕ) {sum known-now spread-now time : ℕ}
+    → sum ≡ tokens drafted.first depth → known-now ≡ known (line_rows drafted depth)
+    → spread-now ≡ spread routes (line_rows drafted depth)
+    → time ≡ time_of (record { depth = depth; branch = None; }) known-now false spread-now extra
+    → plan (record { depth = depth; branch = None; }) sum time ≡ line_plan drafted routes extra depth
+line-is drafted routes extra depth {sum} {known-now} {spread-now} {time} sum-is known-is spread-is time-is =
+    let tree : Tree = record { depth = depth; branch = None; } in
+    let rows = line_rows drafted depth in
+    ap (λ s. plan tree s time) sum-is
+      ∙ ap (plan tree (tokens drafted.first depth))
+          (time-is ∙ ap (λ k. time_of tree k false spread-now extra) known-is
+            ∙ ap (λ s. time_of tree (known rows) false s extra) spread-is)
+
+pub most-few : (drafted : Drafted) → (most_of drafted ≤ 7) × (most_of drafted ≤ length drafted.first)
+most-few drafted = (grind only, grind only)
+
+pub most-is : (drafted : Drafted) {len most : ℕ} → len ≡ length drafted.first
+    → ((len < 7) × (most ≡ len)) ⊎ ((7 ≤ len) × (most ≡ 7)) → most ≡ most_of drafted
+most-is drafted len-is way = elim way [
+  | inl by ↦ grind only (len-is, by.0, by.1)
+  | inr by ↦ grind only (len-is, by.0, by.1)
+]
+
+-- ## What the drafter says
+
+pub guess-found : (guesses : List Guess) (at : ℕ) {one : Guess} → get_elem? guesses at ≡ Some one
+    → get_or guesses at nothing ≡ one
+guess-found [] _ never = absurd (grind only never)
+guess-found (_ ∷ _) zero found = grind only found
+guess-found (_ ∷ rest) (suc at) found = guess-found rest at found
+
+pub within-at : (guesses : List Guess) (at : ℕ) → Each_within guesses → Within (get_or guesses at nothing)
+within-at [] _ _ = (omega only, omega only, omega only)
+within-at (_ ∷ _) zero all = all.0
+within-at (_ ∷ rest) (suc at) all = within-at rest at all.1
+
+-- A part that is shared out gets no larger.
+pub shared-few : (part sum rest : ℕ) → part ≤ 1073741824 → shared_out part sum rest ≤ 1073741824
+shared-few part sum rest few = elim (true_or_not (ltb rest sum)) [
+  | inl is ↦
+      let less : rest ≤ sum = grind only is in
+      let product : part * rest ≤ sum * part = grind only (more-times rest sum part less) in
+      let one : part * rest / sum ≤ part = div-le_of_le-mul sum product in
+      subst (λ (b : Bool). cond b (part * rest / sum) part ≤ 1073741824) (sym is) (omega only (one, few))
+  | inr isnt ↦ subst (λ (b : Bool). cond b (part * rest / sum) part ≤ 1073741824) (sym isnt) few
+]
+
+-- ## Tokens after a branch
+
+pub certain-right : (more : ℕ) → 0 < more → more ≤ 2 → Chances (certain more) × (length (certain more) ≡ more)
+certain-right zero never _ = absurd (omega only never)
+certain-right (suc zero) _ _ = ((omega only, _), refl)
+certain-right (suc (suc zero)) _ _ = ((omega only, (omega only, _)), refl)
+certain-right (suc (suc (suc _))) _ never = absurd (omega only never)
+
+pub with-none : (row : Option ℕ) → Places (row ∷ []) → Places (row ∷ None ∷ None ∷ [])
+with-none None _ = _
+with-none (Some _) all = (all.0, _)
+
+pub unknown-right : (row : Option ℕ) (more : ℕ) → more ≤ 2 → Places (row ∷ [])
+    → Places (take (suc more) (row ∷ None ∷ None ∷ [])) × (length (take (suc more) (row ∷ None ∷ None ∷ [])) ≡ suc more)
+unknown-right row zero _ all = (places-take (row ∷ None ∷ None ∷ []) 1 (with-none row all), refl)
+unknown-right row (suc zero) _ all = (places-take (row ∷ None ∷ None ∷ []) 2 (with-none row all), refl)
+unknown-right row (suc (suc zero)) _ all = (places-take (row ∷ None ∷ None ∷ []) 3 (with-none row all), refl)
+unknown-right row (suc (suc (suc _))) never _ = absurd (omega only never)
+
+pub drop-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one
+    → drop at list ≡ one ∷ drop (suc at) list
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+pub chances-next : (old seen : List ℕ) (at : ℕ) {bits chance : ℕ} → get_elem? seen at ≡ Some bits
+    → chance ≡ chance_of bits
+    → (old ++ (chance ∷ [])) ++ chances_of (drop (suc at) seen) ≡ old ++ chances_of (drop at seen)
+chances-next old seen at {bits} {chance} found is =
+    append_assoc old (chance ∷ []) (chances_of (drop (suc at) seen))
+      ∙ ap (λ c. old ++ (c ∷ chances_of (drop (suc at) seen))) is
+      ∙ ap (λ l. old ++ chances_of l) (sym (drop-found seen at found))
+
+pub found-next : (routes : Routes) (old : List (Option ℕ)) (list : List ℕ) (at : ℕ) {token : ℕ} {row : Option ℕ}
+    → get_elem? list at ≡ Some token → row ≡ find routes token
+    → (old ++ (row ∷ [])) ++ found routes (drop (suc at) list) ≡ old ++ found routes (drop at list)
+found-next routes old list at {token} {row} at-is is =
+    append_assoc old (row ∷ []) (found routes (drop (suc at) list))
+      ∙ ap (λ r. old ++ (r ∷ found routes (drop (suc at) list))) is
+      ∙ ap (λ l. old ++ found routes l) (sym (drop-found list at at-is))
+
+pub drop-end : (list : List ℕ) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-end [] zero _ = refl
+drop-end [] (suc _) _ = refl
+drop-end (_ ∷ _) zero never = absurd (omega only never)
+drop-end (_ ∷ rest) (suc at) few = drop-end rest at (omega only few)
+
+pub drop-none : (list : List ℕ) → drop 0 list ≡ list
+drop-none [] = refl
+drop-none (_ ∷ _) = refl
+
+pub place-one : (row : Option ℕ) → ((place : ℕ) → row ≡ Some place → place < 64) → Places (row ∷ [])
+place-one None _ = _
+place-one (Some place) inside = (inside place refl, _)
+
+-- How many of the tokens that are asked for came already.
+pub there-is : (before count ready : ℕ) {result : ℕ}
+    → ((¬ (before ≡ 0)) × (result ≡ 0))
+        ⊎ ((before ≡ 0) × (((ready < count) × (result ≡ ready)) ⊎ ((count ≤ ready) × (result ≡ count))))
+    → result ≡ cond (eqb before 0) (cond (ltb ready count) ready count) 0
+there-is before count ready way = elim way [
+  | inl by ↦ grind only (by.0, by.1)
+  | inr by ↦ elim by.1 [
+      | inl so ↦ grind only (by.0, so.0, so.1)
+      | inr so ↦ grind only (by.0, so.0, so.1)
+    ]
+]
+
+pub hoped-is : (drafted : Drafted) (routes : Routes) (hurdle extra before more : ℕ) (old now : Plan)
+      {chances : List ℕ} {next : List (Option ℕ)} {row : Option ℕ}
+    → chances ≡ certain more → next ≡ take (more + 1) (row ∷ None ∷ None ∷ [])
+    → row ≡ other_row drafted before false
+    → now ≡ follows drafted routes hurdle extra before chances next (most_of drafted) old
+    → now ≡ hoped drafted routes hurdle extra before more old
+hoped-is drafted routes hurdle extra before more old now {next = next} chances-are next-is row-on is =
+    let Follows = λ (c : List ℕ) (n : List (Option ℕ)).
+        follows drafted routes hurdle extra before c n (most_of drafted) old in
+    let one : more + 1 ≡ suc more = omega only in
+    let next-on : next ≡ unknown drafted before more =
+        next-is ∙ ap (λ (r : Option ℕ). take (more + 1) (r ∷ None ∷ None ∷ [])) row-on
+          ∙ ap (λ n. take n (other_row drafted before false ∷ None ∷ None ∷ [])) one in
+    is ∙ ap (λ c. Follows c next) chances-are ∙ ap (Follows (certain more)) next-on

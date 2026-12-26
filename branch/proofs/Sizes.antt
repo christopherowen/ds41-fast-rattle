@@ -1,0 +1,165 @@
+-- How large the numbers can be, and what holds for lists of chances and rows.
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.branch.crate.proofs.Best use true_or_not
+from Rattle.branch.specs use all_hit, count, gain, grown, hits, known, known_more, line_rows, other
+from Rattle.branch.types use Drafted
+from Rattle.routes.specs use Places, expert, fresh, new_to, spread, used
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use Chances, one, reach, tokens
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_elem?, get_or, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## Chances
+
+pub more-times : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+more-times zero _ _ _ = omega only
+more-times (suc _) zero _ never = absurd (omega only never)
+more-times (suc a) (suc b) k less = omega only (more-times a b k (omega only less))
+
+-- A part of a chance is no more than either.
+pub part-few : (a b : ℕ) → a ≤ 1073741824 → b ≤ 1073741824
+    → (a * b / 1073741824 ≤ a) × (a * b / 1073741824 ≤ b)
+part-few a b few less =
+    let left : a * b ≤ 1073741824 * a = grind only (more-times b 1073741824 a less) in
+    let right : a * b ≤ 1073741824 * b = more-times a 1073741824 b few in
+    (omega only left, omega only right)
+
+pub chance-at : (list : List ℕ) (at : ℕ) → Chances list → get_or list at 0 ≤ 1073741824
+chance-at [] _ _ = grind only
+chance-at (_ ∷ _) zero all = all.0
+chance-at (_ ∷ rest) (suc at) all = chance-at rest at all.1
+
+pub reach-few : (hits : List ℕ) (count : ℕ) → Chances hits → reach hits count ≤ 1073741824
+reach-few hits zero _ = omega only
+reach-few hits (suc count) all =
+    omega only
+      ((part-few (reach hits count) (get_or hits count 0) (reach-few hits count all) (chance-at hits count all)).1,
+        chance-at hits count all)
+
+pub tokens-few : (hits : List ℕ) (count : ℕ) → Chances hits → tokens hits count ≤ (count + 1) * 1073741824
+tokens-few hits zero _ = omega only
+tokens-few hits (suc count) all = omega only (tokens-few hits count all, reach-few hits (suc count) all)
+
+pub chances-more : (list : List ℕ) (last : ℕ) → Chances list → last ≤ 1073741824 → Chances (list ++ (last ∷ []))
+chances-more [] _ _ few = (few, _)
+chances-more (_ ∷ rest) last all few = (all.0, chances-more rest last all.1 few)
+
+pub chance-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+chance-found [] _ never = absurd (grind only never)
+chance-found (_ ∷ _) zero found = grind only found
+chance-found (_ ∷ rest) (suc at) found = chance-found rest at found
+
+pub other-few : (drafted : Drafted) (before : ℕ) (third : Bool) → Chances drafted.second → Chances drafted.third
+    → other drafted before third ≤ 1073741824
+other-few drafted before true _ all = chance-at drafted.third before all
+other-few drafted before false all _ = chance-at drafted.second before all
+
+pub gain-few : (drafted : Drafted) (before : ℕ) (third : Bool)
+    → Chances drafted.first → Chances drafted.second → Chances drafted.third
+    → gain drafted before third ≤ 1073741824
+gain-few drafted before third firsts seconds thirds =
+    let few = other-few drafted before third seconds thirds in
+    omega only
+      ((part-few (reach drafted.first before) (other drafted before third) (reach-few drafted.first before firsts)
+          few).1, few)
+
+pub all-hit-few : (drafted : Drafted) (before : ℕ) (chances : List ℕ) (more : ℕ)
+    → gain drafted before false ≤ 1073741824 → Chances chances → all_hit drafted before chances more ≤ 1073741824
+all-hit-few drafted before chances zero few _ = few
+all-hit-few drafted before chances (suc more) few all =
+    let old = all-hit-few drafted before chances more few all in
+    omega only
+      ((part-few (all_hit drafted before chances more) (get_or chances more 0) old (chance-at chances more all)).0, old)
+
+pub hits-few : (drafted : Drafted) (before : ℕ) (chances : List ℕ) (more : ℕ)
+    → gain drafted before false ≤ 1073741824 → Chances chances
+    → hits drafted before chances more ≤ (more + 1) * 1073741824
+hits-few drafted before chances zero few _ = omega only few
+hits-few drafted before chances (suc more) few all =
+    omega only (hits-few drafted before chances more few all, all-hit-few drafted before chances (suc more) few all)
+
+-- ## Rows
+
+pub row-found : (list : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → get_elem? list at ≡ Some one
+    → get_or list at None ≡ one
+row-found [] _ never = absurd (grind only never)
+row-found (_ ∷ _) zero found = grind only found
+row-found (_ ∷ rest) (suc at) found = row-found rest at found
+
+pub row-in : (rows : List (Option ℕ)) (at : ℕ) → Places rows → Places (get_or rows at None ∷ [])
+row-in [] _ _ = _
+row-in (None ∷ _) zero _ = _
+row-in (Some _ ∷ _) zero all = (all.0, _)
+row-in (None ∷ rows) (suc at) all = row-in rows at all
+row-in (Some _ ∷ rows) (suc at) all = row-in rows at all.1
+
+pub places-front : (row : Option ℕ) (rows : List (Option ℕ)) → Places (row ∷ []) → Places rows → Places (row ∷ rows)
+places-front None _ _ all = all
+places-front (Some _) _ one all = (one.0, all)
+
+pub places-more : (rows : List (Option ℕ)) (row : Option ℕ) → Places rows → Places (row ∷ [])
+    → Places (rows ++ (row ∷ []))
+places-more [] _ _ one = one
+places-more (None ∷ rows) row all one = places-more rows row all one
+places-more (Some _ ∷ rows) row all one = (all.0, places-more rows row all.1 one)
+
+pub places-take : (rows : List (Option ℕ)) (count : ℕ) → Places rows → Places (take count rows)
+places-take [] zero _ = _
+places-take [] (suc _) _ = _
+places-take (_ ∷ _) zero _ = _
+places-take (None ∷ rows) (suc count) all = places-take rows count all
+places-take (Some _ ∷ rows) (suc count) all = (all.0, places-take rows count all.1)
+
+pub line-places : (drafted : Drafted) (depth : ℕ) → Places drafted.rows → Places (line_rows drafted depth)
+line-places drafted zero all = row-in drafted.rows 0 all
+line-places drafted (suc depth) all =
+    places-front (get_or drafted.rows (suc depth) None) (line_rows drafted depth) (row-in drafted.rows (suc depth) all)
+      (line-places drafted depth all)
+
+pub count-few : (row : Option ℕ) → count row ≤ 1
+count-few None = omega only
+count-few (Some _) = omega only
+
+pub known-few : (drafted : Drafted) (depth : ℕ) → known (line_rows drafted depth) ≤ suc depth
+known-few drafted zero = omega only (count-few (get_or drafted.rows 0 None))
+known-few drafted (suc depth) =
+    omega only (known-few drafted depth, count-few (get_or drafted.rows (suc depth) None))
+
+pub known-more-few : (rows next : List (Option ℕ)) (more : ℕ) → known_more rows next more ≤ known rows + suc more
+known-more-few rows next zero = omega only (count-few (get_or next 0 None))
+known-more-few rows next (suc more) =
+    omega only (known-more-few rows next more, count-few (get_or next (suc more) None))
+
+new-few : (routes : Routes) (rows : List (Option ℕ)) (place count : ℕ) → new_to routes rows place count ≤ count
+new-few routes rows place zero = omega only
+new-few routes rows place (suc count) =
+    omega only (new-few routes rows place count, at-most (used routes rows (expert routes place count)))
+  where
+    at-most : (b : Bool) → cond b 0 1 ≤ 1
+    at-most true = omega only
+    at-most false = omega only
+
+pub fresh-few : (routes : Routes) (rows : List (Option ℕ)) (row : Option ℕ) → fresh routes rows row ≤ 24
+fresh-few _ _ None = omega only
+fresh-few routes rows (Some place) = new-few routes rows place 24
+
+pub spread-few : (drafted : Drafted) (routes : Routes) (depth : ℕ)
+    → spread routes (line_rows drafted depth) ≤ 24 * suc depth
+spread-few drafted routes zero = omega only (fresh-few routes [] (get_or drafted.rows 0 None))
+spread-few drafted routes (suc depth) =
+    omega only
+      (spread-few drafted routes depth,
+        fresh-few routes (line_rows drafted depth) (get_or drafted.rows (suc depth) None))
+
+pub grown-few : (routes : Routes) (rows next : List (Option ℕ)) (more : ℕ)
+    → grown routes rows next more ≤ spread routes rows + 24 * suc more
+grown-few routes rows next zero = omega only (fresh-few routes rows (get_or next 0 None))
+grown-few routes rows next (suc more) =
+    omega only
+      (grown-few routes rows next more, fresh-few routes (take (suc more) next ++ rows) (get_or next (suc more) None))

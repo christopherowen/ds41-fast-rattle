@@ -1,0 +1,1648 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.branch.crate.needs {𝓁} as goal
+from Rattle.branch.crate.proofs.Best use
+    asks-fits, both-later, follows-fits, follows-has, follows-keeps, kept-besides, kept-fits, kept-lines
+from Rattle.branch.crate.proofs.Lines {𝓁} use
+    branch-costs, certain-right, chance-in, chance-is, chances-next, drop-end, found-next, found-shared, guess-found,
+    drop-none, hoped-is, known-next, line-costs, line-is, more-of, most-few, most-is, now-next, place-in, place-one,
+    plan, row-is, rows-first, rows-next, shared-few, spread-next, sum-next, there-is, unknown-right, within-at,
+    zero-more
+from Rattle.branch.crate.proofs.Rounds use
+    ask-next, besides-next, choose, follow-next, kept-next, line-next, longer-next, part-of, tried-next
+from Rattle.branch.crate.proofs.Sizes use
+    all-hit-few, chance-at, chance-found, chances-more, count-few, gain-few, grown-few, hits-few, known-few,
+    known-more-few, places-more, places-take, reach-few, spread-few, tokens-few
+from Rattle.branch.specs use
+    Fits, No_better, Right, all_hit, are_same, ask, asks, beside_plan, beside_tree, besides, better, both_of, certain,
+    chances_of, chosen, count, firsts_to, follows, found, gain, grown, hits, hoped, is_other, kept, known, known_more, later,
+    line_kept, line_plan, line_rows, longer_plan, longers, most_of, nothing, of_branch, other, other_row, others_to,
+    row_of, rows_to, second_of, seconds_to, shared, shared_out, there, third_of, thirds_to, time_of, tried, unknown,
+    wanted
+from Rattle.branch.types use Branch, Drafted, Plan, Tree
+from Rattle.misses.specs use Within
+from Rattle.misses.types use Guess
+from Rattle.routes.specs use Marks, Places, find, fresh, spread
+from Rattle.tree.specs use Chances, lesser, price, reach, tokens
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Time
+
+pub time_of-returns-clause-is : goal.time_of-returns-clause-is-goal
+time_of-returns-clause-is it =
+    let tree = it.args.tree in
+    let extra = it.args.extra in
+    let known-now = it.args.known in
+    let beside = it.args.beside in
+    let first = price tree.depth extra in
+    let All = λ (plain less : ℕ). (plain * 1000000 + 500000 + 47068117 * it.args.spread - less) / 1000000 in
+    let Less = λ (b : Bool). cond b (get_or shared (known-now - 2) 0 + 445000000) (get_or shared (known-now - 1) 0) in
+    let more : ltb known-now 2 ≡ false = grind only it.if-known-lt2.is in
+    let plain-is : it.after-match-branch.plain ≡ first + of_branch tree.branch =
+        elim it.after-match-branch.branch [
+          | inl way ↦
+              way.plain-is ∙ way.plain.is
+                ∙ ap (λ p. p + (1780 + way.in-Some.field-0.after * 1890)) it.price-plain.ensures.is
+                ∙ ap (λ b. first + of_branch b) (sym way.in-Some.is)
+          | inr way ↦
+              let none : first ≡ first + 0 = omega only in
+              way.plain-is ∙ it.price-plain.ensures.is ∙ none ∙ ap (λ b. first + of_branch b) (sym way.in-None.is)
+        ] in
+    let less-is : it.if-beside.less ≡ Less beside = elim it.if-beside.branch [
+      | inl way ↦
+          way.less-is ∙ way.less.is
+            ∙ ap (λ n. n + 445000000) (sym (found-shared (known-now - 2) way.element-value.is))
+            ∙ ap Less (sym way.if-beside.is)
+      | inr way ↦
+          way.less-is ∙ sym (found-shared (known-now - 1) way.element-value.is) ∙ ap Less (sym way.if-beside.is)
+    ] in
+    ap (λ p. All p it.if-beside.less) plain-is ∙ ap (All (first + of_branch tree.branch)) less-is
+      ∙ ap (λ b. cond b (first + of_branch tree.branch) (All (first + of_branch tree.branch) (Less beside))) (sym more)
+
+-- ## The best tree of the first plan
+
+pub impl-Drafted-best-fresh-spread-requires : goal.impl-Drafted-best-fresh-spread-requires-goal
+impl-Drafted-best-fresh-spread-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, _, place-in self.rows 0 it.requires.0.6.0 it.deref.ensures.value it.element-value.is,
+      (it.new-union.ensures.is it.args.routes.now).0)
+
+pub impl-Drafted-best-add-requires : goal.impl-Drafted-best-add-requires-goal
+impl-Drafted-best-add-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, place-in self.rows 0 it.requires.0.6.0 it.deref-2.ensures.value it.element-value-2.is,
+      (it.new-union.ensures.is it.args.routes.now).0)
+
+pub impl-Drafted-best-time_of-requires : goal.impl-Drafted-best-time_of-requires-goal
+impl-Drafted-best-time_of-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let known-is : it.count-known.result ≡ known (line_rows self 0) =
+        it.count-known.ensures.is ∙ zero-more (count it.element-value-3.value)
+          ∙ ap known (rows-first self it.deref-3.ensures.value it.element-value-3.is) in
+    let spread-is : it.fresh-spread.result ≡ spread routes (line_rows self 0) =
+        it.fresh-spread.ensures.is [] (it.new-union.ensures.is routes)
+          ∙ zero-more (fresh routes [] it.element-value.value)
+          ∙ ap (spread routes) (rows-first self it.deref.ensures.value it.element-value.is) in
+    line-costs self routes it.args.extra 0 (omega only) it.requires.3 known-is spread-is
+
+pub impl-Drafted-best-loop-depth-init : goal.impl-Drafted-best-loop-depth-init-goal
+impl-Drafted-best-loop-depth-init it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let none = it.new-union.ensures.is routes in
+    let known-is : it.count-known.result ≡ known (line_rows self 0) =
+        it.count-known.ensures.is ∙ zero-more (count it.element-value-3.value)
+          ∙ ap known (rows-first self it.deref-3.ensures.value it.element-value-3.is) in
+    let spread-is : it.fresh-spread.result ≡ spread routes (line_rows self 0) =
+        it.fresh-spread.ensures.is [] none ∙ zero-more (fresh routes [] it.element-value.value)
+          ∙ ap (spread routes) (rows-first self it.deref.ensures.value it.element-value.is) in
+    (omega only, refl, refl,
+      subst (Marks it.borrow-add.new routes) (rows-first self it.deref-2.ensures.value it.element-value-2.is)
+        (it.add.ensures.is [] none), known-is, spread-is,
+      line-is self routes it.args.extra 0 refl known-is spread-is it.time_of.ensures.is, omega only,
+      it.time_of.ensures.few)
+
+pub impl-Drafted-best-times-now-requires : goal.impl-Drafted-best-times-now-requires-goal
+impl-Drafted-best-times-now-requires it =
+    let self = it.args.self.now in
+    let depth = it.loop-depth.depth in
+    (subst (λ n. n ≤ 1073741824) (sym it.loop-depth.invariant.1) (reach-few self.first depth it.requires.0.5.0),
+      chance-in self.first depth it.requires.0.5.0 it.deref-4.ensures.value it.element-value-4.is)
+
+pub impl-Drafted-best-overflow_add-sum : goal.impl-Drafted-best-overflow_add-sum-goal
+impl-Drafted-best-overflow_add-sum it =
+    let self = it.args.self.now in
+    let depth = it.loop-depth.depth in
+    let all = tokens-few self.first depth it.requires.0.5.0 in
+    let one = reach-few self.first depth it.requires.0.5.0 in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (all, one, it.loop-depth.invariant.1, it.loop-depth.invariant.2, it.times-now.ensures.few.0, most,
+        (most-few self).0, it.loop-depth-test.is)
+
+pub impl-Drafted-best-fresh-requires : goal.impl-Drafted-best-fresh-requires-goal
+impl-Drafted-best-fresh-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, _,
+      place-in self.rows it.depth.result it.requires.0.6.0 it.deref-5.ensures.value it.element-value-5.is,
+      it.loop-depth.invariant.3.0)
+
+pub impl-Drafted-best-overflow_add-spread : goal.impl-Drafted-best-overflow_add-spread-goal
+impl-Drafted-best-overflow_add-spread it =
+    let self = it.args.self.now in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (it.loop-depth.invariant.5, spread-few self it.args.routes.now it.loop-depth.depth, it.fresh.ensures.few, most,
+        (most-few self).0, it.loop-depth-test.is)
+
+pub impl-Drafted-best-add-2-requires : goal.impl-Drafted-best-add-2-requires-goal
+impl-Drafted-best-add-2-requires it =
+    let self = it.args.self.now in
+    (it.requires.1,
+      place-in self.rows it.depth.result it.requires.0.6.0 it.deref-6.ensures.value it.element-value-6.is,
+      it.loop-depth.invariant.3.0)
+
+pub impl-Drafted-best-overflow_add-known : goal.impl-Drafted-best-overflow_add-known-goal
+impl-Drafted-best-overflow_add-known it =
+    let self = it.args.self.now in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (it.loop-depth.invariant.4, known-few self it.loop-depth.depth, it.count.ensures.few, most, (most-few self).0,
+        it.loop-depth-test.is)
+
+pub impl-Drafted-best-time_of-2-requires : goal.impl-Drafted-best-time_of-2-requires-goal
+impl-Drafted-best-time_of-2-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let known-is =
+        known-next (rows-next self depth next next-is it.deref-7.ensures.value it.element-value-7.is)
+          it.loop-depth.invariant.4 it.count.ensures.is it.known.is in
+    let spread-is =
+        spread-next routes (rows-next self depth next next-is it.deref-5.ensures.value it.element-value-5.is)
+          it.loop-depth.invariant.5 (it.fresh.ensures.is (line_rows self depth) it.loop-depth.invariant.3)
+          it.spread.is in
+    line-costs self routes it.args.extra next few it.requires.3 known-is spread-is
+
+pub impl-Drafted-best-better-requires : goal.impl-Drafted-best-better-requires-goal
+impl-Drafted-best-better-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let now-is =
+        now-next self.first depth next next-is it.loop-depth.invariant.1 it.deref-4.ensures.value
+          it.element-value-4.is it.times-now.ensures.is in
+    let sum-is = sum-next self.first depth next next-is it.loop-depth.invariant.2 now-is it.sum.is in
+    let sum-few : it.sum.result ≤ 8589934592 =
+        omega only (sum-is, tokens-few self.first next it.requires.0.5.0, few) in
+    (sum-few, it.loop-depth.invariant.7, omega only it.time_of-2.ensures.few, omega only it.loop-depth.invariant.8,
+      it.requires.2)
+
+pub impl-Drafted-best-beside-best-requires : goal.impl-Drafted-best-beside-best-requires-goal
+impl-Drafted-best-beside-best-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let known-is =
+        known-next (rows-next self depth next next-is it.deref-7.ensures.value it.element-value-7.is)
+          it.loop-depth.invariant.4 it.count.ensures.is it.known.is in
+    let spread-is =
+        spread-next routes (rows-next self depth next next-is it.deref-5.ensures.value it.element-value-5.is)
+          it.loop-depth.invariant.5 (it.fresh.ensures.is (line_rows self depth) it.loop-depth.invariant.3)
+          it.spread.is in
+    let now-is =
+        now-next self.first depth next next-is it.loop-depth.invariant.1 it.deref-4.ensures.value
+          it.element-value-4.is it.times-now.ensures.is in
+    let sum-is = sum-next self.first depth next next-is it.loop-depth.invariant.2 now-is it.sum.is in
+    let sum-few : it.sum.result ≤ 8589934592 =
+        omega only (sum-is, tokens-few self.first next it.requires.0.5.0, few) in
+    let marks =
+        subst (Marks it.borrow-add-2.new routes)
+          (rows-next self depth next next-is it.deref-6.ensures.value it.element-value-6.is)
+          (it.add-2.ensures.is (line_rows self depth) it.loop-depth.invariant.3) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let line-on = line-is self routes it.args.extra next sum-is known-is spread-is it.time_of-2.ensures.is in
+    let line-few : Few it.after-if-depth-eq1.best = elim it.after-if-depth-eq1.branch [
+      | inl way ↦ subst Few (sym way.best-is) (sum-few, it.time_of-2.ensures.few)
+      | inr way ↦ subst Few (sym way.best-is) (it.loop-depth.invariant.7, it.loop-depth.invariant.8)
+    ] in
+    (it.requires.0, it.requires.1, inside, omega only it.if-depth-lt7.is, line-on, marks, known-is, spread-is,
+      it.requires.2, it.requires.3, line-few.0, line-few.1)
+
+pub impl-Drafted-best-loop-depth-preserved : goal.impl-Drafted-best-loop-depth-preserved-goal
+impl-Drafted-best-loop-depth-preserved it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let known-is =
+        known-next (rows-next self depth next next-is it.deref-7.ensures.value it.element-value-7.is)
+          it.loop-depth.invariant.4 it.count.ensures.is it.known.is in
+    let spread-is =
+        spread-next routes (rows-next self depth next next-is it.deref-5.ensures.value it.element-value-5.is)
+          it.loop-depth.invariant.5 (it.fresh.ensures.is (line_rows self depth) it.loop-depth.invariant.3)
+          it.spread.is in
+    let now-is =
+        now-next self.first depth next next-is it.loop-depth.invariant.1 it.deref-4.ensures.value
+          it.element-value-4.is it.times-now.ensures.is in
+    let sum-is = sum-next self.first depth next next-is it.loop-depth.invariant.2 now-is it.sum.is in
+    let sum-few : it.sum.result ≤ 8589934592 =
+        omega only (sum-is, tokens-few self.first next it.requires.0.5.0, few) in
+    let marks =
+        subst (Marks it.borrow-add-2.new routes)
+          (rows-next self depth next next-is it.deref-6.ensures.value it.element-value-6.is)
+          (it.add-2.ensures.is (line_rows self depth) it.loop-depth.invariant.3) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let line-on = line-is self routes it.args.extra next sum-is known-is spread-is it.time_of-2.ensures.is in
+    let line-few : Few it.after-if-depth-eq1.best = elim it.after-if-depth-eq1.branch [
+      | inl way ↦ subst Few (sym way.best-is) (sum-few, it.time_of-2.ensures.few)
+      | inr way ↦ subst Few (sym way.best-is) (it.loop-depth.invariant.7, it.loop-depth.invariant.8)
+    ] in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let free = it.args.free in
+    let old = it.loop-depth.best in
+    let line = it.after-if-depth-eq1.best in
+    let same = ap (λ p. better p old hurdle) line-on in
+    let line-kept : line ≡ line_kept self routes hurdle extra (suc depth) (kept self routes free hurdle extra depth) =
+        line-next self routes hurdle extra next old line
+            (elim it.after-if-depth-eq1.branch [
+              | inl way ↦
+                  inl
+                    (elim way.after-if-depth-eq1-2.branch [
+                        | inl by ↦ inl (grind only by.if-depth-eq1.is)
+                        | inr by ↦ inr (sym same ∙ sym by.better.ensures.value ∙ by.if-better.is)
+                      ],
+                      way.best-is ∙ line-on)
+              | inr way ↦
+                  inr
+                    (grind only way.if-depth-eq1.is, sym same ∙ sym way.better.ensures.value ∙ way.if-better.is,
+                      way.best-is)
+            ])
+          ∙ ap (λ n. line_kept self routes hurdle extra n old) next-is
+          ∙ ap (line_kept self routes hurdle extra (suc depth)) it.loop-depth.invariant.6 in
+    let best-is : it.after-if-free.best ≡ kept self routes free hurdle extra next =
+        kept-next self routes free hurdle extra depth line it.after-if-free.best line-kept
+            (elim it.after-if-free.branch [
+              | inl way ↦
+                  inl
+                    (way.if-free.is, grind only (way.if-depth-lt7.is, next-is),
+                      way.best-is ∙ way.beside-best.ensures.is
+                        ∙ ap (λ n. besides self routes hurdle extra n n line) next-is)
+              | inr way ↦
+                  inr
+                    (elim way.not-then-free.branch [
+                        | inl by ↦ inl by.if-free.is
+                        | inr by ↦ inr (grind only (by.if-depth-lt7.is, next-is))
+                      ],
+                      way.best-is)
+            ])
+          ∙ ap (kept self routes free hurdle extra) (sym next-is) in
+    let best-few : Few it.after-if-free.best = elim it.after-if-free.branch [
+      | inl way ↦ subst Few (sym way.best-is) way.beside-best.ensures.few
+      | inr way ↦ subst Few (sym way.best-is) line-few
+    ] in
+    (omega only (inside, most), now-is, sum-is, marks, known-is, spread-is, best-is, best-few.0, best-few.1)
+
+pub impl-Drafted-best-returns-clause-fits : goal.impl-Drafted-best-returns-clause-fits-goal
+impl-Drafted-best-returns-clause-fits it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let free = it.args.free in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let all : depth ≡ most_of self = omega only (most, it.loop-depth.invariant.0, it.loop-depth-test.is) in
+    let best-is : it.loop-depth.best ≡ kept self routes free hurdle extra (most_of self) =
+        it.loop-depth.invariant.6 ∙ ap (kept self routes free hurdle extra) all in
+    subst (λ (p : Plan). Fits self p.tree) (sym best-is)
+      (kept-fits self routes free hurdle extra (most_of self) (most-few self).1 (most-few self).0)
+
+pub impl-Drafted-best-returns-clause-best_line : goal.impl-Drafted-best-returns-clause-best_line-goal
+impl-Drafted-best-returns-clause-best_line it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let free = it.args.free in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let all : depth ≡ most_of self = omega only (most, it.loop-depth.invariant.0, it.loop-depth-test.is) in
+    let best-is : it.loop-depth.best ≡ kept self routes free hurdle extra (most_of self) =
+        it.loop-depth.invariant.6 ∙ ap (kept self routes free hurdle extra) all in
+    λ at less some.
+      subst (No_better hurdle (line_plan self routes extra at)) (sym best-is)
+        (kept-lines self routes free hurdle extra (most_of self) at some less)
+
+pub impl-Drafted-best-returns-clause-best_beside : goal.impl-Drafted-best-returns-clause-best_beside-goal
+impl-Drafted-best-returns-clause-best_beside it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let free = it.args.free in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let all : depth ≡ most_of self = omega only (most, it.loop-depth.invariant.0, it.loop-depth-test.is) in
+    let best-is : it.loop-depth.best ≡ kept self routes free hurdle extra (most_of self) =
+        it.loop-depth.invariant.6 ∙ ap (kept self routes free hurdle extra) all in
+    λ at before third is-free less six inside some.
+      subst (No_better hurdle (beside_plan self routes extra at before third)) (sym best-is)
+        (kept-besides self routes free hurdle extra (most_of self) at before third is-free less six inside some)
+
+-- ## A branch beside the line
+
+pub impl-Drafted-beside-times-requires : goal.impl-Drafted-beside-times-requires-goal
+impl-Drafted-beside-times-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let reach-now : it.loop-before.reach ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-before.invariant.1) (reach-few self.first before it.requires.0.5.0) in
+    (reach-now,
+      chance-in self.second before it.requires.0.5.1 it.deref.ensures.value it.element-value.is)
+
+pub impl-Drafted-beside-times-2-requires : goal.impl-Drafted-beside-times-2-requires-goal
+impl-Drafted-beside-times-2-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let reach-now : it.loop-before.reach ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-before.invariant.1) (reach-few self.first before it.requires.0.5.0) in
+    (reach-now,
+      chance-in self.third before it.requires.0.5.2 it.deref-2.ensures.value it.element-value-2.is)
+
+pub impl-Drafted-beside-tried-best-requires : goal.impl-Drafted-beside-tried-best-requires-goal
+impl-Drafted-beside-tried-best-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let gain-is =
+        part-of self.second before it.times.ensures.is it.loop-before.invariant.1
+          (chance-is self.second before it.deref.ensures.value it.element-value.is) in
+    (it.requires.0, it.requires.1, it.requires.2, it.requires.3, it.requires.4, it.requires.5, it.requires.6,
+      it.requires.7, it.requires.8, it.requires.9, it.loop-before-test.is, gain-is, it.loop-before.invariant.3,
+      it.loop-before.invariant.4)
+
+pub impl-Drafted-beside-tried-best-2-requires : goal.impl-Drafted-beside-tried-best-2-requires-goal
+impl-Drafted-beside-tried-best-2-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let gain-is =
+        part-of self.third before it.times-2.ensures.is it.loop-before.invariant.1
+          (chance-is self.third before it.deref-2.ensures.value it.element-value-2.is) in
+    (it.requires.0, it.requires.1, it.requires.2, it.requires.3, it.requires.4, it.requires.5, it.requires.6,
+      it.requires.7, it.requires.8, it.requires.9, it.loop-before-test.is, gain-is, it.tried-best.ensures.few.0,
+      it.tried-best.ensures.few.1)
+
+pub impl-Drafted-beside-times-reach-requires : goal.impl-Drafted-beside-times-reach-requires-goal
+impl-Drafted-beside-times-reach-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let reach-now : it.loop-before.reach ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-before.invariant.1) (reach-few self.first before it.requires.0.5.0) in
+    (reach-now,
+      chance-in self.first before it.requires.0.5.0 it.deref-3.ensures.value it.element-value-3.is)
+
+pub impl-Drafted-beside-loop-before-preserved : goal.impl-Drafted-beside-loop-before-preserved-goal
+impl-Drafted-beside-loop-before-preserved it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let routes = it.args.routes.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let depth = it.args.line.tree.depth in
+    let next = it.before-2.result in
+    let next-is : next ≡ suc before = omega only it.before-2.is in
+    (omega only (next-is, it.loop-before-test.is),
+      now-next self.first before next next-is it.loop-before.invariant.1 it.deref-3.ensures.value
+        it.element-value-3.is it.times-reach.ensures.is,
+      besides-next self routes hurdle extra depth before it.args.best it.loop-before.best it.tried-best.result
+          it.tried-best-2.result it.loop-before.invariant.2 it.tried-best.ensures.is it.tried-best-2.ensures.is
+        ∙ ap (λ n. besides self routes hurdle extra depth n it.args.best) (sym next-is),
+      it.tried-best-2.ensures.few.0, it.tried-best-2.ensures.few.1)
+
+pub impl-Drafted-tried-fresh-requires : goal.impl-Drafted-tried-fresh-requires-goal
+impl-Drafted-tried-fresh-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    (it.requires.1, _,
+      place-in self.others (2 * before + it.if-third.value) it.requires.0.6.1 it.deref-row.ensures.value
+        it.element-value.is, it.requires.5.0)
+
+pub impl-Drafted-tried-overflow_add-all : goal.impl-Drafted-tried-overflow_add-all-goal
+impl-Drafted-tried-overflow_add-all it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    omega only (it.requires.7, spread-few self routes depth, it.fresh.ensures.few, it.requires.3)
+
+pub impl-Drafted-tried-overflow_add-time : goal.impl-Drafted-tried-overflow_add-time-goal
+impl-Drafted-tried-overflow_add-time it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    omega only (it.requires.6, known-few self depth, it.count.ensures.few, it.requires.3)
+
+pub impl-Drafted-tried-time_of-time-requires : goal.impl-Drafted-tried-time_of-time-requires-goal
+impl-Drafted-tried-time_of-time-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    (omega only it.requires.3, branch-costs it.args.extra depth 0 it.requires.9 (omega only), it.requires.9,
+      omega only (it.requires.6, known-few self depth, it.count.ensures.few, it.requires.3),
+      omega only (it.all.is, it.requires.7, spread-few self routes depth, it.fresh.ensures.few, it.requires.3))
+
+pub impl-Drafted-tried-overflow_add-plan : goal.impl-Drafted-tried-overflow_add-plan-goal
+impl-Drafted-tried-overflow_add-plan it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    let line-tokens : it.args.line.tokens ≡ tokens self.first depth = ap (λ (p : Plan). p.tokens) it.requires.4 in
+    let gain-now = gain-few self before third it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let sum-few : it.args.line.tokens + it.args.gain ≤ 8589934592 =
+        omega only
+          (line-tokens, tokens-few self.first depth it.requires.0.5.0, gain-now, it.requires.11, it.requires.3) in
+    omega only sum-few
+
+pub impl-Drafted-tried-better-requires : goal.impl-Drafted-tried-better-requires-goal
+impl-Drafted-tried-better-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    let line-tokens : it.args.line.tokens ≡ tokens self.first depth = ap (λ (p : Plan). p.tokens) it.requires.4 in
+    let gain-now = gain-few self before third it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let sum-few : it.args.line.tokens + it.args.gain ≤ 8589934592 =
+        omega only
+          (line-tokens, tokens-few self.first depth it.requires.0.5.0, gain-now, it.requires.11, it.requires.3) in
+    (sum-few, it.requires.12, omega only it.time_of-time.ensures.few, omega only it.requires.13, it.requires.8)
+
+pub impl-Drafted-tried-returns-clause-is : goal.impl-Drafted-tried-returns-clause-is-goal
+impl-Drafted-tried-returns-clause-is it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let old = it.args.best in
+    let rows = line_rows self depth in
+    let tree = beside_tree depth before third 0 in
+    let at-is : it.if-third.value ≡ cond third 1 0 = elim it.if-third.branch [
+      | inl way ↦ way.value-is ∙ ap (λ b. cond b 1 0) (sym way.if-third.is)
+      | inr way ↦ way.value-is ∙ ap (λ b. cond b 1 0) (sym way.if-third.is)
+    ] in
+    let row : it.element-value.value ≡ other_row self before third =
+        sym
+          (ap (λ v. get_or self.others (2 * before + v) None) (sym at-is)
+            ∙ row-is self.others (2 * before + it.if-third.value) it.deref-row.ensures.value it.element-value.is) in
+    let line-tokens : it.args.line.tokens ≡ tokens self.first depth = ap (λ (p : Plan). p.tokens) it.requires.4 in
+    let sum-is : it.args.line.tokens + it.args.gain ≡ tokens self.first depth + gain self before third =
+        ap (λ t. t + it.args.gain) line-tokens ∙ ap (λ g. tokens self.first depth + g) it.requires.11 in
+    let known-is : it.args.known + it.count.result ≡ known rows + count (other_row self before third) =
+        ap (λ k. k + it.count.result) it.requires.6
+          ∙ ap (λ c. known rows + c) (it.count.ensures.is ∙ ap count row) in
+    let beside-is : eqb it.count-2.result 1 ≡ eqb (count (other_row self before third)) 1 =
+        ap (λ c. eqb c 1) (it.count-2.ensures.is ∙ ap count row) in
+    let all-is : it.all.result ≡ spread routes rows + fresh routes rows (other_row self before third) =
+        it.all.is ∙ ap (λ k. k + it.fresh.result) it.requires.7
+          ∙ ap (λ c. spread routes rows + c)
+              (it.fresh.ensures.is rows it.requires.5 ∙ ap (fresh routes rows) row) in
+    let time-is =
+        it.time_of-time.ensures.is
+          ∙ ap (λ k. time_of tree k (eqb it.count-2.result 1) it.all.result extra) known-is
+          ∙ ap
+              (λ b. time_of tree (known rows + count (other_row self before third)) b it.all.result extra) beside-is
+          ∙ ap
+              (λ a. time_of tree (known rows + count (other_row self before third))
+                  (eqb (count (other_row self before third)) 1) a extra) all-is in
+    let new-is : plan tree (it.args.line.tokens + it.args.gain) it.time_of-time.result
+        ≡ beside_plan self routes extra depth before third =
+        ap (λ t. plan tree t it.time_of-time.result) sum-is
+          ∙ ap (plan tree (tokens self.first depth + gain self before third)) time-is in
+    let some : 0 < gain self before third = omega only (it.requires.11, it.if-gain-eq0.is) in
+    tried-next self routes hurdle extra depth before third old it.if-better.value
+      (inr
+        (some,
+          choose hurdle old (plan tree (it.args.line.tokens + it.args.gain) it.time_of-time.result)
+              it.if-better.value
+              (elim it.if-better.branch [
+                | inl way ↦ inl (sym it.better.ensures.value ∙ way.if-better.is, way.value-is)
+                | inr way ↦ inr (sym it.better.ensures.value ∙ way.if-better.is, way.value-is)
+              ])
+            ∙ ap (chosen hurdle old) new-is))
+
+pub impl-Drafted-tried-returns-clause-few : goal.impl-Drafted-tried-returns-clause-few-goal
+impl-Drafted-tried-returns-clause-few it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let third = it.args.third in
+    let line-tokens : it.args.line.tokens ≡ tokens self.first depth = ap (λ (p : Plan). p.tokens) it.requires.4 in
+    let gain-now = gain-few self before third it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let sum-few : it.args.line.tokens + it.args.gain ≤ 8589934592 =
+        omega only
+          (line-tokens, tokens-few self.first depth it.requires.0.5.0, gain-now, it.requires.11, it.requires.3) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    elim it.if-better.branch [
+      | inl way ↦ subst Few (sym way.value-is) (sum-few, it.time_of-time.ensures.few)
+      | inr way ↦ subst Few (sym way.value-is) (it.requires.12, it.requires.13)
+    ]
+
+-- ## Tokens after a branch
+
+pub impl-Drafted-follow-fresh-spread-requires : goal.impl-Drafted-follow-fresh-spread-requires-goal
+impl-Drafted-follow-fresh-spread-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, _, place-in self.rows 0 it.requires.0.6.0 it.deref.ensures.value it.element-value.is,
+      (it.new-union.ensures.is it.args.routes.now).0)
+
+pub impl-Drafted-follow-add-requires : goal.impl-Drafted-follow-add-requires-goal
+impl-Drafted-follow-add-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, place-in self.rows 0 it.requires.0.6.0 it.deref-2.ensures.value it.element-value-2.is,
+      (it.new-union.ensures.is it.args.routes.now).0)
+
+pub impl-Drafted-follow-loop-depth-init : goal.impl-Drafted-follow-loop-depth-init-goal
+impl-Drafted-follow-loop-depth-init it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let none = it.new-union.ensures.is routes in
+    let known-is : it.count-known.result ≡ known (line_rows self 0) =
+        it.count-known.ensures.is ∙ zero-more (count it.element-value-3.value)
+          ∙ ap known (rows-first self it.deref-3.ensures.value it.element-value-3.is) in
+    let spread-is : it.fresh-spread.result ≡ spread routes (line_rows self 0) =
+        it.fresh-spread.ensures.is [] none ∙ zero-more (fresh routes [] it.element-value.value)
+          ∙ ap (spread routes) (rows-first self it.deref.ensures.value it.element-value.is) in
+    (omega only, refl, refl,
+      subst (Marks it.borrow-add.new routes) (rows-first self it.deref-2.ensures.value it.element-value-2.is)
+        (it.add.ensures.is [] none), known-is, spread-is, λ never. absurd (omega only never), refl, it.requires.9,
+      it.requires.10)
+
+pub impl-Drafted-follow-times-gain-requires : goal.impl-Drafted-follow-times-gain-requires-goal
+impl-Drafted-follow-times-gain-requires it =
+    let self = it.args.self.now in
+    let depth = it.loop-depth.depth in
+    let reach-now : it.loop-depth.now ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-depth.invariant.1) (reach-few self.first depth it.requires.0.5.0) in
+    (reach-now,
+      chance-in self.second depth it.requires.0.5.1 it.deref-then-depth-before.ensures.value it.element-value-4.is)
+
+pub impl-Drafted-follow-times-now-requires : goal.impl-Drafted-follow-times-now-requires-goal
+impl-Drafted-follow-times-now-requires it =
+    let self = it.args.self.now in
+    let depth = it.loop-depth.depth in
+    let reach-now : it.loop-depth.now ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-depth.invariant.1) (reach-few self.first depth it.requires.0.5.0) in
+    (reach-now, chance-in self.first depth it.requires.0.5.0 it.deref-4.ensures.value it.element-value-4.is)
+
+pub impl-Drafted-follow-overflow_add-sum : goal.impl-Drafted-follow-overflow_add-sum-goal
+impl-Drafted-follow-overflow_add-sum it =
+    let self = it.args.self.now in
+    let depth = it.loop-depth.depth in
+    let reach-now : it.loop-depth.now ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-depth.invariant.1) (reach-few self.first depth it.requires.0.5.0) in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (tokens-few self.first depth it.requires.0.5.0, reach-now, it.loop-depth.invariant.2,
+        it.times-now.ensures.few.0, most, (most-few self).0, it.loop-depth-test.is)
+
+pub impl-Drafted-follow-fresh-requires : goal.impl-Drafted-follow-fresh-requires-goal
+impl-Drafted-follow-fresh-requires it =
+    let self = it.args.self.now in
+    (it.requires.1, _,
+      place-in self.rows it.depth.result it.requires.0.6.0 it.deref-5.ensures.value it.element-value-5.is,
+      it.loop-depth.invariant.3.0)
+
+pub impl-Drafted-follow-overflow_add-spread : goal.impl-Drafted-follow-overflow_add-spread-goal
+impl-Drafted-follow-overflow_add-spread it =
+    let self = it.args.self.now in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (it.loop-depth.invariant.5, spread-few self it.args.routes.now it.loop-depth.depth, it.fresh.ensures.few, most,
+        (most-few self).0, it.loop-depth-test.is)
+
+pub impl-Drafted-follow-add-2-requires : goal.impl-Drafted-follow-add-2-requires-goal
+impl-Drafted-follow-add-2-requires it =
+    let self = it.args.self.now in
+    (it.requires.1,
+      place-in self.rows it.depth.result it.requires.0.6.0 it.deref-6.ensures.value it.element-value-6.is,
+      it.loop-depth.invariant.3.0)
+
+pub impl-Drafted-follow-overflow_add-known : goal.impl-Drafted-follow-overflow_add-known-goal
+impl-Drafted-follow-overflow_add-known it =
+    let self = it.args.self.now in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    omega only
+      (it.loop-depth.invariant.4, known-few self it.loop-depth.depth, it.count.ensures.few, most, (most-few self).0,
+        it.loop-depth-test.is)
+
+pub impl-Drafted-follow-longer-best-requires : goal.impl-Drafted-follow-longer-best-requires-goal
+impl-Drafted-follow-longer-best-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let known-is =
+        known-next (rows-next self depth next next-is it.deref-7.ensures.value it.element-value-7.is)
+          it.loop-depth.invariant.4 it.count.ensures.is it.known.is in
+    let spread-is =
+        spread-next routes (rows-next self depth next next-is it.deref-5.ensures.value it.element-value-5.is)
+          it.loop-depth.invariant.5 (it.fresh.ensures.is (line_rows self depth) it.loop-depth.invariant.3)
+          it.spread.is in
+    let now-is =
+        now-next self.first depth next next-is it.loop-depth.invariant.1 it.deref-4.ensures.value
+          it.element-value-4.is it.times-now.ensures.is in
+    let sum-is = sum-next self.first depth next next-is it.loop-depth.invariant.2 now-is it.sum.is in
+    let marks =
+        subst (Marks it.borrow-add-2.new routes)
+          (rows-next self depth next next-is it.deref-6.ensures.value it.element-value-6.is)
+          (it.add-2.ensures.is (line_rows self depth) it.loop-depth.invariant.3) in
+    let before = it.args.before in
+    let gain-is : before < next → it.if-depth-before.gain ≡ gain self before false =
+        λ sooner.
+          elim it.if-depth-before.branch [
+            | inl way ↦
+                way.gain-is
+                  ∙ part-of self.second depth way.times-gain.ensures.is it.loop-depth.invariant.1
+                      (chance-is self.second depth way.deref-then-depth-before.ensures.value way.element-value-4.is)
+                  ∙ ap (λ b. gain self b false) way.if-depth-before.is
+            | inr way ↦
+                way.gain-is ∙ it.loop-depth.invariant.6 (omega only (next-is, way.if-depth-before.is, sooner))
+          ] in
+    (it.requires.0, it.requires.1, inside, it.if-depth-lt6.is, sum-is, marks, known-is, spread-is,
+      it.if-before-depth.is, gain-is it.if-before-depth.is, it.requires.2, it.requires.3, it.requires.4,
+      it.requires.5, it.requires.7, it.requires.8, it.loop-depth.invariant.8, it.loop-depth.invariant.9)
+
+pub impl-Drafted-follow-loop-depth-preserved : goal.impl-Drafted-follow-loop-depth-preserved-goal
+impl-Drafted-follow-loop-depth-preserved it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.loop-depth.depth in
+    let next = it.depth.result in
+    let next-is : next ≡ suc depth = omega only it.depth.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let inside : next ≤ most_of self = omega only (next-is, most, it.loop-depth-test.is) in
+    let few : next ≤ 7 = omega only (inside, (most-few self).0) in
+    let known-is =
+        known-next (rows-next self depth next next-is it.deref-7.ensures.value it.element-value-7.is)
+          it.loop-depth.invariant.4 it.count.ensures.is it.known.is in
+    let spread-is =
+        spread-next routes (rows-next self depth next next-is it.deref-5.ensures.value it.element-value-5.is)
+          it.loop-depth.invariant.5 (it.fresh.ensures.is (line_rows self depth) it.loop-depth.invariant.3)
+          it.spread.is in
+    let now-is =
+        now-next self.first depth next next-is it.loop-depth.invariant.1 it.deref-4.ensures.value
+          it.element-value-4.is it.times-now.ensures.is in
+    let sum-is = sum-next self.first depth next next-is it.loop-depth.invariant.2 now-is it.sum.is in
+    let marks =
+        subst (Marks it.borrow-add-2.new routes)
+          (rows-next self depth next next-is it.deref-6.ensures.value it.element-value-6.is)
+          (it.add-2.ensures.is (line_rows self depth) it.loop-depth.invariant.3) in
+    let before = it.args.before in
+    let gain-is : before < next → it.if-depth-before.gain ≡ gain self before false =
+        λ sooner.
+          elim it.if-depth-before.branch [
+            | inl way ↦
+                way.gain-is
+                  ∙ part-of self.second depth way.times-gain.ensures.is it.loop-depth.invariant.1
+                      (chance-is self.second depth way.deref-then-depth-before.ensures.value way.element-value-4.is)
+                  ∙ ap (λ b. gain self b false) way.if-depth-before.is
+            | inr way ↦
+                way.gain-is ∙ it.loop-depth.invariant.6 (omega only (next-is, way.if-depth-before.is, sooner))
+          ] in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let chances = it.args.chances.now in
+    let rows = it.args.next.now in
+    let old = it.loop-depth.best in
+    let now = it.after-if-before-depth.best in
+    let Longer = λ (d more : ℕ). longers self routes hurdle extra d before chances rows more old in
+    let best-is : now ≡ follows self routes hurdle extra before chances rows next it.args.best =
+        follow-next self routes hurdle extra before chances rows depth it.args.best old now it.loop-depth.invariant.7
+            (elim it.after-if-before-depth.branch [
+              | inl way ↦
+                  inl
+                    (omega only (way.if-before-depth.is, next-is),
+                      way.best-is ∙ way.longer-best.ensures.is
+                        ∙ ap (λ d. Longer d (lesser (length chances) (6 - d))) next-is)
+              | inr way ↦ elim way.not-then-before-depth.branch [
+                  | inl by ↦ inr (omega only (by.if-before-depth.is, next-is), way.best-is)
+                  | inr by ↦
+                      let none : 0 ≡ lesser (length chances) (6 - suc depth) =
+                          grind only (by.if-depth-lt6.is, next-is) in
+                      inl
+                        (omega only (by.if-before-depth.is, next-is),
+                          way.best-is ∙ ap (Longer (suc depth)) none)
+                ]
+            ])
+          ∙ ap (λ d. follows self routes hurdle extra before chances rows d it.args.best) (sym next-is) in
+    let best-few : Few now = elim it.after-if-before-depth.branch [
+      | inl way ↦ subst Few (sym way.best-is) way.longer-best.ensures.few
+      | inr way ↦ subst Few (sym way.best-is) (it.loop-depth.invariant.8, it.loop-depth.invariant.9)
+    ] in
+    (omega only (inside, most), now-is, sum-is, marks, known-is, spread-is, gain-is, best-is, best-few.0, best-few.1)
+
+pub impl-Drafted-longer-overflow_add-best : goal.impl-Drafted-longer-overflow_add-best-goal
+impl-Drafted-longer-overflow_add-best it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    omega only (it.requires.4, tokens-few self.first depth it.requires.0.5.0, gain-now, it.requires.9, it.requires.3)
+
+pub impl-Drafted-longer-overflow_add-all : goal.impl-Drafted-longer-overflow_add-all-goal
+impl-Drafted-longer-overflow_add-all it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    omega only (it.requires.7, spread-few self routes depth, it.fresh.ensures.few, it.requires.3)
+
+pub impl-Drafted-longer-overflow_add-both : goal.impl-Drafted-longer-overflow_add-both-goal
+impl-Drafted-longer-overflow_add-both it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    omega only (it.requires.6, known-few self depth, it.count.ensures.few, it.requires.3)
+
+pub impl-Drafted-longer-times-hit-requires : goal.impl-Drafted-longer-times-hit-requires-goal
+impl-Drafted-longer-times-hit-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    (subst (λ n. n ≤ 1073741824) (sym it.loop-after.invariant.1)
+        (all-hit-few self before chances after gain-now it.requires.10),
+      chance-in chances after it.requires.10 refl it.element-chances.is)
+
+pub impl-Drafted-longer-overflow_add-tokens : goal.impl-Drafted-longer-overflow_add-tokens-goal
+impl-Drafted-longer-overflow_add-tokens it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    let hit-now : it.loop-after.hit ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-after.invariant.1)
+          (all-hit-few self before chances after gain-now it.requires.10) in
+    let sum-now : it.loop-after.tokens ≤ (depth + after + 2) * 1073741824 =
+        omega only
+          (it.loop-after.invariant.2, tokens-few self.first depth it.requires.0.5.0,
+            hits-few self before chances after gain-now it.requires.10) in
+    omega only (sum-now, it.times-hit.ensures.few.0, hit-now, inside, end.1)
+
+pub impl-Drafted-longer-fresh-2-requires : goal.impl-Drafted-longer-fresh-2-requires-goal
+impl-Drafted-longer-fresh-2-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    (it.requires.1,
+      subst (λ (l : List (Option ℕ)). Places l) (sym it.split_at.ensures.front)
+        (places-take next it.after.result it.requires.11),
+      place-in next it.after.result it.requires.11 refl it.element-next-2.is, it.requires.5.0)
+
+pub impl-Drafted-longer-overflow_add-all-2 : goal.impl-Drafted-longer-overflow_add-all-2-goal
+impl-Drafted-longer-overflow_add-all-2 it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    omega only
+      (it.loop-after.invariant.3, grown-few routes rows next after, spread-few self routes depth, inside, end.1,
+        it.fresh-2.ensures.few)
+
+pub impl-Drafted-longer-overflow_add-both-2 : goal.impl-Drafted-longer-overflow_add-both-2-goal
+impl-Drafted-longer-overflow_add-both-2 it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    omega only
+      (it.loop-after.invariant.4, known-more-few rows next after, known-few self depth, inside, end.1,
+        it.count-2.ensures.few)
+
+pub impl-Drafted-longer-time_of-requires : goal.impl-Drafted-longer-time_of-requires-goal
+impl-Drafted-longer-time_of-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    (omega only it.requires.3,
+      branch-costs it.args.extra depth it.after.result it.requires.15 (omega only (it.after.is, inside, end.0)),
+      it.requires.15,
+      omega only
+        (it.both-2.is, it.loop-after.invariant.4, known-more-few rows next after, known-few self depth, inside, end.1,
+          it.count-2.ensures.few),
+      omega only
+        (it.all-2.is, it.loop-after.invariant.3, grown-few routes rows next after, spread-few self routes depth,
+          inside, end.1, it.fresh-2.ensures.few))
+
+pub impl-Drafted-longer-better-requires : goal.impl-Drafted-longer-better-requires-goal
+impl-Drafted-longer-better-requires it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    let hit-now : it.loop-after.hit ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-after.invariant.1)
+          (all-hit-few self before chances after gain-now it.requires.10) in
+    let sum-now : it.loop-after.tokens ≤ (depth + after + 2) * 1073741824 =
+        omega only
+          (it.loop-after.invariant.2, tokens-few self.first depth it.requires.0.5.0,
+            hits-few self before chances after gain-now it.requires.10) in
+    (omega only (it.tokens.is, sum-now, it.times-hit.ensures.few.0, hit-now, inside, end.1), it.loop-after.invariant.6,
+      omega only it.time_of.ensures.few, omega only it.loop-after.invariant.7, it.requires.14)
+
+pub impl-Drafted-longer-loop-after-preserved : goal.impl-Drafted-longer-loop-after-preserved-goal
+impl-Drafted-longer-loop-after-preserved it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let depth = it.args.line.tree.depth in
+    let before = it.args.before in
+    let chances = it.args.chances.now in
+    let next = it.args.next.now in
+    let rows = line_rows self depth in
+    let gain-now = gain-few self before false it.requires.0.5.0 it.requires.0.5.1 it.requires.0.5.2 in
+    let after = it.loop-after.after in
+    let end : (it.if-len-room.end ≤ 2) × (depth + it.if-len-room.end ≤ 6)
+        × (it.if-len-room.end ≤ length chances) = elim it.if-len-room.branch [
+      | inl way ↦
+          (omega only (way.end-is, way.len-end.ensures.value, it.requires.13),
+            omega only (way.end-is, way.len-end.ensures.value, it.len.ensures.value, way.if-len-room.is, it.room.is),
+            omega only (way.end-is, way.len-end.ensures.value))
+      | inr way ↦
+          (omega only (way.end-is, way.if-len-room.is, it.len.ensures.value, it.requires.13),
+            omega only (way.end-is, it.room.is, it.requires.3),
+            omega only (way.end-is, way.if-len-room.is, it.len.ensures.value))
+    ] in
+    let inside : after < it.if-len-room.end = it.loop-after-test.is in
+    let hit-now : it.loop-after.hit ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-after.invariant.1)
+          (all-hit-few self before chances after gain-now it.requires.10) in
+    let sum-now : it.loop-after.tokens ≤ (depth + after + 2) * 1073741824 =
+        omega only
+          (it.loop-after.invariant.2, tokens-few self.first depth it.requires.0.5.0,
+            hits-few self before chances after gain-now it.requires.10) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let old = it.loop-after.best in
+    let to = it.after.result in
+    let to-is : to ≡ suc after = omega only it.after.is in
+    let tree = beside_tree depth before false to in
+    let hit-is : it.times-hit.result ≡ all_hit self before chances to =
+        part-of chances after it.times-hit.ensures.is it.loop-after.invariant.1 it.element-chances.is
+          ∙ ap (all_hit self before chances) (sym to-is) in
+    let sum-is : it.tokens.result ≡ tokens self.first depth + hits self before chances to =
+        let one = it.times-hit.result in
+        let first = tokens self.first depth in
+        let done = hits self before chances after in
+        let moved : first + done + one ≡ first + (done + one) = omega only in
+        it.tokens.is ∙ ap (λ t. t + one) it.loop-after.invariant.2 ∙ moved
+          ∙ ap (λ h. first + (done + h)) (hit-is ∙ ap (all_hit self before chances) to-is)
+          ∙ ap (λ n. first + hits self before chances n) (sym to-is) in
+    let row : it.element-next-2.value ≡ get_or next to None = sym (row-is next to refl it.element-next-2.is) in
+    let all-is : it.all-2.result ≡ grown routes rows next to =
+        let Fresh = λ (n : ℕ) (r : Option ℕ). fresh routes (take n next ++ rows) r in
+        it.all-2.is ∙ ap (λ a. a + it.fresh-2.result) it.loop-after.invariant.3
+          ∙ ap (λ f. grown routes rows next after + f)
+              (it.fresh-2.ensures.is rows it.requires.5
+                ∙ ap (λ (l : List (Option ℕ)). fresh routes (l ++ rows) it.element-next-2.value)
+                    it.split_at.ensures.front ∙ ap (Fresh to) row
+                ∙ ap (λ n. Fresh n (get_or next n None)) to-is)
+          ∙ ap (grown routes rows next) (sym to-is) in
+    let both-is : it.both-2.result ≡ known_more rows next to =
+        it.both-2.is ∙ ap (λ b. b + it.count-2.result) it.loop-after.invariant.4
+          ∙ ap (λ c. known_more rows next after + c)
+              (it.count-2.ensures.is ∙ ap count row ∙ ap (λ n. count (get_or next n None)) to-is)
+          ∙ ap (known_more rows next) (sym to-is) in
+    let beside-is : eqb it.count-3.result 1 ≡ eqb (count (get_or next 0 None)) 1 =
+        ap (λ c. eqb c 1)
+          (it.count-3.ensures.is ∙ ap count (sym (row-is next 0 refl it.element-next.is))) in
+    let time-is =
+        it.time_of.ensures.is ∙ ap (λ k. time_of tree k (eqb it.count-3.result 1) it.all-2.result extra) both-is
+          ∙ ap (λ b. time_of tree (known_more rows next to) b it.all-2.result extra) beside-is
+          ∙ ap (λ a. time_of tree (known_more rows next to) (eqb (count (get_or next 0 None)) 1) a extra) all-is in
+    let new = plan tree it.tokens.result it.time_of.result in
+    let new-is : new ≡ longer_plan self routes extra depth before chances next to =
+        ap (λ t. plan tree t it.time_of.result) sum-is
+          ∙ ap (plan tree (tokens self.first depth + hits self before chances to)) time-is in
+    let sum-few : it.tokens.result ≤ 8589934592 =
+        omega only (it.tokens.is, sum-now, it.times-hit.ensures.few.0, hit-now, inside, end.1) in
+    let chosen-is : it.if-better.best ≡ chosen hurdle old new =
+        choose hurdle old new it.if-better.best
+          (elim it.if-better.branch [
+            | inl way ↦ inl (sym it.better.ensures.value ∙ way.if-better.is, way.best-is)
+            | inr way ↦ inr (sym it.better.ensures.value ∙ way.if-better.is, way.best-is)
+          ]) in
+    let best-is =
+        longer-next self routes hurdle extra depth before chances next after it.args.best old it.if-better.best
+            it.loop-after.invariant.5
+            (chosen-is ∙ ap (chosen hurdle old) new-is
+              ∙ ap (λ n. chosen hurdle old (longer_plan self routes extra depth before chances next n)) to-is)
+          ∙ ap (λ n. longers self routes hurdle extra depth before chances next n it.args.best) (sym to-is) in
+    let best-few : Few it.if-better.best = elim it.if-better.branch [
+      | inl way ↦ subst Few (sym way.best-is) (sum-few, it.time_of.ensures.few)
+      | inr way ↦ subst Few (sym way.best-is) (it.loop-after.invariant.6, it.loop-after.invariant.7)
+    ] in
+    (omega only (to-is, inside), hit-is, sum-is, all-is, both-is, best-is, best-few.0, best-few.1)
+
+-- ## The question
+
+pub impl-Drafted-ask-times-requires : goal.impl-Drafted-ask-times-requires-goal
+impl-Drafted-ask-times-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let reach-now : it.loop-before.reach ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-before.invariant.1) (reach-few self.first before it.requires.0.5.0) in
+    (reach-now, chance-in self.second before it.requires.0.5.1 it.deref.ensures.value it.element-value.is)
+
+pub impl-Drafted-ask-times-reach-requires : goal.impl-Drafted-ask-times-reach-requires-goal
+impl-Drafted-ask-times-reach-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let reach-now : it.loop-before.reach ≤ 1073741824 =
+        subst (λ n. n ≤ 1073741824) (sym it.loop-before.invariant.1) (reach-few self.first before it.requires.0.5.0) in
+    (reach-now, chance-in self.first before it.requires.0.5.0 it.deref-2.ensures.value it.element-value-2.is)
+
+pub impl-Drafted-ask-follow-best-then-there-count-requires : goal.impl-Drafted-ask-follow-best-then-there-count-requires-goal
+impl-Drafted-ask-follow-best-then-there-count-requires it =
+    let self = it.args.self.now in
+    let before = it.loop-before.before in
+    let count = it.if-before-most.count in
+    let row = it.element-value-2.value in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let some : (0 < count) × (count ≤ 2) × (before + count < most_of self) = elim it.if-before-most.branch [
+      | inl way ↦
+          (omega only way.count-is, omega only way.count-is, omega only (way.count-is, way.if-before-most.is, most))
+      | inr way ↦
+          (omega only way.count-is, omega only way.count-is, omega only (way.count-is, it.loop-before-test.is, most))
+    ] in
+    let sure = certain-right count some.0 some.1 in
+    let rows =
+        unknown-right row count some.1
+          (place-in self.others (2 * before) it.requires.0.6.1 it.deref-then-times.ensures.value
+            it.element-value-2.is) in
+    let chances-are = it.split_at-then-there-count.ensures.front in
+    let one-more : count + 1 ≡ suc count = omega only in
+    let rows-are =
+        it.split_at-then-there-count-2.ensures.front ∙ ap (λ n. take n (row ∷ None ∷ None ∷ [])) one-more in
+    let long : length it.split_at-then-there-count.result.0.now ≡ count = ap length chances-are ∙ sure.1 in
+    let best : Few it.if-there.best = elim it.if-there.branch [
+      | inl way ↦ subst Few (sym way.best-is) way.follow-best.ensures.few
+      | inr way ↦ subst Few (sym way.best-is) (it.loop-before.invariant.3, it.loop-before.invariant.4)
+    ] in
+    (it.requires.0, it.requires.1, subst (λ (l : List ℕ). Chances l) (sym chances-are) sure.0,
+      subst (λ (l : List (Option ℕ)). Places l) (sym rows-are) rows.0,
+      ap length rows-are ∙ rows.1 ∙ ap suc (sym long), omega only (long, some.1), omega only (long, some.2),
+      it.requires.2, omega only it.requires.3, best.0, best.1)
+
+pub impl-Drafted-ask-loop-before-preserved : goal.impl-Drafted-ask-loop-before-preserved-goal
+impl-Drafted-ask-loop-before-preserved it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let ready = it.args.ready in
+    let before = it.loop-before.before in
+    let next = it.before-2.result in
+    let old = it.loop-before.best in
+    let now = it.if-times.best in
+    let next-is : next ≡ suc before = omega only it.before-2.is in
+    let most = most-is self it.len.ensures.value (elim it.if-len-lt7.branch [
+      | inl way ↦ inl (way.if-len-lt7.is, way.most-is ∙ way.len-most.ensures.value ∙ sym it.len.ensures.value)
+      | inr way ↦ inr (way.if-len-lt7.is, way.most-is)
+    ]) in
+    let Few = λ (p : Plan). (p.tokens ≤ 8589934592) × (p.time ≤ 1060000) in
+    let gain-is : it.times.result ≡ gain self before false =
+        part-of self.second before it.times.ensures.is it.loop-before.invariant.1
+          (chance-is self.second before it.deref.ensures.value it.element-value.is) in
+    let best-is : now ≡ asks self routes hurdle extra ready next it.args.best = elim it.if-times.branch [
+        | inl way ↦
+            let count = way.if-before-most.count in
+            let came = way.if-before-ne0.there in
+            let one = way.if-there.best in
+            let count-is : count ≡ wanted before (most_of self) = elim way.if-before-most.branch [
+              | inl by ↦ grind only (by.count-is, by.if-before-most.is, most)
+              | inr by ↦ grind only (by.count-is, by.if-before-most.is, most)
+            ] in
+            let came-is : came ≡ there before (most_of self) ready =
+                there-is before count ready
+                    (elim way.if-before-ne0.branch [
+                      | inl by ↦ inl (by.if-before-ne0.is, by.there-is)
+                      | inr by ↦
+                          inr
+                            (by.if-before-ne0.is,
+                              elim by.if-ready-count.branch [
+                                | inl so ↦ inl (so.if-ready-count.is, by.there-is ∙ so.there-is)
+                                | inr so ↦ inr (so.if-ready-count.is, by.there-is ∙ so.there-is)
+                              ])
+                    ])
+                  ∙ ap (λ c. cond (eqb before 0) (cond (ltb ready c) ready c) 0) count-is in
+            let same : 2 * before + 0 ≡ 2 * before = omega only in
+            let row : way.element-value-2.value ≡ other_row self before false =
+                sym
+                  (ap (λ n. get_or self.others n None) same
+                    ∙ row-is self.others (2 * before) way.deref-then-times.ensures.value way.element-value-2.is) in
+            ask-next self routes hurdle extra ready before it.args.best old one now it.loop-before.invariant.2
+              (inl
+                (omega only (gain-is, way.if-times.is),
+                  elim way.if-there.branch [
+                    | inl by ↦
+                        inl
+                          (omega only (came-is, by.if-there.is),
+                            by.best-is
+                              ∙ hoped-is self routes hurdle extra before came old by.follow-best.result
+                                  by.split_at.ensures.front by.split_at-then-there.ensures.front row
+                                  by.follow-best.ensures.is
+                              ∙ ap (λ m. hoped self routes hurdle extra before m old) came-is)
+                    | inr by ↦ inr (omega only (came-is, by.if-there.is), by.best-is)
+                  ],
+                  elim way.if-there-count.branch [
+                    | inl by ↦
+                        inl
+                          (omega only (came-is, count-is, by.if-there-count.is),
+                            way.best-is ∙ by.best-is
+                              ∙ hoped-is self routes hurdle (extra + 80) before count one
+                                  by.follow-best-then-there-count.result by.split_at-then-there-count.ensures.front
+                                  by.split_at-then-there-count-2.ensures.front row
+                                  by.follow-best-then-there-count.ensures.is
+                              ∙ ap (λ m. hoped self routes hurdle (extra + 80) before m one) count-is)
+                    | inr by ↦
+                        inr (omega only (came-is, count-is, by.if-there-count.is), way.best-is ∙ by.best-is)
+                  ]))
+        | inr way ↦
+            ask-next self routes hurdle extra ready before it.args.best old old now it.loop-before.invariant.2
+              (inr (omega only (gain-is, way.if-times.is), way.best-is))
+      ]
+      ∙ ap (λ n. asks self routes hurdle extra ready n it.args.best) (sym next-is) in
+    let old-few : Few old = (it.loop-before.invariant.3, it.loop-before.invariant.4) in
+    let best-few : Few now = elim it.if-times.branch [
+      | inl way ↦
+          let one : Few way.if-there.best = elim way.if-there.branch [
+            | inl by ↦ subst Few (sym by.best-is) by.follow-best.ensures.few
+            | inr by ↦ subst Few (sym by.best-is) old-few
+          ] in
+          subst Few (sym way.best-is)
+            (elim way.if-there-count.branch [
+              | inl by ↦ subst Few (sym by.best-is) by.follow-best-then-there-count.ensures.few
+              | inr by ↦ subst Few (sym by.best-is) one
+            ])
+      | inr way ↦ subst Few (sym way.best-is) old-few
+    ] in
+    (omega only (next-is, it.loop-before-test.is),
+      now-next self.first before next next-is it.loop-before.invariant.1 it.deref-2.ensures.value
+        it.element-value-2.is it.times-reach.ensures.is, best-is, best-few.0, best-few.1,
+      subst (λ (p : Plan). Fits self p.tree) (sym best-is)
+        (asks-fits self routes hurdle extra ready next it.args.best (omega only (next-is, it.loop-before-test.is, most))
+          it.requires.6))
+
+-- ## What followed
+
+pub impl-Drafted-followed-loop-at-init : goal.impl-Drafted-followed-loop-at-init-goal
+impl-Drafted-followed-loop-at-init it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let row = it.element-value.value in
+    let same : 2 * before + 0 ≡ 2 * before = omega only in
+    let row-on : row ≡ other_row self before false =
+        sym
+          (ap (λ n. get_or self.others n None) same
+            ∙ row-is self.others (2 * before) it.deref.ensures.value it.element-value.is) in
+    let next-is : it.borrow-push.new ≡ row ∷ [] =
+        it.push.ensures.value ∙ ap (λ (l : List (Option ℕ)). l ++ [ row ]) it.new-2.ensures.value in
+    (omega only, ap length it.new.ensures.value, ap length next-is,
+      ap (λ l. l ++ chances_of (drop 0 seen)) it.new.ensures.value ∙ ap chances_of (drop-none seen),
+      ap (λ (l : List (Option ℕ)). l ++ found routes (drop 0 tokens-now)) next-is
+        ∙ ap (λ (r : Option ℕ). r ∷ found routes (drop 0 tokens-now)) row-on
+        ∙ ap (λ l. other_row self before false ∷ found routes l) (drop-none tokens-now),
+      subst (λ (l : List ℕ). Chances l) (sym it.new.ensures.value) _,
+      subst (λ (l : List (Option ℕ)). Places l) (sym next-is)
+        (place-in self.others (2 * before) it.requires.0.6.1 it.deref.ensures.value it.element-value.is))
+
+pub impl-Drafted-followed-loop-at-preserved : goal.impl-Drafted-followed-loop-at-preserved-goal
+impl-Drafted-followed-loop-at-preserved it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let at = it.loop-at.at in
+    let next = it.at.result in
+    let next-is : next ≡ suc at = omega only it.at.is in
+    let chances = it.loop-at.chances in
+    let rows = it.loop-at.next in
+    let chance = it.chance_of.result in
+    let row = it.find.result in
+    (omega only (next-is, it.loop-at-test.is, it.len.ensures.value),
+      ap length it.push-2.ensures.value ∙ more-of chances chance ∙ ap suc it.loop-at.invariant.1 ∙ sym next-is,
+      ap length it.push-3.ensures.value ∙ more-of rows row ∙ ap suc (it.loop-at.invariant.2 ∙ sym next-is),
+      ap (λ l. l ++ chances_of (drop next seen)) it.push-2.ensures.value
+        ∙ ap (λ n. (chances ++ [ chance ]) ++ chances_of (drop n seen)) next-is
+        ∙ chances-next chances seen at it.element-seen.is it.chance_of.ensures.is ∙ it.loop-at.invariant.3,
+      ap (λ (l : List (Option ℕ)). l ++ found routes (drop next tokens-now)) it.push-3.ensures.value
+        ∙ ap (λ n. (rows ++ [ row ]) ++ found routes (drop n tokens-now)) next-is
+        ∙ found-next routes rows tokens-now at it.element-tokens.is it.find.ensures.is ∙ it.loop-at.invariant.4,
+      subst (λ (l : List ℕ). Chances l) (sym it.push-2.ensures.value)
+        (chances-more chances chance it.loop-at.invariant.5 it.chance_of.ensures.few),
+      subst (λ (l : List (Option ℕ)). Places l) (sym it.push-3.ensures.value)
+        (places-more rows row it.loop-at.invariant.6 (place-one row it.find.ensures.inside)))
+
+pub impl-Drafted-followed-returns-clause-is : goal.impl-Drafted-followed-returns-clause-is-goal
+impl-Drafted-followed-returns-clause-is it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let asked = it.args.asked in
+    let old = it.args.best in
+    let at = it.loop-at.at in
+    let done : at ≡ length tokens-now = omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value) in
+    let chances = chances_of seen in
+    let rows = other_row self before false ∷ found routes tokens-now in
+    let chances-are : it.loop-at.chances ≡ chances =
+        sym (append-nil it.loop-at.chances)
+          ∙ ap (λ l. it.loop-at.chances ++ chances_of l) (sym (drop-end seen at (omega only (done, it.requires.2))))
+          ∙ it.loop-at.invariant.3 in
+    let rows-are : it.loop-at.next ≡ rows =
+        sym (append-nil it.loop-at.next)
+          ∙ ap (λ l. it.loop-at.next ++ found routes l) (sym (drop-end tokens-now at (omega only done)))
+          ∙ it.loop-at.invariant.4 in
+    let long : length chances ≡ length tokens-now =
+        ap length (sym chances-are) ∙ it.loop-at.invariant.1 ∙ done in
+    let result = it.follow-best.result in
+    let best = follows self routes hurdle extra before chances rows (most_of self) old in
+    let best-is : result ≡ best =
+        it.follow-best.ensures.is
+          ∙ ap (λ c. follows self routes hurdle extra before c it.as_slice-2.result.now (most_of self) old)
+              (it.as_slice.ensures.value ∙ chances-are)
+          ∙ ap (λ r. follows self routes hurdle extra before chances r (most_of self) old)
+              (it.as_slice-2.ensures.value ∙ rows-are) in
+    let more : it.if-asked.value ≡ cond asked 80 0 = elim it.if-asked.branch [
+      | inl way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+      | inr way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+    ] in
+    let result-is : plan result.tree result.tokens (result.time + it.if-asked.value) ≡ later asked best =
+        ap (λ n. plan result.tree result.tokens (result.time + n)) more ∙ ap (later asked) best-is in
+    result-is
+
+pub impl-Drafted-followed-returns-clause-fits : goal.impl-Drafted-followed-returns-clause-fits-goal
+impl-Drafted-followed-returns-clause-fits it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let asked = it.args.asked in
+    let old = it.args.best in
+    let at = it.loop-at.at in
+    let done : at ≡ length tokens-now = omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value) in
+    let chances = chances_of seen in
+    let rows = other_row self before false ∷ found routes tokens-now in
+    let chances-are : it.loop-at.chances ≡ chances =
+        sym (append-nil it.loop-at.chances)
+          ∙ ap (λ l. it.loop-at.chances ++ chances_of l) (sym (drop-end seen at (omega only (done, it.requires.2))))
+          ∙ it.loop-at.invariant.3 in
+    let rows-are : it.loop-at.next ≡ rows =
+        sym (append-nil it.loop-at.next)
+          ∙ ap (λ l. it.loop-at.next ++ found routes l) (sym (drop-end tokens-now at (omega only done)))
+          ∙ it.loop-at.invariant.4 in
+    let long : length chances ≡ length tokens-now =
+        ap length (sym chances-are) ∙ it.loop-at.invariant.1 ∙ done in
+    let result = it.follow-best.result in
+    let best = follows self routes hurdle extra before chances rows (most_of self) old in
+    let best-is : result ≡ best =
+        it.follow-best.ensures.is
+          ∙ ap (λ c. follows self routes hurdle extra before c it.as_slice-2.result.now (most_of self) old)
+              (it.as_slice.ensures.value ∙ chances-are)
+          ∙ ap (λ r. follows self routes hurdle extra before chances r (most_of self) old)
+              (it.as_slice-2.ensures.value ∙ rows-are) in
+    let most = most-few self in
+    subst (λ (p : Plan). Fits self p.tree) (sym best-is)
+      (follows-fits self routes hurdle extra before chances rows (most_of self) old most.1
+        (omega only (long, it.requires.3)) (omega only (long, it.requires.4, most.1)) it.requires.9 it.requires.10)
+
+pub impl-Drafted-followed-returns-clause-best : goal.impl-Drafted-followed-returns-clause-best-goal
+impl-Drafted-followed-returns-clause-best it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let asked = it.args.asked in
+    let old = it.args.best in
+    let at = it.loop-at.at in
+    let done : at ≡ length tokens-now = omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value) in
+    let chances = chances_of seen in
+    let rows = other_row self before false ∷ found routes tokens-now in
+    let chances-are : it.loop-at.chances ≡ chances =
+        sym (append-nil it.loop-at.chances)
+          ∙ ap (λ l. it.loop-at.chances ++ chances_of l) (sym (drop-end seen at (omega only (done, it.requires.2))))
+          ∙ it.loop-at.invariant.3 in
+    let rows-are : it.loop-at.next ≡ rows =
+        sym (append-nil it.loop-at.next)
+          ∙ ap (λ l. it.loop-at.next ++ found routes l) (sym (drop-end tokens-now at (omega only done)))
+          ∙ it.loop-at.invariant.4 in
+    let long : length chances ≡ length tokens-now =
+        ap length (sym chances-are) ∙ it.loop-at.invariant.1 ∙ done in
+    let result = it.follow-best.result in
+    let best = follows self routes hurdle extra before chances rows (most_of self) old in
+    let best-is : result ≡ best =
+        it.follow-best.ensures.is
+          ∙ ap (λ c. follows self routes hurdle extra before c it.as_slice-2.result.now (most_of self) old)
+              (it.as_slice.ensures.value ∙ chances-are)
+          ∙ ap (λ r. follows self routes hurdle extra before chances r (most_of self) old)
+              (it.as_slice-2.ensures.value ∙ rows-are) in
+    let more : it.if-asked.value ≡ cond asked 80 0 = elim it.if-asked.branch [
+      | inl way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+      | inr way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+    ] in
+    let result-is : plan result.tree result.tokens (result.time + it.if-asked.value) ≡ later asked best =
+        ap (λ n. plan result.tree result.tokens (result.time + n)) more ∙ ap (later asked) best-is in
+    subst (No_better hurdle (later asked old)) (sym result-is)
+      (both-later hurdle asked old best
+        (follows-keeps self routes hurdle extra before chances rows (most_of self) old))
+
+pub impl-Drafted-followed-returns-clause-best_longer : goal.impl-Drafted-followed-returns-clause-best_longer-goal
+impl-Drafted-followed-returns-clause-best_longer it =
+    let self = it.args.self.now in
+    let routes = it.args.routes.now in
+    let before = it.args.before in
+    let tokens-now = it.args.tokens.now in
+    let seen = it.args.seen.now in
+    let hurdle = it.args.hurdle in
+    let extra = it.args.extra in
+    let asked = it.args.asked in
+    let old = it.args.best in
+    let at = it.loop-at.at in
+    let done : at ≡ length tokens-now = omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value) in
+    let chances = chances_of seen in
+    let rows = other_row self before false ∷ found routes tokens-now in
+    let chances-are : it.loop-at.chances ≡ chances =
+        sym (append-nil it.loop-at.chances)
+          ∙ ap (λ l. it.loop-at.chances ++ chances_of l) (sym (drop-end seen at (omega only (done, it.requires.2))))
+          ∙ it.loop-at.invariant.3 in
+    let rows-are : it.loop-at.next ≡ rows =
+        sym (append-nil it.loop-at.next)
+          ∙ ap (λ l. it.loop-at.next ++ found routes l) (sym (drop-end tokens-now at (omega only done)))
+          ∙ it.loop-at.invariant.4 in
+    let long : length chances ≡ length tokens-now =
+        ap length (sym chances-are) ∙ it.loop-at.invariant.1 ∙ done in
+    let result = it.follow-best.result in
+    let best = follows self routes hurdle extra before chances rows (most_of self) old in
+    let best-is : result ≡ best =
+        it.follow-best.ensures.is
+          ∙ ap (λ c. follows self routes hurdle extra before c it.as_slice-2.result.now (most_of self) old)
+              (it.as_slice.ensures.value ∙ chances-are)
+          ∙ ap (λ r. follows self routes hurdle extra before chances r (most_of self) old)
+              (it.as_slice-2.ensures.value ∙ rows-are) in
+    let more : it.if-asked.value ≡ cond asked 80 0 = elim it.if-asked.branch [
+      | inl way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+      | inr way ↦ way.value-is ∙ ap (λ b. cond b 80 0) (sym way.if-asked.is)
+    ] in
+    let result-is : plan result.tree result.tokens (result.time + it.if-asked.value) ≡ later asked best =
+        ap (λ n. plan result.tree result.tokens (result.time + n)) more ∙ ap (later asked) best-is in
+    λ depth after less inside some there few.
+      let new = longer_plan self routes extra depth before chances rows after in
+      subst (No_better hurdle (later asked new)) (sym result-is)
+        (both-later hurdle asked new best
+          (follows-has self routes hurdle extra before chances rows (most_of self) depth after old less inside some
+            (omega only (there, long)) few))
+
+-- ## What the drafter says
+
+pub impl-Drafted-new-overflow_sub-sum : goal.impl-Drafted-new-overflow_sub-sum-goal
+impl-Drafted-new-overflow_sub-sum it =
+    let guesses = it.args.guesses.now in
+    let at = it.loop-at.at in
+    let guess = it.element-guesses.value in
+    let guess-is = guess-found guesses at it.element-guesses.is in
+    let within : Within guess = subst (λ (g : Guess). Within g) guess-is (within-at guesses at it.requires.1) in
+    within.0
+
+pub impl-Drafted-new-loop-at-preserved : goal.impl-Drafted-new-loop-at-preserved-goal
+impl-Drafted-new-loop-at-preserved it =
+    let guesses = it.args.guesses.now in
+    let at = it.loop-at.at in
+    let guess = it.element-guesses.value in
+    let guess-is = guess-found guesses at it.element-guesses.is in
+    let within : Within guess = subst (λ (g : Guess). Within g) guess-is (within-at guesses at it.requires.1) in
+    let routes = it.args.routes.now in
+    let last = it.args.last in
+    let next = it.at.result in
+    let next-is : next ≡ suc at = omega only it.at.is in
+    let two = it.if-is_other.two in
+    let three = it.if-apart.three in
+    let rest = 1073741824 - guess.one in
+    let second = it.if-rest-sum.two in
+    let third = it.if-rest-sum.three in
+    let two-is : two ≡ second_of guess = elim it.if-is_other.branch [
+      | inl way ↦
+          way.two-is ∙ ap (λ b. cond b guess.two 0) (sym (sym it.is_other.ensures.value ∙ way.if-is_other.is))
+      | inr way ↦
+          way.two-is ∙ ap (λ b. cond b guess.two 0) (sym (sym it.is_other.ensures.value ∙ way.if-is_other.is))
+    ] in
+    let there = is_other guess.third guess.token in
+    let same = are_same guess.third guess.second in
+    let there-is = it.is_other-then-at-len.ensures.value in
+    let apart-is : it.after-if-is_other.apart ≡ (there && not same) = elim it.after-if-is_other.branch [
+      | inl way ↦
+          let one : there ≡ true = sym there-is ∙ way.if-is_other-then-at-len.is in
+          let other : same ≡ false = sym way.are_same.ensures.value ∙ way.if-not-are_same.is in
+          way.apart-is ∙ ap (λ b. true && not b) (sym other) ∙ ap (λ b. b && not same) (sym one)
+      | inr way ↦ elim way.not-then-is_other.branch [
+          | inl by ↦
+              let one : there ≡ false = sym there-is ∙ by.if-is_other-then-at-len.is in
+              way.apart-is ∙ ap (λ b. b && not same) (sym one)
+          | inr by ↦
+              let one : there ≡ true = sym there-is ∙ by.if-is_other-then-at-len.is in
+              let other : same ≡ true = sym by.are_same.ensures.value ∙ by.if-not-are_same.is in
+              way.apart-is ∙ ap (λ b. true && not b) (sym other) ∙ ap (λ b. b && not same) (sym one)
+        ]
+    ] in
+    let three-is : three ≡ third_of guess = elim it.if-apart.branch [
+      | inl way ↦ way.three-is ∙ ap (λ b. cond b guess.three 0) (sym (sym apart-is ∙ way.if-apart.is))
+      | inr way ↦ way.three-is ∙ ap (λ b. cond b guess.three 0) (sym (sym apart-is ∙ way.if-apart.is))
+    ] in
+    let shares : (second ≡ shared_out two (two + three) rest) × (third ≡ shared_out three (two + three) rest) =
+        elim it.if-rest-sum.branch [
+          | inl way ↦
+              let more : true ≡ ltb rest (two + three) = grind only way.if-rest-sum.is in
+              (way.two-is ∙ ap (λ b. cond b (two * rest / (two + three)) two) more,
+                way.three-is ∙ ap (λ b. cond b (three * rest / (two + three)) three) more)
+          | inr way ↦
+              let more : false ≡ ltb rest (two + three) = grind only way.if-rest-sum.is in
+              (way.two-is ∙ ap (λ b. cond b (two * rest / (two + three)) two) more,
+                way.three-is ∙ ap (λ b. cond b (three * rest / (two + three)) three) more)
+        ] in
+    let sum-is : two + three ≡ both_of guess =
+        ap (λ n. n + three) two-is ∙ ap (λ n. second_of guess + n) three-is in
+    let second-is : second ≡ shared_out (second_of guess) (both_of guess) rest =
+        shares.0 ∙ ap (λ n. shared_out n (two + three) rest) two-is
+          ∙ ap (λ n. shared_out (second_of guess) n rest) sum-is in
+    let third-is : third ≡ shared_out (third_of guess) (both_of guess) rest =
+        shares.1 ∙ ap (λ n. shared_out n (two + three) rest) three-is
+          ∙ ap (λ n. shared_out (third_of guess) n rest) sum-is in
+    let two-few : two ≤ 1073741824 = elim it.if-is_other.branch [
+      | inl way ↦ omega only (way.two-is, within.1)
+      | inr way ↦ omega only way.two-is
+    ] in
+    let three-few : three ≤ 1073741824 = elim it.if-apart.branch [
+      | inl way ↦ omega only (way.three-is, within.2)
+      | inr way ↦ omega only way.three-is
+    ] in
+    let second-few : second ≤ 1073741824 = omega only (shares.0, shared-few two (two + three) rest two-few) in
+    let third-few : third ≤ 1073741824 = omega only (shares.1, shared-few three (two + three) rest three-few) in
+    let row = it.find-then-at-len.result in
+    let row-second = it.row_of.result in
+    let row-third = it.row_of-then-at-len.result in
+    let others-with = it.borrow-push-then-at-len-5.new in
+    let others-long : length it.borrow-push-then-at-len-6.new ≡ 2 * next =
+        let one = ap length it.push-then-at-len-6.ensures.value ∙ more-of others-with row-third in
+        let two-more = ap length it.push-then-at-len-5.ensures.value ∙ more-of it.loop-at.others row-second in
+        omega only (one, two-more, it.loop-at.invariant.10, next-is) in
+    (omega only
+        (next-is, (let inside : at < lesser it.args.most (length guesses) =
+            grind only (it.if-at-most.is, it.if-at-len.is, it.len.ensures.value) in inside)),
+      it.push-then-at-len.ensures.value ∙ ap (λ l. l ++ [ guess.one ]) it.loop-at.invariant.1
+        ∙ ap (λ (g : Guess). firsts_to guesses at ++ [ g.one ]) (sym guess-is)
+        ∙ ap (firsts_to guesses) (sym next-is),
+      it.push-then-at-len-2.ensures.value ∙ ap (λ l. l ++ [ second ]) it.loop-at.invariant.2
+        ∙ ap (λ n. seconds_to guesses at ++ [ n ]) second-is
+        ∙ ap (λ (g : Guess). seconds_to guesses at ++ [ shared_out (second_of g) (both_of g) (1073741824 - g.one) ])
+            (sym guess-is)
+        ∙ ap (seconds_to guesses) (sym next-is),
+      it.push-then-at-len-3.ensures.value ∙ ap (λ l. l ++ [ third ]) it.loop-at.invariant.3
+        ∙ ap (λ n. thirds_to guesses at ++ [ n ]) third-is
+        ∙ ap (λ (g : Guess). thirds_to guesses at ++ [ shared_out (third_of g) (both_of g) (1073741824 - g.one) ])
+            (sym guess-is)
+        ∙ ap (thirds_to guesses) (sym next-is),
+      it.push-then-at-len-4.ensures.value ∙ ap (λ (l : List (Option ℕ)). l ++ [ row ]) it.loop-at.invariant.4
+        ∙ ap (λ (r : Option ℕ). rows_to routes last guesses at ++ [ r ]) it.find-then-at-len.ensures.is
+        ∙ ap (λ (g : Guess). rows_to routes last guesses at ++ [ find routes g.token ]) (sym guess-is)
+        ∙ ap (rows_to routes last guesses) (sym next-is),
+      it.push-then-at-len-6.ensures.value
+        ∙ ap (λ (l : List (Option ℕ)). l ++ [ row-third ])
+            (it.push-then-at-len-5.ensures.value
+              ∙ ap (λ (l : List (Option ℕ)). l ++ [ row-second ]) it.loop-at.invariant.5)
+        ∙ ap (λ (r : Option ℕ). (others_to routes guesses at ++ [ r ]) ++ [ row-third ]) it.row_of.ensures.is
+        ∙ ap (λ (r : Option ℕ). (others_to routes guesses at ++ [ row_of routes guess.second ]) ++ [ r ])
+            it.row_of-then-at-len.ensures.is
+        ∙ ap (λ (g : Guess). (others_to routes guesses at ++ [ row_of routes g.second ]) ++ [ row_of routes g.third ])
+            (sym guess-is)
+        ∙ ap (others_to routes guesses) (sym next-is),
+      ap length it.push-then-at-len.ensures.value ∙ more-of it.loop-at.first guess.one
+        ∙ ap suc it.loop-at.invariant.6 ∙ sym next-is,
+      ap length it.push-then-at-len-2.ensures.value ∙ more-of it.loop-at.second second
+        ∙ ap suc it.loop-at.invariant.7 ∙ sym next-is,
+      ap length it.push-then-at-len-3.ensures.value ∙ more-of it.loop-at.third third
+        ∙ ap suc it.loop-at.invariant.8 ∙ sym next-is,
+      ap length it.push-then-at-len-4.ensures.value ∙ more-of it.loop-at.rows row
+        ∙ ap suc (it.loop-at.invariant.9 ∙ sym next-is), others-long,
+      (subst (λ (l : List ℕ). Chances l) (sym it.push-then-at-len.ensures.value)
+          (chances-more it.loop-at.first guess.one it.loop-at.invariant.11.0 within.0),
+        subst (λ (l : List ℕ). Chances l) (sym it.push-then-at-len-2.ensures.value)
+          (chances-more it.loop-at.second second it.loop-at.invariant.11.1 second-few),
+        subst (λ (l : List ℕ). Chances l) (sym it.push-then-at-len-3.ensures.value)
+          (chances-more it.loop-at.third third it.loop-at.invariant.11.2 third-few)),
+      (subst (λ (l : List (Option ℕ)). Places l) (sym it.push-then-at-len-4.ensures.value)
+          (places-more it.loop-at.rows row it.loop-at.invariant.12.0
+            (place-one row it.find-then-at-len.ensures.inside)),
+        subst (λ (l : List (Option ℕ)). Places l) (sym it.push-then-at-len-6.ensures.value)
+          (places-more others-with row-third
+            (subst (λ (l : List (Option ℕ)). Places l) (sym it.push-then-at-len-5.ensures.value)
+              (places-more it.loop-at.others row-second it.loop-at.invariant.12.1
+                (place-one row-second it.row_of.ensures.inside)))
+            (place-one row-third it.row_of-then-at-len.ensures.inside))))

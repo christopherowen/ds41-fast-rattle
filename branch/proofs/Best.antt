@@ -1,0 +1,452 @@
+-- That no tree of those that are tried is better, and that all of them fit into a pass.
+from RattleGenerated.Prelude use ThisTarget
+mod Best ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.branch.specs use
+    Fits, No_better, asked_at, asked_ready, asks, beside_plan, besides, better, certain, chosen, follows, gain, hoped,
+    kept, later, line_kept, line_plan, longer_plan, longers, most_of, other, there, tried, unknown, wanted
+from Rattle.branch.types use Drafted, Plan
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use lesser, reach
+from RattleGenerated.Prelude use Option, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- ## Of two plans
+
+pub same-plan : (hurdle : ℕ) (plan : Plan) → No_better hurdle plan plan
+same-plan _ _ = omega only
+
+pub over : (hurdle : ℕ) (last middle first : Plan) → No_better hurdle last middle → No_better hurdle middle first
+    → No_better hurdle last first
+over _ _ _ _ one two = omega only (one, two)
+
+pub keeps-old : (hurdle : ℕ) (old new : Plan) → No_better hurdle old (chosen hurdle old new)
+keeps-old hurdle old new = elim (true_or_not (better new old hurdle)) [
+  | inl is ↦
+      let Fine = λ (b : Bool). No_better hurdle old (cond b new old) in
+      let less : old.tokens * 1024 + hurdle * new.time < new.tokens * 1024 + hurdle * old.time = grind only is in
+      subst Fine (sym is) (omega only less)
+  | inr isnt ↦
+      let Fine = λ (b : Bool). No_better hurdle old (cond b new old) in
+      subst Fine (sym isnt) (same-plan hurdle old)
+]
+
+pub keeps-new : (hurdle : ℕ) (old new : Plan) → No_better hurdle new (chosen hurdle old new)
+keeps-new hurdle old new = elim (true_or_not (better new old hurdle)) [
+  | inl is ↦
+      let Fine = λ (b : Bool). No_better hurdle new (cond b new old) in
+      subst Fine (sym is) (same-plan hurdle new)
+  | inr isnt ↦
+      let Fine = λ (b : Bool). No_better hurdle new (cond b new old) in
+      let less : new.tokens * 1024 + hurdle * old.time ≤ old.tokens * 1024 + hurdle * new.time = grind only isnt in
+      subst Fine (sym isnt) less
+]
+
+-- What holds for both holds for the better one.
+pub of-both : (Holds : Plan → Type 0) (hurdle : ℕ) (old new : Plan) → Holds old → Holds new
+    → Holds (chosen hurdle old new)
+of-both Holds hurdle old new one two = elim (true_or_not (better new old hurdle)) [
+  | inl is ↦ subst (λ (b : Bool). Holds (cond b new old)) (sym is) two
+  | inr isnt ↦ subst (λ (b : Bool). Holds (cond b new old)) (sym isnt) one
+]
+
+-- What holds for `old`, and for `new` where the test is true.
+pub if-tested : (Holds : Plan → Type 0) (test : Bool) (new old : Plan) → (test ≡ true → Holds new) → Holds old
+    → Holds (cond test new old)
+if-tested _ true _ _ one _ = one refl
+if-tested _ false _ _ _ two = two
+
+-- ## Branches without more tokens
+
+pub tried-keeps : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (third : Bool) (old : Plan)
+    → No_better hurdle old (tried drafted routes hurdle extra depth before third old)
+tried-keeps drafted routes hurdle extra depth before third old =
+    let new = beside_plan drafted routes extra depth before third in
+    if-tested (No_better hurdle old) (ltb 0 (gain drafted before third)) (chosen hurdle old new) old
+      (λ _. keeps-old hurdle old new) (same-plan hurdle old)
+
+pub tried-has : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (third : Bool) (old : Plan)
+    → 0 < gain drafted before third
+    → No_better hurdle (beside_plan drafted routes extra depth before third)
+        (tried drafted routes hurdle extra depth before third old)
+tried-has drafted routes hurdle extra depth before third old some =
+    let new = beside_plan drafted routes extra depth before third in
+    let is : ltb 0 (gain drafted before third) ≡ true = grind only some in
+    subst (λ (b : Bool). No_better hurdle new (cond b (chosen hurdle old new) old)) (sym is) (keeps-new hurdle old new)
+
+pub besides-keeps : (drafted : Drafted) (routes : Routes) (hurdle extra depth count : ℕ) (old : Plan)
+    → No_better hurdle old (besides drafted routes hurdle extra depth count old)
+besides-keeps drafted routes hurdle extra depth zero old = same-plan hurdle old
+besides-keeps drafted routes hurdle extra depth (suc count) old =
+    let one = besides drafted routes hurdle extra depth count old in
+    let two = tried drafted routes hurdle extra depth count false one in
+    let three = tried drafted routes hurdle extra depth count true two in
+    over hurdle old one three (besides-keeps drafted routes hurdle extra depth count old)
+      (over hurdle one two three (tried-keeps drafted routes hurdle extra depth count false one)
+        (tried-keeps drafted routes hurdle extra depth count true two))
+
+-- Of the last place, the second token is tried first, and then the third.
+at-last : (drafted : Drafted) (routes : Routes) (hurdle extra depth count : ℕ) (third : Bool) (old : Plan)
+    → 0 < gain drafted count third
+    → No_better hurdle (beside_plan drafted routes extra depth count third)
+        (besides drafted routes hurdle extra depth (suc count) old)
+at-last drafted routes hurdle extra depth count true old some =
+    tried-has drafted routes hurdle extra depth count true
+      (tried drafted routes hurdle extra depth count false (besides drafted routes hurdle extra depth count old)) some
+at-last drafted routes hurdle extra depth count false old some =
+    let one = besides drafted routes hurdle extra depth count old in
+    let two = tried drafted routes hurdle extra depth count false one in
+    over hurdle (beside_plan drafted routes extra depth count false) two
+      (tried drafted routes hurdle extra depth count true two)
+      (tried-has drafted routes hurdle extra depth count false one some)
+      (tried-keeps drafted routes hurdle extra depth count true two)
+
+-- A number up to the last one is that, or an earlier one.
+pub earlier : (at last : ℕ) → at < suc last → (at < last) ⊎ (at ≡ last)
+earlier at last inside = elim (true_or_not (ltb at last)) [
+  | inl is ↦ inl (grind only is)
+  | inr isnt ↦ inr (grind only (isnt, inside))
+]
+
+pub besides-has : (drafted : Drafted) (routes : Routes) (hurdle extra depth count before : ℕ) (third : Bool)
+      (old : Plan)
+    → before < count → 0 < gain drafted before third
+    → No_better hurdle (beside_plan drafted routes extra depth before third)
+        (besides drafted routes hurdle extra depth count old)
+besides-has _ _ _ _ _ zero _ _ _ never _ = absurd (omega only never)
+besides-has drafted routes hurdle extra depth (suc count) before third old inside some =
+    elim (earlier before count inside) [
+      | inl sooner ↦
+          let one = besides drafted routes hurdle extra depth count old in
+          let two = tried drafted routes hurdle extra depth count false one in
+          let three = tried drafted routes hurdle extra depth count true two in
+          over hurdle (beside_plan drafted routes extra depth before third) one three
+            (besides-has drafted routes hurdle extra depth count before third old sooner some)
+            (over hurdle one two three (tried-keeps drafted routes hurdle extra depth count false one)
+              (tried-keeps drafted routes hurdle extra depth count true two))
+      | inr now ↦
+          subst
+            (λ b. No_better hurdle (beside_plan drafted routes extra depth b third)
+                (besides drafted routes hurdle extra depth (suc count) old)) (sym now)
+            (at-last drafted routes hurdle extra depth count third old
+              (subst (λ b. 0 < gain drafted b third) now some))
+    ]
+
+-- ## The best tree of the first plan
+
+-- With one more draft, the best one is no worse than the one before, except that one draft is better than none.
+kept-keeps : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth : ℕ) → 0 < depth
+    → No_better hurdle (kept drafted routes free hurdle extra depth) (kept drafted routes free hurdle extra (suc depth))
+kept-keeps _ _ _ _ _ zero never = absurd (omega only never)
+kept-keeps drafted routes free hurdle extra (suc depth) _ =
+    let old = kept drafted routes free hurdle extra (suc depth) in
+    let line = line_plan drafted routes extra (suc (suc depth)) in
+    let one = line_kept drafted routes hurdle extra (suc (suc depth)) old in
+    let all = besides drafted routes hurdle extra (suc (suc depth)) (suc (suc depth)) one in
+    let later : eqb (suc (suc depth)) 1 ≡ false = grind only in
+    let first : No_better hurdle old one =
+        subst (λ (b : Bool). No_better hurdle old (cond b line (chosen hurdle old line))) (sym later)
+          (keeps-old hurdle old line) in
+    if-tested (No_better hurdle old) (free && ltb (suc (suc depth)) 7) all one
+      (λ _. over hurdle old one all first
+          (besides-keeps drafted routes hurdle extra (suc (suc depth)) (suc (suc depth)) one)) first
+
+line-in : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth : ℕ)
+    → No_better hurdle (line_plan drafted routes extra (suc depth))
+        (kept drafted routes free hurdle extra (suc depth))
+line-in drafted routes free hurdle extra depth =
+    let old = kept drafted routes free hurdle extra depth in
+    let line = line_plan drafted routes extra (suc depth) in
+    let one = line_kept drafted routes hurdle extra (suc depth) old in
+    let all = besides drafted routes hurdle extra (suc depth) (suc depth) one in
+    let first : No_better hurdle line one =
+        if-tested (No_better hurdle line) (eqb (suc depth) 1) line (chosen hurdle old line)
+          (λ _. same-plan hurdle line) (keeps-new hurdle old line) in
+    if-tested (No_better hurdle line) (free && ltb (suc depth) 7) all one
+      (λ _. over hurdle line one all first
+          (besides-keeps drafted routes hurdle extra (suc depth) (suc depth) one)) first
+
+beside-in : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth before : ℕ) (third : Bool)
+    → free ≡ true → suc depth ≤ 6 → before < suc depth → 0 < gain drafted before third
+    → No_better hurdle (beside_plan drafted routes extra (suc depth) before third)
+        (kept drafted routes free hurdle extra (suc depth))
+beside-in drafted routes free hurdle extra depth before third is-free few inside some =
+    let old = kept drafted routes free hurdle extra depth in
+    let one = line_kept drafted routes hurdle extra (suc depth) old in
+    let plan = beside_plan drafted routes extra (suc depth) before third in
+    let is : (free && ltb (suc depth) 7) ≡ true = grind only (is-free, few) in
+    subst
+      (λ (b : Bool). No_better hurdle plan
+          (cond b (besides drafted routes hurdle extra (suc depth) (suc depth) one) one)) (sym is)
+      (besides-has drafted routes hurdle extra (suc depth) (suc depth) before third one inside some)
+
+pub kept-lines : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra most depth : ℕ)
+    → 0 < depth → depth ≤ most
+    → No_better hurdle (line_plan drafted routes extra depth) (kept drafted routes free hurdle extra most)
+kept-lines _ _ _ _ _ zero _ some less = absurd (omega only (some, less))
+kept-lines _ _ _ _ _ (suc _) zero never _ = absurd (omega only never)
+kept-lines drafted routes free hurdle extra (suc most) (suc depth) _ less =
+    elim (earlier (suc depth) (suc most) (omega only less)) [
+      | inl sooner ↦
+          over hurdle (line_plan drafted routes extra (suc depth)) (kept drafted routes free hurdle extra most)
+            (kept drafted routes free hurdle extra (suc most))
+            (kept-lines drafted routes free hurdle extra most (suc depth) (omega only) (omega only sooner))
+            (kept-keeps drafted routes free hurdle extra most (omega only sooner))
+      | inr now ↦
+          subst
+            (λ d. No_better hurdle (line_plan drafted routes extra d)
+                (kept drafted routes free hurdle extra (suc most)))
+            (sym now) (line-in drafted routes free hurdle extra most)
+    ]
+
+pub kept-besides : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra most depth before : ℕ)
+      (third : Bool)
+    → free ≡ true → depth ≤ most → depth ≤ 6 → before < depth → 0 < gain drafted before third
+    → No_better hurdle (beside_plan drafted routes extra depth before third)
+        (kept drafted routes free hurdle extra most)
+kept-besides _ _ _ _ _ _ zero _ _ _ _ _ never _ = absurd (omega only never)
+kept-besides _ _ _ _ _ zero (suc _) _ _ _ never _ _ _ = absurd (omega only never)
+kept-besides drafted routes free hurdle extra (suc most) (suc depth) before third is-free less few inside some =
+    let plan = beside_plan drafted routes extra (suc depth) before third in
+    elim (earlier (suc depth) (suc most) (omega only less)) [
+      | inl sooner ↦
+          over hurdle plan (kept drafted routes free hurdle extra most)
+            (kept drafted routes free hurdle extra (suc most))
+            (kept-besides drafted routes free hurdle extra most (suc depth) before third is-free (omega only sooner) few
+              inside some)
+            (kept-keeps drafted routes free hurdle extra most (omega only sooner))
+      | inr now ↦
+          let few-on : suc most ≤ 6 = omega only (now, few) in
+          let inside-on : before < suc most = omega only (now, inside) in
+          subst
+            (λ d. No_better hurdle (beside_plan drafted routes extra d before third)
+                (kept drafted routes free hurdle extra (suc most))) (sym now)
+            (beside-in drafted routes free hurdle extra most before third is-free few-on inside-on some)
+    ]
+
+-- ## Branches with more tokens
+
+pub longers-keeps : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (more : ℕ) (old : Plan)
+    → No_better hurdle old (longers drafted routes hurdle extra depth before chances next more old)
+longers-keeps _ _ hurdle _ _ _ _ _ zero old = same-plan hurdle old
+longers-keeps drafted routes hurdle extra depth before chances next (suc more) old =
+    let one = longers drafted routes hurdle extra depth before chances next more old in
+    let new = longer_plan drafted routes extra depth before chances next (suc more) in
+    over hurdle old one (chosen hurdle one new)
+      (longers-keeps drafted routes hurdle extra depth before chances next more old) (keeps-old hurdle one new)
+
+longers-has : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (more after : ℕ) (old : Plan)
+    → 0 < after → after ≤ more
+    → No_better hurdle (longer_plan drafted routes extra depth before chances next after)
+        (longers drafted routes hurdle extra depth before chances next more old)
+longers-has _ _ _ _ _ _ _ _ zero _ _ some less = absurd (omega only (some, less))
+longers-has drafted routes hurdle extra depth before chances next (suc more) after old some less =
+    let one = longers drafted routes hurdle extra depth before chances next more old in
+    let new = longer_plan drafted routes extra depth before chances next (suc more) in
+    elim (earlier after (suc more) (omega only less)) [
+      | inl sooner ↦
+          over hurdle (longer_plan drafted routes extra depth before chances next after) one (chosen hurdle one new)
+            (longers-has drafted routes hurdle extra depth before chances next more after old some (omega only sooner))
+            (keeps-old hurdle one new)
+      | inr now ↦
+          subst
+            (λ n. No_better hurdle (longer_plan drafted routes extra depth before chances next n)
+                (chosen hurdle one new)) (sym now) (keeps-new hurdle one new)
+    ]
+
+pub follows-keeps : (drafted : Drafted) (routes : Routes) (hurdle extra before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (depth : ℕ) (old : Plan)
+    → No_better hurdle old (follows drafted routes hurdle extra before chances next depth old)
+follows-keeps _ _ hurdle _ _ _ _ zero old = same-plan hurdle old
+follows-keeps drafted routes hurdle extra before chances next (suc depth) old =
+    let one = follows drafted routes hurdle extra before chances next depth old in
+    let more = lesser (length chances) (6 - suc depth) in
+    let two = longers drafted routes hurdle extra (suc depth) before chances next more one in
+    let first = follows-keeps drafted routes hurdle extra before chances next depth old in
+    if-tested (No_better hurdle old) (ltb before (suc depth)) two one
+      (λ _. over hurdle old one two first
+          (longers-keeps drafted routes hurdle extra (suc depth) before chances next more one)) first
+
+pub follows-has : (drafted : Drafted) (routes : Routes) (hurdle extra before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (most depth after : ℕ) (old : Plan)
+    → depth ≤ most → before < depth → 0 < after → after ≤ length chances → depth + after ≤ 6
+    → No_better hurdle (longer_plan drafted routes extra depth before chances next after)
+        (follows drafted routes hurdle extra before chances next most old)
+follows-has _ _ _ _ _ _ _ zero _ _ _ less inside _ _ _ = absurd (omega only (less, inside))
+follows-has drafted routes hurdle extra before chances next (suc most) depth after old less inside some there few =
+    let plan = longer_plan drafted routes extra depth before chances next after in
+    let one = follows drafted routes hurdle extra before chances next most old in
+    let more = lesser (length chances) (6 - suc most) in
+    let two = longers drafted routes hurdle extra (suc most) before chances next more one in
+    elim (earlier depth (suc most) (omega only less)) [
+      | inl sooner ↦
+          let first = follows-has drafted routes hurdle extra before chances next most depth after old
+              (omega only sooner) inside some there few in
+          if-tested (No_better hurdle plan) (ltb before (suc most)) two one
+            (λ _. over hurdle plan one two first
+                (longers-keeps drafted routes hurdle extra (suc most) before chances next more one)) first
+      | inr now ↦
+          let is : ltb before (suc most) ≡ true = grind only (now, inside) in
+          let room : after ≤ more = grind only (now, there, few) in
+          subst (λ (b : Bool). No_better hurdle plan (cond b two one)) (sym is)
+            (subst
+              (λ d. No_better hurdle (longer_plan drafted routes extra d before chances next after) two) (sym now)
+              (longers-has drafted routes hurdle extra (suc most) before chances next more after one some room))
+    ]
+
+-- The time of a question changes no comparison.
+pub both-later : (hurdle : ℕ) (asked : Bool) (new old : Plan) → No_better hurdle new old
+    → No_better hurdle (later asked new) (later asked old)
+both-later hurdle asked new old less =
+    let more = cond asked 80 0 in
+    let one : hurdle * (old.time + more) ≡ hurdle * old.time + hurdle * more = grind only in
+    let two : hurdle * (new.time + more) ≡ hurdle * new.time + hurdle * more = grind only in
+    omega only (one, two, less)
+
+-- ## They all fit
+
+-- What brings something is a token that may win.
+pub not-none : (a b : ℕ) → 0 < a * b / 1073741824 → 0 < b
+not-none a zero some =
+    let none : a * 0 ≡ 0 = grind only in
+    absurd (omega only (some, none))
+not-none a (suc b) _ = omega only
+
+tried-fits : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (third : Bool) (old : Plan)
+    → depth ≤ length drafted.first → depth ≤ 6 → before < depth → Fits drafted old.tree
+    → Fits drafted (tried drafted routes hurdle extra depth before third old).tree
+tried-fits drafted routes hurdle extra depth before third old there few inside fits =
+    let new = beside_plan drafted routes extra depth before third in
+    let Fine = λ (plan : Plan). Fits drafted plan.tree in
+    if-tested Fine (ltb 0 (gain drafted before third)) (chosen hurdle old new) old
+      (λ is. of-both Fine hurdle old new fits
+          (there, omega only few,
+            (inside, omega only few, omega only,
+              not-none (reach drafted.first before) (other drafted before third) (grind only is),
+              omega only (inside, there), inl refl))) fits
+
+pub besides-fits : (drafted : Drafted) (routes : Routes) (hurdle extra depth count : ℕ) (old : Plan)
+    → depth ≤ length drafted.first → depth ≤ 6 → count ≤ depth → Fits drafted old.tree
+    → Fits drafted (besides drafted routes hurdle extra depth count old).tree
+besides-fits _ _ _ _ _ zero _ _ _ _ fits = fits
+besides-fits drafted routes hurdle extra depth (suc count) old there few inside fits =
+    let one = besides drafted routes hurdle extra depth count old in
+    let two = tried drafted routes hurdle extra depth count false one in
+    tried-fits drafted routes hurdle extra depth count true two there few inside
+      (tried-fits drafted routes hurdle extra depth count false one there few inside
+        (besides-fits drafted routes hurdle extra depth count old there few (omega only inside) fits))
+
+pub kept-fits : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth : ℕ)
+    → depth ≤ length drafted.first → depth ≤ 7
+    → Fits drafted (kept drafted routes free hurdle extra depth).tree
+kept-fits _ _ _ _ _ zero _ _ = (omega only, omega only, _)
+kept-fits drafted routes free hurdle extra (suc depth) there few =
+    let Fine = λ (plan : Plan). Fits drafted plan.tree in
+    let old = kept drafted routes free hurdle extra depth in
+    let line = line_plan drafted routes extra (suc depth) in
+    let one = line_kept drafted routes hurdle extra (suc depth) old in
+    let line-fits : Fits drafted line.tree = (there, few, _) in
+    let old-fits = kept-fits drafted routes free hurdle extra depth (omega only there) (omega only few) in
+    let first : Fine one =
+        if-tested Fine (eqb (suc depth) 1) line (chosen hurdle old line) (λ _. line-fits)
+          (of-both Fine hurdle old line old-fits line-fits) in
+    if-tested Fine (free && ltb (suc depth) 7) (besides drafted routes hurdle extra (suc depth) (suc depth) one) one
+      (λ is. besides-fits drafted routes hurdle extra (suc depth) (suc depth) one there (grind only is) (omega only)
+          first) first
+
+pub longers-fits : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (more : ℕ) (old : Plan)
+    → depth ≤ length drafted.first → before < depth → depth + more ≤ 6 → more ≤ 2
+    → before + more < length drafted.first → 0 < get_or drafted.second before 0 → Fits drafted old.tree
+    → Fits drafted (longers drafted routes hurdle extra depth before chances next more old).tree
+longers-fits _ _ _ _ _ _ _ _ zero _ _ _ _ _ _ _ fits = fits
+longers-fits drafted routes hurdle extra depth before chances next (suc more) old there inside few two room some fits =
+    of-both (λ (plan : Plan). Fits drafted plan.tree) hurdle
+      (longers drafted routes hurdle extra depth before chances next more old)
+      (longer_plan drafted routes extra depth before chances next (suc more))
+      (longers-fits drafted routes hurdle extra depth before chances next more old there inside (omega only few)
+        (omega only two) (omega only room) some fits)
+      (there, omega only few, (inside, few, two, some, room, inr refl))
+
+pub follows-fits : (drafted : Drafted) (routes : Routes) (hurdle extra before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (depth : ℕ) (old : Plan)
+    → depth ≤ length drafted.first → length chances ≤ 2 → before + length chances < length drafted.first
+    → 0 < get_or drafted.second before 0 → Fits drafted old.tree
+    → Fits drafted (follows drafted routes hurdle extra before chances next depth old).tree
+follows-fits _ _ _ _ _ _ _ zero _ _ _ _ _ fits = fits
+follows-fits drafted routes hurdle extra before chances next (suc depth) old there two room some fits =
+    let Fine = λ (plan : Plan). Fits drafted plan.tree in
+    let one = follows drafted routes hurdle extra before chances next depth old in
+    let more = lesser (length chances) (6 - suc depth) in
+    let less : more ≤ length chances = grind only in
+    let first = follows-fits drafted routes hurdle extra before chances next depth old (omega only there) two room some
+        fits in
+    let all = longers drafted routes hurdle extra (suc depth) before chances next more one in
+    if-tested Fine (ltb before (suc depth)) all one
+      (λ is. from-more more less (grind only) (grind only is) first) first
+  where
+    from-more : (more : ℕ) → more ≤ length chances → (more ≤ 6 - suc depth) → before < suc depth
+        → Fits drafted (follows drafted routes hurdle extra before chances next depth old).tree
+        → Fits drafted
+            (longers drafted routes hurdle extra (suc depth) before chances next more
+              (follows drafted routes hurdle extra before chances next depth old)).tree
+    from-more zero _ _ _ fine = fine
+    from-more (suc more) less few inside fine =
+        longers-fits drafted routes hurdle extra (suc depth) before chances next (suc more)
+          (follows drafted routes hurdle extra before chances next depth old) there inside (omega only few)
+          (omega only (less, two)) (omega only (less, room)) some fine
+
+-- ## The question
+
+hoped-fits : (drafted : Drafted) (routes : Routes) (hurdle extra before more : ℕ) (old : Plan)
+    → most_of drafted ≤ length drafted.first → 0 < more → more ≤ 2 → before + more < length drafted.first
+    → 0 < get_or drafted.second before 0 → Fits drafted old.tree
+    → Fits drafted (hoped drafted routes hurdle extra before more old).tree
+hoped-fits _ _ _ _ _ zero _ _ never _ _ _ _ = absurd (omega only never)
+hoped-fits drafted routes hurdle extra before (suc zero) old there _ _ room some fits =
+    follows-fits drafted routes hurdle extra before (certain 1) (unknown drafted before 1) (most_of drafted) old there
+      (omega only) room some fits
+hoped-fits drafted routes hurdle extra before (suc (suc zero)) old there _ _ room some fits =
+    follows-fits drafted routes hurdle extra before (certain 2) (unknown drafted before 2) (most_of drafted) old there
+      (omega only) room some fits
+hoped-fits _ _ _ _ _ (suc (suc (suc _))) _ _ _ never _ _ _ = absurd (omega only never)
+
+pub asks-fits : (drafted : Drafted) (routes : Routes) (hurdle extra ready count : ℕ) (old : Plan)
+    → count ≤ most_of drafted - 1 → Fits drafted old.tree
+    → Fits drafted (asks drafted routes hurdle extra ready count old).tree
+asks-fits _ _ _ _ _ zero _ _ fits = fits
+asks-fits drafted routes hurdle extra ready (suc before) old inside fits =
+    let Fine = λ (plan : Plan). Fits drafted plan.tree in
+    let one = asks drafted routes hurdle extra ready before old in
+    let most = most_of drafted in
+    let want = wanted before most in
+    let came = there before most ready in
+    let first = asks-fits drafted routes hurdle extra ready before old (omega only inside) fits in
+    let long : most ≤ length drafted.first = grind only in
+    let want-few : (0 < want) × (want ≤ 2) × (before + want < most) = grind only inside in
+    let came-few : came ≤ want = grind only in
+    if-tested Fine (ltb 64424508 (gain drafted before false)) (asked_at drafted routes hurdle extra ready before one)
+      one
+      (λ is.
+        let some : 0 < get_or drafted.second before 0 =
+            not-none (reach drafted.first before) (get_or drafted.second before 0) (grind only is) in
+        let old-on = asked_ready drafted routes hurdle extra ready before one in
+        let two : Fine old-on =
+            if-tested Fine (ltb 0 came) (hoped drafted routes hurdle extra before came one) one
+              (λ yes. hoped-fits drafted routes hurdle extra before came one long (grind only yes)
+                  (omega only (came-few, want-few)) (omega only (came-few, want-few, long)) some first) first in
+        if-tested Fine (ltb came want)
+          (hoped drafted routes hurdle (extra + 80) before want old-on) old-on
+          (λ _. hoped-fits drafted routes hurdle (extra + 80) before want old-on long want-few.0 want-few.1
+              (omega only (want-few, long)) some two) two) first

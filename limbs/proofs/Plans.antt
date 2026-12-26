@@ -1,0 +1,172 @@
+-- What holds for each plan that `branch` tries holds for the one that it takes.
+from RattleGenerated.Prelude use ThisTarget
+mod Plans ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.branch.specs use
+    Fits, best, beside_plan, besides, better, chances_of, chosen, followed, follows, found, gain, kept, line_kept,
+    line_plan, longer_plan, longers, most_of, nothing, or_eight, other_row, tried
+from Rattle.branch.types use Branch, Drafted, Plan
+from Rattle.limbs.crate.proofs.Sides use Asked_there, Only_free, behind-asked, side-fits, true_or_not
+from Rattle.limbs.specs use Behind, Choice_fits, No_after, Same_drafts, choice_of, ended
+from Rattle.limbs.types use Terms
+from Rattle.misses.types use Guess
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use eight, lesser, price, margin, tokens
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌≡◌
+
+front-true : (one two : Bool) → (one && two) ≡ true → one ≡ true
+front-true true _ _ = refl
+front-true false _ never = never
+
+one-of : (Holds : Plan → Type 0) (test : Bool) (new old : Plan) → (test ≡ true → Holds new) → Holds old
+    → Holds (cond test new old)
+one-of _ true _ _ new _ = new refl
+one-of _ false _ _ _ old = old
+
+tried-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (third : Bool)
+    (old : Plan) → Holds (beside_plan drafted routes extra depth before third) → Holds old
+    → Holds (tried drafted routes hurdle extra depth before third old)
+tried-has Holds drafted routes hurdle extra depth before third old one two =
+    let new = beside_plan drafted routes extra depth before third in
+    one-of Holds (ltb 0 (gain drafted before third)) (chosen hurdle old new) old
+      (λ _. one-of Holds (better new old hurdle) new old (λ _. one) two) two
+
+besides-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (hurdle extra depth count : ℕ) (old : Plan)
+    → ((before : ℕ) (third : Bool) → Holds (beside_plan drafted routes extra depth before third)) → Holds old
+    → Holds (besides drafted routes hurdle extra depth count old)
+besides-has _ _ _ _ _ _ zero _ _ is = is
+besides-has Holds drafted routes hurdle extra depth (suc count) old all is =
+    let one = besides drafted routes hurdle extra depth count old in
+    let two = tried drafted routes hurdle extra depth count false one in
+    tried-has Holds drafted routes hurdle extra depth count true two (all count true)
+      (tried-has Holds drafted routes hurdle extra depth count false one (all count false)
+        (besides-has Holds drafted routes hurdle extra depth count old all is))
+
+line-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (hurdle extra depth : ℕ) (old : Plan)
+    → Holds (line_plan drafted routes extra depth) → Holds old
+    → Holds (line_kept drafted routes hurdle extra depth old)
+line-has Holds drafted routes hurdle extra depth old one two =
+    let new = line_plan drafted routes extra depth in
+    one-of Holds (eqb depth 1) new (chosen hurdle old new) (λ _. one)
+      (one-of Holds (better new old hurdle) new old (λ _. one) two)
+
+kept-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth : ℕ)
+    → ((at : ℕ) → Holds (line_plan drafted routes extra at))
+    → ((at before : ℕ) (third : Bool) → free ≡ true → Holds (beside_plan drafted routes extra at before third))
+    → Holds (kept drafted routes free hurdle extra depth)
+kept-has _ _ _ _ _ _ zero lines _ = lines 0
+kept-has Holds drafted routes free hurdle extra (suc depth) lines beside =
+    let old = kept drafted routes free hurdle extra depth in
+    let line = line_kept drafted routes hurdle extra (suc depth) old in
+    let line-is : Holds line =
+        line-has Holds drafted routes hurdle extra (suc depth) old (lines (suc depth))
+          (kept-has Holds drafted routes free hurdle extra depth lines beside) in
+    one-of Holds (free && ltb (suc depth) 7) (besides drafted routes hurdle extra (suc depth) (suc depth) line) line
+      (λ is.
+        besides-has Holds drafted routes hurdle extra (suc depth) (suc depth) line
+          (λ before third. beside (suc depth) before third (front-true free (ltb (suc depth) 7) is)) line-is)
+      line-is
+
+pub best-free : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra : ℕ)
+    → Only_free free (best drafted routes free hurdle extra).tree.branch
+best-free drafted routes free hurdle extra =
+    kept-has (λ plan. Only_free free plan.tree.branch) drafted routes free hurdle extra
+      (lesser (length drafted.first) 7) (λ _. _) (λ _ _ _ is. is)
+
+pub best-alone : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra : ℕ)
+    → No_after (best drafted routes free hurdle extra).tree.branch
+best-alone drafted routes free hurdle extra =
+    kept-has (λ plan. No_after plan.tree.branch) drafted routes free hurdle extra (lesser (length drafted.first) 7)
+      (λ _. _) (λ _ _ _ _. refl)
+
+-- ## With tokens after the branch
+
+longers-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ)
+    (chances : List ℕ) (next : List (Option ℕ)) (more : ℕ) (old : Plan)
+    → ((after : ℕ) → Holds (longer_plan drafted routes extra depth before chances next after)) → Holds old
+    → Holds (longers drafted routes hurdle extra depth before chances next more old)
+longers-has _ _ _ _ _ _ _ _ _ zero _ _ is = is
+longers-has Holds drafted routes hurdle extra depth before chances next (suc more) old all is =
+    let one = longers drafted routes hurdle extra depth before chances next more old in
+    let new = longer_plan drafted routes extra depth before chances next (suc more) in
+    one-of Holds (better new one hurdle) new one (λ _. all (suc more))
+      (longers-has Holds drafted routes hurdle extra depth before chances next more old all is)
+
+follows-has : (Holds : Plan → Type 0) (drafted : Drafted) (routes : Routes) (hurdle extra before : ℕ)
+    (chances : List ℕ) (next : List (Option ℕ)) (depth : ℕ) (old : Plan)
+    → ((at after : ℕ) → Holds (longer_plan drafted routes extra at before chances next after)) → Holds old
+    → Holds (follows drafted routes hurdle extra before chances next depth old)
+follows-has _ _ _ _ _ _ _ _ zero _ _ is = is
+follows-has Holds drafted routes hurdle extra before chances next (suc depth) old all is =
+    let one = follows drafted routes hurdle extra before chances next depth old in
+    let one-is = follows-has Holds drafted routes hurdle extra before chances next depth old all is in
+    let more = lesser (length chances) (6 - suc depth) in
+    one-of Holds (ltb before (suc depth))
+      (longers drafted routes hurdle extra (suc depth) before chances next more one) one
+      (λ _.
+        longers-has Holds drafted routes hurdle extra (suc depth) before chances next more one (all (suc depth)) one-is)
+      one-is
+
+there-before : (before : ℕ) (branch : Option Branch) → No_after branch → Asked_there before branch
+there-before _ None _ = _
+there-before _ (Some _) is = inl is
+
+pub followed-asked : (drafted : Drafted) (routes : Routes) (before : ℕ) (tokens seen : List ℕ) (hurdle extra : ℕ)
+    (asked : Bool) (old : Plan) → No_after old.tree.branch
+    → Asked_there before (followed drafted routes before tokens seen hurdle extra asked old).tree.branch
+followed-asked drafted routes before tokens seen hurdle extra asked old none =
+    follows-has (λ plan. Asked_there before plan.tree.branch) drafted routes hurdle extra before (chances_of seen)
+      (other_row drafted before false ∷ found routes tokens) (most_of drafted) old (λ _ _. inr (refl, refl))
+      (there-before before old.tree.branch none)
+
+pub any-free : (branch : Option Branch) → Only_free true branch
+any-free None = _
+any-free (Some _) = refl
+
+-- ## Or eight drafts
+
+pub ended-has : (Holds : Plan → Type 0) (drafted : Drafted) (terms : Terms) (plan : Plan) → Holds plan
+    → ((brings time : ℕ) → 8 ≤ length drafted.first
+      → Holds (record { tree = record { depth = 8; branch = None; }; tokens = brings; time = time; }))
+    → Holds (ended drafted terms plan)
+ended-has Holds drafted terms plan one two =
+    let hits = drafted.first in
+    let brings = tokens hits 8 in
+    let time = price 8 terms.extra in
+    let test =
+        leb 8 (length hits)
+          && ltb (plan.tokens * time * margin terms.tested 8) (brings * plan.time * 20) in
+    one-of Holds terms.lonely (or_eight (eight hits plan.tokens plan.time terms.extra terms.tested) plan) plan
+      (λ _. elim (true_or_not test) [
+        | inl is ↦
+            let long : 8 ≤ length hits = grind only (front-true (leb 8 (length hits)) _ is) in
+            subst (λ (b : Bool). Holds (or_eight (cond b (Some (brings, time)) None) plan)) (sym is)
+              (two brings time long)
+        | inr isnt ↦ subst (λ (b : Bool). Holds (or_eight (cond b (Some (brings, time)) None) plan)) (sym isnt) one
+      ])
+      one
+
+pub choice-fits : (guesses : List Guess) (drafted : Drafted) (free : Bool) (kept : ℕ) (tokens : List ℕ) (terms : Terms)
+    (plan : Plan) → Same_drafts guesses drafted → length drafted.first ≤ kept → Fits drafted plan.tree
+    → Only_free free plan.tree.branch → Choice_fits guesses kept free (choice_of guesses tokens (ended drafted terms plan))
+choice-fits guesses drafted free kept tokens terms plan same few fits is =
+    ended-has (λ plan. Choice_fits guesses kept free (choice_of guesses tokens plan)) drafted terms plan
+      (omega only (fits.0, same.0), omega only (fits.0, few),
+        side-fits guesses drafted free plan.tree.depth tokens plan.tree.branch same is fits.2)
+      (λ _ _ long. (omega only (long, same.0), omega only (long, few), _))
+
+pub ended-behind : (guesses : List Guess) (drafted : Drafted) (before : ℕ) (tokens : List ℕ) (terms : Terms)
+    (plan : Plan) → Asked_there before plan.tree.branch
+    → Behind before (get_or guesses before nothing).second tokens
+        (choice_of guesses tokens (ended drafted terms plan)).side
+ended-behind guesses drafted before tokens terms plan asked =
+    ended-has
+      (λ plan.
+        Behind before (get_or guesses before nothing).second tokens (choice_of guesses tokens plan).side)
+      drafted terms plan (behind-asked guesses before tokens plan.tree.branch asked) (λ _ _ _. _)

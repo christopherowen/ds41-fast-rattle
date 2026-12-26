@@ -1,0 +1,317 @@
+-- What followed which tokens, in eight tables. The place of an entry, its tag and the numbers of texts are those of
+-- ds41-fast, modulo 2^64.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.guess.types use Entry, Guess, Place
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, replicate, set
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## The number of a text
+
+abbrev pub mod64 : ℕ → ℕ
+mod64 n = n % 18446744073709551616
+
+-- `shift` is 2 to the places that the number moves down.
+abbrev pub folded : (value shift : ℕ) → ℕ
+folded value shift = bit_xor value (value / shift)
+
+abbrev pub mix : ℕ → ℕ
+mix value =
+    folded
+      (mod64
+        (folded (mod64 (folded (mod64 (value + 0x9e3779b97f4a7c15)) (2 ^ 30) * 0xbf58476d1ce4e5b9)) (2 ^ 27)
+          * 0x94d049bb133111eb))
+      (2 ^ 31)
+
+abbrev pub symbol : ℕ → ℕ
+symbol token = mix (bit_xor token 0xa5a55a5a13572468)
+
+-- Of `count` tokens from `start` on: each has a power of `base`.
+abbrev pub number : (text : List ℕ) → (start base count : ℕ) → ℕ
+number text start base zero = 0
+number text start base (suc count) =
+    mod64 (mod64 (number text start base count * base) + symbol (get_or text (start + count) 0))
+
+abbrev pub lengths : List ℕ
+lengths = [ 1, 2, 3, 5, 8, 13, 21, 34 ]
+
+abbrev pub bases : List ℕ
+bases = [
+  0x9e3779b97f4a7c15, 0xbf58476d1ce4e5b9, 0x94d049bb133111eb, 0xd6e8feb86659fd93, 0xa0761d6478bd642f,
+  0xe7037ed1a0b428db, 0x8ebc6af09c88c6e3, 0x589965cc75374cc3
+]
+
+abbrev pub salts : List ℕ
+salts = [
+  0x243f6a8885a308d3, 0x13198a2e03707344, 0xa4093822299f31d0, 0x082efa98ec4e6c89, 0x452821e638d01377,
+  0xbe5466cf34e90c6c, 0xc0ac29b7c97c50dd, 0x3f84d5b5b5470917
+]
+
+-- The tokens of a table that are before `end`.
+abbrev pub own : (text : List ℕ) → (end table : ℕ) → ℕ
+own text end table =
+    number text (end - get_or lengths table 0) (get_or bases table 0) (get_or lengths table 0)
+
+abbrev pub mixed : (text : List ℕ) → (end table : ℕ) → ℕ
+mixed text end table =
+    mix
+      (bit_xor
+        (cond (ltb table 5) (own text end table)
+          (bit_xor (own text end table) (mod64 (own text end 2 * 0xd6e8feb86659fd93))))
+        (get_or salts table 0))
+
+abbrev pub or_one : ℕ → ℕ
+or_one tag = cond (eqb tag 0) 1 tag
+
+abbrev pub place_of : (text : List ℕ) → (end table : ℕ) → Place
+place_of text end table =
+    record {
+      at = table * 32768 + mixed text end table % 32768;
+      tag = or_one (mixed text end table / 65536 % 65536);
+    }
+
+-- As many tables as have enough tokens before `end`.
+abbrev pub reached : (end count : ℕ) → ℕ
+reached end zero = 0
+reached end (suc count) = cond (leb (get_or lengths count 0) end) (suc count) (reached end count)
+
+abbrev pub places_to : (text : List ℕ) → (end count : ℕ) → List Place
+places_to text end zero = []
+places_to text end (suc count) = places_to text end count ++ (place_of text end count ∷ [])
+
+abbrev pub places_of : (text : List ℕ) → (end : ℕ) → List Place
+places_of text end = places_to text end (reached end 8)
+
+abbrev pub Inside : List Place → Type 0
+Inside [] = ⊤
+Inside (place ∷ places) = (place.at < 262144) × Inside places
+
+-- ## Entries
+
+abbrev pub empty : Entry
+empty = record { token = 0; tag = 0; sure = 4; used = 0; }
+
+abbrev pub nowhere : Place
+nowhere = record { at = 0; tag = 0; }
+
+abbrev pub nothing_known : Guess
+nothing_known = record { entries = replicate 262144 empty; trust = 8; next = 0; }
+
+abbrev pub All_right : List Entry → Type 0
+All_right [] = ⊤
+All_right (entry ∷ entries) = (entry.sure ≤ 7) × (entry.used ≤ 3) × All_right entries
+
+abbrev pub Right : Guess → Type 0
+Right guess =
+    (length guess.entries ≡ 262144) × All_right guess.entries × (guess.trust ≤ 15) × (guess.next < 262144)
+
+-- The entry that a table has for a text, or for another one.
+abbrev pub entry_at : (entries : List Entry) → (places : List Place) → (table : ℕ) → Entry
+entry_at entries places table = get_or entries (get_or places table nowhere).at empty
+
+abbrev pub is_own : (entries : List Entry) → (places : List Place) → (table : ℕ) → Bool
+is_own entries places table = eqb (entry_at entries places table).tag (get_or places table nowhere).tag
+
+abbrev pub longest : (entries : List Entry) → (places : List Place) → (count : ℕ) → Option ℕ
+longest entries places zero = None
+longest entries places (suc count) =
+    cond (is_own entries places count) (Some count) (longest entries places count)
+
+abbrev pub is_weak : (long short : Entry) → (trust : ℕ) → Bool
+is_weak long short trust =
+    leb 5 short.sure && (ltb long.sure 4 || (eqb long.sure 4 && (eqb long.used 0 && ltb 8 trust)))
+
+abbrev pub better_of : (entries : List Entry) → (trust : ℕ) → (places : List Place) → (table : ℕ) → Option ℕ
+    → ℕ × Entry
+better_of entries trust places table None = (table, entry_at entries places table)
+better_of entries trust places table (Some below) =
+    cond (is_weak (entry_at entries places table) (entry_at entries places below) trust)
+      (below, entry_at entries places below) (table, entry_at entries places table)
+
+abbrev pub best_from : (entries : List Entry) → (trust : ℕ) → (places : List Place) → Option ℕ → Option (ℕ × Entry)
+best_from entries trust places None = None
+best_from entries trust places (Some table) =
+    Some (better_of entries trust places table (longest entries places table))
+
+abbrev pub best : (entries : List Entry) → (trust : ℕ) → (places : List Place) → Option (ℕ × Entry)
+best entries trust places = best_from entries trust places (longest entries places (length places))
+
+-- ## What an entry learns
+
+abbrev pub told : (sure : ℕ) → (right : Bool) → ℕ
+told sure right = cond right (cond (ltb sure 7) (sure + 1) 7) (sure - 1)
+
+abbrev pub used_after : Entry → (right shorter : Bool) → ℕ
+used_after entry right shorter =
+    cond (right && not shorter) (cond (ltb entry.used 3) (entry.used + 1) 3)
+      (cond (not right && shorter) (entry.used - 1)
+        (cond (right && (eqb entry.sure 7 && eqb entry.used 0)) 1 entry.used))
+
+abbrev pub settled : Entry → (token : ℕ) → (right : Bool) → (sure used : ℕ) → Entry
+settled entry token right sure used =
+    cond (not right && (ltb sure 4 && (eqb used 0 || leb sure 2)))
+      (record { token = token; tag = entry.tag; sure = 4; used = 0; })
+      (record { token = entry.token; tag = entry.tag; sure = sure; used = used; })
+
+abbrev pub changed : Entry → (token : ℕ) → (shorter : Bool) → Entry
+changed entry token shorter =
+    settled entry token (eqb entry.token token) (told entry.sure (eqb entry.token token))
+      (used_after entry (eqb entry.token token) shorter)
+
+abbrev pub trusted : (trust : ℕ) → (long short : Entry) → (token : ℕ) → ℕ
+trusted trust long short token =
+    cond (not (eqb long.sure 4) || (not (eqb long.used 0) || eqb long.token short.token)) trust
+      (cond (eqb short.token token) (cond (ltb trust 15) (trust + 1) 15)
+        (cond (eqb long.token token) (trust - 1) trust))
+
+-- ## New entries
+
+abbrev pub first_unused : (entries : List Entry) → (places : List Place) → (start count : ℕ) → Option ℕ
+first_unused entries places start zero = None
+first_unused entries places start (suc count) =
+    cond (eqb (entry_at entries places start).used 0) (Some start) (first_unused entries places (suc start) count)
+
+abbrev pub first_empty : (entries : List Entry) → (places : List Place) → (start count : ℕ) → Option ℕ
+first_empty entries places start zero = None
+first_empty entries places start (suc count) =
+    cond (eqb (entry_at entries places start).tag 0) (Some start) (first_empty entries places (suc start) count)
+
+abbrev pub put : (entries : List Entry) → (places : List Place) → (table token : ℕ) → List Entry
+put entries places table token =
+    set entries (get_or places table nowhere).at
+      (record { token = token; tag = (get_or places table nowhere).tag; sure = 4; used = 0; })
+
+abbrev pub put_second : (entries : List Entry) → (places : List Place) → (token : ℕ) → Option ℕ → List Entry
+put_second entries places token None = entries
+put_second entries places token (Some table) = put entries places table token
+
+abbrev pub less_used : Entry → Entry
+less_used entry = record { token = entry.token; tag = entry.tag; sure = entry.sure; used = entry.used - 1; }
+
+abbrev pub less_from : (entries : List Entry) → (places : List Place) → (start count : ℕ) → List Entry
+less_from entries places start zero = entries
+less_from entries places start (suc count) =
+    set (less_from entries places start count) (get_or places (start + count) nowhere).at
+      (less_used (entry_at (less_from entries places start count) places (start + count)))
+
+abbrev pub second_start : (first : ℕ) → ℕ
+second_start first = cond (ltb first 1) 3 (first + 2)
+
+abbrev pub added : (entries : List Entry) → (places : List Place) → (start token : ℕ) → Option ℕ → List Entry
+added entries places start token None = less_from entries places start (length places - start)
+added entries places start token (Some first) =
+    put_second (put entries places first token) places token
+      (first_empty entries places (second_start first) (length places - second_start first))
+
+abbrev pub with_entries : Guess → List Entry → Guess
+with_entries guess entries = record { entries = entries; trust = guess.trust; next = guess.next; }
+
+abbrev pub add : Guess → (places : List Place) → (start token : ℕ) → Guess
+add guess places start token =
+    with_entries guess
+      (added guess.entries places start token (first_unused guess.entries places start (length places - start)))
+
+-- ## One token
+
+abbrev pub says : (token : ℕ) → Option (ℕ × Entry) → Bool
+says token None = false
+says token (Some best) = eqb best.1.token token
+
+abbrev pub told_short : (entries : List Entry) → (trust : ℕ) → (places : List Place) → (table below token : ℕ)
+    → List Entry
+told_short entries trust places table below token =
+    cond (is_weak (entry_at entries places table) (entry_at entries places below) trust)
+      (set entries (get_or places below nowhere).at
+        (record {
+          token = (entry_at entries places below).token;
+          tag = (entry_at entries places below).tag;
+          sure =
+              told (entry_at entries places below).sure (eqb (entry_at entries places below).token token);
+          used = (entry_at entries places below).used;
+        }))
+      entries
+
+abbrev pub compared : Guess → (places : List Place) → (table below token : ℕ) → Guess
+compared guess places table below token =
+    record {
+      entries = told_short guess.entries guess.trust places table below token;
+      trust =
+          trusted guess.trust (entry_at guess.entries places table) (entry_at guess.entries places below) token;
+      next = guess.next;
+    }
+
+-- `long` is the entry before anything changed.
+abbrev pub corrected : Guess → (places : List Place) → (table token : ℕ) → (long : Entry) → (shorter : Bool) → Guess
+corrected guess places table token long shorter =
+    with_entries guess (set guess.entries (get_or places table nowhere).at (changed long token shorter))
+
+abbrev pub taught_long : Guess → (places : List Place) → (table token : ℕ) → Option ℕ → Guess
+taught_long guess places table token None =
+    corrected guess places table token (entry_at guess.entries places table) false
+taught_long guess places table token (Some below) =
+    corrected (compared guess places table below token) places table token (entry_at guess.entries places table)
+      (eqb (entry_at guess.entries places below).token token)
+
+abbrev pub taught_from : Guess → (places : List Place) → (token : ℕ) → (known : Bool) → Option ℕ → Guess
+taught_from guess places token known None = cond known guess (add guess places 0 token)
+taught_from guess places token known (Some table) =
+    cond known (taught_long guess places table token (longest guess.entries places table))
+      (add (taught_long guess places table token (longest guess.entries places table)) places (suc table) token)
+
+abbrev pub taught : Guess → (places : List Place) → (token : ℕ) → Guess
+taught guess places token =
+    taught_from guess places token (says token (best guess.entries guess.trust places))
+      (longest guess.entries places (length places))
+
+abbrev pub older : Entry → Entry
+older entry = record { token = entry.token; tag = entry.tag; sure = entry.sure; used = entry.used / 2; }
+
+abbrev pub one_aged : Guess → Guess
+one_aged guess =
+    record {
+      entries = set guess.entries guess.next (older (get_or guess.entries guess.next empty));
+      trust = guess.trust;
+      next = cond (ltb (guess.next + 1) 262144) (guess.next + 1) 0;
+    }
+
+abbrev pub aged : Guess → (count : ℕ) → Guess
+aged guess zero = guess
+aged guess (suc count) = aged (one_aged guess) count
+
+abbrev pub learned : Guess → (text : List ℕ) → (from count : ℕ) → Guess
+learned guess text from zero = guess
+learned guess text from (suc count) =
+    learned (aged (taught guess (places_of text from) (get_or text from 0)) 4) text (suc from) count
+
+-- ## Drafts
+
+abbrev pub certain : Option (ℕ × Entry) → Option ℕ
+certain None = None
+certain (Some best) =
+    cond (leb 3 best.0 && (eqb best.1.sure 7 && ltb 0 best.1.used)) (Some best.1.token) None
+
+abbrev pub next : Guess → (text : List ℕ) → Option ℕ
+next guess text = certain (best guess.entries guess.trust (places_of text (length text)))
+
+-- Up to `most` tokens, each after the text and all before it.
+abbrev pub then_more : Option ℕ → (more : ℕ → List ℕ) → List ℕ
+then_more None more = []
+then_more (Some token) more = token ∷ more token
+
+abbrev pub chain : Guess → (text : List ℕ) → (most : ℕ) → List ℕ
+chain guess text zero = []
+chain guess text (suc most) =
+    then_more (next guess text) (λ token. chain guess (text ++ (token ∷ [])) most)
+
+abbrev pub recent : (text : List ℕ) → List ℕ
+recent text = drop (length text - 34) text
+
+abbrev pub at_least : (list : List ℕ) → List ℕ
+at_least list = cond (ltb (length list) 4) [] list
+
+abbrev pub drafts : Guess → (text : List ℕ) → (most : ℕ) → List ℕ
+drafts guess text most = at_least (chain guess (recent text) (cond (ltb most 8) most 8))

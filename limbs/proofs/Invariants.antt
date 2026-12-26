@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.limbs.crate.given as given
+use Rattle.limbs.specs as specs
+use Rattle.routes.specs as routes
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+abbrev pub learn {𝓁} : given.learn-given {𝓁, _}
+learn = record {
+  loop-at = λ now.
+      (now.at ≤ length now.tokens.now) × routes.Right now.routes.old
+        × (specs.learned_rows now.routes.old (drop now.at now.tokens.now) now.left.now
+            ≡ specs.learned_rows now.args.routes.old now.tokens.now now.experts.now);
+  loop-at-measure = λ now. length now.tokens - now.at;
+}

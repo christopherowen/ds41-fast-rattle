@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.guess.crate.given as given
+use Rattle.guess.specs as specs
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length, replicate
+from std.Bool use false
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub number {𝓁} : given.number-given {𝓁, _}
+number = record {
+  loop-done = λ now.
+      (now.done ≤ now.count)
+        × (now.sum ≡ specs.number now.text.now (now.end - now.count) now.base now.done);
+  loop-done-measure = λ now. now.count - now.done;
+}
+
+abbrev pub places {𝓁} : given.places-given {𝓁, _}
+places = record {
+  loop-places = λ now.
+      (length now.places ≤ 8) × (now.places ≡ specs.places_to now.text.now now.end (length now.places))
+        × (specs.reached now.end (length now.places) ≡ length now.places);
+  loop-places-measure = λ now. 8 - length now.places;
+}
+
+abbrev pub impl-Guess-new {𝓁} : given.impl-Guess-new-given {𝓁, _}
+impl-Guess-new = record {
+  loop-entries = λ now.
+      (length now.entries ≤ 262144) × (now.entries ≡ replicate (length now.entries) specs.empty);
+  loop-entries-measure = λ now. 262144 - length now.entries;
+}
+
+abbrev pub impl-Guess-longest {𝓁} : given.impl-Guess-longest-given {𝓁, _}
+impl-Guess-longest = record {
+  loop-left = λ now.
+      (now.left ≤ now.count)
+        × (specs.longest now.self.now.entries now.places.now now.count
+            ≡ specs.longest now.self.now.entries now.places.now now.left);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Guess-unused {𝓁} : given.impl-Guess-unused-given {𝓁, _}
+impl-Guess-unused = record {
+  loop-table = λ now.
+      let entries = now.self.now.entries in
+      let places = now.places.now in
+      (now.start ≤ now.table) × (now.table ≤ length places)
+        × (specs.first_unused entries places now.start (length places - now.start)
+            ≡ specs.first_unused entries places now.table (length places - now.table));
+  loop-table-measure = λ now. length now.places - now.table;
+}
+
+abbrev pub impl-Guess-empty {𝓁} : given.impl-Guess-empty-given {𝓁, _}
+impl-Guess-empty = record {
+  loop-table = λ now.
+      let entries = now.self.now.entries in
+      let places = now.places.now in
+      specs.first_empty entries places now.start (length places - now.start)
+        ≡ specs.first_empty entries places now.table (length places - now.table);
+  loop-table-measure = λ now. length now.places - now.table;
+}
+
+abbrev pub impl-Guess-add {𝓁} : given.impl-Guess-add-given {𝓁, _}
+impl-Guess-add = record {
+  loop-table = λ now.
+      let old = now.args.self.old in
+      (now.start ≤ now.table) × (now.table ≤ length now.places.now)
+        × (now.self.old.entries ≡ specs.less_from old.entries now.places.now now.start (now.table - now.start));
+  loop-table-measure = λ now. length now.places - now.table;
+}
+
+abbrev pub impl-Guess-age {𝓁} : given.impl-Guess-age-given {𝓁, _}
+impl-Guess-age = record {
+  loop-left = λ now.
+      (now.left ≤ 4) × (specs.aged now.self.old now.left ≡ specs.aged now.args.self.old 4) × specs.Right now.self.old;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Guess-learn {𝓁} : given.impl-Guess-learn-given {𝓁, _}
+impl-Guess-learn = record {
+  loop-at = λ now.
+      let text = now.text.now in
+      (specs.learned now.self.old text now.at (length text - now.at)
+          ≡ specs.learned now.args.self.old text now.from (length text - now.from))
+        × specs.Right now.self.old;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub impl-Guess-drafts {𝓁} : given.impl-Guess-drafts-given {𝓁, _}
+impl-Guess-drafts = record {
+  loop-at = λ now.
+      let text = now.text.now in
+      (now.at ≤ length text) × (now.recent ++ drop now.at text ≡ specs.recent text);
+  loop-at-measure = λ now. length now.text - now.at;
+  loop-drafts = λ now.
+      (length now.drafts ≤ now.end)
+        × (now.drafts ++ specs.chain now.self.now now.recent (now.end - length now.drafts)
+            ≡ specs.chain now.self.now (specs.recent now.text.now) now.end);
+  loop-drafts-measure = λ now. now.end - length now.drafts;
+}

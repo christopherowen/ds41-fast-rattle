@@ -1,0 +1,217 @@
+-- Lists of entries and of places.
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.guess.specs use
+    All_right, Inside, chain, empty, entry_at, is_own, less_from, less_used, longest, lengths, next, nowhere, place_of,
+    places_of, places_to, put, reached, then_more
+from Rattle.guess.types use Entry, Guess, Place
+from RattleGenerated.Prelude use None, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+pub place-found : (list : List Place) (at : ℕ) {one : Place} → get_elem? list at ≡ Some one
+    → get_or list at nowhere ≡ one
+place-found [] _ never = absurd (grind only never)
+place-found (_ ∷ _) zero found = grind only found
+place-found (_ ∷ rest) (suc at) found = place-found rest at found
+
+pub entry-found : (list : List Entry) (at : ℕ) {one : Entry} → get_elem? list at ≡ Some one
+    → get_or list at empty ≡ one
+entry-found [] _ never = absurd (grind only never)
+entry-found (_ ∷ _) zero found = grind only found
+entry-found (_ ∷ rest) (suc at) found = entry-found rest at found
+
+pub inside-at : (list : List Place) (at : ℕ) {one : Place} → Inside list → get_elem? list at ≡ Some one
+    → one.at < 262144
+inside-at [] _ _ never = absurd (grind only never)
+inside-at (place ∷ _) zero {one} all found =
+    let same : place ≡ one = grind only found in
+    subst (λ (p : Place). p.at < 262144) same all.0
+inside-at (_ ∷ rest) (suc at) all found = inside-at rest at all.1 found
+
+pub right-at : (list : List Entry) (at : ℕ) → All_right list
+    → ((get_or list at empty).sure ≤ 7) × ((get_or list at empty).used ≤ 3)
+right-at [] _ _ = (omega only, omega only)
+right-at (_ ∷ _) zero all = (all.0, all.1)
+right-at (_ ∷ rest) (suc at) all = right-at rest at all.2
+
+pub right-set : (list : List Entry) (at : ℕ) (entry : Entry) → All_right list → entry.sure ≤ 7 → entry.used ≤ 3
+    → All_right (set list at entry)
+right-set [] _ _ _ _ _ = _
+right-set (_ ∷ _) zero _ all sure used = (sure, used, all.2)
+right-set (_ ∷ rest) (suc at) entry all sure used = (all.0, all.1, right-set rest at entry all.2 sure used)
+
+pub inside-more : (list : List Place) (last : Place) → Inside list → last.at < 262144 → Inside (list ++ (last ∷ []))
+inside-more [] _ _ few = (few, _)
+inside-more (_ ∷ rest) last all few = (all.0, inside-more rest last all.1 few)
+
+pub length-more : {A : Type 0} (list : List A) (last : A) → length (list ++ (last ∷ [])) ≡ suc (length list)
+length-more [] _ = refl
+length-more (_ ∷ rest) last = ap suc (length-more rest last)
+
+pub pushed : {A : Type 0} {list same : List A} {last one : A} → list ≡ same → last ≡ one
+    → list ++ (last ∷ []) ≡ same ++ (one ∷ [])
+pushed {A} {list} {same} {last} {one} lists lasts =
+    ap (λ l. l ++ (last ∷ [])) lists ∙ ap (λ n. same ++ (n ∷ [])) lasts
+
+-- As many tables as the text is long enough for: the next one needs more.
+pub reached-all : (end table : ℕ) → table ≤ 8 → reached end table ≡ table
+    → (table ≡ 8) ⊎ (end < get_or lengths table 0) → reached end 8 ≡ table
+reached-all end zero _ is far = grind only (is, far)
+reached-all end (suc zero) _ is far = grind only (is, far)
+reached-all end (suc (suc zero)) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc zero))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc zero)))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc zero))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc zero)))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc (suc zero))))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ is _ = is
+reached-all end (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))) never _ _ = absurd (omega only never)
+
+-- A text for one of the last three tables has at least three tokens.
+pub late : (table : ℕ) → 5 ≤ table → table < 8 → 3 ≤ get_or lengths table 0
+late zero never _ = absurd (omega only never)
+late (suc zero) never _ = absurd (omega only never)
+late (suc (suc zero)) never _ = absurd (omega only never)
+late (suc (suc (suc zero))) never _ = absurd (omega only never)
+late (suc (suc (suc (suc zero)))) never _ = absurd (omega only never)
+late (suc (suc (suc (suc (suc zero))))) _ _ = omega only
+late (suc (suc (suc (suc (suc (suc zero)))))) _ _ = omega only
+late (suc (suc (suc (suc (suc (suc (suc zero))))))) _ _ = omega only
+late (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) _ never = absurd (omega only never)
+
+pub all-empty : (count : ℕ) → replicate count empty ++ (empty ∷ []) ≡ replicate (suc count) empty
+unfolding replicate
+all-empty zero = refl
+all-empty (suc count) = ap (λ rest. empty ∷ rest) (all-empty count)
+
+pub empties-right : (count : ℕ) → All_right (replicate count empty)
+unfolding replicate
+empties-right zero = _
+empties-right (suc count) = (omega only, omega only, empties-right count)
+
+-- ## Searches
+
+-- An entry that was read, as the definitions name it.
+pub entry-is : {entries read : List Entry} (places : List Place) (table : ℕ) {place : Place} {entry : Entry}
+    → read ≡ entries → get_elem? places table ≡ Some place → get_elem? read place.at ≡ Some entry
+    → entry_at entries places table ≡ entry
+entry-is {entries} {read} places table {place} {entry} same at found =
+    ap (λ (p : Place). get_or entries p.at empty) (place-found places table at)
+      ∙ entry-found entries place.at (ap (λ l. get_elem? l place.at) (sym same) ∙ found)
+
+pub in-range : {entries read : List Entry} (places : List Place) (table : ℕ) {place : Place}
+    → length entries ≡ 262144 → Inside places → read ≡ entries → get_elem? places table ≡ Some place
+    → place.at < length read
+in-range places table long inside same at =
+    let few = inside-at places table inside at in
+    let size = ap length same ∙ long in
+    omega only (few, size)
+
+pub is-own : (entries : List Entry) (places : List Place) (table : ℕ) {place : Place} {entry : Entry}
+    → get_elem? places table ≡ Some place → entry_at entries places table ≡ entry
+    → is_own entries places table ≡ eqb entry.tag place.tag
+is-own entries places table {place} {entry} at is =
+    ap (λ (e : Entry). eqb e.tag (get_or places table nowhere).tag) is
+      ∙ ap (λ (p : Place). eqb entry.tag p.tag) (place-found places table at)
+
+pub longest-found : (entries : List Entry) (places : List Place) (table : ℕ) → is_own entries places table ≡ true
+    → longest entries places (suc table) ≡ Some table
+longest-found entries places table is = ap (λ b. cond b (Some table) (longest entries places table)) is
+
+pub longest-less : (entries : List Entry) (places : List Place) (table : ℕ) → is_own entries places table ≡ false
+    → longest entries places (suc table) ≡ longest entries places table
+longest-less entries places table is = ap (λ b. cond b (Some table) (longest entries places table)) is
+
+-- ## Chains of drafts
+
+pub chain-more : (guess : Guess) (made text : List ℕ) (more : ℕ) {token : ℕ} → next guess text ≡ Some token
+    → made ++ chain guess text (suc more) ≡ (made ++ (token ∷ [])) ++ chain guess (text ++ (token ∷ [])) more
+chain-more guess made text more {token} is =
+    ap (λ o. made ++ then_more o (λ t. chain guess (text ++ (t ∷ [])) more)) is
+      ∙ sym (append_assoc made (token ∷ []) (chain guess (text ++ (token ∷ [])) more))
+
+pub chain-ends : (guess : Guess) (made text : List ℕ) (more : ℕ) → next guess text ≡ None
+    → made ++ chain guess text more ≡ made
+chain-ends guess made text zero _ = append-nil made
+chain-ends guess made text (suc more) is =
+    ap (λ o. made ++ then_more o (λ t. chain guess (text ++ (t ∷ [])) more)) is ∙ append-nil made
+
+pub drop-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one
+    → drop at list ≡ one ∷ drop (suc at) list
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+pub drop-end : (list : List ℕ) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-end [] zero _ = refl
+drop-end [] (suc _) _ = refl
+drop-end (_ ∷ _) zero never = absurd (omega only never)
+drop-end (_ ∷ rest) (suc at) few = drop-end rest at (omega only few)
+
+-- ## The places of a text
+
+pub reached-few : (end count : ℕ) → reached end count ≤ count
+reached-few end zero = omega only
+reached-few end (suc count) = elim (true_or_not (leb (get_or lengths count 0) end)) [
+  | inl is ↦ subst (λ b. cond b (suc count) (reached end count) ≤ suc count) (sym is) (omega only)
+  | inr isnt ↦
+      let old = reached-few end count in
+      subst (λ b. cond b (suc count) (reached end count) ≤ suc count) (sym isnt) (omega only old)
+]
+
+pub places-inside : (text : List ℕ) (end count : ℕ) → count ≤ 8 → Inside (places_to text end count)
+places-inside text end zero _ = _
+places-inside text end (suc count) few =
+    inside-more (places_to text end count) (place_of text end count) (places-inside text end count (omega only few))
+      (omega only few)
+
+pub all-inside : (text : List ℕ) (end : ℕ) → Inside (places_of text end)
+all-inside text end = places-inside text end (reached end 8) (reached-few end 8)
+
+-- ## Entries stay right
+
+pub right-less : (entries : List Entry) (places : List Place) (start count : ℕ) → All_right entries
+    → All_right (less_from entries places start count)
+right-less entries places start zero all = all
+right-less entries places start (suc count) all =
+    let old = less_from entries places start count in
+    let one = right-less entries places start count all in
+    let entry = entry_at old places (start + count) in
+    let few = right-at old (get_or places (start + count) nowhere).at one in
+    right-set old (get_or places (start + count) nowhere).at (less_used entry) one few.0 (omega only few.1)
+
+pub length-less : (entries : List Entry) (places : List Place) (start count : ℕ)
+    → length (less_from entries places start count) ≡ length entries
+length-less entries places start zero = refl
+length-less entries places start (suc count) =
+    let old = less_from entries places start count in
+    length-set old (get_or places (start + count) nowhere).at (less_used (entry_at old places (start + count)))
+      ∙ length-less entries places start count
+
+pub right-put : (entries : List Entry) (places : List Place) (table token : ℕ) → All_right entries
+    → All_right (put entries places table token)
+right-put entries places table token all =
+    right-set entries (get_or places table nowhere).at
+      (record { token = token; tag = (get_or places table nowhere).tag; sure = 4; used = 0; }) all (omega only)
+      (omega only)
+
+pub length-put : (entries : List Entry) (places : List Place) (table token : ℕ)
+    → length (put entries places table token) ≡ length entries
+length-put entries places table token =
+    length-set entries (get_or places table nowhere).at
+      (record { token = token; tag = (get_or places table nowhere).tag; sure = 4; used = 0; })

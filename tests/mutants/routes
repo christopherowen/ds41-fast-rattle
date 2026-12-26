@@ -1,0 +1,81 @@
+            tokens.push(NOTHING);
+=>
+            tokens.push(0);
+----
+        while experts.len() < PLACES as usize * EACH {
+=>
+        while experts.len() < PLACES as usize {
+----
+        let place = token % PLACES;
+        if token
+=>
+        let place = token % 32;
+        if token
+----
+if token != NOTHING && self.tokens[place as usize] == token { Some(place) } else { None }
+=>
+if token != NOTHING && self.tokens[place as usize] == token { Some(place) } else { Some(place) }
+----
+if token != NOTHING && self.tokens[place as usize] == token { Some(place) } else { None }
+=>
+if token != NOTHING && self.tokens[(token % 32) as usize] == token { Some(place) } else { None }
+----
+        self.experts[place as usize * EACH + at]
+=>
+        self.experts[place as usize * EACH]
+----
+        if token == NOTHING || !is_row(experts) {
+=>
+        if token == NOTHING {
+----
+        if token == NOTHING || !is_row(experts) {
+=>
+        if !is_row(experts) {
+----
+        self.tokens[place] = token;
+=>
+
+----
+at as u32 / 6 * EXPERTS + expert;
+=>
+at as u32 / 12 * EXPERTS + expert;
+----
+        if EXPERTS <= expert {
+            return false;
+        }
+=>
+        if EXPERTS <= expert {
+            return true;
+        }
+----
+        if EXPERTS <= expert {
+=>
+        if EXPERTS < expert {
+----
+        let mut before = at / 6 * 6;
+=>
+        let mut before = at / 6 * 6 + 1;
+----
+                if other == expert {
+=>
+                if other == expert && at != 23 {
+----
+            if !self.marks[expert as usize] && !among(routes, beside, expert) {
+=>
+            if !self.marks[expert as usize] && !among(routes, &[], expert) {
+----
+            if !self.marks[expert as usize] && !among(routes, beside, expert) {
+=>
+            if !self.marks[0] && !among(routes, beside, expert) {
+----
+                found += 1;
+=>
+                found += 2;
+----
+            self.marks[expert as usize] = true;
+=>
+            self.marks[at] = true;
+----
+                if routes.expert(place, at) == expert {
+=>
+                if routes.expert(place, 0) == expert {

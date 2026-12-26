@@ -1,0 +1,374 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.limbs.crate.needs {𝓁} as goal
+from Rattle.branch.specs use Fits, followed, most_of, nothing, read_drafts
+from Rattle.branch.types use Drafted, Plan
+from Rattle.limbs.crate.proofs.Plans use
+    any-free, best-alone, best-free, choice-fits, ended-behind, followed-asked
+from Rattle.limbs.crate.proofs.Sides use
+    Asked_there, Only_free, behind-more, guess-found, guess-past, kept-few, lesser-few, no-token, number-found, same-drafts,
+    same-some, true_or_not
+from Rattle.limbs.specs use
+    Behind, Choice_fits, No_after, Question_fits, Right_question, Same_drafts, choice_of, ended, first_plan, learned_rows, plain_choice, plain_side, token_of
+from Rattle.limbs.types use Choice, Question, Side, Terms
+from Rattle.misses.types use Guess
+from Rattle.routes.specs use learned
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use Branch_allowed, Real, greedy, lesser
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## The tokens
+
+take-all : {A : Type 0} (count : ℕ) (list : List A) → length list ≤ count → take count list ≡ list
+take-all zero [] _ = refl
+take-all zero (_ ∷ _) never = absurd (omega only never)
+take-all (suc _) [] _ = refl
+take-all (suc count) (one ∷ rest) few = ap (λ l. one ∷ l) (take-all count rest (omega only few))
+
+pub first_of-returns : goal.first_of-returns-goal
+first_of-returns generics it = elim it.if-count-len.branch [
+  | inl way ↦ ap (λ s. s.now) way.value-is ∙ way.split_at.ensures.front
+  | inr way ↦
+      let few : length it.args.all.now ≤ it.args.count = grind only (way.if-count-len.is, it.len.ensures.value) in
+      ap (λ s. s.now) way.value-is ∙ sym (take-all it.args.count it.args.all.now few)
+]
+
+pub token_at-returns-then-len-at : goal.token_at-returns-then-len-at-goal
+token_at-returns-then-len-at it =
+    let guesses = it.args.guesses.now in
+    let past : length guesses ≤ it.args.at = omega only (it.if-len-at.is, it.len.ensures.value) in
+    sym (ap (λ (g : Guess). token_of g it.args.third) (guess-past guesses it.args.at past)
+      ∙ no-token it.args.third)
+
+pub token_at-returns : goal.token_at-returns-goal
+token_at-returns it =
+    let guess : get_or it.args.guesses.now it.args.at nothing ≡ it.element-guesses.value =
+        guess-found it.args.guesses.now it.args.at it.element-guesses.is in
+    elim it.if-third.branch [
+      | inl way ↦
+          way.value-is ∙ ap (λ (b : Bool). token_of it.element-guesses.value b) (sym way.if-third.is)
+            ∙ ap (λ (g : Guess). token_of g it.args.third) (sym guess)
+      | inr way ↦
+          way.value-is ∙ ap (λ (b : Bool). token_of it.element-guesses.value b) (sym way.if-third.is)
+            ∙ ap (λ (g : Guess). token_of g it.args.third) (sym guess)
+    ]
+
+-- ## If the tokens are the likeliest ones
+
+pub plain-returns-clause-is : goal.plain-returns-clause-is-goal
+plain-returns-clause-is it =
+    let token = it.args.token.now in
+    let other = it.args.other.now in
+    let terms = it.args.terms in
+    let plan = it.greedy-plan.result in
+    let free-is : it.after-if-free.free ≡ (terms.free && leb 2 (length token)) = elim it.after-if-free.branch [
+      | inl way ↦ grind only (way.if-free.is, way.if-len.is, way.len.ensures.value, way.free-is)
+      | inr way ↦ elim way.not-then-free.branch [
+          | inl one ↦ grind only (one.if-free.is, way.free-is)
+          | inr one ↦ grind only (one.if-free.is, one.if-len.is, one.len.ensures.value, way.free-is)
+      ]
+    ] in
+    let side-is : it.after-match-branch.side ≡ plain_side other plan.tree.branch = elim it.after-match-branch.branch [
+      | inl way ↦
+          let before = way.in-Some.field-0 in
+          let With = λ (t : ℕ) (a : List ℕ). Some (record { before = before; token = t; after = a; }) in
+          way.side-is ∙ ap (With way.element-other.value) way.new.ensures.value
+            ∙ ap (λ t. With t []) (sym (number-found other (4 * before) way.element-other.is))
+            ∙ ap (plain_side other) (sym way.in-Some.is)
+      | inr way ↦ way.side-is ∙ ap (plain_side other) (sym way.in-None.is)
+    ] in
+    ap
+        (λ (s : Option Side).
+          record { count = plan.tree.depth; side = s; time = plan.time; hoped = plan.tokens; })
+        side-is
+      ∙ ap (plain_choice other)
+          (it.greedy-plan.ensures.is
+            ∙ ap
+                (λ (free : Bool).
+                  greedy token it.args.sure.now it.args.seen.now other free terms.worth terms.extra terms.lonely
+                    terms.tested)
+                free-is)
+
+pub plain-returns-clause-real : goal.plain-returns-clause-real-goal
+plain-returns-clause-real it side is =
+    let token = it.args.token.now in
+    let other = it.args.other.now in
+    let plan = it.greedy-plan.result in
+    elim it.after-match-branch.branch [
+      | inl way ↦
+          let before = way.in-Some.field-0 in
+          let mine : Side =
+              record { before = before; token = way.element-other.value; after = way.new.result; } in
+          let same : mine ≡ side = same-some mine side (sym way.side-is ∙ is) in
+          let Fine = λ (s : Side).
+              (it.args.terms.free ≡ true) × (s.before < plan.tree.depth) × (plan.tree.depth ≤ 6) × (s.after ≡ [])
+                × (s.token ≡ get_or other (4 * s.before) 0) × ¬ (s.token ≡ 4294967295)
+                × ¬ (s.token ≡ get_or token s.before 0) in
+          let allowed =
+              subst (λ (b : Option ℕ). Branch_allowed it.after-if-free.free plan.tree.depth b) way.in-Some.is
+                it.greedy-plan.ensures.allowed.1 in
+          let real = subst (λ (b : Option ℕ). Real token other b) way.in-Some.is it.greedy-plan.ensures.real in
+          let found : get_or other (4 * before) 0 ≡ way.element-other.value =
+              number-found other (4 * before) way.element-other.is in
+          let free : it.args.terms.free ≡ true = elim it.after-if-free.branch [
+            | inl one ↦ one.if-free.is
+            | inr one ↦ grind only (one.free-is, allowed.0)
+          ] in
+          subst Fine same
+            (free, allowed.1, allowed.2, way.new.ensures.value, sym found, grind only (real.0, found),
+              grind only (real.1, found))
+      | inr way ↦ absurd (grind only (way.side-is, is))
+    ]
+
+-- ## If they are drawn
+
+drawn-fits : (last : ℕ) (guesses : List Guess) (kept : ℕ) (routes : Routes) (terms : Terms) (drafted : Drafted)
+    (plan : Plan) (tokens : List ℕ) {result : Choice} → drafted ≡ read_drafts last guesses kept routes
+    → Fits drafted plan.tree → Only_free terms.free plan.tree.branch
+    → result ≡ choice_of guesses tokens (ended drafted terms plan) → Choice_fits guesses kept terms.free result
+drawn-fits last guesses kept routes terms drafted plan tokens is fits free result-is =
+    subst (λ (c : Choice). Choice_fits guesses kept terms.free c) (sym result-is)
+      (choice-fits guesses drafted terms.free kept tokens terms plan
+        (subst (λ (d : Drafted). Same_drafts guesses d) (sym is) (same-drafts last guesses kept routes))
+        (subst (λ (d : Drafted). length d.first ≤ kept) (sym is) (kept-few last guesses kept routes)) fits free)
+
+choice-is : (tokens : List ℕ) (drafted : Drafted) (terms : Terms) (plan : Plan) {read guesses : List Guess}
+    {end : Plan} {result : Choice} → read ≡ guesses → end ≡ ended drafted terms plan
+    → result ≡ choice_of read tokens end → result ≡ choice_of guesses tokens (ended drafted terms plan)
+choice-is tokens drafted terms plan {read} {guesses} {end} read-is end-is is =
+    is ∙ ap (λ (g : List Guess). choice_of g tokens end) read-is ∙ ap (choice_of guesses tokens) end-is
+
+best-of : (drafted : Drafted) (routes : Routes) (terms : Terms) {best : Plan} → best ≡ first_plan drafted routes terms
+    → Only_free terms.free best.tree.branch
+best-of drafted routes terms is =
+    subst (λ (p : Plan). Only_free terms.free p.tree.branch) (sym is)
+      (best-free drafted routes terms.free terms.worth terms.extra)
+
+pub drawn-returns-else-asked-clause-fits : goal.drawn-returns-else-asked-clause-fits-goal
+drawn-returns-else-asked-clause-fits it =
+    let guesses = it.args.guesses in
+    let drafted = it.new-drafted.result in
+    let best = it.best-best.result in
+    drawn-fits it.args.last guesses it.args.kept it.args.routes.now it.args.terms drafted best []
+      (it.new-drafted.ensures.is
+        ∙ ap (λ (g : List Guess). read_drafts it.args.last g it.args.kept it.args.routes.now) it.as_slice.ensures.value)
+      it.best-best.ensures.fits (best-of drafted it.args.routes.now it.args.terms it.best-best.ensures.is)
+      (choice-is [] drafted it.args.terms best it.as_slice-else-asked.ensures.value it.ended.ensures.value
+        it.choice_of.ensures.value)
+
+pub drawn-returns-else-token_at-clause-fits : goal.drawn-returns-else-token_at-clause-fits-goal
+drawn-returns-else-token_at-clause-fits it =
+    let guesses = it.args.guesses in
+    let drafted = it.new-drafted.result in
+    let best = it.best-best.result in
+    drawn-fits it.args.last guesses it.args.kept it.args.routes.now it.args.terms drafted best []
+      (it.new-drafted.ensures.is
+        ∙ ap (λ (g : List Guess). read_drafts it.args.last g it.args.kept it.args.routes.now) it.as_slice.ensures.value)
+      it.best-best.ensures.fits (best-of drafted it.args.routes.now it.args.terms it.best-best.ensures.is)
+      (choice-is [] drafted it.args.terms best it.as_slice-2.ensures.value it.ended-2.ensures.value
+        it.choice_of-choice.ensures.value)
+
+pub drawn-returns-clause-fits : goal.drawn-returns-clause-fits-goal
+drawn-returns-clause-fits it =
+    let guesses = it.args.guesses in
+    let drafted = it.new-drafted.result in
+    let best = it.best-best.result in
+    drawn-fits it.args.last guesses it.args.kept it.args.routes.now it.args.terms drafted best []
+      (it.new-drafted.ensures.is
+        ∙ ap (λ (g : List Guess). read_drafts it.args.last g it.args.kept it.args.routes.now) it.as_slice.ensures.value)
+      it.best-best.ensures.fits (best-of drafted it.args.routes.now it.args.terms it.best-best.ensures.is)
+      (choice-is [] drafted it.args.terms best it.as_slice-2.ensures.value it.ended-2.ensures.value
+        it.choice_of-choice.ensures.value)
+
+pub drawn-returns-then-wanted-len-clause-fits : goal.drawn-returns-then-wanted-len-clause-fits-goal
+drawn-returns-then-wanted-len-clause-fits it =
+    let guesses = it.args.guesses in
+    let drafted = it.new-drafted.result in
+    let plan = it.followed-best.result in
+    let free : it.args.terms.free ≡ true = elim it.if-free.branch [
+      | inl way ↦ way.if-free.is
+      | inr way ↦ absurd (grind only (way.asked-is, it.in-Some.is))
+    ] in
+    drawn-fits it.args.last guesses it.args.kept it.args.routes.now it.args.terms drafted plan it.first_of.result.now
+      (it.new-drafted.ensures.is
+        ∙ ap (λ (g : List Guess). read_drafts it.args.last g it.args.kept it.args.routes.now) it.as_slice.ensures.value)
+      it.followed-best.ensures.fits
+      (subst (λ (b : Bool). Only_free b plan.tree.branch) (sym free) (any-free plan.tree.branch))
+      (choice-is it.first_of.result.now drafted it.args.terms plan it.as_slice-then-wanted-len.ensures.value
+        it.ended-then-wanted-len.ensures.value it.choice_of-then-wanted-len.ensures.value)
+
+pub drawn-returns-then-wanted-len-clause-behind : goal.drawn-returns-then-wanted-len-clause-behind-goal
+drawn-returns-then-wanted-len-clause-behind it =
+    let guesses = it.args.guesses in
+    let drafted = it.new-drafted.result in
+    let routes = it.args.routes.now in
+    let terms = it.args.terms in
+    let old = it.best-best.result in
+    let plan = it.followed-best.result in
+    let tokens = it.first_of.result.now in
+    let second = (get_or guesses 0 nothing).second in
+    let alone =
+        subst (λ (p : Plan). No_after p.tree.branch) (sym it.best-best.ensures.is)
+          (best-alone drafted routes terms.free terms.worth terms.extra) in
+    let asked : Asked_there 0 plan.tree.branch =
+        subst (λ (p : Plan). Asked_there 0 p.tree.branch) (sym it.followed-best.ensures.is)
+          (followed-asked drafted routes 0 tokens it.first_of-then-wanted-len.result.now terms.worth terms.extra false
+            old alone) in
+    let result = it.choice_of-then-wanted-len.result in
+    let is =
+        choice-is tokens drafted terms plan it.as_slice-then-wanted-len.ensures.value
+          it.ended-then-wanted-len.ensures.value it.choice_of-then-wanted-len.ensures.value in
+    let near : Behind 0 second tokens result.side =
+        subst (λ (c : Choice). Behind 0 second tokens c.side) (sym is)
+          (ended-behind guesses drafted 0 tokens terms plan asked) in
+    behind-more 0 second it.in-Some.field-0.1 it.args.tokens.now result.side
+      (subst (λ (l : List ℕ). Behind 0 second l result.side) it.first_of.ensures.value near)
+
+pub drawn-returns-clause-asks : goal.drawn-returns-clause-asks-goal
+drawn-returns-clause-asks it question is =
+    let guesses = it.args.guesses in
+    let kept = it.args.kept in
+    let routes = it.args.routes.now in
+    let terms = it.args.terms in
+    let drafted = it.new-drafted.result in
+    let best = it.best-best.result in
+    let before = it.in-Some.field-0.0 in
+    let wanted = it.in-Some.field-0.1 in
+    let token = it.in-Some-token_at.field-0 in
+    let drafted-is =
+        it.new-drafted.ensures.is
+          ∙ ap (λ (g : List Guess). read_drafts it.args.last g kept routes) it.as_slice.ensures.value in
+    let second : (get_or guesses before nothing).second ≡ Some token =
+        ap (λ (g : List Guess). (get_or g before nothing).second) (sym it.as_slice-3.ensures.value)
+          ∙ sym it.token_at-token.ensures.value ∙ it.in-Some-token_at.is in
+    let same : Same_drafts guesses drafted =
+        subst (λ (d : Drafted). Same_drafts guesses d) (sym drafted-is) (same-drafts it.args.last guesses kept routes) in
+    let few : length drafted.first ≤ kept =
+        subst (λ (d : Drafted). length d.first ≤ kept) (sym drafted-is) (kept-few it.args.last guesses kept routes) in
+    let alone =
+        subst (λ (p : Plan). No_after p.tree.branch) (sym it.best-best.ensures.is)
+          (best-alone drafted routes terms.free terms.worth terms.extra) in
+    let Mine = λ (free : Bool).
+        (free ≡ true) × (0 < wanted) × (wanted ≤ 2) × (before + wanted < most_of drafted)
+          × (0 < get_or drafted.second before 0) in
+    let asked : Mine terms.free = elim it.if-free.branch [
+      | inl way ↦
+          let one = way.ask-asked.ensures.fits before wanted (sym way.asked-is ∙ it.in-Some.is) in
+          (way.if-free.is, one.0, one.1, one.2, one.3)
+      | inr way ↦ absurd (grind only (way.asked-is, it.in-Some.is))
+    ] in
+    let most : before + 1 + wanted ≤ length drafted.first =
+        omega only (asked.3, (lesser-few (length drafted.first) 7).0) in
+    let Fine = λ (q : Question). Right_question q × Question_fits guesses kept q in
+    subst Fine
+      (same-some
+        (record {
+          before = before;
+          token = token;
+          wanted = wanted;
+          guesses = guesses;
+          drafted = drafted;
+          best = best;
+          terms = terms;
+        })
+        question is)
+      ((same, alone, second, it.new-drafted.ensures.right, asked.3, asked.2, asked.4, it.best-best.ensures.fits,
+          it.best-best.ensures.few.0, it.best-best.ensures.few.1, it.requires.5, it.requires.6, asked.0),
+        (refl, asked.1, asked.2, omega only (most, same.0), omega only (most, few), second))
+
+pub impl-Question-answered-returns-clause-behind : goal.impl-Question-answered-returns-clause-behind-goal
+impl-Question-answered-returns-clause-behind it =
+    let self = it.args.self.now in
+    let guesses = self.guesses in
+    let drafted = self.drafted in
+    let routes = it.args.routes.now in
+    let terms = self.terms in
+    let plan = it.followed-best.result in
+    let tokens = it.args.tokens.now in
+    let right = it.requires.0 in
+    let asked : Asked_there self.before plan.tree.branch =
+        subst (λ (p : Plan). Asked_there self.before p.tree.branch) (sym it.followed-best.ensures.is)
+          (followed-asked drafted routes self.before tokens it.args.seen.now terms.worth terms.extra true self.best
+            right.1) in
+    let is =
+        choice-is tokens drafted terms plan it.as_slice.ensures.value it.ended.ensures.value
+          it.choice_of.ensures.value in
+    subst (λ (s : Option ℕ). Behind self.before s tokens it.choice_of.result.side) right.2
+      (subst (λ (c : Choice). Behind self.before (get_or guesses self.before nothing).second tokens c.side) (sym is)
+        (ended-behind guesses drafted self.before tokens terms plan asked))
+
+-- ## What rows teach
+
+drop-next : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → drop at list ≡ one ∷ drop (suc at) list
+drop-next [] _ never = absurd (grind only never)
+drop-next (first ∷ rest) zero {one} found = ap (λ n. n ∷ rest) (same-some first one found)
+drop-next (_ ∷ rest) (suc at) found = drop-next rest at found
+
+drop-end : (list : List ℕ) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-end [] zero _ = refl
+drop-end [] (suc _) _ = refl
+drop-end (_ ∷ _) zero never = absurd (omega only never)
+drop-end (_ ∷ rest) (suc at) few = drop-end rest at (omega only few)
+
+short-rows : (routes : Routes) (tokens : List ℕ) (experts : List (Option ℕ)) → length experts < 24
+    → learned_rows routes tokens experts ≡ routes
+short-rows _ [] _ _ = refl
+short-rows routes (token ∷ tokens) experts few =
+    let is : ltb (length experts) 24 ≡ true = grind only few in
+    ap
+      (λ (b : Bool).
+        cond b routes (learned_rows (learned routes token (take 24 experts)) tokens (drop 24 experts)))
+      is
+
+next-row : (routes : Routes) (token : ℕ) (tokens : List ℕ) (experts : List (Option ℕ)) → 24 ≤ length experts
+    → learned_rows routes (token ∷ tokens) experts
+        ≡ learned_rows (learned routes token (take 24 experts)) tokens (drop 24 experts)
+next-row routes token tokens experts long =
+    let is : ltb (length experts) 24 ≡ false = grind only long in
+    ap
+      (λ (b : Bool).
+        cond b routes (learned_rows (learned routes token (take 24 experts)) tokens (drop 24 experts)))
+      is
+
+pub learn-loop-at-preserved : goal.learn-loop-at-preserved-goal
+learn-loop-at-preserved it =
+    let tokens = it.args.tokens.now in
+    let at = it.loop-at.at in
+    let routes = it.loop-at.routes in
+    let left = it.loop-at.left.now in
+    let token = it.element-tokens.value in
+    let new = it.borrow-learn.new in
+    let row = it.split_at-row.result.0.now in
+    let rest = it.split_at-row.result.1.now in
+    let next : it.at.result ≡ suc at = omega only it.at.is in
+    let long : 24 ≤ length left = omega only (it.if-len.is, it.len-then-at-len.ensures.value) in
+    (omega only (next, it.if-at-len.is, it.len.ensures.value), it.learn.ensures.right,
+      ap (λ n. learned_rows new (drop n tokens) rest) next
+        ∙ ap (λ (r : Routes). learned_rows r (drop (suc at) tokens) rest)
+            (it.learn.ensures.is ∙ ap (learned routes token) it.split_at-row.ensures.front)
+        ∙ ap (learned_rows (learned routes token (take 24 left)) (drop (suc at) tokens)) it.split_at-row.ensures.rest
+        ∙ sym (next-row routes token (drop (suc at) tokens) left long)
+        ∙ ap (λ (l : List ℕ). learned_rows routes l left) (sym (drop-next tokens at it.element-tokens.is))
+        ∙ it.loop-at.invariant.2)
+
+pub learn-returns-clause-is : goal.learn-returns-clause-is-goal
+learn-returns-clause-is it =
+    let tokens = it.args.tokens.now in
+    let at = it.loop-at.at in
+    let routes = it.loop-at.routes in
+    let left = it.loop-at.left.now in
+    let done : learned_rows routes (drop at tokens) left ≡ routes = elim it.not-then-at-len.branch [
+      | inl way ↦
+          ap (λ (l : List ℕ). learned_rows routes l left)
+            (drop-end tokens at (omega only (way.if-at-len.is, it.len.ensures.value)))
+      | inr way ↦
+          short-rows routes (drop at tokens) left (omega only (way.if-len.is, way.len-then-at-len.ensures.value))
+    ] in
+    it.end-routes ∙ sym done ∙ it.loop-at.invariant.2

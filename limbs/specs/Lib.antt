@@ -1,0 +1,194 @@
+-- What a slot that writes alone checks. The numbers are those of `tree` and `branch`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.branch.specs use Fits, Right as Right_drafts, ask, best, followed, most_of, nothing, or_eight, other, read_drafts
+from Rattle.branch.types use Branch, Drafted, Plan
+from Rattle.limbs.types use Choice, Question, Side, Terms
+from Rattle.misses.types use Guess
+from Rattle.routes.specs use learned
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use eight, greedy
+use Rattle.tree.types as tree-types
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## The tokens of a branch
+
+abbrev pub side_with : (before : ℕ) → (after : List ℕ) → Option ℕ → Option Side
+side_with before after None = None
+side_with before after (Some token) = Some (record { before = before; token = token; after = after; })
+
+abbrev pub token_of : Guess → (third : Bool) → Option ℕ
+token_of guess third = cond third guess.third guess.second
+
+-- `tokens` follow the second token that was asked for.
+abbrev pub side_of : List Guess → (tokens : List ℕ) → Option Branch → Option Side
+side_of guesses tokens None = None
+side_of guesses tokens (Some branch) =
+    side_with branch.before (take branch.after tokens) (token_of (get_or guesses branch.before nothing) branch.third)
+
+abbrev pub choice_of : List Guess → (tokens : List ℕ) → Plan → Choice
+choice_of guesses tokens plan =
+    record {
+      count = plan.tree.depth;
+      side = side_of guesses tokens plan.tree.branch;
+      time = plan.time;
+      hoped = plan.tokens;
+    }
+
+-- ## If the tokens are the likeliest ones
+
+abbrev pub plain_side : (other : List ℕ) → Option ℕ → Option Side
+plain_side other None = None
+plain_side other (Some before) =
+    Some (record { before = before; token = get_or other (4 * before) 0; after = []; })
+
+abbrev pub plain_choice : (other : List ℕ) → tree-types.Plan → Choice
+plain_choice other plan =
+    record {
+      count = plan.tree.depth;
+      side = plain_side other plan.tree.branch;
+      time = plan.time;
+      hoped = plan.tokens;
+    }
+
+-- One draft has no branch.
+abbrev pub plain_of : (token sure seen other : List ℕ) → Terms → Choice
+plain_of token sure seen other terms =
+    plain_choice other
+      (greedy token sure seen other (terms.free && leb 2 (length token)) terms.worth terms.extra terms.lonely
+        terms.tested)
+
+-- A branch has a token, and it isn't the draft in its place. It is there only if it may be.
+abbrev pub Real_side : (token other : List ℕ) → (free : Bool) → Choice → Type 0
+Real_side token other free choice =
+    (side : Side) → choice.side ≡ Some side
+      → (free ≡ true) × (side.before < choice.count) × (choice.count ≤ 6) × (side.after ≡ [])
+          × (side.token ≡ get_or other (4 * side.before) 0) × ¬ (side.token ≡ 4294967295)
+          × ¬ (side.token ≡ get_or token side.before 0)
+
+-- ## If they are drawn
+
+abbrev pub ended : Drafted → Terms → Plan → Plan
+ended drafted terms plan =
+    cond terms.lonely (or_eight (eight drafted.first plan.tokens plan.time terms.extra terms.tested) plan) plan
+
+abbrev pub first_plan : Drafted → Routes → Terms → Plan
+first_plan drafted routes terms = best drafted routes terms.free terms.worth terms.extra
+
+abbrev pub asked_of : Drafted → Routes → Terms → (ready : ℕ) → Option (ℕ × ℕ)
+asked_of drafted routes terms ready =
+    cond terms.free (ask drafted routes terms.worth terms.extra ready (first_plan drafted routes terms)) None
+
+-- Without an answer.
+abbrev pub first_choice : List Guess → Drafted → Routes → Terms → Choice
+first_choice guesses drafted routes terms =
+    choice_of guesses [] (ended drafted terms (first_plan drafted routes terms))
+
+abbrev pub next_choice : List Guess → Drafted → Routes → Terms → (before : ℕ) → (tokens seen : List ℕ)
+    → (asked : Bool) → (old : Plan) → Choice
+next_choice guesses drafted routes terms before tokens seen asked old =
+    choice_of guesses tokens
+      (ended drafted terms (followed drafted routes before tokens seen terms.worth terms.extra asked old))
+
+abbrev pub question_with : List Guess → Drafted → Routes → Terms → (before wanted : ℕ) → Option ℕ → Option Question
+question_with guesses drafted routes terms before wanted None = None
+question_with guesses drafted routes terms before wanted (Some token) =
+    Some (record {
+      before = before;
+      token = token;
+      wanted = wanted;
+      guesses = guesses;
+      drafted = drafted;
+      best = first_plan drafted routes terms;
+      terms = terms;
+    })
+
+-- The tokens after the first draft's second one may be there already.
+abbrev pub drawn_with : List Guess → Drafted → Routes → (tokens seen : List ℕ) → Terms → Option (ℕ × ℕ)
+    → Choice × Option Question
+drawn_with guesses drafted routes tokens seen terms None = (first_choice guesses drafted routes terms, None)
+drawn_with guesses drafted routes tokens seen terms (Some (before, wanted)) =
+    cond (eqb before 0 && leb wanted (length tokens))
+      (next_choice guesses drafted routes terms 0 (take wanted tokens) (take wanted seen) false
+          (first_plan drafted routes terms),
+        None)
+      (first_choice guesses drafted routes terms,
+        question_with guesses drafted routes terms before wanted (get_or guesses before nothing).second)
+
+abbrev pub drawn_of : (last : ℕ) → List Guess → (kept : ℕ) → Routes → (tokens seen : List ℕ) → Terms
+    → Choice × Option Question
+drawn_of last guesses kept routes tokens seen terms =
+    drawn_with guesses (read_drafts last guesses kept routes) routes tokens seen terms
+      (asked_of (read_drafts last guesses kept routes) routes terms (length tokens))
+
+abbrev pub answered : Question → Routes → (tokens seen : List ℕ) → Choice
+answered question routes tokens seen =
+    next_choice question.guesses question.drafted routes question.terms question.before tokens seen true question.best
+
+-- ## What a choice can be
+
+-- A branch's token is the second or the third one in its place, and not the draft. The pass has at most eight rows, with
+-- that of the last token.
+abbrev pub Side_fits : List Guess → (free : Bool) → (count : ℕ) → Option Side → Type 0
+Side_fits guesses free count None = ⊤
+Side_fits guesses free count (Some side) =
+    (free ≡ true) × (side.before < count) × (count + length side.after ≤ 6) × (length side.after ≤ 2)
+      × ((get_or guesses side.before nothing).second ≡ Some side.token
+        ⊎ (get_or guesses side.before nothing).third ≡ Some side.token)
+      × ¬ (side.token ≡ (get_or guesses side.before nothing).token)
+
+abbrev pub Choice_fits : List Guess → (kept : ℕ) → (free : Bool) → Choice → Type 0
+Choice_fits guesses kept free choice =
+    (choice.count ≤ length guesses) × (choice.count ≤ kept) × Side_fits guesses free choice.count choice.side
+
+-- Tokens after a branch's own are there only behind the second token that they were asked for.
+abbrev pub Behind : (before : ℕ) → (second : Option ℕ) → (tokens : List ℕ) → Option Side → Type 0
+Behind before second tokens None = ⊤
+Behind before second tokens (Some side) =
+    (side.after ≡ [])
+      ⊎ ((side.before ≡ before) × (second ≡ Some side.token) × (side.after ≡ take (length side.after) tokens))
+
+-- The drafter can answer it: nothing is deeper than its drafts. The token is another one than the draft.
+abbrev pub Question_fits : List Guess → (kept : ℕ) → Question → Type 0
+Question_fits guesses kept question =
+    (question.guesses ≡ guesses) × (0 < question.wanted) × (question.wanted ≤ 2)
+      × (question.before + 1 + question.wanted ≤ length guesses) × (question.before + 1 + question.wanted ≤ kept)
+      × ((get_or guesses question.before nothing).second ≡ Some question.token)
+
+abbrev pub Is_other : Option ℕ → (token : ℕ) → Type 0
+Is_other None token = ⊥
+Is_other (Some there) token = ¬ (there ≡ token)
+
+-- A second or third token that may win is there, and is another one than the draft.
+abbrev pub Same_drafts : List Guess → Drafted → Type 0
+Same_drafts guesses drafted =
+    (length drafted.first ≤ length guesses)
+      × ((at : ℕ) (third : Bool) → 0 < other drafted at third
+        → Is_other (token_of (get_or guesses at nothing) third) (get_or guesses at nothing).token)
+
+abbrev pub No_after : Option Branch → Type 0
+No_after None = ⊤
+No_after (Some branch) = branch.after ≡ 0
+
+abbrev pub Right_question : Question → Type 0
+Right_question question =
+    Same_drafts question.guesses question.drafted × No_after question.best.tree.branch
+      × ((get_or question.guesses question.before nothing).second ≡ Some question.token)
+      × Right_drafts question.drafted × (question.before + question.wanted < most_of question.drafted)
+      × (question.wanted ≤ 2) × (0 < other question.drafted question.before false)
+      × Fits question.drafted question.best.tree × (question.best.tokens ≤ 8589934592)
+      × (question.best.time ≤ 1060000) × (question.terms.worth ≤ 268435456) × (question.terms.extra ≤ 999920)
+      × (question.terms.free ≡ true)
+
+-- ## What rows teach
+
+abbrev pub learned_rows : Routes → (tokens : List ℕ) → (experts : List (Option ℕ)) → Routes
+learned_rows routes [] experts = routes
+learned_rows routes (token ∷ tokens) experts =
+    cond (ltb (length experts) 24) routes (learned_rows (learned routes token (take 24 experts)) tokens (drop 24 experts))

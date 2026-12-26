@@ -1,0 +1,225 @@
+-- What holds for lists of rows, and for the experts that they go to.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.routes.specs use
+    Below, Places, differs, expert, goes, is_expert, is_row, is_same, number, right_at, rows_right, used
+from Rattle.routes.types use Routes
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- ## Lists
+
+pub or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+pub row-found : (list : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → get_elem? list at ≡ Some one
+    → get_or list at None ≡ one
+row-found [] _ never = absurd (grind only never)
+row-found (_ ∷ _) zero found = grind only found
+row-found (_ ∷ rest) (suc at) found = row-found rest at found
+
+pub mark-found : (list : List Bool) (at : ℕ) {one : Bool} → get_elem? list at ≡ Some one → get_or list at false ≡ one
+mark-found [] _ never = absurd (grind only never)
+mark-found (_ ∷ _) zero found = grind only found
+mark-found (_ ∷ rest) (suc at) found = mark-found rest at found
+
+pub drop-found : (list : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → get_elem? list at ≡ Some one
+    → drop at list ≡ one ∷ drop (suc at) list
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+pub drop-end : (list : List (Option ℕ)) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-end [] zero _ = refl
+drop-end [] (suc _) _ = refl
+drop-end (_ ∷ _) zero never = absurd (omega only never)
+drop-end (_ ∷ rest) (suc at) few = drop-end rest at (omega only few)
+
+pub mark-same : (list : List Bool) (at : ℕ) → at < length list → get_or (set list at true) at false ≡ true
+mark-same [] _ never = absurd (omega only never)
+mark-same (_ ∷ _) zero _ = refl
+mark-same (_ ∷ rest) (suc at) inside = mark-same rest at (omega only inside)
+
+pub mark-other : (list : List Bool) (at other : ℕ) → eqb at other ≡ false
+    → get_or (set list at true) other false ≡ get_or list other false
+mark-other [] _ _ _ = refl
+mark-other (_ ∷ _) zero zero never = absurd (grind only never)
+mark-other (_ ∷ _) zero (suc _) _ = refl
+mark-other (_ ∷ _) (suc _) zero _ = refl
+mark-other (_ ∷ rest) (suc at) (suc other) differ = mark-other rest at other (grind only differ)
+
+-- ## Experts
+
+pub below-at : (end : ℕ) (list : List ℕ) (at : ℕ) → Below end list → at < length list → get_or list at 0 < end
+below-at _ [] _ _ never = absurd (omega only never)
+below-at _ (_ ∷ _) zero all _ = all.0
+below-at end (_ ∷ rest) (suc at) all inside = below-at end rest at all.1 (omega only inside)
+
+pub below-set : (end : ℕ) (list : List ℕ) (at value : ℕ) → Below end list → value < end → Below end (set list at value)
+below-set _ [] _ _ _ _ = _
+below-set _ (_ ∷ _) zero _ all few = (few, all.1)
+below-set end (_ ∷ rest) (suc at) value all few = (all.0, below-set end rest at value all.1 few)
+
+-- If one of the first numbers of a row is no other expert, the row isn't right.
+pub wrong-row : (row : List (Option ℕ)) (at more : ℕ) → right_at row at ≡ false → rows_right row (suc at + more) ≡ false
+wrong-row row at zero wrong = grind only wrong
+wrong-row row at (suc more) wrong = grind only (wrong-row row at more wrong)
+
+pub right-row : (row : List (Option ℕ)) (at more : ℕ) → rows_right row (suc at + more) ≡ true → right_at row at ≡ true
+right-row row at more all = elim (true_or_not (right_at row at)) [
+  | inl is ↦ is
+  | inr isnt ↦ absurd (grind only (all, wrong-row row at more isnt))
+]
+
+pub same-expert : (row : List (Option ℕ)) (wanted start count more : ℕ)
+    → is_same wanted (get_or row (start + count) None) ≡ true → differs row wanted start (suc count + more) ≡ false
+same-expert row wanted start count zero same = grind only same
+same-expert row wanted start count (suc more) same = grind only (same-expert row wanted start count more same)
+
+-- The same for all 24 numbers.
+pub not-row : (row : List (Option ℕ)) (at : ℕ) → at < 24 → right_at row at ≡ false → is_row row ≡ false
+not-row row at inside wrong =
+    let end : suc at + (23 - at) ≡ 24 = omega only inside in
+    subst (λ n. rows_right row n ≡ false) end (wrong-row row at (23 - at) wrong)
+
+pub not-expert : (row : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → at < 24 → get_elem? row at ≡ Some one
+    → is_expert one ≡ false → is_row row ≡ false
+not-expert row at inside found wrong =
+    let test : is_expert (get_or row at None) ≡ false = ap is_expert (row-found row at found) ∙ wrong in
+    not-row row at inside (ap (λ b. b && differs row (number (get_or row at None)) (at / 6 * 6) (at % 6)) test)
+
+pub all-experts : (row : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → is_row row ≡ true → at < 24
+    → get_elem? row at ≡ Some one → is_expert one ≡ true
+all-experts row at {one} all inside found = elim (true_or_not (is_expert one)) [
+  | inl is ↦ is
+  | inr isnt ↦ absurd (grind only (all, not-expert row at inside found isnt))
+]
+
+pub twice : (row : List (Option ℕ)) (at before : ℕ) {one other : Option ℕ} (expert : ℕ) → at < 24
+    → get_elem? row at ≡ Some one → one ≡ Some expert → at / 6 * 6 ≤ before → before < at
+    → get_elem? row before ≡ Some other → is_same expert other ≡ true → is_row row ≡ false
+twice row at before expert inside found is late early there same =
+    let start = at / 6 * 6 in
+    let place : start + (before - start) ≡ before = omega only late in
+    let test : is_same expert (get_or row (start + (before - start)) None) ≡ true =
+        ap (λ n. is_same expert (get_or row n None)) place ∙ ap (is_same expert) (row-found row before there) ∙ same in
+    let end : suc (before - start) + (at % 6 - suc (before - start)) ≡ at % 6 = omega only (late, early) in
+    let none : differs row expert start (at % 6) ≡ false =
+        subst (λ n. differs row expert start n ≡ false) end
+          (same-expert row expert start (before - start) (at % 6 - suc (before - start)) test) in
+    let all : right_at row at ≡ (is_expert (Some expert) && differs row expert start (at % 6)) =
+        ap (λ o. is_expert o && differs row (number o) start (at % 6)) (row-found row at found ∙ is) in
+    not-row row at inside (all ∙ ap (λ b. is_expert (Some expert) && b) none ∙ never (is_expert (Some expert)))
+  where
+    never : (b : Bool) → (b && false) ≡ false
+    never true = refl
+    never false = refl
+
+pub differs-more : (row : List (Option ℕ)) (at expert start : ℕ) {one : Option ℕ} → start ≤ at
+    → get_elem? row at ≡ Some one → is_same expert one ≡ false → differs row expert start (at - start) ≡ true
+    → differs row expert start (at + 1 - start) ≡ true
+differs-more row at expert start late found other all =
+    let place : start + (at - start) ≡ at = omega only late in
+    let test : is_same expert (get_or row (start + (at - start)) None) ≡ false =
+        ap (λ n. is_same expert (get_or row n None)) place ∙ ap (is_same expert) (row-found row at found) ∙ other in
+    let more : suc (at - start) ≡ at + 1 - start = omega only late in
+    subst (λ n. differs row expert start n ≡ true) more (grind only (all, test))
+
+pub right-next : (row : List (Option ℕ)) (at expert before : ℕ) {one : Option ℕ} → get_elem? row at ≡ Some one
+    → one ≡ Some expert → expert < 384 → before ≡ at → differs row expert (at / 6 * 6) (before - at / 6 * 6) ≡ true
+    → rows_right row at ≡ true → rows_right row (suc at) ≡ true
+right-next row at expert before found is few end other all =
+    let count : before - at / 6 * 6 ≡ at % 6 = omega only end in
+    let late : differs row expert (at / 6 * 6) (at % 6) ≡ true =
+        subst (λ n. differs row expert (at / 6 * 6) n ≡ true) count other in
+    let less : ltb expert 384 ≡ true = grind only few in
+    let fine : right_at row at ≡ (ltb expert 384 && differs row expert (at / 6 * 6) (at % 6)) =
+        ap (λ o. is_expert o && differs row (number o) (at / 6 * 6) (at % 6)) (row-found row at found ∙ is) in
+    let both : right_at row at ≡ true = fine ∙ grind only (less, late) in
+    grind only (all, both)
+
+-- ## Rows that go to an expert
+
+pub goes-more : (routes : Routes) (place wanted count more : ℕ) → goes routes place wanted count ≡ true
+    → goes routes place wanted (count + more) ≡ true
+goes-more routes place wanted count zero is = grind only is
+goes-more routes place wanted count (suc more) is = grind only (goes-more routes place wanted count more is)
+
+pub goes-all : (routes : Routes) (place wanted at : ℕ) → at < 24 → expert routes place at ≡ wanted
+    → goes routes place wanted 24 ≡ true
+goes-all routes place wanted at inside is =
+    let end : suc at + (23 - at) ≡ 24 = omega only inside in
+    let one : eqb (expert routes place at) wanted ≡ true = grind only is in
+    let here : goes routes place wanted (suc at) ≡ true =
+        ap (λ b. goes routes place wanted at || b) one ∙ any (goes routes place wanted at) in
+    subst (λ n. goes routes place wanted n ≡ true) end (goes-more routes place wanted (suc at) (23 - at) here)
+  where
+    any : (b : Bool) → (b || true) ≡ true
+    any true = refl
+    any false = refl
+
+pub used-both : (routes : Routes) (rows more : List (Option ℕ)) (wanted : ℕ)
+    → used routes (rows ++ more) wanted ≡ (used routes rows wanted || used routes more wanted)
+used-both routes [] more wanted = refl
+used-both routes (None ∷ rows) more wanted = used-both routes rows more wanted
+used-both routes (Some place ∷ rows) more wanted =
+    either (goes routes place wanted 24) (used-both routes rows more wanted)
+  where
+    either : (a : Bool) {b c d : Bool} → b ≡ (c || d) → (a || b) ≡ ((a || c) || d)
+    either true _ = refl
+    either false is = is
+
+pub place-at : (rows : List (Option ℕ)) (at : ℕ) {place : ℕ} → Places rows → get_elem? rows at ≡ Some (Some place)
+    → place < 64
+place-at [] _ _ never = absurd (grind only never)
+place-at (None ∷ _) zero _ never = absurd (grind only never)
+place-at (Some _ ∷ _) zero all found = grind only (all.0, found)
+place-at (None ∷ rows) (suc at) all found = place-at rows at all found
+place-at (Some _ ∷ rows) (suc at) all found = place-at rows at all.1 found
+
+-- ## Marks
+
+-- One more expert is marked.
+pub marked : (marks : List Bool) (expert wanted : ℕ) (gone before : Bool) → expert < length marks
+    → get_or marks wanted false ≡ (gone || before)
+    → get_or (set marks expert true) wanted false ≡ ((gone || eqb expert wanted) || before)
+marked marks expert wanted gone before inside is = elim (true_or_not (eqb expert wanted)) [
+  | inl same ↦
+      let on : expert ≡ wanted = grind only same in
+      let now : get_or (set marks expert true) wanted false ≡ true =
+          subst (λ n. get_or (set marks expert true) n false ≡ true) on (mark-same marks expert inside) in
+      now ∙ sym (ap (λ b. (gone || b) || before) same ∙ all gone)
+  | inr differ ↦
+      mark-other marks expert wanted differ ∙ is ∙ sym (ap (λ b. (gone || b) || before) differ ∙ none gone)
+]
+  where
+    all : (b : Bool) → ((b || true) || before) ≡ true
+    all true = refl
+    all false = refl
+    none : (b : Bool) → ((b || false) || before) ≡ (b || before)
+    none true = refl
+    none false = refl
+
+-- An expert counts if it has no mark, and no row beside goes to it.
+pub counted : (mark beside : Bool) (old new : ℕ) {all : Bool} → all ≡ (beside || mark)
+    → ((mark ≡ false) × (beside ≡ false) × (new ≡ old + 1)) ⊎ (((mark ≡ true) ⊎ (beside ≡ true)) × (new ≡ old))
+    → new ≡ old + cond all 0 1
+counted mark beside old new is way = elim way [
+  | inl by ↦ grind only (is, by)
+  | inr by ↦ elim by.0 [
+      | inl one ↦ grind only (is, one, by.1)
+      | inr one ↦ grind only (is, one, by.1)
+    ]
+]

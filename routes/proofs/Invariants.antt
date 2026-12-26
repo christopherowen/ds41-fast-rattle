@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.routes.crate.given as given
+use Rattle.routes.specs as specs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_or, length, replicate, set
+from std.Bool use false, true, ◌||◌
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Routes-new {𝓁} : given.impl-Routes-new-given {𝓁, _}
+impl-Routes-new = record {
+  loop-tokens = λ now. (length now.tokens ≤ 64) × (now.tokens ≡ replicate (length now.tokens) 4294967295);
+  loop-tokens-measure = λ now. 64 - length now.tokens;
+  loop-experts = λ now. (length now.experts ≤ 1536) × (now.experts ≡ replicate (length now.experts) 0);
+  loop-experts-measure = λ now. 1536 - length now.experts;
+}
+
+abbrev pub is_row {𝓁} : given.is_row-given {𝓁, _}
+is_row = record {
+  loop-at = λ now. (now.at ≤ 24) × (specs.rows_right now.experts.now now.at ≡ true);
+  loop-at-measure = λ now. 24 - now.at;
+  loop-before = λ now.
+      (now.at / 6 * 6 ≤ now.before) × (now.before ≤ now.at)
+        × (specs.differs now.experts.now now.expert (now.at / 6 * 6) (now.before - now.at / 6 * 6) ≡ true);
+  loop-before-measure = λ now. now.at - now.before;
+}
+
+abbrev pub impl-Routes-learn {𝓁} : given.impl-Routes-learn-given {𝓁, _}
+impl-Routes-learn = record {
+  loop-at = λ now.
+      let old = now.args.self.old in
+      (now.at ≤ 24) × (now.place ≡ now.token % 64)
+        × (now.self.old.tokens ≡ set old.tokens now.place now.token)
+        × (now.self.old.experts ≡ specs.put_row old.experts now.place now.experts.now now.at)
+        × specs.Below 1536 now.self.old.experts × (length now.self.old.experts ≡ 1536);
+  loop-at-measure = λ now. 24 - now.at;
+}
+
+abbrev pub impl-Union-new {𝓁} : given.impl-Union-new-given {𝓁, _}
+impl-Union-new = record {
+  loop-marks = λ now. (length now.marks ≤ 1536) × (now.marks ≡ replicate (length now.marks) false);
+  loop-marks-measure = λ now. 1536 - length now.marks;
+}
+
+abbrev pub impl-Union-fresh {𝓁} : given.impl-Union-fresh-given {𝓁, _}
+impl-Union-fresh = record {
+  loop-at = λ now.
+      (now.at ≤ 24) × (now.found ≤ now.at)
+        × ((rows : _) → specs.Marks now.self.now now.routes.now rows
+            → now.found ≡ specs.new_to now.routes.now (now.beside.now ++ rows) now.place now.at);
+  loop-at-measure = λ now. 24 - now.at;
+}
+
+abbrev pub impl-Union-add {𝓁} : given.impl-Union-add-given {𝓁, _}
+impl-Union-add = record {
+  loop-at = λ now.
+      (now.at ≤ 24) × (length now.self.old.marks ≡ 1536)
+        × ((wanted : ℕ) → wanted < 1536
+            → get_or now.self.old.marks wanted false
+              ≡ (specs.goes now.routes.now now.place wanted now.at || get_or now.args.self.old.marks wanted false));
+  loop-at-measure = λ now. 24 - now.at;
+}
+
+abbrev pub among {𝓁} : given.among-given {𝓁, _}
+among = record {
+  loop-row = λ now.
+      (now.row ≤ length now.rows.now)
+        × (specs.used now.routes.now now.rows.now now.expert
+            ≡ specs.used now.routes.now (drop now.row now.rows.now) now.expert);
+  loop-row-measure = λ now. length now.rows - now.row;
+  loop-at = λ now. (now.at ≤ 24) × (specs.goes now.routes.now now.place now.expert now.at ≡ false);
+  loop-at-measure = λ now. 24 - now.at;
+}

@@ -1,0 +1,309 @@
+-- What the numbers of `branch` say about the tokens of the drafter.
+from RattleGenerated.Prelude use ThisTarget
+mod Sides ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.branch.specs use
+    Branch_fits, are_same, both_of, firsts_to, is_other, nothing, other, read_drafts, second_of, seconds_to,
+    shared_out, third_of, thirds_to
+from Rattle.branch.types use Branch, Drafted
+from Rattle.limbs.specs use
+    Behind, Is_other, No_after, Same_drafts, Side_fits, side_of, side_with, token_of
+from Rattle.limbs.types use Side
+from Rattle.misses.types use Guess
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use lesser
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- ## Lists
+
+long-more : (list : List ℕ) (last : ℕ) → length (list ++ (last ∷ [])) ≡ suc (length list)
+long-more [] _ = refl
+long-more (_ ∷ rest) last = ap suc (long-more rest last)
+
+or-front : (list : List ℕ) (last at : ℕ) → at < length list → get_or (list ++ (last ∷ [])) at 0 ≡ get_or list at 0
+or-front [] _ _ never = absurd (omega only never)
+or-front (_ ∷ _) _ zero _ = refl
+or-front (_ ∷ rest) last (suc at) inside = or-front rest last at (omega only inside)
+
+or-last : (list : List ℕ) (last at : ℕ) → at ≡ length list → get_or (list ++ (last ∷ [])) at 0 ≡ last
+or-last [] _ zero _ = refl
+or-last [] _ (suc _) never = absurd (omega only never)
+or-last (_ ∷ _) _ zero never = absurd (omega only never)
+or-last (_ ∷ rest) last (suc at) is = or-last rest last at (omega only is)
+
+or-past : (list : List ℕ) (at : ℕ) → length list ≤ at → get_or list at 0 ≡ 0
+or-past [] _ _ = refl
+or-past (_ ∷ _) zero never = absurd (omega only never)
+or-past (_ ∷ rest) (suc at) few = or-past rest at (omega only few)
+
+pub take-few : (count : ℕ) (list : List ℕ) → length (take count list) ≤ count
+take-few zero [] = omega only
+take-few zero (_ ∷ _) = omega only
+take-few (suc _) [] = omega only
+take-few (suc count) (_ ∷ rest) = let one = take-few count rest in omega only one
+
+abbrev no-tokens : List ℕ
+no-tokens = []
+
+take-shorter : (count : ℕ) (list : List ℕ) → length (take count list) ≤ length list
+take-shorter zero [] = omega only
+take-shorter zero (_ ∷ _) = omega only
+take-shorter (suc _) [] = omega only
+take-shorter (suc count) (_ ∷ rest) = let one = take-shorter count rest in omega only one
+
+pub take-none : (count : ℕ) → take count no-tokens ≡ no-tokens
+take-none zero = refl
+take-none (suc _) = refl
+
+pub take-zero : (list : List ℕ) → take 0 list ≡ []
+take-zero [] = refl
+take-zero (_ ∷ _) = refl
+
+pub take-again : (count : ℕ) (list : List ℕ) → take count list ≡ take (length (take count list)) list
+take-again zero [] = refl
+take-again zero (_ ∷ _) = refl
+take-again (suc _) [] = refl
+take-again (suc count) (one ∷ rest) = ap (λ l. one ∷ l) (take-again count rest)
+
+pub take-within : (few count : ℕ) (list : List ℕ) → few ≤ count → take few (take count list) ≡ take few list
+take-within zero count list _ = take-zero (take count list) ∙ sym (take-zero list)
+take-within (suc _) zero _ never = absurd (omega only never)
+take-within (suc _) (suc _) [] _ = refl
+take-within (suc few) (suc count) (one ∷ rest) less =
+    ap (λ l. one ∷ l) (take-within few count rest (omega only less))
+
+pub guess-found : (guesses : List Guess) (at : ℕ) {one : Guess} → get_elem? guesses at ≡ Some one
+    → get_or guesses at nothing ≡ one
+guess-found [] _ never = absurd (grind only never)
+guess-found (_ ∷ _) zero found = grind only found
+guess-found (_ ∷ rest) (suc at) found = guess-found rest at found
+
+pub guess-past : (guesses : List Guess) (at : ℕ) → length guesses ≤ at → get_or guesses at nothing ≡ nothing
+guess-past [] _ _ = refl
+guess-past (_ ∷ _) zero never = absurd (omega only never)
+guess-past (_ ∷ rest) (suc at) few = guess-past rest at (omega only few)
+
+pub number-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+number-found [] _ never = absurd (grind only never)
+number-found (_ ∷ _) zero found = grind only found
+number-found (_ ∷ rest) (suc at) found = number-found rest at found
+
+pub no-token : (third : Bool) → token_of nothing third ≡ None
+no-token true = refl
+no-token false = refl
+
+abbrev or_that : {A : Type 0} → A → Option A → A
+or_that other None = other
+or_that _ (Some one) = one
+
+pub same-some : {A : Type 0} (one two : A) → Some one ≡ Some two → one ≡ two
+same-some {A = A} one two same = ap (λ (o : Option A). or_that one o) same
+
+-- ## What `Drafted` has of the guesses
+
+seconds-long : (guesses : List Guess) (count : ℕ) → length (seconds_to guesses count) ≡ count
+seconds-long guesses zero = refl
+seconds-long guesses (suc count) =
+    let guess = get_or guesses count nothing in
+    long-more (seconds_to guesses count) (shared_out (second_of guess) (both_of guess) (1073741824 - guess.one))
+      ∙ ap suc (seconds-long guesses count)
+
+thirds-long : (guesses : List Guess) (count : ℕ) → length (thirds_to guesses count) ≡ count
+thirds-long guesses zero = refl
+thirds-long guesses (suc count) =
+    let guess = get_or guesses count nothing in
+    long-more (thirds_to guesses count) (shared_out (third_of guess) (both_of guess) (1073741824 - guess.one))
+      ∙ ap suc (thirds-long guesses count)
+
+pub firsts-long : (guesses : List Guess) (count : ℕ) → length (firsts_to guesses count) ≡ count
+firsts-long guesses zero = refl
+firsts-long guesses (suc count) =
+    long-more (firsts_to guesses count) (get_or guesses count nothing).one ∙ ap suc (firsts-long guesses count)
+
+none-of : (rest sum : ℕ) → 0 * rest / sum ≡ 0
+none-of rest sum = grind only
+
+shared-some : (part sum rest : ℕ) → 0 < shared_out part sum rest → 0 < part
+shared-some (suc _) _ _ _ = omega only
+shared-some zero sum rest some = elim (true_or_not (ltb rest sum)) [
+  | inl is ↦
+      let now : 0 < 0 * rest / sum = subst (λ (b : Bool). 0 < cond b (0 * rest / sum) 0) is some in
+      absurd (omega only (now, none-of rest sum))
+  | inr isnt ↦ absurd (omega only (subst (λ (b : Bool). 0 < cond b (0 * rest / sum) 0) isnt some))
+]
+
+-- The last of these, or an earlier one, or none.
+at-count : (list : List ℕ) (last count at : ℕ) → length list ≡ count → 0 < get_or (list ++ (last ∷ [])) at 0
+    → (0 < get_or list at 0) ⊎ ((at ≡ count) × (0 < last))
+at-count list last count at long some = elim (true_or_not (ltb at count)) [
+  | inl is ↦
+      let inside : at < length list = grind only (is, long) in
+      inl (subst (λ n. 0 < n) (or-front list last at inside) some)
+  | inr isnt ↦ elim (true_or_not (eqb at count)) [
+      | inl same ↦
+          let is : at ≡ count = grind only same in
+          inr (is, subst (λ n. 0 < n) (or-last list last at (is ∙ sym long)) some)
+      | inr other ↦
+          let past : length (list ++ (last ∷ [])) ≤ at = grind only (isnt, other, long, long-more list last) in
+          absurd (omega only (subst (λ n. 0 < n) (or-past (list ++ (last ∷ [])) at past) some))
+    ]
+]
+
+second-some : (guesses : List Guess) (count at : ℕ) → 0 < get_or (seconds_to guesses count) at 0
+    → 0 < second_of (get_or guesses at nothing)
+second-some guesses zero at never = absurd (omega only never)
+second-some guesses (suc count) at some =
+    let guess = get_or guesses count nothing in
+    let last = shared_out (second_of guess) (both_of guess) (1073741824 - guess.one) in
+    elim (at-count (seconds_to guesses count) last count at (seconds-long guesses count) some) [
+      | inl before ↦ second-some guesses count at before
+      | inr here ↦
+          subst (λ n. 0 < second_of (get_or guesses n nothing)) (sym here.0)
+            (shared-some (second_of guess) (both_of guess) (1073741824 - guess.one) here.1)
+    ]
+
+third-some : (guesses : List Guess) (count at : ℕ) → 0 < get_or (thirds_to guesses count) at 0
+    → 0 < third_of (get_or guesses at nothing)
+third-some guesses zero at never = absurd (omega only never)
+third-some guesses (suc count) at some =
+    let guess = get_or guesses count nothing in
+    let last = shared_out (third_of guess) (both_of guess) (1073741824 - guess.one) in
+    elim (at-count (thirds_to guesses count) last count at (thirds-long guesses count) some) [
+      | inl before ↦ third-some guesses count at before
+      | inr here ↦
+          subst (λ n. 0 < third_of (get_or guesses n nothing)) (sym here.0)
+            (shared-some (third_of guess) (both_of guess) (1073741824 - guess.one) here.1)
+    ]
+
+is-other : (there : Option ℕ) (token chance : ℕ) (more : Bool) → 0 < cond (is_other there token && more) chance 0
+    → Is_other there token
+is-other None _ _ _ never = absurd (omega only never)
+is-other (Some there) token chance more some = elim (true_or_not (eqb there token)) [
+  | inl same ↦
+      let never : 0 < 0 = subst (λ (b : Bool). 0 < cond (not b && more) chance 0) same some in
+      absurd (omega only never)
+  | inr other ↦ grind only other
+]
+
+and-true : (b : Bool) → b ≡ (b && true)
+and-true true = refl
+and-true false = refl
+
+token-other : (guess : Guess) (third : Bool) → 0 < cond third (third_of guess) (second_of guess)
+    → Is_other (token_of guess third) guess.token
+token-other guess true some =
+    is-other guess.third guess.token guess.three (not (are_same guess.third guess.second)) some
+token-other guess false some =
+    is-other guess.second guess.token guess.two true
+      (subst (λ (b : Bool). 0 < cond b guess.two 0) (and-true (is_other guess.second guess.token)) some)
+
+other-some : (last : ℕ) (guesses : List Guess) (kept : ℕ) (routes : Routes) (at : ℕ) (third : Bool)
+    → 0 < other (read_drafts last guesses kept routes) at third
+    → 0 < cond third (third_of (get_or guesses at nothing)) (second_of (get_or guesses at nothing))
+other-some _ guesses kept _ at true some = third-some guesses (lesser kept (length guesses)) at some
+other-some _ guesses kept _ at false some = second-some guesses (lesser kept (length guesses)) at some
+
+pub lesser-few : (a b : ℕ) → (lesser a b ≤ a) × (lesser a b ≤ b)
+lesser-few a b = (grind only, grind only)
+
+pub same-drafts : (last : ℕ) (guesses : List Guess) (kept : ℕ) (routes : Routes)
+    → Same_drafts guesses (read_drafts last guesses kept routes)
+same-drafts last guesses kept routes =
+    let count = lesser kept (length guesses) in
+    (omega only (firsts-long guesses count, (lesser-few kept (length guesses)).1),
+      λ at third some.
+        token-other (get_or guesses at nothing) third (other-some last guesses kept routes at third some))
+
+pub kept-few : (last : ℕ) (guesses : List Guess) (kept : ℕ) (routes : Routes)
+    → length (read_drafts last guesses kept routes).first ≤ kept
+kept-few last guesses kept routes =
+    omega only (firsts-long guesses (lesser kept (length guesses)), (lesser-few kept (length guesses)).0)
+
+-- ## The tokens of a branch
+
+abbrev pub Only_free : (free : Bool) → Option Branch → Type 0
+Only_free free None = ⊤
+Only_free free (Some _) = free ≡ true
+
+with-token : (guesses : List Guess) (free : Bool) (count before : ℕ) (after : List ℕ) (third : Bool) (there : Option ℕ)
+    → free ≡ true → before < count → count + length after ≤ 6 → length after ≤ 2
+    → token_of (get_or guesses before nothing) third ≡ there → Is_other there (get_or guesses before nothing).token
+    → Side_fits guesses free count (side_with before after there)
+with-token _ _ _ _ _ _ None _ _ _ _ _ never = absurd never
+with-token _ _ _ _ _ true (Some _) is inside rows few same another = (is, inside, rows, few, inr same, another)
+with-token _ _ _ _ _ false (Some _) is inside rows few same another = (is, inside, rows, few, inl same, another)
+
+pub side-fits : (guesses : List Guess) (drafted : Drafted) (free : Bool) (depth : ℕ) (tokens : List ℕ)
+    (branch : Option Branch) → Same_drafts guesses drafted → Only_free free branch → Branch_fits drafted depth branch
+    → Side_fits guesses free depth (side_of guesses tokens branch)
+side-fits _ _ _ _ _ None _ _ _ = _
+side-fits guesses drafted free depth tokens (Some branch) same is fits =
+    let few = take-few branch.after tokens in
+    with-token guesses free depth branch.before (take branch.after tokens) branch.third
+      (token_of (get_or guesses branch.before nothing) branch.third) is fits.0 (omega only (few, fits.1))
+      (omega only (few, fits.2)) refl (same.1 branch.before branch.third fits.3)
+
+none-behind : (before own : ℕ) (second there : Option ℕ) (tokens after : List ℕ) → after ≡ []
+    → Behind before second tokens (side_with own after there)
+none-behind _ _ _ None _ _ _ = _
+none-behind _ _ _ (Some _) _ _ is = inl is
+
+pub behind-none : (guesses : List Guess) (before : ℕ) (second : Option ℕ) (tokens : List ℕ) (branch : Option Branch)
+    → Behind before second tokens (side_of guesses [] branch)
+behind-none _ _ _ _ None = _
+behind-none guesses before second tokens (Some branch) =
+    none-behind before branch.before second (token_of (get_or guesses branch.before nothing) branch.third) tokens
+      (take branch.after []) (take-none branch.after)
+
+-- A branch with more tokens has the second token of that place.
+abbrev pub Asked_there : (before : ℕ) → Option Branch → Type 0
+Asked_there before None = ⊤
+Asked_there before (Some branch) = (branch.after ≡ 0) ⊎ ((branch.before ≡ before) × (branch.third ≡ false))
+
+some-behind : (before own : ℕ) (second there : Option ℕ) (count : ℕ) (tokens : List ℕ) → own ≡ before
+    → second ≡ there → Behind before second tokens (side_with own (take count tokens) there)
+some-behind _ _ _ None _ _ _ _ = _
+some-behind _ _ _ (Some _) count tokens same is = inr (same, is, take-again count tokens)
+
+-- What stands behind the first `count` of these tokens stands behind all of them.
+pub behind-more : (before : ℕ) (second : Option ℕ) (count : ℕ) (tokens : List ℕ) (side : Option Side)
+    → Behind before second (take count tokens) side → Behind before second tokens side
+behind-more _ _ _ _ None _ = _
+behind-more before second count tokens (Some side) way = elim way [
+  | inl none ↦ inl none
+  | inr there ↦
+      let after = side.after in
+      let few : length after ≤ count =
+          let one = ap length there.2 in
+          let two = take-few (length after) (take count tokens) in
+          let three = take-shorter (length after) (take count tokens) in
+          omega only (one, two, three, take-few count tokens) in
+      inr (there.0, there.1, there.2 ∙ take-within (length after) count tokens few)
+]
+
+pub behind-asked : (guesses : List Guess) (before : ℕ) (tokens : List ℕ) (branch : Option Branch)
+    → Asked_there before branch
+    → Behind before (get_or guesses before nothing).second tokens (side_of guesses tokens branch)
+behind-asked _ _ _ None _ = _
+behind-asked guesses before tokens (Some branch) way =
+    let second = (get_or guesses before nothing).second in
+    let there = token_of (get_or guesses branch.before nothing) branch.third in
+    elim way [
+      | inl none ↦
+          none-behind before branch.before second there tokens (take branch.after tokens)
+            (ap (λ n. take n tokens) none ∙ take-zero tokens)
+      | inr here ↦
+          some-behind before branch.before second there branch.after tokens here.0
+            (ap (λ n. (get_or guesses n nothing).second) (sym here.0)
+              ∙ ap (token_of (get_or guesses branch.before nothing)) (sym here.1))
+    ]
