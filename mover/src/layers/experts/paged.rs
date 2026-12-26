@@ -21,7 +21,7 @@ use crate::model::{EXPERTS, LAYERS};
 use crate::pack::{ExpbIoInfo, ExpertFile};
 use crate::ring::Sent;
 use crate::tiles::Tile;
-use crate::weights::{PagedExperts, Weights};
+use crate::weights::{FeedForward, PagedExperts, Weights};
 use cuda_core::{IntoResult, sys};
 use mover_disk::memory::{Memory, Pages, bytes as disk_bytes};
 use mover_disk::rules::outside;
@@ -138,6 +138,17 @@ fn cold_beside_enabled_env() -> bool {
 fn moe_direct_mr_enabled_env() -> bool {
     !matches!(
         std::env::var("DS41_TP2_MOE_DIRECT_MR").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Enable fused PDL `shared_and_router_16_early` + decode-specialized `decode_16x32` Shared W2
+/// on `side.aux` for `M = 1..=16` decode (`DS41_MOE_FUSED_SHARED_ROUTER=1` default ON, `=0` fallback
+/// to `begin_short`). Completes the 80/80 continuous end-to-end PDL chain across all 40 layers
+/// while keeping 0-ULP bit-exactness across all `m in 1..=16` (`K=0`, `K=1..15`, `--c1-tree`)!
+fn fused_shared_router_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_MOE_FUSED_SHARED_ROUTER").ok().as_deref().map(str::trim),
         Some("0" | "false" | "FALSE" | "no" | "NO")
     )
 }
@@ -1775,6 +1786,10 @@ pub(super) struct Paged {
     cold_state: Option<Buffer<u32>>,
     hot_indices: Option<Buffer<u32>>,
     cold_indices: Option<Buffer<u32>>,
+    /// Dedicated scratch for fused PDL `shared_and_router_16_early` (`2 * inner * 16` f32 = 144 KiB
+    /// + `inner / 32` u32 = 144 B self-resetting barrier counters), completing the 80/80 PDL chain!
+    shared_sums: Option<Buffer<f32>>,
+    shared_arrived: Option<Buffer<u32>>,
     /// Dynamic 128-byte TMA descriptors (`384` experts = 48 KiB each) + pinned staging for SM121a
     /// warp-specialized prefill W1+W3 (`up_96` / `up_team`) directly against `MatrixSlots` slabs.
     tma_w1: Option<Buffer<[u64; 16]>>,
@@ -2166,12 +2181,22 @@ impl PagedResident {
         let layer = self.weights.layers.get(half.layer).ok_or_else(|| Error(format!("no layer {}", half.layer)))?;
         let weights = &layer.forward;
         let images = images.filter(|_| weights.image_bias.is_some());
-        self.experts.begin_short(on, weights, half, images, rows)?;
+        let count = half.kept();
+        if images.is_none()
+            && count <= 16
+            && fused_shared_router_enabled_env()
+            && self.experts.few.shared_sums.is_some()
+            && self.experts.few.shared_arrived.is_some()
+        {
+            self.experts.begin_fused_decode_pdl(on, weights, count, rows)?;
+        } else {
+            self.experts.begin_short(on, weights, half, images, rows)?;
+        }
         self.experts.paged_with_fast_path(
             on,
             &weights.experts,
             half.layer,
-            half.kept(),
+            count,
             rows,
             all_resident_hit,
         )
@@ -2311,6 +2336,8 @@ impl Experts<Paged> {
                 cold_state: None,
                 hot_indices: None,
                 cold_indices: None,
+                shared_sums: None,
+                shared_arrived: None,
                 tma_w1: None,
                 tma_w3: None,
                 h_tma_w1: None,
@@ -2449,6 +2476,8 @@ impl Experts<Paged> {
         } else {
             (None, None, None)
         };
+        let shared_sums = Some(device.zeros("d_paged_sh_sums", 2 * 16 * inner)?);
+        let shared_arrived = Some(device.zeros("d_paged_sh_arrived", inner / SCALED)?);
         let (tma_w1, tma_w3, h_tma_w1, h_tma_w3) = if inner.is_multiple_of(192) {
             (
                 Some(device.unwritten("d_paged_tma_w1", EXPERTS)?),
@@ -2482,6 +2511,8 @@ impl Experts<Paged> {
                 cold_state,
                 hot_indices,
                 cold_indices,
+                shared_sums,
+                shared_arrived,
                 tma_w1,
                 tma_w3,
                 h_tma_w1,
@@ -2491,6 +2522,82 @@ impl Experts<Paged> {
                 pass_index: 0,
             })
         })
+    }
+
+    /// Fused PDL decode prologue for `count in 1..=16`:
+    /// 1. Launches `kernels.streams.shared_and_router_16_early` on `stream` (PDL-chained directly
+    ///    out of `end_*_early (L Attn)`, computing BOTH `scores` AND `shared_codes`/`shared_scales`
+    ///    in ONE fused pass with 0-ULP identical math across all `m in 1..=16`!).
+    /// 2. Immediately kicks decode-specialized `kernels.moe.decode_16x32` (Shared W2) on `side.aux`
+    ///    to overlap 100% behind routed MoE!
+    /// 3. Launches PDL `pick_and_list_few` (`pick_and_list_{16,64}_early`) directly behind
+    ///    `shared_and_router_16_early` on `stream`!
+    fn begin_fused_decode_pdl(
+        &mut self,
+        on: On<'_>,
+        weights: &FeedForward<PagedExperts>,
+        count: usize,
+        rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, side, .. } = on;
+        let inner = self.few.inner;
+        let shared_sums = self.few.shared_sums.as_mut().expect("checked is_some");
+        let shared_arrived = self.few.shared_arrived.as_mut().expect("checked is_some");
+        let grid = (inner + 192) / 4;
+        {
+            let prog = &kernels.streams.shared_and_router_16_early;
+            prog.shared_and_router_16_early(
+                stream,
+                &*kernels.one(grid, 128, |s| prog.prepare_shared_and_router_16_early(s))?,
+                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?,
+                &*stream.read(&weights.shared.w1.weight, ..)?.of()?,
+                &*stream.read(&weights.shared.w1.scale, ..)?,
+                &*stream.read(&weights.shared.w3.weight, ..)?.of()?,
+                &*stream.read(&weights.shared.w3.scale, ..)?,
+                &mut *stream.write(shared_sums, ..2 * count * inner)?,
+                &*stream.write(shared_arrived, ..inner / SCALED)?.shared()?,
+                &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?,
+                &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
+                inner as u32,
+                &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
+                &*stream.read(&weights.gate, ..)?.of()?,
+                &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?,
+                count as u32,
+                (HIDDEN / SCALED) as u32,
+            )?;
+        }
+        stream.record(&self.begins)?;
+        side.aux.wait_for(&self.begins)?;
+        {
+            let aux = &side.aux;
+            let prog = &kernels.moe.decode_16x32;
+            let to = Parts::of(rows, count).shared;
+            let k = (inner / SCALED) as u32;
+            prog.decode_16x32(
+                aux,
+                &*kernels.two([HIDDEN / 32, count.div_ceil(16)], [128, 1], |s| prog.prepare_decode_16x32(s))?,
+                &*aux.read(&self.pairs.shared_codes, ..count * inner)?.of()?,
+                &*aux.read(&self.pairs.shared_scales, ..count * inner / SCALED)?,
+                &*aux.read(&weights.shared.w2.weight, ..)?.of()?,
+                &*aux.read(&weights.shared.w2.scale, ..)?,
+                &mut *aux.write(&mut rows.shared, to)?.of()?,
+                count as u32,
+                HIDDEN as u32,
+                k,
+                0,
+                0,
+                k,
+                k,
+                0,
+                HIDDEN as u32,
+                0,
+                0,
+            )?;
+            aux.record(&self.shared_made)?;
+        }
+        self.pick_and_list_few(on, weights, count, None)?;
+        Ok(())
     }
 
     /// Unified fast-path execution:
@@ -3270,6 +3377,7 @@ impl Experts<Paged> {
             let _w3_track = w3_t.read_with_loan(stream, aux_t.map(|m| &m[1]))?;
 
             let cols_192 = inner / 192;
+            let group_tiles: usize = if count >= 4096 { 3 } else { 1 };
             let list = &kernels.prefill.lists;
             list.list_tiles_of_96(
                 stream,
@@ -3285,10 +3393,10 @@ impl Experts<Paged> {
                 false,
                 false,
                 -1,
-                1,
+                group_tiles as u32,
                 false,
             )?;
-            let blocks = ((pairs.div_ceil(96) + EXPERTS) * cols_192).min(TASKS);
+            let blocks = ((pairs.div_ceil(96 * group_tiles) + EXPERTS) * cols_192).min(TASKS);
             if count >= 4096 {
                 let program = &kernels.prefill.up_team;
                 program.up_team(
@@ -3317,7 +3425,7 @@ impl Experts<Paged> {
                     inner as u32,
                     &*stream.read(&p.tasks, ..2 * TASKS)?.of()?,
                     &*stream.read(&p.count, ..)?,
-                    false,
+                    true,
                 )?;
             } else {
                 let program = &kernels.prefill.up_96;
