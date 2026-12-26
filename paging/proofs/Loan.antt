@@ -270,3 +270,14 @@ pub tp2-wave-page-unique : (a b i j : ℕ)
     → (a ≡ b) × (i ≡ j) × (a * 720 + i < 28800)
 tp2-wave-page-unique a b i j ha hb hi hj eq =
     (omega only (hi, hj, eq), omega only (hi, hj, eq), omega only (ha, hi))
+
+-- At the start of a residual pass there is room in at least one of
+-- the 40 layers. Each allocation preserves the budget and decreases left.
+pub tp2-cap-room : (used left total : ℕ)
+    → used + left ≡ total → total ≤ 15360 → 0 < left → used < 40 * 384
+tp2-cap-room used left total hs ht hl = omega only (hs, ht, hl)
+
+pub tp2-cap-advance : (used left total : ℕ)
+    → used + left ≡ total → 0 < left
+    → ((used + 1) + (left - 1) ≡ total) × (left - 1 < left)
+tp2-cap-advance used left total hs hl = (omega only (hs, hl), omega only hl)

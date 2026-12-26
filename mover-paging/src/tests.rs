@@ -161,6 +161,39 @@ fn pure_integer_log2_q10_matches_ieee754_formula_over_entire_range() {
 }
 
 #[test]
+fn residual_capacity_revisits_layers_with_room_in_priority_order() {
+    for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
+        let weights = cap_profile_weights_ppm(profile);
+        let mut order: [usize; LAYERS] = std::array::from_fn(|i| i);
+        order.sort_by_key(|&l| (std::cmp::Reverse(weights[l]), l));
+        // Check every automatic TP2 total, including 11,199 (the first
+        // routed failure with a single traversal) and all but one slot.
+        for avg in WorldSize::Two.min_layer_cap()..MAX_LAYER_CAP {
+            let base = avg * LAYERS as u32;
+            let mut wanted = compute_nonuniform_layer_caps(base, &weights, 192).unwrap();
+            let mut priority = order.iter().copied().cycle();
+            for total in base..base + LAYERS as u32 {
+                let got = compute_layer_caps_for_total_slots(total, &weights, 192).unwrap();
+                assert_eq!(got, wanted, "{profile:?} total={total}");
+                assert_eq!(got.iter().sum::<u32>(), total);
+                assert!(got.iter().all(|&c| (192..=MAX_LAYER_CAP).contains(&c)));
+                let next = priority
+                    .by_ref()
+                    .take(LAYERS)
+                    .find(|&l| wanted[l] < MAX_LAYER_CAP)
+                    .unwrap();
+                wanted[next] += 1;
+            }
+        }
+        assert_eq!(
+            compute_layer_caps_for_total_slots(MAX_TOTAL_SLOTS, &weights, 192).unwrap(),
+            [MAX_LAYER_CAP; LAYERS]
+        );
+        assert!(compute_layer_caps_for_total_slots(MAX_TOTAL_SLOTS + 1, &weights, 192).is_err());
+    }
+}
+
+#[test]
 fn budget_solver_and_fail_closed_oom_checks() {
     for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
         let w = cap_profile_weights_ppm(profile);

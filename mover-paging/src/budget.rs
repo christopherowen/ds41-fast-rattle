@@ -223,17 +223,20 @@ pub fn compute_layer_caps_for_total_slots(
 
     let mut order: [usize; LAYERS] = std::array::from_fn(|i| i);
     order.sort_by(|&a, &b| weights_ppm[b].cmp(&weights_ppm[a]).then_with(|| a.cmp(&b)));
-    for l in order {
-        if rem == 0 {
-            break;
+    // Saturation can leave fewer distinct layers than residual slots.
+    // Repeat the priority order as in v0.19.0. Each pass makes progress:
+    // sum(caps) + rem == total_slots <= MAX_TOTAL_SLOTS. At most 39
+    // increments remain, even if all but one layer are full.
+    while rem > 0 {
+        for &l in &order {
+            if caps[l] < MAX_LAYER_CAP {
+                caps[l] += 1;
+                rem -= 1;
+                if rem == 0 {
+                    break;
+                }
+            }
         }
-        if caps[l] < MAX_LAYER_CAP {
-            caps[l] += 1;
-            rem -= 1;
-        }
-    }
-    if rem != 0 {
-        return Err(Error(format!("remainder distribution left {rem} slots")));
     }
     Ok(caps)
 }
