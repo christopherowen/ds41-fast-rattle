@@ -61,6 +61,16 @@ class ColdReplay(unittest.TestCase):
             self.assertIn("held steps=1 observed=1 cold=1/0", out.getvalue())
             self.assertNotIn("earlier steps=", out.getvalue())
 
+    def test_prior_pairs_both_start_with_trained_order(self):
+        self.groups["b"] = [sample(4, 3, 1 << 383)]
+        self.args.compare_boot = "prior"
+        with redirect_stdout(StringIO()) as out:
+            compare(self.exe, self.args, self.groups, self.lengths)
+        self.assertIn("DS41_TP2_BOOT_PRIOR off/on", out.getvalue())
+        self.assertIn("held steps=1 observed=1 cold=0/0", out.getvalue())
+        with self.assertRaisesRegex(ValueError, "needs decode support"):
+            run(self.exe, self.args, b"", 1, False, prior=True)
+
     def test_distinct_policies_and_loans_under_pressure(self):
         rng = Random(11)
         def mask():

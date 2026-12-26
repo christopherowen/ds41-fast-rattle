@@ -490,6 +490,30 @@ impl OffloadState {
         self.ranked_boot = self.mode == ResidencyMode::Tp2Offload && ranked;
     }
 
+    /// Apply only after clamping. Ranks exchange the complete loaded ID
+    /// prefix in slot order, so neither the discarded suffix nor a local
+    /// capacity difference can change a future victim. A quadratic taper
+    /// gives the top slot 16 run credits, the median four and ranks
+    /// below the third quartile zero. The support clock halves these every 128 runs.
+    pub(super) fn seed_boot_support(&mut self) -> Result<bool> {
+        let Some(support) = &mut self.support else {
+            return Ok(false);
+        };
+        if !self.ranked_boot {
+            return Ok(false);
+        }
+        check!(support.runs == 0, "cannot seed support after decode has started");
+        for (layer, &cap) in self.base_caps.iter().enumerate() {
+            for slot in 0..cap as usize {
+                let eid = self.slot_owner[layer][slot]
+                    .ok_or_else(|| Error(format!("empty boot slot {slot} in layer {layer}")))?;
+                let n = EXPERTS - slot;
+                support.counts[layer][eid as usize] = (16 * n * n / (EXPERTS * EXPERTS)) as u8;
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn begin_support_pass(&mut self, prefill: bool) {
         if let Some(support) = &mut self.support {
             support.begin(prefill);
@@ -1537,6 +1561,40 @@ mod tests {
         assert_eq!(state.layer_misses[0], 1);
         assert_eq!(state.freq[0][321], 1);
         assert_eq!(state.freq[0][2], before_freq[2] + 1);
+    }
+
+    #[test]
+    fn ranked_support_uses_only_the_clamped_permutation_and_ages() {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [384; LAYERS], false, false).unwrap();
+        state.support = None;
+        assert!(!state.seed_boot_support().unwrap());
+        state.support = Some(Box::new(DecodeSupport::new()));
+        assert!(!state.seed_boot_support().unwrap());
+        state.set_ranked_boot(true);
+        assert!(state.seed_boot_support().is_err());
+        for layer in 0..LAYERS {
+            for slot in 0..384 {
+                state.record_gpu_loaded(layer, 383 - slot, slot as u16).unwrap();
+            }
+        }
+        let mut caps = [384; LAYERS];
+        caps[0] = 192;
+        state.lockstep_clamp_caps(&caps).unwrap();
+        let before = state.boot_bindings().unwrap();
+        assert!(state.seed_boot_support().unwrap());
+        assert_eq!(before, state.boot_bindings().unwrap());
+        let counts = &state.support.as_ref().unwrap().counts;
+        assert_eq!(counts[0][383], 16);
+        assert_eq!(counts[0][191], 0);
+        assert_eq!(counts[1][191], 4);
+        assert_eq!(counts[1][0], 0);
+        assert!(counts[1].windows(2).all(|p| p[0] <= p[1]));
+        for _ in 0..129 {
+            state.begin_support_pass(true);
+            state.begin_support_pass(false);
+        }
+        assert_eq!(state.support.as_ref().unwrap().counts[1][383], 8);
+        assert!(state.seed_boot_support().is_err());
     }
 
     #[test]

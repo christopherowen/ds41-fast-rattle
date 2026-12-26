@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if initial.len() > 1
         || initial
             .first()
-            .is_some_and(|s| !matches!(s.as_str(), "numeric" | "trained"))
+            .is_some_and(|s| !matches!(s.as_str(), "numeric" | "trained" | "prior"))
     {
         return Err("unknown boot policy".into());
     }
@@ -53,7 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = OffloadState::new(ResidencyMode::Tp2Offload, caps, true, true)?;
     let limit = offload::prefill_seed_max_env();
     let mut input = io::stdin().lock();
-    let boot = if initial.first().is_some_and(|s| s == "trained") {
+    let prior = initial.first().is_some_and(|s| s == "prior");
+    let boot = if prior || initial.first().is_some_and(|s| s == "trained") {
         let mut data = vec![0; model::boot::BYTES];
         input.read_exact(&mut data)?;
         Some(model::boot::BootOrder::parse(&data)?)
@@ -76,6 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.record_gpu_loaded(layer, eid, slot as u16)?;
         }
         state.mark_layer_materialized(layer)?;
+    }
+    if prior && !state.seed_boot_support()? {
+        return Err("expected ranked boot and enabled support".into());
     }
     loop {
         let mut bytes = [0; 4];

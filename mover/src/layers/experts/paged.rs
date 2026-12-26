@@ -4124,10 +4124,13 @@ impl PagedResident {
             .shared
             .as_ref()
             .ok_or_else(|| Error::new("missing offload state"))?;
-        let guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+        let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
         let (bindings, reordered) = guard.offload.boot_bindings()?;
         let promotion = guard.offload.promotion_policy(prefill_seed_enabled_env(), prefill_seed_max_env());
-        Ok((bindings, reordered, self.paging_policy(promotion)))
+        let prior = std::env::var("DS41_TP2_BOOT_PRIOR").as_deref() == Ok("1")
+            && std::env::var_os("DS41_TP2_BOOT_PROFILE").is_some()
+            && guard.offload.seed_boot_support()?;
+        Ok((bindings, reordered, self.paging_policy(promotion) | (u32::from(prior) << 14)))
     }
 
     pub(crate) fn staging_capacity(&self) -> usize {

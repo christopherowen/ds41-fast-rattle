@@ -9,6 +9,9 @@ index gaps, which can also indicate an unrecorded pass.
 Only expert permutations and aggregate counts go into the profile. Use
 DS41_TP2_BOOT_PROFILE=/path/to/file on both ranks. For repeatable measurements
 keep a separate control without the profile and compare all output IDs.
+With ranked boots and DS41_TP2_DECODE_SUPPORT=1, DS41_TP2_BOOT_PRIOR=1
+adds up to 16 initial run credits to loaded experts in rank order. Credits
+age with ordinary observations. Set these options on both ranks.
 """
 import argparse
 import os
