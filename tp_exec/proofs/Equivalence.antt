@@ -1014,3 +1014,19 @@ pub tp2-packet-partition : (half a b i j : ℕ)
       × ((half + b) * 333 + j < (2 * half) * 333)
 tp2-packet-partition half a b i j ha hb hi hj =
     (omega only (ha, hi), omega only (hb, hj))
+
+-- The hot W1/W3 path stages the original tokens once. A group selects
+-- one of six routes per input, including row zero for inactive lanes.
+pub tp2-strip-reuse-route : (tokens p n r : ℕ)
+    → tokens < 9 → p + n ≤ 6 * tokens → r < n
+    → (p + r < 6 * tokens) × (p + r < 96)
+tp2-strip-reuse-route tokens p n r ht hp hr =
+    (omega only (hp, hr), omega only (ht, hp, hr))
+
+-- Each quarter has 80 activation vectors and 10 scale words. The
+-- activation and scale lanes can select different physical token rows.
+pub tp2-strip-reuse-tile : (a s q v j : ℕ)
+    → a < 8 → s < 8 → q < 4 → v < 80 → j < 10
+    → (a * 320 + q * 80 + v < 2560) × (s * 40 + q * 10 + j < 320)
+tp2-strip-reuse-tile a s q v j ha hs hq hv hj =
+    (omega only (ha, hq, hv), omega only (hs, hq, hj))

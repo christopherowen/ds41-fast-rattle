@@ -89,6 +89,7 @@ struct SharedW13 {
     sf: [[u32; W13_BLKS / 4]; ROWS_ALL], // 8 * 40 * 4   =  1,280 B
     acc: [[[f32; 4]; 32]; 2],            // 2 * 32 * 16  =  1,024 B
     next: [u32; 2],                      //                     8 B
+    token: [u8; MAX_GROUPS],             // route pair -> original input row, only for reuse
 }
 
 #[repr(C, align(16))]
@@ -169,11 +170,20 @@ macro_rules! strip_chunks {
     };
 }
 
+// Inactive MMA rows repeat the first route of the group. In reuse mode the
+// physical activation and scale rows are the original token indices instead.
+#[inline(always)]
+fn lane_rows(rows: usize, place: Place) -> [usize; 2] {
+    let ar = if (place.lane & 7) < rows { place.lane & 7 } else { 0 };
+    let sr = if place.g < rows { place.g } else { 0 };
+    [ar, sr]
+}
+
 /// Direct-register multiply of `N` 4-block chunks (`9` for W2, `10` for W1/W3) against swizzled
 /// activations `a` (`stride_a` Quads/row) and scales `sf_a` (`stride_sf` u32s/row).
 ///
 /// # Safety
-/// `a` and `sf_a` point to valid shared-memory activation/scale rows for `0..rows` (`rows <= 8`).
+/// `a` and `sf_a` point to shared inputs with valid physical rows `ar` and `sr` respectively.
 #[inline(always)]
 unsafe fn multiply_chunk<const N: usize, const UNROLL: bool>(
     mut acc: [f32; 4],
@@ -183,11 +193,9 @@ unsafe fn multiply_chunk<const N: usize, const UNROLL: bool>(
     sf_a: *const u32,
     stride_a: usize,
     stride_sf: usize,
-    rows: usize,
+    [ar, sr]: [usize; 2],
     place: Place,
 ) -> [f32; 4] {
-    let ar = if (place.lane & 7) < rows { place.lane & 7 } else { 0 };
-    let sr = if place.g < rows { place.g } else { 0 };
     let a_row = unsafe { a.add(ar * stride_a) };
     let sf_row = unsafe { sf_a.add(sr * stride_sf) };
     strip_chunks!(UNROLL, N, j, {
@@ -293,7 +301,7 @@ macro_rules! strip_plane {
 /// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
 /// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
 macro_rules! strip_launch {
-    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal, $unroll:literal $(, $bases:ident, $stride:literal)?) => {
+    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal, $unroll:literal, $reuse:literal $(, $bases:ident, $stride:literal)?) => {
 #[cuda_module]
 pub mod $name {
     use super::*;
@@ -482,13 +490,26 @@ pub mod $name {
 
             let sm13_p = sm13;
             let stage_w13_rows = |group: usize| {
-                let p0 = unsafe { GROUP_P0[group] } as usize;
-                let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                // Up to eight input rows fit in the existing shared tile. Copy
+                // them in token order once and map the pair rows at MMA time.
+                let (p0, g_rows) = if $reuse {
+                    let tokens = x.len() / (W13_BLKS * 2);
+                    assert!(tokens <= ROWS_ALL && rows.len() <= MAX_GROUPS);
+                    if thread < rows.len() {
+                        let tok = rows[thread] as usize;
+                        assert!(tok < tokens);
+                        unsafe { (*sm13_p).token[thread] = tok as u8 };
+                    }
+                    (0, tokens)
+                } else {
+                    let p0 = unsafe { GROUP_P0[group] } as usize;
+                    (p0, unsafe { ROWS_AT[p0] } as usize)
+                };
                 let mut u = thread;
                 while u < g_rows * (W13_BLKS * 2) {
                     let r = u / (W13_BLKS * 2);
                     let c = u - r * (W13_BLKS * 2);
-                    let tok = rows[p0 + r] as usize;
+                    let tok = if $reuse { r } else { rows[p0 + r] as usize };
                     unsafe { (*sm13_p).a[r][c ^ (r & 7)] = Four(words(x[tok * (W13_BLKS * 2) + c])) };
                     u += 128;
                 }
@@ -496,7 +517,7 @@ pub mod $name {
                 while u < g_rows * (W13_BLKS / 4) {
                     let r = u / (W13_BLKS / 4);
                     let c = u - r * (W13_BLKS / 4);
-                    let tok = rows[p0 + r] as usize;
+                    let tok = if $reuse { r } else { rows[p0 + r] as usize };
                     unsafe { (*sm13_p).sf[r][c] = x_scale[tok * (W13_BLKS / 4) + c] };
                     u += 128;
                 }
@@ -563,6 +584,14 @@ pub mod $name {
                 let cur_group = cur / W13_STRIPS;
                 let cur_p0 = unsafe { GROUP_P0[cur_group] } as usize;
                 let cur_rows = unsafe { ROWS_AT[cur_p0] } as usize;
+                let [ar, sr] = lane_rows(cur_rows, place);
+                let inputs = if $reuse {
+                    // First stage and CTA barrier precede this read. Swizzle
+                    // follows the physical row for both matrix quarters.
+                    unsafe { [(*sm13).token[cur_p0 + ar] as usize, (*sm13).token[cur_p0 + sr] as usize] }
+                } else {
+                    [ar, sr]
+                };
 
                 let mut q_step = 0usize;
                 while q_step < 4 {
@@ -577,7 +606,7 @@ pub mod $name {
                                 (&raw const (*sm13).sf[0][q0 * W13_N]) as *const u32,
                                 W13_BLKS * 2,
                                 W13_BLKS / 4,
-                                cur_rows,
+                                inputs,
                                 place,
                             )
                         };
@@ -594,7 +623,7 @@ pub mod $name {
                                 (&raw const (*sm13).sf[0][q1 * W13_N]) as *const u32,
                                 W13_BLKS * 2,
                                 W13_BLKS / 4,
-                                cur_rows,
+                                inputs,
                                 place,
                             )
                         };
@@ -624,7 +653,7 @@ pub mod $name {
                 }
                 cur = next;
                 issue_w13(cur, &mut w1_chunk, &mut w3_chunk, &mut sf1, &mut sf3);
-                if cur / W13_STRIPS != done / W13_STRIPS {
+                if !$reuse && cur / W13_STRIPS != done / W13_STRIPS {
                     stage_w13_rows(cur / W13_STRIPS);
                 }
                 slot ^= 1;
@@ -741,7 +770,7 @@ pub mod $name {
                             (&raw const (*sm2).rows[half].sf[0][0]) as *const u32,
                             W2_BLKS * 2,
                             W2_N,
-                            g_rows,
+                            lane_rows(g_rows, place),
                             place,
                         )
                     };
@@ -776,13 +805,14 @@ pub mod $name {
     };
 }
 
-strip_launch!(split_experts_1152_early, false, 3648, false, false);
-strip_launch!(split_experts_1152_staged, false, 3648, false, false, BASES, false);
-strip_launch!(split_experts_1152_unrolled, false, 3648, false, true, BASES, false);
-strip_launch!(split_experts_1152_stride, false, 3648, false, true, BASES, true);
-strip_launch!(split_experts_1152_precleared, true, 3552, false, false);
-strip_launch!(split_experts_1152_group4, false, 3648, true, false);
-strip_launch!(split_experts_1152_group4_precleared, true, 3552, true, false);
+strip_launch!(split_experts_1152_early, false, 3648, false, false, false);
+strip_launch!(split_experts_1152_staged, false, 3648, false, false, false, BASES, false);
+strip_launch!(split_experts_1152_unrolled, false, 3648, false, true, false, BASES, false);
+strip_launch!(split_experts_1152_reuse, false, 3648, false, true, true, BASES, false);
+strip_launch!(split_experts_1152_stride, false, 3648, false, true, false, BASES, true);
+strip_launch!(split_experts_1152_precleared, true, 3552, false, false, false);
+strip_launch!(split_experts_1152_group4, false, 3648, true, false, false);
+strip_launch!(split_experts_1152_group4_precleared, true, 3552, true, false, false);
 
 #[cfg(test)]
 mod tests {
