@@ -589,6 +589,29 @@ pub fn dag_scratch_page_id(base_scratch: u32, branch_idx: u32, src_idx: u32, hal
     base_scratch + branch_idx * 8 + src_idx * 2 + half_idx
 }
 
+/// Minimum 2nd-best candidate probability (`0.25 = 16384` Q16) & EMA alt-branch hit rate floor.
+const C1_TREE_MIN_P2_Q16: u32 = 16384;
+const C1_TREE_MIN_EMA_HIT_Q16: u32 = 16384;
+const C1_TREE_WARMUP_FORKS: u32 = 4;
+
+/// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation:
+/// rejects low-probability candidates (`p2 < 0.25`), active cooldowns, and low-hit prose regimes
+/// (`observed_forks >= 4 && ema_hit_q16 < 0.25`).
+#[total]
+pub fn c1_tree_alt_gate(p2_q16: u32, observed_forks: u32, ema_hit_q16: u32, cooldown_left: u32) -> bool
+    ensures low_p2_rejects { p2_q16 < 16384 → result ≡ false }
+    ensures cooldown_rejects { 0 < cooldown_left → result ≡ false }
+    ensures low_ema_rejects { 4 ≤ observed_forks → ema_hit_q16 < 16384 → result ≡ false }
+{
+    if p2_q16 < C1_TREE_MIN_P2_Q16 || cooldown_left > 0 {
+        return false;
+    }
+    if observed_forks >= C1_TREE_WARMUP_FORKS && ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+        return false;
+    }
+    true
+}
+
 // ============================================================================
 // 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
 // ============================================================================

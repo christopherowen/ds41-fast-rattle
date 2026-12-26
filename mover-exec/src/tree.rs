@@ -518,8 +518,99 @@ pub fn verify_tree_greedy(
 pub const MAX_MULTI_FORKS: usize = 4;
 /// Maximum cold-miss EWMA (Q16, `0.05 = 3_277`) under which multi-fork (`2..=3` branches) activates.
 pub const MULTI_FORK_MAX_P_COLD_Q16: u32 = 3_277;
+/// Minimum 2nd-best candidate probability (Q16, `0.25 = 16_384`) to trigger a `c1_tree` fork
+/// (tightened from 0.15 so low-hit prose splits don't waste fork verify rows while code keeps 50% hit rate).
+pub const C1_TREE_MIN_P2_Q16: u32 = 16_384;
+/// Minimum online EMA alt-branch hit rate (Q16, `0.25 = 16_384`) required after warmup to keep forking.
+pub const C1_TREE_MIN_EMA_HIT_Q16: u32 = 16_384;
+/// Minimum observed forked steps before `AltBranchGovernor` may throttle low-hit prose trajectories.
+pub const C1_TREE_WARMUP_FORKS: u32 = 4;
+/// Cooldown steps after low alt-branch hit rate before probing a fresh fork again.
+pub const C1_TREE_COOLDOWN_STEPS: u32 = 16;
 /// Maximum tokens allowed on primary branch 0 (`mover/src/branches.rs::BRANCH = 3`); branches 1.. allow 1.
 pub const PRIMARY_BRANCH_MAX_LEN: usize = 3;
+
+/// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation.
+/// Mirrors `tp_exec/src/lib.rt::c1_tree_alt_gate` 1:1.
+#[inline]
+pub const fn c1_tree_alt_gate(
+    p2_q16: u32,
+    observed_forks: u32,
+    ema_hit_q16: u32,
+    cooldown_left: u32,
+) -> bool {
+    if p2_q16 < C1_TREE_MIN_P2_Q16 || cooldown_left > 0 {
+        return false;
+    }
+    if observed_forks >= C1_TREE_WARMUP_FORKS && ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+        return false;
+    }
+    true
+}
+
+/// Lockstep pure-integer online EMA tracker for `c1_tree` alt-branch hit rate:
+/// keeps forks 100% active on code (~50% hit rate) while automatically cooling down on
+/// low-hit prose (~14% hit rate) and re-probing every `C1_TREE_COOLDOWN_STEPS` steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AltBranchGovernor {
+    observed_forks: u32,
+    ema_hit_q16: u32,
+    cooldown_left: u32,
+}
+
+impl Default for AltBranchGovernor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AltBranchGovernor {
+    pub const fn new() -> Self {
+        // Optimistic initial prior (0.35 = 22_938 Q16) so initial steps can probe freely.
+        Self { observed_forks: 0, ema_hit_q16: 22_938, cooldown_left: 0 }
+    }
+
+    pub const fn observed_forks(&self) -> u32 {
+        self.observed_forks
+    }
+
+    pub const fn ema_hit_q16(&self) -> u32 {
+        self.ema_hit_q16
+    }
+
+    pub const fn cooldown_left(&self) -> u32 {
+        self.cooldown_left
+    }
+
+    /// Returns true if a candidate with probability `p2_q16` is allowed to fork on this step.
+    pub const fn allow_fork(&self, p2_q16: u32) -> bool {
+        c1_tree_alt_gate(p2_q16, self.observed_forks, self.ema_hit_q16, self.cooldown_left)
+    }
+
+    /// Advances cooldown on a non-forked step; when cooldown reaches 0, re-arms a fresh probe.
+    pub fn tick_non_fork_step(&mut self) {
+        if self.cooldown_left > 0 {
+            self.cooldown_left -= 1;
+            if self.cooldown_left == 0 && self.ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+                // Re-arm probe at threshold so one fresh fork can measure regime shift (prose -> code).
+                self.ema_hit_q16 = C1_TREE_MIN_EMA_HIT_Q16;
+            }
+        }
+    }
+
+    /// Observes a completed forked step (`hit = winning_branch.is_some()`) deterministically on all ranks.
+    pub fn observe_fork_outcome(&mut self, hit: bool) {
+        self.observed_forks = self.observed_forks.saturating_add(1);
+        let sample = if hit { Q16_ONE as u64 } else { 0u64 };
+        // EWMA alpha = 0.20 (13_107 / 65_536).
+        let alpha = 13_107u64;
+        let next = ((65_536 - alpha) * (self.ema_hit_q16 as u64) + alpha * sample) / 65_536;
+        self.ema_hit_q16 = next.min(Q16_ONE as u64) as u32;
+        if self.observed_forks >= C1_TREE_WARMUP_FORKS && self.ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+            self.cooldown_left = C1_TREE_COOLDOWN_STEPS;
+        }
+    }
+}
 
 /// Pure-integer cold-miss gate for multi-fork `SpecTree` branch count.
 /// Mirrors `tp_exec/src/lib.rt::multi_fork_limit` 1:1.
@@ -1141,5 +1232,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn alt_branch_governor_throttles_low_hit_prose_and_keeps_code_active() {
+        let mut gov = AltBranchGovernor::new();
+        // p2 < 0.25 (16_384) is always rejected.
+        assert!(!gov.allow_fork(15_000));
+        assert!(gov.allow_fork(C1_TREE_MIN_P2_Q16));
+
+        // Simulate code-like 50% hit rate across 8 forks -> stays 100% active!
+        for i in 0..8 {
+            gov.observe_fork_outcome(i % 2 == 0);
+        }
+        assert_eq!(gov.cooldown_left(), 0);
+        assert!(gov.allow_fork(C1_TREE_MIN_P2_Q16));
+
+        // Simulate prose-like misses (1/6 hit = 16.7%): enters cooldown automatically!
+        let mut prose_gov = AltBranchGovernor::new();
+        for i in 0..6 {
+            prose_gov.observe_fork_outcome(i == 0);
+        }
+        assert_eq!(prose_gov.cooldown_left(), C1_TREE_COOLDOWN_STEPS);
+        assert!(!prose_gov.allow_fork(32_768));
+        // After cooldown expires, re-arms a fresh probe.
+        for _ in 0..C1_TREE_COOLDOWN_STEPS {
+            prose_gov.tick_non_fork_step();
+        }
+        assert_eq!(prose_gov.cooldown_left(), 0);
+        assert!(prose_gov.allow_fork(32_768));
     }
 }

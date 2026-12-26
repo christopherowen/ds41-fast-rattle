@@ -1196,6 +1196,7 @@ fn run() -> Result<()> {
         ctrl.barrier(300 + (case_idx as u32) * 100)?;
         let mut step_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
         let mut draft_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
+        let mut draft_gpu_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
         let mut verify_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
         let mut cut_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
     let mut t_decode = Instant::now();
@@ -1301,10 +1302,13 @@ fn run() -> Result<()> {
             }
         }
 
+        let mut step_draft_gpu_ms = 0.0f64;
         if !dspark_reqs.is_empty() {
             let max_depth = dspark_reqs.iter().map(|(_, d)| d.depth).max().unwrap_or(0);
             let drafting_vec: Vec<Drafting> = dspark_reqs.iter().map(|(_, d)| *d).collect();
+            let t_draft_gpu = Instant::now();
             let draft_ans = mover.obey(Order::Draft { count: max_depth, slots: drafting_vec })?;
+            step_draft_gpu_ms = t_draft_gpu.elapsed().as_secs_f64() * 1000.0;
             let all_drafts = match draft_ans {
                 Answer::Drafts(d) => d,
                 other => return Err(Error(format!("unexpected Draft answer: {other:?}"))),
@@ -1655,6 +1659,7 @@ fn run() -> Result<()> {
         if timed_started {
             step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
             draft_ms.push(step_draft_ms);
+            draft_gpu_ms.push(step_draft_gpu_ms);
             verify_ms.push(step_verify_ms);
             cut_ms.push(step_cut_ms);
             timed_emitted += batch_emitted;
@@ -1795,6 +1800,7 @@ fn run() -> Result<()> {
         };
         let (p50_ms, mean_ms, min_ms, max_ms) = stats_of(&step_ms);
         let (draft_p50_ms, draft_mean_ms, _, _) = stats_of(&draft_ms);
+        let (draft_gpu_p50_ms, _, _, _) = stats_of(&draft_gpu_ms);
         let (verify_p50_ms, verify_mean_ms, _, _) = stats_of(&verify_ms);
         let (_, cut_mean_ms, _, _) = stats_of(&cut_ms);
         let batches_f = timed_batches.max(1) as f64;
@@ -1814,7 +1820,7 @@ fn run() -> Result<()> {
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
-             draft_ms_mean={:.2} draft_ms_p50={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
+             draft_ms_mean={:.2} draft_ms_p50={:.2} draft_gpu_p50={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
              avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
              p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
@@ -1851,6 +1857,7 @@ fn run() -> Result<()> {
             max_ms,
             draft_mean_ms,
             draft_p50_ms,
+            draft_gpu_p50_ms,
             verify_mean_ms,
             verify_p50_ms,
             cut_mean_ms,
