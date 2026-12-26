@@ -92,10 +92,11 @@ count: more });
         push_vision(out, vision);
     }
 ----
+    push_engine(out, engine);
     push_prefix(out, &engine.prefixes);
-
 =>
-
+    push_prefix(out, &engine.prefixes);
+    push_engine(out, engine);
 ----
 Status::Fine, Body::PlainText
 =>
