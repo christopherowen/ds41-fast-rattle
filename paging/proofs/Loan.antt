@@ -197,3 +197,20 @@ tail-region-non-aliasing base rows row_bytes head_rows stride raw_first pos raw_
         let first_le : first ≤ base + rows * row_bytes = omega only (dn_le, raw_le) in
         let fit = div-mul-le ((base + rows * row_bytes) - first) stride pos in
         (first_ge, dn_mod, omega only (first_le, fit))
+
+-- A loaned slot on the larger slab must still be interpreted relative
+-- to the agreed base. The two physical capacities need not coincide.
+pub agreed-slot-reclaim : (agreed physical start count slot : ℕ)
+    → agreed ≤ physical → agreed ≤ slot → slot < agreed + count
+    → start + count ≤ 384
+    → (start + (slot - agreed) < start + count)
+      × (start + (slot - agreed) < 384)
+      × (start + (slot - agreed) + agreed ≡ start + slot)
+agreed-slot-reclaim agreed physical start count slot _ lo hi fits =
+    (omega only (lo, hi), omega only (lo, hi, fits), omega only lo)
+
+pub agreed-slot-unique : (agreed start a b : ℕ)
+    → agreed ≤ a → agreed ≤ b
+    → start + (a - agreed) ≡ start + (b - agreed)
+    → a ≡ b
+agreed-slot-unique agreed start a b ha hb eq = omega only (ha, hb, eq)

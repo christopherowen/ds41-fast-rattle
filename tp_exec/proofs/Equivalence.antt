@@ -815,3 +815,29 @@ dag-dominates-linear eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) br
     go true true _ _ = omega
     go true false true ih = omega only ih
     go true false false _ = omega
+
+-- Split W2, one expert group and one output row. A warp writes four
+-- pairs of adjacent columns. Equal float addresses imply equal writers,
+-- including which half of the 2-float store produced that address.
+pub w2-strip-fits : (tile warp lane : ℕ)
+    → tile < 160 → warp < 4 → lane < 4
+    → tile * 32 + warp * 8 + lane * 2 + 1 < 5120
+w2-strip-fits tile warp lane ht hw hl = omega only (ht, hw, hl)
+
+pub w2-strip-unique : (t w l i u v m j : ℕ)
+    → w < 4 → l < 4 → i < 2 → v < 4 → m < 4 → j < 2
+    → t * 32 + w * 8 + l * 2 + i ≡ u * 32 + v * 8 + m * 2 + j
+    → (t ≡ u) × (w ≡ v) × (l ≡ m) × (i ≡ j)
+w2-strip-unique t w l i u v m j hw hl hi hv hm hj eq =
+    (omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq))
+
+-- Two replay stamps can name the same mapped word only at the same
+-- phase position of the same layer, even for independently cached segments.
+pub tp2-clock-slot-unique : (a b i j : ℕ)
+    → i < 32 → j < 32 → a * 32 + i ≡ b * 32 + j
+    → (a ≡ b) × (i ≡ j)
+tp2-clock-slot-unique a b i j hi hj eq =
+    (omega only (hi, hj, eq), omega only (hi, hj, eq))
