@@ -1850,16 +1850,19 @@ class Whole(unittest.TestCase):
                 self.hear_of_the_end(found)
 
     def test_a_mover_that_is_killed_while_a_request_is_read(self):
-        """The engine doesn't have that request yet, but its client waits for an answer too."""
+        """The engine doesn't have such a request yet, but its client waits for an answer too."""
         self.start()
-        answer = Answer('/v1/chat/completions', self.huge(), limit=300 * SLOWER)
-        # Rank 0 takes a piece of it in each turn. Then a thread reads it, which takes a few times as long as this.
-        time.sleep(0.5 * SLOWER)
+        # Only one thread reads requests of this size, so the others wait for the first one.
+        answers = [Answer('/v1/chat/completions', self.huge(), limit=300 * SLOWER) for _ in range(4)]
+        time.sleep(0.3 * SLOWER)
         os.kill(self.child(0, 'mover'), signal.SIGKILL)
         self.fails_together(40)
-        answer.whole()
-        self.assertEqual(answer.status, 500, answer.bytes[:300])
-        self.assertIn('error', json.loads(answer.bytes))
+        for answer in answers:
+            answer.whole()
+            # Those that were read in time have too many tokens.
+            self.assertIn(answer.status, (400, 500), answer.bytes[:300])
+            self.assertIn('error', json.loads(answer.bytes))
+        self.assertIn(500, [answer.status for answer in answers])
 
     def test_a_mover_that_hangs(self):
         self.start()
