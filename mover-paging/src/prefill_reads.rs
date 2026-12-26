@@ -21,6 +21,41 @@ pub fn speculative_layers(tp2_prefill: bool, kept: impl Iterator<Item = usize>) 
         .count()
 }
 
+/// An all-hit TP2 layer can precede the first miss, especially with fully resident
+/// early layers. Its bank is reusable, and the plan already excludes short tails.
+pub const fn resume_after_hit(tp2_prefill: bool, staging_seen: bool, layer: usize) -> bool {
+    tp2_prefill || staging_seen || layer == 0
+}
+
+/// The current replacement plan, not the speculative SSD list, identifies
+/// which experts must wait for the upload. Keep the original CSR ordering.
+pub fn promotion_split(
+    tp2_prefill: bool,
+    layer: usize,
+    in_flight: Option<usize>,
+    active: &[u32],
+    promoted: impl Iterator<Item = u32>,
+) -> Option<[bool; EXPERTS]> {
+    if !tp2_prefill || in_flight != Some(layer) {
+        return None;
+    }
+    let mut cold = [false; EXPERTS];
+    let mut misses = 0;
+    for eid in promoted {
+        let entry = cold.get_mut(eid as usize)?;
+        if *entry {
+            return None;
+        }
+        *entry = true;
+        misses += 1;
+    }
+    let mut routed_misses = 0;
+    for &eid in active {
+        routed_misses += usize::from(*cold.get(eid as usize)?);
+    }
+    (misses > 0 && misses < active.len() && misses == routed_misses).then_some(cold)
+}
+
 #[derive(Default)]
 pub struct PrefillRoutes(OnceLock<[u64; BITMAP_WORDS]>);
 
@@ -58,6 +93,34 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_partial_layer_can_hit_before_later_streamed_misses() {
+        for layer in 0..40 {
+            assert!(resume_after_hit(true, false, layer));
+            assert!(resume_after_hit(false, true, layer));
+            assert_eq!(resume_after_hit(false, false, layer), layer == 0);
+        }
+    }
+
+    #[test]
+    fn only_matching_mixed_promotions_split_in_csr_order() {
+        let active = [383, 9, 257, 63, 0];
+        let split =
+            |tp2, job, ids: &[u32]| promotion_split(tp2, 4, job, &active, ids.iter().copied());
+        let cold = split(true, Some(4), &[0, 9]).unwrap();
+        assert_eq!(
+            active.map(|eid| cold[eid as usize]),
+            [false, true, false, false, true]
+        );
+        assert!(split(false, Some(4), &[9]).is_none());
+        for job in [None, Some(3), Some(5)] {
+            assert!(split(true, job, &[9]).is_none());
+        }
+        for ids in [&[][..], &active, &[9, 9], &[384], &[63, 2]] {
+            assert!(split(true, Some(4), ids).is_none());
+        }
+    }
 
     #[test]
     fn no_short_prompt_or_trimmed_tail_starts_a_speculative_read() {

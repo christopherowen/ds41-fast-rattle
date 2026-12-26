@@ -32,7 +32,9 @@ use mover_paging::budget::{
     compute_layer_caps_for_total_slots, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
-use mover_paging::prefill_reads::{PrefillRoutes, routed_only, speculative_layers, stage_misses};
+use mover_paging::prefill_reads::{
+    PrefillRoutes, promotion_split, resume_after_hit, routed_only, speculative_layers, stage_misses,
+};
 use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
@@ -1626,16 +1628,16 @@ impl PrefillStreamWorker {
     }
 
     /// Called when `layer` did not consume its prefetched batch (e.g. `AllResidentHit`):
-    /// cancels any unrouted reads immediately, drains `<= layer`, and kicks `layer + 1` if streaming
-    /// is active (or `layer == 0` on a wide prompt).
-    fn advance_if_skipped(&mut self, layer: usize) {
+    /// cancel unrouted reads, reclaim the current bank and continue a wide TP2 plan.
+    fn advance_if_skipped(&mut self, layer: usize, tp2_prefill: bool) {
         if let Some(in_flight) = self.in_flight_layer
             && in_flight <= layer
         {
             self.cancel.store(true, Ordering::Release);
-            if self.staging_seen || layer == 0 {
+            if resume_after_hit(tp2_prefill, self.staging_seen, layer) {
                 if let Ok(ready) = self.rx.recv() {
                     self.in_flight_layer = None;
+                    self.pruned += ready.pruned;
                     self.kick_from(layer + 1, ready.bank);
                 }
             } else {
@@ -2823,7 +2825,151 @@ pub(super) struct Paged {
     pass_index: u64,
 }
 
+enum PrefillSubset {
+    Hot,
+    Staged(usize),
+    Promoted(usize),
+}
+
 impl Paged {
+    /// Both launches use the original GPU CSR and write disjoint rows. The cold
+    /// launch starts at the hot task count and uses separate pinned/GPU descriptor
+    /// and count ranges, so the host never rewrites an outstanding hot transfer.
+    #[allow(clippy::too_many_arguments)]
+    fn launch_prefill_subset(
+        &mut self,
+        on: On<'_>,
+        p: &mut crate::long::experts::Pairs,
+        rows: &Rows,
+        experts: &PagedExperts,
+        layer: usize,
+        count: usize,
+        active: &[u32],
+        active_counts: &[(u32, u32)],
+        cold_mask: &[bool; EXPERTS],
+        subset: PrefillSubset,
+    ) -> Result<usize> {
+        let On { kernels, stream, .. } = on;
+        let (cold, staged, offset) = match subset {
+            PrefillSubset::Hot => (false, false, 0),
+            PrefillSubset::Staged(hot_n) => (true, true, hot_n),
+            PrefillSubset::Promoted(hot_n) => (true, false, hot_n),
+        };
+        let pairs = count * CHOSEN;
+        let inner = self.inner;
+        let group = if count >= 4096 { 3 } else { 1 };
+        let mut tasks = Vec::with_capacity(2 * 4096);
+        // Allow one extra task to detect overflow instead of silently truncating.
+        let n = build_up_tasks_for_subset(
+            active,
+            active_counts,
+            |eid| cold_mask[eid as usize] == cold,
+            inner / 192,
+            group,
+            TASKS + 1 - offset,
+            &mut tasks,
+        );
+        check!(offset + n <= TASKS, "prefill task overflow: {offset} + {n} > {TASKS}");
+        if n == 0 {
+            return Ok(0);
+        }
+
+        let resident = &self.resident_layers[layer];
+        let weights = if staged { &self.matrices } else { resident };
+        let slot = usize::from(cold);
+        let desc = slot * EXPERTS..(slot + 1) * EXPERTS;
+        let tile_desc = Tile { columns: 64, rows: 96, fetch: 128 };
+        let tma_w1 = self.tma_w1.as_mut().expect("checked is_some");
+        let tma_w3 = self.tma_w3.as_mut().expect("checked is_some");
+        let h_w1 = self.h_tma_w1.as_mut().expect("checked is_some");
+        let h_w3 = self.h_tma_w3.as_mut().expect("checked is_some");
+        for (plane, (tma, host)) in [(&mut *tma_w1, h_w1), (&mut *tma_w3, h_w3)].into_iter().enumerate() {
+            let addrs = weights[plane].host_addresses();
+            {
+                let mut dst = host.rewrite(stream, desc.clone())?;
+                if cold {
+                    fill_tma_descs_subset(tile_desc, inner, addrs, cold_mask, &mut dst)?;
+                } else if let Some(cache) = self.tma_cache.get_mut(layer) {
+                    fill_tma_descs_cached(tile_desc, inner, addrs, &mut cache[plane], &mut dst)?;
+                } else {
+                    fill_tma_descs_subset(tile_desc, inner, addrs, &[true; EXPERTS], &mut dst)?;
+                }
+            }
+            stream.put(tma, desc.start, host, desc.clone())?;
+        }
+        let pf_count = self.pf_count.as_mut().expect("checked is_some");
+        let h_pf_tasks = self.h_pf_tasks.as_mut().expect("checked is_some");
+        let h_pf_count = self.h_pf_count.as_mut().expect("checked is_some");
+        let task_words = 2 * offset..2 * (offset + n);
+        h_pf_tasks.rewrite(stream, task_words.clone())?.copy_from_slice(&tasks);
+        stream.put(&mut p.tasks, task_words.start, h_pf_tasks, task_words.clone())?;
+        h_pf_count.rewrite(stream, slot..slot + 1)?[0] = n as u32;
+        stream.put(pf_count, slot, h_pf_count, slot..slot + 1)?;
+        let _w1_track = weights[0].read_with_loan(stream, staged.then_some(&resident[0]))?;
+        let _w3_track = weights[1].read_with_loan(stream, staged.then_some(&resident[1]))?;
+        if count >= 4096 {
+            let program = &kernels.prefill.up_team;
+            program.up_team(
+                stream,
+                &*kernels.one_sharing(n, 512, 90368, |s| program.prepare_up_team(s))?,
+                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                [u32::MAX; 3],
+                (HIDDEN / 16) as u32,
+                &*stream.read(&p.rows, ..pairs)?,
+                &*stream.read(&p.weights, ..pairs)?.of()?,
+                &*stream.read(&p.starts, ..)?.of()?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.tiles_of_buffer(tma_w1, desc.clone())?,
+                &*stream.places(&experts.w1.scales)?,
+                &*stream.places(&experts.w1.rows)?,
+                &*stream.tiles_of_buffer(tma_w3, desc.clone())?,
+                &*stream.places(&experts.w3.scales)?,
+                &*stream.places(&experts.w3.rows)?,
+                false,
+                &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
+                &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                inner as u32,
+                &*stream.read(&p.tasks, task_words.clone())?.of()?,
+                &*stream.read(pf_count, slot..slot + 1)?,
+                true,
+            )?;
+        } else {
+            let program = &kernels.prefill.up_96;
+            program.up_96(
+                stream,
+                &*kernels.one_sharing(n, 384, 79616, |s| program.prepare_up_96(s))?,
+                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                [u32::MAX; 3],
+                (HIDDEN / 16) as u32,
+                &*stream.read(&p.rows, ..pairs)?,
+                &*stream.read(&p.weights, ..pairs)?.of()?,
+                &*stream.read(&p.starts, ..)?.of()?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.tiles_of_buffer(tma_w1, desc.clone())?,
+                &*stream.places(&experts.w1.scales)?,
+                &*stream.places(&experts.w1.rows)?,
+                &*stream.tiles_of_buffer(tma_w3, desc.clone())?,
+                &*stream.places(&experts.w3.scales)?,
+                &*stream.places(&experts.w3.rows)?,
+                false,
+                &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
+                &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                inner as u32,
+                &*stream.read(&p.tasks, task_words.clone())?.of()?,
+                &*stream.read(pf_count, slot..slot + 1)?,
+            )?;
+        }
+        Ok(n)
+    }
+
     /// Flushes any deferred GPU-to-GPU `DS41_TP2_PREFILL_SEED=1` from `staging` -> `resident_layers`
     /// on `stream` before `staging` is overwritten by the next layer, and clears `staged_cache`.
     fn flush_pending_seed(&mut self, stream: &crate::device::Stream) -> Result<()> {
@@ -3950,10 +4096,19 @@ impl Experts<Paged> {
                 }
                 None => (PromotionPlan::StagingFallback(PagingTelemetry::from_counts(0, active.len() as u32)), None),
             };
+            let can_split = use_prefill_w1w3_tma
+                && prefill_hot_first_enabled_env()
+                && layer < self.few.resident_layers.len()
+                && self.few.h_actives.is_some()
+                && self.few.h_active.is_some()
+                && self.few.h_starts.is_some()
+                && self.few.pf_count.is_some()
+                && self.few.h_pf_tasks.is_some()
+                && self.few.h_pf_count.is_some();
             match plan {
                 PromotionPlan::AllResidentHit(tel) => {
                     if let Some(pf) = &mut self.few.prefill_stream {
-                        pf.advance_if_skipped(layer);
+                        pf.advance_if_skipped(layer, self.few.tp2_prefill);
                     }
                     self.few.atomic_stats.hit_layers.fetch_add(1, Ordering::Relaxed);
                     self.few.atomic_stats.hot_experts.fetch_add(tel.layer_hits, Ordering::Relaxed);
@@ -3967,6 +4122,24 @@ impl Experts<Paged> {
                     } else if self.few.pending_seed.is_some() || self.few.staged_cache.is_some() {
                         self.few.flush_pending_seed(stream)?;
                     }
+                    // The promotion planner never evicts an active resident. Queue those
+                    // experts while SSD reads finish, before any resident table changes.
+                    let split = if can_split && materialized && !loan_active
+                        && let Some(mask) = promotion_split(
+                            self.few.tp2_prefill,
+                            layer,
+                            self.few.prefill_stream.as_ref().and_then(|pf| pf.in_flight_layer),
+                            &active,
+                            replacements.iter().map(|r| r.new_eid),
+                        )
+                    {
+                        let hot_n = self.few.launch_prefill_subset(
+                            on, p, rows, experts, layer, count, &active, &active_counts, &mask, PrefillSubset::Hot,
+                        )?;
+                        Some((mask, hot_n))
+                    } else {
+                        None
+                    };
                     // Consume background `DS41_PREFILL_STREAM=1` flat bank whenever active on wide
                     // prefills (`rows >= 128`, where 29/40 layers at 1K hit `PromoteInPlace`!),
                     // uploading directly from `bank` and immediately kicking layer `L+1` before GPU MoE!
@@ -4047,13 +4220,29 @@ impl Experts<Paged> {
                                 g.host_addrs[layer][plane] =
                                     self.few.resident_layers[layer][plane].host_addresses_clone();
                             }
-                            g.offload.commit_in_place_promotions(layer, &active, &replacements)?;
+                            if let Err(err) = g.offload.commit_in_place_promotions(layer, &active, &replacements) {
+                                // The pending bank still backs the queued upload on this path.
+                                let _ = stream.finish();
+                                return Err(err);
+                            }
                             self.few.atomic_stats.promoted_layers.fetch_add(1, Ordering::Relaxed);
                             self.few.atomic_stats.hot_experts.fetch_add(tel.layer_hits, Ordering::Relaxed);
                             self.few.atomic_stats.cold_experts.fetch_add(tel.layer_misses, Ordering::Relaxed);
                             self.few.atomic_stats.nvme_us.fetch_add(nvme_us, Ordering::Relaxed);
                             self.few.atomic_stats.prefill_bg_nvme_us.fetch_add(bg_us, Ordering::Relaxed);
                             self.few.atomic_stats.gpu_put_us.fetch_add(put_us, Ordering::Relaxed);
+                        }
+                        if let Some((mask, hot_n)) = split {
+                            // Only now are the promoted address tables valid. The same
+                            // stream orders hot W1/W3, replacement DMA, cold W1/W3 and W2.
+                            if let Err(err) = self.few.launch_prefill_subset(
+                                on, p, rows, experts, layer, count, &active, &active_counts, &mask,
+                                PrefillSubset::Promoted(hot_n),
+                            ) {
+                                let _ = stream.finish();
+                                return Err(err);
+                            }
+                            hot_first_w1w3_done = true;
                         }
                         (true, tel)
                     } else {
@@ -4284,163 +4473,18 @@ impl Experts<Paged> {
                         // Moving to a new layer: flush prior layer's deferred GPU-to-GPU D2D seed
                         // BEFORE `staging` is overwritten (zero NVMe reads, zero `stream.finish()`!).
                         self.few.flush_pending_seed(stream)?;
-                        let mut is_cold_mask = [false; EXPERTS];
-                        for &eid in &cold_ids {
-                            is_cold_mask[eid as usize] = true;
-                        }
-
-                        let inner = self.few.inner;
-                        let tile_desc = Tile { columns: 64, rows: 96, fetch: 128 };
-                        let cols_192 = inner / 192;
-                        let group_tiles: usize = if count >= 4096 { 3 } else { 1 };
-                        let do_hot_first = prefill_hot_first_enabled_env()
-                            && use_prefill_w1w3_tma
-                            && layer < self.few.resident_layers.len()
-                            && !cold_ids.is_empty()
-                            && self.few.pf_count.is_some()
-                            && self.few.h_pf_tasks.is_some()
-                            && self.few.h_pf_count.is_some();
-
-                        let mut hot_n = 0usize;
-                        if do_hot_first {
-                            let mut hot_tasks = Vec::with_capacity(2 * 4096);
-                            hot_n = build_up_tasks_for_subset(
-                                &active,
-                                &active_counts,
-                                |eid| !is_cold_mask[eid as usize],
-                                cols_192,
-                                group_tiles,
-                                TASKS,
-                                &mut hot_tasks,
-                            );
-                            if hot_n > 0 {
-                                let (tma_w1, tma_w3, h_tma_w1, h_tma_w3) = (
-                                    self.few.tma_w1.as_mut().expect("checked is_some"),
-                                    self.few.tma_w3.as_mut().expect("checked is_some"),
-                                    self.few.h_tma_w1.as_mut().expect("checked is_some"),
-                                    self.few.h_tma_w3.as_mut().expect("checked is_some"),
-                                );
-                                let pf_count = self.few.pf_count.as_mut().expect("checked is_some");
-                                let h_pf_tasks = self.few.h_pf_tasks.as_mut().expect("checked is_some");
-                                let h_pf_count = self.few.h_pf_count.as_mut().expect("checked is_some");
-                                let w1_addrs = self.few.resident_layers[layer][0].host_addresses();
-                                let w3_addrs = self.few.resident_layers[layer][1].host_addresses();
-                                {
-                                    let mut dst1 = h_tma_w1.rewrite(stream, ..EXPERTS)?;
-                                    if layer < self.few.tma_cache.len() {
-                                        fill_tma_descs_cached(
-                                            tile_desc,
-                                            inner,
-                                            w1_addrs,
-                                            &mut self.few.tma_cache[layer][0],
-                                            &mut dst1,
-                                        )?;
-                                    } else {
-                                        for (d, &[addr, len]) in dst1.iter_mut().zip(w1_addrs.iter()) {
-                                            *d = if len > 0 {
-                                                tile_desc.of(addr, inner, HIDDEN / 2)?
-                                            } else {
-                                                [0u64; 16]
-                                            };
-                                        }
-                                    }
-                                }
-                                stream.put(tma_w1, 0, h_tma_w1, ..EXPERTS)?;
-                                {
-                                    let mut dst3 = h_tma_w3.rewrite(stream, ..EXPERTS)?;
-                                    if layer < self.few.tma_cache.len() {
-                                        fill_tma_descs_cached(
-                                            tile_desc,
-                                            inner,
-                                            w3_addrs,
-                                            &mut self.few.tma_cache[layer][1],
-                                            &mut dst3,
-                                        )?;
-                                    } else {
-                                        for (d, &[addr, len]) in dst3.iter_mut().zip(w3_addrs.iter()) {
-                                            *d = if len > 0 {
-                                                tile_desc.of(addr, inner, HIDDEN / 2)?
-                                            } else {
-                                                [0u64; 16]
-                                            };
-                                        }
-                                    }
-                                }
-                                stream.put(tma_w3, 0, h_tma_w3, ..EXPERTS)?;
-                                {
-                                    let mut dst_t = h_pf_tasks.rewrite(stream, ..2 * hot_n)?;
-                                    dst_t.copy_from_slice(&hot_tasks);
-                                }
-                                stream.put(&mut p.tasks, 0, h_pf_tasks, ..2 * hot_n)?;
-                                {
-                                    let mut dst_c = h_pf_count.rewrite(stream, 0..1)?;
-                                    dst_c[0] = hot_n as u32;
-                                }
-                                stream.put(pf_count, 0, h_pf_count, 0..1)?;
-                                let _w1_track = self.few.resident_layers[layer][0].read(stream)?;
-                                let _w3_track = self.few.resident_layers[layer][1].read(stream)?;
-                                if count >= 4096 {
-                                    let program = &kernels.prefill.up_team;
-                                    program.up_team(
-                                        stream,
-                                        &*kernels.one_sharing(hot_n, 512, 90368, |s| program.prepare_up_team(s))?,
-                                        &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-                                        &*stream.nothing()?,
-                                        &*stream.nothing()?,
-                                        &*stream.nothing()?,
-                                        &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-                                        [u32::MAX; 3],
-                                        (HIDDEN / 16) as u32,
-                                        &*stream.read(&p.rows, ..pairs)?,
-                                        &*stream.read(&p.weights, ..pairs)?.of()?,
-                                        &*stream.read(&p.starts, ..)?.of()?,
-                                        &*stream.read(&p.active, ..)?,
-                                        &*stream.tiles_of_buffer(tma_w1, ..EXPERTS)?,
-                                        &*stream.places(&experts.w1.scales)?,
-                                        &*stream.places(&experts.w1.rows)?,
-                                        &*stream.tiles_of_buffer(tma_w3, ..EXPERTS)?,
-                                        &*stream.places(&experts.w3.scales)?,
-                                        &*stream.places(&experts.w3.rows)?,
-                                        false,
-                                        &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
-                                        &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
-                                        inner as u32,
-                                        &*stream.read(&p.tasks, ..2 * hot_n)?.of()?,
-                                        &*stream.read(pf_count, 0..1)?,
-                                        true,
-                                    )?;
-                                } else {
-                                    let program = &kernels.prefill.up_96;
-                                    program.up_96(
-                                        stream,
-                                        &*kernels.one_sharing(hot_n, 384, 79616, |s| program.prepare_up_96(s))?,
-                                        &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-                                        &*stream.nothing()?,
-                                        &*stream.nothing()?,
-                                        &*stream.nothing()?,
-                                        &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-                                        [u32::MAX; 3],
-                                        (HIDDEN / 16) as u32,
-                                        &*stream.read(&p.rows, ..pairs)?,
-                                        &*stream.read(&p.weights, ..pairs)?.of()?,
-                                        &*stream.read(&p.starts, ..)?.of()?,
-                                        &*stream.read(&p.active, ..)?,
-                                        &*stream.tiles_of_buffer(tma_w1, ..EXPERTS)?,
-                                        &*stream.places(&experts.w1.scales)?,
-                                        &*stream.places(&experts.w1.rows)?,
-                                        &*stream.tiles_of_buffer(tma_w3, ..EXPERTS)?,
-                                        &*stream.places(&experts.w3.scales)?,
-                                        &*stream.places(&experts.w3.rows)?,
-                                        false,
-                                        &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
-                                        &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
-                                        inner as u32,
-                                        &*stream.read(&p.tasks, ..2 * hot_n)?.of()?,
-                                        &*stream.read(pf_count, 0..1)?,
-                                    )?;
-                                }
+                        let split = if can_split && !cold_ids.is_empty() {
+                            let mut mask = [false; EXPERTS];
+                            for &eid in &cold_ids {
+                                mask[eid as usize] = true;
                             }
-                        }
+                            let hot_n = self.few.launch_prefill_subset(
+                                on, p, rows, experts, layer, count, &active, &active_counts, &mask, PrefillSubset::Hot,
+                            )?;
+                            Some((mask, hot_n))
+                        } else {
+                            None
+                        };
 
                         let streamed = match &mut self.few.prefill_stream {
                             Some(pf) if short_prefill => {
@@ -4554,124 +4598,11 @@ impl Experts<Paged> {
                                     cold_staging_slot,
                                 });
                             }
-                            if do_hot_first {
-                                let mut cold_tasks = Vec::with_capacity(2 * 2048);
-                                let cold_n = build_up_tasks_for_subset(
-                                    &active,
-                                    &active_counts,
-                                    |eid| is_cold_mask[eid as usize],
-                                    cols_192,
-                                    group_tiles,
-                                    TASKS.saturating_sub(hot_n),
-                                    &mut cold_tasks,
-                                );
-                                let cold_launch_res: Result<()> = (|| {
-                                    check!(
-                                        hot_n + cold_n <= TASKS,
-                                        "hot ({hot_n}) + cold ({cold_n}) TMA tasks exceed TASKS ({TASKS})"
-                                    );
-                                    if cold_n > 0 {
-                                        let (tma_w1, tma_w3, h_tma_w1, h_tma_w3) = (
-                                            self.few.tma_w1.as_mut().expect("checked is_some"),
-                                            self.few.tma_w3.as_mut().expect("checked is_some"),
-                                            self.few.h_tma_w1.as_mut().expect("checked is_some"),
-                                            self.few.h_tma_w3.as_mut().expect("checked is_some"),
-                                        );
-                                        let pf_count = self.few.pf_count.as_mut().expect("checked is_some");
-                                        let h_pf_tasks = self.few.h_pf_tasks.as_mut().expect("checked is_some");
-                                        let h_pf_count = self.few.h_pf_count.as_mut().expect("checked is_some");
-                                        let w1_addrs = self.few.matrices[0].host_addresses();
-                                        let w3_addrs = self.few.matrices[1].host_addresses();
-                                        {
-                                            let mut dst1 = h_tma_w1.rewrite(stream, EXPERTS..2 * EXPERTS)?;
-                                            fill_tma_descs_subset(tile_desc, inner, w1_addrs, &is_cold_mask, &mut dst1)?;
-                                        }
-                                        stream.put(tma_w1, EXPERTS, h_tma_w1, EXPERTS..2 * EXPERTS)?;
-                                        {
-                                            let mut dst3 = h_tma_w3.rewrite(stream, EXPERTS..2 * EXPERTS)?;
-                                            fill_tma_descs_subset(tile_desc, inner, w3_addrs, &is_cold_mask, &mut dst3)?;
-                                        }
-                                        stream.put(tma_w3, EXPERTS, h_tma_w3, EXPERTS..2 * EXPERTS)?;
-                                        let t_off = 2 * hot_n;
-                                        let t_end = t_off + 2 * cold_n;
-                                        {
-                                            let mut dst_t = h_pf_tasks.rewrite(stream, t_off..t_end)?;
-                                            dst_t.copy_from_slice(&cold_tasks);
-                                        }
-                                        stream.put(&mut p.tasks, t_off, h_pf_tasks, t_off..t_end)?;
-                                        {
-                                            let mut dst_c = h_pf_count.rewrite(stream, 1..2)?;
-                                            dst_c[0] = cold_n as u32;
-                                        }
-                                        stream.put(pf_count, 1, h_pf_count, 1..2)?;
-                                        let _w1_track = self.few.matrices[0]
-                                            .read_with_loan(stream, Some(&self.few.resident_layers[layer][0]))?;
-                                        let _w3_track = self.few.matrices[1]
-                                            .read_with_loan(stream, Some(&self.few.resident_layers[layer][1]))?;
-                                        if count >= 4096 {
-                                            let program = &kernels.prefill.up_team;
-                                            program.up_team(
-                                                stream,
-                                                &*kernels.one_sharing(cold_n, 512, 90368, |s| program.prepare_up_team(s))?,
-                                                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-                                                &*stream.nothing()?,
-                                                &*stream.nothing()?,
-                                                &*stream.nothing()?,
-                                                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-                                                [u32::MAX; 3],
-                                                (HIDDEN / 16) as u32,
-                                                &*stream.read(&p.rows, ..pairs)?,
-                                                &*stream.read(&p.weights, ..pairs)?.of()?,
-                                                &*stream.read(&p.starts, ..)?.of()?,
-                                                &*stream.read(&p.active, ..)?,
-                                                &*stream.tiles_of_buffer(tma_w1, EXPERTS..2 * EXPERTS)?,
-                                                &*stream.places(&experts.w1.scales)?,
-                                                &*stream.places(&experts.w1.rows)?,
-                                                &*stream.tiles_of_buffer(tma_w3, EXPERTS..2 * EXPERTS)?,
-                                                &*stream.places(&experts.w3.scales)?,
-                                                &*stream.places(&experts.w3.rows)?,
-                                                false,
-                                                &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
-                                                &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
-                                                inner as u32,
-                                                &*stream.read(&p.tasks, t_off..t_end)?.of()?,
-                                                &*stream.read(pf_count, 1..2)?,
-                                                true,
-                                            )?;
-                                        } else {
-                                            let program = &kernels.prefill.up_96;
-                                            program.up_96(
-                                                stream,
-                                                &*kernels.one_sharing(cold_n, 384, 79616, |s| program.prepare_up_96(s))?,
-                                                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-                                                &*stream.nothing()?,
-                                                &*stream.nothing()?,
-                                                &*stream.nothing()?,
-                                                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-                                                [u32::MAX; 3],
-                                                (HIDDEN / 16) as u32,
-                                                &*stream.read(&p.rows, ..pairs)?,
-                                                &*stream.read(&p.weights, ..pairs)?.of()?,
-                                                &*stream.read(&p.starts, ..)?.of()?,
-                                                &*stream.read(&p.active, ..)?,
-                                                &*stream.tiles_of_buffer(tma_w1, EXPERTS..2 * EXPERTS)?,
-                                                &*stream.places(&experts.w1.scales)?,
-                                                &*stream.places(&experts.w1.rows)?,
-                                                &*stream.tiles_of_buffer(tma_w3, EXPERTS..2 * EXPERTS)?,
-                                                &*stream.places(&experts.w3.scales)?,
-                                                &*stream.places(&experts.w3.rows)?,
-                                                false,
-                                                &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
-                                                &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
-                                                inner as u32,
-                                                &*stream.read(&p.tasks, t_off..t_end)?.of()?,
-                                                &*stream.read(pf_count, 1..2)?,
-                                            )?;
-                                        }
-                                    }
-                                    Ok(())
-                                })();
-                                if let Err(err) = cold_launch_res {
+                            if let Some((mask, hot_n)) = split {
+                                if let Err(err) = self.few.launch_prefill_subset(
+                                    on, p, rows, experts, layer, count, &active, &active_counts, &mask,
+                                    PrefillSubset::Staged(hot_n),
+                                ) {
                                     let _ = stream.finish();
                                     return Err(err);
                                 }
@@ -4908,8 +4839,8 @@ impl Experts<Paged> {
         }
 
         if hot_first_w1w3_done {
-            // Overlapped HOT (resident) + COLD (staging) W1+W3 TMA already populated `p.codes` &
-            // `p.scales` bit-identically; proceed straight to ONE single `down_1152` W2 across all 384!
+            // Hot and staged/promoted W1+W3 launches populated the original pair
+            // positions in `p.codes` and `p.scales`. Run W2 once over the full CSR.
         } else if use_prefill_w1w3_tma {
             // SM121a hardware-TMA warp-specialized prefill W1+W3 (`up_96` for `512..4096` rows,
             // `up_team` for `>= 4096` rows — 192-column tiles halve `x` HBM traffic vs `copied_128`!).
@@ -5769,6 +5700,37 @@ mod tests {
         // TP3/TP4 always all-resident (384/layer).
         let (tp4_caps, _) = solve_caps_from_budget(4, Some(50_000), 4096, 0, None, None, None, None).unwrap();
         assert_eq!(tp4_caps, [EXPERTS as u32; LAYERS]);
+    }
+
+    #[test]
+    fn interleaved_promotions_cover_each_csr_tile_once() {
+        let active = [1, 3, 6, 47, 63, 69, 127, 256, 383];
+        let counts = [1, 95, 96, 97, 191, 192, 287, 288, 289];
+        let histogram: Vec<_> = active.into_iter().zip(counts).collect();
+        let mask = promotion_split(true, 9, Some(9), &active, [256, 1, 63, 6].into_iter()).unwrap();
+        for group in [1, 3] {
+            let mut covered = vec![[0; 6]; counts.iter().sum::<u32>() as usize];
+            for cold in [false, true] {
+                let mut tasks = Vec::new();
+                build_up_tasks_for_subset(
+                    &active, &histogram, |e| mask[e as usize] == cold, 6, group, TASKS, &mut tasks,
+                );
+                for task in tasks.chunks_exact(2) {
+                    let nth = (task[1] & 0xffff) as usize;
+                    assert_eq!(mask[active[nth] as usize], cold);
+                    let col = (task[1] >> 16) as usize;
+                    let base = counts[..nth].iter().sum::<u32>() as usize;
+                    let first = (task[0] & !31) as usize;
+                    let tiles = (task[0] & 31) as usize + 1;
+                    assert!(tiles <= group);
+                    let end = (first + 96 * tiles).min(counts[nth] as usize);
+                    for row in &mut covered[base + first..base + end] {
+                        row[col] += 1;
+                    }
+                }
+            }
+            assert!(covered.iter().all(|row| row == &[1; 6]));
+        }
     }
 
     #[test]
