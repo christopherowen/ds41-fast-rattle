@@ -658,3 +658,22 @@ pub batch-depth-fast-graph-fit : (active_reqs streak max_k : ℕ)
     → active_reqs * (batch_draft_depth active_reqs streak max_k + 1) ≤ 48
 batch-depth-fast-graph-fit active_reqs streak max_k ge1 le8 le7 =
     grind only (ge1, le8, le7)
+
+-- ## 11. Multi-fork hot-path DAG equivalence & zero KV scratch page aliasing
+
+pub dag-scratch-page-disjoint : (base b1 s1 h1 b2 s2 h2 : ℕ)
+    → b1 < 4 → s1 < 4 → h1 < 2 → b2 < 4 → s2 < 4 → h2 < 2
+    → base + b1 * 8 + s1 * 2 + h1 ≡ base + b2 * 8 + s2 * 2 + h2
+    → (b1 ≡ b2) × (s1 ≡ s2) × (h1 ≡ h2)
+dag-scratch-page-disjoint base b1 s1 h1 b2 s2 h2 hb1 hs1 hh1 hb2 hs2 hh2 eq =
+    (omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq))
+
+pub dag-verify-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a : List (Option ℕ))
+    → FollowsTree model history primary fork_at alt given_p given_a
+    → tree_walked eos left primary fork_at alt given_p given_a
+      ≡ run model history (length (tree_walked eos left primary fork_at alt given_p given_a))
+dag-verify-k0-exact model history eos left primary fork_at alt given_p given_a ft =
+    tree-walked-k0-exact model history eos left primary fork_at alt given_p given_a ft

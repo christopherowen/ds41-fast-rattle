@@ -21,6 +21,12 @@ pub const SAM_CHAIN_MAX_B: u32 = 2;
 pub const SAM_MIN_MATCH_STANDALONE: usize = 4;
 /// Minimum exact suffix match length to chain extra tokens after a DSpark draft.
 pub const SAM_MIN_MATCH_CHAIN: usize = 3;
+/// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark completely (`0.00 ms` draft).
+pub const CORPUS_SAM_SKIP_MIN_MATCH: usize = 6;
+/// Minimum exact suffix match length in cross-session `CorpusSam` for post-DSpark tail chaining.
+pub const CORPUS_SAM_CHAIN_MIN_MATCH: usize = 4;
+/// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
+pub const CORPUS_SAM_MAX_SKIP_K: u32 = 16;
 /// Maximum cold-miss EWMA (Q16, `0.25 = 16_384`) under which post-DSpark SAM chaining is enabled.
 pub const SAM_CHAIN_MAX_P_COLD_Q16: u32 = 16_384;
 /// Tail context length inspected when walking the read-only SAM for post-DSpark chaining.
@@ -29,7 +35,7 @@ const SAM_QUERY_TAIL: usize = 64;
 const SAM_MAX_HISTORY: usize = 32_768;
 
 /// Pure-integer concurrency, room, and cold-miss budget for post-DSpark SAM chaining.
-/// Mirrors `tp_exec/src/lib.rt::sam_chain_budget` 1:1.
+/// Mirrors `tp_exec/src/lib.rt::sam_chain_total_k` (`k_neural + budget == sam_chain_total_k`).
 #[inline]
 pub const fn sam_chain_budget(
     active_reqs: u32,
@@ -48,6 +54,55 @@ pub const fn sam_chain_budget(
     }
     let room = max_total_k - k_neural;
     if room < max_chain { room } else { max_chain }
+}
+
+/// Pure-integer confidence-gated DSpark early-stop draft depth:
+/// computes the deepest draft step `r in 1..=max_k` whose geometric survival `a^r >= tau_q16`
+/// (matching `dead_rows` pruning), then grants `+1` optimistic headroom clamped to `[min_k.min(max_k), max_k]`
+/// so low-survival prose steps avoid burning GPU Markov rollout steps on tails that `dead_rows` would prune,
+/// while preserving upward promotion on high-confidence streaks.
+#[inline]
+pub const fn early_stop_draft_depth(accept_q16: u32, tau_q16: u32, min_k: u32, max_k: u32) -> u32 {
+    if max_k == 0 {
+        return 0;
+    }
+    let floor_k = if min_k < max_k { min_k } else { max_k };
+    if tau_q16 == 0 || accept_q16 >= 65_536 {
+        return max_k;
+    }
+    let a = accept_q16 as u64;
+    let tau = tau_q16 as u64;
+    let mut surv = 65_536u64;
+    let mut last_live = 0u32;
+    let mut r = 1u32;
+    while r <= max_k {
+        surv = (surv * a) / 65_536u64;
+        if surv >= tau {
+            last_live = r;
+        } else {
+            break;
+        }
+        r += 1;
+    }
+    let with_headroom = last_live + 1;
+    if with_headroom < floor_k {
+        floor_k
+    } else if with_headroom > max_k {
+        max_k
+    } else {
+        with_headroom
+    }
+}
+
+/// Pure-integer length gate for zero-GPU-cost cross-session `CorpusSam` skips.
+/// Mirrors `tp_exec/src/lib.rt::corpus_sam_skip_k` 1:1.
+#[inline]
+pub const fn corpus_sam_skip_k(match_len: u32, min_match: u32, cand_len: u32, max_k: u32) -> u32 {
+    if match_len < min_match || cand_len < 2 || max_k == 0 {
+        return 0;
+    }
+    let cap = if max_k < CORPUS_SAM_MAX_SKIP_K { max_k } else { CORPUS_SAM_MAX_SKIP_K };
+    if cand_len < cap { cand_len } else { cap }
 }
 
 #[derive(Clone, Debug)]
@@ -441,6 +496,13 @@ impl SamChainDrafter {
         self.exact.history_len()
     }
 
+    /// Returns the most recent committed tail slice (`<= 64` tokens) for read-only cross-session queries.
+    pub fn tail_slice(&self) -> &[u32] {
+        let hist = self.exact.history();
+        let start = hist.len().saturating_sub(SAM_QUERY_TAIL);
+        &hist[start..]
+    }
+
     pub fn append_slice(&mut self, tokens: &[u32]) {
         self.exact.append_slice(tokens);
         self.skeleton.append_slice(tokens);
@@ -493,6 +555,99 @@ impl SamChainDrafter {
             return exact_chain;
         }
         self.skeleton.extend_chain(&query, budget)
+    }
+}
+
+/// Persistent cross-session read-only Suffix Automaton (`CorpusSam`):
+/// accumulates ONLY committed prompt & verified tokens across warmup rounds and prior requests
+/// inside a persistent server process (never unverified drafts!).
+/// - Triggers `0.00 ms` GPU DSpark skip whenever exact match `>= CORPUS_SAM_SKIP_MIN_MATCH (6)` tokens.
+/// - Provides read-only post-DSpark tail extension (`match >= 4`, up to `+4` free tokens) as fallback.
+/// - 100% lossless because every proposed token passes through `verify_speculative_greedy` (`K=0` exact).
+#[derive(Clone, Debug, Default)]
+pub struct CorpusSam {
+    sam: SuffixAutomaton,
+}
+
+impl CorpusSam {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        self.sam.reset();
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.sam.history_len()
+    }
+
+    /// Appends committed tokens from a warmup or completed request, separated by a boundary sentinel
+    /// (`u32::MAX`, outside vocabulary) so matches never straddle across unrelated request boundaries.
+    pub fn append_turn_committed(&mut self, tokens: &[u32]) {
+        if tokens.is_empty() {
+            return;
+        }
+        if self.sam.history_len() > 0 {
+            self.sam.append(u32::MAX);
+        }
+        self.sam.append_slice(tokens);
+    }
+
+    /// Appends committed streaming tokens within the current request (no boundary sentinel).
+    pub fn append_committed(&mut self, tokens: &[u32]) {
+        self.sam.append_slice(tokens);
+    }
+
+    /// Zero-GPU-cost standalone skip: proposes up to `min(max_k, 16)` tokens when `query_tail`
+    /// matches `>= CORPUS_SAM_SKIP_MIN_MATCH (6)` contiguous committed tokens in the corpus.
+    /// Stops immediately before any `u32::MAX` turn boundary sentinel.
+    pub fn propose_skip(&self, query_tail: &[u32], max_k: u32) -> Vec<u32> {
+        let cap = max_k.min(CORPUS_SAM_MAX_SKIP_K) as usize;
+        if cap < 2 || query_tail.len() < CORPUS_SAM_SKIP_MIN_MATCH {
+            return Vec::new();
+        }
+        let (mlen, mut toks) = self.sam.extend_chain(query_tail, CORPUS_SAM_SKIP_MIN_MATCH, cap);
+        if let Some(pos) = toks.iter().position(|&t| t == u32::MAX) {
+            toks.truncate(pos);
+        }
+        let keep = corpus_sam_skip_k(
+            mlen as u32,
+            CORPUS_SAM_SKIP_MIN_MATCH as u32,
+            toks.len() as u32,
+            max_k,
+        ) as usize;
+        toks.truncate(keep);
+        toks
+    }
+
+    /// Read-only post-DSpark corpus tail extension (`match >= 4`, gated by `sam_chain_budget`).
+    pub fn extend_post_dspark(
+        &self,
+        active_reqs: u32,
+        committed_tail: &[u32],
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+        p_cold_q16: u32,
+    ) -> Vec<u32> {
+        let budget = sam_chain_budget(
+            active_reqs,
+            dspark_tokens.len() as u32,
+            SAM_CHAIN_MAX,
+            max_total_k,
+            p_cold_q16,
+        ) as usize;
+        if budget < 2 {
+            return Vec::new();
+        }
+        let mut query = Vec::with_capacity(committed_tail.len() + dspark_tokens.len());
+        query.extend_from_slice(committed_tail);
+        query.extend_from_slice(dspark_tokens);
+        let (_, mut toks) = self.sam.extend_chain(&query, CORPUS_SAM_CHAIN_MIN_MATCH, budget);
+        if let Some(pos) = toks.iter().position(|&t| t == u32::MAX) {
+            toks.truncate(pos);
+        }
+        if toks.len() >= 2 { toks } else { Vec::new() }
     }
 }
 
@@ -627,5 +782,39 @@ mod tests {
 
         assert!(total_chained > 0, "expected SAM chaining to fire on structured token sequence");
         assert_eq!(spec_out, ref_out, "DSpark + SAM chain MUST match K=0 greedy 100% bit-exact");
+    }
+
+    #[test]
+    fn corpus_sam_skips_gpu_draft_on_ge6_match_and_respects_turn_boundaries() {
+        let mut corpus = CorpusSam::new();
+        corpus.append_turn_committed(&[10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+        corpus.append_turn_committed(&[200, 201, 202, 203, 204, 205]);
+
+        // 5-token match (< 6) must NOT trigger GPU skip (fail-closed!).
+        assert!(corpus.propose_skip(&[20, 30, 40, 50, 60], 16).is_empty());
+        // 6-token match triggers zero-GPU-cost skip and stops before turn boundary sentinel!
+        assert_eq!(corpus.propose_skip(&[10, 20, 30, 40, 50, 60], 16), vec![70, 80, 90, 100]);
+        // Boundary sentinel never leaks into chained or skipped tokens.
+        assert!(!corpus.propose_skip(&[10, 20, 30, 40, 50, 60], 16).contains(&u32::MAX));
+        // Post-DSpark corpus extension fires on >= 4-token match and stops before boundary.
+        assert_eq!(
+            corpus.extend_post_dspark(1, &[10, 20, 30], &[40, 50, 60], 8, 0),
+            vec![70, 80, 90, 100]
+        );
+    }
+
+    #[test]
+    fn early_stop_draft_depth_shrinks_prose_and_preserves_code() {
+        // Prose-like acceptance (0.58 = 38_011 Q16) with TP2 tau = 0.25 (16_384):
+        // 0.58^2 = 0.34 >= 0.25, 0.58^3 = 0.20 < 0.25 -> last_live = 2 -> +1 headroom = 3!
+        assert_eq!(early_stop_draft_depth(38_011, 16_384, 2, 5), 3);
+        // Code-like acceptance (0.72 = 47_186 Q16): 0.72^4 = 0.27 >= 0.25 -> last_live = 4 -> +1 = 5!
+        assert_eq!(early_stop_draft_depth(47_186, 16_384, 2, 5), 5);
+        // High acceptance (0.90 = 58_982 Q16): stays at max_k = 7!
+        assert_eq!(early_stop_draft_depth(58_982, 16_384, 2, 7), 7);
+        // Very low acceptance (0.10): never drops below min_k = 2!
+        assert_eq!(early_stop_draft_depth(6_554, 16_384, 2, 5), 2);
+        // tau == 0 disables early stop.
+        assert_eq!(early_stop_draft_depth(6_554, 0, 2, 5), 5);
     }
 }

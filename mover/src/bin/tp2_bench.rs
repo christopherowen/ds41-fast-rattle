@@ -122,6 +122,8 @@ struct Args {
     spec_mode: SpecMode,
     no_dead_rows: bool,
     no_sam_chain: bool,
+    no_corpus_sam: bool,
+    no_early_stop_draft: bool,
     c1_tree: bool,
     dead_rows_p_cold: Option<u32>,
     max_rows: u32,
@@ -164,6 +166,8 @@ impl Args {
         let mut spec_mode = SpecMode::Hybrid;
         let mut no_dead_rows = false;
         let mut no_sam_chain = false;
+        let mut no_corpus_sam = false;
+        let mut no_early_stop_draft = false;
         let mut c1_tree = false;
         let mut dead_rows_p_cold: Option<u32> = None;
         let mut max_rows: Option<u32> = None;
@@ -228,6 +232,8 @@ impl Args {
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
                 "--no-dead-rows" => no_dead_rows = true,
                 "--no-sam-chain" => no_sam_chain = true,
+                "--no-corpus-sam" => no_corpus_sam = true,
+                "--no-early-stop-draft" => no_early_stop_draft = true,
                 "--c1-tree" => c1_tree = true,
                 "--dead-rows-p-cold" => {
                     dead_rows_p_cold = Some(parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?)
@@ -257,7 +263,7 @@ impl Args {
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
-                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--c1-tree] \
+                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--no-corpus-sam] [--no-early-stop-draft] [--c1-tree] \
                          [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
                          [--prompt-file PATH] [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] \
                          [--checks] [--no-engram] [--no-warm]"
@@ -332,6 +338,8 @@ impl Args {
             spec_mode,
             no_dead_rows,
             no_sam_chain,
+            no_corpus_sam,
+            no_early_stop_draft,
             c1_tree,
             dead_rows_p_cold,
             max_rows,
@@ -854,7 +862,8 @@ fn run() -> Result<()> {
         pages_needed = pages_needed.max(warm_pool.pages_used());
     }
     if args.c1_tree {
-        pages_needed += 8; // 2 scratch pages per KV source for single-stream 2-branch alt slot
+        // Reserve 3 branches * 4 KV sources * 2 pages = 24 disjoint scratch pages for multi-fork `--c1-tree`.
+        pages_needed += 24;
     }
     let slabs_needed = pages_needed.div_ceil(args.slab).max(1);
     let slabs: Vec<u32> = (0..slabs_needed).collect();
@@ -874,6 +883,8 @@ fn run() -> Result<()> {
     // tracking stays 100% in sync across warmup `Order::Reset` rounds and the held-out timed run.
     let mut tables = Tables::new(args.pages, args.max_rows as usize);
     let sample = greedy_sample(args.seed);
+    // Persistent cross-session read-only `CorpusSam` fed strictly by committed tokens across turns.
+    let mut corpus_sam = mover_exec::sam::CorpusSam::new();
 
     // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
     // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
@@ -933,6 +944,10 @@ fn run() -> Result<()> {
             let mut w_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
             w_ctrl.append_tokens(&wp);
             w_ctrl.append_tokens(&[w_tok]);
+            if !args.no_corpus_sam {
+                corpus_sam.append_turn_committed(&wp);
+                corpus_sam.append_committed(&[w_tok]);
+            }
             let mut round_cold_sum = 0u64;
             let mut round_batches = 0u64;
             while w_emitted < args.warmup_decode_steps {
@@ -1042,6 +1057,9 @@ fn run() -> Result<()> {
                     w_tok = next;
                     w_ctrl.append_tokens(&[next]);
                     w_ctrl.observe_telemetry(w_tel);
+                    if !args.no_corpus_sam {
+                        corpus_sam.append_committed(&[next]);
+                    }
                     w_pos += 1;
                     w_emitted += 1;
                 } else {
@@ -1055,6 +1073,9 @@ fn run() -> Result<()> {
                         slots: vec![Cut { slot: 0, length: w_pos + out.kept_rows, rows: out.kept_rows }],
                     })?;
                     check!(cut_ans == Answer::Done, "unexpected warmup Cut answer: {cut_ans:?}");
+                    if !args.no_corpus_sam {
+                        corpus_sam.append_committed(&out.emitted);
+                    }
                     w_tok = *out.emitted.last().unwrap();
                     w_pos += out.kept_rows;
                     w_emitted += out.emitted.len();
@@ -1096,14 +1117,14 @@ fn run() -> Result<()> {
 
         // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
         let mut page_pool = PagePool::new(args.pages);
-        // Reserve 2 disjoint scratch KV pages per source for single-stream 2-branch `--c1-tree` verify.
-        let alt_scratch_pages: Option<[[u32; 2]; 4]> = if args.c1_tree && case_concurrency == 1 {
-            let mut arr = [[0u32; 2]; 4];
-            for src in &mut arr {
-                src[0] = page_pool.alloc_page()?;
-                src[1] = page_pool.alloc_page()?;
+        // Reserve 3 * 4 * 2 = 24 strictly disjoint scratch KV pages (`dag_scratch_page_id`) for multi-fork `--c1-tree`.
+        let multi_fork_scratch_base: Option<u32> = if args.c1_tree && case_concurrency == 1 {
+            let base = page_pool.alloc_page()?;
+            for offset in 1..24u32 {
+                let p = page_pool.alloc_page()?;
+                check!(p == base + offset, "non-contiguous scratch page allocation");
             }
-            Some(arr)
+            Some(base)
         } else {
             None
         };
@@ -1184,7 +1205,10 @@ fn run() -> Result<()> {
     let mut timed_batches = 0usize;
     let mut dead_pruned_drafts = 0usize;
     let mut sam_chained_drafts = 0usize;
+    let mut corpus_skips = 0usize;
+    let mut corpus_chained_drafts = 0usize;
     let mut c1_tree_forks = 0usize;
+    let mut c1_tree_multi_steps = 0usize;
     let mut c1_tree_alt_hits = 0usize;
     let mut last_step_tel = mover_exec::PagingTelemetry::from_counts(40, 0);
     let mut sum_proposed_k = 0usize;
@@ -1224,7 +1248,7 @@ fn run() -> Result<()> {
         // Phase 1: Propose speculative drafts per active slot (PLD first, then batched DSpark + dead-row pruning).
         let t_draft = Instant::now();
         let mut slot_drafts: Vec<Vec<u32>> = vec![Vec::new(); active_indices.len()];
-        let mut active_tree: Option<mover_exec::tree::SpecTree> = None;
+        let mut active_tree: Option<mover_exec::tree::MultiForkTree> = None;
         let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
         let mut batch_proposed_k = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
@@ -1241,14 +1265,31 @@ fn run() -> Result<()> {
                 batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`,
-                // `MAX_LONG_REQUESTS = 2`) fed by real per-step `cold_experts` telemetry.
-                // `--fixed-k`: bypasses governor throttling for clean fixed `K=3`/`4`/`5` A/B sweeps.
+                // Zero-GPU-cost cross-session `CorpusSam` skip (`match >= 6` tokens -> 0.00 ms draft!).
+                let corpus_skip = if !args.no_corpus_sam && args.spec_mode == SpecMode::Hybrid {
+                    slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k)
+                } else {
+                    Vec::new()
+                };
+                if !corpus_skip.is_empty() {
+                    if timed_started {
+                        corpus_skips += 1;
+                    }
+                    batch_proposed_k += corpus_skip.len();
+                    slot_drafts[pos_in_batch] = corpus_skip;
+                    continue;
+                }
+                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`)
+                // capped by confidence-gated `early_stop_draft_depth` so low-survival prose steps
+                // skip GPU Markov rollout steps that `dead_rows` would immediately prune.
+                // `--fixed-k`: bypasses governor/early-stop for clean fixed `K=3`/`4`/`5` A/B sweeps.
                 let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
                 let d_k = if case_fixed_k {
                     capped
                 } else {
-                    slots[slot_idx].pld_ctrl.choose_batch_gated_k(active_c, capped)
+                    slots[slot_idx]
+                        .pld_ctrl
+                        .choose_early_stop_k(active_c, capped, !args.no_early_stop_draft)
                 };
                 if d_k > 0 {
                     let s = &slots[slot_idx];
@@ -1307,34 +1348,50 @@ fn run() -> Result<()> {
                         let chained = slots[slot_idx]
                             .pld_ctrl
                             .chain_sam_after_dspark(active_c, &pruned, chain_cap);
-                        if timed_started {
-                            sam_chained_drafts += chained.len();
+                        if !chained.is_empty() {
+                            if timed_started {
+                                sam_chained_drafts += chained.len();
+                            }
+                            pruned.extend_from_slice(&chained);
+                        } else if !args.no_corpus_sam {
+                            let c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
+                                &corpus_sam,
+                                active_c,
+                                &pruned,
+                                chain_cap,
+                            );
+                            if timed_started {
+                                corpus_chained_drafts += c_chain.len();
+                            }
+                            pruned.extend_from_slice(&c_chain);
                         }
-                        pruned.extend_from_slice(&chained);
                     }
-                    // Optional single-stream 2-branch `c1_tree` fork (`--c1-tree`) using DSpark's
-                    // 2nd-best candidate (`slice.other`) + AnTT-verified `plan_spec_tree_q16`.
-                    let mut fork_at_word = 0u32;
-                    let mut alt_toks: Vec<u32> = Vec::new();
-                    if alt_scratch_pages.is_some() && active_c == 1 && !pruned.is_empty() {
+                    // Optional single-stream multi-fork `c1_tree` (`1..=3` branches on hot `p_cold <= 0.05`
+                    // steps, `<= 1` branch on warmer steps) using DSpark's 2nd/3rd-best candidates + SAM.
+                    let mut fork_branches: Vec<mover_exec::tree::TreeBranch> = Vec::new();
+                    if multi_fork_scratch_base.is_some() && active_c == 1 && !pruned.is_empty() {
                         let phase_left = target_limit - slots[slot_idx].emitted;
                         let tree_max_rows = MAX_FAST_DECODE_ROWS.min(1 + phase_left.saturating_sub(1)).min(16);
-                        if let Some((tree, _dec)) = slots[slot_idx].pld_ctrl.propose_c1_tree_alt(
+                        let corpus_ref = (!args.no_corpus_sam).then_some(&corpus_sam);
+                        if let Some(tree) = slots[slot_idx].pld_ctrl.propose_c1_multi_fork(
                             &slice,
                             &pruned,
+                            corpus_ref,
                             last_step_tel,
                             tree_max_rows,
                         )? {
-                            fork_at_word = tree.fork_at as u32;
-                            alt_toks = tree.alt;
+                            fork_branches = tree.branches;
                         }
                     }
                     packed.push(pruned.len() as u32);
                     packed.extend_from_slice(&pruned);
-                    if alt_scratch_pages.is_some() && active_c == 1 {
-                        packed.push(fork_at_word);
-                        packed.push(alt_toks.len() as u32);
-                        packed.extend_from_slice(&alt_toks);
+                    if multi_fork_scratch_base.is_some() && active_c == 1 {
+                        packed.push(fork_branches.len() as u32);
+                        for b in &fork_branches {
+                            packed.push(b.fork_at as u32);
+                            packed.push(b.tokens.len() as u32);
+                            packed.extend_from_slice(&b.tokens);
+                        }
                     }
                 }
             }
@@ -1351,23 +1408,25 @@ fn run() -> Result<()> {
                 check!(cursor + len <= synced.len(), "truncated broadcast draft payload");
                 let primary = synced[cursor..cursor + len].to_vec();
                 cursor += len;
-                if alt_scratch_pages.is_some() && active_c == 1 {
-                    check!(cursor + 2 <= synced.len(), "truncated broadcast c1_tree header");
-                    let fork_at = synced[cursor] as usize;
-                    let alt_len = synced[cursor + 1] as usize;
-                    cursor += 2;
-                    check!(cursor + alt_len <= synced.len(), "truncated broadcast c1_tree alt payload");
-                    let alt = synced[cursor..cursor + alt_len].to_vec();
-                    cursor += alt_len;
-                    if !alt.is_empty() {
+                if multi_fork_scratch_base.is_some() && active_c == 1 {
+                    check!(cursor < synced.len(), "truncated broadcast multi_fork count");
+                    let n_branches = synced[cursor] as usize;
+                    cursor += 1;
+                    let mut branches = Vec::with_capacity(n_branches);
+                    for _ in 0..n_branches {
+                        check!(cursor + 2 <= synced.len(), "truncated broadcast multi_fork header");
+                        let fork_at = synced[cursor] as usize;
+                        let blen = synced[cursor + 1] as usize;
+                        cursor += 2;
+                        check!(cursor + blen <= synced.len(), "truncated broadcast multi_fork payload");
+                        let toks = synced[cursor..cursor + blen].to_vec();
+                        cursor += blen;
+                        branches.push(mover_exec::tree::TreeBranch { fork_at, tokens: toks });
+                    }
+                    if !branches.is_empty() {
                         active_tree = Some(
-                            mover_exec::tree::SpecTree::with_fork(
-                                primary.clone(),
-                                fork_at,
-                                alt,
-                                MAX_FAST_DECODE_ROWS,
-                            )
-                            .map_err(|e| Error(e.0))?,
+                            mover_exec::tree::MultiForkTree::new(primary.clone(), branches, MAX_FAST_DECODE_ROWS)
+                                .map_err(|e| Error(e.0))?,
                         );
                     }
                 }
@@ -1380,19 +1439,19 @@ fn run() -> Result<()> {
         // Phase 2: One batched `PagedDecode` verify pass across all `active_c` slots (<= 48 rows, captured graphs).
         let t_verify = Instant::now();
         let mut copies: Vec<Copied> = Vec::new();
-        let mut parts: Vec<Rows> = Vec::with_capacity(active_indices.len() + usize::from(active_tree.is_some()));
-        let mut asked: Vec<Asked> = Vec::with_capacity(active_indices.len() + usize::from(active_tree.is_some()));
+        let extra_parts = active_tree.as_ref().map_or(0, |t| t.branches.len());
+        let mut parts: Vec<Rows> = Vec::with_capacity(active_indices.len() + extra_parts);
+        let mut asked: Vec<Asked> = Vec::with_capacity(active_indices.len() + extra_parts);
         let mut total_verify_rows = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
             let drafts = &slot_drafts[pos_in_batch];
             let v_rows = 1 + drafts.len();
             total_verify_rows += v_rows;
             let s = &mut slots[slot_idx];
-            let need_toks = if let Some(ref tree) = active_tree {
-                s.pos as usize + v_rows.max(tree.fork_at + 1 + tree.alt.len())
-            } else {
-                s.pos as usize + v_rows
-            };
+            let max_branch_end = active_tree
+                .as_ref()
+                .map_or(0, |t| t.branches.iter().map(|b| b.fork_at + 1 + b.tokens.len()).max().unwrap_or(0));
+            let need_toks = s.pos as usize + v_rows.max(max_branch_end);
             page_pool.ensure_for_tokens(&mut s.tables, need_toks)?;
             parts.push(Rows {
                 slot: s.slot,
@@ -1404,51 +1463,63 @@ fn run() -> Result<()> {
             });
             asked.push(Asked { prompt: 0, sample });
         }
-        if let (Some(tree), Some(scratch)) = (&active_tree, &alt_scratch_pages) {
+        if let (Some(tree), Some(scratch_base)) = (&active_tree, multi_fork_scratch_base) {
             let s = &slots[0];
-            let alt_slot = 1u32;
-            let alt_from = s.pos + tree.fork_at as u32 + 1;
-            let alt_len = tree.alt.len();
-            let mut alt_tables = s.tables.clone();
-            for (src_idx, &layer) in SOURCES.iter().enumerate() {
-                let tok_per_entry = if halves(layer) { 2 } else { 1 };
-                let first_entry = (alt_from as usize) / tok_per_entry;
-                let last_entry = ((alt_from as usize) + alt_len - 1) / tok_per_entry;
-                let p_start = first_entry / PAGE;
-                let p_end = last_entry / PAGE;
-                for p in p_start..=p_end {
-                    let k = p - p_start;
-                    check!(k < 2, "alt branch spanned > 2 pages");
-                    let orig = s.tables[src_idx][p];
-                    let dst = scratch[src_idx][k];
-                    alt_tables[src_idx][p] = dst;
-                    if p == p_start {
-                        copies.push(Copied { from: orig, to: dst });
+            let mut order_branches: Vec<Branch> = Vec::with_capacity(tree.branches.len());
+            let mut branch_parts: Vec<Rows> = Vec::with_capacity(tree.branches.len());
+            for (b_idx, branch) in tree.branches.iter().enumerate() {
+                let alt_slot = (1 + b_idx) as u32;
+                let alt_from = s.pos + branch.fork_at as u32 + 1;
+                let alt_len = branch.tokens.len();
+                let mut alt_tables = s.tables.clone();
+                for (src_idx, &layer) in SOURCES.iter().enumerate() {
+                    let tok_per_entry = if halves(layer) { 2 } else { 1 };
+                    let first_entry = (alt_from as usize) / tok_per_entry;
+                    let last_entry = ((alt_from as usize) + alt_len - 1) / tok_per_entry;
+                    let p_start = first_entry / PAGE;
+                    let p_end = last_entry / PAGE;
+                    for p in p_start..=p_end {
+                        let k = p - p_start;
+                        check!(k < 2, "branch {b_idx} spanned > 2 pages");
+                        let orig = s.tables[src_idx][p];
+                        let dst = mover_exec::tree::dag_scratch_page_id(
+                            scratch_base,
+                            b_idx as u32,
+                            src_idx as u32,
+                            k as u32,
+                        );
+                        alt_tables[src_idx][p] = dst;
+                        if p == p_start {
+                            copies.push(Copied { from: orig, to: dst });
+                        }
                     }
                 }
-            }
-            let br_ans = mover.obey(Order::Branch {
-                slot: 0,
-                base: s.pos,
-                branches: vec![Branch {
+                order_branches.push(Branch {
                     slot: alt_slot,
-                    depth: tree.fork_at as u32,
+                    depth: branch.fork_at as u32,
                     length: alt_len as u32,
-                }],
-            })?;
+                });
+                branch_parts.push(Rows {
+                    slot: alt_slot,
+                    from: alt_from,
+                    tokens: vec![branch.tokens[0]],
+                    drafts: branch.tokens[1..].to_vec(),
+                    tables: alt_tables,
+                    same: [0; 4],
+                });
+                total_verify_rows += alt_len;
+            }
+            let br_ans = mover.obey(Order::Branch { slot: 0, base: s.pos, branches: order_branches })?;
             check!(br_ans == Answer::Done, "unexpected Branch answer: {br_ans:?}");
-            parts.push(Rows {
-                slot: alt_slot,
-                from: alt_from,
-                tokens: vec![tree.alt[0]],
-                drafts: tree.alt[1..].to_vec(),
-                tables: alt_tables,
-                same: [0; 4],
-            });
-            asked.push(Asked { prompt: 0, sample });
-            total_verify_rows += alt_len;
+            for bp in branch_parts {
+                parts.push(bp);
+                asked.push(Asked { prompt: 0, sample });
+            }
             if timed_started {
-                c1_tree_forks += 1;
+                c1_tree_forks += tree.branches.len();
+                if tree.branches.len() > 1 {
+                    c1_tree_multi_steps += 1;
+                }
             }
         }
         check!(
@@ -1515,17 +1586,18 @@ fn run() -> Result<()> {
         if let Some(tree) = active_tree {
             let phase_left = target_limit - slots[0].emitted;
             let s = &mut slots[0];
-            let outcome = s.pld_ctrl.verify_tree_and_observe(&tree, &winners, None, phase_left, step_tel);
+            let outcome = s.pld_ctrl.verify_multi_fork_and_observe(&tree, &winners, None, phase_left, step_tel);
             check!(
                 !outcome.tokens.is_empty(),
                 "c1_tree verify returned 0 tokens (reason={:?})",
                 outcome.reason
             );
             let n = outcome.tokens.len();
-            if outcome.taken_alt {
-                let kept_alt = (n - (tree.fork_at + 1)) as u32;
-                let join_ans = mover.obey(Order::Join { slot: 0, winner: Some(1), kept: kept_alt })?;
-                check!(join_ans == Answer::Done, "unexpected Join(Some) answer: {join_ans:?}");
+            if let Some(b_idx) = outcome.winning_branch {
+                let win_slot = (1 + b_idx) as u32;
+                let kept_b = outcome.kept_branch_rows as u32;
+                let join_ans = mover.obey(Order::Join { slot: 0, winner: Some(win_slot), kept: kept_b })?;
+                check!(join_ans == Answer::Done, "unexpected Join(Some({win_slot})) answer: {join_ans:?}");
                 if timed_started {
                     c1_tree_alt_hits += 1;
                 }
@@ -1738,7 +1810,7 @@ fn run() -> Result<()> {
         let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} c1_tree={}/{} \
+             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} corpus={}/{} c1_tree={}/{}/{} \
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
@@ -1760,8 +1832,11 @@ fn run() -> Result<()> {
             !args.no_dead_rows,
             dead_pruned_drafts,
             sam_chained_drafts,
+            corpus_skips,
+            corpus_chained_drafts,
             c1_tree_forks,
             c1_tree_alt_hits,
+            c1_tree_multi_steps,
             timed_batches,
             accepted_per_step,
             mean_proposed_k,
@@ -1807,6 +1882,13 @@ fn run() -> Result<()> {
     }
 
     if case_idx + 1 < eval_case_count {
+        // Feed completed request's verified tokens into persistent `CorpusSam` (strictly committed!).
+        if !args.no_corpus_sam {
+            for s in &slots {
+                corpus_sam.append_turn_committed(&s.prompt);
+                corpus_sam.append_committed(&s.generated);
+            }
+        }
         let reset_slots: Vec<u32> = (0..case_concurrency as u32).collect();
         let rst = mover.obey(Order::Reset { slots: reset_slots })?;
         check!(rst == Answer::Done, "unexpected inter-case Reset answer: {rst:?}");

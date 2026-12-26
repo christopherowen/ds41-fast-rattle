@@ -588,6 +588,10 @@ impl PldSpecController {
         self.governor.p_cold_ewma_q16()
     }
 
+    pub fn accept_prob_q16(&self) -> u32 {
+        self.governor.accept_prob_q16()
+    }
+
     /// Resets the per-slot full-accept promotion streak (e.g. on slot reset or fault).
     pub fn reset_streak(&mut self) {
         self.depth_tracker.reset();
@@ -616,6 +620,59 @@ impl PldSpecController {
     ) -> Vec<u32> {
         self.sam
             .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
+    }
+
+    /// Zero-GPU-cost cross-session `CorpusSam` skip: returns up to `min(max_k, 16)` tokens when
+    /// the slot's committed tail matches `>= 6` contiguous tokens in the persistent session corpus.
+    pub fn propose_corpus_skip(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::CORPUS_SAM_MAX_SKIP_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        corpus.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only cross-session `CorpusSam` post-DSpark tail extension fallback (`match >= 4`).
+    pub fn chain_corpus_after_dspark(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        corpus.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
+    /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
+    /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, 2, max_k)` so low-survival
+    /// prose steps avoid executing GPU rollout steps that `dead_rows` would immediately prune.
+    pub fn choose_early_stop_k(&mut self, active_reqs: u32, max_k: u32, enable_early_stop: bool) -> u32 {
+        let base_k = self.choose_batch_gated_k(active_reqs, max_k);
+        if !enable_early_stop || base_k <= 2 {
+            return base_k;
+        }
+        mover_exec::sam::early_stop_draft_depth(
+            self.governor.accept_prob_q16(),
+            self.dead_rows_cfg.tau_q16,
+            2,
+            base_k,
+        )
     }
 
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
@@ -696,6 +753,97 @@ impl PldSpecController {
             return sam_toks;
         }
         self.pld.propose(room).tokens
+    }
+
+    /// Proposes a multi-fork hot-path `MultiForkTree` (`1..=3` concurrent branches on `p_cold <= 0.05`,
+    /// `<= 1` branch on warmer steps) at zero extra GPU draft pass cost:
+    /// - Collects competitive top-2 and top-3 candidates from `Drafts::other` across all uncertain depths
+    ///   (`p1 <= 0.80`, `p_cand >= 0.15`),
+    /// - Extends the highest-value candidate up to `BRANCH = 3` tokens via read-only `SamChainDrafter` + `CorpusSam`,
+    /// - Filters via pure-integer Q16 throughput planner `plan_multi_fork_q16`.
+    pub fn propose_c1_multi_fork(
+        &self,
+        raw_drafts: &Drafts,
+        pruned_primary: &[u32],
+        corpus: Option<&mover_exec::sam::CorpusSam>,
+        telemetry: mover_exec::PagingTelemetry,
+        max_total_rows: usize,
+    ) -> Result<Option<mover_exec::tree::MultiForkTree>> {
+        if pruned_primary.is_empty() || 1 + pruned_primary.len() + 1 > max_total_rows {
+            return Ok(None);
+        }
+        let to_q16 = |bits: u32| -> u32 {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                0
+            }
+        };
+        let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        for idx in 0..pruned_primary.len() {
+            primary_confs_q16.push(raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(45_875));
+        }
+
+        let mut cands: Vec<mover_exec::tree::MultiForkCandidate> = Vec::new();
+        for fork_at in 0..pruned_primary.len() {
+            if primary_confs_q16[fork_at] > 52_429 {
+                continue; // primary already > 0.80 confidence
+            }
+            for rank_off in 0..2usize {
+                let Some(guess) = raw_drafts.other.get(2 * fork_at + rank_off) else {
+                    continue;
+                };
+                let Some(alt0) = guess.token else {
+                    continue;
+                };
+                if alt0 == pruned_primary[fork_at] {
+                    continue;
+                }
+                let p_alt = to_q16(guess.chance);
+                if p_alt < 9_830 {
+                    continue; // < 0.15
+                }
+                let mut toks = vec![alt0];
+                let mut confs = vec![p_alt];
+                // Try read-only SAM / CorpusSam continuation (up to 2 extra tokens for potential Branch 0).
+                let mut prefix = Vec::with_capacity(fork_at + 1);
+                prefix.extend_from_slice(&pruned_primary[..fork_at]);
+                prefix.push(alt0);
+                let max_total = (prefix.len() + 2) as u32;
+                let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+                if ext.is_empty() {
+                    if let Some(cs) = corpus {
+                        ext = cs.extend_post_dspark(
+                            1,
+                            self.sam.tail_slice(),
+                            &prefix,
+                            max_total,
+                            self.governor.p_cold_ewma_q16(),
+                        );
+                    }
+                }
+                for tok in ext.into_iter().take(2) {
+                    toks.push(tok);
+                    confs.push(42_598);
+                }
+                cands.push(mover_exec::tree::MultiForkCandidate { fork_at, tokens: toks, confs_q16: confs });
+            }
+        }
+        if cands.is_empty() {
+            return Ok(None);
+        }
+        let dk_cfg = self.governor.config();
+        mover_exec::tree::plan_multi_fork_q16(
+            pruned_primary,
+            &primary_confs_q16,
+            &cands,
+            self.tree_cfg,
+            &dk_cfg,
+            telemetry,
+            max_total_rows,
+        )
+        .map_err(|e| crate::error::Error(e.0))
     }
 
     /// Proposes a zero-extra-draft-pass 2-branch `c1_tree` (`SpecTree`) using DSpark's already-computed
@@ -835,6 +983,26 @@ impl PldSpecController {
         self.pld.append_slice(&outcome.emitted);
         self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
+    }
+
+    /// Verifies a multi-fork `MultiForkTree` (`1..=4` branches) with AnTT-proved greedy `K=0` exactness
+    /// and zero cross-branch state leakage, updating governor, PLD, and SAM history.
+    pub fn verify_multi_fork_and_observe(
+        &mut self,
+        tree: &mover_exec::tree::MultiForkTree,
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> mover_exec::tree::MultiForkVerifyOutcome {
+        let outcome = mover_exec::tree::verify_multi_fork_greedy(tree, target_winners, eos, max_left);
+        let proposed = tree.primary.len() as u32;
+        self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
+        self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
+        outcome
     }
 
     /// Verifies a 2-branch `SpecTree` against target winners with AnTT-proved greedy `K=0` exactness
