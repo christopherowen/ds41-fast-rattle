@@ -6,6 +6,7 @@
 //!   `WS_LOAN` reclaim guards before prefill workspace use, and batched rows beyond `m <= 3`.
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
+mod refill;
 mod timing;
 
 use super::offload::{
@@ -1444,13 +1445,14 @@ impl PrefillStreamWorker {
             .spawn(move || {
                 let _ = ctx_bg.bind_to_thread();
                 let mut pf_uring = PrefillUring::try_new(&file, w_bytes, world_size);
+                let refill = refill::enabled(world_size, pf_uring.as_ref());
                 if world_size == 2 {
                     let stripe = match &pf_uring {
                         Some(u) if u.large => "large",
                         Some(_) => "mdts128k",
                         None => "pread",
                     };
-                    eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe}");
+                    eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe} refill={refill}");
                 }
                 let idle_only = mover_engram::store::idle_lookahead(world_size as u32);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
@@ -1469,7 +1471,12 @@ impl PrefillStreamWorker {
                             let mut parked = Duration::ZERO;
                             let mut done = 0usize;
                             let mut result = bank.ensure_experts(cold_ids.len());
-                            if result.is_ok() {
+                            if result.is_ok() && refill {
+                                result = pf_uring.as_mut().expect("refill requires uring").read_replenished(
+                                    &file, layer, &mut cold_ids, &mut bank, &mut routes, &cancel_bg, idle_only,
+                                    &mut done, &mut before_exact, &mut pruned, &mut parked,
+                                );
+                            } else if result.is_ok() {
                                 while done < cold_ids.len() {
                                     if cancel_bg.load(Ordering::Acquire) {
                                         break;
