@@ -5,6 +5,7 @@ from std.List use append-nil, append_assoc
 pub mod Steps
 pub mod Goals
 pub mod Choice
+pub mod Lacking
 pub mod In_vain
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

@@ -1,0 +1,51 @@
+-- An order to give slabs memory only names some that have none, and each once.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lacking {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.slabs.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.slabs.crate.proofs.Choice use Lacks, have-none, rises, rises-from
+from Rattle.slabs.specs use Each, Each_turns, Rising, choose
+from native.List use get_or, get_or-set-ne, length, length-set, set
+from std.Bool use Bool, false, not
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Is : (was : Bool) → (mapped : List Bool) → (slab : ℕ) → Type 0
+Is was mapped slab = (slab < length mapped) × (get_or mapped slab false ≡ was)
+
+stay : {was : Bool} (mapped : List Bool) (slab : ℕ) (new : Bool) (list : List ℕ) → Rising (suc slab) list → Each (Is was mapped) list
+    → Each (Is was (set mapped slab new)) list
+stay _ _ _ [] _ _ = tt
+stay mapped slab new (one ∷ rest) (above, later) ((inside, is), more) =
+    ( (omega only (inside, length-set mapped slab new), get_or-set-ne mapped slab one new false (omega only above) ∙ is)
+    , stay mapped slab new rest (rises-from rest (omega only above) later) more )
+
+each-turns : (was : Bool) (list : List ℕ) (mapped : List Bool) (least : ℕ) → Rising least list → Each (Is was mapped) list
+    → Each_turns was list mapped
+each-turns _ [] _ _ _ _ = tt
+each-turns was (slab ∷ rest) mapped _ (_, later) ((inside, is), more) =
+    (inside, is, each-turns was rest (set mapped slab (not was)) (suc slab) later (stay mapped slab (not was) rest later more))
+
+lacking : (mapped : List Bool) (list : List ℕ) → Each (Lacks mapped 0) list → Each (Is false mapped) list
+lacking _ [] _ = tt
+lacking mapped (slab ∷ rest) ((_, inside, lacks), more) = ((omega only inside, ap (λ n. get_or mapped n false) {x = slab} {y = slab - 0} omega ∙ lacks), lacking mapped rest more)
+
+pub chosen-turn : (size pages : ℕ) (mapped : List Bool) (left more : ℕ) → Each_turns false (choose size pages mapped 0 left more) mapped
+chosen-turn size pages mapped left more =
+    let list = choose size pages mapped 0 left more in
+    each-turns false list mapped 0 (rises size pages mapped 0 left more) (lacking mapped list (have-none size pages mapped 0 left more))
+
+pub choose-returns-else-extra-gt0-clause-lack : goal.choose-returns-else-extra-gt0-clause-lack-goal
+choose-returns-else-extra-gt0-clause-lack it =
+    let backing = it.args.backing.now in
+    let is : it.loop-rest.chosen ≡ choose backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more = grind (append-nil it.loop-rest.chosen) in
+    subst (λ (chosen : List ℕ). Each_turns false chosen backing.mapped) (sym is)
+      (chosen-turn backing.slab it.args.pages backing.mapped it.args.lacks it.args.more)
+
+pub choose-returns-clause-lack : goal.choose-returns-clause-lack-goal
+choose-returns-clause-lack it =
+    let backing = it.args.backing.now in
+    let is : it.loop-rest.chosen ≡ choose backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more = grind (append-nil it.loop-rest.chosen) in
+    subst (λ (chosen : List ℕ). Each_turns false chosen backing.mapped) (sym is)
+      (chosen-turn backing.slab it.args.pages backing.mapped it.args.lacks it.args.more)

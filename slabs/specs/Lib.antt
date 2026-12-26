@@ -1,12 +1,12 @@
 -- Which slabs get memory, and which lose it. Start at `wanted_in` and `spare_in`.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use AddsSlab, TakesSlab, pages_in
 from Rattle.pool.types use Backing, Pool
 from Rattle.slabs.types use Refused, Slabs, Slow, Spent
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
-from native.List use drop, get_or, length
+from native.List use drop, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
@@ -174,3 +174,15 @@ Added (slab ∷ rest) before after = (next : Pool) × AddsSlab slab before next 
 abbrev pub Taken : List ℕ → (before after : Pool) → Type 0
 Taken [] before after = after ≡ before
 Taken (slab ∷ rest) before after = (next : Pool) × TakesSlab slab before next × Taken rest next after
+
+-- ## Which slabs have memory after an order
+
+-- One after the other, each of these slabs is there and is still as it was: with memory, or without. So each is there once.
+abbrev pub Each_turns : (was : Bool) → List ℕ → (mapped : List Bool) → Type 0
+Each_turns _ [] _ = ⊤
+Each_turns was (slab ∷ rest) mapped =
+    (slab < length mapped) × (get_or mapped slab false ≡ was) × Each_turns was rest (set mapped slab (not was))
+
+abbrev pub turned : (was : Bool) → List ℕ → (mapped : List Bool) → List Bool
+turned _ [] mapped = mapped
+turned was (slab ∷ rest) mapped = turned was rest (set mapped slab (not was))
