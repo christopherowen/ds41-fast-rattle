@@ -238,3 +238,16 @@ tp2-tail-page-unique a b p q i j hp hq hi hj eq =
     (omega only (hp, hq, hi, hj, eq),
      omega only (hp, hq, hi, hj, eq),
      omega only (hp, hq, hi, hj, eq))
+
+-- The worker detaches all of W2, then writes only the exact suffix.
+-- Each 1152 x 5120 four-bit matrix is 720 pages of 4096 bytes.
+pub tp2-refill-prefix-untouched : (cut a b page : ℕ)
+    → a < cut → cut ≤ b → page < 720 → a * 720 + page < b * 720
+tp2-refill-prefix-untouched cut a b page ha hb hp = omega only (ha, hb, hp)
+
+-- Counting 128 KiB disk commands before IRQ padding, splitting the exact
+-- suffix leaves the amount of useful work unchanged.
+pub tp2-refill-split-work : (cut slots : ℕ)
+    → cut ≤ slots
+    → cut * 69 + (slots - cut) * 46 + (slots - cut) * 23 ≡ slots * 69
+tp2-refill-split-work cut slots h = omega only h

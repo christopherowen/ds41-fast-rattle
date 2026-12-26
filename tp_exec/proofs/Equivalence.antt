@@ -858,3 +858,15 @@ pub tp2-hit-pass-unique : (start i j a b x y p q : ℕ)
 tp2-hit-pass-unique start i j a b x y p q hi hj hx hy hp hq ha hb eq =
     let same : x ≡ y = omega only (hp, hq, eq) in
     (omega only (hi, hj, hx, hy, ha, hb, same), omega only (hp, hq, eq))
+
+-- Four consecutive strip tasks share one atomic ticket. After the full
+-- waves, scalar tickets start at cut + 3 * cut.
+pub tp2-group4-ticket-unique : (a b i j : ℕ)
+    → i < 4 → j < 4 → a * 4 + i ≡ b * 4 + j
+    → (a ≡ b) × (i ≡ j)
+tp2-group4-ticket-unique a b i j hi hj eq =
+    (omega only (hi, hj, eq), omega only (hi, hj, eq))
+
+pub tp2-group4-tail-disjoint : (cut a b i : ℕ)
+    → a < cut → cut ≤ b → i < 4 → a * 4 + i < b + cut * 3
+tp2-group4-tail-disjoint cut a b i ha hb hi = omega only (ha, hb, hi)

@@ -13,10 +13,12 @@ DECLS = {
     "tp_exec/proofs/Equivalence.antt": [
         "w2-strip-fits", "w2-strip-unique", "tp2-clock-slot-unique",
         "tp2-hit-word-fits", "tp2-hit-pass-unique",
+        "tp2-group4-ticket-unique", "tp2-group4-tail-disjoint",
     ],
     "paging/proofs/Loan.antt": [
         "agreed-slot-reclaim", "agreed-slot-unique", "tp2-loan-stage-bounds",
         "tp2-tail-plane-fits", "tp2-tail-page-unique",
+        "tp2-refill-prefix-untouched", "tp2-refill-split-work",
     ],
 }
 
