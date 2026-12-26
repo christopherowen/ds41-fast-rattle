@@ -12,9 +12,10 @@
 use crate::cables::Ring;
 use crate::check;
 use crate::error::{Error, Result};
-use crate::link::{BUFFER, Exchanged, Link};
+use crate::link::{BUFFER, Exchanged, Link, PATIENCE};
 use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
 use crate::topology::{WorldSize, peer_rank};
+use std::time::Duration;
 
 /// Bytes of a row of the Engram table, and the same with its number before it: `kPhysicalRowBytes` and
 /// `kSparseA2aEntryBytes`.
@@ -107,6 +108,10 @@ impl Hosts<'_> {
     }
 }
 
+/// A TP2 rank can reach the sparse count handshake while its peer is still
+/// reading a full prompt's Engram table. Decode uses compact exchange instead.
+const SPARSE_PREFILL_WAIT: Duration = Duration::from_secs(30);
+
 /// Borrowed single-peer host exchange for TP2 (`world_size = 2`).
 pub struct HostPair<'a> {
     pub me: u32,
@@ -170,7 +175,7 @@ impl HostPair<'_> {
         let rank = self.me ^ 1;
         let mine = &out[rank as usize];
         check!(mine.len().is_multiple_of(ENTRY), "{} bytes aren't whole entries", mine.len());
-        let theirs = Pairs::count(self.link, (mine.len() / ENTRY) as u64)
+        let theirs = Pairs::count_with_timeout(self.link, (mine.len() / ENTRY) as u64, SPARSE_PREFILL_WAIT)
             .map_err(|e| sparse_failure(self.me, mine.len(), None, e))?;
         check!(theirs <= most, "rank {rank} sends {theirs} entries instead of {most} at most");
         let theirs = theirs as usize * ENTRY;
@@ -181,7 +186,7 @@ impl HostPair<'_> {
             to[some.len()..].fill(0);
             let got = self
                 .link
-                .exchange(part.len(), part.len() >= BOTH_RAILS)
+                .exchange_with_timeout(part.len(), part.len() >= BOTH_RAILS, SPARSE_PREFILL_WAIT)
                 .map_err(|e| sparse_failure(self.me, mine.len(), Some((theirs, &part)), e))?
                 .got;
             let some = theirs.min(part.end).saturating_sub(part.start);
@@ -372,9 +377,13 @@ impl Pairs<'_> {
 
     /// A number for a number.
     fn count(link: &mut Link, count: u64) -> Result<u64> {
+        Self::count_with_timeout(link, count, PATIENCE)
+    }
+
+    fn count_with_timeout(link: &mut Link, count: u64, timeout: Duration) -> Result<u64> {
         link.outgoing()?[..8].copy_from_slice(&count.to_le_bytes());
         let mut got = [0; 8];
-        got.copy_from_slice(link.exchange(8, false)?.got);
+        got.copy_from_slice(link.exchange_with_timeout(8, false, timeout)?.got);
         Ok(u64::from_le_bytes(got))
     }
 

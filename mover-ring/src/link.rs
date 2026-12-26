@@ -341,7 +341,8 @@ impl Exchange {
     ///
     /// The peer may already have begun the next exchange, whose bytes go to the other half of the buffer. Nothing else
     /// may come.
-    fn wait(&mut self, len: u32, number: u32, note: u32, end: &mut Patience) -> Result<()> {
+    fn wait(&mut self, len: u32, number: u32, note: u32, timeout: Duration) -> Result<()> {
+        let mut end = Patience::new(timeout);
         let (mut sent, mut got) = (false, false);
         if let Some(early) = self.early.take() {
             check!(early == (note, len), "the peer exchanges something else");
@@ -352,7 +353,7 @@ impl Exchange {
             let count = self.queue.poll(&mut ended[..if sent || got { 1 } else { 2 }])?;
             if count == 0 {
                 if !end.lasts() {
-                    return Err(exchange_timeout(end, sent, got));
+                    return Err(exchange_timeout(&end, timeout, sent, got));
                 }
                 continue;
             }
@@ -385,11 +386,11 @@ impl Exchange {
     }
 }
 
-/// Each rail starts a fresh PATIENCE interval. Reuse its deadline so successful
+/// Each rail starts a fresh timeout interval. Reuse its deadline so successful
 /// exchanges need neither another clock read nor any diagnostic formatting.
 #[cold]
-fn exchange_timeout(wait: &Patience, sent: bool, received: bool) -> Error {
-    let elapsed = PATIENCE + wait.end.elapsed();
+fn exchange_timeout(wait: &Patience, timeout: Duration, sent: bool, received: bool) -> Error {
+    let elapsed = timeout + wait.end.elapsed();
     Error(format!(
         "host exchange timeout rail_wait_us={} sent={sent} received={received}",
         elapsed.as_micros()
@@ -496,6 +497,11 @@ impl Link {
     /// Sends the first `len` bytes of `outgoing` and gets as many from the peer, which has to ask for the same:
     /// `exchange_full_duplex`. `both` asks for both rails even if there is little to send.
     pub fn exchange(&mut self, len: usize, both: bool) -> Result<Exchanged<'_>> {
+        self.exchange_with_timeout(len, both, PATIENCE)
+    }
+
+    /// The timeout applies separately to each rail, as in the default exchange.
+    pub(crate) fn exchange_with_timeout(&mut self, len: usize, both: bool, timeout: Duration) -> Result<Exchanged<'_>> {
         check!(self.works, "the link isn't connected, or has failed before");
         check!((1..=BUFFER).contains(&len), "an exchange of {len} bytes");
         // Whatever goes wrong now, the cards may still read and write.
@@ -512,7 +518,7 @@ impl Link {
         }
         for (i, part) in parts.iter().enumerate() {
             if let Some(part) = part {
-                let done = self.rails[i].exchange.wait(part.len as u32, number, note(i), &mut Patience::new(PATIENCE));
+                let done = self.rails[i].exchange.wait(part.len as u32, number, note(i), timeout);
                 let peer = self.peer;
                 done.map_err(|error| {
                     let whom = peer.map_or("another rank".into(), |rank| format!("rank {rank}"));
@@ -564,17 +570,19 @@ mod tests {
             end: Instant::now(),
             looks: 0,
         };
-        let error = exchange_timeout(&wait, true, false);
-        assert!(error.0.contains("sent=true received=false"));
-        let us = error
-            .0
-            .split_once("rail_wait_us=")
-            .unwrap()
-            .1
-            .split_whitespace()
-            .next()
-            .unwrap();
-        assert!(us.parse::<u128>().unwrap() >= PATIENCE.as_micros());
+        for timeout in [PATIENCE, Duration::from_secs(30)] {
+            let error = exchange_timeout(&wait, timeout, true, false);
+            assert!(error.0.contains("sent=true received=false"));
+            let us = error
+                .0
+                .split_once("rail_wait_us=")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            assert!(us.parse::<u128>().unwrap() >= timeout.as_micros());
+        }
     }
 
     #[test]
