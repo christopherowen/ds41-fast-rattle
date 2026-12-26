@@ -315,8 +315,9 @@ impl Drop for PrefillStreamWorker {
 }
 
 /// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
-/// `Head`, `Engram`, and lazy cold-miss `ExpertPool` entries on unified-memory GB10.
-const RUNTIME_RESERVE_MIB: u64 = 3072;
+/// `Head`, `DraftHead`, `PrefillStreamBank`, and `142 MiB` capped Engram row cache (`262,144`
+/// rows/table on TP1/TP2, freeing ~768 MiB -> ~90+ extra GPU-resident experts/node vs 3072 MiB).
+const RUNTIME_RESERVE_MIB: u64 = 2304;
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
 pub(crate) fn parse_mem_available_mib(meminfo: &str) -> Option<u64> {
