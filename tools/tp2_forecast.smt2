@@ -1,5 +1,5 @@
 ; A layer owns 97 words. Eight warps publish up to two rows each.
-; Expect four unsat results. Visibility and the ordered completion protocol
+; Expect seven unsat results. Visibility and the ordered completion protocol
 ; are premises, as in tp2_ordered_hits.smt2.
 (set-logic QF_LIA)
 (define-fun valid ((l Int) (w Int) (round Int) (lane Int)) Bool
@@ -44,5 +44,33 @@
 ; A u16 aggregate cannot overflow even if every prediction were identical.
 (declare-const n Int)
 (assert (and (<= 0 n) (<= n 96) (>= (* 464 n) 65536)))
+(check-sat)
+(pop)
+; W1/W3 prefix lane. A slot is 2161 pages including aligned W2 coverage.
+(declare-const ordinary Int)
+(declare-const predicted Int)
+(assert (and (<= 0 ordinary) (< ordinary 4) (<= 0 predicted) (< predicted 4)))
+(define-fun saved () Int (* 2161 (+ 4 predicted)))
+(declare-const prefix Int)
+(assert (and (<= 0 prefix) (<= prefix 1440)))
+(push)
+; All ordinary slots end before the first reserved up-plane prefix.
+(assert (> (* (+ 1 ordinary) 2161) saved))
+(check-sat)
+(pop)
+(push)
+; Suffixes do not touch a completed input plane while DMA reads it.
+(declare-const role Int)
+(assert (and (<= 0 role) (< role 2) (<= (* (+ role 1) 720) prefix)))
+(assert (> (+ saved (* role 720) 720) (+ saved prefix)))
+(check-sat)
+(pop)
+(push)
+; W2 is addressed after the 1440-page prefix, even with a leading
+; non-page-aligned skip inside its covering read.
+(declare-const skip Int)
+(assert (and (<= 0 skip) (< skip 4096)))
+(assert (or (> (+ (* 4096 (+ saved 1440)) skip 2949120) (* 4096 (+ saved 2161)))
+            (> (+ saved 2161) (* 8 2161))))
 (check-sat)
 (pop)

@@ -1,4 +1,4 @@
-//! A single interrupted expert in the proxy's dedicated registered lookahead buffer.
+//! Interrupted expert reads in the proxy's registered buffers.
 //! The byte layout is W1, W3, and the aligned covering read for W2, including its padding.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,51 @@ impl ReadPrefix {
 
     pub fn next_target(&self, current: usize) -> Option<(usize, u32)> {
         (current < self.layer && self.layer - current <= 3).then_some((self.layer, self.eid))
+    }
+}
+
+/// The optional W1/W3 lane partitions the eight registered demand slots.
+/// The first four hold ordinary demand. A prefix in the last four stays in
+/// place through its suffix read and DMA. Only the proxy touches the slots,
+/// and a subsequent prediction starts after the demand stream has drained.
+pub const UP_SLOTS: usize = 4;
+
+#[derive(Default)]
+pub struct UpSlots {
+    valid: [Option<ReadPrefix>; UP_SLOTS],
+    oldest: usize,
+}
+
+impl UpSlots {
+    /// A hit consumes the matching key. No other demand in this batch can
+    /// claim the same storage, even for duplicate expert IDs.
+    pub fn take(&mut self, layer: usize, eid: u32) -> Option<(usize, usize)> {
+        self.valid.iter_mut().enumerate().find_map(|(slot, p)| {
+            let completed = ReadPrefix::take_matching(p, layer, eid);
+            (completed > 0).then_some((UP_SLOTS + slot, completed))
+        })
+    }
+
+    /// Invalidate the old key before writing anything, even on errors.
+    pub fn start(&mut self, layer: usize, eid: u32) -> (usize, usize) {
+        if let Some(hit) = self.take(layer, eid) {
+            return hit;
+        }
+        let slot = (0..UP_SLOTS)
+            .map(|i| (self.oldest + i) % UP_SLOTS)
+            .find(|&i| self.valid[i].is_none())
+            .unwrap_or(self.oldest);
+        self.valid[slot] = None;
+        self.oldest = (slot + 1) % UP_SLOTS;
+        (UP_SLOTS + slot, 0)
+    }
+
+    /// Publish only after all reads for this prefix have completed and
+    /// returned their full lengths. Unrelated demand cannot discard it.
+    pub fn save(&mut self, physical: usize, prefix: ReadPrefix) {
+        if prefix.completed > 0 {
+            self.valid[physical - UP_SLOTS] = Some(prefix);
+        }
     }
 }
 
@@ -63,6 +108,67 @@ pub fn demand_planes(slots: usize, early_w13: bool) -> impl Iterator<Item = (usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn up_slot_handoffs_are_disjoint_across_mixed_demand_and_interruption() {
+        let mut up = UpSlots::default();
+        for turn in 0..100 {
+            for e in 0..4 {
+                let (slot, old) = up.start(turn, e);
+                assert!((4..8).contains(&slot));
+                assert_eq!(old, 0);
+                up.save(
+                    slot,
+                    ReadPrefix {
+                        layer: turn,
+                        eid: e,
+                        completed: (e as usize + 1) * 4096,
+                    },
+                );
+            }
+            let mut seen = [false; 8];
+            for e in [3, 0, 2, 1] {
+                assert_eq!(up.take(turn + 1, e), None);
+                let (slot, count) = up.take(turn, e).unwrap();
+                assert!(slot >= 4 && !seen[slot]);
+                seen[slot] = true;
+                assert_eq!(count, (e as usize + 1) * 4096);
+                assert_eq!(up.take(turn, e), None);
+            }
+        }
+    }
+
+    #[test]
+    fn up_slot_replacement_and_aborted_reads_never_relabel_stale_bytes() {
+        let mut up = UpSlots::default();
+        for eid in 0..5 {
+            let (slot, old) = up.start(19, eid);
+            assert_eq!(old, 0);
+            up.save(
+                slot,
+                ReadPrefix {
+                    layer: 19,
+                    eid,
+                    completed: 4096,
+                },
+            );
+        }
+        assert!(up.take(19, 0).is_none());
+        let (slot, old) = up.start(19, 4);
+        assert_eq!(old, 4096);
+        assert!(up.take(19, 4).is_none());
+        up.save(
+            slot,
+            ReadPrefix {
+                layer: 19,
+                eid: 4,
+                completed: 8192,
+            },
+        );
+        assert_eq!(up.start(19, 4), (slot, 8192));
+        // A failed read after start does not call save.
+        assert_eq!(up.start(19, 4), (slot, 0));
+    }
 
     #[test]
     fn larger_sqe_keeps_device_padding_and_every_suffix() {

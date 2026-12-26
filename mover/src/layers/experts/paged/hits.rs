@@ -28,6 +28,17 @@ fn base(cursor: u32) -> usize {
     FIRST + (cursor as usize & (SLOTS - 1)) * STRIDE
 }
 
+/// No miss can have been skipped before a newer ordered hit. This is only
+/// used to stop a speculative read, never to acknowledge or serve demand.
+pub(super) fn reached(words: &[AtomicU32], layer: usize) -> bool {
+    if words.len() < WORDS {
+        return false;
+    }
+    let latest = words[7].load(Ordering::Acquire);
+    latest != words[CONSUMED].load(Ordering::Relaxed)
+        && (words[base(latest.wrapping_sub(1)) + EXPERTS].load(Ordering::Relaxed) as usize) >= layer
+}
+
 /// `published` is an Acquire snapshot of word 7, taken after the request Acquire
 /// when a miss is pending. A miss blocks the next layer until the proxy replies.
 /// Consume through that snapshot before selecting any victims for the miss.
@@ -95,6 +106,23 @@ mod tests {
         words[start + EXPERTS].store(layer as u32, Relaxed);
         words[start + EXPERTS + 1].store(ids.len() as u32, Relaxed);
         words[7].fetch_add(1, Release);
+    }
+
+    #[test]
+    fn newer_hit_cancels_only_its_preceding_guesses_even_at_wrap() {
+        let mut last = u32::MAX;
+        let words = mailbox(last);
+        assert!(!reached(&words, 0));
+        publish(&words, 12, &[1, 2]);
+        assert!(reached(&words, 12));
+        assert!(!reached(&words, 13));
+        assert!(!reached(&words[..DOORBELL_WORDS], 12));
+        publish(&words, 13, &[3]);
+        assert!(reached(&words, 12));
+        assert!(reached(&words, 13));
+        assert!(!reached(&words, 14));
+        drain(&words, &mut last, 1, |_, _| Ok(())).unwrap();
+        assert!(!reached(&words, 0));
     }
 
     #[test]

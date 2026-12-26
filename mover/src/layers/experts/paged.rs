@@ -42,7 +42,9 @@ use mover_paging::prefill_reads::{
     GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only, speculative_layers,
     stage_misses,
 };
-use mover_paging::read_prefix::{ReadPrefix, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip};
+use mover_paging::read_prefix::{
+    ReadPrefix, UP_SLOTS, UpSlots, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip,
+};
 use mover_paging::router_read;
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
@@ -70,6 +72,7 @@ const PREFETCH_CACHE_MAX: usize = 24;
 /// Experts per pinned DMA chunk inside `DoorbellProxy` (`8 * 3 * 2.81 MiB = 67.5 MiB` pinned host RAM;
 /// chunked cleanly for arbitrary cold misses `k <= 384` across `C = 1..=8` with TRUE async DMA!).
 const DOORBELL_DMA_CHUNK: usize = 8;
+const _: () = assert!(2 * UP_SLOTS == DOORBELL_DMA_CHUNK);
 
 /// RAII wrapper for a `cuMemHostAlloc` pinned host buffer owned by the `DoorbellProxy` thread so
 /// `cuMemcpyHtoDAsync_v2` runs as true hardware Copy-Engine async DMA (zero pageable bounce copy!).
@@ -570,6 +573,9 @@ struct DoorbellUring {
     resume_enabled: bool,
     large_demand: bool,
     pending: Option<ReadPrefix>,
+    up_slots: Option<UpSlots>,
+    up_bytes: u64,
+    up_reused: u64,
     io: ExpbIoInfo,
     slot_io_bytes: usize,
     w2_max_aligned: usize,
@@ -623,7 +629,11 @@ impl DoorbellUring {
         };
         let sqes_per_expert =
             2 * io.w_bytes.div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
-        let max_sub_batch = (960 / sqes_per_expert.max(1)).clamp(1, DOORBELL_DMA_CHUNK);
+        // Repartition the existing allocation. Four slots remain available
+        // for demand even if every read-ahead prediction is wrong.
+        let up = world_size == 2 && std::env::var("DS41_TP2_LOOKAHEAD_W13").as_deref() == Ok("1");
+        let maximum = if up { UP_SLOTS } else { DOORBELL_DMA_CHUNK };
+        let max_sub_batch = (960 / sqes_per_expert.max(1)).clamp(1, maximum);
         Some(Self {
             uring,
             slot_buf,
@@ -636,6 +646,9 @@ impl DoorbellUring {
                 Some("0" | "false" | "FALSE" | "no" | "NO")
             ),
             pending: None,
+            up_slots: up.then(UpSlots::default),
+            up_bytes: 0,
+            up_reused: 0,
             io,
             slot_io_bytes,
             w2_max_aligned,
@@ -664,8 +677,8 @@ impl DoorbellUring {
     /// finishes — overlapping `W1`+`W3` GPU DMA behind `W2` NVMe reads with ZERO CPU `memcpy` when
     /// `slot_buf` is `HostNumaVmm`! Calls `on_sub_batch_end()` whenever another sub-batch will
     /// reuse `slot_buf` so in-flight GPU DMA drains before overwriting `slot_buf`.
-    /// A matching partial read stays in registered buffer 2 for its suffix. Its
-    /// planes use pinned staging. Returns the byte count already read by lookahead.
+    /// A matching prefix stays in its original registered buffer for the suffix.
+    /// Returns the byte count already read by lookahead.
     fn read_demand_pipelined<F, G, H>(
         &mut self,
         file: &ExpertFile,
@@ -693,8 +706,9 @@ impl DoorbellUring {
             let mut w2_skips = [0usize; DOORBELL_DMA_CHUNK];
             let mut commands = 0usize;
             let mut total_sqes = 0usize;
-            let mut resumed = None;
-            let mut ready_planes = 0;
+            let mut dedicated = None;
+            let mut physical: [usize; DOORBELL_DMA_CHUNK] = std::array::from_fn(|i| i);
+            let mut prefixes = [0usize; DOORBELL_DMA_CHUNK];
             // Resolve and validate every file range before adding any SQE.
             let mut regions = [(0u64, 0u64, 0usize); DOORBELL_DMA_CHUNK];
             for local in 0..sub_len {
@@ -703,14 +717,34 @@ impl DoorbellUring {
                 let (w2_first, w2_len, w2_skip) = self.w2_covering(base)?;
                 regions[local] = (base, w2_first, w2_len);
                 w2_skips[local] = w2_skip;
-                let prefix = ReadPrefix::take_matching(&mut self.pending, layer, eid);
+                let prefix = if let Some(up) = &mut self.up_slots {
+                    if let Some((slot, bytes)) = up.take(layer, eid) {
+                        check!(
+                            (UP_SLOTS..DOORBELL_DMA_CHUNK).contains(&slot)
+                                && sub_len <= UP_SLOTS
+                                && bytes <= 2 * w_bytes,
+                            "invalid forecast slot or prefix"
+                        );
+                        physical[local] = slot;
+                        self.up_reused += bytes as u64;
+                        bytes
+                    } else {
+                        0
+                    }
+                } else {
+                    let bytes = ReadPrefix::take_matching(&mut self.pending, layer, eid);
+                    if bytes != 0 {
+                        dedicated = Some(local);
+                    }
+                    bytes
+                };
                 if prefix != 0 {
                     check!(
                         prefix < 2 * w_bytes + w2_len && prefix.is_multiple_of(4096),
                         "invalid lookahead prefix"
                     );
-                    resumed = Some(local);
-                    reused = prefix;
+                    prefixes[local] = prefix;
+                    reused += prefix;
                 }
             }
             let role_major = try_publish_w13.is_some() && sub_len == miss_eids.len();
@@ -718,15 +752,16 @@ impl DoorbellUring {
                 let (base, w2_first, w2_len) = regions[local];
                 let offset = plane * w_bytes;
                 let (from, size) = if plane == 2 { (w2_first, w2_len) } else { (base + offset as u64, w_bytes) };
-                let (slot, slot_off, buffer, prefix) = if resumed == Some(local) {
-                    (self.prefetch_buf.start(), 0, 2, reused)
+                let (slot, slot_off, buffer) = if dedicated == Some(local) {
+                    (self.prefetch_buf.start(), 0, 2)
                 } else {
-                    (self.slot_buf.as_memory().start(), local * self.slot_io_bytes, 0, 0)
+                    (
+                        self.slot_buf.as_memory().start(),
+                        physical[local] * self.slot_io_bytes,
+                        0,
+                    )
                 };
-                let mut off = plane_prefix_skip(prefix, offset, size);
-                if plane < 2 && off == size {
-                    ready_planes += 1;
-                }
+                let mut off = plane_prefix_skip(prefixes[local], offset, size);
                 while off < size {
                     let len = demand_read_bytes(
                         self.large_demand, role_major && plane == 2, size - off, URING_MDTS_BYTES,
@@ -777,21 +812,41 @@ impl DoorbellUring {
             let slot_io_bytes = self.slot_io_bytes;
             let slot_mem = self.slot_buf.as_memory();
             let lookahead: &dyn Memory = &self.prefetch_buf;
+            let source = |local: usize| {
+                if dedicated == Some(local) {
+                    (lookahead, 0, false)
+                } else {
+                    (slot_mem, physical[local] * slot_io_bytes, is_vmm)
+                }
+            };
+            // Launch complete planes while the suffix is being read. Even
+            // on a callback error we must drain all outstanding CQEs. W2
+            // always has a nonempty suffix, so at least one CQE follows.
+            let mut ready_error = None;
+            'ready: for local in 0..sub_len {
+                for plane in 0..(prefixes[local] / w_bytes).min(2) {
+                    let (mem, offset, direct) = source(local);
+                    let start = offset + plane * w_bytes;
+                    if direct {
+                        host_to_gpu_dma_fence();
+                    }
+                    // SAFETY: lookahead reaped the complete plane. Suffix
+                    // SQEs and the other slots are disjoint from it.
+                    let data = unsafe { disk_bytes(mem, start..start + w_bytes) };
+                    if let Err(err) = on_plane_ready(base_idx + local, plane, data, direct) {
+                        ready_error = Some(err);
+                        break 'ready;
+                    }
+                }
+            }
             reap_uring_batch(
                 &mut self.uring,
                 &mut self.last_io,
                 &mut self.faulted,
                 total_sqes,
                 |name, got| {
-                    // Whole W1/W3 planes in the prefix have no new CQEs. Deliver them
-                    // exactly once, inside the drain loop so callback failures still drain.
-                    if let Some(local) = resumed {
-                        for plane in 0..std::mem::take(&mut ready_planes) {
-                            let start = plane * w_bytes;
-                            // SAFETY: lookahead reaped these pages before saving the prefix.
-                            let data = unsafe { disk_bytes(lookahead, start..start + w_bytes) };
-                            on_plane_ready(base_idx + local, plane, data, false)?;
-                        }
+                    if let Some(err) = ready_error.take() {
+                        return Err(err);
                     }
                     if name == URING_PAD_TAG {
                         check!(got as i32 == 4096, "io_uring mod-8 pad read failed: {}", got as i32);
@@ -807,11 +862,7 @@ impl DoorbellUring {
                     );
                     rem_plane[local][plane] -= 1;
                     if rem_plane[local][plane] == 0 {
-                        let (mem, slot_off, direct) = if resumed == Some(local) {
-                            (lookahead, 0, false)
-                        } else {
-                            (slot_mem, local * slot_io_bytes, is_vmm)
-                        };
+                        let (mem, slot_off, direct) = source(local);
                         if direct {
                             host_to_gpu_dma_fence();
                         }
@@ -841,6 +892,72 @@ impl DoorbellUring {
             base_idx = sub_end;
         }
         Ok(reused)
+    }
+
+    /// Leave W1/W3 directly in registered demand memory. Every new batch
+    /// starts after the prior batch's GPU synchronization, so no slot can
+    /// still be in use by a previous promotion.
+    fn predict_up(
+        &mut self,
+        file: &ExpertFile,
+        layer: usize,
+        eid: u32,
+        doorbell: &[AtomicU32],
+        req: u32,
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        check!(!self.faulted, "faulted W1/W3 forecast reader");
+        let start = file.expb_entry_offset(layer, eid as usize)?;
+        let len = self.io.w_bytes * 2;
+        let up = self.up_slots.as_mut().expect("W1/W3 lane configured");
+        let (slot, mut completed) = up.start(layer, eid);
+        while completed < len {
+            if doorbell[0].load(Ordering::Acquire) != req
+                || stop.load(Ordering::Acquire)
+                || hits::reached(doorbell, layer)
+            {
+                break;
+            }
+            let n = (len - completed).min(URING_LOOKAHEAD_QUANTUM_BYTES);
+            let mut offset = 0;
+            let mut sqes = 0;
+            while offset < n {
+                let size = demand_read_bytes(self.large_demand, false, n - offset, URING_MDTS_BYTES);
+                let at = completed + offset;
+                // SAFETY: the lane has exclusive access to one slot in
+                // [4,8). Offsets are within the first two contiguous planes.
+                let ok = unsafe {
+                    self.uring.push(
+                        Work::Read {
+                            file: self.io.fd,
+                            from: start + at as u64,
+                            to: self.slot_buf.as_memory().start().add(slot * self.slot_io_bytes + at),
+                            len: size as u32,
+                            buffer: Some(0),
+                        },
+                        size as u64,
+                    )
+                };
+                check!(ok, "W1/W3 forecast queue full");
+                offset += size;
+                sqes += 1;
+            }
+            submit_uring_all(&mut self.uring, sqes, &mut self.faulted)?;
+            reap_uring_batch(
+                &mut self.uring,
+                &mut self.last_io,
+                &mut self.faulted,
+                sqes,
+                |expected, got| {
+                    check!(u64::from(got) == expected, "short W1/W3 prediction: {}", got as i32);
+                    Ok(())
+                },
+            )?;
+            completed += n;
+            self.up_bytes += n as u64;
+        }
+        up.save(slot, ReadPrefix { layer, eid, completed });
+        Ok(())
     }
 
     /// Preemptible lookahead read in `512 KiB` (`4 x 128 KiB` `READ_FIXED`, `~80 us`) quanta:
@@ -2444,7 +2561,9 @@ impl DoorbellProxy {
                         Some(_) => "mdts128k",
                         None => "pread",
                     };
-                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered}");
+                    let up = uring.as_ref().is_some_and(|u| u.up_slots.is_some());
+                    let vmm = uring.as_ref().is_some_and(|u| u.slot_buf.is_vmm());
+                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered} lookahead_w13={up} vmm={vmm}");
                 }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
@@ -2488,23 +2607,24 @@ impl DoorbellProxy {
                             Ok(targets) => targets,
                             Err(e) => {
                                 eprintln!("[tp2_doorbell] miss fault layer={layer}: {e}");
-                                // Drain outstanding uploads before unblocking either waiter.
-                                if early_w13 {
-                                    let _ = unsafe { sys::cuStreamSynchronize(promo_stream) };
-                                }
+                                // An error can follow an already queued prefix DMA in either
+                                // mode. Never recycle or drop that slot while it is a source.
+                                let _ = unsafe { sys::cuStreamSynchronize(promo_stream) };
                                 fault();
-                                Vec::new()
+                                break;
                             }
                         };
                         last_req = req;
-                        // Wake GPU immediately BEFORE background lookahead prefetching!
+                        // Publish completed DMA to the GPU before either sequence.
+                        // On Grace the outer-shareable barrier is needed in both modes.
+                        host_to_gpu_dma_fence();
                         if let Some(w) = w13 {
                             // Fallback for prefetched hits, split batches, or a short W2 tail.
-                            host_to_gpu_dma_fence();
                             w[1].store(req, Ordering::Release);
                         }
                         doorbell_host[1].store(req, Ordering::Release);
-                        if !lookahead_targets.is_empty()
+                        if (!lookahead_targets.is_empty()
+                            || uring.as_ref().and_then(|u| u.pending?.next_target(layer)).is_some())
                             && doorbell_host[0].load(Ordering::Acquire) == last_req
                             && !stop_bg.load(Ordering::Acquire)
                         {
@@ -2535,7 +2655,7 @@ impl DoorbellProxy {
                                 break;
                             }
                         };
-                        if !targets.is_empty()
+                        if (!targets.is_empty() || uring.as_ref().and_then(|u| u.pending?.next_target(h_layer)).is_some())
                             && (!ordered || (doorbell_host[0].load(Ordering::Acquire) == last_req
                                 && doorbell_host[7].load(Ordering::Acquire) == hit))
                         {
@@ -2570,6 +2690,12 @@ impl DoorbellProxy {
                     eprintln!(
                         "TP2_HIT_HISTORY rank={rank} ordered={ordered} produced={produced} applied={} max_pending={} outstanding={}",
                         history.applied, history.max_pending, produced.wrapping_sub(history.last)
+                    );
+                }
+                if let Some(u) = &uring && u.up_slots.is_some() {
+                    eprintln!(
+                        "TP2_LOOKAHEAD_W13 rank={rank} read_bytes={} used_bytes={}",
+                        u.up_bytes, u.up_reused
                     );
                 }
                 drop(uring);
@@ -2637,9 +2763,21 @@ fn prefetch_targets_parallel(
     // new guess can overwrite its pages. Keep the original speculation budget.
     let resume = uring.as_ref().and_then(|u| u.pending?.next_target(current_layer));
     let fresh = targets.iter().copied().filter(|&target| Some(target) != resume);
-    for (t_layer, eid) in resume.into_iter().chain(fresh).take(targets.len()) {
+    // With no fresh guesses the interrupted read still has its original
+    // budget. Do not discard that runway on an intervening demand or hit.
+    for (t_layer, eid) in resume.into_iter().chain(fresh).take(targets.len().max(1)) {
         if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
             break;
+        }
+        if let Some(u) = uring.as_deref_mut().filter(|u| u.up_slots.is_some()) {
+            // Targets were filtered under the proxy lock. Even a redundant
+            // read cannot alter the resident set or publish a pointer.
+            if let Err(error) = u.predict_up(file, t_layer, eid, doorbell_host, last_req, stop) {
+                u.faulted = true;
+                eprintln!("[tp2_doorbell] W1/W3 forecast fault: {error}");
+                break;
+            }
+            continue;
         }
         let mut buf = match shared.lock() {
             Ok(mut guard) => {
