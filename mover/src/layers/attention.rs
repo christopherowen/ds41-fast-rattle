@@ -13,6 +13,7 @@ mod whole;
 
 pub use bounds::Certified;
 
+use super::plan::sp_stride_for_world;
 use super::{Form, Halves, Rows};
 use crate::check;
 use crate::device::{Device, Event, Stream};
@@ -266,12 +267,13 @@ fn speeds() -> [f32; 2 * SPEEDS] {
 impl Attention {
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
+        let found_rows = if weights.ranks >= 2 { sp_stride_for_world(weights.ranks, most) } else { most / RANKS };
         Ok(Self {
             few: Few::new(device, on, weights)?,
             chosen: device.zeros("d_comp_topk_n", most)?,
             tops: device.zeros("d_comp_topk", most * TOP)?,
             candidates: device.zeros("d_cand_count", most)?,
-            found: device.zeros("d_cqsp64_topk_phys", most / RANKS * TOP)?,
+            found: device.zeros("d_cqsp64_topk_phys", found_rows * TOP)?,
             holds: None,
             blocks: device.zeros("d_cand_blocks", most * BLOCKS)?,
             own_blocks: None,

@@ -1476,4 +1476,53 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn sp_16k_buffer_layout_and_found_capacity_exact_for_tp2_tp3_tp4() {
+        // Mirrors `mover/src/layers/attention/shared.rs::can_run_sp_to_output` and `Attention::new` `found` sizing.
+        const HEADS_ROW: usize = 64 * 512;
+        const HIDDEN: usize = 5120;
+        const SCALED: usize = 32;
+        const KEYS: usize = 528;
+        const MAPPED: usize = 512;
+        const SHARED_JOINED: usize = 32768;
+        const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+
+        fn sp_stride(w: usize, m: usize) -> usize {
+            if w <= 1 {
+                return m;
+            }
+            let raw = m.div_ceil(w);
+            if w == 2 || w == 3 { (raw + 1) & !1 } else { raw }
+        }
+
+        for m in [1024usize, 2048, 4096, 8192, 16384] {
+            let most = (m + 3).next_multiple_of(4);
+            let codes_len = most * (HEADS_ROW / 2);
+            let scales_len = most * (HEADS_ROW / 2 / SCALED);
+            for w in [2usize, 3, 4] {
+                let each = sp_stride(w, m);
+                let last_len = m.saturating_sub((w - 1) * each);
+                let keys_start = (each * 2 * HEADS_ROW).next_multiple_of(256);
+                let keys_end = keys_start + w * each * KEYS;
+                let found_rows = sp_stride(w, most);
+
+                // Every TP2/TP3/TP4 prefill with `last_len >= MAPPED` (e.g. m=16384 on TP2/TP3/TP4,
+                // m=2048 on TP2/TP3/TP4, m=1024 on TP2) must satisfy all zero-extra-alloc buffer bounds
+                // AND fit inside `d_cqsp64_topk_phys` (`found_rows >= each`) so `attend_rows_early` fires!
+                let expected_eligible = last_len >= MAPPED;
+                let fits = last_len >= MAPPED
+                    && each * 2 * HEADS_ROW <= most * SHARED_JOINED
+                    && keys_end <= most * SHARED_QUERIES
+                    && w * each * HIDDEN * 2 <= most * SHARED_JOINED
+                    && each * HEADS_ROW <= codes_len
+                    && each * (HEADS_ROW / SCALED) <= scales_len;
+                assert_eq!(fits, expected_eligible, "TP{w} m={m} SP buffer check mismatch");
+                assert!(
+                    found_rows >= each,
+                    "TP{w} m={m}: found_rows ({found_rows}) < each ({each}) would block attend_rows_early"
+                );
+            }
+        }
+    }
 }
