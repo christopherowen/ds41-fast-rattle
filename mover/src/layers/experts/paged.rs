@@ -4204,13 +4204,30 @@ impl PagedResident {
         let weights = &layer.forward;
         let images = images.filter(|_| weights.image_bias.is_some());
         let count = half.kept();
+        let mut deferred_shared = None;
         if images.is_none()
             && count <= 16
             && fused_shared_router_enabled_env()
             && self.experts.few.shared_sums.is_some()
             && self.experts.few.shared_arrived.is_some()
         {
-            self.experts.begin_fused_decode_pdl(on, weights, count, rows)?;
+            // Keep the verified router and forecast on the main stream. Only the
+            // nonblocking TP2 cold split can start shared work after ringing.
+            static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let router_only = *FIRST
+                .get_or_init(|| std::env::var("DS41_TP2_DOORBELL_FIRST").as_deref() == Ok("1"))
+                && self.world_size() == 2
+                && self.experts.few.inner == 1152
+                && half.form == Form::Few
+                && (1..=8).contains(&count)
+                && !self.experts.few.tp2_prefill
+                && !all_resident_hit
+                && elig.gpu_doorbell_cold
+                && self.experts.few.proxy.is_some()
+                && cold_beside_enabled_env();
+            self.experts
+                .begin_fused_decode_pdl(on, weights, count, rows, router_only)?;
+            deferred_shared = router_only.then_some(weights);
         } else {
             self.experts.begin_short(on, weights, half, images, rows)?;
         }
@@ -4262,6 +4279,7 @@ impl PagedResident {
         self.experts.paged_with_fast_path(
             on,
             &weights.experts,
+            deferred_shared,
             half.layer,
             count,
             rows,
@@ -4631,23 +4649,23 @@ impl Experts<Paged> {
         })
     }
 
-    /// Fused PDL decode prologue for `count in 1..=16`:
-    /// 1. Launches `kernels.streams.shared_and_router_16_early` on `stream` (PDL-chained directly
-    ///    out of `end_*_early (L Attn)`, computing BOTH `scores` AND `shared_codes`/`shared_scales`
-    ///    in ONE fused pass with 0-ULP identical math across all `m in 1..=16`!).
-    /// 2. Immediately kicks decode-specialized `kernels.moe.decode_16x32` (Shared W2) on `side.aux`
-    ///    to overlap 100% behind routed MoE!
-    /// 3. Launches PDL `pick_and_list_few` (`pick_and_list_{16,64}_early`) directly behind
-    ///    `shared_and_router_16_early` on `stream`!
+    /// For 1–16 rows, run the fused gate and shared up projection, fork
+    /// shared down onto the auxiliary stream and pick the routed experts.
+    /// In router-only mode, the caller defers both shared projections until
+    /// after the doorbell so that SSD reads can overlap the up projection.
     fn begin_fused_decode_pdl(
         &mut self,
         on: On<'_>,
         weights: &FeedForward<PagedExperts>,
         count: usize,
         rows: &mut Rows,
+        router_only: bool,
     ) -> Result<()> {
-        let On { kernels, stream, side, .. } = on;
-        let inner = self.few.inner;
+        let On { kernels, stream, .. } = on;
+        // shared_and_router's first 48 CTAs only read the gate and BF16
+        // input. inner=0 trims the grid to just those CTAs and passes empty
+        // shared output slices, including the per-tile completion counters.
+        let inner = if router_only { 0 } else { self.few.inner };
         let shared_sums = self.few.shared_sums.as_mut().expect("checked is_some");
         let shared_arrived = self.few.shared_arrived.as_mut().expect("checked is_some");
         let grid = (inner + 192) / 4;
@@ -4679,7 +4697,7 @@ impl Experts<Paged> {
             }};
         }
         if self.few.world_size == 2
-            && inner == 1152
+            && self.few.inner == 1152
             && (1..=8).contains(&count)
             && *SHARED_8.get_or_init(|| std::env::var("DS41_TP2_SHARED_8").as_deref() == Ok("1"))
         {
@@ -4690,10 +4708,54 @@ impl Experts<Paged> {
                 prepare_shared_and_router_16_early
             );
         }
+        if !router_only {
+            self.launch_shared_decode_aux(on, weights, count, rows, false)?;
+        }
+        self.pick_and_list_few(on, weights, count, None)
+    }
+
+    /// The event is recorded after the fused gate or, when deferred, after
+    /// doorbell_ring_cold_v2. Both cases join at shared_made before combine.
+    fn launch_shared_decode_aux(
+        &mut self,
+        on: On<'_>,
+        weights: &FeedForward<PagedExperts>,
+        count: usize,
+        rows: &mut Rows,
+        include_up: bool,
+    ) -> Result<()> {
+        let On {
+            kernels, stream, side, ..
+        } = on;
+        let inner = self.few.inner;
         stream.record(&self.begins)?;
         side.aux.wait_for(&self.begins)?;
+        let aux = &side.aux;
+        if include_up {
+            // Same shared_part and ascending 160 MMA groups as the fused
+            // kernel. No PDL edge crosses streams. X is read-only on both.
+            let sums = self.few.shared_sums.as_mut().expect("fused shared scratch");
+            let arrived = self.few.shared_arrived.as_mut().expect("fused shared counters");
+            let prog = &kernels.streams.shared_8;
+            prog.shared_8(
+                aux,
+                &*kernels.one(inner / 4, 128, |s| prog.prepare_shared_8(s))?,
+                &*aux.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*aux.read(&rows.scales, ..count * HIDDEN / SCALED)?,
+                &*aux.read(&weights.shared.w1.weight, ..)?.of()?,
+                &*aux.read(&weights.shared.w1.scale, ..)?,
+                &*aux.read(&weights.shared.w3.weight, ..)?.of()?,
+                &*aux.read(&weights.shared.w3.scale, ..)?,
+                &mut *aux.write(sums, ..2 * count * inner)?,
+                &*aux.write(arrived, ..inner / SCALED)?.shared()?,
+                &mut *aux.write(&mut self.pairs.shared_codes, ..count * inner)?,
+                &mut *aux.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
+                count as u32,
+                inner as u32,
+                (HIDDEN / SCALED) as u32,
+            )?;
+        }
         {
-            let aux = &side.aux;
             let prog = &kernels.moe.decode_16x32;
             let to = Parts::of(rows, count).shared;
             let k = (inner / SCALED) as u32;
@@ -4719,7 +4781,6 @@ impl Experts<Paged> {
             )?;
             aux.record(&self.shared_made)?;
         }
-        self.pick_and_list_few(on, weights, count, None)?;
         Ok(())
     }
 
@@ -4736,6 +4797,7 @@ impl Experts<Paged> {
         &mut self,
         on: On<'_>,
         experts: &PagedExperts,
+        deferred_shared: Option<&FeedForward<PagedExperts>>,
         layer: usize,
         count: usize,
         rows: &mut Rows,
@@ -4778,6 +4840,10 @@ impl Experts<Paged> {
             && self.few.cold_state.is_some()
             && self.few.hot_indices.is_some()
             && self.few.cold_indices.is_some();
+        check!(
+            deferred_shared.is_none() || (use_cold_beside && (1..=8).contains(&count)),
+            "deferred shared expert requires the short TP2 cold split"
+        );
         let use_decode_stream = use_cold_beside && decode_stream_enabled_env() && self.few.strip_counters.is_some();
         let reset_strips = use_decode_stream && strip_reset_enabled();
 
@@ -5621,6 +5687,9 @@ impl Experts<Paged> {
             }
         };
 
+        if let Some(weights) = deferred_shared {
+            self.launch_shared_decode_aux(on, weights, count, rows, true)?;
+        }
         let launch_res: Result<(PagingTelemetry, Option<Sent>)> = (|| {
             let p = &mut self.pairs;
             let inner = self.few.inner;
