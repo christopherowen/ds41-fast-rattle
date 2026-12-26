@@ -35,7 +35,8 @@ use mover_paging::budget::{
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
-    PrefillRoutes, promotion_split, resume_after_hit, routed_only, speculative_layers, stage_misses,
+    GUESS_ROWS, PrefillRoutes, guess_slices, promotion_split, resume_after_hit, routed_only, speculative_layers,
+    stage_misses,
 };
 use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
@@ -1348,6 +1349,14 @@ impl PrefillUring {
     }
 }
 
+struct PrefillGuess {
+    threshold: usize,
+    ids: Pinned<u32>,
+    /// Layer and length of the D2H copy queued alongside the current CSR.
+    queued: Option<(usize, usize)>,
+    next: Option<(usize, Arc<PrefillRoutes>)>,
+}
+
 /// Cancellable background `O_DIRECT` next-layer cold-expert prefetcher (`DS41_PREFILL_STREAM=1`)
 /// with double-buffered `PrefillStreamBank` ping-pong (`bank` + `spare_bank`) and zero-spawn
 /// `PrefillUring` (`io_uring` `128 KiB` MDTS + mod-8 pad directly into `HostNumaVmm`).
@@ -1361,6 +1370,7 @@ struct PrefillStreamWorker {
     spare_bank: Option<PrefillStreamBank>,
     in_flight_layer: Option<usize>,
     prune_enabled: bool,
+    guess: Option<PrefillGuess>,
     routes: Option<Arc<PrefillRoutes>>,
     pruned: usize,
     staging_seen: bool,
@@ -1374,6 +1384,26 @@ impl PrefillStreamWorker {
         let ctx_bg = Arc::clone(&ctx);
         let mut file = ExpertFile::open(path, rank, world_size as usize)?;
         let workers = prefill_io_workers_env();
+        let prune_enabled = world_size == 2
+            && !matches!(
+                std::env::var("DS41_TP2_PREFILL_PRUNE").ok().as_deref().map(str::trim),
+                Some("0" | "false" | "FALSE" | "no" | "NO")
+            );
+        // Opt in with the minimum number of sampled rows selecting an expert.
+        let threshold = std::env::var("DS41_PREFILL_STREAM_GUESS")
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let guess = if prune_enabled && threshold > 0 {
+            Some(PrefillGuess {
+                threshold,
+                ids: device.pinned("h_prefill_guess_ids", GUESS_ROWS * CHOSEN)?,
+                queued: None,
+                next: None,
+            })
+        } else {
+            None
+        };
         let (job_tx, job_rx) = mpsc::channel::<PrefillJob>();
         let (done_tx, done_rx) = mpsc::channel::<PrefillReady>();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1395,12 +1425,19 @@ impl PrefillStreamWorker {
                         } => {
                             let mut pruned = 0;
                             let t0 = Instant::now();
+                            let mut parked = Duration::ZERO;
                             let mut done = 0usize;
                             let mut result = bank.ensure_experts(cold_ids.len());
                             if result.is_ok() {
                                 while done < cold_ids.len() {
                                     if cancel_bg.load(Ordering::Acquire) {
                                         break;
+                                    }
+                                    if let Some(r) = &routes {
+                                        parked += r.wait_for_suffix(done, Duration::from_secs(1));
+                                        if cancel_bg.load(Ordering::Acquire) {
+                                            break;
+                                        }
                                     }
                                     // Recheck routing between uring submissions. Never move a slot
                                     // that has already been filled or cancel a routed read.
@@ -1411,8 +1448,8 @@ impl PrefillStreamWorker {
                                             break;
                                         }
                                     }
-                                    let batch = if routes.is_some() {
-                                        pf_uring.as_ref().map_or(PREFILL_STREAM_CHUNK, |u| u.max_batch)
+                                    let batch = if let Some(r) = &routes {
+                                        r.batch_size(done, pf_uring.as_ref().map_or(PREFILL_STREAM_CHUNK, |u| u.max_batch))
                                     } else {
                                         PREFILL_STREAM_CHUNK
                                     };
@@ -1434,7 +1471,7 @@ impl PrefillStreamWorker {
                             if bank.is_vmm() {
                                 host_to_gpu_dma_fence();
                             }
-                            let nvme_us = t0.elapsed().as_micros() as u64;
+                            let nvme_us = t0.elapsed().saturating_sub(parked).as_micros() as u64;
                             let read_eids = cold_ids[..done].to_vec();
                             if done_tx
                                 .send(PrefillReady {
@@ -1464,11 +1501,8 @@ impl PrefillStreamWorker {
             bank: Some(PrefillStreamBank::new(Some(Arc::clone(&ctx)), w_bytes)),
             spare_bank: None,
             in_flight_layer: None,
-            prune_enabled: world_size == 2
-                && !matches!(
-                    std::env::var("DS41_TP2_PREFILL_PRUNE").ok().as_deref().map(str::trim),
-                    Some("0" | "false" | "FALSE" | "no" | "NO")
-                ),
+            prune_enabled,
+            guess,
             routes: None,
             pruned: 0,
             staging_seen: false,
@@ -1477,9 +1511,37 @@ impl PrefillStreamWorker {
         })
     }
 
+    fn cancel_read(&self) {
+        self.cancel.store(true, Ordering::Release);
+        if let Some(routes) = &self.routes {
+            routes.release();
+        }
+    }
+
+    fn can_guess(&self, layer: usize) -> bool {
+        self.guess.is_some()
+            && self.in_flight_layer == Some(layer)
+            && self.plan.get(layer + 1).is_some_and(|cold| !cold.is_empty())
+    }
+
+    /// Called after the existing CSR synchronization, before either bank
+    /// starts the next layer. Ignore stale samples from a previous chunk.
+    fn apply_guess(&mut self, layer: usize) -> Result<()> {
+        if let Some(guess) = &mut self.guess
+            && let Some((target, n)) = guess.queued.take()
+            && target == layer + 1
+            && let Some(cold) = self.plan.get_mut(target)
+        {
+            let ids = guess.ids.values(..n)?;
+            let routes = PrefillRoutes::sampled(cold, &ids, guess.threshold);
+            guess.next = Some((target, Arc::new(routes)));
+        }
+        Ok(())
+    }
+
     fn drain(&mut self) {
         if self.in_flight_layer.take().is_some() {
-            self.cancel.store(true, Ordering::Release);
+            self.cancel_read();
             if let Ok(ready) = self.rx.recv() {
                 self.bank = Some(ready.bank);
             }
@@ -1488,6 +1550,10 @@ impl PrefillStreamWorker {
         self.staging_seen = false;
         self.plan.clear();
         self.routes = None;
+        if let Some(guess) = &mut self.guess {
+            guess.queued = None;
+            guess.next = None;
+        }
         self.pruned = 0;
     }
 
@@ -1534,7 +1600,11 @@ impl PrefillStreamWorker {
                 if let Some(tx) = &self.tx {
                     self.cancel.store(false, Ordering::Release);
                     let cold_ids = self.plan[next_l].clone();
-                    self.routes = self.prune_enabled.then(|| Arc::new(PrefillRoutes::default()));
+                    self.routes = self.guess.as_mut()
+                        .and_then(|g| g.next.take())
+                        .filter(|(layer, _)| *layer == next_l)
+                        .map(|(_, routes)| routes)
+                        .or_else(|| self.prune_enabled.then(|| Arc::new(PrefillRoutes::default())));
                     let routes = self.routes.clone();
                     if tx
                         .send(PrefillJob::Read {
@@ -1603,7 +1673,7 @@ impl PrefillStreamWorker {
                 return Ok(None);
             }
             if (cancel_spec && !self.prune_enabled) || in_flight < layer {
-                self.cancel.store(true, Ordering::Release);
+                self.cancel_read();
             }
             let t_wait = Instant::now();
             let ready = self
@@ -1635,7 +1705,7 @@ impl PrefillStreamWorker {
         if let Some(in_flight) = self.in_flight_layer
             && in_flight <= layer
         {
-            self.cancel.store(true, Ordering::Release);
+            self.cancel_read();
             if resume_after_hit(tp2_prefill, self.staging_seen, layer) {
                 if let Ok(ready) = self.rx.recv() {
                     self.in_flight_layer = None;
@@ -1653,7 +1723,7 @@ impl PrefillStreamWorker {
 
 impl Drop for PrefillStreamWorker {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel_read();
         if let Some(tx) = self.tx.take() {
             let _ = tx.send(PrefillJob::Stop);
         }
@@ -3484,6 +3554,30 @@ impl PagedResident {
             self.experts.begin_short(on, weights, half, images, rows)?;
         }
         self.prefill_mark(on, half.layer, "router");
+        // After scatter_pairs, the unsorted IDs, shares and scores are scratch.
+        // Verification still needs the original IDs. The next gate sees this
+        // layer's input solely to schedule SSD reads, never for the model output.
+        if self.experts.few.tp2_prefill
+            && count >= 512
+            && !all_resident_hit
+            && !on.stream.device().recording()
+            && self.experts.few.prefill_stream.as_ref().is_some_and(|pf| pf.can_guess(half.layer))
+            && !verify_experts_list_env()
+            && let Some(next) = self.weights.layers.get(half.layer + 1)
+        {
+            let mut at = 0;
+            for range in guess_slices(count) {
+                let end = at + range.len();
+                self.experts.score(on, &next.forward, range, rows)?;
+                self.experts.pick(on, &next.forward, at..end, None, None)?;
+                at = end;
+            }
+            if let Some(guess) = self.experts.few.prefill_stream.as_mut().and_then(|pf| pf.guess.as_mut()) {
+                let n = at * CHOSEN;
+                on.stream.get(&mut guess.ids, 0, &self.experts.pairs.ids, ..n)?;
+                guess.queued = Some((half.layer + 1, n));
+            }
+        }
         self.experts.paged_with_fast_path(
             on,
             &weights.experts,
@@ -4066,11 +4160,12 @@ impl Experts<Paged> {
             self.few.timeline.mark(stream, layer, "csr_host");
             // The second layer-major chunk can find the NEXT layer already in flight.
             // Publish only to this job. A later chunk repairs any additional IDs from disk.
-            if let Some(pf) = &self.few.prefill_stream
+            if let Some(pf) = &mut self.few.prefill_stream
                 && pf.in_flight_layer == Some(layer)
                 && let Some(routes) = &pf.routes
             {
                 routes.publish(&active);
+                pf.apply_guess(layer)?;
             }
             if verify_experts_list_env() {
                 check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;

@@ -1,7 +1,9 @@
 //! Routing is published once per background read, after the GPU returns its active expert list.
 //! The worker owns the bank and may only compact the part it has not submitted yet.
 use crate::{BITMAP_WORDS, EXPERTS};
-use std::sync::OnceLock;
+use std::ops::Range;
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Short prompts and short CED tails must wait for routing before any SSD read.
 pub const fn routed_only(tp2_prefill: bool, kept: usize) -> bool {
@@ -56,26 +58,100 @@ pub fn promotion_split(
     (misses > 0 && misses < active.len() && misses == routed_misses).then_some(cold)
 }
 
+pub const GUESS_ROWS: usize = 4096;
+
+/// Four runs of 1024 rows spanning the input, including its beginning and end.
+/// For smaller batches a single projection covers every row.
+pub fn guess_slices(rows: usize) -> impl Iterator<Item = Range<usize>> {
+    let runs = if rows <= GUESS_ROWS { 1 } else { 4 };
+    let width = rows.min(GUESS_ROWS) / runs;
+    (0..runs).map(move |i| {
+        let first = (rows - width) * i / 3;
+        first..first + width
+    })
+}
+
 #[derive(Default)]
-pub struct PrefillRoutes(OnceLock<[u64; BITMAP_WORDS]>);
+pub struct PrefillRoutes {
+    exact: OnceLock<[u64; BITMAP_WORDS]>,
+    prefix: Option<usize>,
+    released: Mutex<bool>,
+    wake: Condvar,
+}
 
 impl PrefillRoutes {
+    /// Put likely misses first, keeping disk order within each group. No ID is
+    /// removed until the actual route is known, even if the guess is empty.
+    pub fn sampled(cold: &mut [u32], ids: &[u32], threshold: usize) -> Self {
+        let mut counts = [0usize; EXPERTS];
+        if threshold == 0 || cold.iter().any(|&e| e as usize >= EXPERTS) {
+            return Self::default();
+        }
+        for &eid in ids {
+            let Some(count) = counts.get_mut(eid as usize) else {
+                return Self::default();
+            };
+            *count += 1;
+        }
+        cold.sort_by_key(|&e| counts[e as usize] < threshold);
+        let prefix = cold.partition_point(|&e| counts[e as usize] >= threshold);
+        Self {
+            prefix: Some(prefix),
+            ..Self::default()
+        }
+    }
+
+    /// Never submit across the speculative boundary. Once the worker passes
+    /// the boundary (after routing or a timeout) regular submissions resume.
+    pub fn batch_size(&self, done: usize, batch: usize) -> usize {
+        match self.prefix {
+            Some(n) if done < n => batch.min(n - done),
+            _ => batch,
+        }
+    }
+
+    /// Wait once at the predicted prefix. Report idle time separately from SSD
+    /// service. A timeout permits the original full read if the host is delayed.
+    pub fn wait_for_suffix(&self, done: usize, timeout: Duration) -> Duration {
+        if self.prefix != Some(done) {
+            return Duration::ZERO;
+        }
+        let start = Instant::now();
+        let guard = self.released.lock().unwrap_or_else(|e| e.into_inner());
+        let _wait = self
+            .wake
+            .wait_timeout_while(guard, timeout, |released| !*released)
+            .unwrap_or_else(|e| e.into_inner());
+        start.elapsed()
+    }
+
+    /// Release on publication or cancellation. Remember a signal sent before
+    /// the worker reached the boundary, including when it guessed no experts.
+    pub fn release(&self) {
+        if self.prefix.is_some() {
+            *self.released.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            self.wake.notify_one();
+        }
+    }
+
     /// Invalid input leaves the original speculative plan intact.
     pub fn publish(&self, active: &[u32]) {
         let mut mask = [0; BITMAP_WORDS];
         for &eid in active {
             let e = eid as usize;
             if e >= EXPERTS {
+                self.release();
                 return;
             }
             mask[e / 64] |= 1 << (e % 64);
         }
-        let _ = self.0.set(mask);
+        let _ = self.exact.set(mask);
+        self.release();
     }
 
     /// Returns None until the routes arrive. Once applied, no further compaction is necessary.
     pub fn prune(&self, cold: &mut Vec<u32>, done: usize) -> Option<usize> {
-        let mask = self.0.get()?;
+        let mask = self.exact.get()?;
         let before = cold.len();
         let mut next = done;
         for i in done..before {
@@ -93,6 +169,91 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn router_sample_is_disjoint_bounded_and_spans_the_input() {
+        for n in [512, 1023, 1024, 2048, 4095, 4096, 4097, 8192, 16384] {
+            let runs: Vec<_> = guess_slices(n).collect();
+            assert_eq!(runs[0].start, 0);
+            assert_eq!(runs.last().unwrap().end, n);
+            assert!(runs.windows(2).all(|w| w[0].end <= w[1].start));
+            assert_eq!(
+                runs.iter().map(Range::len).sum::<usize>(),
+                n.min(GUESS_ROWS)
+            );
+        }
+        assert_eq!(
+            guess_slices(16384).collect::<Vec<_>>(),
+            [0..1024, 5120..6144, 10240..11264, 15360..16384]
+        );
+    }
+
+    #[test]
+    fn guesses_only_change_submission_order_until_csr_arrives() {
+        let plan = [0, 2, 17, 63, 64, 92, 200, 383];
+        let ids = [17, 63, 17, 383, 200, 383, 63, 1];
+        for threshold in 1..=3 {
+            let mut cold = plan;
+            let routes = PrefillRoutes::sampled(&mut cold, &ids, threshold);
+            let prefix = routes.prefix.unwrap();
+            assert_eq!(prefix, [4, 3, 0][threshold - 1]);
+            assert!(cold[..prefix].is_sorted());
+            assert!(cold[prefix..].is_sorted());
+            for batch in [1, 2, 12, 32] {
+                let mut done = 0;
+                while done < prefix {
+                    let n = routes.batch_size(done, batch);
+                    assert!((1..=batch).contains(&n));
+                    done += n;
+                }
+                assert_eq!(done, prefix);
+            }
+            // The exact route may arrive before, at, or after the boundary.
+            for done in 0..=cold.len() {
+                let mut reordered = plan.to_vec();
+                let r = PrefillRoutes::sampled(&mut reordered, &ids, threshold);
+                assert_eq!(r.prune(&mut reordered, done), None);
+                r.publish(&[0, 63, 64, 92]);
+                r.prune(&mut reordered, done).unwrap();
+                assert_eq!(reordered[..done], cold[..done]);
+                for e in plan {
+                    let expected = cold[..done].contains(&e) || [0, 63, 64, 92].contains(&e);
+                    assert_eq!(
+                        reordered.iter().filter(|&&id| id == e).count(),
+                        expected as usize
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suffix_wait_releases_on_publish_cancel_or_timeout() {
+        for publish in [false, true] {
+            let mut plan = vec![2, 7];
+            let routes = PrefillRoutes::sampled(&mut plan, &[0], 1);
+            std::thread::scope(|s| {
+                let waiting = s.spawn(|| routes.wait_for_suffix(0, Duration::from_secs(5)));
+                if publish {
+                    routes.publish(&[7]);
+                } else {
+                    routes.release();
+                }
+                assert!(waiting.join().unwrap() < Duration::from_secs(5));
+            });
+            assert_eq!(routes.prune(&mut plan, 0), publish.then_some(1));
+        }
+
+        let mut plan = vec![2, 7];
+        let routes = PrefillRoutes::sampled(&mut plan, &[0], 1);
+        routes.wait_for_suffix(0, Duration::ZERO);
+        assert_eq!(routes.prune(&mut plan, 0), None);
+        assert_eq!(routes.batch_size(0, 12), 12);
+        assert_eq!(plan, [2, 7]);
+        routes.publish(&[384]);
+        assert!(*routes.released.lock().unwrap());
+        assert_eq!(routes.prune(&mut plan, 0), None);
+    }
 
     #[test]
     fn first_partial_layer_can_hit_before_later_streamed_misses() {
