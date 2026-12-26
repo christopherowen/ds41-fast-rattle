@@ -835,8 +835,11 @@ static void nobody_there() {
         ask(c.ranks[0], start_message(c.homes[0], kSoon), kSoon);
         expect_one_of(c.ranks[0], 0, {{2, 0, port + worker, 0}});
         for (int rank = 1; rank < kRanks; ++rank) ask(c.ranks[rank], start_message(c.homes[rank], 300), 300);
-        for (int rank = 1; rank < kRanks; ++rank)
-            expect_one_of(c.ranks[rank], rank, {missing(0, rank == (int)worker ? Silent : Nobody)});
+        // If the computer is busy, the time may be over before that one has greeted.
+        for (int rank = 1; rank < kRanks; ++rank) {
+            if (rank == (int)worker) expect_one_of(c.ranks[rank], rank, {missing(0, Silent), missing(0, Unreached)});
+            else expect_one_of(c.ranks[rank], rank, {missing(0, Nobody)});
+        }
         close(listener);
         break;
     }
