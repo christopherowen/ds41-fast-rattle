@@ -302,14 +302,13 @@ impl PagedPrefill {
             d.catch_up_for_world(on, resident.weights(), slots, rows, attention)?;
         }
 
-        let all_resident_hit = resident.all_resident();
-        resident.before_pass(rows_count as u32, false, false)?;
-
         let after = match (&work.parts[..], asked) {
             ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
             _ => None,
         };
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
+        let all_resident_hit = resident.all_resident();
+        resident.before_pass_layers(rows_count as u32, false, false, halves.len())?;
         let engram_active = engram.is_present();
         if engram_active {
             engram.begin(on, take(&mut slots.fours), Form::Many, None)?;
