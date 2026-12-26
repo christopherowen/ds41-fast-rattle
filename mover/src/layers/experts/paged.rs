@@ -1735,6 +1735,9 @@ impl Drop for PrefillStreamWorker {
 
 /// Fixed head and doorbell allocations in MiB. The Engram cache is budgeted separately.
 const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 18;
+/// Per-rank slack for allocations after the post-weights snapshot. Without this,
+/// one TP2 rank could lose its entire Engram cache while its peer got 300 MiB.
+const TP2_ENGRAM_MARGIN_MIB: u64 = 350;
 /// Approximate per-row GPU activation/scratch footprint (KiB/row) across `Rows`, `Pairs`,
 /// `Attention`, and `Engram` pinned staging (`~115 KiB/row` -> `460 MiB` @ 4K, `920 MiB` @ 8K,
 /// `1840 MiB` @ 16K).
@@ -1774,7 +1777,11 @@ pub(crate) fn runtime_reserve_mib_for(
     } else {
         mover_engram::rules::OFFLOAD_ENGRAM_CACHE_MIB
     };
-    FIXED_RUNTIME_OVERHEAD_MIB.saturating_add(cache_mib).saturating_add(rows_mib)
+    let margin = if world == WorldSize::Two && cache_mib > 0 { TP2_ENGRAM_MARGIN_MIB } else { 0 };
+    FIXED_RUNTIME_OVERHEAD_MIB
+        .saturating_add(cache_mib)
+        .saturating_add(margin)
+        .saturating_add(rows_mib)
 }
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
@@ -5783,19 +5790,17 @@ mod tests {
         let sample = "MemTotal:       128000000 kB\nMemFree:         90000000 kB\nMemAvailable:   102912000 kB\n";
         assert_eq!(parse_mem_available_mib(sample), Some(100_500));
 
-        // 100,500 MiB available post-weights on 128 GiB GB10 -> ~11,400 base + 192 WS_LOAN = ~11,590
-        // total decode experts (beating Knapcio's 11,155!) with exact 192-slot staging and 778 MiB
-        // calibrated runtime reserve at max_rows=4096.
+        // Reserve 300 MiB of Engram rows plus 350 MiB of slack before assigning slots.
         let (caps, profile) =
             solve_caps_from_budget(2, Some(100_500), 4096, 0, None, None, None, None).unwrap();
         assert_eq!(profile, CapProfile::Routed);
         let total: u32 = caps.iter().sum();
-        assert!((11_250..=11_550).contains(&total), "expected ~11,350..11,450 base slots, got total={total}");
+        assert!((11_250..=11_550).contains(&total), "expected ~11,300 base slots, got total={total}");
         assert!(caps.iter().all(|&c| (192..=384).contains(&c)));
         assert!(caps[0] >= 360, "L0 hot layer should get high routed allocation, got {}", caps[0]);
         assert!(caps[0] > caps[9], "routed profile weights L0 above L9");
 
-        // Wide 16K prefill budget retains full 3072 MiB OS floor + 192 staging + 2158 MiB runtime.
+        // Wide 16K prefill budget retains full 3072 MiB OS floor + 192 staging + 2508 MiB runtime.
         let (caps16k, _) =
             solve_caps_from_budget(2, Some(100_500), 16384, 0, None, None, None, None).unwrap();
         let total16k: u32 = caps16k.iter().sum();
@@ -5806,12 +5811,19 @@ mod tests {
 
         // Row-scaled runtime reserve grows cleanly with max_rows (4K < 8K < 16K).
         assert_eq!(runtime_reserve_mib_for(WorldSize::One, 4096, None, None), 620);
-        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, None), 778);
-        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 8192, None, None), 1238);
-        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 16384, None, None), 2158);
-        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(142)), 620);
-        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(384)), 862);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, None), 1128);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 8192, None, None), 1588);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 16384, None, None), 2508);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(142)), 970);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(384)), 1212);
         assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, Some("2048"), Some(384)), 2048);
+
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(0)), 478);
+        // At 8.4375 MiB per TP2 expert the margin trades 41 or 42 slots for the cache.
+        let slot_bytes = 3 * (HIDDEN * 1152 / 2) as u64;
+        let old_floor = DECODE_OS_FLOOR_MIB + mib_ceil(192 * slot_bytes) + 778;
+        let before = approve_moe_budget(WorldSize::Two, 100_500, true, slot_bytes, old_floor, 0, MAX_TOTAL_SLOTS);
+        assert!((41..=42).contains(&(before.approved_total_slots - total)));
 
         // Explicit DS41_TP2_AVG_CAP=267 -> exact 10,680 slots with deterministic routed profile.
         let (avg_caps, _) =

@@ -227,6 +227,15 @@ pub struct PagedLoaded {
     first: Pinned<f32>,
 }
 
+/// Only the automatic TP2 planner includes the full cache and safety margin.
+/// Explicit caps and total runtime overrides keep the late free-memory check.
+fn reserve_engram_early(world: u8, cap: Option<&str>, avg: Option<&str>, runtime: Option<&str>) -> bool {
+    world == 2
+        && cap.is_none_or(|s| s.trim().is_empty() || s.trim().eq_ignore_ascii_case("auto"))
+        && avg.is_none_or(|s| s.trim().is_empty())
+        && runtime.is_none_or(|s| s.trim().parse::<u64>().is_err())
+}
+
 impl PagedLoaded {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -240,6 +249,17 @@ impl PagedLoaded {
         let gpu_doorbell = std::env::var("DS41_TP2_GPU_DOORBELL").ok().as_deref() != Some("0");
         let resident = PagedResident::load_auto(on, Path::new(pack), rank as usize, world_size, most, gpu_doorbell, false)?;
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
+        // Claim the cache before workspaces, cuBLAS warmup and the draft head
+        // can drive MemAvailable below the Engram allocator's 512 MiB floor.
+        let early_cache = reserve_engram_early(
+            world_size,
+            std::env::var("DS41_TP2_RESIDENT_CAP").ok().as_deref(),
+            std::env::var("DS41_TP2_AVG_CAP").ok().as_deref(),
+            std::env::var("DS41_TP2_RUNTIME_RESERVE_MIB").ok().as_deref(),
+        );
+        if early_cache {
+            store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
+        }
         let pass = Pass::new(&device, most)?;
         let mut layer_rows = Rows::new(&device, on, resident.weights(), most)?;
         device.settle()?;
@@ -266,7 +286,9 @@ impl PagedLoaded {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
         device.settle()?;
-        store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
+        if !early_cache {
+            store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
+        }
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
         Ok(Self {
@@ -692,5 +714,21 @@ impl Obey for Mover {
             Self::Paged(paged) => paged.gpu.ring.meet(order),
             Self::Waits(_) => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
         }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::reserve_engram_early;
+
+    #[test]
+    fn only_tp2_auto_claims_the_cache_before_workspaces() {
+        for world in 1..=4 {
+            assert_eq!(reserve_engram_early(world, None, None, None), world == 2);
+        }
+        assert!(reserve_engram_early(2, Some(" AUTO "), Some(""), None));
+        assert!(!reserve_engram_early(2, Some("256"), None, None));
+        assert!(!reserve_engram_early(2, None, Some("267"), None));
+        assert!(!reserve_engram_early(2, None, None, Some("2048")));
     }
 }
