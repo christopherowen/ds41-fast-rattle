@@ -38,8 +38,9 @@ const QUERIES: usize = QUERY / RANKS;
 const KEYS: usize = HEAD_WIDTH / RANKS;
 /// The numbers of the mixes that it makes for a row in three groups, counted in halves of a word as the others are.
 const MIXES: usize = 3 * 24 * 2;
-/// The blocks that make both.
+/// The blocks that make both (TP4 sharded: 1/4 of Q + 1/4 of KV; local TP1–TP3: full Q + full KV).
 const PROJECTS: usize = (QUERIES + KEYS) / 8;
+const LOCAL_PROJECTS: usize = (QUERY + HEAD_WIDTH) / 8;
 const SHARES: usize = 3 * 10;
 /// The TP4 baseline head count per rank.
 const OWN: usize = HEADS / RANKS;
@@ -52,6 +53,8 @@ const SPLIT: usize = 2048;
 /// after so many nanoseconds. `p20b_attn_window_l2pf_kernel`.
 const AHEAD: usize = 12;
 const PAUSE: u32 = 128;
+/// Cap on `wo_b` packed-panel L2 prefetch (`evict_normal`) during the attention window so it fits cleanly beside `wo_a`.
+const WO_B_PREFETCH_BYTES: usize = 4 << 20;
 /// And up to so many, the ring's kernel reads the first bytes of the matrix that makes the queries while it waits.
 const WAITS: usize = 16;
 const WAITS_BYTES: usize = 8 << 20;
@@ -212,38 +215,52 @@ impl Attention {
             side.end_aux()?;
         }
         let most = rows.scale.len();
-        let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + m * 2 * QUERY;
+        check!(m <= most, "attention rows {m} exceed Rows capacity {most}");
         let keys = most * SHARED_KEYS..most * SHARED_KEYS + m * 2 * HEAD_WIDTH;
-        {
-            let ([], [to, to_keys]) = stream.parts(&mut rows.shared, [], [queries.clone(), keys.clone()])?;
-            let codes = stream.read(&rows.codes, ..m * HIDDEN)?;
-            let scales = stream.read(&rows.scales, ..m * HIDDEN / SCALED)?;
-            whole::down(on, own, codes, scales, to, to_keys)?;
+        if attn_fused_qkv_pdl_enabled() {
+            // Unbroken PDL chain across all 40 attention layers (ZERO cubin rebuild!):
+            // `end_*_early (L-1 MoE)` -> `project_queries_{8,16,32,48}_wide_early` (224 CTAs, local `!sending` mode,
+            // writing `[queries, keys]` contiguously at `[most * SHARED_KEYS - m * 2560 .. most * SHARED_KEYS + m * 1024]`
+            // so `keys` lands directly at `most * SHARED_KEYS` with zero copy) -> `norm_projections_early` (ONE fused
+            // `[2, m] x 256` PDL kernel normalizing+RoPE+FP8QDQ `keys` and normalizing+FP8 `queries` in-place) ->
+            // `queries_few` (`turned_*_wide_early`).
+            let queries_start = most * SHARED_KEYS - m * 2 * QUERY;
+            let combined = queries_start..keys.end;
+            self.few.project_local(on, own, m, combined, rows)?;
+            self.norms_few_local(on, own, number, m, queries_start..keys.start, keys, pass, rows)?;
+        } else {
+            let queries = most * SHARED_QUERIES..most * SHARED_QUERIES + m * 2 * QUERY;
+            {
+                let ([], [to, to_keys]) = stream.parts(&mut rows.shared, [], [queries.clone(), keys.clone()])?;
+                let codes = stream.read(&rows.codes, ..m * HIDDEN)?;
+                let scales = stream.read(&rows.scales, ..m * HIDDEN / SCALED)?;
+                whole::down(on, own, codes, scales, to, to_keys)?;
+            }
+            let program = &kernels.attention.norm_window;
+            program.norm_window(
+                stream,
+                &*kernels.one(m, 256, |shape| program.prepare_norm_window(shape))?,
+                &mut *stream.write(&mut rows.shared, keys)?.of()?,
+                &*stream.nothing()?,
+                &*stream.read(&own.key_norm, ..)?,
+                &*pass.read(stream, Part::Positions)?.of()?,
+                &*self.speeds_of(stream, number)?,
+                m as u32,
+                EPSILON,
+            )?;
+            let program = &kernels.attention.norm_and_fp8;
+            program.norm_and_fp8(
+                stream,
+                &*kernels.one(m, 256, |shape| program.prepare_norm_and_fp8(shape))?,
+                &mut *stream.write(&mut rows.shared, queries)?.of()?,
+                &*stream.nothing()?,
+                &*stream.read(&own.query_norm, ..)?,
+                &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
+                &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
+                m as u32,
+                EPSILON,
+            )?;
         }
-        let program = &kernels.attention.norm_window;
-        program.norm_window(
-            stream,
-            &*kernels.one(m, 256, |shape| program.prepare_norm_window(shape))?,
-            &mut *stream.write(&mut rows.shared, keys)?.of()?,
-            &*stream.nothing()?,
-            &*stream.read(&own.key_norm, ..)?,
-            &*pass.read(stream, Part::Positions)?.of()?,
-            &*self.speeds_of(stream, number)?,
-            m as u32,
-            EPSILON,
-        )?;
-        let program = &kernels.attention.norm_and_fp8;
-        program.norm_and_fp8(
-            stream,
-            &*kernels.one(m, 256, |shape| program.prepare_norm_and_fp8(shape))?,
-            &mut *stream.write(&mut rows.shared, queries)?.of()?,
-            &*stream.nothing()?,
-            &*stream.read(&own.query_norm, ..)?,
-            &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
-            &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
-            m as u32,
-            EPSILON,
-        )?;
         self.queries_few(on, own, shard, number, m, pass, rows)?;
         rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
         if layer.compressor.is_some() {
@@ -260,11 +277,21 @@ impl Attention {
             let start = shard.join_group_start * group_bytes;
             let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
             let (program, beside) = (&kernels.moe.beside, &side.aux);
+            let wob_words = if attn_wob_l2pf_enabled() {
+                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
+            } else {
+                0
+            };
+            let wob_span = if wob_words > 0 {
+                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+            } else {
+                beside.nothing()?
+            };
             program.prefetch_two(
                 beside,
                 &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
                 &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*beside.nothing()?,
+                &*wob_span,
                 PAUSE,
                 false,
                 false,
@@ -329,11 +356,21 @@ impl Attention {
             let start = shard.join_group_start * group_bytes;
             let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
             let (program, beside) = (&kernels.moe.beside, &side.aux);
+            let wob_words = if attn_wob_l2pf_enabled() {
+                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
+            } else {
+                0
+            };
+            let wob_span = if wob_words > 0 {
+                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+            } else {
+                beside.nothing()?
+            };
             program.prefetch_two(
                 beside,
                 &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
                 &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*beside.nothing()?,
+                &*wob_span,
                 PAUSE,
                 false,
                 false,
@@ -387,6 +424,38 @@ impl Attention {
         } else {
             launch!(norm_projections_shared, prepare_norm_projections_shared)
         }
+        Ok(())
+    }
+
+    /// Local in-place variant of `norms_few` for TP1–TP3 (`gathered = state = slab = nothing`):
+    /// fuses `norm_window` + `norm_and_fp8` into ONE `[2, m] x 256` PDL-chained kernel directly after
+    /// `Few::project_local`, triggering `queries_few` (`turned_*_wide_early`) early.
+    #[allow(clippy::too_many_arguments)]
+    fn norms_few_local(
+        &self, on: On<'_>, own: &weights::Attention, number: usize, m: usize, queries: std::ops::Range<usize>,
+        keys: std::ops::Range<usize>, pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let ([], [queries, keys]) = stream.parts(&mut rows.shared, [], [queries, keys])?;
+        let program = &kernels.streams.norm_projections_early;
+        program.norm_projections_early(
+            stream,
+            &*kernels.two([2, m], [256, 1], |shape| program.prepare_norm_projections_early(shape))?,
+            &*stream.nothing()?,
+            &*stream.nothing()?,
+            &*stream.nothing()?,
+            &mut *queries.of()?,
+            &mut *keys.of()?,
+            &*stream.read(&own.query_norm, ..)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&own.key_norm, ..)?,
+            &*pass.read(stream, Part::Positions)?.of()?,
+            &*self.speeds_of(stream, number)?,
+            &mut *stream.write(&mut rows.codes, ..m * QUERY)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..m * QUERY / SCALED)?,
+            m as u32,
+            EPSILON,
+        )?;
         Ok(())
     }
 
@@ -571,7 +640,7 @@ impl Attention {
         // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once.
         let heads = match (m, source.is_some()) {
             (13.., _) if own_heads % 16 == 0 => 16,
-            (..=4, true) | (2..=8, false) => 4,
+            (..=4, true) | (1..=8, false) => 4,
             (5..=7, true) if !alike.some_far => 4,
             _ => 8,
         };
@@ -674,6 +743,52 @@ impl Few {
             ..=48 => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
             ..=EARLY => launch!(project_queries_64_wide_early, prepare_project_queries_64_wide_early, 64),
             _ => launch!(project_queries_32, prepare_project_queries_32, 32),
+        }
+        Ok(())
+    }
+
+    /// Local (`!sending`, zero RDMA) PDL-chained Q+KV down-projection for TP1–TP3 (`m <= TIGHT`):
+    /// uses 224 CTAs (`(1280 + 512) / 8`, 4× `project_twice_narrow`) with Blackwell MXFP8 Tensor Core MMA,
+    /// preloading weights before `wait_if_early(true)` and writing `[queries, keys]` contiguously into `out`.
+    fn project_local(
+        &self, on: On<'_>, own: &weights::Attention, m: usize, out: std::ops::Range<usize>, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $tall:literal) => {{
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([LOCAL_PROJECTS, m.div_ceil($tall)], [128, 1], |shape| program.$prepare(shape))?,
+                    &*stream.read(&rows.codes, ..m * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..m * HIDDEN / SCALED)?.of()?,
+                    &*stream.read(&own.down.weight, ..)?.of()?,
+                    &*stream.read(&own.down.scale, ..)?.of()?,
+                    &*stream.read(&own.keys.weight, ..)?.of()?,
+                    &*stream.read(&own.keys.scale, ..)?.of()?,
+                    &mut *stream.write(&mut rows.shared, out)?.of()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    0,
+                    0,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    m as u32,
+                    QUERY as u32,
+                    HEAD_WIDTH as u32,
+                    (HIDDEN / SCALED) as u32,
+                    0,
+                    0,
+                )?
+            }};
+        }
+        match m {
+            ..=8 => launch!(project_queries_8_wide_early, prepare_project_queries_8_wide_early, 8),
+            ..=16 => launch!(project_queries_16_wide_early, prepare_project_queries_16_wide_early, 16),
+            ..=32 => launch!(project_queries_32_wide_early, prepare_project_queries_32_wide_early, 32),
+            _ => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
         }
         Ok(())
     }
@@ -897,3 +1012,27 @@ impl Layer {
 
 /// Up to so many rows, the kernels have packed weights.
 const TIGHT: usize = 48;
+
+/// Enable PDL-chained local `project_queries_*_wide_early` + fused `norm_projections_early` on TP1–TP3
+/// decode attention (default ON; set `DS41_ATTN_FUSED_QKV_PDL=0` to fall back to `whole::down` + dual norms).
+fn attn_fused_qkv_pdl_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_ATTN_FUSED_QKV_PDL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
+
+/// Enable `wo_b` packed-panel L2 prefetch (`evict_normal`, 4 MiB) as the second span of `prefetch_two`
+/// during the decode attention window (default ON; set `DS41_ATTN_WOB_L2PF=0` to disable).
+fn attn_wob_l2pf_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_ATTN_WOB_L2PF").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
