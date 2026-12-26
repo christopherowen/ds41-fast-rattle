@@ -905,6 +905,19 @@ impl<'a> MatrixRead<'a> {
     }
 }
 
+/// Raw `DS41EXPB` geometry exposed for `DoorbellProxy`'s Linux `io_uring` `O_DIRECT` `READ_FIXED`
+/// engine (`128 KiB` MDTS chunking + mod-8 IRQ coalescing + 7 ms APST keepalive).
+#[derive(Clone, Copy, Debug)]
+pub struct ExpbIoInfo {
+    pub fd: i32,
+    pub w_bytes: usize,
+    pub off_w1: usize,
+    pub off_w3: usize,
+    pub off_w2: usize,
+    pub total_file_bytes: u64,
+    pub verify_sha256: bool,
+}
+
 impl ExpertFile {
     /// Check the requested rank and the partition before any weight is read.
     /// For TP1/TP2 split packs where routed experts live in sibling `rank{rank}.experts.bin`
@@ -947,6 +960,39 @@ impl ExpertFile {
 
     pub fn has_external_experts(&self) -> bool {
         self.external.is_some()
+    }
+
+    /// Returns raw `DS41EXPB` `O_DIRECT` file descriptor and plane offsets when backed by an
+    /// external `rank{r}.experts.bin` with `verify_sha256 == false` and contiguous 4K-aligned
+    /// `W1`/`W3` layout (used by `DoorbellProxy`'s `io_uring` `READ_FIXED` engine).
+    pub fn expb_io_info(&self) -> Option<ExpbIoInfo> {
+        let expb = self.external.as_ref()?;
+        let w_bytes = expb.header.inter_rank * (expb.header.hidden_size / 2);
+        if expb.verify_sha256
+            || !w_bytes.is_multiple_of(4096)
+            || expb.header.off_w1 != 0
+            || expb.header.off_w3 != w_bytes
+        {
+            return None;
+        }
+        Some(ExpbIoInfo {
+            fd: expb.file.as_raw_fd(),
+            w_bytes,
+            off_w1: expb.header.off_w1,
+            off_w3: expb.header.off_w3,
+            off_w2: expb.header.off_w2,
+            total_file_bytes: expb.header.total_file_bytes,
+            verify_sha256: expb.verify_sha256,
+        })
+    }
+
+    /// Returns the validated 4K-aligned file byte offset of `(layer, expert)` in `DS41EXPB`.
+    pub fn expb_entry_offset(&self, layer: usize, expert: usize) -> Result<u64> {
+        let expb = self
+            .external
+            .as_ref()
+            .ok_or_else(|| Error::new("expb_entry_offset requires external DS41EXPB"))?;
+        Ok(expb.entry(layer, expert)?.byte_offset)
     }
 
     /// Zero-allocation parallel `O_DIRECT` read into 3 pre-allocated flat plane buffers for

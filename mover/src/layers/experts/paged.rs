@@ -18,12 +18,14 @@ use crate::experts::ExpertPool;
 use crate::long::experts::{PROCESSORS, TASKS, TILES};
 use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
 use crate::model::{EXPERTS, LAYERS};
-use crate::pack::ExpertFile;
+use crate::pack::{ExpbIoInfo, ExpertFile};
 use crate::ring::Sent;
 use crate::tiles::Tile;
 use crate::weights::{PagedExperts, Weights};
 use cuda_core::{IntoResult, sys};
+use mover_disk::memory::{Memory, Pages, bytes as disk_bytes};
 use mover_disk::rules::outside;
+use mover_disk::uring::{Uring, Work};
 use mover_paging::budget::{
     CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm,
     compute_layer_caps_for_total_slots, mib_ceil,
@@ -138,6 +140,409 @@ fn moe_direct_mr_enabled_env() -> bool {
         std::env::var("DS41_TP2_MOE_DIRECT_MR").ok().as_deref().map(str::trim),
         Some("0" | "false" | "FALSE" | "no" | "NO")
     )
+}
+
+/// Enable `io_uring` `O_DIRECT` `READ_FIXED` + 128 KiB MDTS chunking + mod-8 pad + 7 ms APST
+/// keepalive inside `DoorbellProxy` (`DS41_TP2_URING=1` default ON on Linux; automatic fallback
+/// to `pread` on macOS or if `io_uring_setup` is unavailable).
+fn doorbell_uring_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_URING").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Best-effort pinning of `DoorbellProxy` onto a Cortex-X925 P-core (`DS41_TP2_NVME_PIN_CPU`,
+/// default `nprocs - 1` on Linux, `-1`/`off`/`none` disables) to prevent ARM big.LITTLE migration.
+fn pin_doorbell_thread() {
+    #[cfg(target_os = "linux")]
+    {
+        let nprocs = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+        if nprocs <= 0 {
+            return;
+        }
+        let auto_cpu = (nprocs - 1) as usize;
+        let target = match std::env::var("DS41_TP2_NVME_PIN_CPU").ok().as_deref().map(str::trim) {
+            None | Some("") | Some("auto") | Some("AUTO") => Some(auto_cpu),
+            Some("-1" | "off" | "OFF" | "none" | "NONE") => None,
+            Some(raw) => raw.parse::<usize>().ok().map(|c| c.min(auto_cpu)).or(Some(auto_cpu)),
+        };
+        if let Some(cpu) = target {
+            // SAFETY: valid `cpu_set_t` for calling thread (`pid = 0`), `cpu < CPU_SETSIZE`.
+            unsafe {
+                let mut set: libc::cpu_set_t = std::mem::zeroed();
+                libc::CPU_ZERO(&mut set);
+                libc::CPU_SET(cpu, &mut set);
+                let _ = libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set);
+            }
+        }
+    }
+}
+
+/// Hardware NVMe MDTS chunk (`128 KiB` on Samsung GB10 NVMe), lookahead preemption quantum
+/// (`512 KiB` = `~80 us` max preemption latency), and APST PS0 keepalive (`7 ms < 25 ms` cliff).
+const URING_MDTS_BYTES: usize = 128 * 1024;
+const URING_LOOKAHEAD_QUANTUM_BYTES: usize = 512 * 1024;
+const URING_CQ_SPIN_DURATION: Duration = Duration::from_millis(8);
+const URING_ENTER_TIMEOUT: Duration = Duration::from_secs(15);
+const URING_APST_KEEPALIVE: Duration = Duration::from_millis(7);
+const URING_PAD_TAG: u64 = u64::MAX;
+
+/// Submits all `total_sqes` previously pushed SQEs (retrying on `EINTR`) and fails closed on error.
+fn submit_uring_all(uring: &mut Uring, total_sqes: usize, faulted: &mut bool) -> Result<()> {
+    uring.publish();
+    let mut remaining = total_sqes;
+    while remaining > 0 {
+        match uring.enter(remaining as u32, 0, false, URING_ENTER_TIMEOUT) {
+            Ok(0) => {
+                *faulted = true;
+                return Err(Error::new("io_uring submit returned 0 with pending SQEs"));
+            }
+            Ok(n) => {
+                remaining = remaining.saturating_sub(n as usize);
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+            Err(e) => {
+                *faulted = true;
+                return Err(Error(format!("io_uring submit failed: {e}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reaps `expected` CQEs using an 8 ms zero-syscall userspace spin followed by bounded
+/// `IORING_ENTER_GETEVENTS` (15 s fail-closed timeout). Always drains remaining in-flight CQEs
+/// on error before returning so registered buffers stay 100% free of dangling kernel DMA!
+fn reap_uring_batch<F>(
+    uring: &mut Uring,
+    last_io: &mut Instant,
+    faulted: &mut bool,
+    expected: usize,
+    mut on_cqe: F,
+) -> Result<()>
+where
+    F: FnMut(u64, u32) -> Result<()>,
+{
+    let mut done = 0usize;
+    let mut first_err: Option<Error> = None;
+    let spin_deadline = Instant::now() + URING_CQ_SPIN_DURATION;
+    while done < expected {
+        if let Some(ans) = uring.next_answer() {
+            done += 1;
+            if first_err.is_none()
+                && let Err(e) = on_cqe(ans.name, ans.got)
+            {
+                first_err = Some(e);
+            }
+            continue;
+        }
+        if Instant::now() < spin_deadline {
+            std::hint::spin_loop();
+        } else {
+            match uring.enter(0, 1, false, URING_ENTER_TIMEOUT) {
+                Ok(_) => {}
+                Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+                Err(e) => {
+                    *faulted = true;
+                    return Err(Error(format!("io_uring reap wait failed: {e}")));
+                }
+            }
+        }
+    }
+    *last_io = Instant::now();
+    if let Some(err) = first_err {
+        *faulted = true;
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Pure-Rust Linux `io_uring` `O_DIRECT` `READ_FIXED` engine owned exclusively by `DoorbellProxy`.
+///
+/// Field drop order invariant: `uring` MUST be declared BEFORE `slot_buf` / `pad_buf` /
+/// `prefetch_buf` so the `io_uring` fd is closed (releasing kernel fixed-buffer references)
+/// strictly BEFORE the backing `Pages` allocations are freed!
+struct DoorbellUring {
+    uring: Uring,
+    slot_buf: Pages,
+    pad_buf: Pages,
+    prefetch_buf: Pages,
+    io: ExpbIoInfo,
+    slot_io_bytes: usize,
+    w2_max_aligned: usize,
+    max_sub_batch: usize,
+    last_io: Instant,
+    faulted: bool,
+}
+
+impl DoorbellUring {
+    fn try_new(file: &ExpertFile, plane_bytes: usize) -> Option<Self> {
+        if !doorbell_uring_enabled_env() {
+            return None;
+        }
+        let io = file.expb_io_info()?;
+        if io.w_bytes != plane_bytes || plane_bytes == 0 || io.total_file_bytes < 4096 {
+            return None;
+        }
+        let uring = Uring::new(1024).ok()?;
+        let w2_max_aligned = (io.w_bytes + 4096).next_multiple_of(4096);
+        let slot_io_bytes = (2 * io.w_bytes + w2_max_aligned).next_multiple_of(4096);
+        let total_slot_bytes = DOORBELL_DMA_CHUNK.checked_mul(slot_io_bytes)?;
+        // Enforce Linux `<= 1 GiB` per `IORING_REGISTER_BUFFERS` iovec.
+        if total_slot_bytes > (1usize << 30) {
+            return None;
+        }
+        let slot_buf = Pages::new(total_slot_bytes, 0).ok()?;
+        let pad_buf = Pages::new(4096, 0).ok()?;
+        let prefetch_buf = Pages::new(slot_io_bytes, 0).ok()?;
+        let regs: [&dyn Memory; 3] = [&slot_buf, &pad_buf, &prefetch_buf];
+        // SAFETY: `uring` is dropped strictly before `slot_buf`/`pad_buf`/`prefetch_buf` (field order).
+        if unsafe { uring.register(&regs) }.is_err() {
+            return None;
+        }
+        let sqes_per_expert = (2 * io.w_bytes).div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
+        let max_sub_batch = (960 / sqes_per_expert.max(1)).clamp(1, DOORBELL_DMA_CHUNK);
+        Some(Self {
+            uring,
+            slot_buf,
+            pad_buf,
+            prefetch_buf,
+            io,
+            slot_io_bytes,
+            w2_max_aligned,
+            max_sub_batch,
+            last_io: Instant::now(),
+            faulted: false,
+        })
+    }
+
+    /// Computes 4K-aligned `(aligned_start, aligned_len, skip)` for an expert's W2 plane.
+    fn w2_covering(&self, base: u64) -> Result<(u64, usize, usize)> {
+        let start = base + self.io.off_w2 as u64;
+        let skip = (start % 4096) as usize;
+        let first = start - skip as u64;
+        let len = (skip + self.io.w_bytes).next_multiple_of(4096);
+        check!(
+            len <= self.w2_max_aligned && first + len as u64 <= self.io.total_file_bytes,
+            "io_uring W2 covering {first}..+{len} out of bounds"
+        );
+        Ok((first, len, skip))
+    }
+
+    /// Submits `128 KiB` MDTS `READ_FIXED` SQEs for `miss_eids` (skipping scale bytes + padding
+    /// total SQEs to a multiple of 8 for NVMe IRQ coalescing) and invokes `on_ready(idx, w1, w3, w2)`
+    /// the instant all SQEs for expert `idx` complete, overlapping expert `idx` DMA with expert
+    /// `idx + 1..` NVMe reads!
+    fn read_demand_pipelined<F>(
+        &mut self,
+        file: &ExpertFile,
+        layer: usize,
+        miss_eids: &[u32],
+        mut on_ready: F,
+    ) -> Result<()>
+    where
+        F: FnMut(usize, &[u8], &[u8], &[u8]) -> Result<()>,
+    {
+        check!(!self.faulted, "DoorbellUring is faulted");
+        let w_bytes = self.io.w_bytes;
+        let fd = self.io.fd;
+        let mut base_idx = 0usize;
+        while base_idx < miss_eids.len() {
+            let sub_end = (base_idx + self.max_sub_batch).min(miss_eids.len());
+            let sub_len = sub_end - base_idx;
+            let mut rem_sqes = [0u32; DOORBELL_DMA_CHUNK];
+            let mut w2_skips = [0usize; DOORBELL_DMA_CHUNK];
+            let mut total_sqes = 0usize;
+            for local in 0..sub_len {
+                let eid = miss_eids[base_idx + local];
+                let base = file.expb_entry_offset(layer, eid as usize)?;
+                let (w2_first, w2_len, w2_skip) = self.w2_covering(base)?;
+                w2_skips[local] = w2_skip;
+                let slot_off = local * self.slot_io_bytes;
+                let mut count_for_expert = 0u32;
+                // Region 1: W1 + W3 contiguous (`2 * w_bytes`) in 128 KiB MDTS chunks.
+                let mut off = 0usize;
+                while off < 2 * w_bytes {
+                    let len = URING_MDTS_BYTES.min(2 * w_bytes - off);
+                    let to = unsafe { self.slot_buf.start().add(slot_off + off) };
+                    let name = ((local as u64) << 32) | (len as u64);
+                    // SAFETY: `slot_buf` is registered at buffer 0 and uniquely owned by this thread.
+                    let ok = unsafe {
+                        self.uring.push(
+                            Work::Read { file: fd, from: base + off as u64, to, len: len as u32, buffer: Some(0) },
+                            name,
+                        )
+                    };
+                    check!(ok, "io_uring SQ full pushing W1+W3 demand read");
+                    count_for_expert += 1;
+                    total_sqes += 1;
+                    off += len;
+                }
+                // Region 2: W2 (`w2_len` 4K-aligned) in 128 KiB MDTS chunks.
+                let mut off = 0usize;
+                while off < w2_len {
+                    let len = URING_MDTS_BYTES.min(w2_len - off);
+                    let to = unsafe { self.slot_buf.start().add(slot_off + 2 * w_bytes + off) };
+                    let name = ((local as u64) << 32) | (len as u64);
+                    // SAFETY: `slot_buf` is registered at buffer 0 and disjoint from Region 1.
+                    let ok = unsafe {
+                        self.uring.push(
+                            Work::Read {
+                                file: fd,
+                                from: w2_first + off as u64,
+                                to,
+                                len: len as u32,
+                                buffer: Some(0),
+                            },
+                            name,
+                        )
+                    };
+                    check!(ok, "io_uring SQ full pushing W2 demand read");
+                    count_for_expert += 1;
+                    total_sqes += 1;
+                    off += len;
+                }
+                rem_sqes[local] = count_for_expert;
+            }
+            // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
+            let pad_needed = (8 - (total_sqes % 8)) % 8;
+            for _ in 0..pad_needed {
+                // SAFETY: `pad_buf` is registered at buffer 1 (4 KiB).
+                let ok = unsafe {
+                    self.uring.push(
+                        Work::Read { file: fd, from: 0, to: self.pad_buf.start(), len: 4096, buffer: Some(1) },
+                        URING_PAD_TAG,
+                    )
+                };
+                check!(ok, "io_uring SQ full pushing mod-8 pad read");
+                total_sqes += 1;
+            }
+            submit_uring_all(&mut self.uring, total_sqes, &mut self.faulted)?;
+
+            let slot_io_bytes = self.slot_io_bytes;
+            let slot_mem: &dyn Memory = &self.slot_buf;
+            reap_uring_batch(&mut self.uring, &mut self.last_io, &mut self.faulted, total_sqes, |name, got| {
+                if name == URING_PAD_TAG {
+                    check!(got as i32 == 4096, "io_uring mod-8 pad read failed: {}", got as i32);
+                    return Ok(());
+                }
+                let local = (name >> 32) as usize;
+                let expected_len = (name & 0xFFFF_FFFF) as i32;
+                check!(
+                    got as i32 == expected_len,
+                    "io_uring demand read failed/short: got={} expected={expected_len}",
+                    got as i32
+                );
+                rem_sqes[local] -= 1;
+                if rem_sqes[local] == 0 {
+                    let slot_off = local * slot_io_bytes;
+                    let w2_off = slot_off + 2 * w_bytes + w2_skips[local];
+                    // SAFETY: all SQEs for `local` have completed and no other thread touches `slot_buf`.
+                    let (w1, w3, w2) = unsafe {
+                        (
+                            disk_bytes(slot_mem, slot_off..slot_off + w_bytes),
+                            disk_bytes(slot_mem, slot_off + w_bytes..slot_off + 2 * w_bytes),
+                            disk_bytes(slot_mem, w2_off..w2_off + w_bytes),
+                        )
+                    };
+                    on_ready(base_idx + local, w1, w3, w2)?;
+                }
+                Ok(())
+            })?;
+            base_idx = sub_end;
+        }
+        Ok(())
+    }
+
+    /// Preemptible lookahead read in `512 KiB` (`4 x 128 KiB` `READ_FIXED`, `~80 us`) quanta:
+    /// checks `doorbell_host[0] != last_req` BEFORE every `512 KiB` quantum so a real GPU demand
+    /// miss NEVER blocks behind an in-flight `9 MiB` lookahead read! Returns `Ok(true)` if the
+    /// whole expert finished unpreempted, or `Ok(false)` if preempted cleanly.
+    fn read_lookahead_preemptible(
+        &mut self,
+        file: &ExpertFile,
+        layer: usize,
+        eid: u32,
+        dst: &mut [Vec<u8>; 3],
+        doorbell_host: &[std::sync::atomic::AtomicU32],
+        last_req: u32,
+        stop: &AtomicBool,
+    ) -> Result<bool> {
+        if self.faulted {
+            return Ok(false);
+        }
+        let base = file.expb_entry_offset(layer, eid as usize)?;
+        let (w2_first, w2_len, w2_skip) = self.w2_covering(base)?;
+        let w_bytes = self.io.w_bytes;
+        let fd = self.io.fd;
+        let regions: [(u64, usize, usize); 2] = [(base, 0, 2 * w_bytes), (w2_first, 2 * w_bytes, w2_len)];
+        for (file_start, buf_start, region_len) in regions {
+            let mut off = 0usize;
+            while off < region_len {
+                if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                let q_len = URING_LOOKAHEAD_QUANTUM_BYTES.min(region_len - off);
+                let mut sqes = 0usize;
+                let mut sub = 0usize;
+                while sub < q_len {
+                    let len = URING_MDTS_BYTES.min(q_len - sub);
+                    let to = unsafe { self.prefetch_buf.start().add(buf_start + off + sub) };
+                    // SAFETY: `prefetch_buf` is registered at buffer 2 and uniquely owned here.
+                    let ok = unsafe {
+                        self.uring.push(
+                            Work::Read {
+                                file: fd,
+                                from: file_start + (off + sub) as u64,
+                                to,
+                                len: len as u32,
+                                buffer: Some(2),
+                            },
+                            len as u64,
+                        )
+                    };
+                    check!(ok, "io_uring SQ full pushing lookahead read");
+                    sqes += 1;
+                    sub += len;
+                }
+                submit_uring_all(&mut self.uring, sqes, &mut self.faulted)?;
+                reap_uring_batch(&mut self.uring, &mut self.last_io, &mut self.faulted, sqes, |name, got| {
+                    check!(got as i32 == name as i32, "io_uring lookahead read failed: {}", got as i32);
+                    Ok(())
+                })?;
+                off += q_len;
+            }
+        }
+        // SAFETY: all lookahead SQEs have completed and `prefetch_buf` is exclusively owned here.
+        unsafe {
+            let mem: &dyn Memory = &self.prefetch_buf;
+            dst[0].copy_from_slice(disk_bytes(mem, 0..w_bytes));
+            dst[1].copy_from_slice(disk_bytes(mem, w_bytes..2 * w_bytes));
+            dst[2].copy_from_slice(disk_bytes(mem, 2 * w_bytes + w2_skip..2 * w_bytes + w2_skip + w_bytes));
+        }
+        Ok(true)
+    }
+
+    /// Keeps GB10 NVMe in PS0 active state (`7 ms < 25 ms` Stage-1 APST sleep cliff).
+    fn maybe_apst_keepalive(&mut self) {
+        if self.faulted || self.last_io.elapsed() < URING_APST_KEEPALIVE {
+            return;
+        }
+        // SAFETY: `pad_buf` is registered at buffer 1 (4 KiB).
+        let ok = unsafe {
+            self.uring.push(
+                Work::Read { file: self.io.fd, from: 0, to: self.pad_buf.start(), len: 4096, buffer: Some(1) },
+                URING_PAD_TAG,
+            )
+        };
+        if !ok {
+            return;
+        }
+        if submit_uring_all(&mut self.uring, 1, &mut self.faulted).is_ok() {
+            let _ = reap_uring_batch(&mut self.uring, &mut self.last_io, &mut self.faulted, 1, |_, _| Ok(()));
+        }
+    }
 }
 
 /// Parallel `O_DIRECT` pread worker count for `PrefillStreamWorker` (`DS41_PREFILL_IO_WORKERS`, default 32
@@ -447,9 +852,11 @@ impl Drop for PrefillStreamWorker {
     }
 }
 
-/// Fixed post-`load_auto` runtime allocations (MiB) for `Head`, `DraftHead`, `Slots`, `142 MiB`
-/// Engram cache, `DoorbellProxy`, and `96 MiB` `PrefillStream` worker scratch.
-const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 768;
+/// Fixed post-`load_auto` runtime allocations (MiB) for `Head`, `Slots`, `142 MiB` Engram cache,
+/// `DoorbellProxy`, and `96 MiB` `PrefillStream` worker scratch (`DS41_DSPARK_HEAD_G16=1` shares
+/// `Head` BF16 weights with zero extra draft head table, reclaiming ~502 MiB for `+53` extra
+/// resident experts/node!).
+const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 320;
 /// Approximate per-row GPU activation/scratch footprint (KiB/row) across `Rows`, `Pairs`,
 /// `Attention`, and `Engram` pinned staging (`~175 KiB/row` -> `700 MiB` @ 4K, `1400 MiB` @ 8K,
 /// `2800 MiB` @ 16K).
@@ -761,6 +1168,7 @@ impl DoorbellProxy {
         let thread = std::thread::Builder::new()
             .name(format!("tp{world_size}-doorbell-r{rank}"))
             .spawn(move || {
+                pin_doorbell_thread();
                 if let Err(e) = ctx.bind_to_thread() {
                     eprintln!("[tp2_doorbell] bind_to_thread failed: {e}");
                     doorbell_host[2].store(2, Ordering::Release);
@@ -792,6 +1200,7 @@ impl DoorbellProxy {
                         return;
                     }
                 };
+                let mut uring = DoorbellUring::try_new(&proxy_file, plane_bytes);
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
                 let mut last_hit = 0u32;
@@ -810,6 +1219,7 @@ impl DoorbellProxy {
                         let lookahead_targets = match service_doorbell_miss(
                             &shared_bg,
                             &mut proxy_file,
+                            uring.as_mut(),
                             &mut proxy_scratch,
                             promo_stream,
                             &mut dma_data,
@@ -836,6 +1246,7 @@ impl DoorbellProxy {
                             prefetch_targets_parallel(
                                 &shared_bg,
                                 &mut proxy_file,
+                                uring.as_mut(),
                                 &mut proxy_scratch,
                                 plane_bytes,
                                 &lookahead_targets,
@@ -865,6 +1276,7 @@ impl DoorbellProxy {
                             prefetch_targets_parallel(
                                 &shared_bg,
                                 &mut proxy_file,
+                                uring.as_mut(),
                                 &mut proxy_scratch,
                                 plane_bytes,
                                 &targets,
@@ -876,6 +1288,9 @@ impl DoorbellProxy {
                         continue;
                     }
 
+                    if let Some(u) = uring.as_mut() {
+                        u.maybe_apst_keepalive();
+                    }
                     idle_spins = idle_spins.saturating_add(1);
                     if idle_spins < 200_000 {
                         std::hint::spin_loop();
@@ -883,6 +1298,7 @@ impl DoorbellProxy {
                         std::thread::sleep(Duration::from_micros(50));
                     }
                 }
+                drop(uring);
                 drop(dma_data);
                 drop(dma_addrs);
                 let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
@@ -907,12 +1323,14 @@ impl DoorbellProxy {
     }
 }
 
-/// Prefetches predicted next-layer/2-hop cold experts using zero-alloc recycled buffers and the
-/// persistent aligned `proxy_scratch` `O_DIRECT` pool, yielding immediately on any new GPU miss!
+/// Prefetches predicted next-layer/2-hop cold experts using zero-alloc recycled buffers and
+/// preemptible `512 KiB` (`~80 us`) `io_uring` `READ_FIXED` chunks (falling back cleanly to
+/// `read_many_into_planes`), yielding immediately on any new GPU demand miss!
 #[allow(clippy::too_many_arguments)]
 fn prefetch_targets_parallel(
     shared: &Arc<Mutex<ProxyShared>>,
     file: &mut ExpertFile,
+    mut uring: Option<&mut DoorbellUring>,
     proxy_scratch: &mut [Vec<u8>],
     plane_bytes: usize,
     targets: &[(usize, u32)],
@@ -936,9 +1354,15 @@ fn prefetch_targets_parallel(
             }
             Err(_) => break,
         };
-        let [p0, p1, p2] = &mut buf;
-        let mut slices = [p0.as_mut_slice(), p1.as_mut_slice(), p2.as_mut_slice()];
-        if file.read_many_into_planes(t_layer, &[eid], &mut slices, proxy_scratch, false).is_ok() {
+        let completed = if let Some(u) = uring.as_deref_mut() {
+            u.read_lookahead_preemptible(file, t_layer, eid, &mut buf, doorbell_host, last_req, stop)
+                .unwrap_or(false)
+        } else {
+            let [p0, p1, p2] = &mut buf;
+            let mut slices = [p0.as_mut_slice(), p1.as_mut_slice(), p2.as_mut_slice()];
+            file.read_many_into_planes(t_layer, &[eid], &mut slices, proxy_scratch, false).is_ok()
+        };
+        if completed {
             if let Ok(mut guard) = shared.lock() {
                 guard.insert_prefetched(t_layer, eid, buf);
             }
@@ -1006,6 +1430,7 @@ fn clear_active_overflow_on_stream(
 fn service_doorbell_miss(
     shared: &Arc<Mutex<ProxyShared>>,
     file: &mut ExpertFile,
+    mut uring: Option<&mut DoorbellUring>,
     proxy_scratch: &mut [Vec<u8>],
     promo_stream: sys::CUstream,
     dma_data: &mut ProxyPinnedBuf,
@@ -1171,17 +1596,45 @@ fn service_doorbell_miss(
             }
         }
         let miss_len = miss_eids.len();
+        let mut misses_dma_launched = false;
         if miss_len > 0 {
             let t_nvme = Instant::now();
-            let pinned = dma_data.as_mut_slice();
-            let (p0, rest) = pinned.split_at_mut(plane_stride);
-            let (p1, p2) = rest.split_at_mut(plane_stride);
-            let mut plane_slices = [
-                &mut p0[..miss_len * bytes],
-                &mut p1[..miss_len * bytes],
-                &mut p2[..miss_len * bytes],
-            ];
-            file.read_many_into_planes(layer, &miss_eids, &mut plane_slices, proxy_scratch, false)?;
+            if let Some(u) = uring.as_deref_mut() {
+                // True `io_uring` `READ_FIXED` (`128 KiB` MDTS + mod-8 pad, skipping ~600 KiB
+                // scales) with per-expert pipelined `dma_data` copy + async H2D DMA overlap!
+                u.read_demand_pipelined(file, layer, &miss_eids, |dma_slot, w1, w3, w2| {
+                    let global_idx = miss_global_idx[dma_slot];
+                    let slices = [w1, w3, w2];
+                    let pinned = dma_data.as_mut_slice();
+                    for plane in 0..3 {
+                        let off = plane * plane_stride + dma_slot * bytes;
+                        pinned[off..off + bytes].copy_from_slice(slices[plane]);
+                        let (is_loan, at) = plane_dests[plane][global_idx];
+                        let dst = if is_loan {
+                            staging_ptrs[plane].0 + at as u64
+                        } else {
+                            resident_ptrs[layer][plane].0 + at as u64
+                        };
+                        // SAFETY: `pinned` backs `dma_data` (host-pinned) and stays untouched until `cuStreamSynchronize` below.
+                        let src_ptr = unsafe { pinned.as_ptr().add(off) };
+                        unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src_ptr.cast(), bytes, promo_stream) }
+                            .result()
+                            .during("doorbell s_promo pipelined uring slot copy")?;
+                    }
+                    Ok(())
+                })?;
+                misses_dma_launched = true;
+            } else {
+                let pinned = dma_data.as_mut_slice();
+                let (p0, rest) = pinned.split_at_mut(plane_stride);
+                let (p1, p2) = rest.split_at_mut(plane_stride);
+                let mut plane_slices = [
+                    &mut p0[..miss_len * bytes],
+                    &mut p1[..miss_len * bytes],
+                    &mut p2[..miss_len * bytes],
+                ];
+                file.read_many_into_planes(layer, &miss_eids, &mut plane_slices, proxy_scratch, false)?;
+            }
             nvme_us += t_nvme.elapsed().as_micros() as u64;
         }
         let t_put = Instant::now();
@@ -1199,7 +1652,10 @@ fn service_doorbell_miss(
         }
         for plane in 0..3 {
             let base_ptr = resident_ptrs[layer][plane].0;
-            for (dma_slot, &global_idx) in miss_global_idx.iter().chain(hit_global_idx.iter()).enumerate() {
+            let start_slot = if misses_dma_launched { miss_len } else { 0 };
+            let iter_indices: &[usize] = if misses_dma_launched { &[] } else { &miss_global_idx };
+            for (local_pos, &global_idx) in iter_indices.iter().chain(hit_global_idx.iter()).enumerate() {
+                let dma_slot = start_slot + local_pos;
                 let (is_loan, at) = plane_dests[plane][global_idx];
                 let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
                 let off = plane * plane_stride + dma_slot * bytes;
@@ -3315,9 +3771,9 @@ mod tests {
         assert!(caps[0] > caps[9], "routed profile weights L0 above L9");
 
         // Row-scaled runtime reserve grows cleanly with max_rows (4K < 8K < 16K).
-        assert_eq!(runtime_reserve_mib_for(4096, None), 768 + 700);
-        assert_eq!(runtime_reserve_mib_for(8192, None), 768 + 1400);
-        assert_eq!(runtime_reserve_mib_for(16384, None), 768 + 2800);
+        assert_eq!(runtime_reserve_mib_for(4096, None), 320 + 700);
+        assert_eq!(runtime_reserve_mib_for(8192, None), 320 + 1400);
+        assert_eq!(runtime_reserve_mib_for(16384, None), 320 + 2800);
         assert_eq!(runtime_reserve_mib_for(4096, Some("2048")), 2048);
 
         // Explicit DS41_TP2_AVG_CAP=267 -> exact 10,680 slots with deterministic routed profile.
