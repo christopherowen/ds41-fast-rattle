@@ -1863,24 +1863,108 @@ mod matrix_slots_tests {
     }
 
     #[test]
+    fn asymmetric_warm_promote_and_reclaim_preserves_expert_identity() {
+        use crate::layers::experts::offload::{OffloadState, PromotionPlan, ResidencyMode};
+        use crate::model::{EXPERTS, LAYERS};
+        use mover_paging::budget::{CapProfile, cap_profile_weights_ppm, compute_layer_caps_for_total_slots};
+
+        // Recreate the two realwarm boot budgets. Use distinct expert IDs as the
+        // payload of each workspace slot, so an unwritten or shifted source fails.
+        let weights = cap_profile_weights_ppm(CapProfile::Routed);
+        let caps = [11003, 11087].map(|n| compute_layer_caps_for_total_slots(n, &weights, 192).unwrap());
+        let agreed = std::array::from_fn(|l| caps[0][l].min(caps[1][l]));
+        let mut exposed = 0;
+        for physical in caps {
+            let mut state = OffloadState::new(ResidencyMode::Tp2Offload, physical, true, true).unwrap();
+            for (l, &cap) in physical.iter().enumerate() {
+                for eid in 0..cap {
+                    state.record_gpu_loaded(l, eid, eid as u16).unwrap();
+                }
+                state.mark_layer_materialized(l).unwrap();
+            }
+            state.lockstep_clamp_caps(&agreed).unwrap();
+            let mut staged = [None; 192];
+            state.activate_ws_loan(staged.len());
+            for l in 0..LAYERS {
+                let granted = state.loaned_caps()[l] as usize;
+                if granted == 0 {
+                    continue;
+                }
+                let eid = agreed[l];
+                let PromotionPlan::PromoteInPlace { replacements, .. } =
+                    state.plan_in_place_promotions(l, &[eid]).unwrap()
+                else {
+                    panic!("loan slot unavailable in layer {l}")
+                };
+                let r = &replacements[0];
+                let offsets = apply_slot_replacements_with_loan(
+                    &mut [nowhere_words(); EXPERTS],
+                    0x10000,
+                    16,
+                    physical[l] as usize,
+                    state.base_caps()[l] as usize,
+                    Some((0x20000, state.loan_offsets()[l], granted)),
+                    &[(r.slot, r.old_eid, r.new_eid)],
+                )
+                .unwrap();
+                assert!(offsets[0].0);
+                assert_eq!(staged[offsets[0].1 / 16].replace((l, eid)), None);
+                state.commit_in_place_promotions(l, &[eid], &replacements).unwrap();
+                state.touch_all_hit(l, &[eid]);
+            }
+            let (moves, _) = state.reclaim_ws_loan_keep_hot().unwrap();
+            assert!(!moves.is_empty());
+            for m in moves {
+                assert_eq!(staged[m.from_staging_slot], Some((m.layer, m.eid)));
+                assert!(m.to_base_slot < agreed[m.layer] as usize);
+                exposed += usize::from(physical[m.layer] > agreed[m.layer]);
+            }
+        }
+        assert!(exposed > 0);
+    }
+
+    #[test]
     fn warm_clamp_uses_identical_loan_sources_on_unequal_ranks() {
         let (base, stage, bytes) = (0x2_0000_0000u64, 0x3_0000_0000u64, 5120 * 1152 / 2);
         for physical in [260, 261, 263, 300] {
             let mut table = vec![nowhere_words(); 384];
             let dests = apply_slot_replacements_with_loan(
-                &mut table, base, bytes, physical, 260, Some((stage, 12, 5)),
+                &mut table,
+                base,
+                bytes,
+                physical,
+                260,
+                Some((stage, 12, 5)),
                 &[(259, None, 330), (260, None, 331), (262, None, 332), (264, None, 333)],
-            ).unwrap();
-            assert_eq!(dests, [(false, 259 * bytes), (true, 12 * bytes), (true, 14 * bytes), (true, 16 * bytes)]);
+            )
+            .unwrap();
+            assert_eq!(
+                dests,
+                [
+                    (false, 259 * bytes),
+                    (true, 12 * bytes),
+                    (true, 14 * bytes),
+                    (true, 16 * bytes)
+                ]
+            );
             for (eid, slot) in [(331, 12), (332, 14), (333, 16)] {
                 let (src, _) = slot_slice_ptr(stage, slot, bytes, 17, eid).unwrap();
                 assert_eq!(table[eid as usize], slice_ptr_to_words(src));
             }
             let before = table.clone();
             for (agreed, slot) in [(260, 265), (physical + 1, 0)] {
-                assert!(apply_slot_replacements_with_loan(
-                    &mut table, base, bytes, physical, agreed, Some((stage, 12, 5)), &[(slot, None, 350)],
-                ).is_err());
+                assert!(
+                    apply_slot_replacements_with_loan(
+                        &mut table,
+                        base,
+                        bytes,
+                        physical,
+                        agreed,
+                        Some((stage, 12, 5)),
+                        &[(slot, None, 350)],
+                    )
+                    .is_err()
+                );
                 assert_eq!(table, before);
             }
         }
