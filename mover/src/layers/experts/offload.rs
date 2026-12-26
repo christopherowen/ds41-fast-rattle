@@ -171,6 +171,8 @@ pub struct OffloadState {
     slot_owner: Vec<[Option<u32>; EXPERTS]>,
     /// Deterministic monotonic LRU clock (zero wall-clock inputs -> 100% lockstep across TP2 ranks).
     step_clock: u64,
+    /// Global timestamps of this layer's last four observed decode requests.
+    seed_protected: [[u64; 4]; LAYERS],
     last_used: Vec<[u64; EXPERTS]>,
     /// Saturating pure-integer access frequency `[layer][expert]` protecting genuinely hot domain
     /// experts against one-shot eviction noise while preserving `corouted-next` as primary signal.
@@ -364,6 +366,7 @@ impl OffloadState {
             hot_slots: vec![[None; EXPERTS]; LAYERS],
             slot_owner: vec![[None; EXPERTS]; LAYERS],
             step_clock: 0,
+            seed_protected: [[0; 4]; LAYERS],
             last_used: vec![[0; EXPERTS]; LAYERS],
             freq: vec![[0; EXPERTS]; LAYERS],
             layer_misses: [0; LAYERS],
@@ -418,6 +421,16 @@ impl OffloadState {
         total
     }
 
+    fn advance_decode(&mut self, layer: usize) -> u64 {
+        self.step_clock = self.step_clock.wrapping_add(1);
+        if self.prefill_seed_only {
+            let window = &mut self.seed_protected[layer];
+            window.rotate_right(1);
+            window[0] = self.step_clock;
+        }
+        self.step_clock
+    }
+
     /// Touches `last_used`, `freq`, and `corouting` on ALL-HIT decode layers (which represent
     /// ~70-80% of all layers!) so genuinely hot experts never stay at stale `last_used == 0`
     /// and `corouted-next` observes every co-routing transition.
@@ -425,8 +438,7 @@ impl OffloadState {
         if layer >= LAYERS || !self.mode.uses_nvme_offload() {
             return;
         }
-        self.step_clock = self.step_clock.wrapping_add(1);
-        let now = self.step_clock;
+        let now = self.advance_decode(layer);
         let mut active_bitmap = [0u64; BITMAP_WORDS];
         let mut need_decay = false;
         for &eid in active {
@@ -514,8 +526,7 @@ impl OffloadState {
         let mut hot_count = 0u32;
         let mut cold = Vec::new();
         let mut active_mask = [false; EXPERTS];
-        self.step_clock = self.step_clock.wrapping_add(1);
-        let now = self.step_clock;
+        let now = self.advance_decode(layer);
         let mut need_decay = false;
         for &eid in active {
             check!((eid as usize) < EXPERTS, "expert {eid} out of range");
@@ -722,6 +733,24 @@ impl OffloadState {
                     ));
                 }
             }
+        }
+        if self.prefill_seed_only && use_corouted {
+            // A prompt count gates admission. Among eligible slots preserve
+            // decode value, even when the best victim occurs in this prompt.
+            // Protect recent steps per layer, despite interleaved layer clocks.
+            victims.retain(|&(_, _, _, _, used, _, _)| used == 0 || !self.seed_protected[layer].contains(&used));
+            let mut replacements = Vec::new();
+            for (cold_cnt, new_eid) in cold_candidates {
+                let best = victims.iter().enumerate()
+                    .filter(|(_, v)| v.1 < cold_cnt)
+                    .min_by_key(|(_, v)| (v.0, v.2, v.4, v.6, v.5))
+                    .map(|(idx, _)| idx);
+                // All subsequent candidates have equal or lower prompt counts.
+                let Some(idx) = best else { break };
+                let (_, _, _, _, _, slot, old_eid) = victims.swap_remove(idx);
+                replacements.push(SlotReplacement { slot, old_eid, new_eid });
+            }
+            return Ok(replacements);
         }
         victims.sort_unstable_by_key(|&(empty_rank, cnt, keep, f_tier, used, slot, _)| {
             (empty_rank, cnt, keep, f_tier, used, slot)
@@ -978,6 +1007,35 @@ mod tests {
             }
             assert_eq!(end, slots);
         }
+    }
+
+    #[test]
+    fn seed_count_gates_admission_but_decode_history_chooses_the_victim() {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [192; LAYERS], true, true).unwrap();
+        state.prefill_seed_only = true;
+        for eid in 0..192 {
+            state.record_gpu_loaded(0, eid, eid as u16).unwrap();
+        }
+        state.mark_layer_materialized(0).unwrap();
+        for _ in 0..12 {
+            state.touch_all_hit(0, &[0]);
+        }
+        for eid in 1..=4 {
+            state.touch_all_hit(0, &[eid]);
+        }
+        for _ in 0..40 {
+            state.touch_all_hit(1, &[1]);
+        }
+        // Expert 0 has valuable history, 1..4 are recent, 5 is pinned,
+        // 6 occurs once, 7..191 tie the cold demand and are ineligible.
+        state.inflight_pins[0][5] = 1;
+        let mut counts: Vec<_> = (7..192).map(|e| (e, 2)).collect();
+        counts.extend([(6, 1), (192, 2), (193, 1), (194, 1)]);
+        let seeds = state.plan_prefill_seed(0, &counts, 16).unwrap();
+        assert_eq!(seeds.len(), 2);
+        assert_eq!((seeds[0].slot, seeds[0].new_eid), (6, 192));
+        assert_eq!((seeds[1].slot, seeds[1].new_eid), (0, 193));
+        state.commit_prefill_seed(0, &seeds).unwrap();
     }
 
     #[test]
