@@ -3852,6 +3852,15 @@ impl PagedResident {
         Ok(tel)
     }
 
+    /// The startup vote and the dispatch must agree on the path that owns
+    /// the reduction. Only the P24A branch can publish direct owner rows.
+    pub(crate) fn prefill_one_w2_enabled(&self) -> bool {
+        self.world_size() == 2
+            && prefill_fast_kernels_env()
+            && prefill_w2_p24a_enabled_env()
+            && std::env::var("DS41_TP2_PREFILL_ONE_W2").as_deref() == Ok("1")
+    }
+
     /// Returns true when the W2 bands already reduced into the caller's owner rows.
     pub fn run_layer_sp(
         &mut self,
@@ -3865,10 +3874,7 @@ impl PagedResident {
     ) -> Result<bool> {
         let mut output = mover_exec::prefill::tp2_w2_split(half.kept(), ping_pong)
             .filter(|_| {
-                self.world_size() == 2
-                    && on.ring.world_size() == 2
-                    && on.ring.capabilities().gpu_direct
-                    && std::env::var("DS41_TP2_PREFILL_ONE_W2").as_deref() == Ok("1")
+                self.prefill_one_w2_enabled() && on.ring.world_size() == 2 && on.ring.capabilities().gpu_direct
             })
             .map(|split| OwnerOutput {
                 destination,
