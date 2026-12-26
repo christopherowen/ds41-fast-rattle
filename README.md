@@ -546,6 +546,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
     4,000 threads grew by 40 KiB for each of them there, and natively by nothing. So the test is left out in user mode now.
   - In the emulated computer with the Sparks' kernel and its pages of 64 KiB, that test passed: rank 0 had 39,808 KiB after 768
     requests and 39,872 after 1,024. The other ranks had 4,864 to 4,928 after both.
+- The ARM64 engine afc46e67…, from eeba8b50 and with all proofs, ran the same 42 tests in QEMU's user mode. 32 passed. Nine were
+  left out, for `strace`, for the program for pictures, or since they need real time or QEMU's own memory.
+  - **One failed, and it was the engine's fault.** A mover was killed while a thread still read a client's request. The other
+    clients got an error, but this one's connection closed without a word. It has been possible since threads read requests, and
+    is likely only where reading takes long: in an emulator, or with a request of many megabytes.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
