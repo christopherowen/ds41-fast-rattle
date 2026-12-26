@@ -39,8 +39,8 @@ use mover_paging::budget::{
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
-    GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only,
-    speculative_layers, stage_misses, staging_order,
+    GUESS_ROWS, PairedSeedCounts, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit,
+    routed_only, speculative_layers, stage_misses, staging_order,
 };
 use mover_paging::read_prefix::{
     ReadPrefix, UP_SLOTS, UpSlots, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip,
@@ -3346,6 +3346,8 @@ pub(super) struct Paged {
     staged_cache: Option<StagedLayerCache>,
     /// Deferred post-MoE GPU-to-GPU `prefill_seed` flushed before `staging` is overwritten by `L+1`.
     pending_seed: Option<PendingPrefillSeed>,
+    /// Encoder seed counts survive an all-hit chunk even without a staged bank.
+    paired_seed: Option<PairedSeedCounts>,
     pass_index: u64,
 }
 
@@ -3836,11 +3838,11 @@ impl PagedResident {
         self.experts.few.timeline.mark(on.stream, layer, phase);
     }
 
-    /// A sequential non-final CED chunk stops at L19. There is no L20
-    /// MoE call to flush its last seed before the next pass resets staging.
-    pub(crate) fn finish_encoder_chunk(&mut self, on: On<'_>) -> Result<()> {
+    /// A CED stop can skip the next MoE and the usual final-layer flush.
+    /// For a pair, call this only after *both* encoder chunks have run.
+    pub(crate) fn finish_prefill_chunk(&mut self, on: On<'_>) -> Result<()> {
         let few = &mut self.experts.few;
-        if few.tp2_prefill && !few.paired_prefill && few.pending_seed.is_some() {
+        if few.tp2_prefill && few.pending_seed.is_some() {
             few.flush_pending_seed(on.stream)?;
         }
         Ok(())
@@ -3876,6 +3878,8 @@ impl PagedResident {
     fn before_pass_layers(&mut self, rows: u32, split: bool, sliced: bool, layer_limit: usize) -> Result<()> {
         self.experts.few.staged_cache = None;
         self.experts.few.pending_seed = None;
+        self.experts.few.paired_seed =
+            (self.experts.few.paired_prefill && prefill_seed_enabled_env()).then(PairedSeedCounts::default);
         if let Some(proxy) = &self.experts.few.proxy {
             proxy.drain_and_check()?;
         }
@@ -4332,6 +4336,7 @@ impl Experts<Paged> {
                 timeline: timing::Timeline::default(),
                 staged_cache: None,
                 pending_seed: None,
+                paired_seed: None,
                 pass_index: 0,
             })
         })
@@ -4543,6 +4548,7 @@ impl Experts<Paged> {
                 timeline: timing::Timeline::default(),
                 staged_cache: None,
                 pending_seed: None,
+                paired_seed: None,
                 pass_index: 0,
             })
         })
@@ -4867,6 +4873,20 @@ impl Experts<Paged> {
                 && self.few.pf_count.is_some()
                 && self.few.h_pf_tasks.is_some()
                 && self.few.h_pf_count.is_some();
+            // A first-chunk miss already owns a pending seed, including when
+            // chunk one is all hits. If only chunk one misses, carry the same
+            // combined counts to its new staging allocation below.
+            let mut paired_counts = self
+                .few
+                .paired_seed
+                .as_mut()
+                .and_then(|pair| pair.observe(layer, &active_counts));
+            if let Some(pending) = &mut self.few.pending_seed
+                && pending.layer == layer
+                && let Some(counts) = paired_counts.take()
+            {
+                pending.active_counts = counts;
+            }
             match plan {
                 PromotionPlan::AllResidentHit(tel) => {
                     if let Some(pf) = &mut self.few.prefill_stream {
@@ -5250,24 +5270,6 @@ impl Experts<Paged> {
                                 }
                             }
                         }
-                        if let Some(pending) = &mut self.few.pending_seed
-                            && pending.layer == layer
-                        {
-                            // Merge Chunk 1's active counts into Chunk 0's counts so post-pair
-                            // `prefill_seed` promotes the hottest experts across BOTH chunks!
-                            let mut merged = [0u32; EXPERTS];
-                            for &(e, c) in &pending.active_counts {
-                                merged[e as usize] = merged[e as usize].saturating_add(c);
-                            }
-                            for &(e, c) in &active_counts {
-                                merged[e as usize] = merged[e as usize].saturating_add(c);
-                            }
-                            pending.active_counts = merged
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(e, &c)| (c > 0).then_some((e as u32, c)))
-                                .collect();
-                        }
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
                             && !(self.few.tp2_prefill && g.offload.prefill_seed_only())
@@ -5465,7 +5467,7 @@ impl Experts<Paged> {
                                     self.few.pending_seed = Some(PendingPrefillSeed {
                                         layer,
                                         max_seed,
-                                        active_counts: active_counts.clone(),
+                                        active_counts: paired_counts.unwrap_or_else(|| active_counts.clone()),
                                         cold_staging_slot,
                                     });
                                 }

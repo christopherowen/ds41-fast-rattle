@@ -687,6 +687,7 @@ impl PagedPrefill {
         }
 
         if halves1.len() == TRIMS {
+            resident.finish_prefill_chunk(on)?;
             let weights = resident.weights();
             states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
             on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows1 * HIDDEN)?.of()?)?;
@@ -782,6 +783,7 @@ impl PagedPrefill {
             rows.show(on, half, rank)?;
         }
 
+        resident.finish_prefill_chunk(on)?;
         let last = halves1.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
         if let Some(last) = last {
             states::keep_last(on, last.first..last.end, rows, &pass1, slots, false)?;
@@ -1296,8 +1298,8 @@ impl PagedPrefill {
             rows.show(on, half, rank)?;
         }
 
+        resident.finish_prefill_chunk(on)?;
         if halves.len() == TRIMS {
-            resident.finish_encoder_chunk(on)?;
             let weights = resident.weights();
             let before = halves[TRIMS - 1];
             let own = before.from..before.end;

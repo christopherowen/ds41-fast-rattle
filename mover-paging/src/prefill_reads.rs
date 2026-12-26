@@ -18,6 +18,40 @@ pub const fn stage_misses(tp2_prefill: bool, paired: bool, layer: usize, kept: u
     routed_only(tp2_prefill, kept) || (tp2_prefill && paired && layer < crate::ENCODER_LAYERS)
 }
 
+/// The two encoder chunks run consecutively at each layer. Even an all-hit
+/// chunk contributes to the victim counts when the other chunk has misses.
+/// Keep this separate from the per-chunk CSR used by the GPU kernels.
+#[derive(Default)]
+pub struct PairedSeedCounts {
+    first: Option<(usize, Vec<(u32, u32)>)>,
+}
+
+impl PairedSeedCounts {
+    /// Both lists come from the validated active experts for this layer.
+    /// Only the second visit returns the combined histogram.
+    pub fn observe(&mut self, layer: usize, counts: &[(u32, u32)]) -> Option<Vec<(u32, u32)>> {
+        let first = self.first.take();
+        if layer >= crate::ENCODER_LAYERS {
+            return None;
+        }
+        let Some((_, first)) = first.filter(|(l, _)| *l == layer) else {
+            self.first = Some((layer, counts.to_vec()));
+            return None;
+        };
+        let mut merged = [0u32; EXPERTS];
+        for &(eid, count) in first.iter().chain(counts) {
+            merged[eid as usize] = merged[eid as usize].saturating_add(count);
+        }
+        Some(
+            merged
+                .into_iter()
+                .enumerate()
+                .filter_map(|(eid, count)| (count > 0).then_some((eid as u32, count)))
+                .collect(),
+        )
+    }
+}
+
 /// Only the upload and the physical slot map use this order. Keep CSR, seed
 /// frequencies, replacement choices and statistics in the exact route order.
 /// If both chunks share the layer, an unused prefix read can serve the second
@@ -263,6 +297,35 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_seed_protects_residents_in_either_all_hit_chunk() {
+        let all_hit = [(1, 100), (9, 300)];
+        let staged = [(9, 40), (383, 80)];
+        let mut pair = PairedSeedCounts::default();
+        for (first, second) in [(all_hit, staged), (staged, all_hit)] {
+            assert_eq!(pair.observe(19, &first), None);
+            assert_eq!(
+                pair.observe(19, &second),
+                Some(vec![(1, 100), (9, 340), (383, 80)])
+            );
+        }
+    }
+
+    #[test]
+    fn paired_seed_never_combines_different_layers_or_passes() {
+        let mut pair = PairedSeedCounts::default();
+        assert_eq!(pair.observe(1, &[(3, 17)]), None);
+        assert_eq!(pair.observe(2, &[(8, 4)]), None);
+        assert_eq!(pair.observe(2, &[(3, 5)]), Some(vec![(3, 5), (8, 4)]));
+        assert_eq!(pair.observe(19, &[(2, 1)]), None);
+        assert_eq!(pair.observe(20, &[(2, 1)]), None);
+        assert_eq!(pair.observe(20, &[(2, 1)]), None);
+        assert_eq!(pair.observe(19, &[(2, 1)]), None);
+        pair = PairedSeedCounts::default();
+        assert_eq!(pair.observe(19, &[(2, 1)]), None);
+        assert_eq!(pair.observe(19, &[(2, 1)]), Some(vec![(2, 2)]));
+    }
 
     #[test]
     fn staged_dma_order_preserves_every_exact_id_and_excludes_residents() {
