@@ -23,6 +23,10 @@ impl ExpertPool {
         Ok(Self { file, cache: Cache::new(capacity)? })
     }
 
+    pub(crate) fn boot_experts(&self, layer: usize, cap: u32) -> Result<Vec<u32>> {
+        self.file.boot_experts(layer, cap)
+    }
+
     #[cfg(all(test, feature = "parallel-expert-reads"))]
     pub(crate) fn file_for_test(&self) -> &ExpertFile {
         &self.file

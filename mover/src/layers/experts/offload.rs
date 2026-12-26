@@ -386,6 +386,26 @@ impl OffloadState {
     pub const fn cold_beside(&self) -> bool { self.cold_beside }
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
     pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
+
+    /// Encode the agreed resident prefix in physical slot order. A pack may put a frequent
+    /// expert at disk slot zero even if its numeric ID is well above the resident cap.
+    pub(super) fn boot_bindings(&self) -> Result<(Vec<u8>, usize)> {
+        let mut ids = Vec::with_capacity(2 * LAYERS * EXPERTS);
+        let mut reordered = 0;
+        for (layer, &cap) in self.base_caps.iter().enumerate() {
+            for slot in 0..cap as usize {
+                let eid = self.slot_owner[layer][slot]
+                    .ok_or_else(|| Error(format!("empty boot slot {slot} in layer {layer}")))?;
+                check!(
+                    self.hot_slots[layer][eid as usize] == Some(slot as u16),
+                    "inconsistent boot binding for expert {eid} in layer {layer}"
+                );
+                reordered += usize::from(eid as usize != slot);
+                ids.extend_from_slice(&(eid as u16).to_le_bytes());
+            }
+        }
+        Ok((ids, reordered))
+    }
     pub const fn loaned_caps(&self) -> &[u32; LAYERS] { &self.loaned_caps }
     pub const fn loan_offsets(&self) -> &[usize; LAYERS] { &self.loan_offsets }
     pub const fn eviction_policy(&self) -> EvictionPolicy { self.eviction_policy }
@@ -1122,6 +1142,31 @@ mod tests {
         assert_eq!(state.layer_misses[0], 1);
         assert_eq!(state.freq[0][321], 1);
         assert_eq!(state.freq[0][2], before_freq[2] + 1);
+    }
+
+    #[test]
+    fn boot_bindings_follow_the_pack_permutation_and_ignore_clamped_slots() {
+        let mut caps = [192; LAYERS];
+        caps[0] += 3;
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, caps, false, false).unwrap();
+        assert!(state.boot_bindings().is_err());
+        for (layer, &cap) in caps.iter().enumerate() {
+            for slot in 0..cap {
+                let eid = if layer == 0 { 383 - slot } else { slot };
+                state.record_gpu_loaded(layer, eid, slot as u16).unwrap();
+            }
+        }
+        let (before, changed) = state.boot_bindings().unwrap();
+        assert_eq!(changed, 195);
+        let evicted = state.lockstep_clamp_caps(&[192; LAYERS]).unwrap();
+        assert_eq!(evicted[0], [189, 190, 191]);
+        let (after, changed) = state.boot_bindings().unwrap();
+        assert_eq!(changed, 192);
+        assert_eq!(after.len(), 2 * 192 * LAYERS);
+        assert_eq!(&after[..384], &before[..384]);
+        assert_eq!(&after[384..], &before[390..]);
+        assert_eq!(&after[..2], &383u16.to_le_bytes());
+        assert!(state.is_resident(0, 383) && !state.is_resident(0, 191));
     }
 
     #[test]

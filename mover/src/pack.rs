@@ -334,6 +334,8 @@ pub struct ExpbFile {
     header: ExpbHeader,
     /// Indexed by `layer * experts_per_layer + expert`.
     index: Vec<Option<ExpbEntry>>,
+    /// Inverse permutation for sequential boot reads, indexed by layer and disk slot.
+    disk_order: Vec<u32>,
     room: Vec<u8>,
     /// Opt-in per-blob SHA-256 verification (`DS41_VERIFY_EXPERTS_SHA256=1`, default `false` matching
     /// knapcio v0.19.0 so boot & decode cold misses run at full NVMe bandwidth without 9 MB CPU hashing).
@@ -522,6 +524,7 @@ impl ExpbFile {
         file.read_exact_at(table_buf, t_first).during("read DS41EXPB table")?;
 
         let mut index = vec![None; num_entries];
+        let mut disk_order = vec![u32::MAX; num_entries];
         let table_slice = &table_buf[EXPB_HEADER..EXPB_HEADER + num_entries * EXPB_ENTRY];
         for (i, chunk) in table_slice.chunks_exact(EXPB_ENTRY).enumerate() {
             let layer_id = u32_at(chunk, 0) as usize;
@@ -544,10 +547,33 @@ impl ExpbFile {
             let sha256 = std::array::from_fn(|j| chunk[32 + j]);
             let key = layer_id * header.experts_per_layer + expert_id;
             check!(index[key].is_none(), "duplicate DS41EXPB entry for layer {layer_id} expert {expert_id}");
+            let slot = &mut disk_order[layer_id * header.experts_per_layer + disk_slot];
+            check!(
+                *slot == u32::MAX,
+                "duplicate DS41EXPB disk slot {disk_slot} in layer {layer_id}"
+            );
+            *slot = expert_id as u32;
             index[key] = Some(ExpbEntry { byte_offset, payload_bytes, sha256 });
         }
         room.clear();
-        Ok(Self { file, header, index, room, verify_sha256: expb_verify_sha256_env() })
+        Ok(Self {
+            file,
+            header,
+            index,
+            disk_order,
+            room,
+            verify_sha256: expb_verify_sha256_env(),
+        })
+    }
+
+    fn boot_experts(&self, layer: usize, cap: usize) -> Result<Vec<u32>> {
+        let stride = self.header.experts_per_layer;
+        check!(
+            layer < self.header.num_layers && cap <= stride,
+            "bad DS41EXPB boot prefix {layer}/{cap}"
+        );
+        let start = layer * stride;
+        Ok(self.disk_order[start..start + cap].to_vec())
     }
 
     pub fn set_verify_sha256(&mut self, verify: bool) {
@@ -960,6 +986,14 @@ impl ExpertFile {
 
     pub fn has_external_experts(&self) -> bool {
         self.external.is_some()
+    }
+
+    /// Older monolithic rank packs have no separate disk ordering.
+    pub(crate) fn boot_experts(&self, layer: usize, cap: u32) -> Result<Vec<u32>> {
+        match &self.external {
+            Some(expb) => expb.boot_experts(layer, cap as usize),
+            None => Ok((0..cap).collect()),
+        }
     }
 
     /// Returns raw `DS41EXPB` `O_DIRECT` file descriptor and plane offsets when backed by an
@@ -1591,6 +1625,9 @@ mod tests {
         let mut expb = ExpbFile::open(&path, 0, 2).unwrap();
         assert!(expb.is_compact());
         assert_eq!(expb.blob_stride(), 9_048_064);
+        assert_eq!(expb.boot_experts(0, 2).unwrap(), [0, 1]);
+        assert!(expb.boot_experts(0, 3).is_err());
+        assert!(expb.boot_experts(1, 1).is_err());
 
         // Fast default path (verify_sha256 = false) and verified path (verify_sha256 = true) match bit-for-bit.
         expb.set_verify_sha256(false);
@@ -1613,6 +1650,23 @@ mod tests {
         assert_eq!(&sc.bytes[0][160..164], &[120, 121, 122, 123]);
         assert!(sc.bytes[1].iter().all(|&b| b == 124));
         assert!(sc.bytes[2].iter().all(|&b| b == 127));
+
+        // Table order, disk slot and expert ID are distinct. Keep the table sorted by ID
+        // and swap the two physical slots, including the offsets and per-blob checksums.
+        let first = EXPB_HEADER as u64;
+        let second = first + EXPB_ENTRY as u64;
+        f.write_all_at(&1u32.to_le_bytes(), first + 8).unwrap();
+        assert!(ExpbFile::open(&path, 0, 2).is_err());
+        f.write_all_at(&0u32.to_le_bytes(), second + 8).unwrap();
+        let entries = &buf[EXPB_HEADER..EXPB_HEADER + 2 * EXPB_ENTRY];
+        f.write_all_at(&entries[EXPB_ENTRY + 16..], first + 16).unwrap();
+        f.write_all_at(&entries[16..EXPB_ENTRY], second + 16).unwrap();
+        let mut swapped = ExpbFile::open(&path, 0, 2).unwrap();
+        swapped.set_verify_sha256(true);
+        assert_eq!(swapped.boot_experts(0, 1).unwrap(), [1]);
+        assert_eq!(swapped.boot_experts(0, 2).unwrap(), [1, 0]);
+        assert_eq!(swapped.read_weights(0, 0).unwrap(), w);
+        assert_eq!(swapped.read_weights(0, 1).unwrap(), many[0]);
 
         // Flip 1 byte in expert 1 payload -> SHA-256 fails closed when verification is enabled.
         f.write_all_at(&[0xFF], (data_offset + stride + 17) as u64).unwrap();

@@ -3388,6 +3388,17 @@ impl PagedResident {
             .unwrap_or([0; LAYERS])
     }
 
+    pub(crate) fn boot_bindings(&self) -> Result<(Vec<u8>, usize)> {
+        let shared = self
+            .experts
+            .few
+            .shared
+            .as_ref()
+            .ok_or_else(|| Error::new("missing offload state"))?;
+        let guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+        guard.offload.boot_bindings()
+    }
+
     /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
     /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
     /// in-place promotions maintain exact 1:1 bijection.
@@ -3958,7 +3969,7 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w3"), cap_usize, bytes, EXPERTS)?,
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
-            let initial_ids: Vec<u32> = (0..cap).collect();
+            let initial_ids = pool.boot_experts(layer, cap)?;
             let mut batches = [
                 layer_slots[0].begin_put(),
                 layer_slots[1].begin_put(),
