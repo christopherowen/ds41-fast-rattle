@@ -93,9 +93,29 @@ reaches it. 7,273 were missed at once, so the tests see these at work. The other
 | Barriers of a warp | 135 |
 | `mbarrier`, a barrier in shared memory | 99 |
 
-Nobody has gone through all of this list yet. An instruction in it can be one too many, or one whose case no test has.
-The first costs a little time, and the second is a gap in the tests. Ten of the 108 parts were cut after four hours, all
-of them of `moe` or `prefill`, so a few kernels with many sizes aren't in it.
+An instruction in this list can be one too many, or one whose case no test has. The first costs a little time, and the second
+is a gap in the tests. Ten of the 108 parts were cut after four hours, all of them of `moe` or `prefill`, so a few kernels with
+many sizes aren't in it.
+
+On 26 December the acquires, the releases and the fences were gone through, in groups:
+
+| Which | How many | Why no test missed them |
+| :--- | ---: | :--- |
+| Acquires of the CPU's fault word, and of the GPU's own | 392 | They only say whether to go on. Nothing else is read because of them |
+| Acquires of the ring's settings | 93 | Only one block ever copies them, and it is there when it reads them |
+| Acquires of the claim of a credit | 51 | Who has it says nothing about what is there. The credit itself does |
+| Acquires of a slot's flags and of the count of credits | 67 | **A gap**, for the drafter: its tests didn't tell the detector what the card had read. In ten kernels that wait for waves it is the CPU's word that one is done, and in `up_*` a count that only the first block looks at |
+| Acquires of a turn, before anybody waits for it | 24 | The compiler makes one look of its own before the loop, and in no test has the turn changed by then. The one in the loop is the same line of the source, and a test misses that |
+| Releases of a slot that is ready, after a system fence | 85 | The fence does it already |
+| Releases of the GPU's own fault word and of the ring's settings | 92 | As with the acquires |
+| Releases of a bell without such a fence | a few | **A gap**: a kernel that rang without an order rang no bell for the detector, and nothing was said |
+| Fences right before a barrier of the block | 118 | ds41-fast has the same ones there |
+| Fences before a release for the CPU or the card | 77 | The release does it already |
+| Fences on one side of a counter | 69 | Another one beside them does the same, or the block had no work |
+| Fences after a fault was noted | 55 | The CPU reads that word when the kernel has ended |
+
+Both gaps are closed. A third rule came with them: what a block reads as an atomic with no order before it has to be on a list
+with a reason (`tests/ptx/loose.txt`). The numbers above are from before that. In the groups are most of them and not each one.
 
 Some barriers of a block are of the first kind. One lane clears a word, and after a barrier the others set bits in it.
 If a kernel is made for one draft only, then it is the same lane that does both, and nobody needs the barrier. ds41-fast

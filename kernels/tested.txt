@@ -875,7 +875,7 @@ prefill sum_unsure de9311b5dd2a1b20 f6877d45
 prefill sum_unsure_of_band 96f208bea34c827b f6877d45
 prefill sum_words 8d664c8c423964d6 f6877d45
 prefill take_lost_bits a05158a41e2708c3 f6877d45
-prefill take_more 9279c1f859c30a0b f6877d45
+prefill take_more cfb17fef6da6dd0f e333e26f
 prefill take_positions 0fb8ca3b29d93b02 f6877d45
 prefill tile_scales e71867bfc67cda64 f6877d45
 prefill turn_heads c43e90d64b389aa1 f6877d45

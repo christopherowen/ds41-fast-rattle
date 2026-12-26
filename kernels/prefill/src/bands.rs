@@ -671,12 +671,6 @@ pub mod kernels {
         let _ = launch;
         let (state, numbers) = (&state[0], &numbers[0]);
         let (thread, k) = (thread::threadIdx_x() as usize, thread::blockIdx_x() as usize);
-        if state.sees_fault() {
-            if first() == 0 {
-                numbers.ok.store(0, Relaxed);
-            }
-            return;
-        }
         if k >= 3 {
             return;
         }
@@ -689,7 +683,14 @@ pub mod kernels {
             state.note_fault();
             numbers.ok.store(0, Relaxed);
         };
-        if thread == 0 {
+        // Another block may just be noting a fault, so one thread looks for all of this one. In ds41-fast each looks for
+        // itself, and some may go on without the first one. docs/ds41-fast-bugs.md, 35.
+        if thread == 0 && state.sees_fault() {
+            if k == 0 {
+                numbers.ok.store(0, Relaxed);
+            }
+            unsafe { *sparse = [0, 0] };
+        } else if thread == 0 {
             let (its, is_head) = Head::load(part, band);
             let is_dense = its.flags & IS_DENSE != 0;
             let ok = is_head

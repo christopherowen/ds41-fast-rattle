@@ -1,6 +1,9 @@
 """The drafter's body, kernels/draft_body."""
 from inputs import *
-from ptx import At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ring import Ring
+
+TESTS.clear()  # Those of the ring run with their own crate.
 
 DTYPE = dict(F32=0, BF16=1)
 EPS = 1e-6
@@ -599,12 +602,12 @@ BY_TURNS = 'a row and its columns have a number that says whose turn it is'
 class Wire:
     """The ring's control block and the GPU's state before a collective is sent, and its buffers. `way`: a credit that is there, one that the card's flag gives, no flags from the card, a fault known or not, and the first use of the state."""
     def __init__(self, rng, way, n, width):
-        size = n * width * 4; self.b = b = dict(control=np.zeros(29312, np.uint8), state=np.zeros(640, np.uint8), slab=junk(rng, 3 * size // 4, np.float32), waves=np.zeros(128, np.uint8)); last, first = (1001, 1000) if way == 'first' else (1007, 1000)
-        def word(name, at, value, kind=np.uint64): b[name][at:at + kind().nbytes] = np.array([value], kind).view(np.uint8)
-        word('state', 0, last); word('state', 8, first); word('state', 16, 2, np.uint32); word('state', 20, way == 'known', np.uint32); word('state', 160, {'first': 0xFFFFFFFF, 'plain': 0}.get(way, 1), np.uint32)
-        word('state', 224, last + (way == 'there')); word('state', 232, last + (way == 'there')); word('control', 28, 5 * (way == 'fault'), np.uint32); word('control', 32, 1, np.uint32); word('control', 36, 1, np.uint32); word('control', 40, 4096)
-        for slot in range(3): word('control', 128 + 9728 * slot + 384, last - 2)
-        self.links = dict(state={24 + 8 * slot: ('slab', slot * size) for slot in range(3)}); self.cpp = [Struct('QQQIIi4x', 'control', 'state', 'waves', 3, 1 << 31 | 5, n)]
+        size = n * width * 4
+        last, first = (1, True) if way == 'first' else (7, False)
+        r = Ring(rng, last, 2, send=size, receive=0, aux=0, direct=way != 'plain', settled=not first, balance_from=4096, fault=5 * (way == 'fault'), failed=way == 'known')
+        r.slab = junk(rng, 3 * size // 4, np.float32); r.write(r.state, 224, *[r.seq + (way == 'there')] * 2)
+        self.b = r.buffers(waves=np.zeros(128, np.uint8)); self.links = dict(state={at: it for at, it in r.links.items() if at < 48})
+        self.cpp = [Struct('QQQIIi4x', 'control', 'state', 'waves', 3, 1 << 31 | 5, n)]
         self.port = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * size // 16), Slice('waves', 1, 80), 3, 1 << 31 | 5]
 
 

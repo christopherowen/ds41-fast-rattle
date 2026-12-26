@@ -11,6 +11,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
 | `rules.py` | Tests what `ptx.py` says of kernels that read or write too early, of lanes that disagree on scales, of more than one last block, of arrays in unlucky places, of sums that take halves, of loads with `.nc`, of stores with gaps, and of accesses that nothing orders, and what `named.py` says of a sum |
+| `loose.txt` | The reads that need no order, although other blocks write there meanwhile |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `between.py` | Says which kernels an update of ds41-fast has changed, from the PTX of both versions |
@@ -84,6 +85,11 @@ What a test does, for each of its cases:
 - The same run looks at each flag for the CPU or the network card. If a byte that the kernel wrote before isn't ordered before the
   flag, the card may send the old one. That fails if it isn't so in the C++ as well.
   `later=(...)` names the buffers that the flag says nothing about.
+- It also fails if the C++ tells the CPU or the card with some word that all before it is there, and ours writes that word without
+  such an order. The bytes are the same then, and nothing else would show it.
+- It fails if ours reads, with nothing that orders it, what another block may write as an atomic meanwhile. That is no race, but
+  the block may get the old number. If the number is all that it wants, that's fine: `loose.txt` lists these, each with its reason.
+  With `LOOSE=1` a test prints them, and those of the C++.
 - Some kernels append to a list, and which entry comes first is up to the GPU. `lists=(...)` names the count, and the buffers that have
   a part of each entry. The new entries are sorted on both sides before they are compared. The parts of an entry stay together, and
   what isn't an entry has to be the same at the same place. Lists that aren't named have to have the same order.

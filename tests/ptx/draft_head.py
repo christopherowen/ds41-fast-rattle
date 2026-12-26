@@ -1,7 +1,10 @@
 """The heads of the drafter, kernels/draft_head."""
 import struct
 from inputs import *
-from ptx import At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ring import Ring
+
+TESTS.clear()  # Those of the ring run with their own crate.
 
 
 # ---------------------------------------------------------------- learned.rs
@@ -697,12 +700,11 @@ def codes(rng, rows, blocks): return fp8(rng, (rows, blocks * 32)), scales(rng, 
 class Wire:
     """The ring's control block and the GPU's state before a collective is sent, and its buffers of `size` bytes. `way`: a credit that is there, one that the card's flag gives, no flags from the card, a fault known or not, and the first use of the state."""
     def __init__(self, rng, way, size, dtype, counter):
-        self.b = b = dict(control=np.zeros(29312, np.uint8), state=np.zeros(640, np.uint8), slab=junk(rng, 3 * size // dtype().nbytes, dtype), waves=np.zeros(128, np.uint8)); last, first = (1001, 1000) if way == 'first' else (1007, 1000)
-        def word(name, at, value, kind=np.uint64): b[name][at:at + kind().nbytes] = np.array([value], kind).view(np.uint8)
-        word('state', 0, last); word('state', 8, first); word('state', 16, 2, np.uint32); word('state', 20, way == 'known', np.uint32); word('state', 160, {'first': 0xFFFFFFFF, 'plain': 0}.get(way, 1), np.uint32)
-        word('state', 224, last + (way == 'there')); word('state', 232, last + (way == 'there')); word('control', 28, 5 * (way == 'fault'), np.uint32); word('control', 32, 1, np.uint32); word('control', 36, 1, np.uint32); word('control', 40, 4096)
-        for slot in range(3): word('control', 128 + 9728 * slot + 384, last - 2)
-        self.links = dict(state={24 + 8 * slot: ('slab', slot * size) for slot in range(3)}); self.port = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * size // 4), Slice('waves', 1, counter)]
+        last, first = (1, True) if way == 'first' else (7, False)
+        r = Ring(rng, last, 2, send=size, receive=0, aux=0, direct=way != 'plain', settled=not first, balance_from=4096, fault=5 * (way == 'fault'), failed=way == 'known')
+        r.slab = junk(rng, 3 * size // dtype().nbytes, dtype); r.write(r.state, 224, *[r.seq + (way == 'there')] * 2)
+        self.b = r.buffers(waves=np.zeros(128, np.uint8)); self.links = dict(state={at: it for at, it in r.links.items() if at < 48})
+        self.port = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * size // 4), Slice('waves', 1, counter)]
 
 
 WAYS = [dict(way=it) for it in ('there', 'card', 'plain', 'first', 'fault', 'known')] + [dict(way='card', more=1)]; FLAGS = 1 << 31 | 5
