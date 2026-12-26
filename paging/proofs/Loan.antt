@@ -333,3 +333,16 @@ pub tp2-profile-injective : (expert slot : ℕ → ℕ) (cap a b : ℕ)
     → a < cap → b < cap → expert a ≡ expert b → a ≡ b
 tp2-profile-injective expert slot cap a b back ha hb same =
     sym (back a ha) ∙ ap slot same ∙ back b hb
+
+-- Freeze one layer at the agreed minimum. The other 39 layers can
+-- absorb all remaining slots, so this preserves the staging footprint.
+pub tp2-profile-room : (least total : ℕ)
+    → least ≤ 384 → 40 * least ≤ total → total ≤ least + 39 * 384
+    → total - 40 * least ≤ 39 * (384 - least)
+tp2-profile-room least total hmin hlo hhi = omega only (hmin, hlo, hhi)
+
+-- Every accepted priority consumes one surplus slot and adds one
+-- resident slot. Neither a skipped offer nor its order changes the sum.
+pub tp2-profile-charge : (current left : ℕ)
+    → 0 < left → (current + 1) + (left - 1) ≡ current + left
+tp2-profile-charge current left h = omega only h

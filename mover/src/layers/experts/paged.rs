@@ -4039,6 +4039,8 @@ impl PagedResident {
         } else {
             base_caps
         };
+        let cap_order = std::env::var_os("DS41_TP2_CAP_ORDER").filter(|_| world_size == 2);
+        check!(cap_order.is_none() || exchange.is_some(), "TP2 cap calibration requires a shared startup budget");
         // A later logical clamp cannot free the tail of a MatrixSlots allocation.
         // Keep Start's independent checks for capacities, bindings and staging.
         let base_caps = if let Some(exchange) = exchange {
@@ -4056,7 +4058,35 @@ impl PagedResident {
             eprintln!(
                 "TP2_PRECLAMP rank={rank} local_slots={approved} skipped_slots={skipped} avoided_resident_bytes={bytes}"
             );
-            agreed
+            if let Some(path) = cap_order {
+                use mover_paging::cap_order::{BYTES, CapOrder, unanimous, vote};
+                use std::io::Read;
+                let path = Path::new(&path);
+                let ready = (|| -> Result<_> {
+                    // Join the veto exchange even if only one peer requested
+                    // mutually exclusive prompt and decode profiles.
+                    check!(prefill_caps() == PrefillCaps::Off, "TP2_CAP_ORDER conflicts with TP2_PREFILL_CAPS");
+                    let mut bytes = Vec::with_capacity(BYTES + 1);
+                    std::fs::File::open(path)
+                        .during(path.display())?
+                        .take(BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                        .during(path.display())?;
+                    let order = CapOrder::parse(&bytes).during(path.display())?;
+                    Ok((order.assign(agreed)?, order.digest, order.runs, order.frames))
+                })();
+                let words = vote(ready.as_ref().ok().map(|(caps, digest, ..)| (caps, *digest)));
+                let peers = exchange(&words)?;
+                let (caps, digest, runs, frames) = ready?;
+                check!(unanimous(&words, &peers), "TP2 peers disagree on the calibrated caps or profile");
+                let moved: u32 = caps.iter().zip(agreed).map(|(&a, b)| a.saturating_sub(b)).sum();
+                eprintln!(
+                    "TP2_CAP_ORDER rank={rank} runs={runs} frames={frames} digest={digest:016x} moved={moved}"
+                );
+                caps
+            } else {
+                agreed
+            }
         } else {
             base_caps
         };

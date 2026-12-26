@@ -6,7 +6,9 @@ use std::io::{self, Read};
 
 use mover_common::{check, error};
 use mover_paging as model;
-use mover_paging::budget::{CapProfile, MAX_TOTAL_SLOTS, cap_profile_weights_ppm, compute_layer_caps_for_total_slots};
+use mover_paging::budget::{
+    CapProfile, MAX_TOTAL_SLOTS, cap_profile_weights_ppm, compute_layer_caps_for_total_slots,
+};
 use mover_paging::{EXPERTS, LAYERS, WorldSize};
 
 #[path = "../mover/src/layers/experts/offload.rs"]
@@ -24,13 +26,25 @@ fn ids(input: &mut impl Read) -> io::Result<Vec<u32>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [total, loans, profile, smooth, ordered, seeding, initial @ ..] = args.as_slice() else {
+    let [
+        total,
+        loans,
+        profile,
+        smooth,
+        ordered,
+        seeding,
+        initial @ ..,
+    ] = args.as_slice()
+    else {
         return Err("use tp2_cold_replay.py".into());
     };
     if initial.len() > 1
-        || initial
-            .first()
-            .is_some_and(|s| !matches!(s.as_str(), "numeric" | "trained" | "prior"))
+        || initial.first().is_some_and(|s| {
+            !matches!(
+                s.as_str(),
+                "numeric" | "trained" | "prior" | "curve" | "calibrated"
+            )
+        })
     {
         return Err("unknown boot policy".into());
     }
@@ -41,7 +55,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ordered = ordered.parse::<bool>()?;
     let smooth = smooth.parse::<u64>()?;
     let world = WorldSize::Two;
-    if total < LAYERS as u32 * world.min_layer_cap() || total > MAX_TOTAL_SLOTS || loans > MAX_TOTAL_SLOTS - total {
+    if total < LAYERS as u32 * world.min_layer_cap()
+        || total > MAX_TOTAL_SLOTS
+        || loans > MAX_TOTAL_SLOTS - total
+    {
         return Err("infeasible TP2 slot budget".into());
     }
     let profile = CapProfile::parse(Some(profile), world)?;
@@ -49,11 +66,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for w in &mut weights {
         *w = w.checked_add(smooth).ok_or("layout weight overflow")?;
     }
-    let caps = compute_layer_caps_for_total_slots(total, &weights, world.min_layer_cap())?;
+    let mut input = io::stdin().lock();
+    let policy = initial.first().map(String::as_str);
+    let curve = policy == Some("curve");
+    let mut caps = compute_layer_caps_for_total_slots(total, &weights, world.min_layer_cap())?;
+    if curve {
+        // Fit each layer independently at uniform capacity, without loans or prefill hints.
+        if !total.is_multiple_of(LAYERS as u32) || loans != 0 || seeding != "none" {
+            return Err("invalid TP2 calibration run".into());
+        }
+        caps.fill(total / LAYERS as u32);
+    } else if policy == Some("calibrated") {
+        let mut data = [0; model::cap_order::BYTES];
+        input.read_exact(&mut data)?;
+        caps = model::cap_order::CapOrder::parse(&data)?.assign(caps)?;
+    }
     let mut state = OffloadState::new(ResidencyMode::Tp2Offload, caps, true, true)?;
     let limit = offload::prefill_seed_max_env();
-    let mut input = io::stdin().lock();
-    let prior = initial.first().is_some_and(|s| s == "prior");
+    let prior = matches!(policy, Some("prior" | "calibrated" | "curve"));
     let boot = if prior || initial.first().is_some_and(|s| s == "trained") {
         let mut data = vec![0; model::boot::BYTES];
         input.read_exact(&mut data)?;
@@ -81,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if prior && !state.seed_boot_support()? {
         return Err("expected ranked boot and enabled support".into());
     }
+    let mut costs = [0u64; LAYERS];
     loop {
         let mut bytes = [0; 4];
         input.read_exact(&mut bytes)?;
@@ -139,11 +170,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if !state.is_all_resident_hit(layer, &active)? {
                     return Err("mandatory admission failed".into());
                 }
+                costs[layer] += replacements.len() as u64;
                 cold += replacements.len();
                 miss_layers += 1;
             }
         }
-        println!("{cold} {miss_layers} {seeds}");
+        if !curve {
+            println!("{cold} {miss_layers} {seeds}");
+        }
+    }
+    if curve {
+        println!("{costs:?}");
     }
     Ok(())
 }

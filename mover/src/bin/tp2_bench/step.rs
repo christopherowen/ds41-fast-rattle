@@ -111,7 +111,10 @@ impl StepControl {
     pub(super) fn connect(ctrl: &mut Control, args: &super::Args, cases: &[EvalCase]) -> Result<Self> {
         let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
-        let preclamp = world == 2 && std::env::var("DS41_TP2_PRECLAMP").as_deref() == Ok("1");
+        // Calibration runs on the common budget. Distinguish this two-exchange
+        // handshake from the one-exchange preclamp before either peer loads.
+        let calibrated = world == 2 && std::env::var_os("DS41_TP2_CAP_ORDER").is_some();
+        let preclamp = calibrated || (world == 2 && std::env::var("DS41_TP2_PRECLAMP").as_deref() == Ok("1"));
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
         let replay_layers = world == 2 && std::env::var("DS41_TP2_REPLAY_LAYERS").as_deref() == Ok("1");
@@ -151,6 +154,7 @@ impl StepControl {
             let settings = [
                 ("roce", roce as u64),
                 ("preclamp", preclamp as u64),
+                ("cap_order", calibrated as u64),
                 ("strict_copy", strict_copy as u64),
                 ("exact_sam", exact_sam as u64),
                 ("neural_max_k", neural_max_k as u64),
@@ -215,7 +219,7 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} offload_embed={offload_embed} compact_scales={compact_scales} preclamp={preclamp} chain={} tree={} replay={:?} speedbench_eos={} \
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} offload_embed={offload_embed} compact_scales={compact_scales} preclamp={preclamp} cap_order={calibrated} chain={} tree={} replay={:?} speedbench_eos={} \
                  neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} c1_joint={joint} joint_cap={joint_cap} twins={twins} one_ag={one_ag} \
                  shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,

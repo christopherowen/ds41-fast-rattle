@@ -9,6 +9,7 @@
 
 pub mod boot;
 pub mod budget;
+pub mod cap_order;
 pub mod directory;
 pub mod engram_async;
 pub mod prefetch;
