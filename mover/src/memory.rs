@@ -1841,6 +1841,44 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// Append a contiguous batch of paired C1 misses from the idle promotion
+    /// staging buffers. Both DMA sources stay tracked by Pinned until reuse.
+    /// Unlike a promotion, only the merged staging directory changes.
+    pub(crate) fn append_pinned_batch(
+        &mut self,
+        stream: &Stream,
+        start: usize,
+        ids: &[u32],
+        data: &Pinned<u8>,
+        addrs: &mut Pinned<[u64; 2]>,
+    ) -> Result<()> {
+        check!(
+            self.ready && start != 0 && !ids.is_empty(),
+            "missing first paired staging batch"
+        );
+        let capacity = self.data.len() / self.bytes;
+        check!(ids.len() <= capacity.saturating_sub(start), "paired staging overflow");
+        let bytes = ids.len() * self.bytes;
+        check!(
+            bytes <= data.len() && self.host_addresses.len() <= addrs.len(),
+            "short paired pinned stage"
+        );
+        let base = self.data.memory.raw.cu_deviceptr();
+        let mut words = self.host_addresses.clone();
+        for (offset, &id) in ids.iter().enumerate() {
+            let (ptr, _) = slot_slice_ptr(base, start + offset, self.bytes, capacity, id)?;
+            let place = words
+                .get_mut(id as usize)
+                .ok_or_else(|| crate::error::Error(format!("no expert {id}")))?;
+            *place = slice_ptr_to_words(ptr);
+        }
+        addrs.rewrite(stream, ..words.len())?.copy_from_slice(&words);
+        stream.put(&mut self.data, start * self.bytes, data, ..bytes)?;
+        stream.put(&mut self.addresses, 0, addrs, ..words.len())?;
+        self.host_addresses = words;
+        Ok(())
+    }
+
     /// Appends additional `cold_items` into `self.data` (`staging`) starting at `start_slot`
     /// without disturbing existing slots `0..start_slot`, and updates `self.addresses` on `stream`.
     /// Used by same-layer `2×16K` Layer-Major Prefill reuse when Chunk 1 activates a few cold
