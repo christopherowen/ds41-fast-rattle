@@ -1,0 +1,107 @@
+-- The mover gets just what `stage` and `shown` have followed, in turn, and all but the last order of a row are quiet. An order
+-- that waited goes out first.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Turning {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌<◌
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Turns use Kept, Starts, all_quiet, are_quiet, begun_any, begun_more, ends_well, moved, one_more, quiet_too
+from Rattle.drive.types use Comes
+from Rattle.orders.specs use all_told, is_quiet, kind, may_end, row_fits
+from Rattle.orders.types use Order
+from native.List use length, length-append
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+fits : {row longer : List Order} {order : Order} → longer ≡ row ++ [ order ] → are_quiet row ≡ true
+    → may_end (kind order) ≡ true → row_fits (all_told longer) ≡ true
+fits {row = row} {order = order} is are ends =
+    subst (λ orders. row_fits (all_told orders) ≡ true) (sym is) (ends_well row order are ends)
+
+alone : {row longer : List Order} {order : Order} → longer ≡ row ++ [ order ] → length row ≡ 0 → length longer ≡ 1
+alone {row = []} is _ = ap length is
+alone {row = _ ∷ _} _ empty = absurd (omega only (empty))
+
+nonempty : (row : List Order) → are_quiet row ≡ true → (length row ≡ 0 → ⊥) → row_fits (all_told row) ≡ true
+nonempty [] _ there = absurd (there refl)
+nonempty (one ∷ orders) are _ = all_quiet one orders are
+
+pub impl-Drive-next-out-requires : goal.impl-Drive-next-out-requires-goal
+impl-Drive-next-out-requires it =
+    let drive = it.loop-row.drive in
+    let (_, ends) = subst (Kept drive.stage drive.shown) it.in-Pass.is it.comes.ensures.kept in
+    inr (fits it.push.ensures.value it.loop-row.invariant.1 ends)
+
+pub impl-Drive-next-returns-in-Pass-clause-in_turn : goal.impl-Drive-next-returns-in-Pass-clause-in_turn-goal
+impl-Drive-next-returns-in-Pass-clause-in_turn it after order is =
+    let drive = it.loop-row.drive in
+    let (turns, _, _, _, begun) = it.loop-row.invariant in
+    let (given, _) = subst (Kept drive.stage drive.shown) it.in-Pass.is it.comes.ensures.kept in
+    let (same, same_too) = it.out.ensures.same after order is in
+    let longer = it.push.ensures.value in
+    let none : (other : Order) → drive.held ≡ some other → it.in-Pass.field-1 ≡ other =
+      λ other held. absurd (grind only (it.comes.ensures.waits other held, it.in-Pass.is)) in
+    (it.borrow-push.new, it.out.ensures.goes after order is, one_more longer turns given same same_too,
+      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row it.in-Pass.field-1 begun none))
+
+pub impl-Drive-next-out-then-not-goes_on-requires : goal.impl-Drive-next-out-then-not-goes_on-requires-goal
+impl-Drive-next-out-then-not-goes_on-requires it =
+    let (held, _) = it.tell-after.ensures.given it.in-Some.field-0.0 it.in-Some.field-0.1 it.in-Some.is in
+    elim it.not-then-len-gt0.branch [
+      | inl way ↦
+          inl (alone it.push-2.ensures.value (omega only (way.if-len-gt0.is, it.len-2.ensures.value)))
+      | inr way ↦
+          let ends = it.words_of-count.ensures.value it.in-Some.field-0.1 held (omega only (way.if-words-count.is)) in
+          inr (fits it.push-2.ensures.value it.loop-row.invariant.1 ends)
+    ]
+
+pub impl-Drive-next-returns-then-not-goes_on-clause-in_turn : goal.impl-Drive-next-returns-then-not-goes_on-clause-in_turn-goal
+impl-Drive-next-returns-then-not-goes_on-clause-in_turn it after order is =
+    let drive = it.loop-row.drive in
+    let one = it.in-Some.field-0.1 in
+    let (turns, _, _, _, begun) = it.loop-row.invariant in
+    let (kept, kept_too) = subst (Kept drive.stage drive.shown) it.in-Say.is it.comes.ensures.kept in
+    let (held, told) = it.tell-after.ensures.given it.in-Some.field-0.0 one it.in-Some.is in
+    let (same, same_too) = it.out-then-not-goes_on.ensures.same after order is in
+    let longer = it.push-2.ensures.value in
+    let first : (other : Order) → drive.held ≡ some other → one ≡ other =
+      λ other waited. grind only (it.comes.ensures.waits other waited, it.in-Say.is, held, waited) in
+    (it.borrow-push-2.new, it.out-then-not-goes_on.ensures.goes after order is,
+      one_more longer turns (moved kept kept_too told) same same_too,
+      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first))
+
+pub impl-Drive-next-loop-row-preserved : goal.impl-Drive-next-loop-row-preserved-goal
+impl-Drive-next-loop-row-preserved it =
+    let drive = it.loop-row.drive in
+    let one = it.in-Some.field-0.1 in
+    let (turns, are, few, none, begun) = it.loop-row.invariant in
+    let (kept, kept_too) = subst (Kept drive.stage drive.shown) it.in-Say.is it.comes.ensures.kept in
+    let (held, told) = it.tell-after.ensures.given it.in-Some.field-0.0 one it.in-Some.is in
+    let longer = it.push-2.ensures.value in
+    let quiet : (is_quiet (kind one) ≡ true) × (it.words_of-count.result < 65536) =
+      elim it.after-if-quiet.branch [
+        | inl way ↦ (sym it.quiet.ensures.value ∙ way.if-quiet.is, way.if-count-lt65536.is)
+        | inr way ↦ absurd (grind only (way.value-is, it.if-not-goes_on.is))
+      ] in
+    let below : it.words.result < 65536 =
+      elim it.not-then-len-gt0.branch [
+        | inl way ↦
+            omega only (none (omega only (way.if-len-gt0.is, it.len-2.ensures.value)), it.words.is, quiet.1)
+        | inr way ↦ omega only (it.words.is, way.if-words-count.is)
+      ] in
+    let first : (other : Order) → drive.held ≡ some other → one ≡ other =
+      λ other waited. grind only (it.comes.ensures.waits other waited, it.in-Say.is, held, waited) in
+    let there : length it.borrow-push-2.new ≡ 0 → ⊥ = λ zero. grind only (zero, ap length longer, length-append) in
+    (one_more longer turns (moved kept kept_too told) refl refl,
+      subst (λ orders. are_quiet orders ≡ true) (sym longer) (quiet_too it.loop-row.row one are quiet.0),
+      below, λ zero. absurd (there zero),
+      begun_any it.borrow-push-2.new there
+        (subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first)))
+
+pub impl-Drive-next-out-else-len-eq0-requires : goal.impl-Drive-next-out-else-len-eq0-requires-goal
+impl-Drive-next-out-else-len-eq0-requires it =
+    inr (nonempty it.loop-row.row it.loop-row.invariant.1
+      (λ zero. it.if-len-eq0.is (it.len-3.ensures.value ∙ zero)))

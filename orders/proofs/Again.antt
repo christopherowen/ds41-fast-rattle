@@ -3,13 +3,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.orders.specs use
-    AreBytes, Are_likely, Sized, answer_fits, answer_kind, answer_message, answer_words, asked_words, body, branch_words, cut_words,
-    drafting_words, each_fits, each_rest, each_words, expert_fits, expert_of, half, how_word, is_letter, is_number, is_token,
+    AreBytes, Are_likely, Sized, answer_fits, answer_kind, answer_message, all_told, answer_words, asked_words, body, branch_words, cut_words,
+    drafting_words, each_fits, each_rest, each_words, told_words, expert_fits, expert_of, half, how_word, is_letter, is_number, is_token,
     kind, likely_fits, likely_words, list_rest, list_words, message_fits, message_words, order_fits, packed, paired,
     path_fits, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts, read_each, read_how,
-    read_likely, read_list, read_order, read_pairs, read_sample,
-    read_sampling, read_text, sample_words, sampling_words, text_words, token_fits, tokens_fit
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Order, Sample, Sampling
+    read_likely, read_list, read_order, read_pairs, read_row, read_sample,
+    read_sampling, read_text, row_size, may_end, sample_words, sampling_words, text_words, token_fits, tokens_fit
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, word
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, false, true
@@ -106,6 +106,68 @@ sampling_back one =
     ((_, _, refl), λ rest.
       (ap (λ sample. record { slot = one.slot; position = one.position; sample = sample; }) (sample_again one.sample rest), refl))
 
+-- The orders of a row come back too. Each of them says how many words it has.
+row_again : (orders : List Message) → read_row (length orders) (each_words told_words orders) ≡ orders
+row_again [] = refl
+row_again (one ∷ orders) =
+    let (words, rest) = list_again one.words (each_words told_words orders) in
+    grind (words, rest, row_again orders)
+
+-- In a row are the messages of its orders, one behind the other.
+pub row_words : (orders : List Order) → each_words told_words (all_told orders) ≡ each_words message_words orders
+row_words [] = refl
+row_words (one ∷ orders) = ap (message_words one ++◌) (row_words orders)
+
+pub told_length : (orders : List Order) → length (all_told orders) ≡ length orders
+told_length [] = refl
+told_length (_ ∷ orders) = ap suc (told_length orders)
+
+-- ## The size of an order
+
+each_long : {A : Type 0} (words : A → List ℕ) (size : ℕ) → ((one : A) → length (words one) ≡ size) → (all : List A)
+    → length (each_words words all) ≡ size * length all
+each_long words size long [] = omega
+each_long words size long (one ∷ all) =
+    omega only (length_append (words one) (each_words words all), long one, each_long words size long all)
+
+pub size_right : (order : Order) (count : ℕ) → row_size order ≡ some count
+    → (count ≡ length (body order)) × (may_end (kind order) ≡ true)
+size_right (Order.Draft _ all) count is =
+    let counted : 2 + 9 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long drafting_words 9 (λ _. refl) all), refl)
+size_right (Order.Shorten all) count is =
+    let counted : 1 + 3 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long cut_words 3 (λ _. refl) all), refl)
+size_right (Order.Fork _ _ all) count is =
+    let counted : 3 + 3 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long branch_words 3 (λ _. refl) all), refl)
+size_right (Order.Choose all) count is =
+    let counted : 1 + 7 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long sampling_words 7 (λ _. refl) all), refl)
+size_right (Order.Mask rows words) count is =
+    let counted : 2 + length rows + length words ≡ count = grind only (is) in
+    (omega only (counted, length_append (list_words rows) (list_words words)), refl)
+size_right (Order.Join _ _ _) count is = (grind only (is), refl)
+size_right (Order.Keep _ _ _) count is = (grind only (is), refl)
+size_right (Order.Restore _ _ _) count is = (grind only (is), refl)
+size_right (Order.Forget _) count is = (grind only (is), refl)
+size_right (Order.Reset _) count is = (grind only (is), refl)
+size_right (Order.Replay _ _ _) count is = (grind only (is), refl)
+size_right (Order.Ahead _ _ _) count is = (grind only (is), refl)
+size_right (Order.Follow _ _ _) count is = (grind only (is), refl)
+size_right (Order.Place _ _ _) count is = (grind only (is), refl)
+size_right (Order.Discard _) count is = (grind only (is), refl)
+size_right Order.Experts count is = (grind only (is), refl)
+size_right (Order.Load _ _ _ _ _ _) count is = absurd (grind only (is))
+size_right (Order.Map _) count is = absurd (grind only (is))
+size_right (Order.Unmap _) count is = absurd (grind only (is))
+size_right (Order.Run _ _ _) count is = absurd (grind only (is))
+size_right (Order.RunScored _ _ _) count is = absurd (grind only (is))
+size_right (Order.Look _ _ _ _) count is = absurd (grind only (is))
+size_right (Order.Row _) count is = absurd (grind only (is))
+size_right Order.Warm count is = absurd (grind only (is))
+size_right Order.Stop count is = absurd (grind only (is))
+
 -- ## Text
 
 four_bytes : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
@@ -193,6 +255,7 @@ order_again (Order.Mask rows words) _ =
     let (first, rest) = list_again rows (list_words words) in
     let second : read_list (list_rest (list_words rows ++ list_words words)) ≡ words = ap read_list rest ∙ all_of words in
     grind only (first, second)
+order_again (Order.Row orders) _ = ap Order.Row (row_again orders)
 
 -- ## Answers
 

@@ -559,3 +559,5 @@ give (Order.Look _ _ _ _) stage = some (used stage)
 give (Order.Place slot _ _) stage = if_so (is_whole stage slot) (used stage)
 give (Order.Discard _) stage = some (used stage)
 give (Order.Mask rows _) stage = some (record (used stage) { masked = rows })
+-- Its orders come here one by one.
+give (Order.Row _) _ = none

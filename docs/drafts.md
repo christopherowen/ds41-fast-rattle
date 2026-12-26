@@ -96,7 +96,8 @@ and `heads` for how many the mover gives chances.
 
 If any slot has drafts in a pass, the drafter waits for the rows of all of them. `Shorten` then says how many stay, also
 for the slots without drafts, all of whose rows do. Without that the drafter would have a gap there, and would know nothing
-any more of the text before it.
+any more of the text before it. `Shorten` needs no answer, so it goes out in one message with the next `Draft`
+([engine.md](engine.md#several-orders-in-one-message)).
 
 What happens inside, with several slots:
 

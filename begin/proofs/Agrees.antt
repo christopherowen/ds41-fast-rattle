@@ -565,6 +565,7 @@ one-taken (Order.Look _ _ _ _) never _ = absurd never
 one-taken (Order.Place _ _ _) never _ = absurd never
 one-taken (Order.Discard _) never _ = absurd never
 one-taken (Order.Mask _ _) never _ = absurd never
+one-taken (Order.Row _) never _ = absurd never
 
 -- All slots are fresh at the start, and `known_of` says the same of a slot that isn't there.
 all-fresh : (count slot : ℕ) → get_or (many count fresh) slot fresh ≡ fresh

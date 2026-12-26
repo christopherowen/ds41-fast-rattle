@@ -84,7 +84,18 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        match self.below(23) {
+        let which = self.below(25);
+        self.one(which)
+    }
+
+    /// One that may be in the middle of a row. `Mask` has too many words for so many tries, and has a test of its own.
+    fn quiet(&mut self) -> Order {
+        let which = self.pick(&[6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21]);
+        self.one(which)
+    }
+
+    fn one(&mut self, which: u32) -> Order {
+        match which {
             0 => Order::Load {
                 rank: self.up_to(3),
                 rows: self.pick(&[8192, 16384, 16384, 0]),
@@ -165,6 +176,23 @@ impl Random {
             19 => self.look(),
             20 => Order::Place { slot: self.up_to(63), from: self.up_to(LONGEST - 1), number: self.next() as u32 },
             21 => Order::Drop { numbers: self.slots() },
+            22 => {
+                let count = self.pick(&[2, 2, 3, 5, 9, 1, 0]);
+                let mut orders: Vec<Order> = (0..count).map(|_| self.quiet()).collect();
+                if self.one_in(2) {
+                    orders.pop();
+                    // Mostly one that may be the last, but any that isn't a row itself now and then.
+                    let few = [4, 5, 14, 16, 17, 18];
+                    let which = if self.one_in(8) { self.below(22) } else { self.pick(&few) };
+                    orders.push(self.one(which));
+                }
+                if self.one_in(20) {
+                    let at = self.below(orders.len().max(1) as u32) as usize;
+                    let which = self.below(22);
+                    orders.insert(at, self.one(which));
+                }
+                Order::Row { orders }
+            }
             _ => Order::Stop,
         }
     }
@@ -317,7 +345,7 @@ fn guesses(said: &mut &[u8]) -> Vec<Guess> {
 }
 
 /// The kinds of orders, and where each has its counts. The first place is for all others.
-const KINDS: usize = 24;
+const KINDS: usize = 25;
 
 fn place(kind: u32) -> usize {
     match kind {
@@ -326,6 +354,7 @@ fn place(kind: u32) -> usize {
         56 => 19,
         48 => 20,
         40..=42 => kind as usize - 19,
+        57 => 24,
         _ => 0,
     }
 }

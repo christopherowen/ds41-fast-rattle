@@ -145,6 +145,22 @@ pub enum Order {
     /// a slot of `Sample`. `words` has `MASK` words for each, one after the other. Token `n` may come if bit `n % 32` of
     /// word `n / 32` is 1. `stage_and_upload_grammar_masks`.
     Mask { rows: Vec<u32>, words: Vec<u32> },
+    /// Two orders or more, one after the other. All but the last are such that are only ever answered with `Done`, and the
+    /// answer is that of the last one. So the engine doesn't wait for answers with nothing in them. The C++ sends some of
+    /// these with the next command too: `prepare_fork`, `cut` and the look ahead of `CMD_FORWARD`.
+    Row { orders: Vec<Order> },
+}
+
+/// Whether an order of this kind is only ever answered with `Done`, on all ranks alike: `Cut`, `Branch`, `Join`, `Keep`,
+/// `Restore`, `Forget`, `Reset`, `Replay`, `Ahead`, `Place`, `Drop` and `Mask`.
+fn is_quiet(kind: u32) -> bool {
+    matches!(kind, 7..=14 | 16 | 41 | 42 | 49)
+}
+
+/// Whether one of this kind may be the last in a row, beside those: `Run`, `Draft`, `Sample`, `Experts`, `RunScored` and
+/// `Follow`.
+fn is_last(kind: u32) -> bool {
+    matches!(kind, 5 | 6 | 15 | 32 | 48 | 56)
 }
 
 /// What the mover says to an order.
@@ -265,6 +281,7 @@ impl Order {
             Self::Place { .. } => 41,
             Self::Drop { .. } => 42,
             Self::Mask { .. } => 49,
+            Self::Row { .. } => 57,
         }
     }
 
@@ -324,6 +341,10 @@ impl Order {
                 put_list(to, rows);
                 put_list(to, masks);
             }
+            Self::Row { orders } => put_each(to, orders, |to, order| {
+                to.push(order.kind());
+                put_list(to, &order.words());
+            }),
         }
         words
     }
@@ -404,6 +425,15 @@ impl Order {
             56 => {
                 let [before, token, wanted] = from.words();
                 Self::Follow { before, token, wanted }
+            }
+            57 => {
+                let messages = from.each(|from| (from.word(), from.list()));
+                // Before any of them is read, since a row in a row could have another one in it, and so on.
+                if let Some((last, others)) = messages.split_last() {
+                    let fits = others.iter().all(|&(kind, _)| is_quiet(kind)) && (is_quiet(last.0) || is_last(last.0));
+                    check!(fits, "orders in a row that can't be in one");
+                }
+                Self::Row { orders: messages.iter().map(|(kind, words)| Self::read(*kind, words)).collect::<Result<_>>()? }
             }
             _ => return Err(Error::new(format!("there is no order {kind}"))),
         };
@@ -495,6 +525,7 @@ impl Order {
                 check!(!rows.is_empty() && rows.is_sorted_by(|a, b| a < b), "the rows with a mask aren't in order");
                 check!(words.len() == MASK * rows.len(), "{} words for the masks of {} rows", words.len(), rows.len());
             }
+            Self::Row { orders } => check!(orders.len() > 1, "a row of {} orders", orders.len()),
             Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
         Ok(())
@@ -603,6 +634,13 @@ pub(crate) mod tests {
             Order::Place { slot: 1, from: 105, number: 7 },
             Order::Drop { numbers: vec![7, 0] },
             Order::Mask { rows: vec![0, 5], words: (0..2 * MASK as u32).collect() },
+            Order::Row {
+                orders: vec![
+                    Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
+                    Order::Forget { numbers: vec![] },
+                    Order::Draft { count: 5, slots: vec![drafting(0)] },
+                ],
+            },
             Order::Stop,
         ]
     }
@@ -690,5 +728,17 @@ pub(crate) mod tests {
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));
+        let row = |orders: &[Order]| Order::Row { orders: orders.to_vec() };
+        let forget = Order::Forget { numbers: vec![5] };
+        assert!(refused(row(&[])) && refused(row(&[forget.clone()])));
+        assert!(!refused(row(&[forget.clone(), forget.clone()])) && !refused(row(&[forget.clone(), draft(1, 1)])));
+        assert!(refused(row(&[draft(1, 1), forget.clone()])) && refused(row(&[forget.clone(), draft(0, 1)])));
+        for never in [Order::Stop, Order::Warm, Order::Map { slabs: vec![1] }, look(2, 1, 2 * PATCH, 0)] {
+            assert!(!refused(never.clone()) && refused(row(&[forget.clone(), never])));
+        }
+        // A deep one is refused too, and quickly.
+        let deep = (0..2_000).fold(vec![0], |inner: Vec<u32>, _| [&[2, 12, 1, 0, 57, inner.len() as u32], &inner[..]].concat());
+        assert!(Order::read(57, &deep).is_err());
+        assert!(refused(row(&[forget.clone(), row(&[forget.clone(), forget])])));
     }
 }

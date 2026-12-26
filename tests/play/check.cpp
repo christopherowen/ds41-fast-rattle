@@ -60,7 +60,7 @@ public:
         }
         refuse();
     }
-    static u64 tokens, drafts, firsts, right, forks, kept, full, refused;
+    static u64 tokens, drafts, firsts, right, forks, kept, full, refused, rows, longest;
 
 private:
     Rng rng_;
@@ -71,8 +71,33 @@ private:
     std::map<u32, Checkpoint> kept_;
     std::array<std::array<List, kSources>, kSlots> told_;  // the tables of each slot in its last pass
 
+    std::vector<List> held_;  // orders that go out in a row with the next one, since nobody needs their answer
+
+    void send_held() {
+        std::vector<List> all;
+        all.swap(held_);
+        if (all.empty()) return;
+        fail_unless(ring_.obey(all.size() == 1 ? all[0] : row(all))[0] == kDone, "a row of quiet orders got another answer");
+    }
+    static List row(const std::vector<List> &all) {
+        List words{(u32)all.size()};
+        for (const List &one : all) words.insert(words.end(), one.begin(), one.end());
+        return message(kRow, words);
+    }
+    List send(const List &order) {
+        if (held_.empty()) return ring_.obey(order);
+        held_.push_back(order);
+        std::vector<List> all;
+        all.swap(held_);
+        ++rows;
+        longest = std::max<u64>(longest, all.size());
+        return ring_.obey(row(all));
+    }
+
     List obey(const List &order, u32 wanted = kDone) {
-        const List answer = ring_.obey(order);
+        if (order[0] == kUnmap || order[0] == kWarm) send_held();
+        else if (wanted == kDone && rng_.below(2)) { held_.push_back(order); return message(kDone, {}); }
+        const List answer = send(order);
         fail_unless(answer[0] == wanted, text("order %u got answer %u", order[0], answer[0]));
         return answer;
     }
@@ -87,6 +112,7 @@ private:
             if (some.empty()) return false;
             List words;
             put(words, some);
+            send_held();
             if (ring_.obey(message(kMap, words))[0] == kFull) { ++full; return false; }
             for (u32 slab : some) { have_.insert(slab); for (u32 at = 0; at < slab_;
                 ++at) free_.insert(slab * slab_ + at); }
@@ -291,7 +317,7 @@ private:
         return List(got.begin() + 3, got.begin() + 3 + got[2]);
     }
     void ask_experts(u32 rows) {
-        const List got = ring_.obey(message(kExperts, {}));
+        const List got = send(message(kExperts, {}));
         fail_unless(got[0] == kExpertsOf && got[2] == 12 * rows, "the experts of other rows");
         for (u32 at = 0; at < got[2]; ++at) fail_unless((got[3 + at] & 0xffff) < got[3 + at] >> 16
             && got[3 + at] >> 16 < 384, "experts out of order");
@@ -422,6 +448,14 @@ private:
             message(kReplay, {63, 0, 128}),
             message(kExperts, {1}),
             message(18, {}),
+            message(kRow, {0}),
+            message(kRow, {1, kForget, 1, 0}),
+            message(kRow, {2, kForget, 1, 0}),
+            message(kRow, {2, kExperts, 0, kForget, 1, 0}),
+            message(kRow, {2, kForget, 1, 0, kWarm, 0}),
+            message(kRow, {2, kForget, 1, 0, kStop, 0}),
+            message(kRow, {2, kForget, 1, 0, kRow, 7, 2, kForget, 1, 0, kForget, 1, 0}),
+            row({message(kForget, {0}), message(kReset, {1, kSlots}), message(kForget, {0})}),
             {kReset, 3, 1, 1},
         };
         if (have_.count(slabs_ - 1)) wrong[4] = message(kMap, {1, slabs_ - 1});
@@ -454,16 +488,17 @@ private:
         throw Failure{"a pass that no mover may take was run"};
     }
     void refused_order(const List &order) {
+        send_held();
         for (Mover &rank : ring_.ranks) {
             bool taken = true;
-            try { rank.obey(order); } catch (const Refused &) { taken = false; }
+            try { for (const List &one : in_a_row(order)) rank.obey(one); } catch (const Refused &) { taken = false; }
             fail_unless(!taken, text("order %u with %u words was taken", order[0], order[1]));
         }
         ++refused;
     }
 };
 u64 Small::tokens = 0, Small::drafts = 0, Small::firsts = 0, Small::right = 0, Small::forks = 0,
-    Small::kept = 0, Small::full = 0, Small::refused = 0;
+    Small::kept = 0, Small::full = 0, Small::refused = 0, Small::rows = 0, Small::longest = 0;
 
 }  // namespace
 
@@ -479,6 +514,7 @@ int main(int count, char **words) {
     printf("%u schedules, %" PRIu64 " tokens, %" PRIu64 " of them drafts; %" PRIu64 " times branches, %" PRIu64 " "
         "checkpoints, %" PRIu64 " times no memory, %" PRIu64 " wrong orders refused\n",
            schedules, Small::tokens, Small::drafts, Small::forks, Small::kept, Small::full, Small::refused);
+    printf("%" PRIu64 " times orders went out in a row, and up to %" PRIu64 " together\n", Small::rows, Small::longest);
     // The drafter knows three of four tokens, and makes a mistake on purpose in the others.
     const double known = (double)Small::right / std::max<u64>(1, Small::firsts);
     printf("%.1f%% of %" PRIu64 " first drafts were right\n", 100 * known, Small::firsts);

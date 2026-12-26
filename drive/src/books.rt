@@ -10,6 +10,7 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
+ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.gallery.specs use Ordered };
@@ -917,6 +918,7 @@ impl Books {
             → Told self.others sent.0.others
                 (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) sent.3
         }
+        ensures given { (sent : _) → result ≡ Some sent → Given sent.3 stage sent.1 shown sent.2 }
         ensures masked {
             (sent : _) → result ≡ Some sent
             → stage.masked ≡ limited_rows (limited_in self.forms.all engine.now span.now parts.now which.now) parts.now

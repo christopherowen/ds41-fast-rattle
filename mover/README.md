@@ -616,6 +616,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 48 | `RunScored` | as for `Run` | Scored |
 | 49 | `Mask`, before the `Run` or `Choose` that it is for | row*, and for all of these 4,040 words each* | Done |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
+| 57 | `Row`: two orders or more, one after the other | (kind, word*)* | that to the last one |
 
 | Kind | Answer | Words |
 |---|---|---|
@@ -652,7 +653,13 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
 | 48 to 55 | masks for grammars |
-| 56 to 63 | the drafter |
+| 56, 58 to 63 | the drafter |
+| 57 | orders in a row |
+
+In a `Row` all orders but the last are such that are only ever answered with `Done`, on all ranks alike: 7 to 14, 16, 41, 42
+and 49. The last one is one of these too, or 5, 6, 15, 32, 48 or 56. So a slot that goes back to a length does so in the
+message of the next drafts or the next pass, and the engine waits once instead of twice. The mover carries them out one after
+the other, and stops at the first that fails. A row is never in a row.
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
 The order has no words. It comes after a decode pass of up to 64 rows and before the next `Run`. At any other time it is

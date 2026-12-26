@@ -8,18 +8,18 @@
 #![total(derives)]
 
 ghost { from native.List use drop, get_or, length };
-ghost { from Rattle.orders.types use Taken };
+ghost { from Rattle.orders.types use Order, Taken };
 ghost { from Rattle.wire.specs use bytes };
 ghost {
     from Rattle.orders.specs use
-        Sized, above, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
+        Sized, above, all_told, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
-        drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, how_word,
-        in_vocabulary, is_finite, kind, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
-        order_fits, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
-        read_each, read_how, read_likely, read_list, read_order, read_pairs, read_sample, read_sampling, read_text, sample_fits,
-        sample_words, sampling_fits, sampling_slot, sampling_words, short, short_twice, slot_fits, suits, text_words,
-        token_fits, tokens_fit
+        drafting_words, drafts_are, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, how_word,
+        in_a_row, in_vocabulary, is_finite, is_quiet, kind, last_of, may_end, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
+        order_fits, others_of, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
+        read_each, read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text, row_size, sample_fits,
+        sample_words, sampling_fits, plain_fits, row_fits, sampling_slot, sampling_words, short, short_twice, sizes, slot_fits, suits, text_words,
+        token_fits, tokens_fit, told, told_fits, told_words
 };
 
 use masks::reduced::consistent;
@@ -173,6 +173,16 @@ pub enum Order {
     /// more. A row is a row of the pass if the slots write, else a part, or a slot of `Choose`. `words` has `MASK` words
     /// for each, one after the other. Token `n` may come if bit `n % 32` of word `n / 32` is 1.
     Mask { rows: Vec<u32>, words: Vec<u32> },
+    /// Two orders or more, one after the other. All but the last are such whose answer has nothing in it, so nobody has to
+    /// wait for it. The answer is that of the last one. `Load`, `Map`, `Unmap`, `Warm`, `Look` and `Stop` are never in a row.
+    Row { orders: Vec<Message> },
+}
+
+/// An order in a row: its kind and its words.
+#[derive(Drop)]
+pub struct Message {
+    pub kind: u32,
+    pub words: Vec<u32>,
 }
 
 #[derive(Drop)]
@@ -234,6 +244,67 @@ pub fn message(order: &Order) -> Option<Vec<u32>>
     message.push(words.len() as u32);
     message.extend_from_copies(words.as_slice());
     Some(message)
+}
+
+/// Whether the answer to an order can't have anything in it, and all ranks do it or none. So it may have others behind it in
+/// a row.
+#[total]
+pub fn quiet(order: &Order) -> bool
+    ensures { result ≡ is_quiet (kind order.now) }
+{
+    is_quiet(kind(order))
+}
+
+/// How many words an order has that may be in a row, but isn't a pass. Nothing for all others, and if the mover wouldn't take it.
+#[total]
+pub fn size(order: &Order) -> Option<usize>
+    ensures words { (count : _) → result ≡ Some count → count ≡ length (body order.now) }
+    ensures ends { (count : _) → result ≡ Some count → may_end (kind order.now) ≡ true }
+{
+    if order_fits(order) { row_size(order) } else { None }
+}
+
+#[total]
+fn row_size(order: &Order) -> Option<usize>
+    requires { order_fits order.now ≡ true }
+    ensures { result ≡ row_size order.now }
+{
+    match order {
+        Order::Draft { count: _, slots } => Some(2 + 9 * slots.len()),
+        Order::Shorten { slots } => Some(1 + 3 * slots.len()),
+        Order::Fork { slot: _, base: _, branches } => Some(3 + 3 * branches.len()),
+        Order::Join { .. } => Some(3),
+        Order::Keep { .. } => Some(3),
+        Order::Restore { .. } => Some(3),
+        Order::Forget { numbers } => Some(1 + numbers.len()),
+        Order::Reset { slots } => Some(1 + slots.len()),
+        Order::Replay { .. } => Some(3),
+        Order::Choose { slots } => Some(1 + 7 * slots.len()),
+        Order::Ahead { slot: _, from: _, tokens } => Some(3 + tokens.len()),
+        Order::Experts => Some(0),
+        Order::Follow { .. } => Some(3),
+        Order::Place { .. } => Some(3),
+        Order::Discard { numbers } => Some(1 + numbers.len()),
+        Order::Mask { rows, words } => Some(2 + rows.len() + words.len()),
+        _ => None,
+    }
+}
+
+/// These orders in a row, or nothing if the mover wouldn't take one of them. What goes out are their own messages, one
+/// behind the other.
+#[total]
+pub fn in_a_row(orders: &[Order]) -> Option<Order>
+    ensures { result ≡ in_a_row orders.now }
+    ensures own { body (Order.Row (all_told orders.now)) ≡ length orders.now ∷ each_words message_words orders.now }
+{
+    let mut all = Vec::new();
+    for order in orders {
+        if !plain_fits(order) {
+            return None;
+        }
+        all.push(Message { kind: kind(order), words: body(order) });
+    }
+    Some(Order::Row { orders: all })
 }
 
 /// The order that a message has, as the mover reads it. Only tests read orders on this side.
@@ -576,10 +647,98 @@ pub fn picture_fits(high: u32, wide: u32, patches: &[u32]) -> bool
         && patches.len() as u64 == high as u64 * wide as u64 * PATCH as u64 && are_finite(patches)
 }
 
+#[total]
+fn is_quiet(kind: u32) -> bool
+    ensures { result ≡ is_quiet kind }
+{
+    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+}
+
+#[total]
+fn may_end(kind: u32) -> bool
+    ensures { result ≡ may_end kind }
+{
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 56
+}
+
+/// Whether this is what an order writes, and one that fits.
+#[total]
+fn told_fits(one: &Message) -> bool
+    ensures { result ≡ told_fits one.now }
+{
+    let words = one.words.as_slice();
+    if !short(words.len()) {
+        return false;
+    }
+    let order = read_order(one.kind, words);
+    if !plain_fits(&order) {
+        return false;
+    }
+    let again = body(&order);
+    again.len() == words.len() && starts_with(words, again.as_slice())
+}
+
+#[total]
+fn all_told_fit(all: &[Message]) -> bool
+    ensures { result ≡ each_fits told_fits all.now }
+{
+    for one in all {
+        if !told_fits(one) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn row_fits(orders: &[Message]) -> bool
+    ensures { result ≡ row_fits orders.now }
+{
+    let mut rest = orders;
+    while let [one, later @ ..] = rest {
+        if later.len() == 0 {
+            return may_end(one.kind);
+        }
+        if !is_quiet(one.kind) {
+            return false;
+        }
+        rest = later;
+    }
+    false
+}
+
+/// The kind and the words of a row's last order.
+#[total]
+fn last_of(orders: &[Message]) -> (u32, &[u32])
+    ensures { (result.0 ≡ (last_of orders.now).kind) × (result.1.now ≡ (last_of orders.now).words) }
+{
+    let mut rest = orders;
+    while let [one, later @ ..] = rest {
+        if later.len() == 0 {
+            return (one.kind, one.words.as_slice());
+        }
+        rest = later;
+    }
+    (0, &[])
+}
+
 /// The same as `check` in `mover/src/orders.rs`.
 #[total]
 fn order_fits(order: &Order) -> bool
     ensures { result ≡ order_fits order.now }
+{
+    match order {
+        Order::Row { orders } => {
+            short(orders.len()) && 2 <= orders.len() && row_fits(orders.as_slice()) && all_told_fit(orders.as_slice())
+        }
+        _ => plain_fits(order),
+    }
+}
+
+/// The same for an order that isn't a row.
+#[total]
+fn plain_fits(order: &Order) -> bool
+    ensures { result ≡ plain_fits order.now }
 {
     match order {
         Order::Load { rank, rows, pages, slab, checks: _, pack } => {
@@ -645,6 +804,7 @@ fn order_fits(order: &Order) -> bool
             short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
                 && words.len() == MASK as usize * rows.len()
         }
+        Order::Row { .. } => false,
     }
 }
 
@@ -679,6 +839,7 @@ fn kind(order: &Order) -> u32
         Order::Place { .. } => 41,
         Order::Discard { .. } => 42,
         Order::Mask { .. } => 49,
+        Order::Row { .. } => 57,
     }
 }
 
@@ -776,6 +937,17 @@ fn push_sampling(words: &mut Vec<u32>, all: &[Sampling])
 }
 
 #[total]
+fn push_row(words: &mut Vec<u32>, all: &[Message])
+    requires { each_fits told_fits all.now ≡ true }
+    ensures { words.new ≡ words.old ++ each_words told_words all.now }
+{
+    for one in all {
+        words.push(one.kind);
+        push_list(words, one.words.as_slice());
+    }
+}
+
+#[total]
 fn how_word(how: How) -> u32
     ensures { result ≡ how_word how }
 {
@@ -846,6 +1018,10 @@ fn body(order: &Order) -> Vec<u32>
         }
         Order::Place { slot, from, number } => words.extend_from_copies(&[*slot, *from, *number]),
         Order::Discard { numbers } => push_list(&mut words, numbers.as_slice()),
+        Order::Row { orders } => {
+            words.push(orders.len() as u32);
+            push_row(&mut words, orders.as_slice());
+        }
         Order::Mask { rows, words: masks } => {
             push_list(&mut words, rows.as_slice());
             push_list(&mut words, masks.as_slice());
@@ -974,6 +1150,19 @@ fn read_all_sampling(words: &[u32], count: u32) -> Vec<Sampling>
 }
 
 #[total]
+fn read_row(words: &[u32], count: u32) -> Vec<Message>
+    ensures { result ≡ read_row count words.now }
+{
+    let (mut all, mut rest, mut left) = (Vec::new(), words, count);
+    while 0 < left && let [kind, words @ ..] = rest {
+        all.push(Message { kind: *kind, words: read_list(words) });
+        rest = list_rest(words);
+        left -= 1;
+    }
+    all
+}
+
+#[total]
 fn read_how(word: u32) -> How
     ensures { result ≡ read_how word }
 {
@@ -1022,6 +1211,7 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         }
         49 => Order::Mask { rows: read_list(words), words: read_list(list_rest(words)) },
         56 => Order::Follow { before: one, token: two, wanted: three },
+        57 => Order::Row { orders: read_row(after(words, 1), one) },
         _ => Order::Stop,
     }
 }
@@ -1301,6 +1491,7 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
             Order::Choose { .. } => false,
             Order::Experts => false,
             Order::Follow { .. } => false,
+            Order::Row { orders } => is_quiet(last_of(orders.as_slice()).0),
             _ => true,
         },
         Answer::Full => match order {
@@ -1310,37 +1501,67 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
         },
         Answer::Scored { .. } => match order {
             Order::RunScored { .. } => true,
+            Order::Row { orders } => last_of(orders.as_slice()).0 == 48,
             _ => false,
         },
         Answer::Tokens { tokens } => match order {
             Order::Run { .. } => true,
             Order::Choose { slots } => tokens.len() == slots.len(),
+            Order::Row { orders } => {
+                let (kind, words) = last_of(orders.as_slice());
+                kind == 5 || kind == 15 && tokens.len() == at(words, 0) as usize
+            }
             _ => false,
         },
-        Answer::Drafts { tokens, sure, seen, others, after: next } => match order {
-            Order::Draft { count, slots } => {
-                let is_small = slots.len() <= SLOTS as usize && *count <= DEEPEST;
-                if !is_small {
-                    return false;
+        Answer::Drafts { .. } => match order {
+            Order::Draft { count, slots } => drafts_are(*count, slots.len(), answer),
+            Order::Follow { before: _, token: _, wanted } => follow_is(*wanted, answer),
+            Order::Row { orders } => {
+                let (kind, words) = last_of(orders.as_slice());
+                if kind == 6 {
+                    drafts_are(at(words, 0), at(words, 1) as usize, answer)
+                } else {
+                    kind == 56 && follow_is(at(words, 2), answer)
                 }
-                let all = *count as usize * slots.len();
-                let is_one = slots.len() == 1;
-                let (some, more) = if is_one { (2 * all, goes_on(*count, others.as_slice())) } else { (0, 0) };
-                tokens.len() == all && sure.len() == all && seen.len() == all && others.len() == some
-                    && next.len() == more
-            }
-            Order::Follow { before: _, token: _, wanted } => {
-                let all = *wanted as usize;
-                tokens.len() == all && sure.len() == 0 && seen.len() == all && others.len() == 0 && next.len() == 0
             }
             _ => false,
         },
         Answer::Experts { .. } => match order {
             Order::Experts => true,
+            Order::Row { orders } => last_of(orders.as_slice()).0 == 32,
             _ => false,
         },
         Answer::Failed { .. } => true,
     }
+}
+
+/// Whether this has `count` drafts for so many slots.
+#[total]
+fn drafts_are(count: u32, slots: usize, answer: &Answer) -> bool
+    ensures { result ≡ drafts_are count slots (others_of answer.now) answer.now }
+{
+    let Answer::Drafts { tokens, sure, seen, others, after: next } = answer else {
+        return false;
+    };
+    let is_small = slots <= SLOTS as usize && count <= DEEPEST;
+    if !is_small {
+        return false;
+    }
+    let (all, is_one) = (count as usize * slots, slots == 1);
+    let (some, more) = if is_one { (2 * all, goes_on(count, others.as_slice())) } else { (0, 0) };
+    tokens.len() == all && sure.len() == all && seen.len() == all && others.len() == some && next.len() == more
+}
+
+/// Whether this has what `Follow` asked for.
+#[total]
+fn follow_is(wanted: u32, answer: &Answer) -> bool
+    ensures { result ≡ sizes wanted 0 wanted 0 0 answer.now }
+{
+    let Answer::Drafts { tokens, sure, seen, others, after: next } = answer else {
+        return false;
+    };
+    let all = wanted as usize;
+    tokens.len() == all && sure.len() == 0 && seen.len() == all && others.len() == 0 && next.len() == 0
 }
 
 /// How many tokens come after the second choice for the first draft, if there is one.

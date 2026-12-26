@@ -220,6 +220,45 @@ read_all_sampling = record {
   loop-left-measure = λ now. now.left;
 }
 
+abbrev pub all_told_fit {𝓁} : given.all_told_fit-given {𝓁, _}
+all_told_fit = record {
+  loop-one = λ now. specs.each_fits specs.told_fits now.one-iterator ≡ specs.each_fits specs.told_fits now.all.now;
+}
+
+abbrev pub row_fits {𝓁} : given.row_fits-given {𝓁, _}
+row_fits = record {
+  loop-rest = λ now. specs.row_fits now.rest.now ≡ specs.row_fits now.orders.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub last_of {𝓁} : given.last_of-given {𝓁, _}
+last_of = record {
+  loop-rest = λ now. specs.last_of now.rest.now ≡ specs.last_of now.orders.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub push_row {𝓁} : given.push_row-given {𝓁, _}
+push_row = record {
+  loop-one = λ now.
+      (specs.each_fits specs.told_fits now.one-iterator ≡ true)
+      × (now.words.old ++ specs.each_words specs.told_words now.one-iterator
+        ≡ now.args.words.old ++ specs.each_words specs.told_words now.all.now);
+}
+
+-- What was read so far, with what is still to read. The kind and the words behind it are taken apart in the condition.
+abbrev pub read_row {𝓁} : given.read_row-given {𝓁, _}
+read_row = record {
+  loop-left = λ now. now.all ++ specs.read_row now.left now.rest.now ≡ specs.read_row now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub in_a_row {𝓁} : given.in_a_row-given {𝓁, _}
+in_a_row = record {
+  loop-order = λ now.
+      (now.all ++ specs.all_told now.order-iterator ≡ specs.all_told now.orders.now)
+      × (specs.each_fits specs.plain_fits now.order-iterator ≡ specs.each_fits specs.plain_fits now.orders.now);
+}
+
 abbrev pub each_rest {𝓁} : given.each_rest-given {𝓁, _}
 each_rest = record {
   loop-left = λ now. specs.each_rest now.size now.left now.rest.now ≡ specs.each_rest now.size now.count now.words.now;

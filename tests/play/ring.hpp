@@ -67,6 +67,13 @@ struct Ring {
     // Rank 0's answer.
     List obey(const List &order) {
         given.assign(1, {(1 << kRanks) - 1, order});
+        if (!order.empty() && order[0] == kRow) {
+            List answer;
+            std::vector<List> alone;
+            tried(0, [&] { alone = in_a_row(order); return std::vector<u64>(); });
+            for (const List &one : alone) answer = all_obey(one);
+            return answer;
+        }
         if (order.empty() || order[0] != kMap) return all_obey(order);
         u32 can = 0;
         for (int rank = 0; rank < kRanks; ++rank) {

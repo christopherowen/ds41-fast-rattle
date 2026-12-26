@@ -131,6 +131,7 @@ impl Obey for Mover {
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
             Order::Load { .. } => return Err(Error::new("it has loaded already")),
+            Order::Row { .. } => return Err(Error::new("orders in a row come one by one")),
             Order::Map { slabs: new } => {
                 return Ok(if all.slots.pages.map(&slabs(new), stream)? { Answer::Done } else { Answer::Full });
             }

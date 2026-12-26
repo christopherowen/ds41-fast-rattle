@@ -145,3 +145,7 @@ return !self.has_places(part.slot);
         if tokens[at as usize] != IMAGE {
 =>
         if tokens[first as usize] != IMAGE {
+----
+            Order::Row { .. } => None,
+=>
+            Order::Row { .. } => Some(self),

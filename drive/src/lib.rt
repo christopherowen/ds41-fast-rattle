@@ -10,6 +10,9 @@
 #![total(derives)]
 
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
+ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
+ghost { from Rattle.drive.types use Comes, Next };
+ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.lead.specs use Knows };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from native.List use length };
@@ -34,7 +37,7 @@ use forms::Forms;
 use forwards::flight::Flight;
 use forwards::{PROMPT, PROMPT_END};
 use lead::Span;
-use orders::{Answer, Order};
+use orders::{in_a_row, quiet, size, Answer, Order};
 use crate::pictures::patch_memory;
 use crate::request::{News, Request};
 use resume::Engine as Rules;
@@ -99,13 +102,31 @@ pub enum Sent {
     Look { number: u32 },
 }
 
+/// How many orders are in a row at most, and how many words those have that come before the last one.
+const MOST: usize = 64;
+const WORDS: usize = 65_536;
+
+/// What comes next, one order at a time.
+#[derive(Drop)]
+pub enum Comes {
+    /// The order that the drive holds. `stage` and `shown` don't know of it yet.
+    Say(Drive),
+    /// A pass, which they know of.
+    Pass(Drive, Order),
+    Rest(Drive),
+    Fault(Fault),
+}
+
 #[derive(Drop)]
 pub struct Drive {
     books: Books,
     doing: Doing,
+    /// What the mover has once it has done all that went out.
     stage: Stage,
     shown: Shown,
     sent: Sent,
+    /// The order that comes next, if that is decided. It stays here until it goes out.
+    held: Option<Order>,
     ghost size: { slots_of doing ≡ books.settings.slots },
     ghost knows: { Knows books.others (engine_of doing) },
     ghost tried: { Tried doing },
@@ -130,7 +151,7 @@ impl Drive {
         let mut books = Books::new(settings, rules, forms);
         books.open(&stepper);
         let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
-        Drive { books, doing: Doing::Rests(stepper), stage, shown: Shown::new(), sent: Sent::Nothing }
+        Drive { books, doing: Doing::Rests(stepper), stage, shown: Shown::new(), sent: Sent::Nothing, held: None }
     }
 
     /// How many pages there are, with memory or without.
@@ -212,13 +233,68 @@ impl Drive {
 
     /// What the mover gets next. The last order has its answer. `free` is the least memory that any rank has, in MiB, and
     /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back.
+    ///
+    /// Orders whose answer has nothing in it go out in a row with the one after them, so nobody waits for these answers.
     #[total]
-    pub fn next(self, times: &Times, free: u64) -> Next {
-        let Drive { mut books, doing, stage, shown, sent } = self;
-        if let Sent::Nothing = sent {
+    pub fn next(self, times: &Times, free: u64) -> Next
+        ensures in_turn {
+            (after : _) (order : _) → result ≡ Next.Order after order
+            → (orders : _) × Goes orders order × In_turn orders self.stage after.stage self.shown after.shown
+              × Starts self.held orders
+        }
+        ensures rests {
+            (after : _) → result ≡ Next.Rest after
+            → (after.stage ≡ self.stage) × (after.shown ≡ self.shown) × (self.held ≡ None)
+        }
+    {
+        if let Sent::Nothing = self.sent {
         } else {
             return Next::Fault(Fault::Answer);
         }
+        let mut drive = self;
+        let (mut row, mut words): (Vec<Order>, usize) = (Vec::new(), 0);
+        while row.len() < MOST {
+            let after = match drive.comes(times, free) {
+                Comes::Say(after) => after,
+                Comes::Pass(after, order) => {
+                    row.push(order);
+                    return out(after, row, Sent::Run);
+                }
+                Comes::Rest(after) => {
+                    drive = after;
+                    break;
+                }
+                Comes::Fault(fault) => return Next::Fault(fault),
+            };
+            let count = words_of(&after);
+            if row.len() > 0 && WORDS - words <= count {
+                drive = after;
+                break;
+            }
+            let Some((after, order)) = tell(after) else {
+                return Next::Fault(Fault::Order);
+            };
+            let (goes_on, sent) = (quiet(&order) && count < WORDS, awaited(&order));
+            row.push(order);
+            if !goes_on {
+                return out(after, row, sent);
+            }
+            words += count;
+            drive = after;
+        }
+        if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Plain) }
+    }
+
+    /// The next order by itself.
+    #[total]
+    fn comes(self, times: &Times, free: u64) -> Comes
+        ensures kept { Kept self.stage self.shown result }
+        ensures waits { (order : _) → self.held ≡ Some order → result ≡ Comes.Say self }
+    {
+        if let Some(_) = &self.held {
+            return Comes::Say(self);
+        }
+        let Drive { mut books, doing, stage, shown, sent: _, held: _ } = self;
         books.now = Now { time: times.now, free };
         let stepper = match doing {
             Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage, shown),
@@ -242,22 +318,24 @@ impl Drive {
 
     /// The mover's answer to the last order, after so many microseconds.
     #[total]
-    pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault> {
-        let Drive { mut books, doing, stage, shown, sent } = self;
+    pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault>
+        ensures { (after : _) → result ≡ Ok after → after.held ≡ self.held }
+    {
+        let Drive { mut books, doing, stage, shown, sent, held } = self;
         match (sent, answer) {
-            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing }),
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
             (Sent::Map, Answer::Done) => match doing {
                 Doing::Rests(stepper) => {
                     let mut stepper = stepper;
                     books.mapped(&mut stepper, us);
-                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
                 }
                 _ => Err(Fault::Answer),
             },
             (Sent::Map, Answer::Full) => {
                 let order = Order::Unmap { slabs: books.refused(us) };
                 match stage.give(&order) {
-                    Some(stage) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing }),
+                    Some(stage) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
                     None => Err(Fault::Order),
                 }
             }
@@ -266,17 +344,17 @@ impl Drive {
                     return Err(Fault::Answer);
                 }
                 books.first(tokens[0]);
-                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held })
             }
             (Sent::Drafts, Answer::Drafts { .. }) => {
                 // If it doesn't fit, nobody has drafts in the next pass.
                 books.guesses.heard(answer);
-                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held })
             }
             (Sent::Follow, Answer::Drafts { .. }) => {
                 // If it doesn't fit, the plan stays as it was.
                 books.guesses.followed(answer);
-                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held })
             }
             (Sent::Experts, Answer::Experts { experts }) => match doing {
                 Doing::Asks(run, flight, forks, forked, us) => {
@@ -285,17 +363,17 @@ impl Drive {
                     else {
                         return Err(Fault::Answer);
                     };
-                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
                 }
                 _ => Err(Fault::Answer),
             },
             (Sent::Look { .. }, Answer::Done) => {
                 books.album.looked();
-                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held })
             }
             (Sent::Look { number }, Answer::Full) => {
                 books.album.refused();
-                Ok(Drive { books, doing, stage, shown: shown.take_back(number), sent: Sent::Nothing })
+                Ok(Drive { books, doing, stage, shown: shown.take_back(number), sent: Sent::Nothing, held })
             }
             (Sent::Run, Answer::Tokens { tokens }) => match doing {
                 Doing::Rests(_) => Err(Fault::Answer),
@@ -306,7 +384,7 @@ impl Drive {
                     let mut stepper = stepper;
                     stepper.took(&piece, us);
                     books.counts.step();
-                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
                 }
                 Doing::Turn(run, flight, before) => {
                     let Some(flight) = flight.heard(tokens.as_slice()) else {
@@ -315,9 +393,9 @@ impl Drive {
                     let us = more(before, us);
                     if let Some(_) = flight.forward() {
                         let doing = Doing::Turn(run, flight, us);
-                        return Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing });
+                        return Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held });
                     }
-                    end(books, run, flight, Vec::new(), Vec::new(), us, stage, shown)
+                    end(books, run, flight, Vec::new(), Vec::new(), us, stage, shown, held)
                 }
                 Doing::Tries(run, flight, forks) => {
                     let Some((own, forked)) = apart(tokens.as_slice(), forks.as_slice()) else {
@@ -329,7 +407,7 @@ impl Drive {
                     if let Some(_) = flight.forward() {
                         return Err(Fault::Answer);
                     }
-                    end(books, run, flight, forks, forked, us as u64, stage, shown)
+                    end(books, run, flight, forks, forked, us as u64, stage, shown, held)
                 }
                 Doing::Asks(..) => Err(Fault::Answer),
             },
@@ -342,29 +420,31 @@ impl Drive {
 #[total]
 fn end(
     books: Books, run: Running, flight: Flight, forks: Vec<Fork>, forked: Vec<Vec<Option<u32>>>, us: u64, stage: Stage,
-    shown: Shown,
+    shown: Shown, held: Option<Order>,
 ) -> Result<Drive, Fault>
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
     requires fit { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks }
     requires all { length forked ≡ length forks }
+    ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
 {
     let mut books = books;
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
         let doing = Doing::Asks(run, flight, forks, forked, us);
-        return Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing });
+        return Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held });
     }
     let Some(stepper) = books.land(run, flight, forks.as_slice(), forked.as_slice(), &[], us) else {
         return Err(Fault::Answer);
     };
-    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing })
+    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
 }
 
 /// The next order that is ready, or else the next pass.
 #[total]
-fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Next
+fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
+    ensures { Kept stage shown result }
 {
     let (mut books, mut stepper) = (books, stepper);
     if books.orders.len() == 0 {
@@ -375,7 +455,7 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
         return say(books, Doing::Rests(stepper), stage, shown, order);
     }
     if !runs_any(&stepper) {
-        return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing });
+        return Comes::Rest(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held: None });
     }
     if let Some(order) = books.guess(stepper.engine(), &stage) {
         return say(books, Doing::Rests(stepper), stage, shown, order);
@@ -415,12 +495,19 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
 
 /// An order that isn't a pass.
 #[total]
-fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> Next
+fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> Comes
     requires size { slots_of doing ≡ books.settings.slots }
     requires knows { Knows books.others (engine_of doing) }
     requires tried { Tried doing }
+    ensures { Kept stage shown result }
 {
-    let sent = match &order {
+    Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
+}
+
+/// Which answer an order gets that isn't a pass.
+#[total]
+fn awaited(order: &Order) -> Sent {
+    match order {
         Order::Choose { .. } => Sent::First,
         Order::Map { .. } => Sent::Map,
         Order::Draft { .. } => Sent::Drafts,
@@ -428,36 +515,80 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
         Order::Experts => Sent::Experts,
         Order::Look { number, .. } => Sent::Look { number: *number },
         _ => Sent::Plain,
-    };
+    }
+}
+
+/// How many words the held order adds to a row. Too many, if it can't be in one.
+#[total]
+fn words_of(drive: &Drive) -> usize
+    ensures { (order : _) → drive.now.held ≡ Some order → result < 65536 → may_end (kind order) ≡ true }
+{
+    match &drive.held {
+        Some(order) => match size(order) {
+            Some(count) => count,
+            None => WORDS,
+        },
+        None => WORDS,
+    }
+}
+
+/// The mover gets the held order. Nothing if it wouldn't take it.
+#[total]
+fn tell(drive: Drive) -> Option<(Drive, Order)>
+    ensures given {
+        (after : _) (order : _) → result ≡ Some (after, order)
+        → (drive.held ≡ Some order) × Given order drive.stage after.stage drive.shown after.shown
+    }
+{
+    let Drive { books, doing, stage, shown, sent, held } = drive;
+    let order = held?;
     let length = match &order {
         Order::Place { slot, .. } => stage.known(*slot).length,
         _ => 0,
     };
-    match (stage.give(&order), shown.give(&order, length)) {
-        (Some(stage), Some(shown)) => Next::Order(Drive { books, doing, stage, shown, sent }, order),
-        _ => Next::Fault(Fault::Order),
+    let (stage, shown) = (stage.give(&order)?, shown.give(&order, length)?);
+    Some((Drive { books, doing, stage, shown, sent, held: None }, order))
+}
+
+/// These orders go out, and the last one's answer is of the kind `sent`.
+#[total]
+fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
+    requires { May_go row }
+    ensures goes { (after : _) (order : _) → result ≡ Next.Order after order → Goes row order }
+    ensures same {
+        (after : _) (order : _) → result ≡ Next.Order after order → (after.stage ≡ drive.stage) × (after.shown ≡ drive.shown)
+    }
+    ensures never { (after : _) → result ≡ Next.Rest after → ⊥ }
+{
+    let (mut drive, mut row) = (drive, row);
+    drive.sent = sent;
+    let order = if row.len() == 1 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
+    match order {
+        Some(order) => Next::Order(drive, order),
+        None => Next::Fault(Fault::Order),
     }
 }
 
 /// The next pass of a turn, or the masks for it, if some of its tokens have to follow a grammar.
 #[total]
-fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Next
+fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
+    ensures { Kept stage shown result }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,
         _ => 0,
     };
     let Some(forward) = flight.forward() else {
-        return Next::Fault(Fault::Stall);
+        return Comes::Fault(Fault::Stall);
     };
     let span = Span { kind: forward.kind, from, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     let mut books = books;
     if stage.masked.len() == 0 {
         let Some(masks) = books.masks(run.engine(), &span, parts, which) else {
-            return Next::Fault(Fault::Order);
+            return Comes::Fault(Fault::Order);
         };
         if masks.rows.len() > 0 {
             let order = Order::Mask { rows: masks.rows, words: masks.words };
@@ -466,55 +597,57 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     }
     match books.pass(run.engine(), &span, forward.as_many, parts, which, &[], stage, shown) {
         Some((books, stage, shown, order)) => {
-            Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run }, order)
+            Comes::Pass(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Nothing, held: None }, order)
         }
-        None => Next::Fault(Fault::Order),
+        None => Comes::Fault(Fault::Order),
     }
 }
 
 /// The pass of a slot with branches.
 #[total]
-fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: Stage, shown: Shown) -> Next
+fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
     requires fit { Forked run.step.pass.engine run.step.pass.parts forks }
+    ensures { Kept stage shown result }
 {
     let Some(forward) = flight.forward() else {
-        return Next::Fault(Fault::Stall);
+        return Comes::Fault(Fault::Stall);
     };
     let span = Span { kind: forward.kind, from: 0, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     match books.pass(run.engine(), &span, forward.as_many, parts, which, forks.as_slice(), stage, shown) {
         Some((books, stage, shown, order)) => {
-            Next::Order(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Run }, order)
+            Comes::Pass(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Nothing, held: None }, order)
         }
-        None => Next::Fault(Fault::Order),
+        None => Comes::Fault(Fault::Order),
     }
 }
 
 /// Some layers of a chunk.
 #[total]
-fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Next
+fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
+    ensures { Kept stage shown result }
 {
     let Some(part) = stepper.part() else {
-        return Next::Fault(Fault::Stall);
+        return Comes::Fault(Fault::Stall);
     };
     let mut parts = Vec::new();
     parts.push(part);
     let rows = books.pasts.rows(stepper.engine(), parts.as_slice());
     let shapes = shapes_of(stepper.engine(), &books.pasts, &shown, rows.as_slice());
     if shapes.len() == 0 {
-        return Next::Fault(Fault::Stall);
+        return Comes::Fault(Fault::Stall);
     }
     let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
     let span = Span { kind, from: piece.from, to: piece.to };
     match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
         Some((books, stage, shown, order)) => {
-            Next::Order(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Run }, order)
+            Comes::Pass(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Nothing, held: None }, order)
         }
-        None => Next::Fault(Fault::Order),
+        None => Comes::Fault(Fault::Order),
     }
 }
 

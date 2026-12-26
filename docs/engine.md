@@ -37,6 +37,7 @@ and decides alike, and much of its protocol checks that they still agree.
   for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
   Without an order nobody can be late.
+- What goes out as one order may be several in a row, see below.
 - After each order, rank 0 looks once at its clients and at the word to stop, also if the answers are there already. The next
   order needs a value that only this look makes (`engine/src/look.rt`). While it waits for the other ranks' answers, it does
   nothing for clients who have sent nothing.
@@ -54,6 +55,26 @@ one of them hasn't got yet, but for `Load`, and each `Map` that one of them had 
 those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the
 others. Their contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders
 that `crew` gives it. `pipes` has the calls for that.
+
+### Several orders in one message
+
+Many orders are only ever answered with "done": what a pass cuts, which pages go, what is kept or restored, the masks. The
+engine needs nothing from such an answer. So it collects them, and they go out in one message with the next order whose
+answer it does need, such as `Run`, `Draft` or `Choose` (`Row` in `orders`). The mover carries them out in turn and answers
+once, with the answer of the last one. That saves the way to the mover and to all ranks and back for each of the others.
+ds41-fast does this for one pair: what is cut goes along with the next draft (`DS41_CTRL_COALESCE_TRUNC`).
+
+- `Load`, `Map`, `Unmap`, `Warm`, `Look` and `Stop` always go alone. A rank may have no memory for a `Map` or a `Look`, `Warm`
+  says how long it took, and the others change what a rank may still do at all.
+- A row has at most 64 orders. They have fewer than 65,536 words together, not counting the pass at its end. A long row would
+  only make the movers begin later.
+- Nothing waits for company. If the loop has nothing more to say, or the next order can't join, then what is there goes out.
+- If an order in a row fails, the mover answers that, and the engine ends, as with any other order.
+
+It is proved that the orders of each message are exactly the steps that `stage` and `shown` have taken, one after another and
+none left out (`In_turn` in `drive/specs/Turns.antt`), that a row's words are those of its orders one behind the other
+(`in_a_row` in `orders`), and that all but the last are of the kinds that are only answered with "done". `crew`, `ranks` and
+the cards know nothing of this: for them a row is an order like any other.
 
 ### Orders over the network cards
 
@@ -129,14 +150,16 @@ Between two orders it does these things, in this order:
 1. Ends requests that were cancelled. Their slots are parked, or start over (`serve::cancel`).
 2. Admits requests from the queue, first come first served. `begin` says what each can start from, `serve::submit` picks
    the first choice that fits, and `slabs` which memory has to be there. The orders that follow from it are queued.
-3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`.
+3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`. All but the
+   first two wait for the next order that has an answer, and go out [in one message](#several-orders-in-one-message) with it.
+   The same holds for the orders below.
 4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
    copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
    writes again, whatever comes between: requests that come and go, or some layers of a long prompt. For a slot that
    writes alone, `Follow` may ask the drafter once more.
 5. Then asks `step` what runs, with these drafts. If some answers have to follow a schema, `Mask` goes out first. Then
-   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them. A slot
-   that writes alone may also try [another token beside its drafts](drafts.md#a-pass-with-a-branch), with `Fork` before the
+   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. It goes out with
+   the next `Draft` or `Run`. `guesses` hears what became of the drafts. A slot that writes alone may also try [another token beside its drafts](drafts.md#a-pass-with-a-branch), with `Fork` before the
    pass and `Join` after it, and `Experts` says where its rows went.
 
 Before a chunk of a long prompt it says which one comes next, with `Ahead`: the same prompt's, or after its last one the

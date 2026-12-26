@@ -5,10 +5,10 @@ from Rattle.core.specs.Numbers.Bits use of_little_endian
 use Rattle.orders.crate.needs {𝓁} as goal
 from Rattle.orders.crate.proofs.Again use
     answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
-    size_of, too_short, whole
+    row_words, size_of, size_right, told_length, too_short, whole
 from Rattle.orders.specs use
-    Sized, answer_fits, answer_kind, answer_message, answer_words, body, kind, message_fits, message_words, order_fits,
-    read_answer, read_order
+    Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_words, kind, message_fits, message_words,
+    order_fits, read_answer, row_size, read_order, told_words
 from Rattle.orders.types use Answer, Order, Taken
 from Rattle.wire.specs use AreWords, bytes, starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -16,6 +16,7 @@ from native.List use drop, get_elem?-eq-get_or, get_or, get_or-eq_default, lengt
 from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub byte-returns : goal.byte-returns-goal
@@ -52,6 +53,27 @@ order_of-returns-clause-only_these it order is =
 pub order_of-returns-clause-all_of_these : goal.order_of-returns-clause-all_of_these-goal
 order_of-returns-clause-all_of_these it order fits same =
     ap Some (found_order it.args.words.now order it.read_order-order.result fits same (grind))
+
+-- ## Orders in a row
+
+own_messages : (orders : List Order) → body (Order.Row (all_told orders)) ≡ length orders ∷ each_words message_words orders
+own_messages orders =
+    ap (◌∷ each_words told_words (all_told orders)) (told_length orders) ∙ ap (length orders ∷◌) (row_words orders)
+
+pub in_a_row-returns-then-not-plain_fits-clause-own : goal.in_a_row-returns-then-not-plain_fits-clause-own-goal
+in_a_row-returns-then-not-plain_fits-clause-own it = own_messages it.args.orders.now
+
+pub in_a_row-returns-clause-own : goal.in_a_row-returns-clause-own-goal
+in_a_row-returns-clause-own it = own_messages it.args.orders.now
+
+pub size-returns-clause-words : goal.size-returns-clause-words-goal
+size-returns-clause-words it count is =
+    elim it.if-order_fits.branch [
+      | inl way ↦
+          let same : row_size it.args.order.now ≡ some count = grind only (is, way.value-is, way.row_size.ensures.value) in
+          (size_right it.args.order.now count same).0
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
 
 -- ## Answers
 

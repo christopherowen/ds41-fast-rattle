@@ -119,6 +119,8 @@ give (Order.Fork slot _ branches) _ old =
 give (Order.Draft _ slots) _ old = if_so (no_shares (only (λ one. one.slot) slots) old.places) old
 give (Order.Run _ _ _) _ _ = none
 give (Order.RunScored _ _ _) _ _ = none
+-- Its orders come here one by one.
+give (Order.Row _) _ _ = none
 give _ _ old = some old
 
 -- ## Passes

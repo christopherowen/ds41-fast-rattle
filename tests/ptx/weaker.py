@@ -11,12 +11,13 @@ Then it takes out all of these together, one after the other. If the detector sa
 one before it. The line says so with a `2`, and the kernel needs one of the two.
 
 RUST is as for ptx.py, and CPP is needed only to read the tests. PART=2/12 takes the second twelfth of the tests. KINDS picks the kinds of
-instructions by the letters that `px_ordering` gives them."""
+instructions by the letters that `px_ordering` gives them. JOBS is how many blocks run at once. With 1, the same is said each time, but
+where blocks take tasks from a counter, the first may have done all of them before the others begin."""
 import ctypes, importlib, os, sys, time
 import numpy as np
 import ptx
 
-KINDS = os.environ.get('KINDS', 'arbfmsw')
+KINDS, JOBS = os.environ.get('KINDS', 'arbfmsw'), int(os.environ.get('JOBS', 1))
 
 def noted(module, make, sizes, weak=()):
     """What the detector says of our kernels in this case, which they are, and the words with which they tell the CPU or the network card that all is there. `weak`
@@ -28,7 +29,7 @@ def noted(module, make, sizes, weak=()):
             if isinstance(a, ptx.Slice): a.size = buffers[a.name].itemsize
         for a, n in it.aligned.items(): module.align(it.name, a, n)
         if its := [at for kernel, at in weak if kernel == it.name]: ptx.LIB.px_weak((ctypes.c_int * len(its))(*its), len(its))
-        ptx.outside(buffers, mine); module.run(it.name, it.grid, it.block, it.args, mine, it.shared, races=True, only=it.only, sets=it.sets, jobs=1)
+        ptx.outside(buffers, mine); module.run(it.name, it.grid, it.block, it.args, mine, it.shared, races=True, only=it.only, sets=it.sets, jobs=JOBS)
         out |= {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent', 'loose'))}; bells |= {n for n in module.notes.split('\n') if n.startswith('bell ')}; names.append(it.name)
     return out, dict.fromkeys(names), bells
 

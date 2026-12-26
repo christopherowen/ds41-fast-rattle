@@ -1,0 +1,116 @@
+-- What the mover gets with one message, and that `stage` and `shown` follow just that.
+
+from Prim.Native.Nat use ℕ
+from Rattle.drive.types use Comes
+from Rattle.orders.specs use all_told, each_fits, in_a_row, is_quiet, kind, may_end, row_fits
+from Rattle.orders.types use Asked, How, Order
+from Rattle.share.types use Work
+from Rattle.shown.specs use give as show, run as show_run
+from Rattle.shown.types use Shown
+from Rattle.stage.specs use give, run
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use ◌⊎◌
+
+-- One order, and what the mover has before it and after it. A pass says more than its message does.
+abbrev pub Given : Order → (old new : Stage) → (before after : Shown) → Type 0
+Given order old new before after =
+    ((length : ℕ) × (give order old ≡ some new) × (show order length before ≡ some after))
+      ⊎ ((how : How) × (asked : List Asked) × (words : List ℕ) × (work : Work) × (order ≡ Order.Run how asked words)
+        × (run asked work old ≡ some new) × (show_run how.as_shown work before ≡ some after))
+
+-- Some orders, one after the other.
+abbrev pub In_turn : List Order → (old new : Stage) → (before after : Shown) → Type 0
+In_turn [] old new before after = (new ≡ old) × (after ≡ before)
+In_turn (order ∷ rest) old new before after =
+    (stage : Stage) × (shown : Shown) × Given order old stage before shown × In_turn rest stage new shown after
+
+-- What goes out for some orders: the only one, or all of them in a row, and then all but the last are quiet.
+abbrev pub Goes : List Order → Order → Type 0
+Goes orders order = (orders ≡ [ order ]) ⊎ ((in_a_row orders ≡ some order) × (row_fits (all_told orders) ≡ true))
+
+abbrev pub are_quiet : List Order → Bool
+are_quiet orders = each_fits (λ order. is_quiet (kind order)) orders
+
+-- Such orders can go out together.
+abbrev pub May_go : List Order → Type 0
+May_go orders = (length orders ≡ 1) ⊎ (row_fits (all_told orders) ≡ true)
+
+pub quiet_too : (orders : List Order) (order : Order) → are_quiet orders ≡ true → is_quiet (kind order) ≡ true
+    → are_quiet (orders ++ [ order ]) ≡ true
+quiet_too [] order _ is = grind only (is)
+quiet_too (one ∷ orders) order are is = grind (quiet_too orders order (grind only (are)) is)
+
+pub ends_well : (orders : List Order) (order : Order) → are_quiet orders ≡ true → may_end (kind order) ≡ true
+    → row_fits (all_told (orders ++ [ order ])) ≡ true
+ends_well [] order _ ends = ends
+ends_well [ one ] order are ends = grind only (are, ends)
+ends_well (one ∷ next ∷ orders) order are ends = grind (ends_well (next ∷ orders) order (grind only (are)) ends)
+
+pub all_quiet : (one : Order) (orders : List Order) → are_quiet (one ∷ orders) ≡ true → row_fits (all_told (one ∷ orders)) ≡ true
+all_quiet one [] are = grind
+all_quiet one (next ∷ orders) are = grind (all_quiet next orders (grind only (are)))
+
+-- An order that waited is the first of those that go out.
+abbrev pub Starts : Option Order → List Order → Type 0
+Starts held [] = held ≡ none
+Starts held (first ∷ _) = (order : Order) → held ≡ some order → first ≡ order
+
+-- The same while they are collected: as long as there are none, that order still waits.
+abbrev pub Begun : (held now : Option Order) → List Order → Type 0
+Begun held now [] = now ≡ held
+Begun held _ (first ∷ rest) = Starts held (first ∷ rest)
+
+pub begun_more : (orders : List Order) (order : Order) {held now : Option Order} → Begun held now orders
+    → ((other : Order) → now ≡ some other → order ≡ other) → Starts held (orders ++ [ order ])
+begun_more [] order same it = λ other is. it other (same ∙ is)
+begun_more (_ ∷ _) _ begun _ = begun
+
+pub begun_any : (orders : List Order) {held now : Option Order} → (length orders ≡ 0 → ⊥) → Starts held orders → Begun held now orders
+begun_any [] there _ = absurd (there refl)
+begun_any (_ ∷ _) _ starts = starts
+
+pub begun_all : (orders : List Order) {held now : Option Order} → (length orders ≡ 0 → ⊥) → Begun held now orders → Starts held orders
+begun_all [] there _ = absurd (there refl)
+begun_all (_ ∷ _) _ begun = begun
+
+pub begun_none : (orders : List Order) {held now : Option Order} → length orders ≡ 0 → Begun held now orders → now ≡ held
+begun_none [] _ same = same
+begun_none (_ ∷ _) empty _ = absurd (omega only (empty))
+
+pub nothing : {held : Option Order} → ((order : Order) → held ≡ some order → ⊥) → held ≡ none
+nothing {held = none} _ = refl
+nothing {held = some order} never = absurd (never order refl)
+
+-- What is known when something comes next: a pass has been given, and anything else hasn't.
+abbrev pub Kept : Stage → Shown → Comes → Type 0
+Kept stage shown (Comes.Say after) = (after.stage ≡ stage) × (after.shown ≡ shown)
+Kept stage shown (Comes.Pass after order) = Given order stage after.stage shown after.shown × (may_end (kind order) ≡ true)
+Kept stage shown (Comes.Rest after) = (after.stage ≡ stage) × (after.shown ≡ shown)
+Kept _ _ (Comes.Fault _) = ⊤
+
+pub moved : {order : Order} {old middle new : Stage} {before between after : Shown} → middle ≡ old → between ≡ before
+    → Given order middle new between after → Given order old new before after
+moved {order = order} {new = new} {after = after} same same_too given =
+    subst (λ stage. Given order stage new _ after) same (subst (λ shown. Given order _ new shown after) same_too given)
+
+-- One more order after some others.
+pub and_then : (orders : List Order) (order : Order) {old middle new : Stage} {before between after : Shown}
+    → In_turn orders old middle before between → Given order middle new between after
+    → In_turn (orders ++ [ order ]) old new before after
+and_then [] order {new = new} {after = after} (same, same_too) given = (new, after, moved same same_too given, (refl, refl))
+and_then (one ∷ orders) order (stage, shown, first, rest) given = (stage, shown, first, and_then orders order rest given)
+
+-- The same for a row that has got one more, with what is in the driver then.
+pub one_more : {row longer : List Order} {order : Order} {old middle new end : Stage} {before between after last : Shown}
+    → longer ≡ row ++ [ order ] → In_turn row old middle before between → Given order middle new between after
+    → end ≡ new → last ≡ after → In_turn longer old end before last
+one_more {row = row} {order = order} {old = old} {new = new} {before = before} {after = after} {last = last} is turns given ends ends_too =
+    subst (λ orders. In_turn orders old _ before last) (sym is)
+      (subst (λ stage. In_turn (row ++ [ order ]) old stage before last) (sym ends)
+        (subst (λ shown. In_turn (row ++ [ order ]) old new before shown) (sym ends_too) (and_then row order turns given)))

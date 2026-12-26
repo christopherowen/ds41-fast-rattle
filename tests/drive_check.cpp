@@ -285,6 +285,8 @@ struct Counts {
     // Passes with branches, how many of these were right, and the tokens of those; what the drafter was asked for them, and
     // how often the movers were asked for experts.
     u64 forks = 0, wins = 0, won = 0, branch_rows = 0, follows = 0, experts = 0;
+    // Messages with several orders, how many orders those had, and the most that one had.
+    u64 joined = 0, in_rows = 0, longest = 0;
     // Answers with a schema, those of them that are whole, their tokens, and the masks for them. Also drafts that were
     // right there.
     u64 held = 0, held_whole = 0, held_tokens = 0, masks = 0, held_right = 0;
@@ -462,13 +464,18 @@ public:
         ask(1, prompt);
         while (!all_[1].done) obey(next());
         ask(20, prompt);
-        // Its first token comes from the checkpoint of request 2. Then its slot begins.
-        List order = next();
-        while (order[0] != kRestore || all_[2].given.empty()) { obey(order); order = next(); }
-        ask(20, some_tokens(10));
+        // Its first token comes from the checkpoint of request 2. Then its slot begins, and that of request 4, which needs more
+        // memory. If it didn't, the pass would come in the same message.
+        while (all_[2].given.empty()) obey(next());
+        ask(20, some_tokens(700));
+        const auto has = [](const List &order, u32 kind) {
+            for (const List &one : in_a_row(order)) if (one[0] == kind) return true;
+            return false;
+        };
         bool lost = false;
-        for (; order[0] != kRun; order = next()) {
-            if (order[0] == kReset && !all_[3].cancelled) drop(3);
+        List order = next();
+        for (; !has(order, kRun); order = next()) {
+            if (has(order, kReset) && !all_[3].cancelled) drop(3);
             if (order[0] == kUnmap && !lost) { lost = true; ask(20, some_tokens(1500)); }
             obey(order);
         }
@@ -899,13 +906,13 @@ private:
         return heard;
     }
 
-    List movers(const List &order) {
-        const List answer = ring_.obey(order);
+    // The processes get what the engine gave, also if that is a row.
+    void processes(const List &order, const List &answer) {
+        if (order[0] == kRow) ring_.given.assign(1, {(1 << kRanks) - 1, order});
         if (apart_) for (const auto &[ranks, one] : ring_.given) {
             const List other = ranks ? apart_->obey(ranks, one) : answer;
             fail_unless(other == answer || ring_.given.size() > 1, "the processes answer something else");
         }
-        return answer;
     }
 
     // A rank's memory is enough for all slabs, or always for some of them, or it comes and goes.
@@ -1055,7 +1062,31 @@ private:
         ended_ = false;
     }
 
-    void obey(const List &order) {
+    // Carries out what the engine gave, and tells it the answer.
+    void obey(const List &given) {
+        std::vector<List> alone;
+        try { alone = in_a_row(given); } catch (const Refused &refused) { throw Failure{"the movers refuse a row: " + refused.why}; }
+        if (alone.size() > 1) {
+            ++counts_.joined;
+            counts_.in_rows += alone.size();
+            counts_.longest = std::max<u64>(counts_.longest, alone.size());
+            if (loud) printf(" %zu in a row\n", alone.size());
+        }
+        for (size_t at = 0; at + 1 < alone.size(); ++at) {
+            before(alone[at]);
+            fail_unless(ring_.obey(alone[at])[0] == kDone, text("the answer to order %u in a row is lost", alone[at][0]));
+            if (alone[at][0] == kDrop) no_look_ = false;
+        }
+        const List &order = alone.back();
+        before(order);
+        const bool is_late = ring_.memory.late > 0;
+        List answer = ring_.obey(order);
+        processes(given, answer);
+        after(order, answer, is_late);
+    }
+
+    // What has to be so before each order, and what is known of the requests from then on.
+    void before(const List &order) {
         ++orders_;
         if (loud) show(order);
         if (order[0] == kRun) { count_writers(order); ran_last_ = orders_; }
@@ -1097,8 +1128,10 @@ private:
             fail_unless(now_ / 1000 >= rests_until_, "slabs should get memory, although that took too long just now");
             if (late_ && rng_.below(2)) ring_.memory.late = rng_.within(1, (1 << kRanks) - 1);
         }
-        const bool is_late = ring_.memory.late > 0;
-        List answer = movers(order);
+    }
+
+    // What the last order of a message is answered.
+    void after(const List &order, List &answer, bool is_late) {
         if (order[0] == kDraft || order[0] == kFollow) spoil(answer);
         full_ += answer[0] == kFull;
         if (loud && answer[0] == kFull) printf("   no memory: some rank has %" PRIu64 " MiB\n", ring_.least());
@@ -1582,6 +1615,8 @@ int main(int count, char **words) {
     printf("%" PRIu64 " passes had a branch, and %" PRIu64 " of these were taken, with %" PRIu64 " tokens; branches had %" PRIu64
         " rows; the drafter was asked %" PRIu64 " times what comes after another token, and the movers %" PRIu64 " times for "
         "experts\n", counts.forks, counts.wins, counts.won, counts.branch_rows, counts.follows, counts.experts);
+    printf("%" PRIu64 " times orders went out in a row, %.1f in one on average, and at most %" PRIu64 "\n", counts.joined,
+        (double)counts.in_rows / std::max<u64>(1, counts.joined), counts.longest);
     printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
         "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
     printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "

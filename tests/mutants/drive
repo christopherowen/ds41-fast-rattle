@@ -353,3 +353,53 @@ return masked.len() <= 1 };
         let most = if free == 0 { STEPS } else { STEPS / free + 1 };
 =>
         let most = if free == 0 { STEPS } else { STEPS / free + 2 };
+----
+            row.push(order);
+            if !goes_on {
+=>
+            if !goes_on {
+----
+                Comes::Pass(after, order) => {
+                    row.push(order);
+=>
+                Comes::Pass(after, order) => {
+                    row = Vec::new();
+                    row.push(order);
+----
+        if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Plain) }
+=>
+        Next::Rest(drive)
+----
+    let order = if row.len() == 1 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
+=>
+    let order = if row.len() > 0 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
+----
+            words += count;
+=>
+            words += 1;
+----
+        if let Some(_) = &self.held {
+            return Comes::Say(self);
+        }
+=>
+
+----
+    Some((Drive { books, doing, stage, shown, sent, held: None }, order))
+=>
+    Some((Drive { books, doing, stage, shown, sent, held: None }, Order::Experts))
+----
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
+=>
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: None }),
+----
+    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
+}
+=>
+    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held: None })
+}
+----
+            Some(count) => count,
+            None => WORDS,
+=>
+            Some(count) => count,
+            None => 0,

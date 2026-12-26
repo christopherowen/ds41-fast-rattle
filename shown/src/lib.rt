@@ -81,6 +81,7 @@ impl Shown {
             Order::Draft { count: _, slots } => if self.no_draft(slots.as_slice()) { Some(self) } else { None },
             Order::Run { .. } => None,
             Order::RunScored { .. } => None,
+            Order::Row { .. } => None,
             _ => Some(self),
         }
     }

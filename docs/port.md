@@ -22,7 +22,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The mover makes the calls that map memory |
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. `begin` chooses from all that the slots have, and says what each order for the mover has to be. `crowd`, in `admit` and `begin`, limits what stays parked. After a numerical fault, `begin` lets nobody go on from any slot that has entries in common with the request. `accept` takes draft tokens that the model gives too. Block verify, which accepts by chance, is off by default in the original (`DS41_SPEC_VERIFY_MODE`) and stays out |
-| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, `masks` has what the one with grammar masks says, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA, which is on by default in the original (`DS41_RDMA_CTRL`). Its comment says 2 µs for a message instead of 120. What that gives here has to be measured on Sparks |
+| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, `masks` has what the one with grammar masks says, and `links` the TCP connections: the start, votes, gathers and commands. Over the network cards (`DS41_RDMA_CTRL`, on by default there) an order goes from rank 0's mover to the others ([engine.md](engine.md#orders-over-the-network-cards)). Their answers go over TCP, and rank 0 waits for them. In the original they give none. What a pass cuts goes out along with the next draft there (`DS41_CTRL_COALESCE_TRUNC`). Here every order that is only answered with "done" goes out with the next one ([engine.md](engine.md#several-orders-in-one-message)). Left: how much time both save, on Sparks |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `engram` has the rules of the Engram's store, and `mover-engram` what moves its rows: [engram.md](engram.md). `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Parked conversations on the disk are off by default in the original (`DS41_NVME_KV`), so nothing moves their pages, and `shelf`, `label` and `recall` have no user. Left: a run of the ring of cables on real cards |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | All that ds41-fast can reach with this model. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `responses` reads the requests of `/v1/responses`, `respond` writes their answers, `talks` holds the conversation of each connection that waits for one, and `clerk` stands between `desk` and `talks`. `gauges` writes `/metrics`. `intake` says what a request wants, `job` what its client gets for its tokens, and `seat` what happens on its connection. `desk` has all connections, and `door` their sockets. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. `schema` reads a JSON schema, `grammar` follows an answer byte by byte, `masks` says which tokens may come, and `forms` holds each request to its grammar. Left: see below |
@@ -587,49 +587,48 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
   for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts has three orders, and before each the GPUs wait for rank 0. These are the ARM64 engine's instructions
-  for one pass (cea02e24…, `DS41_KV_TOKENS=20971520`, `max_tokens` 8,192, 32 slots, toy movers), in millions:
+  A pass with drafts had three messages, and before each the GPUs wait for rank 0. Since orders that are only answered with
+  "done" go out [in one message with the next one](engine.md#several-orders-in-one-message), it has two. Both ARM64 engines
+  were counted on 26 December (60cb666d… and f37b7c80…, `DS41_KV_TOKENS=20971520`, 300 tokens for each stream, 32 slots, toy
+  movers), in millions of instructions, in the middle of all passes:
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
-  | Rank 0, from each answer of its mover to its mover having the next order, all three together. The GPUs wait for this | 3.7 | 7.2 | 13.0 |
-  | The largest of the three, the one for the pass itself. The others are for the drafts | 2.0 | 4.2 | 7.2 |
-  | Rank 0 after the orders: text, JSON and sockets, while the GPUs work | 0.5 | 2.9 | 6.4 |
+  | Messages in a pass, on average, one by one | 5.6 | 3.0 | 3.0 |
+  | In rows | 3.2 | 2.0 | 2.0 |
+  | Rank 0, from each answer of its mover to its mover having the next message, all of a pass together, one by one. The GPUs wait for this | 6.2 | 12.0 | 22.0 |
+  | In rows | 5.0 | 11.1 | 20.8 |
+  | Of these before the pass itself | 2.8 | 5.0 | 8.5 |
+  | Rank 0 after the messages: text, JSON and sockets, while the GPUs work | 1.0 | 2.9 | 6.5 |
 
-  So two thirds of a pass are on the path that the GPUs wait for, 3 million and 0.6 for each stream. With 32 streams that
-  would be about 22 million. Rank 1 takes another 1.1 million from an order's arrival to its mover having it, in the middle
-  of a run that went from one stream to 19, so 3.4 for the three. Rank 0 sends an order to the others when it's nearly done
-  with it, so this comes on top. Twice a second the look at the slabs adds 3.2 million on rank 0.
+  A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
+
+  So three quarters of a pass or more are on the path that the GPUs wait for, 4 million and 1 for each stream. With 32 streams that
+  would be about 37 million. It was a little more than half of that on 24 December. Much of what came since is `guess`, which looks
+  for copies of the last tokens in the text as ds41-fast does, and `chances`, which weighs the drafts. Rank 1 took another 1.1 million from an order's arrival to its mover
+  having it, before the orders went over the network cards. Twice a second the look at the slabs adds 3.2 million on rank 0.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
-  for text (see below). At that speed the GPUs would wait 3.4 to 6.8 milliseconds in each pass with 16 streams, with rank 1's
-  part. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens took 1,250
-  million instructions, 0.26 to 0.52 seconds, in which no other stream gets on.
+  for text (see below). At that speed the GPUs would wait 4.3 to 8.7 milliseconds in each pass with 16 streams. No text for a
+  client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
+  up the other streams only with what follows its reading.
 
-### Speed: must the GPUs wait for all three orders?
+### Speed: must the GPUs wait for all orders?
 
-This comes from reading both engines. Nothing of it was built or timed. The instructions are counted, in millions, in the
-middle of all passes of a run, so with 16 streams they are a little less than in the table above:
+This comes from reading both engines and from the counts above. No time was taken on a Spark.
 
-| When the mover has answered | rank 0 writes | 1 | 8 | 16 | and needs from that answer |
-|---|---|---|---|---|---|
-| `Run` | `Shorten` | 0.8 | 1.4 | 2.2 | the tokens |
-| `Shorten` | `Draft` | 0.9 | 1.6 | 2.4 | nothing: it only says that all went well |
-| `Draft` | `Run` | 2.0 | 4.1 | 7.0 | the drafts, and how many each slot gets |
-
-- **`Draft` needn't wait for `Shorten`.** The mover starts the kernels for `Shorten` and answers without waiting for the GPU.
-  The original sends what is cut along with the next draft, unless `DS41_CTRL_COALESCE_TRUNC` is 0. Here `crew` gives an
-  order only once all ranks have answered the last one. Either one order would say both, or a second one could go out behind
-  one whose answer has nothing in it. That saves a message to the mover and to all ranks, and the way back, which nobody has
-  measured. In the second case the ranks also shorten while rank 0 writes the draft. It changes `orders` or `crew` with its
-  proofs, `stage`, `drive` and the mover.
+- **What needs no answer** doesn't wait any more. What a pass cuts goes out with the next `Draft`, the masks with the `Run`
+  that they are for, and a slot's `Reset` with its first pass. That saves the way to the mover and to all ranks and back for
+  each of them, and a little of rank 0's work. The original does it for what is cut, unless `DS41_CTRL_COALESCE_TRUNC` is 0.
 - **`Draft` can't go out before the tokens of the pass are there**, since it begins with the last one that was accepted. The
   original has a way around this too, for one stream: with `DS41_C1_GPU_PIPELINE` the GPU itself compares the tokens and
   starts the next draft, while rank 0 does its books. But it's off unless somebody asks for it. The comment there says that
   a waiting draft of 5 tokens keeps the engine from going up to 7, and that each step pays for more kernels. So a
   comparison with the original as it is by default has no draft that starts early in this way.
-- **`Run` needs the drafts**, and has the largest part. Which slots run, and which pages they have, is known while the GPUs
-  still draft. How many rows each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
+- **`Run` needs the drafts.** Which slots run, and which pages they have, is known while the GPUs still draft. How many rows
+  each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
+- **The verified backend doesn't optimize.** That is the largest part of all of these numbers, and the only one that nothing in
+  the engine can change.
 
 Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
 `Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.

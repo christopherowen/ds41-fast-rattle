@@ -117,6 +117,22 @@ On 26 December the acquires, the releases and the fences were gone through, in g
 Both gaps are closed. A third rule came with them: what a block reads as an atomic with no order before it has to be on a list
 with a reason (`tests/ptx/loose.txt`). The numbers above are from before that. In the groups are most of them and not each one.
 
+With the three rules, all crates but `moe` and `prefill` ran again later on 26 December. In 812 tests 7,037 instructions were
+taken out. No test misses 1,531 different ones, where it was 1,608 of the same crates before:
+
+| | Before | With the three rules |
+| :--- | ---: | ---: |
+| Acquires | 560 | 529 |
+| Releases | 185 | 166 |
+| Fences | 374 | 365 |
+| Barriers of a block | 370 | 370 |
+| Barriers of a warp | 119 | 101 |
+
+So the tests now see the acquires of the slot's flags in the drafter's kernels, and the releases of the credit. Of the 64-bit
+ones, the acquire of the claim is left there, which is in the third group above, and in `last_layers_16_to_ring` and
+`last_layers_32_to_ring` also the credit's own. That is this check's doing: it runs one block after another, and there the first
+one has done all tasks before the others begin. With `JOBS=4` it notices them.
+
 Some barriers of a block are of the first kind. One lane clears a word, and after a barrier the others set bits in it.
 If a kernel is made for one draft only, then it is the same lane that does both, and nobody needs the barrier. ds41-fast
 has it there too.

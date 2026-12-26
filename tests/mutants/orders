@@ -284,3 +284,60 @@ Answer::Scored { words } => true,
             short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
 =>
             short(rows.len()) && 1 < rows.len() && above(0, rows.as_slice()) && short(words.len())
+----
+    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+=>
+    6 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+----
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 56
+=>
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 40 || kind == 48 || kind == 56
+----
+    if !plain_fits(&order) {
+        return false;
+    }
+    let again
+=>
+    let again
+----
+    let again = body(&order);
+    again.len() == words.len() && starts_with(words, again.as_slice())
+=>
+    let again = body(&order);
+    starts_with(words, again.as_slice())
+----
+        if !is_quiet(one.kind) {
+            return false;
+        }
+        rest = later;
+=>
+        rest = later;
+----
+            short(orders.len()) && 2 <= orders.len()
+=>
+            short(orders.len()) && 1 <= orders.len()
+----
+        rest = list_rest(words);
+        left -= 1;
+=>
+        rest = words;
+        left -= 1;
+----
+                    drafts_are(at(words, 0), at(words, 1) as usize, answer)
+=>
+                    drafts_are(at(words, 1), at(words, 0) as usize, answer)
+----
+            Order::Row { orders } => is_quiet(last_of(orders.as_slice()).0),
+=>
+            Order::Row { .. } => true,
+----
+        Order::Draft { count: _, slots } => Some(2 + 9 * slots.len()),
+=>
+        Order::Draft { count: _, slots } => Some(2 + 8 * slots.len()),
+----
+        if !plain_fits(order) {
+            return None;
+        }
+        all.push
+=>
+        all.push

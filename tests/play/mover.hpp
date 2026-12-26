@@ -36,7 +36,7 @@ constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kRemembe
 
 enum Kind : u32 {
     kLoad = 1, kMap, kUnmap, kWarm, kRun, kDraft, kCut, kBranchOff, kJoin, kKeep, kRestore, kForget, kReset, kReplay,
-    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49, kFollow = 56,
+    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49, kFollow = 56, kRow,
 };
 enum Heard : u32 { kDone = 1, kFull, kTokens, kDrafts, kFailed, kExpertsOf = 32 };
 enum Pass : u32 { kPrompt, kPromptEnd, kDecode };
@@ -94,6 +94,26 @@ inline void put(List &to, const List &list) {
 inline List message(u32 kind, const List &words) {
     List all{kind, (u32)words.size()};
     all.insert(all.end(), words.begin(), words.end());
+    return all;
+}
+// The orders that go out as one message: the only one, or those of a row, whose last one gives the answer. All others are such that
+// only ever get `Done`.
+inline std::vector<List> in_a_row(const List &order) {
+    if (order.empty() || order[0] != kRow) return {order};
+    PLAY_NEED(order.size() >= 2 && order[1] == order.size() - 2, "a row whose length isn't right");
+    Words from(order);
+    from.at = 2;
+    const u32 count = from.count(2);
+    PLAY_NEED(count > 1, "a row of %u orders", count);
+    std::vector<List> all;
+    for (u32 at = 0; at < count; ++at) {
+        const u32 kind = from.one();
+        const bool quiet = (kCut <= kind && kind <= kReplay) || kind == kAhead || kind == kPlace || kind == kDrop || kind == kMask;
+        const bool last = kind == kRun || kind == kDraft || kind == kChoose || kind == kExperts || kind == kFollow;
+        PLAY_NEED(quiet || (last && at + 1 == count), "order %u is at place %u of %u in a row", kind, at, count);
+        all.push_back(message(kind, from.list()));
+    }
+    from.end();
     return all;
 }
 inline float as_float(u32 word) { float one; memcpy(&one, &word, 4); return one; }

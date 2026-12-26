@@ -7,12 +7,13 @@ from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
+from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
 from Rattle.lead.specs use Knows
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use cond, ⊤
+from RattleGenerated.Prelude use cond, true, ⊤
 from native.Bool use eqb
 from native.List use get_or, length
 from std.List use List, [], ◌++◌
@@ -207,6 +208,16 @@ pictures-impl-Album-touch = record {
 
 abbrev pub pictures-impl-Album-first {𝓁} : given.pictures-impl-Album-first-given {𝓁, _}
 pictures-impl-Album-first = record { loop-at = λ now. ⊤; loop-at-measure = λ now. length now.self.owing - now.at; }
+
+-- Between two orders, `stage` and `shown` have followed those that are in the row, and nothing else.
+abbrev pub impl-Drive-next {𝓁} : given.impl-Drive-next-given {𝓁, _}
+impl-Drive-next = record {
+  loop-row = λ now.
+      In_turn now.row now.args.self.stage now.drive.stage now.args.self.shown now.drive.shown
+      × (are_quiet now.row ≡ true) × (now.words < 65536) × (length now.row ≡ 0 → now.words ≡ 0)
+      × Begun now.args.self.held now.drive.held now.row;
+  loop-row-measure = λ now. 64 - length now.row;
+}
 
 abbrev pub pictures-impl-Album-next {𝓁} : given.pictures-impl-Album-next-given {𝓁, _}
 pictures-impl-Album-next = record { loop-shown = λ now. now.number ≤ 4294967295; loop-shown-measure = λ now. 4294967295 - now.number; }

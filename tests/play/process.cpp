@@ -231,14 +231,16 @@ void serve(Mover &mover, Ring &ring, const char *hash, const char *folder) {
         const List said = rails.obey(rank, order, ring);
         if (!said.empty()) { answer_with(said); continue; }
         if (const char *last = getenv("LAST"); last && order[0] == kStop) sleep(atoi(last));
-        std::vector<u64> shares = mover.obey(order);
-        if (order[0] == kLoad) {
-            rank = order[2];
-            for (const char *layer : {"1", "14"}) need(!hash || is_there(std::string(folder) + "/engram_L" + layer
-                + "_rank" + std::to_string(rank) + ".bin"), "the Engram's table isn't there");
+        for (const List &one : in_a_row(order)) {
+            std::vector<u64> shares = mover.obey(one);
+            if (one[0] == kLoad) {
+                rank = one[2];
+                for (const char *layer : {"1", "14"}) need(!hash || is_there(std::string(folder) + "/engram_L" + layer
+                    + "_rank" + std::to_string(rank) + ".bin"), "the Engram's table isn't there");
+            }
+            if (!shares.empty()) ring.join(rank);
+            while (!shares.empty()) shares = mover.hear(ring.add(shares));
         }
-        if (!shares.empty()) ring.join(rank);
-        while (!shares.empty()) shares = mover.hear(ring.add(shares));
         answer_with(mover.answer());
     }
 }

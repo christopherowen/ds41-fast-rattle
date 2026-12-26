@@ -97,6 +97,17 @@ pub fn answers() -> Result<File> {
 pub trait Obey {
     fn obey(&mut self, order: Order) -> Result<Answer>;
 
+    /// Carries out an order, or a row of them, one after the other. Then the answer is that to the last one.
+    fn obey_all(&mut self, order: Order) -> Result<Answer> {
+        let Order::Row { orders } = order else { return self.obey(order) };
+        let mut answer = Answer::Done;
+        for order in orders {
+            check!(answer == Answer::Done, "the answer to an order in a row would be lost");
+            answer = self.obey(order)?;
+        }
+        Ok(answer)
+    }
+
     /// Carries out an order that connects the ranks.
     fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
         Err(Error::new(format!("order {} is for a ring", order.kind())))
@@ -190,7 +201,7 @@ fn next(from: &mut impl Source, mover: &mut impl Obey, counts: &mut Counts) -> R
         counts.both += 1;
     }
     let last = order == Order::Stop;
-    let answer = mover.obey(order)?;
+    let answer = mover.obey_all(order)?;
     Ok((answer.kind(), answer.words(), last))
 }
 
@@ -199,7 +210,7 @@ fn carry_out(heard: &[u8], way: Option<Early>, mover: &mut impl Obey) -> Result<
     let message = from_cards(heard)?;
     let order = Order::read(message.0, &message.1)?;
     check!(way.is_some_and(|way| way.has(&order, message.1.len())), "order {} came over the network cards", message.0);
-    Ok((message, mover.obey(order)?))
+    Ok((message, mover.obey_all(order)?))
 }
 
 fn check_same(heard: &(u32, Vec<u32>), given: &(u32, Vec<u32>)) -> Result<()> {
@@ -211,10 +222,15 @@ fn check_same(heard: &(u32, Vec<u32>), given: &(u32, Vec<u32>)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orders::tests::one_of_each;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::rc::Rc;
+
+    /// Each of them alone. What happens with a row has its own test.
+    fn one_of_each() -> Vec<Order> {
+        let all = crate::orders::tests::one_of_each();
+        all.into_iter().filter(|order| !matches!(order, Order::Row { .. })).collect()
+    }
 
     /// Keeps what it is told, and fails at one order.
     #[derive(Default)]
@@ -227,7 +243,7 @@ mod tests {
         fn obey(&mut self, order: Order) -> Result<Answer> {
             self.got.push(order);
             check!(self.fails_at != Some(self.got.len()), "the GPU is broken");
-            Ok(Answer::Done)
+            Ok(if self.got.last() == Some(&Order::Experts) { Answer::Experts(vec![0; 12]) } else { Answer::Done })
         }
     }
 
@@ -269,12 +285,50 @@ mod tests {
         answers
     }
 
+    /// What `Fake` says to these.
+    fn each_answer(orders: &[Order]) -> Vec<Answer> {
+        orders
+            .iter()
+            .map(|order| if *order == Order::Experts { Answer::Experts(vec![0; 12]) } else { Answer::Done })
+            .collect()
+    }
+
     #[test]
     fn each_order_gets_an_answer() {
         let (mut said, mut mover) = (Vec::new(), Fake::default());
         assert_eq!(serve(&mut Slowly(&all()), &mut said, &mut mover), Ok(()));
         assert_eq!(mover.got, one_of_each());
-        assert_eq!(answers(&said), vec![Answer::Done; one_of_each().len()]);
+        assert_eq!(answers(&said), each_answer(&one_of_each()));
+    }
+
+    #[test]
+    fn a_row_is_carried_out_in_turn_and_gets_the_last_answer() {
+        let alone = [Order::Forget { numbers: vec![1] }, Order::Reset { slots: vec![2] }, Order::Experts];
+        let row = Order::Row { orders: alone.to_vec() };
+        let (mut words, mut said, mut mover) = (Vec::new(), Vec::new(), Fake::default());
+        write(&mut words, row.kind(), &row.words()).unwrap();
+        write(&mut words, 17, &[]).unwrap();
+        assert_eq!(serve(&mut &words[..], &mut said, &mut mover), Ok(()));
+        assert_eq!(mover.got, [&alone[..], &[Order::Stop]].concat());
+        assert_eq!(answers(&said), [Answer::Experts(vec![0; 12]), Answer::Done]);
+        // Nothing after an order that fails is carried out.
+        for fails_at in 1..=alone.len() {
+            let (mut said, mut mover) = (Vec::new(), Fake { fails_at: Some(fails_at), ..Fake::default() });
+            assert!(serve(&mut &words[..], &mut said, &mut mover).is_err());
+            assert_eq!(mover.got, alone[..fails_at]);
+            assert_eq!(answers(&said), [Answer::Failed("the GPU is broken".into())]);
+        }
+        // Over the network cards it goes in one piece, and is the same there.
+        let coming = vec![(0, bytes(&[row.clone()]).concat())];
+        for (sends, coming, sent) in [(true, vec![], 1), (false, coming, 0)] {
+            let (done, got, said, passed_on, _) =
+                with_cards(&[row.clone(), Order::Stop], coming, sends, false, 0, None);
+            assert_eq!((done, got.len(), passed_on.len()), (Ok(()), 4, sent));
+            assert_eq!(said, [Answer::Experts(vec![0; 12]), Answer::Done]);
+        }
+        // An answer that isn't `Done` would be lost.
+        let lost = Order::Row { orders: vec![Order::Experts, Order::Forget { numbers: vec![] }] };
+        assert!(Fake::default().obey_all(lost).is_err());
     }
 
     #[test]
@@ -450,7 +504,7 @@ mod tests {
         orders.insert(4, Order::Ahead { slot: 0, from: 0, tokens: vec![5; 2000] });
         let (done, got, said, sent, log) = with_cards(&orders, vec![], true, true, 0, None);
         assert_eq!((done, &got), (Ok(()), &orders));
-        assert_eq!(said, vec![Answer::Done; orders.len()]);
+        assert_eq!(said, each_answer(&orders));
         let due: Vec<Order> = orders.iter().filter(|order| goes(order)).cloned().collect();
         assert!(due.len() > 15 && due.len() < orders.len());
         assert_eq!(sent, bytes(&due));
@@ -475,7 +529,7 @@ mod tests {
         for (there, late) in [(false, 0), (false, 40), (true, 0), (true, 40), (true, 100), (true, 1000)] {
             let (done, got, said, sent, log) = with_cards(&orders, coming.clone(), false, there, late, None);
             assert_eq!((done, &got), (Ok(()), &orders));
-            assert_eq!(said, vec![Answer::Done; orders.len()]);
+            assert_eq!(said, each_answer(&orders));
             assert!(sent.is_empty());
             let (mut reads, mut hears, mut obeyed, mut firsts) = (0, 0, 0, 0);
             for what in log {

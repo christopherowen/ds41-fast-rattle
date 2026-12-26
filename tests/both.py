@@ -41,7 +41,7 @@ from ring_map import ring_map
 
 ORDERS = {1: 'Load', 2: 'Map', 3: 'Unmap', 4: 'Warm', 5: 'Run', 6: 'Draft', 7: 'Cut', 8: 'Branch', 9: 'Join',
           10: 'Keep', 11: 'Restore', 12: 'Forget', 13: 'Reset', 14: 'Replay', 15: 'Sample', 16: 'Ahead', 17: 'Stop',
-          32: 'Experts', 56: 'Follow'}
+          32: 'Experts', 49: 'Mask', 56: 'Follow', 57: 'Row'}
 DONE, TOKENS, FAILED = 1, 3, 5
 # The same script on all ranks, since `start.sh` compares them. The name of a node ends with its rank.
 MOVER_HERE = '''#!/bin/bash
@@ -131,6 +131,7 @@ class Switch(whole.Whole):
         print('\n---- the orders of rank 0: when, what, how many words, how long, the answer', file=sys.stderr)
         for number, (at, order, back, answer) in enumerate(said[0]):
             name = ORDERS.get(order[0], f'cards {order[0]}') if order else 'NO ORDER'
+            if name == 'Row': name = ' '.join(self.names(order[1]))
             took = f'{back - at:8.3f} s' if at and back else '         -'
             if order and 0 < len(order[1]) < 12: name += f' {list(order[1])}'
             print(f'{(at or back) - began:8.2f} {name:24} {len(order[1]) if order else 0:5} {took} '
@@ -159,7 +160,7 @@ class Switch(whole.Whole):
             for _, order, _, answer in orders:
                 self.assertTrue(order and answer and answer[0] != FAILED, (rank, order, self.answer_of(answer)))
             # `Load` and the orders about the network cards name the rank.
-            same = [(order, answer) for _, order, _, answer in orders if 1 < order[0] < 32]
+            same = [(order, answer) for _, order, _, answer in orders if 1 < order[0] < 32 or order[0] == 57]
             if first is None: first = same
             for mine, other in zip(first, same): self.assertEqual(mine, other, f'rank {rank}')
             self.assertEqual(len(first), len(same), f'rank {rank}')
@@ -169,7 +170,7 @@ class Switch(whole.Whole):
         """Every order that all movers get went over the network cards too, if it fits into a message. On a computer that
         is so busy, it is luck which copy comes first."""
         due = [kind for _, (kind, rest), _, _ in self.said(0)
-               if (kind in (32, 56) or 3 < kind < 17) and 8 + 4 * len(rest) <= (4080 if self.cables else 327664)]
+               if (kind in (32, 49, 56, 57) or 3 < kind < 17) and 8 + 4 * len(rest) <= (4080 if self.cables else 327664)]
         self.assertTrue(due)
         for rank in range(4):
             last = re.findall(r'mover: (\d+) orders went over the network cards too, and (\d+) of them came there first',
@@ -178,9 +179,31 @@ class Switch(whole.Whole):
             self.assertEqual([both for both, _ in last], [str(len(due))])
             if rank == 0: self.assertEqual(last[0][1], '0')
 
+    def alone(self):
+        """The orders of rank 0, one by one, also those that went out in a row: the name, the words and the answer. All but the
+        last of a row have no answer."""
+        for _, (kind, rest), _, answer in self.said(0):
+            if kind != 57:
+                yield ORDERS.get(kind), rest, answer
+                continue
+            at = 1
+            for left in reversed(range(rest[0])):
+                kind, count = rest[at:at + 2]
+                yield ORDERS.get(kind), rest[at + 2:at + 2 + count], None if left else answer
+                at += 2 + count
+            self.assertEqual(at, len(rest), 'a row of another form')
+
+    @staticmethod
+    def names(rest):
+        """The names of the orders in a row."""
+        at = 1
+        for _ in range(rest[0]):
+            yield ORDERS.get(rest[at], str(rest[at]))
+            at += 2 + rest[at + 1]
+
     def given(self):
         """The names of the orders that the engine gave."""
-        return {ORDERS.get(order[0]) for _, order, _, _ in self.said(0)}
+        return {name for name, _, _ in self.alone()}
 
     def went(self, *names):
         """The engine has given these orders."""
@@ -189,9 +212,9 @@ class Switch(whole.Whole):
     def taken_back(self):
         """In how many passes a draft was wrong. `Cut` says how many rows of each slot stay."""
         tokens, count = 0, 0
-        for _, (kind, rest), _, answer in self.said(0):
-            if ORDERS.get(kind) == 'Run' and answer[0] == TOKENS: tokens = answer[1][0]
-            if ORDERS.get(kind) == 'Cut': count += sum(rest[3::3]) < tokens
+        for name, rest, answer in self.alone():
+            if name == 'Run' and answer[0] == TOKENS: tokens = answer[1][0]
+            if name == 'Cut': count += sum(rest[3::3]) < tokens
         print(f'{count} passes had a wrong draft', file=sys.stderr, flush=True)
         return count
 
@@ -199,8 +222,7 @@ class Switch(whole.Whole):
         """In how many passes a slot had no drafts, and another one had some. `Cut` or `Join` has to name both: the drafter
         waits for the rows of all slots of such a pass."""
         count, waits = 0, set()
-        for _, (kind, rest), _, _ in self.said(0):
-            name = ORDERS.get(kind)
+        for name, rest, _ in self.alone():
             if name == 'Cut': waits -= set(rest[1::3])
             if name == 'Join': waits.discard(rest[0])
             if name in ('Run', 'Draft'): self.assertEqual(waits, set(), 'the drafter never got the last rows of these slots')
