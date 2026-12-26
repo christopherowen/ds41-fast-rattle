@@ -697,6 +697,53 @@ impl ExpbFile {
         let can_direct_w2 = can_direct_w13
             && self.header.off_w2.is_multiple_of(4096)
             && (p2.as_ptr() as usize).is_multiple_of(4096);
+        let read_chunk = |eids: &[u32],
+                          dst0: &mut [u8],
+                          dst1: &mut [u8],
+                          dst2: &mut [u8],
+                          room: &mut Vec<u8>|
+         -> Result<()> {
+            for (local_idx, &eid) in eids.iter().enumerate() {
+                let dst_off = local_idx * w_bytes;
+                if can_direct_w13 {
+                    let entry = expb.entry(layer, eid as usize)?;
+                    let base = entry.byte_offset;
+                    expb.file
+                        .read_exact_at(&mut dst0[dst_off..dst_off + w_bytes], base)
+                        .during(format_args!("DS41EXPB w1 ({layer}, {eid})"))?;
+                    expb.file
+                        .read_exact_at(&mut dst1[dst_off..dst_off + w_bytes], base + w_bytes as u64)
+                        .during(format_args!("DS41EXPB w3 ({layer}, {eid})"))?;
+                    let w2_start = base + expb.header.off_w2 as u64;
+                    if can_direct_w2 {
+                        expb.file
+                            .read_exact_at(&mut dst2[dst_off..dst_off + w_bytes], w2_start)
+                            .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
+                    } else {
+                        let (first, len) = expb_covering(w2_start, w_bytes, expb.header.total_file_bytes)?;
+                        let buf = aligned(room, len);
+                        expb.file
+                            .read_exact_at(buf, first)
+                            .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
+                        let skip = (w2_start - first) as usize;
+                        dst2[dst_off..dst_off + w_bytes].copy_from_slice(&buf[skip..skip + w_bytes]);
+                    }
+                } else {
+                    let (off, stride) = expb.read_verified_blob_into(layer, eid as usize, room)?;
+                    let blob = &room[off..off + stride];
+                    dst0[dst_off..dst_off + w_bytes]
+                        .copy_from_slice(&blob[expb.header.off_w1..expb.header.off_w1 + w_bytes]);
+                    dst1[dst_off..dst_off + w_bytes]
+                        .copy_from_slice(&blob[expb.header.off_w3..expb.header.off_w3 + w_bytes]);
+                    dst2[dst_off..dst_off + w_bytes]
+                        .copy_from_slice(&blob[expb.header.off_w2..expb.header.off_w2 + w_bytes]);
+                }
+            }
+            Ok(())
+        };
+        if workers == 1 {
+            return read_chunk(experts, &mut p0[..need], &mut p1[..need], &mut p2[..need], &mut scratch[0]);
+        }
         let results: Vec<Result<()>> = std::thread::scope(|scope| {
             let handles: Vec<_> = experts
                 .chunks(chunk_size)
@@ -705,45 +752,7 @@ impl ExpbFile {
                 .zip(p2[..need].chunks_mut(chunk_size * w_bytes))
                 .zip(scratch.iter_mut())
                 .map(|((((eids, dst0), dst1), dst2), room)| {
-                    scope.spawn(move || {
-                        for (local_idx, &eid) in eids.iter().enumerate() {
-                            let dst_off = local_idx * w_bytes;
-                            if can_direct_w13 {
-                                let entry = expb.entry(layer, eid as usize)?;
-                                let base = entry.byte_offset;
-                                expb.file
-                                    .read_exact_at(&mut dst0[dst_off..dst_off + w_bytes], base)
-                                    .during(format_args!("DS41EXPB w1 ({layer}, {eid})"))?;
-                                expb.file
-                                    .read_exact_at(&mut dst1[dst_off..dst_off + w_bytes], base + w_bytes as u64)
-                                    .during(format_args!("DS41EXPB w3 ({layer}, {eid})"))?;
-                                let w2_start = base + expb.header.off_w2 as u64;
-                                if can_direct_w2 {
-                                    expb.file
-                                        .read_exact_at(&mut dst2[dst_off..dst_off + w_bytes], w2_start)
-                                        .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
-                                } else {
-                                    let (first, len) = expb_covering(w2_start, w_bytes, expb.header.total_file_bytes)?;
-                                    let buf = aligned(room, len);
-                                    expb.file
-                                        .read_exact_at(buf, first)
-                                        .during(format_args!("DS41EXPB w2 ({layer}, {eid})"))?;
-                                    let skip = (w2_start - first) as usize;
-                                    dst2[dst_off..dst_off + w_bytes].copy_from_slice(&buf[skip..skip + w_bytes]);
-                                }
-                            } else {
-                                let (off, stride) = expb.read_verified_blob_into(layer, eid as usize, room)?;
-                                let blob = &room[off..off + stride];
-                                dst0[dst_off..dst_off + w_bytes]
-                                    .copy_from_slice(&blob[expb.header.off_w1..expb.header.off_w1 + w_bytes]);
-                                dst1[dst_off..dst_off + w_bytes]
-                                    .copy_from_slice(&blob[expb.header.off_w3..expb.header.off_w3 + w_bytes]);
-                                dst2[dst_off..dst_off + w_bytes]
-                                    .copy_from_slice(&blob[expb.header.off_w2..expb.header.off_w2 + w_bytes]);
-                            }
-                        }
-                        Ok(())
-                    })
+                    scope.spawn(move || read_chunk(eids, dst0, dst1, dst2, room))
                 })
                 .collect();
             handles

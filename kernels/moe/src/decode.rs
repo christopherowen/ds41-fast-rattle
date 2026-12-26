@@ -10,7 +10,8 @@ use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, ptx_asm, thread, warp,
 };
 use ds41_common::{Grid, HIDDEN, put};
 
@@ -696,22 +697,25 @@ pub mod up_tiles_16_masked {
     }
 }
 
-/// Masked `COLD_BESIDE` variant of `down_tiles_16_1152` (TP2 `inner = 1152`): executes ONLY hot
-/// experts (`run_cold == 0`) while CPU NVMe loads cold experts, then ONLY cold experts
-/// (`run_cold == 1`) after `doorbell_wait_done`.
+/// Software-pipelined PDL + dense `some_of` variant of `down_tiles_16_1152` (TP2 `inner = 1152`):
+/// executes ONLY the dense `some_of[0..count[0]]` subset (hot experts while CPU NVMe loads cold,
+/// then cold experts after `doorbell_wait_done`), overlaps `k0 + 16` `load_16_past_l1` global
+/// DRAM fetches with Tensor Core MMAs across `k0 = 0, 16, 32`, and chains PDL (`wait_for_kernel` /
+/// `start_next_kernel`) directly between W1+W3 (`first_*_early`) and `add_experts_direct`.
 #[cuda_module]
 pub mod down_tiles_16_1152_masked {
     use super::*;
 
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 3)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        codes.len() == 2 * scales.len(), w.len() == s.len(), cold_state.len() >= 16,
+        codes.len() == 2 * scales.len(), w.len() == s.len(),
     ))]
     pub fn down_tiles_16_1152_masked(
         codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], count: &[u32], w: &[&[u128]],
         s: &[&[u8]], o: &[&[u32]], mut pairs: DisjointSlice<u128>, width: u32,
-        counts: &[DeviceAtomicU32], cold_state: &[u32], run_cold: u32,
+        counts: &[DeviceAtomicU32], some_of: &[u32],
     ) {
         const BLOCKS_TP2: usize = 36;
         const ROW_TP2: usize = 2 * BLOCKS_TP2;
@@ -721,137 +725,152 @@ pub mod down_tiles_16_1152_masked {
         static mut W_SCALES: SharedArray<u32, { 32 * 4 }> = SharedArray::UNINIT;
         static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
         let _ = launch;
-        if run_cold != 0 && cold_state[12] == 0 {
+        wait_for_kernel(true);
+        let experts = count[0] as i32;
+        if experts <= 0 {
+            start_next_kernel(true);
             return;
         }
         let width = width as usize;
         let parts = width / 128;
-        let tasks = (count[0] as i32).max(0) as usize * parts;
-        if tasks == 0 {
-            return;
-        }
+        let tasks = experts as usize * parts;
         let Place { thread, warp, lane, g, t } = Place::here();
         let (first, last) = (evict_first(), evict_last());
-        loop {
-            if thread == 0 {
-                unsafe { TASK[0] = counts[0].fetch_add(1, Relaxed) };
-            }
-            thread::sync_threads();
-            let task = unsafe { TASK[0] } as usize;
-            if task >= tasks {
-                break;
-            }
+        let (sr, sq) = (thread / 4, thread % 4);
+        let mut task = thread::blockIdx_x() as usize;
+        while task < tasks {
             let first_column = task % parts * 128;
-            let (from, count) = rows_of(starts, task / parts);
-            let expert = active[task / parts] as usize;
-            let is_cold = (cold_state[expert >> 5] >> (expert & 31)) & 1;
-            if is_cold != run_cold {
-                thread::sync_threads();
-                continue;
-            }
-            let (w_exp, s_exp, o_exp) = (w[expert], s[expert], array_of(o, expert));
-            let mut done = 0usize;
-            while done < count {
-                let some = (count - done).min(16);
-                let policy = if done + 16 >= count { first } else { last };
-                let mut at = thread;
-                while at < some * ROW_TP2 {
-                    let (row, k) = (at / ROW_TP2, at % ROW_TP2);
-                    unsafe { CODES[row * ROW_TP2 + (k ^ row % 8)] = codes[(from + done + row) * ROW_TP2 + k] };
-                    at += 128;
-                }
-                let mut at = some * ROW_TP2 + thread;
-                while at < 16 * ROW_TP2 {
-                    unsafe { CODES[at] = 0 };
-                    at += 128;
-                }
-                let mut at = thread;
-                while at < 16 * BLOCKS_TP2 {
-                    let (row, k) = (at / BLOCKS_TP2, at % BLOCKS_TP2);
-                    let its = if row < some { scales[(from + done + row) * BLOCKS_TP2 + k] } else { 127 };
-                    unsafe { SCALES[row * 40 + k] = its };
-                    at += 128;
-                }
-                thread::sync_threads();
+            let at = if some_of.len() > 0 { some_of[task / parts] as usize } else { task / parts };
+            let (from, row_count) = rows_of(starts, at);
+            if row_count > 0 {
+                let expert = active[at] as usize;
+                let (w_exp, s_exp, o_exp) = (w[expert], s[expert], array_of(o, expert));
+                let mut done = 0usize;
+                while done < row_count {
+                    let some = (row_count - done).min(16);
+                    let policy = if done + 16 >= row_count { first } else { last };
+                    let mut idx_c = thread;
+                    while idx_c < some * ROW_TP2 {
+                        let (row, k) = (idx_c / ROW_TP2, idx_c % ROW_TP2);
+                        unsafe { CODES[row * ROW_TP2 + (k ^ row % 8)] = codes[(from + done + row) * ROW_TP2 + k] };
+                        idx_c += 128;
+                    }
+                    let mut idx_c = some * ROW_TP2 + thread;
+                    while idx_c < 16 * ROW_TP2 {
+                        unsafe { CODES[idx_c] = 0 };
+                        idx_c += 128;
+                    }
+                    let mut idx_c = thread;
+                    while idx_c < 16 * BLOCKS_TP2 {
+                        let (row, k) = (idx_c / BLOCKS_TP2, idx_c % BLOCKS_TP2);
+                        let its = if row < some { scales[(from + done + row) * BLOCKS_TP2 + k] } else { 127 };
+                        unsafe { SCALES[row * 40 + k] = its };
+                        idx_c += 128;
+                    }
+                    thread::sync_threads();
 
-                let mut part = 0usize;
-                while part < 4 {
-                    let base_col = first_column + part * 32;
-                    let mut sums = [0.0f32; 4];
-                    let mut k0 = 0usize;
-                    while k0 < BLOCKS_TP2 {
-                        let k_len = (BLOCKS_TP2 - k0).min(16);
+                    let mut part = 0usize;
+                    while part < 4 {
+                        let base_col = first_column + part * 32;
+                        let mut sums = [0.0f32; 4];
+                        // Prefetch k0 = 0 weights + scales into registers before the pipelined K loop.
                         let mut held = [[0u32; 4]; 4];
                         each!(I in [0 1 2 3] {
                             let idx = I * 128 + thread;
                             let (r, ki) = (idx / 16, idx % 16);
-                            if ki < k_len {
-                                held[I] = load_16(&w_exp[(base_col + r) * BLOCKS_TP2 + k0 + ki], policy);
-                            }
+                            held[I] = load_16_past_l1(&w_exp[(base_col + r) * BLOCKS_TP2 + ki], policy);
                         });
-                        let (sr, sq) = (thread / 4, thread % 4);
-                        let sk = k0 + sq * 4;
-                        let sc = if sk < BLOCKS_TP2 {
-                            four_scales(s_exp, o_exp, base_col + sr, sk, BLOCKS_TP2)
-                        } else {
-                            0x7F7F_7F7F
-                        };
-                        unsafe { W_SCALES[sr * 4 + sq] = sc };
-                        each!(I in [0 1 2 3] {
-                            let idx = I * 128 + thread;
-                            let (r, ki) = (idx / 16, idx % 16);
-                            if ki < k_len {
-                                unsafe { W[r * 17 + ki] = whole(held[I]) };
-                            }
-                        });
-                        thread::sync_threads();
+                        let mut held_sc = four_scales(s_exp, o_exp, base_col + sr, sq * 4, BLOCKS_TP2);
+                        let mut k0 = 0usize;
+                        while k0 < BLOCKS_TP2 {
+                            let k_len = (BLOCKS_TP2 - k0).min(16);
+                            each!(I in [0 1 2 3] {
+                                let idx = I * 128 + thread;
+                                let (r, ki) = (idx / 16, idx % 16);
+                                if ki < k_len {
+                                    unsafe { W[r * 17 + ki] = whole(held[I]) };
+                                }
+                            });
+                            unsafe { W_SCALES[sr * 4 + sq] = held_sc };
+                            thread::sync_threads();
 
-                        let row = warp * 8 + g;
-                        let mut of_w = [0u32; 4];
-                        each!(Q in [0 1 2 3] {
-                            of_w[Q] = unsafe { W_SCALES[row * 4 + Q] };
-                        });
-                        let mut ki = 0usize;
-                        while ki < k_len {
-                            let k = k0 + ki;
-                            let its = unsafe { eight(&raw const W[row * 17 + ki] as *const u32, t) };
-                            let scale = of_block4(of_w, ki);
-                            let r = lane % 16;
-                            let at = r * ROW_TP2 + ((k * 2 + lane / 16) ^ r % 8);
-                            let r_sc = if t % 2 == 1 { g + 8 } else { g };
-                            unsafe {
-                                let x = ldmatrix_x4(&raw const CODES[at] as *const u32);
-                                let of_x = SCALES[r_sc * 40 + k] as u32;
-                                sums = mma_mixed(sums, x, its, [of_x, scale], 0);
+                            // Software-pipeline k0 + 16 global loads into registers while Tensor Cores run k0!
+                            let k0_next = k0 + 16;
+                            let mut next_w = [[0u32; 4]; 4];
+                            let mut next_sc = 0x7F7F_7F7Fu32;
+                            if k0_next < BLOCKS_TP2 {
+                                let next_len = (BLOCKS_TP2 - k0_next).min(16);
+                                each!(I in [0 1 2 3] {
+                                    let idx = I * 128 + thread;
+                                    let (r, ki) = (idx / 16, idx % 16);
+                                    if ki < next_len {
+                                        next_w[I] = load_16_past_l1(
+                                            &w_exp[(base_col + r) * BLOCKS_TP2 + k0_next + ki],
+                                            policy,
+                                        );
+                                    }
+                                });
+                                let sk_next = k0_next + sq * 4;
+                                if sk_next < BLOCKS_TP2 {
+                                    next_sc = four_scales(s_exp, o_exp, base_col + sr, sk_next, BLOCKS_TP2);
+                                }
                             }
-                            ki += 1;
+
+                            let row = warp * 8 + g;
+                            let mut of_w = [0u32; 4];
+                            each!(Q in [0 1 2 3] {
+                                of_w[Q] = unsafe { W_SCALES[row * 4 + Q] };
+                            });
+                            let mut ki = 0usize;
+                            while ki < k_len {
+                                let k = k0 + ki;
+                                let its = unsafe { eight(&raw const W[row * 17 + ki] as *const u32, t) };
+                                let scale = of_block4(of_w, ki);
+                                let r = lane % 16;
+                                let at = r * ROW_TP2 + ((k * 2 + lane / 16) ^ r % 8);
+                                let r_sc = if t % 2 == 1 { g + 8 } else { g };
+                                unsafe {
+                                    let x = ldmatrix_x4(&raw const CODES[at] as *const u32);
+                                    let of_x = SCALES[r_sc * 40 + k] as u32;
+                                    sums = mma_mixed(sums, x, its, [of_x, scale], 0);
+                                }
+                                ki += 1;
+                            }
+                            held = next_w;
+                            held_sc = next_sc;
+                            thread::sync_threads();
+                            k0 = k0_next;
+                        }
+
+                        let results = unsafe { &raw mut W[0] };
+                        let to = g * 32 + warp * 8 + t * 2;
+                        unsafe {
+                            let results = results as *mut f32;
+                            *results.add(to) = sums[0];
+                            *results.add(to + 1) = sums[1];
+                            *results.add(to + 256) = sums[2];
+                            *results.add(to + 257) = sums[3];
                         }
                         thread::sync_threads();
-                        k0 += 16;
+                        let row = thread / 8;
+                        if row < some {
+                            let to = (from + done + row) * (width / 4) + base_col / 4;
+                            put!(pairs, to + thread % 8, *results.add(thread));
+                        }
+                        thread::sync_threads();
+                        part += 1;
                     }
-
-                    let results = unsafe { &raw mut W[0] };
-                    let to = g * 32 + warp * 8 + t * 2;
-                    unsafe {
-                        let results = results as *mut f32;
-                        *results.add(to) = sums[0];
-                        *results.add(to + 1) = sums[1];
-                        *results.add(to + 256) = sums[2];
-                        *results.add(to + 257) = sums[3];
-                    }
-                    thread::sync_threads();
-                    let row = thread / 8;
-                    if row < some {
-                        let to = (from + done + row) * (width / 4) + base_col / 4;
-                        put!(pairs, to + thread % 8, *results.add(thread));
-                    }
-                    thread::sync_threads();
-                    part += 1;
+                    done += 16;
                 }
-                done += 16;
             }
             thread::sync_threads();
+            if thread == 0 {
+                unsafe { TASK[0] = thread::gridDim_x() + counts[0].fetch_add(1, Relaxed) };
+            }
+            thread::sync_threads();
+            task = unsafe { TASK[0] } as usize;
         }
+        start_next_kernel(true);
     }
 }
 
