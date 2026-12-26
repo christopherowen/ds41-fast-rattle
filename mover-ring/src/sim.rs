@@ -1656,5 +1656,19 @@ mod tests {
                 assert_eq!(covered, each, "w={w} m={m} r={r} Engram SP coverage mismatch");
             }
         }
+
+        // 5. Verify zero-extra-VRAM `rows.next` (`d_h4_b`) arena layout for in-place `p21b` Full-SP
+        //    (`attended` + `made` + `split_weights`) and 3-stage TMA `sum_kept` (`6.0 MiB` scratch).
+        const SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
+        const SUM_KEPT_BYTES: usize = 48 * 16_384 * 8;
+        const SHARED_JOINED: usize = 32_768;
+        for (w, m) in [(2usize, 1024usize), (2, 16_384), (3, 1536), (4, 2048), (4, 16_384)] {
+            let most = (m + 3).next_multiple_of(4);
+            let next_len = (most + 8) * 4 * HIDDEN;
+            let own_elems = (m / w) * HIDDEN;
+            assert!(2 * own_elems + SPLIT_U16 <= next_len, "w={w} m={m} rows.next arena overflow");
+            assert!((own_elems * 2).is_multiple_of(16), "attended/made/split 16B alignment");
+            assert!(SUM_KEPT_BYTES <= most * SHARED_JOINED, "w={w} m={m} sum_kept scratch exceeds SHARED_JOINED");
+        }
     }
 }

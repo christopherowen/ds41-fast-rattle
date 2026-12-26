@@ -85,9 +85,10 @@ enum SpOut {
     Attended,
     /// Hybrid SP bridge: BF16 slice -> `ring.gather` -> FP32 widen all `m` rows into `rows.output`.
     GatherOutput,
-    /// Full-SP (`DS41_TP2_FULL_SP_PREFILL=1`): BF16 local slice -> FP32 widen ONLY this rank's
-    /// `own.kept.len()` rows into `rows.output[..kept * HIDDEN]` (zero post-`wo_b` `ring.gather`!).
-    LocalOutput,
+    /// Full-SP (`DS41_TP2_FULL_SP_PREFILL=1`): BF16 local slice via 3-stage warp-specialized TMA
+    /// `tiles::sum_kept` directly into `rows.next[..kept * HIDDEN]` (`u16`), with ZERO post-`wo_b`
+    /// `ring.gather` and ZERO `bf16_to_floats` widen!
+    LocalNextBf16,
 }
 
 impl Attention {
@@ -130,10 +131,10 @@ impl Attention {
         self.all_heads_inner(on, sp_half, &own, layer, slots, pass, rows, SpOut::GatherOutput)
     }
 
-    /// True full-SP (`Form::Blocks`) attention for `PagedPrefill`: keeps `wo_b` strictly local to this
-    /// rank's `own.kept` slice (`rows.output[..own.kept.len() * HIDDEN]`), skipping the `167.8 MiB`
-    /// post-`wo_b` BF16 `ring.gather` and halving `bf16_to_floats` traffic.
-    pub fn run_sp_local<E>(
+    /// True full-SP (`Form::Blocks`) attention for `PagedPrefill`: writes this rank's `own.kept`
+    /// BF16 `wo_b` output directly into `rows.next[..own.kept.len() * HIDDEN]` via 3-stage
+    /// warp-specialized TMA `tiles::sum_kept` (zero post-`wo_b` `ring.gather`, zero `bf16_to_floats`!).
+    pub fn run_sp_local_bf16<E>(
         &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
         let sp_half = Halves { form: Form::Blocks, ..half };
@@ -141,12 +142,12 @@ impl Attention {
         let m = sp_half.rows();
         check!(
             sp_half.from == 0 && sp_half.first == 0 && self.can_run_sp_to_output(own.ranks, m, rows),
-            "run_sp_local preconditions violated for world={} m={m}",
+            "run_sp_local_bf16 preconditions violated for world={} m={m}",
             own.ranks
         );
         let layer = &weights.layers[sp_half.layer];
         self.project_and_norm_shared(on, &own, layer, rows)?;
-        self.all_heads_inner(on, sp_half, &own, layer, slots, pass, rows, SpOut::LocalOutput)
+        self.all_heads_inner(on, sp_half, &own, layer, slots, pass, rows, SpOut::LocalNextBf16)
     }
 
     /// From this rank's rows in `rows.codes` and `rows.input` to those in `rows.attended`.
@@ -289,7 +290,7 @@ impl Attention {
         keep_coded_window(on, half, keys, slots, pass, rows)?;
         match out {
             SpOut::GatherOutput => back_all_to_output(on, &layer.attention, own, m, rows),
-            SpOut::LocalOutput => back_all_local_output(on, &layer.attention, own, rows),
+            SpOut::LocalNextBf16 => back_all_local_next_bf16(on, &layer.attention, own, rows),
             SpOut::Attended => back_all(on, &layer.attention, kept, rows),
         }
     }
@@ -737,13 +738,14 @@ fn back_all_to_output(
     Ok(())
 }
 
-/// True full-SP `back_all`: writes ONLY this rank's `own.kept.len()` BF16 rows via TMA `tiles::sum`
-/// into `rows.shared[0..]` and widens them directly into `rows.output[..kept * HIDDEN]` (`f32`),
-/// with ZERO post-`wo_b` `ring.gather`!
-fn back_all_local_output(
+/// True full-SP `back_all`: writes ONLY this rank's `own.kept.len()` BF16 rows directly into
+/// `rows.next[..kept * HIDDEN]` via 3-stage warp-specialized TMA `tiles::sum_kept` (48 persistent CTAs,
+/// dedicated TMA producer warp, `evict_last` L2 weight pinning), with ZERO post-`wo_b` `ring.gather`
+/// and ZERO `bf16_to_floats` widen!
+fn back_all_local_next_bf16(
     on: On<'_>, weights: &weights::Attention, own: &Own, rows: &mut Rows,
 ) -> Result<()> {
-    let On { kernels, stream, .. } = on;
+    let On { stream, .. } = on;
     let kept = own.kept.len();
     let start = rows.scale.len() * SHARED_JOINED;
     let (codes, scales) = (start..start + kept * JOINED, start + kept * JOINED..start + kept * (JOINED + JOINED / SCALED));
@@ -754,22 +756,16 @@ fn back_all_local_output(
         back::join(on, x, x_scales, &weights.join, 0..GROUPS, to, to_scales)?;
     }
     let elems = kept * HIDDEN;
-    let local_bytes = elems * size_of::<u16>();
-    check!(local_bytes <= start, "local SP output {local_bytes} overlaps join codes at {start}");
-    check!(kept >= MAPPED, "back_all_local_output requires kept ({kept}) >= MAPPED ({MAPPED})");
-    {
-        let ([x, x_scales], [to]) = stream.parts(&mut rows.shared, [codes, scales], [0..local_bytes])?;
-        tiles::sum(on, &Matrix::rows(x, x_scales, JOINED)?, &weights.out, to.of()?)?;
+    check!(kept >= MAPPED, "back_all_local_next_bf16 requires kept ({kept}) >= MAPPED ({MAPPED})");
+    let to = stream.write(&mut rows.next, ..elems)?;
+    if tiles::SUM_KEPT_SCRATCH_BYTES <= start {
+        let ([x, x_scales], [kept_buf]) =
+            stream.parts(&mut rows.shared, [codes, scales], [0..tiles::SUM_KEPT_SCRATCH_BYTES])?;
+        tiles::sum_kept(on, &Matrix::rows(x, x_scales, JOINED)?, &weights.out, to, kept_buf.of()?)
+    } else {
+        let (x, x_scales) = (stream.read(&rows.shared, codes)?, stream.read(&rows.shared, scales)?);
+        tiles::sum(on, &Matrix::rows(x, x_scales, JOINED)?, &weights.out, to)
     }
-    let program = &kernels.ring.link;
-    let blocks = elems.div_ceil(4 * 256).min(256).max(1);
-    program.bf16_to_floats(
-        stream,
-        &*kernels.one(blocks, 256, |shape| program.prepare_bf16_to_floats(shape))?,
-        &*stream.read(&rows.shared, 0..local_bytes)?.of()?,
-        &mut *stream.write(&mut rows.output, ..elems)?,
-    )?;
-    Ok(())
 }
 
 /// From the outputs of all heads to the row. The sums of the second product wait where the queries were.
