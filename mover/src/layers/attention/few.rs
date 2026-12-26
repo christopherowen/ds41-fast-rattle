@@ -922,42 +922,81 @@ impl Layer {
             )?;
             return Ok(());
         }
-        // v0.19.0 launch_wo_b_p12: two warps produce 16 columns directly in the next ring slot.
-        // Unlike the packed path, sent_8_early takes K, offsets and input strides in groups of 32.
-        if world_size == 2 && m <= 8 && tp2_raw_wob_enabled() {
+        // Resident FP8 wo_b directly into the next ring slot for TP2 decode (`m <= 8`).
+        // `DS41_TP2_RAW_WOB=1|wide` uses `sent_8_wide_early` (128T, 32 cols/CTA, evict_first + ldmatrix_x2);
+        // `DS41_TP2_RAW_WOB=plain` keeps the 64T `sent_8_early` fallback. Default is OFF.
+        let raw_wob = tp2_raw_wob_mode();
+        if world_size == 2 && m <= 8 && raw_wob != Tp2RawWob::Off {
             let way = ring.way_for(m * HIDDEN, true)?;
             let memory = ring.memory()?;
-            let program = &kernels.streams.sent_8_early;
             let k = (part / SCALED) as u32;
-            program.sent_8_early(
-                stream,
-                &*kernels.two([HIDDEN / 16, 1], [64, 1], |shape| program.prepare_sent_8_early(shape))?,
-                &*x.of()?,
-                &*x_scale,
-                &*stream.read(&own.out.weight, ..)?.of()?,
-                &*stream.read(&own.out.scale, ..)?,
-                &*memory.control()?,
-                &*memory.state()?,
-                &*memory.waves()?,
-                &*memory.slab()?,
-                way.op,
-                way.flags,
-                1,
-                0,
-                0,
-                m as u32,
-                n,
-                k,
-                0,
-                (shard.out_col_start / SCALED) as u32,
-                (shard.out_columns / SCALED) as u32,
-                k,
-                0,
-                n,
-                0,
-                0,
-                1,
-            )?;
+            let w_col = (shard.out_col_start / SCALED) as u32;
+            let w_cols = (shard.out_columns / SCALED) as u32;
+            if tp2_raw_wob_uses_wide(raw_wob, part, shard.out_col_start, shard.out_columns) {
+                let program = &kernels.streams.sent_8_wide_early;
+                let blocks = tp2_raw_wob_grid(true);
+                program.sent_8_wide_early(
+                    stream,
+                    &*kernels.two(blocks, [128, 1], |shape| program.prepare_sent_8_wide_early(shape))?,
+                    &*x.of()?,
+                    &*x_scale.of()?,
+                    &*stream.read(&own.out.weight, ..)?.of()?,
+                    &*stream.read(&own.out.scale, ..)?.of()?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    way.op,
+                    way.flags,
+                    1,
+                    0,
+                    0,
+                    m as u32,
+                    n,
+                    k,
+                    0,
+                    w_col,
+                    w_cols,
+                    k,
+                    0,
+                    n,
+                    0,
+                    0,
+                    1,
+                )?;
+            } else {
+                let program = &kernels.streams.sent_8_early;
+                let blocks = tp2_raw_wob_grid(false);
+                program.sent_8_early(
+                    stream,
+                    &*kernels.two(blocks, [64, 1], |shape| program.prepare_sent_8_early(shape))?,
+                    &*x.of()?,
+                    &*x_scale,
+                    &*stream.read(&own.out.weight, ..)?.of()?,
+                    &*stream.read(&own.out.scale, ..)?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    way.op,
+                    way.flags,
+                    1,
+                    0,
+                    0,
+                    m as u32,
+                    n,
+                    k,
+                    0,
+                    w_col,
+                    w_cols,
+                    k,
+                    0,
+                    n,
+                    0,
+                    0,
+                    1,
+                )?;
+            }
             return Ok(());
         }
         let Self { out: Packed { panels, extra, starts, scales, frequent, most }, .. } = self;
@@ -1059,10 +1098,42 @@ impl Layer {
 /// Up to so many rows, the kernels have packed weights.
 const TIGHT: usize = 48;
 
+/// Mode for the resident FP8 `wo_b` override (`DS41_TP2_RAW_WOB`, default OFF).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tp2RawWob {
+    Off,
+    Plain,
+    Wide,
+}
+
+fn parse_tp2_raw_wob(value: Option<&str>) -> Tp2RawWob {
+    match value.map(str::trim) {
+        Some("1" | "wide" | "WIDE") => Tp2RawWob::Wide,
+        Some("plain" | "PLAIN") => Tp2RawWob::Plain,
+        _ => Tp2RawWob::Off,
+    }
+}
+
 /// Compare the resident FP8 projection with packed Z2b for TP2 decode up to eight rows.
-fn tp2_raw_wob_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("DS41_TP2_RAW_WOB").as_deref() == Ok("1"))
+fn tp2_raw_wob_mode() -> Tp2RawWob {
+    static MODE: std::sync::OnceLock<Tp2RawWob> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| parse_tp2_raw_wob(std::env::var("DS41_TP2_RAW_WOB").ok().as_deref()))
+}
+
+/// Whether `sent_8_wide_early` can be dispatched (requires 8-group / 256-element alignment for `u64` scale loads).
+fn tp2_raw_wob_uses_wide(mode: Tp2RawWob, part: usize, out_col_start: usize, out_columns: usize) -> bool {
+    const ALIGN: usize = 8 * SCALED;
+    mode == Tp2RawWob::Wide
+        && HIDDEN % 32 == 0
+        && part > 0
+        && part % ALIGN == 0
+        && out_col_start % ALIGN == 0
+        && out_columns % ALIGN == 0
+}
+
+/// 2D block grid for `sent_8_wide_early` (`32` cols/CTA) vs `sent_8_early` (`16` cols/CTA).
+fn tp2_raw_wob_grid(wide: bool) -> [usize; 2] {
+    [HIDDEN / if wide { 32 } else { 16 }, 1]
 }
 
 /// Enable PDL-chained local `project_queries_*_wide_early` + fused `norm_projections_early` on TP1–TP3
@@ -1107,4 +1178,32 @@ fn attn_wob_l2pf_enabled() -> bool {
             Some("0" | "false" | "FALSE" | "no" | "NO")
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tp2_raw_wob_env_parsing_and_grid_math() {
+        assert_eq!(parse_tp2_raw_wob(None), Tp2RawWob::Off);
+        assert_eq!(parse_tp2_raw_wob(Some("")), Tp2RawWob::Off);
+        assert_eq!(parse_tp2_raw_wob(Some("0")), Tp2RawWob::Off);
+        assert_eq!(parse_tp2_raw_wob(Some("1")), Tp2RawWob::Wide);
+        assert_eq!(parse_tp2_raw_wob(Some("wide")), Tp2RawWob::Wide);
+        assert_eq!(parse_tp2_raw_wob(Some(" WIDE ")), Tp2RawWob::Wide);
+        assert_eq!(parse_tp2_raw_wob(Some("plain")), Tp2RawWob::Plain);
+        assert_eq!(parse_tp2_raw_wob(Some("PLAIN")), Tp2RawWob::Plain);
+
+        // TP2 wo_b geometry: part=4096, out_col_start in {0, 4096}, out_columns=8192, HIDDEN=5120.
+        assert!(tp2_raw_wob_uses_wide(Tp2RawWob::Wide, 4096, 0, 8192));
+        assert!(tp2_raw_wob_uses_wide(Tp2RawWob::Wide, 4096, 4096, 8192));
+        assert!(!tp2_raw_wob_uses_wide(Tp2RawWob::Plain, 4096, 0, 8192));
+        assert!(!tp2_raw_wob_uses_wide(Tp2RawWob::Off, 4096, 0, 8192));
+        assert!(!tp2_raw_wob_uses_wide(Tp2RawWob::Wide, 128, 0, 8192));
+        assert!(!tp2_raw_wob_uses_wide(Tp2RawWob::Wide, 4096, 128, 8192));
+
+        assert_eq!(tp2_raw_wob_grid(true), [160, 1]);
+        assert_eq!(tp2_raw_wob_grid(false), [320, 1]);
+    }
 }

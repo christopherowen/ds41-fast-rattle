@@ -917,14 +917,15 @@ kernels!(floats: floats_64_by_8, 256 / 4, 4, 8, 64, plain_8);
 /// otherwise in four waves. The last block tells the CPU.
 macro_rules! sent {
     (
-        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt,
-        $multiply:ident
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt,
+        $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
     ) => {
         linear!(
             [
                 /// Writes the sums in f32 for the ring.
                 $($how)*
-            ] $early, $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
+            ] $early, $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
+            $load $loads $scale $x_len $w_len, $multiply,
             [control: &[Control], state: &[State], waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, whole: u32,
                 by_rank: u32, rows_first: u32],
             rows_first,
@@ -945,10 +946,11 @@ macro_rules! sent {
         );
     };
 }
-kernels!(sent: sent_8 / sent_8_early, 64 / 3, 1, 16, 8, plain_16);
-kernels!(sent: sent_16 / sent_16_early, 64 / 2, 1, 16, 16, plain_16);
-kernels!(sent: sent_32, 128 / 2, 2, 16, 32, plain_16);
-kernels!(sent: sent_64, 256 / 4, 4, 8, 64, plain_8);
+kernels!(sent: sent_8 / sent_8_early, 64 / 3, 1 x 2, 16 in 2, 8, plain 1 u8 2 64, plain_16);
+kernels!(sent: sent_8_wide / sent_8_wide_early, 128 / 4, 1 x 4, 8 in 2, 8, wide 2 u64 16 512, short_8);
+kernels!(sent: sent_16 / sent_16_early, 64 / 2, 1 x 2, 16 in 2, 16, plain 1 u8 2 64, plain_16);
+kernels!(sent: sent_32, 128 / 2, 2 x 2, 16 in 2, 32, plain 1 u8 2 64, plain_16);
+kernels!(sent: sent_64, 256 / 4, 4 x 2, 8 in 2, 64, plain 1 u8 2 64, plain_8);
 
 /// The kernels that turn the last 64 of each head's `head` columns by the row's position, and write bf16. `speeds` has
 /// 32 angles for one position.

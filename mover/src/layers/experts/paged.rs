@@ -4915,7 +4915,35 @@ impl Experts<Paged> {
                 )?;
             }};
         }
-        if self.few.world_size == 2
+        if tp2_beside_1152_applies(
+            self.few.world_size,
+            inner,
+            count,
+            router_only,
+            tp2_beside_1152_enabled(),
+        ) {
+            let prog = &kernels.moe.score_and_gate_1152_early;
+            prog.score_and_gate_1152_early(
+                stream,
+                &*kernels.one(tp2_beside_1152_grid(), 128, |s| {
+                    prog.prepare_score_and_gate_1152_early(s)
+                })?,
+                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?,
+                &*stream.read(&weights.shared.w1.weight, ..)?.of()?,
+                &*stream.read(&weights.shared.w1.scale, ..)?,
+                &*stream.read(&weights.shared.w3.weight, ..)?.of()?,
+                &*stream.read(&weights.shared.w3.scale, ..)?,
+                &mut *stream.write(shared_sums, ..2 * count * inner)?,
+                &*stream.write(shared_arrived, ..inner / SCALED)?.shared()?,
+                &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?,
+                &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
+                &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
+                &*stream.read(&weights.gate, ..)?.of()?,
+                &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?,
+                count as u32,
+            )?;
+        } else if self.few.world_size == 2
             && self.few.inner == 1152
             && (1..=8).contains(&count)
             && *SHARED_8.get_or_init(|| std::env::var("DS41_TP2_SHARED_8").as_deref() == Ok("1"))
@@ -6954,6 +6982,35 @@ impl Experts<Paged> {
     }
 }
 
+/// TP2 shared-expert intermediate width per rank (`2304 / 2 = 1152`).
+const TP2_SHARED_INNER: usize = 1152;
+
+fn parse_tp2_beside_1152(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1"))
+}
+
+/// Enable TP2 `score_and_gate_1152_early` (32B reg-pipelined `router_shared_ldg256` port, 336 CTAs)
+/// for decode steps up to 8 rows (`DS41_TP2_BESIDE_1152=1`, default OFF).
+fn tp2_beside_1152_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| parse_tp2_beside_1152(std::env::var("DS41_TP2_BESIDE_1152").ok().as_deref()))
+}
+
+/// 1D block grid for `score_and_gate_1152_early`: 48 router CTAs + 144 W1 CTAs + 144 W3 CTAs = 336.
+fn tp2_beside_1152_grid() -> usize {
+    EXPERTS / 8 + 2 * (TP2_SHARED_INNER / 8)
+}
+
+fn tp2_beside_1152_applies(
+    world_size: u8,
+    inner: usize,
+    count: usize,
+    router_only: bool,
+    enabled: bool,
+) -> bool {
+    enabled && !router_only && world_size == 2 && inner == TP2_SHARED_INNER && (1..=8).contains(&count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7253,5 +7310,31 @@ mod tests {
                 assert!(first < active_counts[nth].1);
             }
         }
+    }
+
+    #[test]
+    fn tp2_beside_1152_flag_guard_and_grid_math() {
+        assert!(!parse_tp2_beside_1152(None));
+        assert!(!parse_tp2_beside_1152(Some("")));
+        assert!(!parse_tp2_beside_1152(Some("0")));
+        assert!(!parse_tp2_beside_1152(Some("true")));
+        assert!(parse_tp2_beside_1152(Some("1")));
+        assert!(parse_tp2_beside_1152(Some(" 1 ")));
+
+        assert_eq!(tp2_beside_1152_grid(), 336);
+        assert_eq!(tp2_beside_1152_grid(), (TP2_SHARED_INNER + 192) / 4);
+
+        // Eligible: TP2, inner=1152, 1..=8 rows, non-router-only, enabled.
+        for count in 1..=8 {
+            assert!(tp2_beside_1152_applies(2, 1152, count, false, true));
+        }
+        // Ineligible: disabled, router_only, TP4 (world_size=4 / inner=576), count=0 or >8.
+        assert!(!tp2_beside_1152_applies(2, 1152, 6, false, false));
+        assert!(!tp2_beside_1152_applies(2, 1152, 6, true, true));
+        assert!(!tp2_beside_1152_applies(2, 0, 6, true, true));
+        assert!(!tp2_beside_1152_applies(4, 576, 6, false, true));
+        assert!(!tp2_beside_1152_applies(2, 576, 6, false, true));
+        assert!(!tp2_beside_1152_applies(2, 1152, 0, false, true));
+        assert!(!tp2_beside_1152_applies(2, 1152, 9, false, true));
     }
 }

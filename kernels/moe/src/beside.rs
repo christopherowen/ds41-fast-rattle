@@ -14,11 +14,10 @@ use ds41_common::{Grid, HIDDEN, inverse, put};
 
 /// The largest scale of 1, for rows that aren't there.
 const ONE: u8 = 127;
-/// The columns that the shared expert's layers have on a rank.
+/// The columns that the shared expert's layers have on a TP4 rank.
 const INNER: usize = 576;
-/// 8 columns make a block: 48 of the router, then 72 for each of the two layers.
+/// 8 columns make a block: 48 of the router, then `inner / 8` for each of the two layers.
 const ROUTER: usize = EXPERTS / 8;
-const LAYER: usize = INNER / 8;
 
 /// Notes that a block has finished its part of `all`. The last one gets true, and resets the counter.
 #[inline(always)]
@@ -102,17 +101,17 @@ macro_rules! tile {
 /// Makes the codes of 32 columns of the shared expert's gated unit, with a warp for each row. `gate_up` has the gate of
 /// `m` rows and then what it gates, and another block wrote it.
 #[inline(always)]
-pub fn write_gated(
+pub fn write_gated_inner<const WIDTH: usize>(
     gate_up: &mut DisjointSlice<f32>, codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>, m: usize,
     group: usize, thread: usize,
 ) {
     let lane = thread % 32;
     let mut row = thread / 32;
     while row < m {
-        let at = row * INNER + group * 32 + lane;
-        assert!(m * INNER + at < gate_up.len());
+        let at = row * WIDTH + group * 32 + lane;
+        assert!(m * WIDTH + at < gate_up.len());
         let gate = load_past_l1(unsafe { gate_up.get_unchecked_mut(at) });
-        let up = load_past_l1(unsafe { gate_up.get_unchecked_mut(m * INNER + at) });
+        let up = load_past_l1(unsafe { gate_up.get_unchecked_mut(m * WIDTH + at) });
         let value = gated_unit(gate, up);
         let scale = scale_for(most_of_warp(value.abs()));
         put!(codes, at, code(value * inverse(scale)) as u8);
@@ -123,11 +122,20 @@ pub fn write_gated(
     }
 }
 
+/// Same as `write_gated_inner`, for the TP4 shared-expert width (`INNER = 576`).
+#[inline(always)]
+pub fn write_gated(
+    gate_up: &mut DisjointSlice<f32>, codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>, m: usize,
+    group: usize, thread: usize,
+) {
+    write_gated_inner::<INNER>(gate_up, codes, scales, m, group, thread);
+}
+
 /// `router_shared_ldg256` (ds41_decode_moe_opt.cuh:2313): the router's scores for up to eight rows, and the first
 /// two layers of the shared expert, whose product under the gate becomes e4m3 codes with a scale for 32 of them.
 /// `gate_up` has the two layers' results, one after another. Who completes 32 columns of both makes the codes.
 macro_rules! score_and_gate {
-    ($(#[$attribute:meta])* $name:ident, early $early:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, inner $inner:literal, blocks $blocks:literal) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -137,7 +145,7 @@ macro_rules! score_and_gate {
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(),
-                codes.len() == 32 * scales.len(), grid.x == 192,
+                codes.len() == 32 * scales.len(), grid.x == $blocks,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
@@ -151,6 +159,8 @@ macro_rules! score_and_gate {
                 static mut W_SCALE: SharedArray<u8, 32> = SharedArray::UNINIT;
                 static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
                 const EARLY: bool = $early;
+                const WIDTH: usize = $inner;
+                const LAYER: usize = WIDTH / 8;
                 let _ = launch;
                 let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
                 let m = m as usize;
@@ -172,7 +182,7 @@ macro_rules! score_and_gate {
                         tile!(codes, 10, x, w, column * (HIDDEN / 16), (x_scale, s, group * (HIDDEN / 32)), m, thread,
                             EARLY);
                     if row < m {
-                        let to = (if up { m } else { 0 } + row) * INNER + column + pair;
+                        let to = (if up { m } else { 0 } + row) * WIDTH + column + pair;
                         put!(gate_up, to, a);
                         put!(gate_up, to + 1, b);
                     }
@@ -182,7 +192,7 @@ macro_rules! score_and_gate {
                     }
                     thread::sync_threads();
                     if unsafe { LAST[0] } != 0 {
-                        write_gated(&mut gate_up, &mut codes, &mut scales, m, group, thread);
+                        write_gated_inner::<WIDTH>(&mut gate_up, &mut codes, &mut scales, m, group, thread);
                     }
                 }
                 start_next_kernel(EARLY);
@@ -190,7 +200,9 @@ macro_rules! score_and_gate {
         }
     };
 }
-twins!(score_and_gate!(score_and_gate | score_and_gate_early));
+twins!(score_and_gate!(score_and_gate | score_and_gate_early, inner 576, blocks 192));
+twins!(score_and_gate!(score_and_gate_1152 | score_and_gate_1152_early, inner 1152, blocks 336));
+const _: () = assert!(ROUTER + 2 * (576 / 8) == 192 && ROUTER + 2 * (1152 / 8) == 336);
 
 #[cuda_module]
 pub mod beside {
