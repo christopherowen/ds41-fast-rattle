@@ -350,6 +350,25 @@ impl PagedDecode {
 ///   so decode step 0 can immediately launch neural DSpark `K=1..5` + PLD `K=8` drafting!
 pub struct PagedPrefill;
 
+/// Only the collectives may include padding. Attention, Engram, routing, KV
+/// and the draft seed must see exactly the caller's original rows. Above
+/// 2048, Engram blocks already end on quarter boundaries on both ranks.
+fn unaligned_sp_wire(
+    enabled: bool, world: usize, count: usize, inline: Option<u32>, images: bool,
+) -> Option<usize> {
+    if !enabled || world != 2 || !(2049..=16_384).contains(&count) || count.is_multiple_of(4)
+        || images || !inline.is_some_and(|start| start.is_multiple_of(2))
+    {
+        return None;
+    }
+    Some(2 * plan::sp_stride_for_world(2, count))
+}
+
+fn unaligned_sp_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("DS41_TP2_UNALIGNED_SP").as_deref() == Ok("1"))
+}
+
 impl PagedPrefill {
     /// Plans even-balanced prompt chunks (`DS41_PREFILL_EVEN_ROWS = 10_240` on TP2/TP3/TP4).
     pub fn plan_chunks(
@@ -822,17 +841,29 @@ impl PagedPrefill {
         // stream writes (`-26.8 GiB` HBM/16K), ALL `bf16_to_floats` widens (`-10 GiB` HBM/16K),
         // ALL post-`wo_b` `ring.gather`s, and Round-2 MoE AllGathers (`-49.1%` wire)!
         const P21B_SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
+        let sp_stride = plan::sp_stride_for_world(world_size, rows_count);
+        let aligned = sp_stride * world_size == rows_count;
+        let padded = !aligned
+            && unaligned_sp_wire(unaligned_sp_enabled(), world_size, rows_count, pass.inline, pass.images().is_some())
+                .is_some_and(|wire| {
+                    wire <= rows.scale.len()
+                        && wire * HIDDEN <= rows.input.len().min(rows.output.len())
+                        && wire * 4 * HIDDEN <= rows.streams.len()
+                        && wire * 4 <= rows.weighed.len().min(rows.next_weighed.len()).min(rows.shares.len())
+                        && wire * 16 <= rows.crossed.len()
+                });
         let full_sp_chunk = full_sp_prefill_enabled()
             && world_size >= 2
-            && rows_count.is_multiple_of(world_size)
-            && plan::sp_stride_for_world(world_size, rows_count) == rows_count / world_size
+            && (aligned || padded)
             && attention.can_run_sp_to_output(world_size, rows_count, rows)
-            && 2 * (rows_count / world_size) * HIDDEN + P21B_SPLIT_U16 <= rows.next.len();
+            && 2 * sp_stride * HIDDEN + P21B_SPLIT_U16 <= rows.next.len();
+        let wire_rows = if full_sp_chunk { sp_stride * world_size } else { rows_count };
         // 2-half Ping-Pong on bottom 20 layers (`L0..L19`, `DS41_TP2_PINGPONG_PREFILL=1` default ON):
         // splits each chunk into Batch 0 (`0..half_m`) and Batch 1 (`half_m..rows_count`) and runs
         // `ring.gather(rows.input)` + `ring.sum_to_owners` on `on.side.comm` overlapped with `on.stream`'s
         // Attention, `p21b`, `quantize_rows`, and next-layer Batch 0 — ZERO extra VRAM, ZERO new cubins!
         let use_ping_pong = full_sp_chunk
+            && aligned
             && tp2_pingpong_prefill_enabled()
             && pass.inline.is_some()
             && pass.images().is_none()
@@ -850,7 +881,11 @@ impl PagedPrefill {
             } else {
                 (Form::Many, None)
             };
-            engram.begin(on, take(&mut slots.fours), engram_form, engram_first)?;
+            if full_sp_chunk && padded {
+                engram.begin_unaligned_tp2(on, take(&mut slots.fours))?;
+            } else {
+                engram.begin(on, take(&mut slots.fours), engram_form, engram_first)?;
+            }
             if early_engram {
                 if let Err(error) = resident.before_prefill(rows_count as u32, &halves, false) {
                     engram.end()?;
@@ -871,8 +906,8 @@ impl PagedPrefill {
         // Upper layers (`20..39`) can run `run_sp_to_output` both when un-trimmed (`sp_upper_ok`) AND
         // on TP2 CED-trimmed layers (`L20..L37`, `kept >= 256`) where `can_run_sp_ced_to_output` holds.
         let sp_upper_ok = halves.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
-        let sp_own_len = if full_sp_chunk { rows_count / world_size } else { 0 };
-        let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
+        let sp_own = plan::own_for_world(world_size, Form::Blocks, rank, 0, rows_count);
+        let sp_own_len = sp_own.len();
         let mut pp_open = false;
 
         for half in &halves {
@@ -1053,9 +1088,12 @@ impl PagedPrefill {
             }
             if use_full_sp {
                 let own_elems = sp_own_len * HIDDEN;
+                // Reserve a whole stride for the RS receive on both ranks.
+                // The p21b kernels consume only the live prefix on the last rank.
+                let stride_elems = sp_stride * HIDDEN;
                 let attended_range = 0..own_elems;
-                let made_range = own_elems..2 * own_elems;
-                let split_range = 2 * own_elems..2 * own_elems + P21B_SPLIT_U16;
+                let made_range = stride_elems..stride_elems + own_elems;
+                let split_range = 2 * stride_elems..2 * stride_elems + P21B_SPLIT_U16;
                 let attn_shares = 0..sp_own_len * 4;
                 let ffn_shares = sp_own_len * 4..2 * sp_own_len * 4;
                 let attn_crossed = 0..sp_own_len * 16;
@@ -1090,7 +1128,10 @@ impl PagedPrefill {
                     )?;
                     // Gather FFN `rows.input` across ranks (`83.9 MiB`/rank at 16K, `lag = 1` pipelined)
                     // and quantize all `count` rows identically from the gathered BF16 activations.
-                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..count * HIDDEN)?.of()?)?;
+                    if padded {
+                        on.stream.fill(&mut rows.input, count * HIDDEN..wire_rows * HIDDEN, 0)?;
+                    }
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..wire_rows * HIDDEN)?.of()?)?;
                     let program = &on.kernels.head.taps;
                     let numbers = count * HIDDEN;
                     program.quantize_rows(
@@ -1101,11 +1142,19 @@ impl PagedPrefill {
                         &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
                     )?;
                 }
-                if !resident.run_layer_sp(
-                    on, *half, pass.images(), rows, all_resident_hit, made_range.clone(), false,
-                )? {
-                    let sums = on.stream.read(&rows.output, ..count * HIDDEN)?;
-                    let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
+                let direct = if padded {
+                    // Direct W2 splits at count/2, which would move a real
+                    // token to the wrong rank even for an even count (4k+2).
+                    let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
+                    check!(sent.is_none(), "unexpected direct send for uneven full-SP prefill");
+                    on.stream.fill(&mut rows.output, count * HIDDEN..wire_rows * HIDDEN, 0)?;
+                    false
+                } else {
+                    resident.run_layer_sp(on, *half, pass.images(), rows, all_resident_hit, made_range.clone(), false)?
+                };
+                if !direct {
+                    let sums = on.stream.read(&rows.output, ..wire_rows * HIDDEN)?;
+                    let mut own_bf16 = on.stream.write(&mut rows.next, stride_elems..2 * stride_elems)?;
                     on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
                 }
                 if !half.goes_on {
@@ -1126,8 +1175,12 @@ impl PagedPrefill {
                 // gather replicated `streams` + `weighed` once at layer 19 exit (skipped on non-final
                 // chunks where `halves.len() == TRIMS` only needs `rows.input` for layer 20 compress!).
                 if number + 1 == TRIMS && halves.len() > TRIMS {
-                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?.of()?)?;
-                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.weighed, ..count * 4)?.of()?)?;
+                    if padded {
+                        on.stream.fill(&mut rows.streams, count * 4 * HIDDEN..wire_rows * 4 * HIDDEN, 0)?;
+                        on.stream.fill(&mut rows.weighed, count * 4..wire_rows * 4, 0)?;
+                    }
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.streams, ..wire_rows * 4 * HIDDEN)?.of()?)?;
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.weighed, ..wire_rows * 4)?.of()?)?;
                 }
                 rows.show(on, half, rank)?;
                 continue;
@@ -1230,7 +1283,10 @@ impl PagedPrefill {
                 // Non-final chunk (`halves.len() == TRIMS`): norm only this rank's `sp_own` rows and
                 // gather compact BF16 `rows.input` (`83.9 MiB`/rank) instead of `671 MiB` `rows.streams`!
                 states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
-                on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows_count * HIDDEN)?.of()?)?;
+                if padded {
+                    on.stream.fill(&mut rows.input, rows_count * HIDDEN..wire_rows * HIDDEN, 0)?;
+                }
+                on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..wire_rows * HIDDEN)?.of()?)?;
             } else {
                 states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
             }
@@ -1918,5 +1974,55 @@ mod tests {
         assert_eq!(chunks[0].len, 12_288);
         assert_eq!(chunks[1].len, 12_288);
         assert!(chunks[1].is_last);
+    }
+
+    #[test]
+    fn uneven_sp_is_opt_in_for_single_inline_text_only() {
+        assert_eq!(unaligned_sp_wire(true, 2, 8209, Some(0), false), Some(8212));
+        assert_eq!(unaligned_sp_wire(true, 2, 8211, Some(16384), false), Some(8212));
+        assert_eq!(unaligned_sp_wire(true, 2, 16382, Some(0), false), Some(16384));
+        assert_eq!(unaligned_sp_wire(false, 2, 8209, Some(0), false), None);
+        assert_eq!(unaligned_sp_wire(true, 2, 8209, None, false), None);
+        assert_eq!(unaligned_sp_wire(true, 2, 8209, Some(1), false), None);
+        assert_eq!(unaligned_sp_wire(true, 2, 8209, Some(0), true), None);
+        for world in [1, 3, 4] {
+            assert_eq!(unaligned_sp_wire(true, world, 8209, Some(0), false), None);
+        }
+        for count in [0, 17, 1025, 2047, 8192, 16384, 16385] {
+            assert_eq!(unaligned_sp_wire(true, 2, count, Some(0), false), None);
+        }
+    }
+
+    #[test]
+    fn uneven_sp_wire_is_contiguous_and_keeps_padding_out_of_p21b() {
+        for count in 2049..=16_384 {
+            let Some(wire) = unaligned_sp_wire(true, 2, count, Some(0), false) else {
+                assert_eq!(count % 4, 0);
+                continue;
+            };
+            let stride = wire / 2;
+            assert_eq!(wire, count.next_multiple_of(4));
+            let mut end = 0;
+            for rank in 0..2 {
+                let own = plan::own_for_world(2, Form::Blocks, rank, 0, count);
+                assert_eq!(own.start, end);
+                assert_eq!(own.start, rank * stride);
+                assert!(own.end <= (rank + 1) * stride);
+                assert!(own.start.is_multiple_of(2));
+                for width in [2 * HIDDEN, 4 * HIDDEN, 8 * HIDDEN, 16] {
+                    assert_eq!(own.start * width, rank * (wire * width / 2));
+                    assert!((stride * width).is_multiple_of(16));
+                    assert!(own.end * width <= count * width);
+                }
+                let attended = 0..own.len() * HIDDEN;
+                let receive = stride * HIDDEN..2 * stride * HIDDEN;
+                let made = receive.start..receive.start + own.len() * HIDDEN;
+                assert!(attended.end <= receive.start && made.end <= receive.end);
+                assert_eq!(receive.len() * 2, wire * HIDDEN);
+                assert_eq!(made.len(), attended.len());
+                end = own.end;
+            }
+            assert_eq!(end, count);
+        }
     }
 }

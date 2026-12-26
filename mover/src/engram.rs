@@ -37,6 +37,35 @@ pub const MADE: usize = 5 * HIDDEN;
 /// The most rows of a prompt whose keys and values the ranks share. `kShardEngramWkvMaxM`.
 const SHARED: usize = 128;
 
+fn tp2_sparse_blocks_match(count: usize) -> bool {
+    let first = mover_engram::rules::share_range(0..count as u32, 0, 2);
+    first.end as usize == plan::sp_stride_for_world(2, count)
+}
+
+#[test]
+fn tp2_store_covers_every_owned_token() {
+    assert!(!tp2_sparse_blocks_match(8209));
+    assert!(tp2_sparse_blocks_match(8211));
+    for count in 2049..=16_384 {
+        let sparse = tp2_sparse_blocks_match(count);
+        let pass = mover_engram::rules::Pass { tokens: count as u32, first: count as u32, whole: !sparse };
+        for rank in 0..2 {
+            let own = plan::own_for_world(2, Form::Blocks, rank, 0, count);
+            for token in [own.start, own.end - 1] {
+                assert!(pass.wants_for_world(rank as u32, token as u32, 2));
+                if sparse {
+                    assert_eq!(pass.asker_for_world(token as u32, 2), rank as u32);
+                }
+            }
+            // Existing Engram dedup and GEMM work on complete original blocks.
+            for block in fours::blocks(count) {
+                assert!(block.end <= own.start || block.start >= own.end
+                    || (block.start >= own.start && block.end <= own.end));
+            }
+        }
+    }
+}
+
 pub struct Engram {
     store: Rc<dyn Store>,
     rank: usize,
@@ -161,6 +190,22 @@ impl Engram {
     /// A pass begins. `fours` is what its rows look up, and `first` how many of them are in the first half of a long
     /// prompt. If the pass stops between two layers, this comes before its first piece only.
     pub fn begin(&mut self, on: On<'_>, fours: Vec<Four>, form: Form, first: Option<usize>) -> Result<()> {
+        self.begin_with_store(on, fours, form, first, form != Form::Many)
+    }
+
+    /// TP2 attention rounds its stride up to even for KV pairs. The store's sparse
+    /// exchange uses ceil(m/2) instead. Fetch the whole pass when those disagree,
+    /// otherwise rank 0 would use an unwritten row (e.g. token 4105 of 8209).
+    /// The GPU still processes only each rank's exact block, without dummy tokens.
+    pub(crate) fn begin_unaligned_tp2(&mut self, on: On<'_>, fours: Vec<Four>) -> Result<()> {
+        check!(self.world_size == 2, "uneven Engram blocks require TP2");
+        let sparse = tp2_sparse_blocks_match(fours.len());
+        self.begin_with_store(on, fours, Form::Blocks, None, sparse)
+    }
+
+    fn begin_with_store(
+        &mut self, on: On<'_>, fours: Vec<Four>, form: Form, first: Option<usize>, sparse: bool,
+    ) -> Result<()> {
         if form == Form::Few {
             self.store.ahead(&fours)?;
             self.few = fours;
@@ -169,7 +214,7 @@ impl Engram {
         let rows = fours.len();
         check!(self.many.is_none(), "a prompt begins, and the last one hasn't ended");
         check!(first.is_some() == (form == Form::Two), "a prompt of {rows} rows in two halves, or in one");
-        self.store.begin(&fours, first, form != Form::Many)?;
+        self.store.begin(&fours, first, sparse)?;
         let middle = first.unwrap_or(rows);
         check!(0 < middle && middle <= rows, "{middle} of {rows} rows are in the first half");
         let (mut blocks, mut chosen, mut sources) = (Vec::new(), Vec::new(), Vec::new());
