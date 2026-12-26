@@ -40,3 +40,23 @@
 (assert (>= (+ (* q 2) 1) 49150))
 (check-sat)
 (pop)
+
+; One loader warp for each residue modulo 3 of the global step index.
+; At a job boundary, advancing by three wraps to a local step in [0, 3).
+; This is what marks the new job fresh for descriptor acquisition.
+(push)
+(assert (and (< a 80) (>= (+ a 3) 80)))
+(assert (or (< (- (+ a 3) 80) 0) (>= (- (+ a 3) 80) 3)
+            (distinct (mod (+ (* b 80) a) 3)
+                      (mod (+ (* (+ b 1) 80) (- (+ a 3) 80)) 3))))
+(check-sat)
+(pop)
+
+; For job b each of the three issuing lanes (384, 416, 448) has a
+; first step. The scout at 480 is never the one issuing its tensor copies.
+(push)
+(assert (and (< a 3) (= p (mod (- a (* b 80)) 3))
+             (= q (+ 384 (* 32 (mod (+ (* b 80) p) 3))))))
+(assert (or (>= p 3) (>= q 480) (distinct q (+ 384 (* 32 a)))))
+(check-sat)
+(pop)

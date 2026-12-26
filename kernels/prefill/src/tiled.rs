@@ -233,6 +233,10 @@ macro_rules! up {
                 let first_line = if stacked { expert * width + first_column } else { first_column } as u32;
                 let thread = thread::threadIdx_x() as usize;
                 if thread == 0 {
+                    if !stacked {
+                        acquire_map(w1);
+                        acquire_map(w3);
+                    }
                     hint_map(w1);
                     hint_map(w3);
                 }
@@ -471,10 +475,19 @@ pub mod up_team {
                 return;
             }
             let expert = active[nth] as usize;
-            if thread == 0 {
+            // In up_team the first loader (thread 384) issues every tensor
+            // copy. An acquire on the thread initializing the barriers would
+            // leave the loader using the previous wave's map.
+            if thread == if stacked { 0 } else { 384 } {
                 let map = if stacked { 0 } else { expert };
+                if !stacked {
+                    acquire_map(&w1[map]);
+                    acquire_map(&w3[map]);
+                }
                 hint_map(&w1[map]);
                 hint_map(&w3[map]);
+            }
+            if thread == 0 {
                 let columns = (width - first_column).min(WIDE);
                 unsafe {
                     (*room).what = [task, start as u32, its as u32, first_column as u32, columns as u32, expert as u32];

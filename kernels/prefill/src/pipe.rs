@@ -112,7 +112,14 @@ struct Room {
     jobs: [Job; JOBS],
 }
 
-const _: () = assert!(size_of::<Room>() == 94720);
+// A 32-byte swizzle repeats every 256 bytes. The two 96-row tensor boxes
+// per plane must all start at phase zero, regardless of the pipeline stage.
+const _: () = {
+    assert!(size_of::<Room>() == 94720 && BOXES % 256 == 0);
+    assert!(core::mem::offset_of!(Room, stages) % 256 == 0);
+    assert!(size_of::<Stage>() % 256 == 0 && core::mem::offset_of!(Stage, w) % 256 == 0);
+    assert!(WIDE == 2 * 96 && (96 * 2 * size_of::<Quad>()) % 256 == 0);
+};
 
 /// A warp's sums for the gate and for the value: three fragments of 16 rows, by four of 8 columns.
 type Sums = [[[[f32; 4]; 4]; 3]; 2];
@@ -309,8 +316,12 @@ macro_rules! up_by_sm_kernel {
                             (*job).flags = keep_w | keep_x | if first == 0 { FIRST } else { 0 };
                             (*job).scales = [its_scales(w1_scales), its_scales(w3_scales)];
                         }
-                        hint_map(&w1_maps[expert as usize]);
-                        hint_map(&w3_maps[expert as usize]);
+                        // Only the static TP4 tables can be prefetched by the scout.
+                        // Each TP2 loader acquires the rewritten maps itself below.
+                        if WIDTH != 1152 {
+                            hint_map(&w1_maps[expert as usize]);
+                            hint_map(&w3_maps[expert as usize]);
+                        }
                     }
                     unsafe { (*job).expert = expert };
                 }
@@ -456,7 +467,14 @@ macro_rules! up_by_sm_kernel {
                     if fresh {
                         unsafe { wait_for(bar!(job_full, nth as usize % JOBS), nth / 2 % 2) };
                         fresh = false;
-                        over = unsafe { (*room).jobs[nth as usize % JOBS].expert } == OVER;
+                        let expert = unsafe { (*room).jobs[nth as usize % JOBS].expert };
+                        over = expert == OVER;
+                        if WIDTH == 1152 && !over && lane == 0 {
+                            // Every loader warp issues its own stream of tensor copies.
+                            // Acquire once per job, even on a repeated expert number.
+                            acquire_map(&w1_maps[expert as usize]);
+                            acquire_map(&w3_maps[expert as usize]);
+                        }
                     }
                     if !over {
                         let turn = asks / STAGES as u32;

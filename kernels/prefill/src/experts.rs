@@ -305,6 +305,22 @@ pub unsafe fn ask_box(to: *mut Quad, map: *const TmaDescriptor, column: u32, row
     };
 }
 
+const _: () = assert!(size_of::<TmaDescriptor>() == 128);
+
+/// The host rewrites the 128-byte descriptors in place between expert waves.
+/// Kernel launch orders those writes for generic loads but does not acquire
+/// them for the tensor-map proxy (PTX ISA, API synchronization). Call on the
+/// issuing thread, before even prefetching the descriptor.
+#[inline(always)]
+pub fn acquire_map(map: &TmaDescriptor) {
+    unsafe {
+        ptx_asm!(
+            "fence.proxy.tensormap::generic.acquire.sys [%0], 128;",
+            in("l") map as *const TmaDescriptor as u64, clobber("memory"),
+        )
+    };
+}
+
 /// Asks for the line of a tensor map.
 #[inline(always)]
 pub fn hint_map(map: &TmaDescriptor) {
