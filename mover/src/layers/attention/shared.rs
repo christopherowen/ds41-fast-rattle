@@ -79,6 +79,45 @@ fn part(rows: &Rows, start: usize, which: &Range<usize>, bytes: usize) -> Range<
 }
 
 impl Attention {
+    /// Whether `run_sp_to_output` can execute `Form::Blocks` SP prefill attention + TMA `tiles::sum` `wo_b`
+    /// cleanly for `(world_size, m)` within `rows`'s existing buffers (zero extra GPU allocation).
+    pub fn can_run_sp_to_output(&self, world_size: usize, m: usize, rows: &Rows) -> bool {
+        if !(2..=RANKS).contains(&world_size) {
+            return false;
+        }
+        let most = rows.scale.len();
+        let each = sp_stride_for_world(world_size, m);
+        let last_len = m.saturating_sub((world_size - 1) * each);
+        let keys_start = (each * 2 * HEADS_ROW).next_multiple_of(256);
+        let keys_end = keys_start.saturating_add(world_size * each * KEYS);
+        last_len >= MAPPED
+            && each * 2 * HEADS_ROW <= most * SHARED_JOINED
+            && keys_end <= most * SHARED_QUERIES
+            && world_size * each * HIDDEN * 2 <= most * SHARED_JOINED
+            && each * HEADS_ROW <= rows.codes.len()
+            && each * (HEADS_ROW / SCALED) <= rows.scales.len()
+    }
+
+    /// Runs `Form::Blocks` sequence-parallel attention (`all_heads` -> CQSP64 FlashMLA -> TMA `tiles::sum` `wo_b`)
+    /// on each rank's `sp_stride_for_world` slice, gathers the compact BF16 outputs across ranks, and widens into
+    /// `rows.output[..m * HIDDEN]` (`f32`) so `PagedPrefill` halves attention compute & replaces non-TMA `coded_128x128`
+    /// with Hardware-TMA `mapped_sum` across all bottom 20 prefill layers (zero cubin rebuild, zero extra allocation).
+    pub fn run_sp_to_output<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let sp_half = Halves { form: Form::Blocks, ..half };
+        let own = Own::new(&sp_half, weights.rank, weights.ranks)?;
+        let m = sp_half.rows();
+        check!(
+            sp_half.from == 0 && sp_half.first == 0 && self.can_run_sp_to_output(own.ranks, m, rows),
+            "run_sp_to_output preconditions violated for world={} m={m}",
+            own.ranks
+        );
+        let layer = &weights.layers[sp_half.layer];
+        self.project_and_norm_shared(on, &own, layer, rows)?;
+        self.all_heads_inner(on, sp_half, &own, layer, slots, pass, rows, true)
+    }
+
     /// From this rank's rows in `rows.codes` and `rows.input` to those in `rows.attended`.
     pub(super) fn run_shared<E>(
         &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
@@ -99,6 +138,25 @@ impl Attention {
                 own.rank as u32,
             )?;
         }
+        self.project_and_norm_shared(on, &own, layer, rows)?;
+        // Rows of fourths know which entries they read only if they have chosen them as such.
+        let chose = self.holds.as_ref().is_some_and(|holds| holds.spread == Spread::Fourths);
+        let all_heads = match own.spread {
+            Spread::Fourths => layer.chooser.is_some() || chose,
+            _ => half.layer < TRIMS || own.ranks != RANKS,
+        };
+        if all_heads {
+            self.all_heads_inner(on, half, &own, layer, slots, pass, rows, false)
+        } else {
+            self.own_heads(on, half, &own, layer, slots, pass, rows)
+        }
+    }
+
+    /// Projects this rank's own SP slice (`down` TMA + `norm_to_fp8`).
+    fn project_and_norm_shared<E>(
+        &self, on: On<'_>, own: &Own, layer: &Layer<E>, rows: &mut Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
         // What the rows have in fp8 is no longer needed after this, and the queries' numbers take its place.
         let queries = part(rows, SHARED_QUERIES, &own.here, 2 * QUERY);
         {
@@ -120,28 +178,25 @@ impl Attention {
             count as u32,
             EPSILON,
         )?;
-        // Rows of fourths know which entries they read only if they have chosen them as such.
-        let chose = self.holds.as_ref().is_some_and(|holds| holds.spread == Spread::Fourths);
-        let all_heads = match own.spread {
-            Spread::Fourths => layer.chooser.is_some() || chose,
-            _ => half.layer < TRIMS || own.ranks != RANKS,
-        };
-        if all_heads {
-            self.all_heads(on, half, &own, layer, slots, pass, rows)
-        } else {
-            self.own_heads(on, half, &own, layer, slots, pass, rows)
-        }
+        Ok(())
     }
 
-    /// Each rank does all heads of its own rows.
+    /// Each rank does all heads of its own rows. When `gather_to_output` is true, `back_all` writes BF16 slices
+    /// into `rows.shared[0..]`, gathers all ranks' slices, and widens into `rows.output[..m * HIDDEN]` (`f32`).
     #[allow(clippy::too_many_arguments)]
-    fn all_heads<E>(
+    fn all_heads_inner<E>(
         &mut self, on: On<'_>, half: Halves, own: &Own, layer: &Layer<E>, slots: &mut Slots, pass: &mut Pass,
-        rows: &mut Rows,
+        rows: &mut Rows, gather_to_output: bool,
     ) -> Result<()> {
         let On { kernels, stream, side, ring } = on;
         let (count, m, kept, number) = (own.here.len(), half.rows(), own.kept.len(), half.layer);
-        let start = rows.scale.len() * SHARED_OUTPUTS;
+        // On TP4, `kept * 2 * HEADS_ROW <= most * SHARED_OUTPUTS`; on TP2/TP3, `kept` is larger so place
+        // compact MXFP8 keys right after `up`'s query buffer (strictly `< most * SHARED_QUERIES`).
+        let start = if own.ranks == RANKS {
+            rows.scale.len() * SHARED_OUTPUTS
+        } else {
+            (own.each * 2 * HEADS_ROW).next_multiple_of(256)
+        };
         // The keys of all rows in their order. Fourths come from the ring in another one, and are behind these first.
         let keys = start..start + m * KEYS;
         let sent = if own.spread == Spread::Fourths { keys.end.next_multiple_of(16) } else { start };
@@ -202,7 +257,11 @@ impl Attention {
         }
         self.attend_all(on, half, own, &layer.attention, keys.clone(), slots, pass, rows)?;
         keep_coded_window(on, half, keys, slots, pass, rows)?;
-        back_all(on, &layer.attention, kept, rows)
+        if gather_to_output {
+            back_all_to_output(on, &layer.attention, own, m, rows)
+        } else {
+            back_all(on, &layer.attention, kept, rows)
+        }
     }
 
     /// Each own row chooses its entries. If later layers have all rows again, the ranks tell each other. Returns which
@@ -609,6 +668,43 @@ fn keep_coded_window(
         )?;
     }
     keep_window(on, half, plain, slots, pass, rows)
+}
+
+/// Sequence-parallel `back_all` writing each rank's BF16 output slice directly into `rows.shared[0..]`,
+/// gathering all ranks' slices in-place via `ring.gather`, and widening `0..m * HIDDEN` BF16 -> FP32 into `rows.output`.
+fn back_all_to_output(
+    on: On<'_>, weights: &weights::Attention, own: &Own, m: usize, rows: &mut Rows,
+) -> Result<()> {
+    let On { kernels, stream, ring, .. } = on;
+    let kept = own.kept.len();
+    let start = rows.scale.len() * SHARED_JOINED;
+    let (codes, scales) = (start..start + kept * JOINED, start + kept * JOINED..start + kept * (JOINED + JOINED / SCALED));
+    {
+        let x = stream.read(&rows.codes, ..kept * HEADS_ROW)?;
+        let x_scales = stream.read(&rows.scales, ..kept * HEADS_ROW / SCALED)?;
+        let ([], [to, to_scales]) = stream.parts(&mut rows.shared, [], [codes.clone(), scales.clone()])?;
+        back::join(on, x, x_scales, &weights.join, 0..GROUPS, to, to_scales)?;
+    }
+    let row_bytes = HIDDEN * size_of::<u16>();
+    let place = own.rank * own.each * row_bytes..own.rank * own.each * row_bytes + kept * row_bytes;
+    let gathered = 0..own.ranks * own.each * row_bytes;
+    check!(gathered.end <= start, "SP gather buffer {} overlaps join codes at {start}", gathered.end);
+    check!(kept >= MAPPED, "back_all_to_output requires kept ({kept}) >= MAPPED ({MAPPED})");
+    {
+        let ([x, x_scales], [to]) = stream.parts(&mut rows.shared, [codes, scales], [place])?;
+        tiles::sum(on, &Matrix::rows(x, x_scales, JOINED)?, &weights.out, to.of()?)?;
+    }
+    ring.gather(stream, &mut stream.write(&mut rows.shared, gathered)?)?;
+    let program = &kernels.ring.link;
+    let elems = m * HIDDEN;
+    let blocks = elems.div_ceil(4 * 256).min(256).max(1);
+    program.bf16_to_floats(
+        stream,
+        &*kernels.one(blocks, 256, |shape| program.prepare_bf16_to_floats(shape))?,
+        &*stream.read(&rows.shared, 0..elems * size_of::<u16>())?.of()?,
+        &mut *stream.write(&mut rows.output, ..elems)?,
+    )?;
+    Ok(())
 }
 
 /// From the outputs of all heads to the row. The sums of the second product wait where the queries were.
