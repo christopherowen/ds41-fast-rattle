@@ -281,3 +281,13 @@ pub tp2-cap-advance : (used left total : ℕ)
     → used + left ≡ total → 0 < left
     → ((used + 1) + (left - 1) ≡ total) × (left - 1 < left)
 tp2-cap-advance used left total hs hl = (omega only (hs, hl), omega only hl)
+
+-- Moving one available late-layer slot into a full-prompt layer cannot
+-- increase the largest cold slab or change the resident byte budget.
+pub tp2-prefill-resident-transfer : (lo full tail : ℕ)
+    → lo ≤ full → full < 384 → lo < tail → tail ≤ 384
+    → (full + 1 + (tail - 1) ≡ full + tail)
+      × ((lo ≤ tail - 1) × ((full + 1 ≤ 384)
+      × ((384 - (tail - 1) ≤ 384 - lo) × (384 - (full + 1) ≤ 384 - lo))))
+tp2-prefill-resident-transfer lo full tail hl hf ht hm =
+    (omega only ht, (omega only ht, (omega only hf, (omega only (ht, hm), omega only (hl, hf)))))

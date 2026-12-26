@@ -241,6 +241,33 @@ pub fn compute_layer_caps_for_total_slots(
     Ok(caps)
 }
 
+/// Optional TP2 layout for long prefills. Layers before the causal tail
+/// process every chunk. Tail layers run only near the end of the prompt,
+/// with progressively fewer live rows. Move surplus slots from the last
+/// layers to the least-resident full layer, breaking ties by layer index.
+///
+/// Apply this before loading any weights. Each transfer preserves total
+/// slots and the lowest allocation, hence also the maximum cold slab size.
+/// This can trade away decode hits, so routed decode keeps its own layout.
+pub fn long_prefill_caps(mut caps: [u32; LAYERS]) -> Result<[u32; LAYERS]> {
+    if caps.iter().any(|c| !(1..=MAX_LAYER_CAP).contains(c)) {
+        return Err(Error("invalid prefill resident capacity".into()));
+    }
+    let floor = *caps.iter().min().unwrap();
+    let (full, tail) = caps.split_at_mut(TAIL_FIRST_LAYER);
+    for donor in tail.iter_mut().rev() {
+        while *donor > floor {
+            let smallest = full.iter_mut().min_by_key(|c| **c).unwrap();
+            if *smallest == MAX_LAYER_CAP {
+                return Ok(caps);
+            }
+            *donor -= 1;
+            *smallest += 1;
+        }
+    }
+    Ok(caps)
+}
+
 /// Fail-closed runtime memory budget approval result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BudgetApproval {

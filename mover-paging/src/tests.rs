@@ -194,6 +194,38 @@ fn residual_capacity_revisits_layers_with_room_in_priority_order() {
 }
 
 #[test]
+fn long_prefill_moves_only_spare_tail_slots_without_changing_bank_size() {
+    let weights = cap_profile_weights_ppm(CapProfile::Routed);
+    let base = compute_layer_caps_for_total_slots(10_697, &weights, 192).unwrap();
+    let prefill = long_prefill_caps(base).unwrap();
+    assert_eq!(base[..20].iter().sum::<u32>(), 5515);
+    assert_eq!(prefill[..20].iter().sum::<u32>(), 6017);
+    assert_eq!(&prefill[20..], &[234; 20]);
+    for total in (7680..=MAX_TOTAL_SLOTS)
+        .step_by(37)
+        .chain([10_697, 11_199, 11_459, 15_359, MAX_TOTAL_SLOTS])
+    {
+        let base = compute_layer_caps_for_total_slots(total, &weights, 192).unwrap();
+        let caps = long_prefill_caps(base).unwrap();
+        assert_eq!(caps.iter().sum::<u32>(), total);
+        assert_eq!(caps.iter().min(), base.iter().min());
+        for (i, (&a, &b)) in base.iter().zip(&caps).enumerate() {
+            assert!(b <= MAX_LAYER_CAP);
+            assert!(if i < TAIL_FIRST_LAYER { b >= a } else { b <= a });
+        }
+        assert_eq!(long_prefill_caps(caps).unwrap(), caps);
+    }
+    assert_eq!(long_prefill_caps([267; LAYERS]).unwrap(), [267; LAYERS]);
+    assert!(long_prefill_caps([0; LAYERS]).is_err());
+    assert!(long_prefill_caps([385; LAYERS]).is_err());
+    let mut nearly_full = [384; LAYERS];
+    nearly_full[0] = 375;
+    let caps = long_prefill_caps(nearly_full).unwrap();
+    assert_eq!(caps[39], 375);
+    assert_eq!(caps[..39], [384; 39]);
+}
+
+#[test]
 fn budget_solver_and_fail_closed_oom_checks() {
     for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
         let w = cap_profile_weights_ppm(profile);

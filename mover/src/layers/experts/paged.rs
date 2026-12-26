@@ -38,8 +38,8 @@ use mover_disk::memory::{Memory, Pages, bytes as disk_bytes};
 use mover_disk::rules::outside;
 use mover_disk::uring::{Uring, Work};
 use mover_paging::budget::{
-    CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm,
-    compute_layer_caps_for_total_slots, mib_ceil,
+    CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm, compute_layer_caps_for_total_slots,
+    long_prefill_caps, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
@@ -279,6 +279,13 @@ fn verify_experts_list_env() -> bool {
         std::env::var("DS41_VERIFY_EXPERTS_LIST").ok().as_deref().map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
+}
+
+/// TP2 long-prompt profile. Read once before allocation and include the
+/// same bit in the cross-rank policy comparison. Off for normal decode.
+fn prefill_caps_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("DS41_TP2_PREFILL_CAPS").as_deref() == Ok("1"))
 }
 
 /// Enable background overlapped next-layer NVMe prefill prefetch (`DS41_PREFILL_STREAM=1`, default ON).
@@ -3919,6 +3926,19 @@ impl PagedResident {
             prof_env.as_deref(),
             floor_env.as_deref(),
         )?;
+        let base_caps = if world_size == 2 && prefill_caps_enabled() {
+            let caps = long_prefill_caps(base_caps)?;
+            let full = mover_paging::budget::TAIL_FIRST_LAYER;
+            let before: u32 = base_caps[..full].iter().sum();
+            let after: u32 = caps[..full].iter().sum();
+            eprintln!(
+                "TP2_PREFILL_CAPS rank={rank} full_before={before} full_after={after} moved={}",
+                after - before
+            );
+            caps
+        } else {
+            base_caps
+        };
         let total: u32 = base_caps.iter().sum();
         let min_c = base_caps.iter().copied().min().unwrap_or(0);
         let max_c = base_caps.iter().copied().max().unwrap_or(0);
@@ -4027,6 +4047,7 @@ impl PagedResident {
             | (u32::from(waves::enabled()) << 5)
             | ((ShortSeed::get() as u32) << 6)
             | (read_mode << 8)
+            | (u32::from(prefill_caps_enabled()) << 10)
             | (u32::from(promotion) << 16)
     }
 
