@@ -2117,6 +2117,9 @@ impl AtomicPassPagingStats {
 /// Shared state synchronized cleanly between the main stream thread (between passes / prefill)
 /// and the background `DoorbellProxy` thread (during zero-`stream.finish()` GPU-doorbell decode).
 struct ProxyShared {
+    /// A warmup clamp may grow an empty staging plane before the first pass.
+    /// Copy these descriptors under the same lock as the logical loan plan.
+    staging_ptrs: [(u64, u64, usize, usize); 3],
     offload: OffloadState,
     host_addrs: Vec<[Vec<[u64; 2]>; 3]>,
     prefetcher: MultiHopPrefetcher,
@@ -2254,7 +2257,6 @@ impl DoorbellProxy {
         rank: usize,
         world_size: u8,
         resident_layers: &[[MatrixSlots; 3]],
-        staging: &[MatrixSlots; 3],
         shared: Arc<Mutex<ProxyShared>>,
     ) -> Result<Self> {
         // Capture the policy once. Replays use the same two doorbell addresses and
@@ -2270,11 +2272,6 @@ impl DoorbellProxy {
             .iter()
             .map(|l| [l[0].raw_device_ptrs(), l[1].raw_device_ptrs(), l[2].raw_device_ptrs()])
             .collect();
-        let staging_ptrs = [
-            staging[0].raw_device_ptrs(),
-            staging[1].raw_device_ptrs(),
-            staging[2].raw_device_ptrs(),
-        ];
         let mut proxy_file = ExpertFile::open(path, rank, world_size as usize)?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
@@ -2372,7 +2369,6 @@ impl DoorbellProxy {
                             &mut dma_data,
                             &mut dma_addrs,
                             &resident_ptrs,
-                            &staging_ptrs,
                             layer,
                             &active,
                             w13.map(|w| (&w[1], req)),
@@ -2609,14 +2605,15 @@ fn service_doorbell_miss(
     dma_data: &mut ProxyPinnedBuf,
     dma_addrs: &mut ProxyPinnedBuf,
     resident_ptrs: &[[(u64, u64, usize, usize); 3]],
-    staging_ptrs: &[(u64, u64, usize, usize); 3],
     layer: usize,
     active: &[u32],
     w13: Option<(&AtomicU32, u32)>,
 ) -> Result<Vec<(usize, u32)>> {
     check!(layer < LAYERS, "doorbell invalid layer {layer}");
+    let staging_ptrs;
     let (replacements, overflow_eids, active_for_commit, telemetry, loan_meta, overflow_meta, prefetched_hits) = {
         let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+        staging_ptrs = guard.staging_ptrs;
         clear_active_overflow_on_stream(&mut guard, promo_stream, dma_addrs, resident_ptrs)?;
         let loan_meta = if guard.offload.is_loan_active() && guard.offload.loaned_caps()[layer] > 0 {
             Some((guard.offload.loan_offsets()[layer], guard.offload.loaned_caps()[layer] as usize))
@@ -3399,10 +3396,18 @@ impl PagedResident {
         guard.offload.boot_bindings()
     }
 
+    pub(crate) fn staging_capacity(&self) -> usize {
+        self.experts.few.matrices[0].raw_device_ptrs().2
+    }
+
     /// Clamps logical resident caps to cross-rank agreed `min(rank0, rank1, ...)` in `Order::Warm`
     /// and clears any clamped experts from `resident_layers` device pointer tables so subsequent
     /// in-place promotions maintain exact 1:1 bijection.
     pub fn agree_lockstep_caps(&mut self, device: &Device, agreed: &[u32; LAYERS]) -> Result<()> {
+        check!(
+            self.experts.few.pass_index == 0,
+            "cannot change resident caps after the first pass"
+        );
         self.experts.few.staged_cache = None;
         self.experts.few.pending_seed = None;
         if let Some(proxy) = &self.experts.few.proxy {
@@ -3411,6 +3416,15 @@ impl PagedResident {
         if let Some(shared) = &self.experts.few.shared {
             let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
             let evicted = guard.offload.lockstep_clamp_caps(agreed)?;
+            let world = WorldSize::try_from(self.experts.few.world_size)?;
+            let min_cap = *agreed.iter().min().unwrap();
+            let needed = staging_slots_for(world, self.experts.few.max_rows, min_cap);
+            // Every physical staging slot can be required when a wide prompt
+            // requests all experts in the layer with the smallest agreed cap.
+            for (plane, matrix) in self.experts.few.matrices.iter_mut().enumerate() {
+                matrix.grow_empty_staging(device, needed)?;
+                guard.staging_ptrs[plane] = matrix.raw_device_ptrs();
+            }
             let mut cleared_any = false;
             for (layer, eids) in evicted.iter().enumerate() {
                 if !eids.is_empty() && layer < self.experts.few.resident_layers.len() {
@@ -3538,18 +3552,15 @@ impl PagedResident {
                 device.settle()?;
             }
             let is_decode_pass = !self.experts.few.tp2_prefill && !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
-            // For `C = 1..=5` (`rows <= 32`), `rows * 6 <= 192 <= min_cap`, so ALL `stage_slots` (384)
-            // go to permanent `WS_LOAN`. For `C = 6..=8` (`33..=48` rows), reserve `128` disjoint
-            // transient overflow slots (`staging[256..384]`) so `min_eff_cap + 128 >= 326 >= 288`
-            // is mathematically guaranteed never to overflow inside captured CUDA graphs!
+            // At most 32 rows need 192 experts, which fit the TP2 minimum base cap.
+            // For 33..48 rows reserve a disjoint overflow suffix for the transient experts.
             let overflow_slots = if is_decode_pass && (rows as usize) > 32 {
                 stage_slots.min(DOORBELL_OVERFLOW_SLOTS)
             } else {
                 0
             };
             let loan_budget = stage_slots.saturating_sub(overflow_slots);
-            // If transitioning between `384`-slot loan (`rows <= 32`) and `256`-slot loan (`33..=48`),
-            // reclaim first so no loan slot can ever overlap the `staging[256..384]` overflow window!
+            // Reclaim before lending a smaller prefix so no loan overlaps the overflow suffix.
             let need_reclaim_for_budget_shrink =
                 is_decode_pass && guard.offload.is_loan_active() && (guard.offload.total_loaned_slots() as usize) > loan_budget;
             if (!is_decode_pass || need_reclaim_for_budget_shrink) && guard.offload.is_loan_active() {
@@ -4037,6 +4048,7 @@ impl Experts<Paged> {
         let enable_prefill_stream = offload.mode().uses_nvme_offload() && prefill_stream_enabled_env();
         let atomic_stats = Arc::new(AtomicPassPagingStats::default());
         let shared = Arc::new(Mutex::new(ProxyShared {
+            staging_ptrs: staging.each_ref().map(MatrixSlots::raw_device_ptrs),
             offload,
             host_addrs,
             prefetcher: MultiHopPrefetcher::new(),
@@ -4050,7 +4062,14 @@ impl Experts<Paged> {
             atomic_stats: Arc::clone(&atomic_stats),
         }));
         let proxy = if enable_proxy {
-            Some(DoorbellProxy::start(device, path, rank, world_size, &resident_layers, &staging, Arc::clone(&shared))?)
+            Some(DoorbellProxy::start(
+                device,
+                path,
+                rank,
+                world_size,
+                &resident_layers,
+                Arc::clone(&shared),
+            )?)
         } else {
             None
         };
@@ -6044,6 +6063,20 @@ mod tests {
         assert_eq!(staging_slots_for(WorldSize::Two, 4096, 192), 192);
         assert_eq!(staging_slots_for(WorldSize::Two, 16384, 192), 192);
         assert_eq!(staging_slots_for(WorldSize::Four, 16384, 384), 1);
+        // The rank with the larger minimum originally allocated fewer staging
+        // slots. Recompute from the agreed minimum before lending any of them.
+        assert_eq!(staging_slots_for(WorldSize::Two, 8192, 239), 145);
+        assert_eq!(staging_slots_for(WorldSize::Two, 8192, 238), 146);
+        for local in 192..=384 {
+            for peer in 192..=local {
+                for rows in [1, 9, 48, 512, 8192, 16384] {
+                    let before = staging_slots_for(WorldSize::Two, rows, local);
+                    let after = staging_slots_for(WorldSize::Two, rows, local.min(peer));
+                    assert!(after >= before && after - before <= (local - peer) as usize);
+                    assert!(after >= (rows * CHOSEN).min(EXPERTS - peer as usize));
+                }
+            }
+        }
 
         // Row-scaled runtime reserve grows cleanly with max_rows (4K < 8K < 16K).
         assert_eq!(runtime_reserve_mib_for(WorldSize::One, 4096, None, None), 620);

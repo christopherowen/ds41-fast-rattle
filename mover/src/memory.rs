@@ -1337,6 +1337,27 @@ impl MatrixSlots {
         )
     }
 
+    /// A smaller agreed resident prefix may need more transient slots than this
+    /// rank planned. Before the first pass there are no staged rows to preserve.
+    /// Free the old plane first to avoid a second full allocation during warmup.
+    /// Callers hold the idle proxy lock and refresh its pointers before use.
+    pub(crate) fn grow_empty_staging(&mut self, device: &Device, needed: usize) -> Result<()> {
+        if needed <= self.data.len() / self.bytes {
+            return Ok(());
+        }
+        check!(
+            !self.ready && self.data.memory.log.is_idle(device.order()),
+            "staging plane already in use"
+        );
+        let size = needed
+            .checked_mul(self.bytes)
+            .ok_or_else(|| crate::error::Error::new("staging size overflow"))?;
+        let name = self.data.name().to_owned();
+        self.data = device.unwritten("staging.empty", 0)?;
+        self.data = device.unwritten(name, size)?;
+        Ok(())
+    }
+
     pub(crate) fn host_addresses(&self) -> &[[u64; 2]] {
         &self.host_addresses
     }

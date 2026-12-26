@@ -382,17 +382,26 @@ impl PagedLoaded {
                     agreed[l] = agreed[l].min(c);
                 }
             }
-            if agreed != local_caps {
-                self.resident.agree_lockstep_caps(&self.gpu.device, &agreed)?;
-            }
+            let ready = if agreed != local_caps {
+                self.resident.agree_lockstep_caps(&self.gpu.device, &agreed)
+            } else {
+                Ok(())
+            };
+            // One rank may have had to enlarge its prefill planes. Report any
+            // failed allocation to both ranks before exchanging boot bindings.
+            let all_ready = self.gpu.ring.vote(ready.is_ok())?;
+            ready?;
+            check!(all_ready, "another rank could not prepare the agreed staging capacity");
             let agreed_total: u32 = agreed.iter().sum();
             // Check actual slot owners after clamping. Equal caps alone do not imply equal
             // residency when two ranks use different pack permutations. At most 30 KiB/rank.
-            let (bindings, reordered) = self.resident.boot_bindings()?;
+            let (mut bindings, reordered) = self.resident.boot_bindings()?;
             check!(
                 bindings.len() == agreed_total as usize * 2 && !bindings.is_empty(),
                 "bad boot binding count"
             );
+            let stage_slots = self.resident.staging_capacity();
+            bindings.extend_from_slice(&(stage_slots as u32).to_le_bytes());
             let all_bindings = self.gpu.ring.gather_host(&bindings)?;
             check!(
                 all_bindings.len() == world_size * bindings.len(),
@@ -401,14 +410,14 @@ impl PagedLoaded {
             for (rank, theirs) in all_bindings.chunks_exact(bindings.len()).enumerate() {
                 check!(
                     theirs == bindings,
-                    "rank {rank} has a different resident expert order after clamping"
+                    "rank {rank} has a different resident expert order or staging capacity after clamping"
                 );
             }
             let digest = agreed
                 .iter()
                 .fold(0xCBF2_9CE4_8422_2325u64, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01B3));
             eprintln!(
-                "[tp{world_size}_paging r{}] lockstep residency agreed: total_slots={agreed_total} avg={:.1} digest={digest:#018x} reordered={reordered}",
+                "[tp{world_size}_paging r{}] lockstep residency agreed: total_slots={agreed_total} avg={:.1} digest={digest:#018x} reordered={reordered} stage_slots={stage_slots}",
                 self.resident.weights().rank,
                 f64::from(agreed_total) / LAYERS as f64
             );
