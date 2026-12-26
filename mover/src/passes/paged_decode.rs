@@ -165,7 +165,7 @@ impl PagedDecode {
         }
 
         let rank = resident.weights().rank;
-        let trace = crate::decode_timing::Trace::begin(on.stream, world_size == 2, 0)?;
+        let trace = crate::decode_timing::Trace::begin(on.kernels, on.stream, world_size == 2, 0)?;
         let captures = self.graphs.stats().2;
         let wait_l2pf = world_size > 1 && ring_wait_l2pf_enabled();
         let segments: &[(usize, usize)] = if engram_active {
@@ -178,7 +178,7 @@ impl PagedDecode {
                 engram.bring(on, first, resident.weights())?;
                 if first != 0 {
                     let label = if first == FIRST[1] { "engram_gap_l1" } else { "engram_gap_l14" };
-                    crate::decode_timing::mark(on.stream, first, label)?;
+                    crate::decode_timing::mark(on.kernels, on.stream, first, label)?;
                 }
             }
             let (alike_key, engram_way) = if engram_active {
@@ -192,7 +192,7 @@ impl PagedDecode {
             self.graphs.run_gated(on.stream, key, gate, || {
                 if first == 0 {
                     super::embed_into(on, resident.weights(), pass, rows, attention)?;
-                    crate::decode_timing::mark(on.stream, 0, "embed")?;
+                    crate::decode_timing::mark(on.kernels, on.stream, 0, "embed")?;
                 }
                 for half in &halves[first..end] {
                     states::keep_means(on, *half, 0, rank, rows, pass, slots)?;
@@ -202,13 +202,13 @@ impl PagedDecode {
                         if engram_active && layer.engram.is_some() {
                             engram.run(on, *half, weights, pass.images(), rows)?;
                             let label = if half.layer == FIRST[1] { "engram_l1" } else { "engram_l14" };
-                            crate::decode_timing::mark(on.stream, half.layer, label)?;
+                            crate::decode_timing::mark(on.kernels, on.stream, half.layer, label)?;
                         }
                         if half.starts {
                             rows.start_few(on, &layer.attention_mix, m)?;
                         }
                         let sent = attention.run_few_for_world(on, *half, weights, slots, pass, rows)?;
-                        crate::decode_timing::mark(on.stream, half.layer, "attn")?;
+                        crate::decode_timing::mark(on.kernels, on.stream, half.layer, "attn")?;
                         // `run_few_for_world` placed `wo_b` directly into the RDMA TX slab (`Sent::Placed`) and
                         // launched `rows.share_beside(..., Half::Attention, ...)` recording `mixed[Attention]`.
                         // On multi-rank (`W in {2, 3, 4}`), arm L2 weight prefetch for `forward.gate + shared.w1`
@@ -224,7 +224,7 @@ impl PagedDecode {
                             rows.go_on(on, &layer.forward_mix, m, true)?;
                         }
                         rows.share_beside(on, &layer.forward_mix, Half::Forward, false, m)?;
-                        crate::decode_timing::mark(on.stream, half.layer, "attn_mix")?;
+                        crate::decode_timing::mark(on.kernels, on.stream, half.layer, "attn_mix")?;
                     }
                     if world_size > 1 && half.goes_on {
                         if let Some(sent) =
@@ -259,18 +259,18 @@ impl PagedDecode {
                         }
                     }
                     rows.show(on, half, rank)?;
-                    crate::decode_timing::mark(on.stream, half.layer, "moe_mix")?;
+                    crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_mix")?;
                 }
                 if end == LAYERS {
                     choose_paged_for_world(on, resident.weights(), slots, pass, rows, head, world_size)?;
-                    crate::decode_timing::mark(on.stream, LAYERS, "lm_head")?;
+                    crate::decode_timing::mark(on.kernels, on.stream, LAYERS, "lm_head")?;
                 }
                 on.side.end_aux()?;
                 on.side.wait_for_aux(on.stream)?;
                 if world_size > 1 {
                     on.ring.wait_for_reads(on.stream)?;
                 }
-                crate::decode_timing::mark(on.stream, end - 1, "join")?;
+                crate::decode_timing::mark(on.kernels, on.stream, end - 1, "join")?;
                 Ok(())
             })?;
             let label = match first {
@@ -287,11 +287,11 @@ impl PagedDecode {
                 d.seed_for_world(on, resident.weights(), slots, rows, attention, work)?;
             }
             head.send(on, m)?;
-            crate::decode_timing::mark(on.stream, LAYERS, "send_seed")?;
+            crate::decode_timing::mark(on.kernels, on.stream, LAYERS, "send_seed")?;
             on.stream.finish()?;
         } else if !sure && m <= 64 {
             head.send(on, m)?;
-            crate::decode_timing::mark(on.stream, LAYERS, "send_seed")?;
+            crate::decode_timing::mark(on.kernels, on.stream, LAYERS, "send_seed")?;
             if let Some(d) = drafter {
                 if let Some(dev) = device {
                     if self.ended.is_none() {
@@ -310,7 +310,7 @@ impl PagedDecode {
             }
         } else {
             head.send(on, m)?;
-            crate::decode_timing::mark(on.stream, LAYERS, "send_seed")?;
+            crate::decode_timing::mark(on.kernels, on.stream, LAYERS, "send_seed")?;
             on.stream.finish()?;
         }
         if world_size > 1 {

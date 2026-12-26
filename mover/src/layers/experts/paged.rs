@@ -3596,7 +3596,7 @@ impl PagedResident {
         all_resident_hit: bool,
     ) -> Result<Option<Sent>> {
         let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
-        crate::decode_timing::mark(on.stream, half.layer, "moe_finish")?;
+        crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_finish")?;
         self.log_pass_stats_if_last(on, half.layer);
         Ok(sent)
     }
@@ -3612,7 +3612,7 @@ impl PagedResident {
         all_resident_hit: bool,
     ) -> Result<PagingTelemetry> {
         let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit, None)?;
-        crate::decode_timing::mark(on.stream, half.layer, "moe_finish")?;
+        crate::decode_timing::mark(on.kernels, on.stream, half.layer, "moe_finish")?;
         let layer = &self.weights.layers[half.layer];
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
         rows.sum_and_share(on, mix, half.kept(), sent)?;
@@ -3684,7 +3684,7 @@ impl PagedResident {
         } else {
             self.experts.begin_short(on, weights, half, images, rows)?;
         }
-        crate::decode_timing::mark(on.stream, half.layer, "shared_router")?;
+        crate::decode_timing::mark(on.kernels, on.stream, half.layer, "shared_router")?;
         self.prefill_mark(on, half.layer, "router");
         // After scatter_pairs, the unsorted IDs, shares and scores are scratch.
         // Verification still needs the original IDs. The next gate sees this
@@ -5016,7 +5016,7 @@ impl Experts<Paged> {
                 }};
             }
 
-            crate::decode_timing::mark(stream, layer, "doorbell")?;
+            crate::decode_timing::mark(kernels, stream, layer, "doorbell")?;
             // Pass 1: HOT experts (`hot_indices`) overlap 100% with DoorbellProxy NVMe + DMA!
             if use_decode_stream {
                 launch_strip_subset!(hot_indices, 14..15, 0..2);
@@ -5041,7 +5041,7 @@ impl Experts<Paged> {
                 )?;
             }
 
-            crate::decode_timing::mark(stream, layer, "moe_hot")?;
+            crate::decode_timing::mark(kernels, stream, layer, "moe_hot")?;
             // Both waits use the GPU's current request sequence. All-hit layers
             // return immediately from both waits because cold_state[12] is zero.
             let wait_for_planes = |start: usize| -> Result<()> {
@@ -5052,13 +5052,13 @@ impl Experts<Paged> {
                     &*proxy.doorbell.read(start..start + DOORBELL_WORDS)?,
                     &*stream.read(cold_state, ..16)?,
                 )?;
-                crate::decode_timing::mark(stream, layer, "cold_wait")
+                crate::decode_timing::mark(kernels, stream, layer, "cold_wait")
             };
             let early_w13 = proxy.doorbell.len() > DOORBELL_WORDS;
             if early_w13 {
                 wait_for_planes(DOORBELL_WORDS)?;
                 launch_first_subset!(cold_indices, 12..13, 2..3);
-                crate::decode_timing::mark(stream, layer, "moe_cold")?;
+                crate::decode_timing::mark(kernels, stream, layer, "moe_cold")?;
             }
             // W2 always waits for the original full completion, including on replay.
             wait_for_planes(0)?;
@@ -5087,7 +5087,7 @@ impl Experts<Paged> {
                 )?;
             }
 
-            crate::decode_timing::mark(stream, layer, "moe_cold")?;
+            crate::decode_timing::mark(kernels, stream, layer, "moe_cold")?;
             stream.wait_for(&self.shared_made)?;
             let program = &kernels.moe.shared;
             if moe_direct_mr_enabled_env() && ring.world_size() >= 2 && let Ok(memory) = ring.memory() {

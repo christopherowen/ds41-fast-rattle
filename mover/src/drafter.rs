@@ -200,7 +200,7 @@ impl Drafter {
         slots: &[Drafting],
         allow_twins: bool,
     ) -> Result<()> {
-        let trace = crate::decode_timing::Trace::begin(on.stream, weights.ranks == 2, shape.depth)?;
+        let trace = crate::decode_timing::Trace::begin(on.kernels, on.stream, weights.ranks == 2, shape.depth)?;
         let captures = self.graphs.stats().2;
         let speeds = attention.speeds_of(on.stream, 0)?;
         let mut tools = Tools { on, weights, speeds, rows };
@@ -225,18 +225,18 @@ impl Drafter {
         batch.fill(on.stream, shape, &known)?;
         rollout.prepare(on, head, shape)?;
         let after = shape.after_for(allow_twins);
-        crate::decode_timing::mark(on.stream, 0, "draft_setup")?;
+        crate::decode_timing::mark(on.kernels, on.stream, 0, "draft_setup")?;
         graphs.run(on.stream, shape, || {
             batch.send(on, shape)?;
             let speeds = attention.speeds_of(on.stream, 0)?;
             let workspace = scratch.workspace();
             body.run(on, &mut With { weights, speeds, slots: its, rows, workspace, batch }, shape)?;
-            crate::decode_timing::mark(on.stream, 0, "draft_body")?;
+            crate::decode_timing::mark(on.kernels, on.stream, 0, "draft_body")?;
             rollout.run_with_twins(on, weights, head, rows, batch, shape, allow_twins)?;
             on.side.join(on.stream)
         })?;
         crate::decode_timing::segment(on.stream, 0, "draft_graph")?;
-        crate::decode_timing::mark(on.stream, 0, "draft_head")?;
+        crate::decode_timing::mark(on.kernels, on.stream, 0, "draft_head")?;
         rollout.fetch(on.stream, shape.drafts * shape.depth + after)?;
         if engram.is_present() {
             if weights.ranks == RANKS || self.seam_l2pf {
@@ -256,7 +256,7 @@ impl Drafter {
                 )?;
             }
         }
-        crate::decode_timing::mark(on.stream, 0, "draft_fetch_seam")?;
+        crate::decode_timing::mark(on.kernels, on.stream, 0, "draft_fetch_seam")?;
         on.stream.finish()?;
         trace.report(weights.rank, "draft", shape.rows(), graphs.stats().2 - captures, None);
         if weights.ranks > 1 {

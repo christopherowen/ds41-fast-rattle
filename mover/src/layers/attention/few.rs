@@ -261,7 +261,9 @@ impl Attention {
                 EPSILON,
             )?;
         }
+        crate::decode_timing::projection(kernels, stream, number, "attn_qkv")?;
         self.queries_few(on, own, shard, number, m, pass, rows)?;
+        crate::decode_timing::projection(kernels, stream, number, "attn_wqb")?;
         rows.share_beside(on, mix, Half::Attention, half.starts, m)?;
         if layer.compressor.is_some() {
             side.wait_for_aux(stream)?;
@@ -273,7 +275,9 @@ impl Attention {
             self.launch_attn_window_l2pf(on, own, shard, number, weights.ranks)?;
         }
         self.attend_few(on, own, shard, number, alike, slots, pass, rows)?;
+        crate::decode_timing::projection(kernels, stream, number, "attn_window")?;
         join(on, own, shard, m, rows)?;
+        crate::decode_timing::projection(kernels, stream, number, "attn_woa")?;
         self.few.layers[number].send_for_world(on, own, shard, weights.ranks, m, rows)?;
         Sent::of(ring, m, false)
     }

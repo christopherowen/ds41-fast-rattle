@@ -136,7 +136,7 @@ impl Cluster {
     fn wait_for_four_waves(&self, on: &Stream, rows: usize, hints: &Hints) -> Result<()> {
         let (Parts { control, state, .. }, nothing) = (self.parts()?, on.nothing()?);
         let ([first, second, _], cursor) = (parts_of(hints, &nothing), on.nothing::<Cursor>()?);
-        match (hints.any(), rows <= EARLY && !crate::decode_timing::eager(on)) {
+        match (hints.any(), rows <= EARLY && !crate::decode_timing::detailed(on)) {
             (false, false) => launch!(self, on, 1 x 32, wait_for_four_waves.prepare_wait_for_four_waves,
                 wait_for_four_waves(&control, &state, 0, LOOKS)),
             (false, true) => launch!(self, on, 1 x 32, wait_for_four_waves_early.prepare_wait_for_four_waves_early,
@@ -231,7 +231,7 @@ impl Cluster {
     /// PDL-overlapping variant of `wait_for_placed` used strictly inside `wait_for_rows` when `rows <= EARLY`
     /// and the very next kernel in `mix` is an audited PDL consumer (`end_{floats,quarters}_in_{10,5}_early`).
     fn wait_for_placed_early(&self, on: &Stream, values: usize, sent: Sent) -> Result<()> {
-        if !wait_pdl_enabled() || crate::decode_timing::eager(on) {
+        if !wait_pdl_enabled() || crate::decode_timing::detailed(on) {
             return self.wait_for_placed(on, values, sent);
         }
         let hints = self.ahead.take();
@@ -256,7 +256,7 @@ impl Cluster {
             Sent::Placed { .. } => self.wait_for_placed(on, rows * HIDDEN, sent),
             Sent::Waves { .. } => self.wait_for_four_waves(on, rows, &self.ahead.take()),
             Sent::TwoWaves => self.wait_for_two_waves(
-                on, rows, rows <= EARLY && !crate::decode_timing::eager(on), &self.ahead.take(),
+                on, rows, rows <= EARLY && !crate::decode_timing::detailed(on), &self.ahead.take(),
             ),
         }
     }

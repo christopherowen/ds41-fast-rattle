@@ -36,6 +36,8 @@ type Shape = [u32; 7];
 type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
+    // One time word per captured marker. Graphs keep the same addresses on replay.
+    pub(crate) decode_clock: std::cell::OnceCell<RefCell<crate::memory::Pinned<u64>>>,
     pub attention: ds41_attention::Programs,
     pub core: ds41_core::Programs,
     pub draft_body: ds41_draft_body::Programs,
@@ -62,6 +64,7 @@ impl Kernels {
             prefill: ds41_prefill::Programs::load(context).during("load the kernels of `prefill`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
             streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,
+            decode_clock: Default::default(),
             prepared: RefCell::default(),
         })
     }

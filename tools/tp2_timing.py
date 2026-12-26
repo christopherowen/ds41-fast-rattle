@@ -18,6 +18,8 @@ def samples(lines):
         if int(fields.pop("captures")):
             continue
         path = {"1": "eager", "0": "segments", None: "legacy"}[fields.pop("eager", None)]
+        if int(fields.pop("stamped", 0)):
+            path = "stamps"
         depth = int(fields.pop("depth", 0))
         key = (path, int(fields.pop("rank")), fields.pop("kind"), depth, int(fields.pop("rows")))
         values = {name: float(value) for name, value in fields.items()}
@@ -28,6 +30,9 @@ def samples(lines):
         phases = [v for k, v in values.items() if k.endswith("_ms") and k != "total_ms"]
         if abs(sum(phases) - values["total_ms"]) > (len(phases) + 1) * 0.000501:
             raise ValueError("incomplete phase partition " + text.strip())
+        if "attn_wob_ms" in values:
+            values["attn_ms"] = sum(values["attn_" + phase + "_ms"]
+                                    for phase in ("qkv", "wqb", "window", "woa", "wob"))
         if "cold_wait_ms" in values:
             values["outside_cold_wait_ms"] = values["total_ms"] - values["cold_wait_ms"]
         yield key, values

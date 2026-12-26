@@ -435,11 +435,11 @@ impl Ring for Cluster {
         self.together(|| {
             self.ensure_control_world();
             let count = rows.scale.len();
-            crate::decode_timing::before_wait(on)?;
+            crate::decode_timing::before_wait(&self.kernels, on)?;
             self.wait_for_rows(on, count, sent)?;
             // A fused single-row wait is inseparable from the following mix.
             if !self.waits.get() {
-                crate::decode_timing::mark(on, usize::MAX, "roce_wait")?;
+                crate::decode_timing::mark(&self.kernels, on, usize::MAX, "roce_wait")?;
             }
             self.mix(on, sent, rows)?;
             self.takes_placed(on, sent, count * HIDDEN, false)
