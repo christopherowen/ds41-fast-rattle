@@ -1,11 +1,9 @@
 -- `World` and `stage` still agree after a pass that `stage` has taken, and after the cuts that decide on its drafts.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Runs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.crate.proofs.Agrees use Others, agrees-with, not-half
-from Rattle.begin.crate.proofs.Lists use both, conj, long-set, neither, set-beside, set-here, which
-from Rattle.begin.crate.proofs.Orders use at-other, at-same
+from Rattle.begin.specs.Lemmas.Agrees use Others, agrees-with, not-half
+from Rattle.begin.specs.Lemmas.Lists use both, conj, long-set, neither, set-beside, set-here, which
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Agrees use Agrees, Same_place, Same_slot
 from Rattle.begin.specs.Mover use Place, World, at
 from Rattle.begin.specs.Runs use

@@ -9,9 +9,9 @@ from Rattle.begin.crate.proofs.Begin use
     Lent, Only_here, admitted-checks, admitted-opens, admitted-other, admitted-salt, beside-no-more, cold-fits,
     ends-inside,
     first-here, goes-on-fits, lent, long-take, replay-fits, start-is, start_for
-from Rattle.begin.crate.proofs.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside,
+from Rattle.begin.specs.Lemmas.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside,
     set-here, which
-from Rattle.begin.crate.proofs.Orders use after-both, at-same, obeys-both
+from Rattle.begin.specs.Lemmas.Orders use after-both, at-same, obeys-both
 from Rattle.begin.crate.proofs.Slots use fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, obeys-sweep, one-swept, some-number, stays-old, without

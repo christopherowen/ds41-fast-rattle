@@ -8,7 +8,7 @@ from Rattle.admit.types use parked-Parked as Parked
 from Rattle.begin.crate.proofs.Begin use long-take
 from Rattle.begin.crate.proofs.Blame {𝓁} use allowed-at
 from Rattle.begin.crate.proofs.Good {𝓁} use impl-Pasts-ways-returns-clause-lists, impl-Pasts-ways-returns-clause-sound
-from Rattle.begin.crate.proofs.Lists use beyond, is-item, last-one, long-append, neither, not-none, same-some, within-append
+from Rattle.begin.specs.Lemmas.Lists use beyond, is-item, last-one, long-append, neither, not-none, same-some, within-append
 from Rattle.begin.crate.proofs.Ways {𝓁} use both-of, each-of
 from Rattle.begin.specs use
     Best_of, Continues, Lists, Offers_checkpoint, Sound, from_checkpoint, from_pages, from_running, plan_of, replay,

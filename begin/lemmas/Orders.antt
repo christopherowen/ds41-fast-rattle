@@ -1,9 +1,7 @@
 -- What a list of orders does.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Orders ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.begin.crate.proofs.Lists use append-nil
+from Rattle.begin.specs.Lemmas.Lists use append-nil
 from Rattle.begin.specs use forget, left_over, nobody, stays
 from Rattle.begin.specs.Mover use All_there, Check, May, Obeys, World, after, at, does, forgets
 from Rattle.begin.types use Past

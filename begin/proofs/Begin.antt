@@ -8,9 +8,9 @@ from Rattle.admit.specs.Memory use Evicted, Granted, Reaches, Usable, is_parked,
 from Rattle.admit.types use
     memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
 from Rattle.begin.crate.proofs.Inside use some-parked
-from Rattle.begin.crate.proofs.Lists use both, conj, long-set, not-none, same-long, same-some, set-beside,
+from Rattle.begin.specs.Lemmas.Lists use both, conj, long-set, not-none, same-long, same-some, set-beside,
     set-here, which
-from Rattle.begin.crate.proofs.Orders use after-both, at-other, at-same, obeys-both
+from Rattle.begin.specs.Lemmas.Orders use after-both, at-other, at-same, obeys-both
 from Rattle.begin.crate.proofs.Slots use No_more, Same_world, fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, no-number, obeys-sweep, one-swept, some-number,

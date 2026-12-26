@@ -5,7 +5,7 @@ mod Small {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Known use known-is
-from Rattle.begin.crate.proofs.Lists use append-more, append-nil, same-some, which
+from Rattle.begin.specs.Lemmas.Lists use append-more, append-nil, same-some, which
 from Rattle.begin.crate.proofs.Inside use active-inside, active-runs
 from Rattle.begin.specs use
     first_orders, forget, from_running, id_of, known_next, least_of, max_of, orders_after, past_after,

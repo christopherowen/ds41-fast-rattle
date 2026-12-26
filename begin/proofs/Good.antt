@@ -8,7 +8,7 @@ from Rattle.admit.specs.Memory use is_parked
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.begin.crate.proofs.Begins {𝓁} use none-there
 from Rattle.begin.crate.proofs.Blame {𝓁} use began-traced, good-if
-from Rattle.begin.crate.proofs.Lists use append-nil, same-some
+from Rattle.begin.specs.Lemmas.Lists use append-nil, same-some
 from Rattle.begin.crate.proofs.Sounds use parked-is
 from Rattle.begin.crate.proofs.Ways {𝓁} use impl-Pasts-whole-returns-clause-best
 from Rattle.begin.specs use Best_of, Lists, Offers_checkpoint, Sound, giver, max_of, slot_in, spoiled_of, way_at, whole_for

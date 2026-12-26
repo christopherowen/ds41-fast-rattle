@@ -3,6 +3,7 @@
 
 pub mod Agrees
 pub mod Faults
+pub mod Lemmas
 pub mod Mover
 pub mod Runs
 pub mod Shown

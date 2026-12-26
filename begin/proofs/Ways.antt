@@ -7,9 +7,9 @@ use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.admit.specs.Memory use is_parked, promised
 from Rattle.admit.types use memory-Memory as Memory, parked-Parked as Parked
 from Rattle.begin.crate.proofs.Begin use ends-inside, long-take, runs-alike
-from Rattle.begin.crate.proofs.Lists use append-more, append-nil, conj, not-none, same-long, same-some, take-long
+from Rattle.begin.specs.Lemmas.Lists use append-more, append-nil, conj, not-none, same-long, same-some, take-long
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-donors-returns-clause-is
-from Rattle.begin.crate.proofs.Orders use at-other, at-same
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.crate.proofs.Sounds use
     Has_plan, donor-at, inside-of, offers-checkpoint, pages-has, pages-sound, parked-is, replay-ends, running-exact,
     running-inside, running-sound, short-donor, used-of

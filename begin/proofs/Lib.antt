@@ -1,7 +1,6 @@
 -- The proofs of what `src/` leaves open.
 
 pub mod After
-pub mod Agrees
 pub mod Begin
 pub mod Begins
 pub mod Blame
@@ -11,20 +10,15 @@ pub mod Goals
 pub mod Good
 pub mod Inside
 pub mod Known
-pub mod Lists
 pub mod Loops
 pub mod Offers
-pub mod Orders
 pub mod Parked
 pub mod Ran
 pub mod Rows
-pub mod Runs
 pub mod Shown
 pub mod Slots
 pub mod Small
 pub mod Sounds
 pub mod Sweep
-pub mod Tried
-pub mod Turns
 pub mod Ways
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -1,7 +1,5 @@
 -- What is needed of lists.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Lists ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.serve.specs use starts_same

@@ -6,7 +6,7 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.admit.specs.Memory use active_of, is_parked, promised
 from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
 from Rattle.begin.crate.proofs.Begin use long-take, runs-alike
-from Rattle.begin.crate.proofs.Lists use beyond, both, conj, not-none, same-some, which
+from Rattle.begin.specs.Lemmas.Lists use beyond, both, conj, not-none, same-some, which
 from Rattle.begin.crate.proofs.Known use is-max
 from Rattle.begin.specs use
     At_checkpoint, Best_of, Fits, Runs_alike, Is_clean, Lends, Of_slot, Offers_checkpoint, Offers_pages, Placed,

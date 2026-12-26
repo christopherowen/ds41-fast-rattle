@@ -608,8 +608,8 @@ impl Pasts {
         ensures right {
             (before middle : _) (world world' : World) (keep : _) (as_ran : _) (given answers : _) → Fits self.old before world
             → all_bare as_ran ≡ all_bare parts.now → Planned before as_ran
-            → Passed keep as_ran given answers before middle → Stops_some as_ran middle engine.now
-            → Passes as_ran alone.now before middle world world'
+            → Passed keep as_ran given answers before middle → Stops_some parts.now middle engine.now
+            → Passes as_ran alone.now before engine.now world world'
             → Obeys result world' × Fits self.new engine.now (after result world')
         }
         ensures clean { Is_clean self.new engine.now }

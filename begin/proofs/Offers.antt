@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Offers ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.admit.types use parked-Parked as Parked
-from Rattle.begin.crate.proofs.Lists use not-none, same-some
+from Rattle.begin.specs.Lemmas.Lists use not-none, same-some
 from Rattle.begin.specs use Best_of, No_worse
 from Rattle.begin.types use parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not

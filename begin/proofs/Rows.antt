@@ -5,7 +5,7 @@ mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Begin use long-take
-from Rattle.begin.crate.proofs.Lists use long-append, long-drop
+from Rattle.begin.specs.Lemmas.Lists use long-append, long-drop
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-rows-returns-clause-is
 from Rattle.begin.specs use All_widened, Fits, Placed, Widens, all_widened, has_job, is_kept, past_at, widened
 from Rattle.begin.specs.Mover use Goes_with, Place, Takes, World

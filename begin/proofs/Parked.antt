@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Parked {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, ℕ, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.begin.crate.needs {𝓁} as goal
-from Rattle.begin.crate.proofs.Lists use not-none, same-some
+from Rattle.begin.specs.Lemmas.Lists use not-none, same-some
 from Rattle.begin.crate.proofs.Offers use common-short
 from Rattle.begin.specs use By_checkpoint, Continues
 from Rattle.begin.specs.Shown use Goes_by_kind

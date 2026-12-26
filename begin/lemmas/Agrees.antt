@@ -1,10 +1,8 @@
 -- `stage` takes the orders that are right for `World`.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Agrees ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.crate.proofs.Lists use conj, long-set, set-beside, set-here, which
-from Rattle.begin.crate.proofs.Orders use at-other, at-same
+from Rattle.begin.specs.Lemmas.Lists use conj, long-set, set-beside, set-here, which
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Agrees use Agrees, Distinct, Same_place, Same_point, Same_slot, Stage_takes, Untouched
 from Rattle.begin.specs.Mover use
     All_ready, All_slots, All_there, Check, May, Obeys, Place, Whole_slot, World, after, at, check_of, does, forgets,

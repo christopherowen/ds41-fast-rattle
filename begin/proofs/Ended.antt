@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.admit.specs.Memory use is_parked
 use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Inside use parked-ends
-from Rattle.begin.crate.proofs.Lists use both
+from Rattle.begin.specs.Lemmas.Lists use both
 from Rattle.begin.crate.proofs.Sweep use after-forget, clean-swept, fits-left, fits-swept, obeys-sweep
 from Rattle.begin.specs use Fits, Numbered, forget, left_over, past_at
 from Rattle.begin.specs.Mover use Obeys, after

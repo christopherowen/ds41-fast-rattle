@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.admit.types use parked-Parked as Parked
 use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Inside use active-inside, parked-inside
-from Rattle.begin.crate.proofs.Lists use
+from Rattle.begin.specs.Lemmas.Lists use
     append-more, append-nil, drop-found, drop-more, first-of, long-set, no-more, read, set-beside, set-here
 from Rattle.begin.crate.proofs.Offers use Alike, one-more
 from Rattle.begin.specs use

@@ -9,7 +9,7 @@ use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.crate.proofs.Begin use all-sensible, had, sound-sensible, start-is, start_for
 from Rattle.begin.crate.proofs.First use all-well
 from Rattle.begin.crate.proofs.Inside use parked-ends
-from Rattle.begin.crate.proofs.Lists use beyond, both, conj, long-set, not-none, same-some, set-beside, set-here, which
+from Rattle.begin.specs.Lemmas.Lists use beyond, both, conj, long-set, not-none, same-some, set-beside, set-here, which
 from Rattle.begin.crate.proofs.Sweep use fits-left, swept-goes
 from Rattle.begin.specs use
     At_checkpoint, Begins, Fits, Lends, Sound, Swept, Waits_well, adopts, all_starts, begun, first_orders, forget,

@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Known ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.begin.crate.proofs.Lists use both, conj, which
+from Rattle.begin.specs.Lemmas.Lists use both, conj, which
 from Rattle.begin.specs use is_full, is_same, known_next, max_of
 from Rattle.resume.specs use Full, class, class_after
 from Rattle.resume.types use Engine as Rules, Piece

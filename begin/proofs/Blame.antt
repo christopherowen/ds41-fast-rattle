@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Blame {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.begin.crate.needs {𝓁} as goal
-from Rattle.begin.crate.proofs.Lists use
+from Rattle.begin.specs.Lemmas.Lists use
     all-same, append-more, append-nil, beyond, drop-found, long-append, long-set, no-more, read, same-some,
     set-beside, set-here
 from Rattle.begin.specs.Faults use

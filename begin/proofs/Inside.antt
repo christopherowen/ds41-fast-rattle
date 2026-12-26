@@ -5,7 +5,7 @@ mod Inside ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use Sound, active_of, active_slots, is_parked, parked_slots
 from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, parked-Parked as Parked
-from Rattle.begin.crate.proofs.Lists use not-none
+from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.pool.specs use count
 from Rattle.serve.specs use Sane, job_of
 from Rattle.serve.types use Engine, Job

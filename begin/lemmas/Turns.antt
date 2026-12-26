@@ -1,14 +1,12 @@
 -- What a turn leaves is what `Passes` asks for, and `stage` agrees with it. So `Pasts::ran` may count on it.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Turns ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use ends, walked
-from Rattle.begin.crate.proofs.Agrees use used-agrees
-from Rattle.begin.crate.proofs.Lists use append-more, both, long-append, take-long, which
-from Rattle.begin.crate.proofs.Orders use at-other, at-same
-from Rattle.begin.crate.proofs.Runs use cuts-agree, if-given, run-agrees, same-count
-from Rattle.begin.specs use Fits
+from Rattle.begin.specs.Lemmas.Agrees use used-agrees
+from Rattle.begin.specs.Lemmas.Lists use append-more, both, long-append, take-long, which
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
+from Rattle.begin.specs.Lemmas.Runs use cuts-agree, if-given, run-agrees, same-count
+from Rattle.begin.specs use Fits, Stopped
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
@@ -607,26 +605,78 @@ cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} 
       };
     }
 
+-- ### Some of the requests are stopped after the pass
+
+pub stay-stopped : {before middle after : Engine} {parts : List Part} → ((slot : ℕ) → Stopped slot middle after)
+    → All_stay before middle parts → All_stay before after parts
+stay-stopped {before} {middle} {after} stopped stays at part found = on (stopped part.slot).left
+  where
+    was : Stays before middle part
+    was = stays at part found
+
+    on : ((held_by part.slot after ≡ held_by part.slot middle)
+          × ((job : Job) → job_of part.slot after ≡ Some job → job_of part.slot middle ≡ Some job))
+        ⊎ ((held_by part.slot after ≡ 0) × (job_of part.slot after ≡ None)) → Stays before after part
+    on (inr (empty, _)) = none-stays part empty
+    on (inl (same, _)) = record {
+      least = λ some_held. omega only (same, was.least (omega only (same, some_held)));
+      most = λ some_held. omega only (same, was.most (omega only (same, some_held)));
+      text = λ some_held.
+        subst (λ held. take held (take (part.from + length part.tokens) (text_of part.slot before) ++ part.drafts)
+            ≡ take held (text_of part.slot after)) (sym same)
+          (was.text (omega only (same, some_held)) ∙ ap (take (held_by part.slot middle)) (sym (stopped part.slot).text));
+    }
+
+pub passes-stopped : {before middle after : Engine} {parts : List Part} {alone : List Bool} {world world' : World}
+    → ((slot : ℕ) → Stopped slot middle after) → Passes parts alone before middle world world'
+    → Passes parts alone before after world world'
+passes-stopped {before} {middle} {after} {parts} {alone} {world} {world'} stopped passes = record {
+  rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same;
+  place = λ at part found some_held. place part (passes.place at part found) some_held;
+  ready = λ at part found job is inside all. passes.ready at part found job is inside (whole part job all);
+}
+  where
+    place : (part : Part)
+        → (0 < held_by part.slot middle
+          → world'.places part.slot ≡ Place.Has (take (held_by part.slot middle) (text_of part.slot middle)))
+        → 0 < held_by part.slot after
+        → world'.places part.slot ≡ Place.Has (take (held_by part.slot after) (text_of part.slot after))
+    place part was some_held = elim (stopped part.slot).left [
+      | inl (same, _) ↦
+          was (omega only (same, some_held))
+            ∙ ap (λ held. Place.Has (take held (text_of part.slot middle))) (sym same)
+            ∙ ap (λ text. Place.Has (take (held_by part.slot after) text)) (sym (stopped part.slot).text)
+      | inr (empty, _) ↦ absurd (omega only (empty, some_held))
+    ]
+
+    whole : (part : Part) (job : Job) → job.prompt ≤ held_by part.slot after → job.prompt ≤ held_by part.slot middle
+    whole part job all = elim (stopped part.slot).left [
+      | inl (same, _) ↦ omega only (same, all)
+      | inr (empty, _) ↦ omega only (empty, all)
+    ]
+
 -- `stage` has taken the `Run`s of a turn, and the `Shorten` after them. Then there is a `World` with which it agrees, and the
 -- turn has changed the one before it as `Passes` says. So what `Pasts::ran` promises holds for it, and `stage` takes its
 -- orders too (`all-taken`).
-pub turn-agrees : {before after : Engine} {parts : List Part} {cuts : List Cut} (runs : List Run_of) (alone : List Bool)
-    {world : World} {stage middle last : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
-    → Agrees world stage → Planned before parts → Passed keep parts given answers before after
+pub turn-agrees : {before middle after : Engine} {parts : List Part} {cuts : List Cut} (runs : List Run_of) (alone : List Bool)
+    {world : World} {stage ran_out last : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
+    → Agrees world stage → Planned before parts → Passed keep parts given answers before middle
+    → ((slot : ℕ) → Stopped slot middle after)
     → All_sent before parts (all_asked runs) (all_parts runs) → Runs_well (texts_of before) runs → Settles after parts cuts
-    → Takes_runs runs stage middle → Shortens cuts middle last
+    → Takes_runs runs stage ran_out → Shortens cuts ran_out last
     → (world' : World) × Passes parts alone before after world world' × Agrees world' last
-turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} {last} agrees planned passed sent well settles
+turn-agrees {before} {middle} {after} {parts} {cuts} runs alone {world} {stage} {ran_out} {last} agrees planned passed stopped sent
+    well settles
     taken shortens =
     let asked = all_asked runs in
     let rows = all_parts runs in
-    let first : Agrees (all_ran (texts_of before) asked rows world) middle =
-      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = middle} taken well agrees in
+    let first : Agrees (all_ran (texts_of before) asked rows world) ran_out =
+      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = ran_out} taken well agrees in
     (turned before parts asked rows cuts world,
       turn-passes {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} alone world
-        planned (passed-stay planned passed) sent settles,
+        planned (stay-stopped stopped (passed-stay planned passed)) sent settles,
       cut-agrees {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} world
-        {middle = middle} {last = last} sent settles first shortens)
+        {middle = ran_out} {last = last} sent settles first shortens)
 
 -- ## A chunk that stops between two layers
 
