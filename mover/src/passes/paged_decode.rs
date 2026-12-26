@@ -342,6 +342,10 @@ impl PagedPrefill {
         let rank = resident.weights().rank;
         let top = halves.last().filter(|half| half.layer + 1 == LAYERS);
         let tail = top.map_or(0, |half| half.rows().min(WINDOW));
+        // Upper layers (`20..39`) can run `run_sp_to_output` cleanly whenever NO CED row-trimming occurs
+        // anywhere in `20..39` (so layer 20's per-rank `blocks` partition matches layers 24/28/32/36 identically).
+        let sp_upper_ok = halves.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
+        let layer_sp_ok = |layer: usize| layer < TRIMS || sp_upper_ok;
 
         for half in &halves {
             if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
@@ -366,7 +370,7 @@ impl PagedPrefill {
                 let layer = &weights.layers[number];
                 let use_sp_attn = tp2_sp_prefill_enabled()
                     && world_size >= 2
-                    && number < TRIMS
+                    && layer_sp_ok(number)
                     && half.from == 0
                     && half.first == 0
                     && kept == count
@@ -404,7 +408,7 @@ impl PagedPrefill {
                 let next = &resident.weights().layers[number + 1];
                 let next_sp = tp2_sp_prefill_enabled()
                     && world_size >= 2
-                    && number + 1 < TRIMS
+                    && layer_sp_ok(number + 1)
                     && half.from == 0
                     && half.first == 0
                     && kept == count
