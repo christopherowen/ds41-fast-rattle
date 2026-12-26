@@ -994,6 +994,12 @@ fn run() -> Result<()> {
     let mut corpus_sam = mover_exec::sam::CorpusSam::new();
     let mut spec_memory = mover_exec::sam::SpecMemory::new();
 
+    // Separate cold starts from measured cases in both ranks' device logs.
+    let timing_case = |name: &str, phase: &str| {
+        if args.world_size == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some() {
+            eprintln!("TP2_DECODE_CASE rank={} name={name} phase={phase}", args.rank);
+        }
+    };
     // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
     // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
     // `OffloadState` GPU-resident experts & captured CUDA graphs warm (0 warmup tokens counted in timed metrics).
@@ -1004,6 +1010,7 @@ fn run() -> Result<()> {
         let mut first_round_cold = 0.0f64;
         let mut last_round_cold = 0.0f64;
         for round in 0..args.warmup_rounds {
+            timing_case(&format!("warmup_{round}"), "warmup");
             let wp = warmup_prompt_for_round(&args, round);
             warm_prefill_toks += wp.len();
             let chunks = PagedPrefill::plan_chunks(args.world_size, wp.len() as u32, args.max_rows)?;
@@ -1231,6 +1238,7 @@ fn run() -> Result<()> {
     let mut sb30_all: Vec<f64> = Vec::new();
     let eval_case_count = eval_cases.len();
     for (case_idx, eval_case) in eval_cases.into_iter().enumerate() {
+        timing_case(&eval_case.label, if args.warmup_steps > 0 { "warmup" } else { "measure" });
         let case_concurrency = eval_case.prompts.len();
         let total_decode = args.warmup_steps + eval_case.decode_steps;
         let case_spec_k = eval_case.spec_k;
@@ -1480,6 +1488,7 @@ fn run() -> Result<()> {
     loop {
         if !timed_started && slots.iter().all(|s| s.emitted >= args.warmup_steps) {
             ctrl.barrier(350 + (case_idx as u32) * 100)?;
+            timing_case(&eval_case.label, "measure");
             t_decode = Instant::now();
             timed_started = true;
         }
@@ -1962,6 +1971,7 @@ fn run() -> Result<()> {
     // Optional live bit-exactness proof: reset slot 0 and replay slot 0's exact prompt at K=0,
     // asserting every speculative token matches K=0 greedy output 100% bit-for-bit on live GPUs!
     if eval_case.verify_spec_vs_k0 && case_spec_k > 0 {
+        timing_case(&eval_case.label, "k0");
         let all_slots: Vec<u32> = (0..case_concurrency as u32).collect();
         let reset_ans = mover.obey(Order::Reset { slots: all_slots })?;
         check!(reset_ans == Answer::Done, "unexpected Reset answer: {reset_ans:?}");
