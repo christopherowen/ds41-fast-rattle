@@ -546,11 +546,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | Eleven of the longest answers at once, which take memory and give it back, and more checkpoints than there is room for: `Map`, `Unmap`, `Forget` | passed | passed |
   | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | passed |
 
-  - All ran with the engine `865e7a55` and the mover `17568130`, the first digits of their SHA-256. No mover refused an
+  - All ran with the engine `865e7a55` and the mover `d8dc9ab8`, the first digits of their SHA-256. No mover refused an
     order but the one with the wrong pack, and no answer was one that the engine didn't expect. Every rank got the
     orders of rank 0 and gave the same answers, or the test would have failed.
   - All orders that [go over the network cards too](docs/engine.md#orders-over-the-network-cards) did so, 185 at the
-    switch and 192 in the ring, and each time both copies were the same. The three other movers got 149 of the 1,131
+    switch and 196 in the ring, and each time both copies were the same. The three other movers got 200 of the 1,143
     copies over the cards first. On a computer that is so busy this is luck, and says nothing about a Spark.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
