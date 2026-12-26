@@ -4,8 +4,8 @@ mod Order where
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.calls.specs.Meaning use true_or_not
 from Rattle.calls.specs use
-    Depth, begins, find, fault, follow, follows, go, goes_on, look, plain, read, said, settle, sign_at, signs,
-    state_for, text_of, turn_for
+    Depth, begins, find, fault, follow, follows, go, goes_on, hears, look, plain, read, said, settle, sign_at, signs,
+    state_for, text_of, texts, turn_for
 from Rattle.calls.types use Event, Letter, Place, Sign, State
 from RattleGenerated.Prelude use None, Option, Some, cond
 from std.Bool use Bool, false, true
@@ -60,23 +60,22 @@ fault-leads Place.InKey = refl
 fault-leads Place.AtKind = refl
 fault-leads Place.InValue = refl
 
-sign-leads : (state : State) (sign : Sign) → Among sign (signs state.tools state.place)
+sign-leads : (state : State) (sign : Sign) → Among sign (signs state.place)
     → Leads state.place (sign_at state sign).0 (sign_at state sign).1.place
-sign-leads state sign among = by state.tools state.place refl refl
+sign-leads state sign among = by state.place refl
   where
-    by : (tools : Bool) (place : Place) → state.tools ≡ tools → state.place ≡ place
+    by : (place : Place) → state.place ≡ place
         → Leads state.place (sign_at state sign).0 (sign_at state sign).1.place
-    by _ Place.InThought here at = grind only (among, here, at)
-    by true Place.InText here at = grind only (among, here, at)
-    by false Place.InText here at = grind only (among, here, at)
-    by _ Place.InCalls here at = grind only (among, here, at)
-    by _ Place.AtCall here at = grind only (among, here, at)
-    by _ Place.InName here at = grind only (among, here, at)
-    by _ Place.InCall here at = grind only (among, here, at)
-    by _ Place.AtTag here at = grind only (among, here, at)
-    by _ Place.InKey here at = grind only (among, here, at)
-    by _ Place.AtKind here at = grind only (among, here, at)
-    by _ Place.InValue here at = grind only (among, here, at)
+    by Place.InThought at = grind only (among, at)
+    by Place.InText at = grind only (among, at)
+    by Place.InCalls at = grind only (among, at)
+    by Place.AtCall at = grind only (among, at)
+    by Place.InName at = grind only (among, at)
+    by Place.InCall at = grind only (among, at)
+    by Place.AtTag at = grind only (among, at)
+    by Place.InKey at = grind only (among, at)
+    by Place.AtKind at = grind only (among, at)
+    by Place.InValue at = grind only (among, at)
 
 said-leads : (codes : List ℕ) (more : List Event)
     → follows Depth.NoCall (said codes ++ more) ≡ follows Depth.NoCall more
@@ -104,12 +103,12 @@ settle-leads state text = grind only (fault-leads state.place)
 
 look-leads : (state : State) (first : Letter) (rest : List Letter)
     → Leads state.place (look state first rest).0 (look state first rest).1.place
-look-leads state first rest = by (find (signs state.tools state.place) (first ∷ rest)) refl
+look-leads state first rest = by (find (signs state.place) (first ∷ rest)) refl
   where
-    by : (hit : Option Sign) → find (signs state.tools state.place) (first ∷ rest) ≡ hit
+    by : (hit : Option Sign) → find (signs state.place) (first ∷ rest) ≡ hit
         → Leads state.place (turn_for state first hit).0 (turn_for state first hit).1.place
     by None _ = plain-leads state first
-    by (Some sign) found = sign-leads state sign (find-among (signs state.tools state.place) (first ∷ rest) sign found)
+    by (Some sign) found = sign-leads state sign (find-among (signs state.place) (first ∷ rest) sign found)
 
 joins : (place middle : Place) (one other : List Event) → Leads place one middle
     → follows (depth_of middle) other ≡ Some Depth.NoCall → follows (depth_of place) (one ++ other) ≡ Some Depth.NoCall
@@ -126,7 +125,40 @@ in-order state zero (first ∷ text) =
       (joins now.place next (look now first text).0 _ (look-leads now first text)
         (in-order (look now first text).1 (look now first text).2 text))
 
-pub all-in-order : (thinks tools : Bool) (text : List Letter)
-    → follows Depth.NoCall (read (state_for thinks tools) 0 text) ≡ Some Depth.NoCall
-all-in-order true tools text = in-order (state_for true tools) 0 text
-all-in-order false tools text = in-order (state_for false tools) 0 text
+pub all-in-order : (thinks : Bool) (text : List Letter)
+    → follows Depth.NoCall (read (state_for thinks) 0 text) ≡ Some Depth.NoCall
+all-in-order true text = in-order (state_for true) 0 text
+all-in-order false text = in-order (state_for false) 0 text
+
+-- Without tools only thoughts and text are left, and these may stand next to each other.
+pub hears-in-order : (tools : Bool) (events : List Event) → follows Depth.NoCall events ≡ Some Depth.NoCall
+    → follows Depth.NoCall (hears tools events) ≡ Some Depth.NoCall
+hears-in-order true _ are = are
+hears-in-order false events _ = only-text events
+  where
+    only-text : (events : List Event) → follows Depth.NoCall (texts events) ≡ Some Depth.NoCall
+    only-text [] = refl
+    only-text (Event.Thought _ ∷ rest) = only-text rest
+    only-text (Event.Said _ ∷ rest) = only-text rest
+    only-text (Event.Nameless ∷ rest) = only-text rest
+    only-text (Event.Called _ ∷ rest) = only-text rest
+    only-text (Event.Given _ _ ∷ rest) = only-text rest
+    only-text (Event.Part _ ∷ rest) = only-text rest
+    only-text (Event.Whole ∷ rest) = only-text rest
+    only-text (Event.Ended _ ∷ rest) = only-text rest
+
+pub hears-append : (tools : Bool) (one other : List Event)
+    → hears tools (one ++ other) ≡ hears tools one ++ hears tools other
+hears-append true _ _ = refl
+hears-append false one other = by one
+  where
+    by : (one : List Event) → texts (one ++ other) ≡ texts one ++ texts other
+    by [] = refl
+    by (Event.Thought code ∷ rest) = ap (Event.Thought code ∷◌) (by rest)
+    by (Event.Said code ∷ rest) = ap (Event.Said code ∷◌) (by rest)
+    by (Event.Nameless ∷ rest) = by rest
+    by (Event.Called _ ∷ rest) = by rest
+    by (Event.Given _ _ ∷ rest) = by rest
+    by (Event.Part _ ∷ rest) = by rest
+    by (Event.Whole ∷ rest) = by rest
+    by (Event.Ended _ ∷ rest) = by rest

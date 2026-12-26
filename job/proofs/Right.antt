@@ -7,15 +7,15 @@ from Rattle.answers.specs use
 from Rattle.answers.specs.Hearing use hear-more, one-step, seen-gathered, told-right
 from Rattle.answers.types use
     Head, seen-Seen as Seen, stream-Delta as Delta, stream-Heard as Heard, stream-Teller as Teller
-from Rattle.calls.specs use Depth, InOrder, Waits, means, state_for, steps
+from Rattle.calls.specs use Depth, InOrder, Waits, hears, means, read, state_for, steps
 from Rattle.calls.specs.Meaning use steps-read, steps-wait
-from Rattle.calls.specs.Order use all-in-order
-from Rattle.calls.types use Event, Letter, Reader
+from Rattle.calls.specs.Order use all-in-order, hears-append, hears-in-order
+from Rattle.calls.types use Event, Letter
 from Rattle.job.specs use
     Streamed, all_of, all_said, all_voiced, answered, before, client, counts_for, end_for, end_in, ended, events_in,
     finished, found_by, grown, heard, is_over, job_for, last_token, meaning, only_last, read_all, read_some, run_in,
     taken, text_in, told, tokens_of, visible, voice_after, voice_for, voiced, whole_body
-from Rattle.job.types use Goes, Job, Then, Way, Whole, Wish, shape-Kind as Kind, shape-Voice as Voice
+from Rattle.job.types use Ear, Goes, Job, Then, Way, Whole, Wish, shape-Kind as Kind, shape-Voice as Voice
 from Rattle.stops.specs use
     ends, has_end, is_some, reason, run_for, sent, stop_of, takes, tells, to_end, why, written
 from Rattle.stops.specs.Meaning use
@@ -161,34 +161,38 @@ read-few vocabulary now (token ∷ rest) done = omega only (some-few vocabulary 
 
 -- ## Events
 
-abbrev read_on : Option Reader → List Letter → List Event
+abbrev read_on : Option Ear → List Letter → List Event
 read_on None letters = all_said letters
-read_on (Some reader) letters = means reader letters
+read_on (Some ear) letters = hears ear.tools (means ear.reader letters)
 
-abbrev Waiting : Option Reader → Type 0
+abbrev Waiting : Option Ear → Type 0
 Waiting None = Unit {0}
-Waiting (Some reader) = Waits reader.state reader.held
+Waiting (Some ear) = Waits ear.reader.state ear.reader.held
 
 said-more : (one more : List Letter) → all_said (one ++ more) ≡ all_said one ++ all_said more
 said-more [] _ = refl
 said-more (letter ∷ one) more = ap (Event.Said letter.code ∷◌) (said-more one more)
 
-found-more : (reader : Option Reader) (letters rest : List Letter) → Waiting reader
+found-more : (reader : Option Ear) (letters rest : List Letter) → Waiting reader
     → read_on reader (letters ++ rest)
       ≡ (found_by reader letters false).0 ++ read_on (found_by reader letters false).1 rest
 found-more None letters rest _ = said-more letters rest
-found-more (Some reader) letters rest waits = steps-read reader.state reader.held letters rest waits
+found-more (Some ear) letters rest waits =
+    let (events, state, held) = steps ear.reader.state ear.reader.held letters in
+    ap (hears ear.tools) (steps-read ear.reader.state ear.reader.held letters rest waits)
+      ∙ hears-append ear.tools events (means (record { state = state; held = held }) rest)
 
-found-all : (reader : Option Reader) (letters : List Letter) → Waiting reader
+found-all : (reader : Option Ear) (letters : List Letter) → Waiting reader
     → read_on reader letters ≡ (found_by reader letters true).0
 found-all None _ _ = refl
-found-all (Some reader) letters waits =
-    ap (means reader) (sym (append-nil letters)) ∙ steps-read reader.state reader.held letters [] waits
+found-all (Some ear) letters waits =
+    ap (hears ear.tools) (ap (means ear.reader) (sym (append-nil letters))
+      ∙ steps-read ear.reader.state ear.reader.held letters [] waits)
 
-found-waits : (reader : Option Reader) (letters : List Letter) → Waiting reader
+found-waits : (reader : Option Ear) (letters : List Letter) → Waiting reader
     → Waiting (found_by reader letters false).1
 found-waits None _ _ = tt
-found-waits (Some reader) letters waits = steps-wait reader.state reader.held letters waits
+found-waits (Some ear) letters waits = steps-wait ear.reader.state ear.reader.held letters waits
 
 seen-more : (seen : Seen) (one more : List Event) → seen_all (seen_all seen one) more ≡ seen_all seen (one ++ more)
 seen-more _ [] _ = refl
@@ -522,8 +526,10 @@ said-in-order (_ ∷ rest) = said-in-order rest
 
 meaning-in-order : (kind : Kind) (thinks tools : Bool) (letters : List Letter)
     → InOrder (meaning kind thinks tools letters)
-meaning-in-order Kind.Chat thinks tools letters = all-in-order thinks tools letters
-meaning-in-order Kind.Message thinks tools letters = all-in-order thinks tools letters
+meaning-in-order Kind.Chat thinks tools letters =
+    hears-in-order tools (read (state_for thinks) 0 letters) (all-in-order thinks letters)
+meaning-in-order Kind.Message thinks tools letters =
+    hears-in-order tools (read (state_for thinks) 0 letters) (all-in-order thinks letters)
 meaning-in-order Kind.Text _ _ letters = said-in-order letters
 
 told-whole : (head : Head) (all : List Event) (steps : List (List Event))

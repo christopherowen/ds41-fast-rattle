@@ -33,7 +33,7 @@ run_of wish prompt = record {
   envelope = wish.envelope;
   streams = wish.streams;
   text = record { decoder = wish.decoder; run = run_for wish.thinks [] };
-  reader = Some (record { state = state_for wish.thinks wish.tools; held = [] });
+  reader = Some (record { reader = record { state = state_for wish.thinks; held = [] }; tools = wish.tools });
   seen = record { calls = false; broken = false };
   teller = record { started = 0; some = false; is_text = false; name = []; value = [] };
   output = output_of wish;

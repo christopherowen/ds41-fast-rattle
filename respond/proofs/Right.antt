@@ -6,9 +6,9 @@ from Rattle.answers.specs use ascii, frame, frames, http, response, seen_all, st
 from Rattle.answers.specs.ResponseStream use closed, closing, done_items, end_event, numbered, Told
 from Rattle.answers.types use
     response_stream-Output as Output, responses-Envelope as Envelope, responses-Status as Status, usage-Counts as Counts
-from Rattle.calls.types use Event, Reader
+from Rattle.calls.types use Event
 from Rattle.job.specs use found_by, is_none, is_over, text_after
-from Rattle.job.types use text-Text as Text
+from Rattle.job.types use Ear, text-Text as Text
 from Rattle.respond.crate.proofs.Told use
     Follows, follows-all, follows-closed, follows-more, follows-none, frames-more, numbered-more
 from Rattle.respond.specs use
@@ -80,7 +80,7 @@ on-right run next told _ None follows kept =
     (told, (follows, (kept, ap (λ streams. only streams (frames (numbered run.output.sequence told))) kept.2)))
 on-right run next told now (Some status) follows kept = ended-right run next told status now follows kept
 
-answered-right : (run : Run) (size : ℕ) (text : Text) (reader : Option Reader) (events : List Event)
+answered-right : (run : Run) (size : ℕ) (text : Text) (reader : Option Ear) (events : List Event)
     (reason ends : Option ℕ) (now : ℕ)
   → Step run (answered (record run { size = size; text = text; reader = reader }) events reason ends now)
 answered-right run size text reader events reason ends now =

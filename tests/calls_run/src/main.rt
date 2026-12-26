@@ -8,7 +8,7 @@
 
 #![targets("x86_64-linux")]
 
-use calls::{gather, rehearse, Answer, Event, Letter, Reader, Segment};
+use calls::{gather, hears, rehearse, Answer, Event, Letter, Reader, Segment};
 use std::io;
 use std::vec::Vec;
 
@@ -34,11 +34,11 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
         pieces.push(piece(input, at));
         left -= 1;
     }
-    let mut reader = Reader::new(thinks, tools);
+    let mut reader = Reader::new(thinks);
     for piece in pieces.as_slice() {
-        put_events(output, reader.push(piece.as_slice()).as_slice());
+        put_events(output, hears(tools, reader.push(piece.as_slice())).as_slice());
     }
-    put_events(output, reader.finish().as_slice());
+    put_events(output, hears(tools, reader.finish()).as_slice());
     put_answer(output, &gather(rehearse(thinks, tools, pieces.as_slice()).as_slice()));
 }
 

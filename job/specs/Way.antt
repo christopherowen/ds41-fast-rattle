@@ -4,13 +4,13 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌, ◌^◌
 from Rattle.answers.specs use frames, http, join_all, seen_all, sse_head, tell_all, tidy
 from Rattle.answers.types use
     Head, message_stream-Kind as KindOf, seen-Seen as Seen, stream-Delta as Delta, usage-Counts as Counts
-from Rattle.calls.specs use gather, means, state_for, steps
+from Rattle.calls.specs use gather, hears, means, state_for, steps
 from Rattle.calls.types use Event, Letter, Reader
 from Rattle.job.specs.Fault use fault_said
 from Rattle.job.specs.Shape use all_voiced, blocks_in, first_frames, last_frames, whole_body
 from Rattle.job.specs.Text use is_over, text_after
 from Rattle.job.types use
-    Fails, Goes, Job, Over, Then, Way, Whole, Wish, fault-Fault as Fault, shape-Kind as Kind, shape-Voice as Voice,
+    Ear, Fails, Goes, Job, Over, Then, Way, Whole, Wish, fault-Fault as Fault, shape-Kind as Kind, shape-Voice as Voice,
     text-Text as Text
 from Rattle.stops.specs use run_for
 from Rattle.stops.types use End, Run
@@ -23,9 +23,9 @@ from std.List use List, [], ◌++◌, ◌∷◌
 
 -- ## The start
 
-abbrev pub reader_for : Kind → (thinks tools : Bool) → Option Reader
+abbrev pub reader_for : Kind → (thinks tools : Bool) → Option Ear
 reader_for Kind.Text _ _ = None
-reader_for _ thinks tools = Some (record { state = state_for thinks tools; held = [] })
+reader_for _ thinks tools = Some (record { reader = record { state = state_for thinks; held = [] }; tools = tools })
 
 abbrev pub voice_for : Kind → Head → (usage : Bool) → Voice
 voice_for Kind.Chat head _ = Voice.Chat (record { head = head; begun = false })
@@ -75,12 +75,13 @@ all_said [] = []
 all_said (letter ∷ rest) = Event.Said letter.code ∷ all_said rest
 
 -- What the letters say. At the end of the answer nothing waits any more.
-abbrev pub found_by : Option Reader → List Letter → (ends : Bool) → List Event × Option Reader
+abbrev pub found_by : Option Ear → List Letter → (ends : Bool) → List Event × Option Ear
 found_by None letters _ = (all_said letters, None)
-found_by (Some reader) letters ends =
-    let (events, state, held) = steps reader.state reader.held letters in
+found_by (Some ear) letters ends =
+    let (events, state, held) = steps ear.reader.state ear.reader.held letters in
     let next : Reader = record { state = state; held = held } in
-    cond ends (events ++ means next [], None) (events, Some next)
+    cond ends (hears ear.tools (events ++ means next []), None)
+      (hears ear.tools events, Some (record { reader = next; tools = ear.tools }))
 
 -- What the client hears of the events of a step.
 abbrev pub told : Head → Way → List Event → List ℕ × Way

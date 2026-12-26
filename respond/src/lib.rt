@@ -38,7 +38,7 @@ use answers::stream::Teller;
 use answers::tidy::Tidied;
 use calls::{Event, Reader};
 use job::fault::Fault;
-use job::find;
+use job::{find, Ear};
 use job::text::Text;
 use last::{last_word, reason_of, told_fault};
 use std::vec::Vec;
@@ -87,7 +87,7 @@ pub struct Run {
     envelope: Envelope,
     streams: bool,
     text: Text,
-    reader: Option<Reader>,
+    reader: Option<Ear>,
     seen: Seen,
     teller: Teller,
     output: Output,
@@ -154,7 +154,7 @@ impl Run {
             envelope,
             streams,
             text: Text::new(decoder, thinks, Vec::new()),
-            reader: Some(Reader::new(thinks, tools)),
+            reader: Some(Ear { reader: Reader::new(thinks), tools }),
             seen: Seen::new(),
             teller: Teller::new(),
             output: Output::new(seed, single, custom),

@@ -71,9 +71,14 @@ gather = record {
   loop-event = λ now. specs.gather_all now.answer now.open now.event-iterator ≡ specs.gather now.events.now;
 }
 
+abbrev pub hears {𝓁} : given.hears-given {𝓁, _}
+hears = record {
+  loop-event = λ now. now.texts ++ specs.texts now.event-iterator ≡ specs.texts now.args.events;
+}
+
 abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}
 rehearse = record {
   loop-piece = λ now.
-      specs.read (specs.state_for now.thinks now.tools) 0 (specs.joined now.pieces.now)
+      specs.read (specs.state_for now.thinks) 0 (specs.joined now.pieces.now)
       ≡ now.found ++ specs.means now.reader (specs.joined now.piece-iterator);
 }

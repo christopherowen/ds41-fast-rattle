@@ -30,7 +30,7 @@ use answers::stream::Teller;
 use answers::tidy::Tidied;
 use answers::usage::Counts;
 use answers::{frames, Head};
-use calls::{Event, Letter, Reader};
+use calls::{hears, Event, Letter, Reader};
 use fault::{push_fault, Fault};
 use shape::{push_whole, Kind, Voice};
 use std::vec::Vec;
@@ -74,7 +74,7 @@ pub struct Job {
     kind: Kind,
     text: Text,
     /// Nothing for `/v1/completions`, where all is text.
-    reader: Option<Reader>,
+    reader: Option<Ear>,
     seen: Seen,
     way: Way,
     echo: Vec<char>,
@@ -96,12 +96,19 @@ pub enum Then {
     Fails(bool),
 }
 
+/// What reads an answer for its request. If the request has no tools, calls that the model writes anyway are dropped.
+#[derive(Drop)]
+pub struct Ear {
+    pub reader: Reader,
+    pub tools: bool,
+}
+
 /// What the next characters say. In the end `calls` learns that no more come.
 #[total]
-pub fn find(reader: Option<Reader>, letters: &[Letter], ends: bool) -> (Vec<Event>, Option<Reader>)
-    ensures { result ≡ found_by reader letters.now ends }
+pub fn find(ear: Option<Ear>, letters: &[Letter], ends: bool) -> (Vec<Event>, Option<Ear>)
+    ensures { result ≡ found_by ear letters.now ends }
 {
-    let Some(mut reader) = reader else {
+    let Some(Ear { mut reader, tools }) = ear else {
         let mut events = Vec::new();
         for letter in letters {
             events.push(Event::Said(letter.code));
@@ -110,10 +117,10 @@ pub fn find(reader: Option<Reader>, letters: &[Letter], ends: bool) -> (Vec<Even
     };
     let mut events = reader.push(letters);
     if !ends {
-        return (events, Some(reader));
+        return (hears(tools, events), Some(Ear { reader, tools }));
     }
     events.append(&mut reader.finish());
-    (events, None)
+    (hears(tools, events), None)
 }
 
 impl Job {
@@ -143,7 +150,7 @@ impl Job {
         let Wish { kind, streams, thinks, tools, stops, usage, echo, decoder } = wish;
         let reader = match kind {
             Kind::Text => None,
-            _ => Some(Reader::new(thinks, tools)),
+            _ => Some(Ear { reader: Reader::new(thinks), tools }),
         };
         let voice = match kind {
             Kind::Chat => Voice::Chat(Chat::new(head)),

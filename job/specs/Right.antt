@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.answers.specs use frames, hear_all, nothing, Same, seen_of, tidy
 from Rattle.answers.types use Head, stream-Delta as Delta, usage-Counts as Counts
-from Rattle.calls.specs use gather, read, state_for
+from Rattle.calls.specs use gather, hears, read, state_for
 from Rattle.calls.types use Event, Letter
 from Rattle.job.specs.Shape use all_voiced, last_frames
 from Rattle.job.specs.Text use heard, read_all
@@ -37,7 +37,7 @@ text_in vocabulary wish steps last = visible vocabulary wish.decoder.started (al
 -- What the model says up to the first stop sequence.
 abbrev pub meaning : Kind → (thinks tools : Bool) → List Letter → List Event
 meaning Kind.Text _ _ letters = all_said letters
-meaning _ thinks tools letters = read (state_for thinks tools) 0 letters
+meaning _ thinks tools letters = hears tools (read (state_for thinks) 0 letters)
 
 abbrev pub events_in : Vocabulary → Wish → (steps : List (List ℕ)) (last : List ℕ) → List Event
 events_in vocabulary wish steps last =

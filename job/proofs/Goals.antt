@@ -4,16 +4,15 @@ use Rattle.job.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ℕ
 from Rattle.answers.specs.Hearing use told-few
 from Rattle.answers.types use Head, seen-Seen as Seen
-from Rattle.calls.types use Reader
 from Rattle.job.crate.proofs.Right use frames-more, read-few, stream-right, whole-right
 from Rattle.job.specs use client, job_for
-from Rattle.job.types use Job, Way, Wish, text-Text as Text
+from Rattle.job.types use Ear, Job, Way, Wish, text-Text as Text
 from RattleGenerated.Prelude use Option, Some
 from std.List use append_assoc
 from std.Path use subst, ◌≡◌
 
 -- What `new` makes is what `job_for` says.
-abbrev made-of : Head → Wish → ℕ → Text → Option Reader → Seen → Way → Job
+abbrev made-of : Head → Wish → ℕ → Text → Option Ear → Seen → Way → Job
 made-of head wish prompt text reader seen way = record {
   head = head; kind = wish.kind; text = text; reader = reader; seen = seen; way = way; echo = wish.echo;
   prompt = prompt; cached = 0; size = 0;

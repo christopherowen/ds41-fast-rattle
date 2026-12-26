@@ -51,18 +51,17 @@ text_of Sign.OpenKey =
     ordinary [ b'<' ] ++ (dsml ++ ordinary [ b' ', b'p', b'a', b'r', b'a', b'm', b'e', b't', b'e', b'r' ])
 
 -- The signs that mean something at a place. Everything else is a character like any other.
-abbrev pub signs : (tools : Bool) → Place → List Sign
-signs _ Place.InThought = [ Sign.EndThought ]
-signs true Place.InText = [ Sign.OpenCalls ]
-signs false Place.InText = []
-signs _ Place.InCalls = [ Sign.OpenCall, Sign.CloseCalls ]
-signs _ Place.AtCall = [ Sign.NameIs ]
-signs _ Place.InName = [ Sign.EndName, Sign.OpenCall, Sign.CloseCalls ]
-signs _ Place.InCall = [ Sign.CloseCall, Sign.CloseCalls, Sign.OpenTag ]
-signs _ Place.AtTag = [ Sign.TagCall, Sign.TagKey ]
-signs _ Place.InKey = [ Sign.EndKey, Sign.OpenCall, Sign.CloseCall, Sign.CloseCalls ]
-signs _ Place.AtKind = [ Sign.IsText, Sign.IsJson ]
-signs _ Place.InValue = [ Sign.CloseValue, Sign.CloseCall, Sign.CloseCalls, Sign.OpenCall, Sign.OpenKey ]
+abbrev pub signs : Place → List Sign
+signs Place.InThought = [ Sign.EndThought ]
+signs Place.InText = [ Sign.OpenCalls ]
+signs Place.InCalls = [ Sign.OpenCall, Sign.CloseCalls ]
+signs Place.AtCall = [ Sign.NameIs ]
+signs Place.InName = [ Sign.EndName, Sign.OpenCall, Sign.CloseCalls ]
+signs Place.InCall = [ Sign.CloseCall, Sign.CloseCalls, Sign.OpenTag ]
+signs Place.AtTag = [ Sign.TagCall, Sign.TagKey ]
+signs Place.InKey = [ Sign.EndKey, Sign.OpenCall, Sign.CloseCall, Sign.CloseCalls ]
+signs Place.AtKind = [ Sign.IsText, Sign.IsJson ]
+signs Place.InValue = [ Sign.CloseValue, Sign.CloseCall, Sign.CloseCalls, Sign.OpenCall, Sign.OpenKey ]
 
 abbrev pub same : Letter → Letter → Bool
 same a b = eqb a.code b.code && cond a.control b.control (not b.control)
@@ -190,7 +189,7 @@ is_some (Some _) = true
 -- If a sign has to come and none does, the call is broken, and the reader looks for the next one.
 abbrev pub settle : State → (text : List Letter) → List Event × State
 settle state text =
-    cond (is_strict state.place && not (is_some (find (signs state.tools state.place) text)))
+    cond (is_strict state.place && not (is_some (find (signs state.place) text)))
       (fault state.place, go state Place.InCalls) ([], state)
 
 -- What the next character does, and how many more belong to its sign.
@@ -199,7 +198,7 @@ turn_for state _ (Some sign) = ((sign_at state sign).0, (sign_at state sign).1, 
 turn_for state letter None = ((plain state letter).0, (plain state letter).1, 0)
 
 abbrev pub look : State → (first : Letter) (rest : List Letter) → List Event × State × ℕ
-look state first rest = turn_for state first (find (signs state.tools state.place) (first ∷ rest))
+look state first rest = turn_for state first (find (signs state.place) (first ∷ rest))
 
 -- All that the text means from this state on. The first `skip` characters belong to a sign that has been seen.
 abbrev pub read : State → (skip : ℕ) → (text : List Letter) → List Event
@@ -211,9 +210,8 @@ read state zero (first ∷ text) =
     broken ++ (found ++ read next skip text)
 
 -- The state before the first character.
-abbrev pub state_for : (thinks tools : Bool) → State
-state_for thinks tools = record {
-  tools = tools;
+abbrev pub state_for : (thinks : Bool) → State
+state_for thinks = record {
   place = cond thinks Place.InThought Place.InText;
   started = false;
   spaces = [];
@@ -234,19 +232,19 @@ pass state held = cond (is_strict state.place) (fault state.place, go state Plac
 
 abbrev pub again : State → Letter → List Event × State × List Letter
 again state letter =
-    cond (could (signs state.tools state.place) [ letter ]) ([], state, [ letter ])
+    cond (could (signs state.place) [ letter ]) ([], state, [ letter ])
       ((plain state letter).0, (plain state letter).1, [])
 
 abbrev pub step_for : State → (held : List Letter) → Letter → Option Sign → List Event × State × List Letter
 step_for state _ _ (Some sign) = ((sign_at state sign).0, (sign_at state sign).1, [])
 step_for state held letter None =
-    cond (could (signs state.tools state.place) (held ++ [ letter ])) ([], state, held ++ [ letter ])
+    cond (could (signs state.place) (held ++ [ letter ])) ([], state, held ++ [ letter ])
       (let (broken, now) = pass state held in
         let (found, next, kept) = again now letter in
         (broken ++ found, next, kept))
 
 abbrev pub step : State → (held : List Letter) → Letter → List Event × State × List Letter
-step state held letter = step_for state held letter (find (signs state.tools state.place) (held ++ [ letter ]))
+step state held letter = step_for state held letter (find (signs state.place) (held ++ [ letter ]))
 
 abbrev pub steps : State → (held : List Letter) → List Letter → List Event × State × List Letter
 steps state held [] = ([], state, held)
@@ -257,7 +255,7 @@ steps state held (letter ∷ rest) =
 
 abbrev pub Waits : State → (held : List Letter) → Type 0
 Waits state held = (held ≡ [])
-    ⊎ ((find (signs state.tools state.place) held ≡ None) × (could (signs state.tools state.place) held ≡ true))
+    ⊎ ((find (signs state.place) held ≡ None) × (could (signs state.place) held ≡ true))
 
 -- What a reader makes of the rest, whatever it is.
 abbrev pub means : Reader → (rest : List Letter) → List Event
@@ -271,6 +269,17 @@ abbrev pub is_broken : Event → Bool
 is_broken Event.Nameless = true
 is_broken (Event.Ended whole) = not whole
 is_broken _ = false
+
+-- What a request hears of the events. The model may write calls although the request has no tools. Then they are
+-- neither calls nor text.
+abbrev pub texts : List Event → List Event
+texts [] = []
+texts (Event.Thought code ∷ rest) = Event.Thought code ∷ texts rest
+texts (Event.Said code ∷ rest) = Event.Said code ∷ texts rest
+texts (_ ∷ rest) = texts rest
+
+abbrev pub hears : (tools : Bool) → List Event → List Event
+hears tools events = cond tools events (texts events)
 
 -- ## Pieces
 

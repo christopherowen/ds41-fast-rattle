@@ -86,8 +86,6 @@ pub enum Sign {
 
 #[derive(Drop)]
 pub struct State {
-    /// Whether the model may call tools.
-    tools: bool,
     place: Place,
     /// Whether there was a thought other than a newline, or, after the thinking, a character other than a space.
     started: bool,
@@ -216,12 +214,12 @@ fn text_of(sign: Sign) -> &'static [Letter]
 
 /// The signs that mean something here. Everything else is a character like any other.
 #[total]
-fn signs(tools: bool, place: Place) -> &'static [Sign]
-    ensures { result.now ≡ signs tools place }
+fn signs(place: Place) -> &'static [Sign]
+    ensures { result.now ≡ signs place }
 {
     match place {
         Place::InThought => &[Sign::EndThought],
-        Place::InText => if tools { &[Sign::OpenCalls] } else { &[] },
+        Place::InText => &[Sign::OpenCalls],
         Place::InCalls => &[Sign::OpenCall, Sign::CloseCalls],
         Place::AtCall => &[Sign::NameIs],
         Place::InName => &[Sign::EndName, Sign::OpenCall, Sign::CloseCalls],
@@ -496,17 +494,17 @@ impl Reader {
     ///
     /// `finds`: calls that the model writes as it should (`written`) are found as they are, and nothing else is.
     #[total]
-    pub fn new(thinks: bool, tools: bool) -> Reader
-        ensures reads { (text : List Letter) → means result text ≡ specs.read (state_for thinks tools) 0 text }
+    pub fn new(thinks: bool) -> Reader
+        ensures reads { (text : List Letter) → means result text ≡ specs.read (state_for thinks) 0 text }
         ensures in_order { (text : List Letter) → InOrder (means result text) }
         ensures finds {
-            (calls : List Call) → tools ≡ true → writable calls ≡ true
+            (calls : List Call) → writable calls ≡ true
               → parts_of (gather (means result (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
         }
-        ensures made { result ≡ record { state = state_for thinks tools; held = [] } }
+        ensures made { result ≡ record { state = state_for thinks; held = [] } }
     {
         let place = if thinks { Place::InThought } else { Place::InText };
-        let state = State { tools, place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
+        let state = State { place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
         Reader { state, held: Vec::new() }
     }
 
@@ -552,7 +550,7 @@ impl Reader {
         ensures found { out.new ≡ out.old ++ (step self.old.state self.old.held letter).0 }
     {
         self.held.push(letter);
-        let here = signs(self.state.tools, self.state.place);
+        let here = signs(self.state.place);
         if let Some(sign) = find(here, self.held.as_slice()) {
             self.held = Vec::new();
             self.state.sign(sign, out);
@@ -565,7 +563,7 @@ impl Reader {
         self.state.pass(self.held.as_slice(), out);
         self.held = Vec::new();
         self.held.push(letter);
-        if !could(signs(self.state.tools, self.state.place), self.held.as_slice()) {
+        if !could(signs(self.state.place), self.held.as_slice()) {
             self.held = Vec::new();
             self.state.plain(letter, out);
         }
@@ -688,13 +686,31 @@ fn say(segments: &mut Vec<Segment>, code: char)
     segments.push(Segment::Text(text));
 }
 
+/// What a request hears of the events. The model may write calls although the request has no tools, or
+/// `tool_choice` is "none". Then they are neither calls nor text.
+#[total]
+pub fn hears(tools: bool, events: Vec<Event>) -> Vec<Event>
+    ensures { result ≡ specs.hears tools events }
+{
+    if tools {
+        return events;
+    }
+    let mut texts = Vec::new();
+    for event in events {
+        if let Event::Thought(_) | Event::Said(_) = &event {
+            texts.push(event);
+        }
+    }
+    texts
+}
+
 /// Reads an answer that comes in these pieces. However it is cut, the result is what the whole text means.
 #[total]
 pub fn rehearse(thinks: bool, tools: bool, pieces: &[Vec<Letter>]) -> Vec<Event>
-    ensures reads { result ≡ specs.read (state_for thinks tools) 0 (specs.joined pieces.now) }
+    ensures reads { result ≡ specs.hears tools (specs.read (state_for thinks) 0 (specs.joined pieces.now)) }
     ensures in_order { InOrder result }
 {
-    let mut reader = Reader::new(thinks, tools);
+    let mut reader = Reader::new(thinks);
     let mut found = Vec::new();
     for piece in pieces {
         let mut more = reader.push(piece.as_slice());
@@ -702,5 +718,5 @@ pub fn rehearse(thinks: bool, tools: bool, pieces: &[Vec<Letter>]) -> Vec<Event>
     }
     let mut last = reader.finish();
     found.append(&mut last);
-    found
+    hears(tools, found)
 }

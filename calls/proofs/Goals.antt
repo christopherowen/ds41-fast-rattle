@@ -3,9 +3,10 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.calls.crate.needs {𝓁} as goal
 from Rattle.calls.specs.Meaning use end-read, soon, step-read
-from Rattle.calls.specs.Order use all-in-order
+from Rattle.calls.specs.Order use all-in-order, hears-in-order
 from Rattle.calls.crate.proofs.Written use written-found
-from Rattle.calls.specs use all_are, pass, plain, read, same_text, say, spelled, step, steps
+from Rattle.calls.specs use
+    InOrder, all_are, hears, joined, pass, plain, read, same_text, say, spelled, state_for, step, steps
 from Rattle.calls.types use Letter, Segment
 from Rattle.core.specs.Text.Utf8 use encode
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -62,10 +63,18 @@ same_text-loop-at-preserved it =
 -- ## A letter
 
 pub impl-Reader-new-returns-clause-in_order : goal.impl-Reader-new-returns-clause-in_order-goal
-impl-Reader-new-returns-clause-in_order it text = grind (all-in-order it.args.thinks it.args.tools text)
+impl-Reader-new-returns-clause-in_order it text = grind (all-in-order it.args.thinks text)
 
 pub impl-Reader-new-returns-clause-finds : goal.impl-Reader-new-returns-clause-finds-goal
-impl-Reader-new-returns-clause-finds it calls tools are = grind (tools, written-found it.args.thinks calls are)
+impl-Reader-new-returns-clause-finds it calls are = grind (written-found it.args.thinks calls are)
+
+pub rehearse-returns-clause-in_order : goal.rehearse-returns-clause-in_order-goal
+rehearse-returns-clause-in_order it =
+    let letters = joined it.args.pieces.now in
+    let found : it.borrow-append-4.new ≡ read (state_for it.args.thinks) 0 letters =
+        grind_qf (it.loop-piece.invariant, it.finish-last.ensures.value, it.append-2.ensures.elements) in
+    subst InOrder (sym (it.hears.ensures.value ∙ ap (hears it.args.tools) found))
+      (hears-in-order it.args.tools (read (state_for it.args.thinks) 0 letters) (all-in-order it.args.thinks letters))
 
 pub impl-Reader-letter-returns-clause-then : goal.impl-Reader-letter-returns-clause-then-goal
 impl-Reader-letter-returns-clause-then it = grind_qf (without-last it.args.self.old.held it.args.letter)

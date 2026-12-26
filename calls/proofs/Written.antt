@@ -42,23 +42,23 @@ at state place names word = record state { place = place; names = names; word = 
 abbrev ord : ℕ → Letter
 ord code = record { code = code; control = false }
 
-name-goes : (tools : Bool) (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
-    → find (signs tools Place.InName) (ord code ∷ (ordinary name ++ (text_of Sign.EndName ++ rest))) ≡ None
-name-goes _ _ [] _ never = grind_qf only never
-name-goes _ _ (_ ∷ []) _ never = grind_qf only never
-name-goes _ _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
+name-goes : (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
+    → find (signs Place.InName) (ord code ∷ (ordinary name ++ (text_of Sign.EndName ++ rest))) ≡ None
+name-goes _ [] _ never = grind_qf only never
+name-goes _ (_ ∷ []) _ never = grind_qf only never
+name-goes _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
 
-key-goes : (tools : Bool) (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
-    → find (signs tools Place.InKey) (ord code ∷ (ordinary name ++ (text_of Sign.EndKey ++ rest))) ≡ None
-key-goes _ _ [] _ never = grind_qf only never
-key-goes _ _ (_ ∷ []) _ never = grind_qf only never
-key-goes _ _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
+key-goes : (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
+    → find (signs Place.InKey) (ord code ∷ (ordinary name ++ (text_of Sign.EndKey ++ rest))) ≡ None
+key-goes _ [] _ never = grind_qf only never
+key-goes _ (_ ∷ []) _ never = grind_qf only never
+key-goes _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
 
-value-goes : (tools : Bool) (code : ℕ) (value : List ℕ) (rest : List Letter)
-    → find (signs tools Place.InValue) (ord code ∷ (ordinary value ++ (text_of Sign.CloseValue ++ rest))) ≡ None
-value-goes _ _ [] _ = grind_qf only
-value-goes _ _ (_ ∷ []) _ = grind_qf only
-value-goes _ _ (_ ∷ (_ ∷ _)) _ = grind_qf only
+value-goes : (code : ℕ) (value : List ℕ) (rest : List Letter)
+    → find (signs Place.InValue) (ord code ∷ (ordinary value ++ (text_of Sign.CloseValue ++ rest))) ≡ None
+value-goes _ [] _ = grind_qf only
+value-goes _ (_ ∷ []) _ = grind_qf only
+value-goes _ (_ ∷ (_ ∷ _)) _ = grind_qf only
 
 name-read : (state : State) (names : List (List ℕ)) (before name : List ℕ) (rest : List Letter) → quoteless name ≡ true
     → read (at state Place.InName names before) 0 (ordinary name ++ (text_of Sign.EndName ++ rest))
@@ -67,7 +67,7 @@ name-read state names before [] rest _ =
     ap (λ word. read (at state Place.InName names word) 0 (text_of Sign.EndName ++ rest)) (sym (append-nil before))
 name-read state names before (code ∷ name) rest is =
     one-plain (at state Place.InName names before) (ord code) (ordinary name ++ (text_of Sign.EndName ++ rest)) refl
-        (name-goes state.tools code name rest (grind_qf only is))
+        (name-goes code name rest (grind_qf only is))
       ∙ name-read state names (before ++ [ code ]) name rest (grind_qf only is)
       ∙ ap (λ word. read (at state Place.InName names word) 0 (text_of Sign.EndName ++ rest))
           (append_assoc before [ code ] name)
@@ -79,7 +79,7 @@ key-read state names before [] rest _ =
     ap (λ word. read (at state Place.InKey names word) 0 (text_of Sign.EndKey ++ rest)) (sym (append-nil before))
 key-read state names before (code ∷ name) rest is =
     one-plain (at state Place.InKey names before) (ord code) (ordinary name ++ (text_of Sign.EndKey ++ rest)) refl
-        (key-goes state.tools code name rest (grind_qf only is))
+        (key-goes code name rest (grind_qf only is))
       ∙ key-read state names (before ++ [ code ]) name rest (grind_qf only is)
       ∙ ap (λ word. read (at state Place.InKey names word) 0 (text_of Sign.EndKey ++ rest))
           (append_assoc before [ code ] name)
@@ -90,7 +90,7 @@ value-read : (state : State) (value : List ℕ) (rest : List Letter)
 value-read _ [] _ = refl
 value-read state (code ∷ value) rest =
     one-plain (go state Place.InValue) (ord code) (ordinary value ++ (text_of Sign.CloseValue ++ rest)) refl
-        (value-goes state.tools code value rest)
+        (value-goes code value rest)
       ∙ ap (Event.Part code ∷◌) (value-read state value rest)
 
 -- ## A parameter
@@ -205,20 +205,20 @@ calls-read state (call ∷ calls) are =
       ∙ call-read state call (written_calls calls ++ text_of Sign.CloseCalls) (calls_events calls) (grind_qf only are)
           (grind_qf only are) (λ state. calls-read state calls (grind_qf only are))
 
-written-read : (state : State) (calls : List Call) → state.tools ≡ true → writable calls ≡ true
+written-read : (state : State) (calls : List Call) → writable calls ≡ true
     → read (go state Place.InText) 0 (written calls) ≡ calls_events calls
-written-read state calls tools are =
+written-read state calls are =
     sign-read (go state Place.InText) (text_of Sign.OpenCalls)
-        (ordinary [ 10 ] ++ (written_calls calls ++ text_of Sign.CloseCalls)) Sign.OpenCalls refl (rw tools refl)
+        (ordinary [ 10 ] ++ (written_calls calls ++ text_of Sign.CloseCalls)) Sign.OpenCalls refl refl
       ∙ line-in-calls state (written_calls calls ++ text_of Sign.CloseCalls)
       ∙ calls-read state calls are
 
 all-read : (thinks : Bool) (calls : List Call) → writable calls ≡ true
-    → read (state_for thinks true) 0 (before_calls thinks ++ written calls) ≡ calls_events calls
+    → read (state_for thinks) 0 (before_calls thinks ++ written calls) ≡ calls_events calls
 all-read true calls are =
-    sign-read (state_for true true) (text_of Sign.EndThought) (written calls) Sign.EndThought refl refl
-      ∙ written-read (state_for true true) calls refl are
-all-read false calls are = written-read (state_for false true) calls refl are
+    sign-read (state_for true) (text_of Sign.EndThought) (written calls) Sign.EndThought refl refl
+      ∙ written-read (state_for true) calls are
+all-read false calls are = written-read (state_for false) calls are
 
 -- ## What the events give
 
@@ -278,7 +278,7 @@ calls-kept answer open_one (call ∷ calls) =
       ∙ ap (λ calls. (calls, answer.thought, answer.said, answer.broken)) (append_assoc answer.calls [ call ] calls)
 
 pub written-found : (thinks : Bool) (calls : List Call) → writable calls ≡ true
-    → parts_of (gather (read (state_for thinks true) 0 (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
+    → parts_of (gather (read (state_for thinks) 0 (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
 written-found thinks calls are =
     ap (λ events. parts_of (gather events)) (all-read thinks calls are)
       ∙ calls-kept (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) calls

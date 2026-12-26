@@ -16,7 +16,7 @@ use answers::stream::{Delta, Teller};
 use answers::tidy::Tidied;
 use answers::usage::Counts;
 use answers::{chat, frames, messages, push_http, text, text_stream, Head};
-use calls::{gather, Answer, Event, Letter, Reader};
+use calls::{gather, hears, Answer, Event, Letter, Reader};
 use std::io;
 use std::vec::Vec;
 use stops::End;
@@ -83,17 +83,17 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     }
 
     // The events of each step, and all of them. What only the end shows is a step of its own.
-    let (mut reader, mut again) = (Reader::new(thinks, tools), Reader::new(thinks, tools));
+    let (mut reader, mut again) = (Reader::new(thinks), Reader::new(thinks));
     let (mut steps, mut all, mut said) = (Vec::new(), Vec::new(), Vec::new());
     for place in 0..pieces.len() {
-        steps.push(reader.push(pieces[place].as_slice()));
-        all.append(&mut again.push(pieces[place].as_slice()));
+        steps.push(hears(tools, reader.push(pieces[place].as_slice())));
+        all.append(&mut hears(tools, again.push(pieces[place].as_slice())));
         for letter in pieces[place].as_slice() {
             said.push(letter.code);
         }
     }
-    steps.push(reader.finish());
-    all.append(&mut again.finish());
+    steps.push(hears(tools, reader.finish()));
+    all.append(&mut hears(tools, again.finish()));
     let answer = gather(all.as_slice());
     let (mut seen, mut broken) = (Seen::new(), Vec::new());
     for events in steps.as_slice() {

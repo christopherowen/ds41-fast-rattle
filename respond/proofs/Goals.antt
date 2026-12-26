@@ -20,14 +20,16 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 pub impl-Run-new-returns-clause-streamed : goal.impl-Run-new-returns-clause-streamed-goal
 impl-Run-new-returns-clause-streamed it vocabulary start news runs stored streams is =
     stream-of vocabulary it.args.wish it.args.prompt (record (run_of it.args.wish it.args.prompt) {
-      text = it.new-2.result; reader = Some it.new-3.result; seen = it.new-4.result; teller = it.new-5.result;
+      text = it.new-2.result; reader = Some (record { reader = it.new-3.result; tools = it.args.wish.tools });
+      seen = it.new-4.result; teller = it.new-5.result;
       output = it.new-6.result;
     }) (grind) start news runs stored streams is
 
 pub impl-Run-new-returns-clause-whole : goal.impl-Run-new-returns-clause-whole-goal
 impl-Run-new-returns-clause-whole it vocabulary start news runs stored streams is =
     whole-of vocabulary it.args.wish it.args.prompt (record (run_of it.args.wish it.args.prompt) {
-      text = it.new-2.result; reader = Some it.new-3.result; seen = it.new-4.result; teller = it.new-5.result;
+      text = it.new-2.result; reader = Some (record { reader = it.new-3.result; tools = it.args.wish.tools });
+      seen = it.new-4.result; teller = it.new-5.result;
       output = it.new-6.result;
     }) (grind) start news runs stored streams is
 
