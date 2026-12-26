@@ -1,0 +1,106 @@
+-- Between two turns: more orders wait, a chunk goes on, or a turn begins. The records stay right in each case.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Choosing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.begin.specs use Fits, Is_clean
+from Rattle.begin.specs.Lemmas.Runs use if-some
+from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-more, settled-now
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Settled use No_map, Settled
+from Rattle.begin.specs.Told use Neutral, Told
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Matches use Matches, Says, Says_agreed
+from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
+from Rattle.guesses.specs use follow_of, follow_with
+from Rattle.guesses.types use Open
+from Rattle.orders.specs use message_fits
+from Rattle.orders.types use Order
+from Rattle.serve.specs use job_of
+from Rattle.stage.specs use give, may_follow
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from Rattle.weave.specs use Goes_on_or_ends, is_begun
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from std.Bool use Bool, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub settled-says : {old new : Books} {inner inner' : Loop} {stage : Stage} → Says old new inner inner'
+    → Settled (Matches old.pasts inner) stage old.orders → Settled (Matches new.pasts inner') stage new.orders
+settled-says {new = new} {inner' = inner'} {stage = stage} (orders, are, goes) settled =
+    subst (Settled (Matches new.pasts inner') stage) (sym are) (settled-more orders goes settled)
+
+true-or-not : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+true-or-not true = inl refl
+true-or-not false = inr refl
+
+-- Some layers of a chunk are to run. It counts as begun already.
+pub layers-match : {pasts : Pasts} {inner inner' : Loop} {world : World} → inner'.engine ≡ inner.engine
+    → ((slot : ℕ) → is_begun slot inner.begun ≡ true → is_begun slot inner'.begun ≡ true) → Matches pasts inner world
+    → Matches pasts inner' world
+layers-match {pasts} {inner} {inner'} {world} same goes_on matches = record {
+  fits = subst (λ engine. Fits pasts engine world) (sym same) matches.fits;
+  clean = subst (Is_clean pasts) (sym same) matches.clean;
+  shut = λ slot job is_job isnt. matches.shut slot job (ap (job_of slot) (sym same) ∙ is_job) (elim (true-or-not (is_begun slot inner.begun)) [
+    | inl was ↦ absurd (grind only (goes_on slot was, isnt))
+    | inr wasnt ↦ wasnt
+  ]);
+  short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
+}
+
+-- A turn is to run.
+pub turn-fits : {pasts : Pasts} {inner : Loop} {run : Running} {world : World} → engine_in run ≡ inner.engine
+    → Goes_on_or_ends inner.begun run.step → Matches pasts inner world → Turn_fits pasts run world
+turn-fits {pasts} {inner} {run} {world} same goes_on matches = record {
+  fits = subst (λ engine. Fits pasts engine world) (sym same) matches.fits;
+  shut = λ slot job is_job isnt beside. matches.shut slot job (ap (job_of slot) (sym same) ∙ is_job)
+    (elim (true-or-not (is_begun slot inner.begun)) [
+      | inl was ↦ elim (goes_on slot was) [
+          | inl still ↦ absurd (grind only (still, isnt))
+          | inr (at, part, found, its) ↦ absurd (beside at part found (sym its))
+        ]
+      | inr wasnt ↦ wasnt
+    ]);
+  short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
+}
+
+-- This order changes nothing that the records are about.
+pub settled-neutral : {Good : World → Type 0} {stage : Stage} (order : Order) → Neutral order → Settled Good stage []
+    → Settled Good stage [ order ]
+settled-neutral order neutral settled =
+    settled-more [ order ] (λ world good. (world, Told.neutral order neutral Told.nothing_more, good)) settled
+
+-- `stage` has seen all that went out, and nothing waited. Then more orders do.
+pub settled-agreed : {old new : Books} {inner inner' : Loop} {stage : Stage} → Says_agreed stage old new inner inner'
+    → old.orders ≡ [] → Settled (Matches old.pasts inner) stage old.orders → Settled (Matches new.pasts inner') stage new.orders
+settled-agreed {old} {new} {inner} {inner'} {stage} (orders, are, goes) empty settled =
+    let (world, agrees, matches) = settled-now (subst (Settled (Matches old.pasts inner) stage) empty settled) in
+    let (last, told, right) = goes world matches agrees in
+    subst (Settled (Matches new.pasts inner') stage) (sym (are ∙ ap (◌++ orders) empty)) (settled-from (world, agrees, last, told, right))
+
+-- The question about other tokens than the first draft may go before all that waits.
+pub follows-first : {stage : Stage} (opened : Option Open) (order : Order) → follow_of opened ≡ Some order
+    → No_map [ order ] × ((next : Stage) → give order stage ≡ some next → next ≡ stage)
+follows-first None _ never = absurd (grind only never)
+follows-first {stage} (Some open_) order is =
+    let asks = open_.question in
+    let same : follow_with asks ≡ order = with-it (message_fits (follow_with asks)) is in
+    (subst (λ order. No_map [ order ]) same _, λ next given.
+      sym (if-some (may_follow stage asks.before asks.wanted) (ap (λ order. give order stage) same ∙ given)).1)
+  where
+    with-it : (test : Bool) {one : Order} → cond test (Some one) None ≡ Some order → one ≡ order
+    with-it true same = grind only same
+    with-it false never = absurd (grind only never)
+
+-- What holds of the driver, by what it does.
+pub goes-at : (drive : Drive) (doing : Doing) → drive.doing ≡ doing → drive.sent ≡ Sent.Nothing → drive.held ≡ none → Goes_so drive
+    → Steps doing Sent.Nothing drive.stage none drive.books.orders drive.books.pasts
+goes-at drive doing does nothing none_held goes =
+    subst (λ doing. Steps doing Sent.Nothing drive.stage none drive.books.orders drive.books.pasts) does
+      (subst (λ sent. Steps drive.doing sent drive.stage none drive.books.orders drive.books.pasts) nothing
+        (subst (λ held. Steps drive.doing drive.sent drive.stage held drive.books.orders drive.books.pasts) none_held goes))

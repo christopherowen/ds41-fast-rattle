@@ -15,7 +15,7 @@ ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
-ghost { from Rattle.drive.specs.Steps use Comes_so, Steps, Turn_fits };
+ghost { from Rattle.drive.specs.Steps use Comes_so, Goes_so, Steps, Turn_fits };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
@@ -303,6 +303,7 @@ impl Drive {
         ensures waits { (order : _) → self.held ≡ Some order → result ≡ Comes.Say self }
         ensures all { Still_wait (waiting self.held self.books.orders) result }
         ensures means { Means result }
+        ensures steps { self.sent ≡ Sent.Nothing → Goes_so self → Comes_so result }
     {
         if let Some(_) = &self.held {
             return Comes::Say(self);
@@ -462,6 +463,7 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    ensures steps { Steps (Doing.Rests stepper) Sent.Nothing stage none books.orders books.pasts → Comes_so result }
 {
     let (mut books, mut stepper) = (books, stepper);
     if books.orders.len() == 0 {

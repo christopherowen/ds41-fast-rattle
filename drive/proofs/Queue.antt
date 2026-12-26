@@ -12,11 +12,11 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-empty : (orders : List Order) → length orders ≡ 0 → orders ≡ []
+pub empty : (orders : List Order) → length orders ≡ 0 → orders ≡ []
 empty [] _ = refl
 empty (_ ∷ _) zero = absurd (omega only (zero))
 
-first : (orders rest : List Order) (order : Order) → get_elem? orders 0 ≡ some order → rest ≡ take 0 orders ++ drop 1 orders
+pub first : (orders rest : List Order) (order : Order) → get_elem? orders 0 ≡ some order → rest ≡ take 0 orders ++ drop 1 orders
     → orders ≡ order ∷ rest
 first [] _ _ there _ = absurd (grind only (there))
 first (one ∷ later) rest order there is = grind only (there, is)

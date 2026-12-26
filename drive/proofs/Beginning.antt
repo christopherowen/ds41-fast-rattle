@@ -1,0 +1,147 @@
+-- What comes next when no turn is under way, and that `Steps` holds then.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Beginning {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from, settled-now, settled-uses
+from Rattle.begin.specs.Settled use Settled
+from Rattle.begin.specs.Told use Told
+from Rattle.drive.crate.proofs.Choosing use follows-first, goes-at, layers-match, settled-agreed, settled-neutral, settled-says, turn-fits
+from Rattle.drive.crate.proofs.Queue use empty, first
+from Rattle.drive.crate.proofs.Stepping use no-map-ahead
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Steps use Comes_so, Turn_fits
+from Rattle.drive.types use Doing, books-Books as Books
+from Rattle.orders.types use Order
+from Rattle.stage.specs use used
+from Rattle.stage.types use Stage
+from Rattle.step.specs use Keeps_begun, engine_in as engine_after
+from Rattle.step.types use Stepper
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Right : Stage → Books → Stepper → Type 0
+Right stage books stepper = Settled (Matches books.pasts stepper.inner) stage books.orders
+
+right-as : {stage : Stage} {books books' : Books} {stepper stepper' : Stepper} → books' ≡ books → stepper' ≡ stepper
+    → Right stage books stepper → Right stage books' stepper'
+right-as {stage} {books} {books'} {stepper} one other right =
+    subst (Right stage books') (sym other) (subst (λ books. Right stage books stepper) (sym one) right)
+
+pub begin-returns-then-len-gt0-clause-steps : goal.begin-returns-then-len-gt0-clause-steps-goal
+begin-returns-then-len-gt0-clause-steps it settled =
+    let now = it.if-len-eq0.books in
+    let right : Right it.args.stage now it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ] in
+    let is = first {𝓁} now.orders it.borrow-remove.new it.remove-order.result it.remove-order.ensures.value it.remove-order.ensures.rest in
+    it.say.ensures.steps (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) is right)
+
+pub begin-returns-then-not-runs_any-clause-steps : goal.begin-returns-then-not-runs_any-clause-steps-goal
+begin-returns-then-not-runs_any-clause-steps it settled = elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ]
+
+pub begin-returns-in-Some-clause-steps : goal.begin-returns-in-Some-clause-steps-goal
+begin-returns-in-Some-clause-steps it settled =
+    let now = it.if-len-eq0.books in
+    let right : Right it.args.stage now it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let order = it.in-Some.field-0 in
+    let more = settled-neutral order (it.guess.ensures.neutral order it.in-Some.is)
+        (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
+    it.say-in-Some.ensures.steps
+      (subst (λ pasts. Settled (Matches pasts it.if-len-eq0.stepper.inner) it.args.stage (order ∷ it.borrow-guess.new.orders))
+        (sym it.guess.ensures.pasts)
+        (subst (λ orders. Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage (order ∷ orders))
+          (sym (it.guess.ensures.orders ∙ none_left)) more))
+
+pub begin-returns-in-Some-2-clause-steps : goal.begin-returns-in-Some-2-clause-steps-goal
+begin-returns-in-Some-2-clause-steps it settled =
+    let now = it.if-len-eq0.books in
+    let right : Right it.args.stage now it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let (world, agrees, matches) =
+      settled-now (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
+    let layers = layers-match {inner' = it.in-Layers.field-0.inner}
+        (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
+        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun) matches in
+    let order = it.in-Some-ahead.field-0 in
+    it.say-in-Some-2.ensures.steps (it.guess.ensures.orders ∙ none_left,
+      subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage [ order ]) (sym it.guess.ensures.pasts)
+        (settled-uses {now = world} order (no-map-ahead order (it.ahead.ensures.reads order it.in-Some-ahead.is)) (λ next given.
+          let uses = it.ahead.ensures.value order it.in-Some-ahead.is in grind only (uses, given)) agrees layers))
+
+pub begin-returns-clause-steps : goal.begin-returns-clause-steps-goal
+begin-returns-clause-steps it settled =
+    let now = it.if-len-eq0.books in
+    let right : Right it.args.stage now it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let (world, agrees, matches) =
+      settled-now (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
+    elim it.match-next.branch [
+      | inl way ↦
+          let layers = layers-match {inner' = way.in-Layers.field-0.inner}
+              (ap engine_after (sym way.in-Layers.is) ∙ it.next.ensures.engine)
+              (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) way.in-Layers.is it.next.ensures.begun) matches in
+          subst Comes_so (sym way.value-is) (way.slice.ensures.steps (it.guess.ensures.orders ∙ none_left,
+            subst (λ pasts. Settled (Matches pasts way.in-Layers.field-0.inner) it.args.stage []) (sym it.guess.ensures.pasts)
+              (settled-from (world, agrees, world, Told.nothing_more, layers))))
+      | inr way ↦
+          let run = way.in-Pass.field-0 in
+          let fits = turn-fits {run = run} (ap engine_after (sym way.in-Pass.is) ∙ it.next.ensures.engine)
+              (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) way.in-Pass.is it.next.ensures.begun) matches in
+          subst Comes_so (sym way.value-is) (way.depart.ensures.steps world agrees
+            (subst (λ pasts. Turn_fits pasts run world) (sym it.guess.ensures.pasts) fits) (it.guess.ensures.orders ∙ none_left))
+    ]
+
+pub impl-Drive-comes-returns-clause-steps : goal.impl-Drive-comes-returns-clause-steps-goal
+impl-Drive-comes-returns-clause-steps it nothing goes =
+    let old = it.args.self in
+    elim it.after-match-held-2.branch [
+      | inl way ↦ subst Comes_so (sym way.value-is) (way.fly.ensures.steps
+          (goes-at old (Doing.Turn way.in-Turn.field-0 way.in-Turn.field-1 way.in-Turn.field-2) way.in-Turn.is nothing it.in-None.is goes))
+      | inr (inl way) ↦ subst Comes_so (sym way.value-is) (way.slice.ensures.steps
+          (goes-at old (Doing.Layers way.in-Layers.field-0 way.in-Layers.field-1) way.in-Layers.is nothing it.in-None.is goes))
+      | inr (inr (inl way)) ↦ subst Comes_so (sym way.value-is) (way.try_out.ensures.steps
+          (goes-at old (Doing.Tries way.in-Tries.field-0 way.in-Tries.field-1 way.in-Tries.field-2) way.in-Tries.is nothing it.in-None.is
+            goes))
+      | inr (inr (inr (inl way))) ↦
+          let asks = way.in-Asks in
+          let (empty_now, (_, ran)) =
+            goes-at old (Doing.Asks asks.field-0 asks.field-1 asks.field-2 asks.field-3 asks.field-4) asks.is nothing it.in-None.is goes in
+          subst Comes_so (sym way.value-is) (way.say.ensures.steps (empty_now, (inr refl, ran)))
+      | inr (inr (inr (inr way))) ↦
+          let settled = goes-at old (Doing.Rests way.in-Rests.field-0) way.in-Rests.is nothing it.in-None.is goes in
+          let order = way.in-Some-follow.field-0 in
+          let (no_map, same) = follows-first old.books.guesses.opened order (sym way.follow.ensures.is ∙ way.in-Some-follow.is) in
+          subst Comes_so (sym way.value-is) (way.say-in-Some.ensures.steps (settled-before order no_map same settled))
+    ]
+
+pub impl-Drive-comes-returns-2-clause-steps : goal.impl-Drive-comes-returns-2-clause-steps-goal
+impl-Drive-comes-returns-2-clause-steps it nothing goes =
+    let old = it.args.self in
+    let settled = goes-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is nothing it.in-None.is goes in
+    it.begin.ensures.steps (elim it.if-len-eq0.branch [
+      | inl way ↦ right-as way.books-is way.stepper-is
+          (settled-agreed {old = old.books} {new = way.borrow-prepare-then-len-eq0.new} way.prepare.ensures.says
+            (empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is)) settled)
+      | inr way ↦ right-as way.books-is way.stepper-is settled
+    ])

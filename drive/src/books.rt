@@ -777,6 +777,8 @@ impl Books {
     pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
+        ensures pasts { self.new.pasts ≡ self.old.pasts }
+        ensures neutral { (order : _) → result ≡ Some order → Neutral order }
         ensures others { self.new.others ≡ self.old.others }
     {
         if self.guessed {

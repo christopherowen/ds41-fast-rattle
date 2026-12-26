@@ -178,3 +178,18 @@ settled-map {Good} {stage} {next} slabs rest settled given =
     on (one ∷ more) _ are none _ =
         let is : one ≡ Order.Map slabs = grind only are in
         absurd (subst (λ one. No_map (one ∷ more)) is none)
+
+-- This order only has `stage` forget its drafts, and nothing else waits.
+pub settled-uses : {Good : World → Type 0} {stage : Stage} {now : World} (order : Order) → No_map [ order ]
+    → ((next : Stage) → give order stage ≡ some next → next ≡ used stage) → Agrees now stage → Good now
+    → Settled Good stage [ order ]
+settled-uses {Good} {stage} {now} order no_map uses agrees good = record {
+  first = [ order ];
+  rest = [];
+  are = refl;
+  no_map = no_map;
+  then = λ next taken.
+    let (middle, given, done) = first-step give order [] stage next taken in
+    let same : used stage ≡ next = sym (uses middle given) ∙ same-stage done in
+    (now, subst (Agrees now) same (used-agrees agrees), now, Told.nothing_more, good);
+}

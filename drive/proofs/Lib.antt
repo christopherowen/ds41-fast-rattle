@@ -3,9 +3,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Admitting
 pub mod Anew
 pub mod Backed
+pub mod Beginning
 pub mod Between
 pub mod Blame
 pub mod Branching
+pub mod Choosing
 pub mod Cuts
 pub mod Departing
 pub mod Ending
