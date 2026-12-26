@@ -1019,9 +1019,9 @@ impl Books {
     }
 
     /// Which rows of a pass stay. `Join` comes before all other orders. A branch that is taken has the place of the drafts
-    /// behind it, and otherwise `Shorten` says how many of them are right.
+    /// behind it, and otherwise `Shorten` says how many of them are right. `wrote` says which parts are of slots that write.
     #[total]
-    fn settle(&mut self, engine: &Engine, parts: &[Part], forks: &[Fork], won: Option<Won>)
+    fn settle(&mut self, engine: &Engine, parts: &[Part], wrote: &[bool], forks: &[Fork], won: Option<Won>)
         ensures rest { self.new ≡ record self.old { orders = self.new.orders } }
         ensures joined {
             (part : _) → forks.now ≢ [] → parts.now ≡ [ part ]
@@ -1033,7 +1033,7 @@ impl Books {
             self.orders.push(Order::Join { slot: part.slot, winner, kept });
         }
         if let None = won {
-            let slots = shortened(engine, parts);
+            let slots = shortened(engine, parts, wrote);
             if slots.len() > 0 {
                 self.orders.push(Order::Shorten { slots });
             }
@@ -1077,7 +1077,7 @@ impl Books {
         if !self.tell(&mut stepper, parts.as_slice(), answers.as_slice(), &mut told) {
             return None;
         }
-        self.settle(stepper.engine(), parts.as_slice(), forks, won);
+        self.settle(stepper.engine(), parts.as_slice(), wrote.as_slice(), forks, won);
         let learned = self.album.learned(flight.parts.as_slice(), alone.as_slice());
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), learned.as_slice());
         self.orders.append(&mut orders);

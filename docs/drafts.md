@@ -94,6 +94,10 @@ and `heads` for how many the mover gives chances.
    of its drafts were checked, which may be fewer if there weren't pages for all of them, what the model chose, what the
    request got, whether its branch won, and which experts the rows got.
 
+If any slot has drafts in a pass, the drafter waits for the rows of all of them. `Shorten` then says how many stay, also
+for the slots without drafts, all of whose rows do. Without that the drafter would have a gap there, and would know nothing
+any more of the text before it.
+
 What happens inside, with several slots:
 
 1. A slot that has another request than before, or whose text isn't the one that `guesses` knows, begins anew from its

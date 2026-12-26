@@ -340,7 +340,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 77 of 77 | |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 44 of 44 | |
-| `drive` | 79 of 79 | |
+| `drive` | 81 of 81 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 105 of 105 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |

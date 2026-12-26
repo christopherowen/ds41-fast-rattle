@@ -334,6 +334,18 @@ return masked.len() <= 1 };
 =>
             let (winner, kept) = if let Some(won) = won { (Some(part.slot), won.kept) } else { (None, 0) };
 ----
-        self.settle(stepper.engine(), parts.as_slice(), forks, won);
+        self.settle(stepper.engine(), parts.as_slice(), wrote.as_slice(), forks, won);
 =>
-        self.settle(stepper.engine(), parts.as_slice(), forks, None);
+        self.settle(stepper.engine(), parts.as_slice(), wrote.as_slice(), forks, None);
+----
+        if (is_so(wrote, at) || part.drafts.len() > 0) && part.slot < engine.memory().count() {
+=>
+        if part.drafts.len() > 0 && part.slot < engine.memory().count() {
+----
+            all.push(cut_of(engine, part));
+        }
+        at += 1;
+=>
+            all.push(cut_of(engine, part));
+            at += 1;
+        }

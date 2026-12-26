@@ -231,6 +231,7 @@ struct Slot {
     bool whole = true;             // whether its window is there
     bool found = true;             // whether it knows its text, or has to find it in its pages
     bool unsure = false;           // whether nobody has said which rows of the last pass stay
+    bool unheard = false;          // whether the drafter waits to hear of its rows in the last pass
     u32 from = 0, rows = 0;        // the rows of its last pass
     std::vector<Before> back;      // what was before each of them, if there were few
     u32 again = 0;                 // rows before this one run again, and write nothing
@@ -740,6 +741,7 @@ private:
                 "%u rows of slot %u stay, and it had %u and no drafts", rows, number, one.rows);
             go_back(one, number, length);
             one.rows = 0;
+            one.unheard = false;
             ++cuts;
         }
     }
@@ -817,6 +819,7 @@ private:
             one.tokens = other.tokens;
             one.tokens.resize(one.tokens.size() - std::min<size_t>(other.rows - kept, one.tokens.size()));
             one.unsure = false;
+            one.unheard = false;
             one.rows = 0;
         } else {
             need(kept == 0, "tokens of no branch stay");
@@ -888,7 +891,14 @@ private:
         return work;
     }
 
+    // The next pass writes over what the drafter would get of the last one, and a draft reads it.
+    void all_heard() {
+        for (u32 number = 0; number < kSlots; ++number) PLAY_NEED(!slots_[number].unheard,
+            "the drafter never got the last rows of slot %u", number);
+    }
+
     void check(const Work &work) {
+        all_heard();
         PLAY_NEED(work.kind <= kDecode, "a pass of kind %u", work.kind);
         PLAY_NEED(work.from < work.to && work.to <= kLayers, "a pass from layer %u to %u", work.from, work.to);
         PLAY_NEED(!work.parts.empty() && work.rows() <= most_, "a pass of %zu parts with %u rows", work.parts.size(),
@@ -1038,11 +1048,14 @@ private:
         running_ = ++pass_;
         check(work);
         ++passes;
+        std::set<u32> written;
         for (const auto &[of, to] : work.copies) {
             PLAY_NEED(of != to, "a copy of page %u to itself", of);
-            // What was in such a page is gone, even if its slab has memory again. The real mover can't see that.
-            PLAY_NEED(lost_.count(of / slab_) == 0,
+            // What was in such a page is gone, even if its slab has memory again. The real mover can't see that. But a
+            // copy before this one may have written it: they are made in their order.
+            PLAY_NEED(lost_.count(of / slab_) == 0 || written.count(of),
                 "a copy of page %u, whose slab has lost its memory since the last pass", of);
+            written.insert(to);
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
@@ -1277,6 +1290,9 @@ private:
         one.rows = rows;
         one.back = std::move(back);
         one.unsure = !part.drafts.empty() && !own;
+        // If one slot has drafts, the rows of all of them wait. Those of a branch come with `Join`.
+        one.unheard = !own && std::any_of(work.parts.begin(), work.parts.end(),
+            [](const Part &other) { return !other.drafts.empty(); });
         if (one.length >= one.again) one.again = 0;
         one.learn(tokens);
         while (!one.places.empty() && one.places[0].end <= one.length) one.places.erase(one.places.begin());
@@ -1327,6 +1343,7 @@ private:
         const u32 rounds = from.one(), count = from.count(9);
         PLAY_NEED(1 <= rounds && rounds < kUnsure && 0 < count && count <= kSlots, "%u drafts for %u slots", rounds,
             count);
+        all_heard();
         u64 seen = 0;
         drafters_.clear();
         for (u32 at = 0; at < count; ++at) {

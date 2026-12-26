@@ -11,12 +11,12 @@ from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.lead.specs use Knows, Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
-from Rattle.orders.types use Asked, Order
+from Rattle.orders.types use Asked, Cut, Order
 from Rattle.pool.types use Backing
 from Rattle.resume.types use Engine as Rules
 from Rattle.drive.crate.proofs.Known use still-knows, unmoved
 from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
-from Rattle.drive.specs use Asks, cached_by, origin_by, unmaps
+from Rattle.drive.specs use Asks, cached_by, origin_by, slots_of_cuts, unmaps
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
@@ -25,7 +25,7 @@ from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
 from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -50,6 +50,13 @@ flying-asked_for-returns-clause-own it all is =
     let every = it.loop-at.invariant.1 [] (subst (λ rest. asks rest []) (sym done) refl) in
     subst (asks it.args.which.now) (grind (is, append-nil it.loop-at.all)) every
 
+slots-push : (all : List Cut) (cut : Cut) → slots_of_cuts (all ++ cut ∷ []) ≡ slots_of_cuts all ++ cut.slot ∷ []
+slots-push [] _ = refl
+slots-push (one ∷ rest) cut = ap (λ slots. one.slot ∷ slots) (slots-push rest cut)
+
+pub flying-shortened-loop-part-preserved : goal.flying-shortened-loop-part-preserved-goal
+flying-shortened-loop-part-preserved it = grind (slots-push, append_assoc)
+
 -- A token that doesn't end the text isn't the last one that the request gets.
 goes-on : (stop : Stop) (tokens : List ℕ) → length tokens ≡ 1 → reason stop tokens ≡ None → 1 < stop.left
 goes-on stop tokens one none = grind (one, none)
@@ -65,7 +72,7 @@ slots-length rules engine (part ∷ rest) alone slots =
 
 pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
 books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
-    let same = it.as_slice-9.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let same = it.as_slice-10.ensures.value ∙ it.copy_parts-parts.ensures.value in
     let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
     let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value ∙ it.tell.ensures.size
       ∙ ap (λ (books : Books). books.settings.slots) it.tell.ensures.same ∙ sym it.requires.size in
@@ -78,7 +85,7 @@ books-impl-Books-land-invariant_of-self it =
     let slots = it.ranges-returned-self-2.self-invariant.sizes in
     record {
       sizes = goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-9.result.now it.as_slice-10.result.now old.pasts.slots ∙ slots;
+        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-10.result.now it.as_slice-11.result.now old.pasts.slots ∙ slots;
       limited = it.ranges-returned-self-2.self-invariant.limited;
       bounded = it.ranges-returned-self-2.self-invariant.bounded;
       some = it.ranges-returned-self-2.self-invariant.some;
@@ -115,7 +122,7 @@ books-impl-Books-land-invariant_of-self-2 it =
           record {
             sizes = subst sizes_of (sym way.self-is)
               (ap length it.blame.ensures.slots ∙ goes.sweeps.0
-                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-9.result.now it.as_slice-10.result.now old.pasts.slots
+                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-10.result.now it.as_slice-11.result.now old.pasts.slots
                 ∙ slots ∙ sym (ap (λ (settings : Settings). settings.slots) same));
             limited = subst limits_of (sym way.self-is)
               (ap length it.blame.ensures.limits ∙ it.ranges-returned-self-2.self-invariant.limited

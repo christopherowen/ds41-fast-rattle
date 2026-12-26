@@ -1,7 +1,10 @@
 //! From a planned pass to what the mover needs of it, and from its answer back.
 
-ghost { from Rattle.drive.specs use Asks, line_of };
-ghost { from native.List use length };
+ghost { from Rattle.drive.specs use Asks, has_drafts, line_of, slots_of_cuts, waits_for };
+ghost { from native.List use get_or, length };
+ghost { from std.Bool use false };
+ghost { from std.List use [] };
+ghost { from RattleGenerated.Prelude use cond };
 
 use begin::Pasts;
 use forwards::{Forward, Shape, DECODE, PROMPT, PROMPT_END};
@@ -105,26 +108,69 @@ pub fn are_alone(forwards: &[Forward], count: usize) -> Vec<bool>
     all
 }
 
-/// Says which drafts stay, for each slot that had some. `engine` is what there is after the pass.
+/// Whether one of them has drafts.
 #[total]
-pub fn shortened(engine: &Engine, parts: &[Part]) -> Vec<Cut> {
-    let mut all = Vec::new();
+fn some_drafts(parts: &[Part]) -> bool
+    ensures { result ≡ has_drafts parts.now }
+{
     for part in parts {
-        if part.drafts.len() > 0 && part.slot < engine.memory().count() {
-            let known = fewer(part.tokens.len());
-            let most = fewer(part.tokens.len() + part.drafts.len());
-            let held = engine.held(part.slot);
-            let rows = if held <= part.from || held - part.from <= known {
-                known
-            } else if held - part.from <= most {
-                held - part.from
-            } else {
-                most
-            };
-            if part.from <= 4294967295 - rows {
-                all.push(Cut { slot: part.slot, length: part.from + rows, rows });
-            }
+        if part.drafts.len() > 0 {
+            return true;
         }
+    }
+    false
+}
+
+/// How many of its rows in the pass a slot keeps. `engine` is what there is after the pass.
+#[total]
+fn cut_of(engine: &Engine, part: &Part) -> Cut
+    requires there { part.now.slot < engine.now.memory.count }
+    ensures slot { result.slot ≡ part.now.slot }
+{
+    let known = fewer(part.tokens.len());
+    let most = fewer(part.tokens.len() + part.drafts.len());
+    let held = engine.held(part.slot);
+    let rows = if held <= part.from || held - part.from <= known {
+        known
+    } else if held - part.from <= most {
+        held - part.from
+    } else {
+        most
+    };
+    // It is less than 2^32: no text gets as long.
+    let length = if part.from <= 4294967295 - rows { part.from + rows } else { 4294967295 };
+    Cut { slot: part.slot, length, rows }
+}
+
+/// Whether the part at this place is of a slot that writes.
+#[total]
+fn is_so(wrote: &[bool], at: usize) -> bool
+    ensures { result ≡ get_or wrote.now at false }
+{
+    at < wrote.len() && wrote[at]
+}
+
+/// Says after a pass with drafts how many rows stay, for each slot that wrote in it: `wrote`. `engine` is what there is
+/// after the pass.
+///
+/// The slots without drafts are in it too, although all of their rows stay. Without drafts in the pass the mover would
+/// have given the drafter each row at once. With some it waits for this, and a slot that isn't named here would have a
+/// gap there. Then the drafter knows nothing any more of what was before the gap.
+#[total]
+pub fn shortened(engine: &Engine, parts: &[Part], wrote: &[bool]) -> Vec<Cut>
+    ensures all {
+        slots_of_cuts result ≡ cond (has_drafts parts.now) (waits_for engine.now.memory.count wrote.now 0 parts.now) []
+    }
+{
+    let (mut all, mut at) = (Vec::new(), 0);
+    if !some_drafts(parts) {
+        return all;
+    }
+    for part in parts {
+        if (is_so(wrote, at) || part.drafts.len() > 0) && part.slot < engine.memory().count() {
+            all.push(cut_of(engine, part));
+        }
+        at += 1;
     }
     all
 }

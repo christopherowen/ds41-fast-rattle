@@ -244,6 +244,7 @@ private:
         if (rng_.once_in(3)) ask_experts(got.size());
         List cuts;
         u32 first = 0, count = 0;
+        const bool waits = std::any_of(pieces.begin(), pieces.end(), [](const Piece &one) { return !one.drafts.empty(); });
         for (const Piece &piece : pieces) {
             Text &one = texts_[piece.slot];
             u32 right = 0;
@@ -254,7 +255,11 @@ private:
             Small::drafts += right;
             took(one, tokens, right + 1);
             first += 1 + piece.drafts.size();
-            if (piece.drafts.empty()) continue;
+            if (piece.drafts.empty()) {
+                // The drafter waits for its row too.
+                if (waits) { ++count; cuts.insert(cuts.end(), {piece.slot, one.length, 1}); }
+                continue;
+            }
             ++firsts;
             Small::right += right > 0;
             ++count;
