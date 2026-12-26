@@ -10,6 +10,7 @@ Save Project Gutenberg's plain text editions locally under BOOKS.
 On both ranks add --prefill-prompts prose.ids --max-rows 16384 --pages 1536
 --spec-k 0 --decode-steps 7 --warmup-steps 0. Use separate rank 0 logs.
   python3 tools/tp2_natural.py --report CONTROL_R0_LOG [TRIAL_R0_LOG ...]
+  Add --require-paired-trials to reject fallback on either trial prompt.
 
 The timing is engine prefill through the first token. These public-domain
 excerpts are local controls. The upstream ordinary-text inputs are unknown.
@@ -65,7 +66,27 @@ def report(lines):
     names = [f"pf_{name}_{i:02}" for i, (name, *_) in enumerate(BOOKS)]
     seen = {}
     config = golden = 0
+    admission = breakdown = None
+    timing = []
     for line in lines:
+        if "TP2_PREFILL_ADMISSION " in line:
+            fields = dict(w.split("=", 1) for w in line.split() if "=" in w)
+            if (admission is not None or fields["rank"] != "0" or fields["slot"] != "0"
+                    or fields["start"] != "0" or fields["paired"] not in ("true", "false")):
+                raise ValueError("invalid paired admission record")
+            free, need = int(fields["min_mib"]), int(fields["required_mib"])
+            admission = fields["paired"] == "true", free, need
+            if not 0 <= free <= int(fields["local_mib"]) or need <= 0 or (admission[0] and free < need):
+                raise ValueError("inconsistent paired admission budget")
+        elif "TP2_PREFILL_TIMING " in line:
+            fields = dict(w.split("=", 1) for w in line.split() if "=" in w)
+            if fields["rank"] != "0" or fields["paired"] not in ("true", "false"):
+                raise ValueError("invalid prefill timing record")
+            timing.append(fields["paired"] == "true")
+        elif "PREFILL_BREAKDOWN " in line:
+            if breakdown is not None:
+                raise ValueError("duplicate prefill breakdown")
+            breakdown = dict(w.split("=", 1) for w in line.split() if "=" in w)
         if "TP2_STEP_CONFIG " in line:
             cfg = dict(w.split("=", 1) for w in line.split() if "=" in w)
             if cfg.get("rank") != "0" or cfg.get("input_fnv64") != FNV:
@@ -79,6 +100,9 @@ def report(lines):
         fields = dict(w.split("=", 1) for w in body.split() if "=" in w)
         name = fields["preset"]
         if name == "golden_exact":
+            if admission is not None:
+                raise ValueError("paired admission on golden replay")
+            timing, breakdown = [], None
             continue
         expected = dict(world_size="2", concurrency="1", prefill_len=str(N), spec_k="0", warmup_rounds="0", warmup_steps="0",
                         decode_steps="7", emitted_tokens="7", length_policy="fixed")
@@ -92,14 +116,29 @@ def report(lines):
         if not (0 < seconds < math.inf and 0.005 < rate < math.inf
                 and (seconds - 0.00005) * (rate - 0.005) <= N <= (seconds + 0.00005) * (rate + 0.005)):
             raise ValueError(f"inconsistent prefill timing for {name}")
-        seen[name] = seconds, rate, ids
+        schedule = "unknown"
+        if admission is not None:
+            paired, free, need = admission
+            if breakdown is None or int(breakdown["chunks"]) != (1 if paired else 2):
+                raise ValueError(f"{name}: admission and executed chunks disagree")
+            if timing and timing != ([True] if paired else [False, False]):
+                raise ValueError(f"{name}: admission and timed passes disagree")
+            schedule = ("paired" if paired else "fallback") + f" min_mib={free} required_mib={need}"
+        elif timing and any(timing):
+            raise ValueError(f"{name}: missing paired admission")
+        elif breakdown is not None and int(breakdown["chunks"]) == 2:
+            schedule = "sequential"
+        if breakdown is not None and breakdown["preset"] != name:
+            raise ValueError(f"{name}: wrong prefill breakdown")
+        seen[name] = seconds, rate, ids, schedule
+        admission, breakdown, timing = None, None, []
     if config != 1 or golden != 1 or list(seen) != names:
         raise ValueError("need one complete run in the original prompt order and a passing golden replay")
     return seen
 
 
 def compare(first, other):
-    for name, (_, _, expected) in first.items():
+    for name, (_, _, expected, _) in first.items():
         for i, (a, b) in enumerate(zip(expected, other[name][2], strict=True)):
             if a != b:
                 raise ValueError(f"{name} first difference at token {i}, {a} vs {b}")
@@ -110,9 +149,12 @@ def main():
     for key in ("books", "ds41-fast", "tokenizer", "output"):
         parser.add_argument("--" + key, type=Path)
     parser.add_argument("--report", nargs="+", type=Path)
+    parser.add_argument("--require-paired-trials", action="store_true")
     args = parser.parse_args()
     inputs = (args.books, args.ds41_fast, args.tokenizer, args.output)
     try:
+        if args.require_paired_trials and (not args.report or len(args.report) < 2):
+            parser.error("--require-paired-trials needs control and trial logs")
         if args.report and not any(inputs):
             first = None
             for path in args.report:
@@ -122,8 +164,10 @@ def main():
                     first = cases
                 else:
                     compare(first, cases)
-                for name, (seconds, rate, ids) in cases.items():
-                    print(f"{path} {name} prefill_s={seconds:.4f} tok_s={rate:.2f} ids={ids}")
+                for name, (seconds, rate, ids, schedule) in cases.items():
+                    print(f"{path} {name} schedule={schedule} prefill_s={seconds:.4f} tok_s={rate:.2f} ids={ids}")
+                    if args.require_paired_trials and cases is not first and not schedule.startswith("paired "):
+                        raise ValueError(f"{path} {name}: wanted paired, got {schedule}")
         elif all(inputs) and not args.report:
             data = batch(encode(args.ds41_fast / "front", args.tokenizer, "".join(bodies(args.books))))
             with args.output.open("xb") as out:

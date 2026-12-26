@@ -39,3 +39,22 @@ class NaturalText(unittest.TestCase):
                      ("tokens=[3,", "tokens=[True,"), ("emitted_tokens=7", "emitted_tokens=6")]:
             with self.subTest(k=k), self.assertRaises(ValueError):
                 report([line.replace(k, v) for line in self.lines])
+
+    def test_each_prompt_has_its_own_admission_and_executed_schedule(self):
+        def pair(name, ok):
+            mode = str(ok).lower()
+            chunks = 1 if ok else 2
+            return [
+                f"TP2_PREFILL_ADMISSION rank=0 slot=0 start=0 local_mib=4500 min_mib={3975 if ok else 3845} "
+                f"required_mib=3905 paired={mode}",
+                *[f"TP2_PREFILL_TIMING rank=0 paired={mode}"] * chunks,
+                f"PREFILL_BREAKDOWN preset=pf_{name} chunks={chunks}",
+            ]
+        seq = self.lines[:1] + pair("austen_00", True) + self.lines[1:2] + pair("melville_01", False) + self.lines[2:]
+        a, b = report(seq).values()
+        self.assertEqual(a[3], "paired min_mib=3975 required_mib=3905")
+        self.assertEqual(b[3], "fallback min_mib=3845 required_mib=3905")
+        for old, new in [("3975", "3800"), ("chunks=2", "chunks=1"),
+                         ("TIMING rank=0 paired=true", "TIMING rank=0 paired=false")]:
+            with self.assertRaises(ValueError):
+                report([line.replace(old, new) for line in seq])
