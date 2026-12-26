@@ -14,7 +14,7 @@ use crate::layers::attention::Attention;
 use crate::layers::experts::PagedResident;
 use crate::layers::{Layers, Rows};
 use crate::memory::Pinned;
-use crate::model::{HIDDEN, LAYERS, VOCABULARY, WINDOW};
+use crate::model::{HIDDEN, LAYERS, VOCABULARY};
 use crate::orders::{Answer, Asked, Order, Sampling};
 use crate::pack::{ExpbFile, Pack};
 use crate::pass::Pass;
@@ -73,10 +73,70 @@ pub struct Loaded {
     pub pictures: Pictures,
 }
 
+/// Per-pass paging telemetry summary exposed by `Mover::last_paging_stats` for live `DYNAMIC_K`
+/// and `dead_rows` telemetry feedback without coupling callers to private `layers::experts::paged` internals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoverPagingSummary {
+    pub rows: u32,
+    pub hit_layers: u32,
+    pub promoted_layers: u32,
+    pub staging_fallback_layers: u32,
+    pub hot_experts: u32,
+    pub cold_experts: u32,
+    pub prefetch_hits: u32,
+    pub loan_slots: u32,
+    pub doorbell_layers: u32,
+    pub nvme_us: u64,
+    pub gpu_put_us: u64,
+}
+
+/// CUDA graph execution counters `(cached_entries, replays, captures, eager_runs)` for decode & draft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoverGraphStats {
+    pub decode: (usize, u64, u64, u64),
+    pub draft: (usize, u64, u64, u64),
+}
+
 impl Mover {
     /// If there is no way to connect, the answer to the first order says why, before the weights are read.
     pub fn new(names: Option<Names>, connect: Result<Connect>) -> Self {
         Self::Waits(Some((names, connect)))
+    }
+
+    /// Returns per-pass paging counters (`hot_experts`, `cold_experts`, `nvme_us`, `gpu_put_us`, ...)
+    /// from the most recent paged pass so callers can feed real live `cold_experts` telemetry into
+    /// `DynamicKGovernor` and `dead_rows` pruning.
+    pub fn last_paging_stats(&self) -> Option<MoverPagingSummary> {
+        match self {
+            Self::Paged(paged) => {
+                let s = paged.resident.last_pass_stats();
+                Some(MoverPagingSummary {
+                    rows: s.rows,
+                    hit_layers: s.hit_layers,
+                    promoted_layers: s.promoted_layers,
+                    staging_fallback_layers: s.staging_fallback_layers,
+                    hot_experts: s.hot_experts,
+                    cold_experts: s.cold_experts,
+                    prefetch_hits: s.prefetch_hits,
+                    loan_slots: s.loan_slots,
+                    doorbell_layers: s.doorbell_layers,
+                    nvme_us: s.nvme_us,
+                    gpu_put_us: s.gpu_put_us,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns CUDA graph `(cached, replays, captures, eager)` counters for decode & DSpark draft.
+    pub fn graph_stats(&self) -> Option<MoverGraphStats> {
+        match self {
+            Self::Paged(paged) => Some(MoverGraphStats {
+                decode: paged.decode.graph_stats(),
+                draft: paged.drafter.as_ref().map_or((0, 0, 0, 0), Drafter::graph_stats),
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -271,15 +331,19 @@ impl PagedLoaded {
         pass.send(on.stream, &work, asked, slots, Vec::new(), as_shown)?;
 
         if PagedDecode::supports(kind, rows_count, from, to) {
-            let chosen = decode.run_decode(on, resident, slots, pass, rows, attention, engram, head, &work)?;
-            if let Some(d) = drafter.as_mut() {
-                let sure = work.parts.iter().all(|part| part.len() == 1);
-                if sure && rows_count <= WINDOW {
-                    d.seed_for_world(on, resident.weights(), slots, rows, attention, &work)?;
-                } else if !sure && rows_count <= 64 {
-                    d.stage_for_world(on, resident.weights(), slots, pass, rows, attention, &work)?;
-                }
-            }
+            let chosen = decode.run_decode_with_drafter(
+                on,
+                resident,
+                slots,
+                pass,
+                rows,
+                attention,
+                engram,
+                head,
+                drafter.as_mut(),
+                Some(&gpu.device),
+                &work,
+            )?;
             return reply_paged(&chosen, scores);
         }
 

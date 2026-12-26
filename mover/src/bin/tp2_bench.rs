@@ -112,9 +112,10 @@ struct Args {
     verify_golden: bool,
     verify_spec_vs_k0: bool,
     spec_k: u32,
+    fixed_k: bool,
     spec_mode: SpecMode,
     no_dead_rows: bool,
-    dead_rows_p_cold: u32,
+    dead_rows_p_cold: Option<u32>,
     max_rows: u32,
     pages: u32,
     slab: u32,
@@ -144,9 +145,10 @@ impl Args {
         let mut verify_golden = false;
         let mut verify_spec_vs_k0 = false;
         let mut spec_k: u32 = 0;
+        let mut fixed_k = false;
         let mut spec_mode = SpecMode::Hybrid;
         let mut no_dead_rows = false;
-        let mut dead_rows_p_cold: u32 = 0;
+        let mut dead_rows_p_cold: Option<u32> = None;
         let mut max_rows: Option<u32> = None;
         let mut pages: Option<u32> = None;
         let mut slab: u32 = 64;
@@ -179,10 +181,11 @@ impl Args {
                 "--verify-golden" => verify_golden = true,
                 "--verify-spec-vs-k0" => verify_spec_vs_k0 = true,
                 "--spec-k" => spec_k = parse_num("--spec-k", &next("--spec-k", &mut it)?)?,
+                "--fixed-k" => fixed_k = true,
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
                 "--no-dead-rows" => no_dead_rows = true,
                 "--dead-rows-p-cold" => {
-                    dead_rows_p_cold = parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?
+                    dead_rows_p_cold = Some(parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?)
                 }
                 "--max-rows" => max_rows = Some(parse_num("--max-rows", &next("--max-rows", &mut it)?)?),
                 "--pages" => pages = Some(parse_num("--pages", &next("--pages", &mut it)?)?),
@@ -207,9 +210,10 @@ impl Args {
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
-                         [--spec-k 0..8] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
-                         [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] [--prompt-file PATH] \
-                         [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] [--checks] [--no-engram] [--no-warm]"
+                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
+                         [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
+                         [--prompt-file PATH] [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] \
+                         [--checks] [--no-engram] [--no-warm]"
                     );
                     std::process::exit(0);
                 }
@@ -252,6 +256,7 @@ impl Args {
             verify_golden,
             verify_spec_vs_k0,
             spec_k,
+            fixed_k,
             spec_mode,
             no_dead_rows,
             dead_rows_p_cold,
@@ -755,13 +760,21 @@ fn run() -> Result<()> {
 
     ctrl.barrier(300)?;
     let mut step_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
+    let mut draft_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
+    let mut verify_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
+    let mut cut_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
     let mut t_decode = Instant::now();
     let mut timed_started = args.warmup_steps == 0;
     let mut timed_emitted = 0usize;
     let mut timed_slot_steps = 0usize;
     let mut timed_batches = 0usize;
     let mut dead_pruned_drafts = 0usize;
-    let zero_tel = mover_exec::PagingTelemetry::from_counts(40, 0);
+    let mut sum_proposed_k = 0usize;
+    let mut sum_pruned_k = 0usize;
+    let mut sum_hot_experts = 0u64;
+    let mut sum_cold_experts = 0u64;
+    let mut sum_nvme_us = 0u64;
+    let mut sum_gpu_put_us = 0u64;
 
     loop {
         if !timed_started && slots.iter().all(|s| s.emitted >= args.warmup_steps) {
@@ -790,9 +803,11 @@ fn run() -> Result<()> {
         // Keep the full batched verify pass strictly within `MAX_FAST_DECODE_ROWS = 48` (captured CUDA graphs).
         let graph_row_k_cap = (MAX_FAST_DECODE_ROWS as u32 / active_c).saturating_sub(1);
 
-        // Phase 1: Propose speculative drafts per active slot (PLD first, then batched DSpark 5<->7 + dead-row pruning).
+        // Phase 1: Propose speculative drafts per active slot (PLD first, then batched DSpark + dead-row pruning).
+        let t_draft = Instant::now();
         let mut slot_drafts: Vec<Vec<u32>> = vec![Vec::new(); active_indices.len()];
         let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
+        let mut batch_proposed_k = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
             let phase_left = target_limit - slots[slot_idx].emitted;
             let max_k = args.spec_k.min(graph_row_k_cap).min(phase_left.saturating_sub(1) as u32);
@@ -804,13 +819,18 @@ fn run() -> Result<()> {
                 SpecMode::Dspark => Vec::new(),
             };
             if !pld_drafts.is_empty() || args.spec_mode == SpecMode::Pld {
+                batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                // Candidate-90 batch-gated depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
-                // promotes to 7 only when active_c <= 2 after 2 full accepts; C >= 3 strictly <= 5.
-                let d_k = slots[slot_idx]
-                    .pld_ctrl
-                    .choose_batch_gated_k(active_c, max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH));
+                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`,
+                // `MAX_LONG_REQUESTS = 2`) fed by real per-step `cold_experts` telemetry.
+                // `--fixed-k`: bypasses governor throttling for clean fixed `K=3`/`4`/`5` A/B sweeps.
+                let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
+                let d_k = if args.fixed_k {
+                    capped
+                } else {
+                    slots[slot_idx].pld_ctrl.choose_batch_gated_k(active_c, capped)
+                };
                 if d_k > 0 {
                     let s = &slots[slot_idx];
                     dspark_reqs.push((
@@ -846,8 +866,12 @@ fn run() -> Result<()> {
                         after: Vec::new(),
                     };
                     let raw_len = slice.tokens.iter().take_while(|t| t.is_some()).count();
+                    batch_proposed_k += raw_len;
+                    let p_cold_q16 = args
+                        .dead_rows_p_cold
+                        .unwrap_or_else(|| slots[slot_idx].pld_ctrl.p_cold_ewma_q16());
                     let pruned: Vec<u32> = if !args.no_dead_rows {
-                        slots[slot_idx].pld_ctrl.prune_dspark_drafts(&slice, args.dead_rows_p_cold)
+                        slots[slot_idx].pld_ctrl.prune_dspark_drafts(&slice, p_cold_q16)
                     } else {
                         slice.tokens.into_iter().take_while(Option::is_some).flatten().collect()
                     };
@@ -873,8 +897,11 @@ fn run() -> Result<()> {
                 cursor += len;
             }
         }
+        let step_draft_ms = t_draft.elapsed().as_secs_f64() * 1000.0;
+        let batch_pruned_k: usize = slot_drafts.iter().map(Vec::len).sum();
 
         // Phase 2: One batched `PagedDecode` verify pass across all `active_c` slots (<= 48 rows, captured graphs).
+        let t_verify = Instant::now();
         let mut parts: Vec<Rows> = Vec::with_capacity(active_indices.len());
         let mut asked: Vec<Asked> = Vec::with_capacity(active_indices.len());
         let mut total_verify_rows = 0usize;
@@ -913,21 +940,44 @@ fn run() -> Result<()> {
             asked,
             work: words,
         })?;
-        let local_winners: Vec<u32> = match ans {
+        let mut local_frame: Vec<u32> = match ans {
             Answer::Tokens(toks) => {
                 check!(toks.len() == total_verify_rows, "expected {total_verify_rows} winners, got {}", toks.len());
                 toks.into_iter().map(|t| t.unwrap_or(u32::MAX)).collect()
             }
             other => return Err(Error(format!("unexpected decode Run answer: {other:?}"))),
         };
-        let winners_raw = if args.rank == 0 {
-            ctrl.broadcast_words(&local_winners)?
+        // Piggyback rank-0 per-step `[hot_experts, cold_experts, nvme_us, gpu_put_us]` onto the winner
+        // broadcast frame so all ranks feed identical live `DYNAMIC_K` telemetry with zero extra RTT.
+        let pstats = mover.last_paging_stats().unwrap_or_default();
+        local_frame.push(pstats.hot_experts);
+        local_frame.push(pstats.cold_experts);
+        local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
+        local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
+        let synced_frame = if args.rank == 0 {
+            ctrl.broadcast_words(&local_frame)?
         } else {
             ctrl.broadcast_words(&[])?
         };
-        let winners: Vec<Option<u32>> = winners_raw.into_iter().map(|t| (t != u32::MAX).then_some(t)).collect();
+        check!(
+            synced_frame.len() == total_verify_rows + 4,
+            "expected {} words in verify broadcast frame, got {}",
+            total_verify_rows + 4,
+            synced_frame.len()
+        );
+        let step_hot_experts = synced_frame[total_verify_rows];
+        let step_cold_experts = synced_frame[total_verify_rows + 1];
+        let step_nvme_us = u64::from(synced_frame[total_verify_rows + 2]);
+        let step_gpu_put_us = u64::from(synced_frame[total_verify_rows + 3]);
+        let step_tel = mover_exec::PagingTelemetry::from_counts(step_hot_experts, step_cold_experts);
+        let winners: Vec<Option<u32>> = synced_frame[..total_verify_rows]
+            .iter()
+            .map(|&t| (t != u32::MAX).then_some(t))
+            .collect();
+        let step_verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
 
         // Phase 3: Lossless per-slot verification & single batched `Order::Cut`.
+        let t_cut = Instant::now();
         let mut cuts: Vec<Cut> = Vec::new();
         let mut win_off = 0usize;
         let mut batch_emitted = 0usize;
@@ -943,11 +993,12 @@ fn run() -> Result<()> {
                 s.cur_tok = next_tok;
                 s.generated.push(next_tok);
                 s.pld_ctrl.append_tokens(&[next_tok]);
+                s.pld_ctrl.observe_telemetry(step_tel);
                 s.pos += 1;
                 s.emitted += 1;
                 batch_emitted += 1;
             } else {
-                let outcome = s.pld_ctrl.verify_linear_and_observe(drafts, slot_winners, None, phase_left, zero_tel)?;
+                let outcome = s.pld_ctrl.verify_linear_and_observe(drafts, slot_winners, None, phase_left, step_tel)?;
                 check!(
                     !outcome.emitted.is_empty(),
                     "speculative verify returned 0 tokens on slot {} (reason={:?})",
@@ -967,11 +1018,21 @@ fn run() -> Result<()> {
             let cut_ans = mover.obey(Order::Cut { slots: cuts })?;
             check!(cut_ans == Answer::Done, "unexpected Cut answer: {cut_ans:?}");
         }
+        let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
         if timed_started {
             step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
+            draft_ms.push(step_draft_ms);
+            verify_ms.push(step_verify_ms);
+            cut_ms.push(step_cut_ms);
             timed_emitted += batch_emitted;
             timed_slot_steps += active_indices.len();
             timed_batches += 1;
+            sum_proposed_k += batch_proposed_k;
+            sum_pruned_k += batch_pruned_k;
+            sum_hot_experts += u64::from(step_hot_experts);
+            sum_cold_experts += u64::from(step_cold_experts);
+            sum_nvme_us += step_nvme_us;
+            sum_gpu_put_us += step_gpu_put_us;
         }
     }
     let decode_secs = t_decode.elapsed().as_secs_f64();
@@ -1074,6 +1135,7 @@ fn run() -> Result<()> {
         }
     }
 
+    let gstats = mover.graph_stats().unwrap_or_default();
     let stop_ans = mover.obey(Order::Stop)?;
     check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
 
@@ -1086,20 +1148,39 @@ fn run() -> Result<()> {
         } else {
             timed_emitted as f64 / timed_slot_steps as f64
         };
-        let (p50_ms, mean_ms, min_ms, max_ms) = if step_ms.is_empty() {
-            (0.0, 0.0, 0.0, 0.0)
-        } else {
-            let mut sorted = step_ms.clone();
+        let stats_of = |xs: &[f64]| -> (f64, f64, f64, f64) {
+            if xs.is_empty() {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let mut sorted = xs.to_vec();
             sorted.sort_by(|a, b| a.total_cmp(b));
-            let mean = step_ms.iter().sum::<f64>() / step_ms.len() as f64;
+            let mean = xs.iter().sum::<f64>() / xs.len() as f64;
             (sorted[sorted.len() / 2], mean, sorted[0], *sorted.last().unwrap())
         };
+        let (p50_ms, mean_ms, min_ms, max_ms) = stats_of(&step_ms);
+        let (draft_p50_ms, draft_mean_ms, _, _) = stats_of(&draft_ms);
+        let (verify_p50_ms, verify_mean_ms, _, _) = stats_of(&verify_ms);
+        let (_, cut_mean_ms, _, _) = stats_of(&cut_ms);
+        let batches_f = timed_batches.max(1) as f64;
+        let slot_steps_f = timed_slot_steps.max(1) as f64;
+        let avg_hot_experts = sum_hot_experts as f64 / batches_f;
+        let avg_cold_experts = sum_cold_experts as f64 / batches_f;
+        let nvme_ms_mean = (sum_nvme_us as f64 / 1000.0) / batches_f;
+        let gpu_put_ms_mean = (sum_gpu_put_us as f64 / 1000.0) / batches_f;
+        let mean_proposed_k = sum_proposed_k as f64 / slot_steps_f;
+        let mean_pruned_k = sum_pruned_k as f64 / slot_steps_f;
+        let p_cold_ewma_q16 = slots[0].pld_ctrl.p_cold_ewma_q16();
+        let (dg_c, dg_r, dg_cap, dg_e) = gstats.decode;
+        let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             warmup_steps={} decode_steps={} spec_k={} spec_mode={} dead_rows={} dead_pruned={} \
-             verify_batches={} accepted_per_step={:.2} decode_s={:.4} \
-             decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
-             step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} tokens={:?}",
+             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} \
+             verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
+             decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
+             step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
+             draft_ms_mean={:.2} draft_ms_p50={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
+             avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
+             p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
             args.concurrency,
             args.preset.as_str(),
@@ -1109,11 +1190,14 @@ fn run() -> Result<()> {
             args.warmup_steps,
             timed_emitted,
             args.spec_k,
+            args.fixed_k,
             args.spec_mode.as_str(),
             !args.no_dead_rows,
             dead_pruned_drafts,
             timed_batches,
             accepted_per_step,
+            mean_proposed_k,
+            mean_pruned_k,
             decode_secs,
             agg_tok_s,
             agg_tok_s,
@@ -1122,6 +1206,24 @@ fn run() -> Result<()> {
             mean_ms,
             min_ms,
             max_ms,
+            draft_mean_ms,
+            draft_p50_ms,
+            verify_mean_ms,
+            verify_p50_ms,
+            cut_mean_ms,
+            avg_hot_experts,
+            avg_cold_experts,
+            nvme_ms_mean,
+            gpu_put_ms_mean,
+            p_cold_ewma_q16,
+            dg_c,
+            dg_r,
+            dg_cap,
+            dg_e,
+            rg_c,
+            rg_r,
+            rg_cap,
+            rg_e,
             slots[0].generated
         );
         if args.verify_golden {

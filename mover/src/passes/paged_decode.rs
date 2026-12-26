@@ -16,7 +16,7 @@ use super::graphs::{GraphGate, Graphs, Key};
 use super::head::{Head, Suspects, head_rows_for_world};
 use super::states;
 use crate::check;
-use crate::device::Device;
+use crate::device::{Device, Event};
 use crate::drafter::{Drafter, PldSpecController};
 use crate::engram::Engram;
 use crate::error::Result;
@@ -55,6 +55,9 @@ const PREFILL_W2_TILE_COLS: usize = 64;
 #[derive(Default)]
 pub struct PagedDecode {
     graphs: Graphs,
+    /// Event recorded right after `head.send` so speculative `Drafter::stage_for_world` runs on GPU
+    /// overlapped with host winner reduction & verification (matching TP4 `passes/decode.rs`).
+    ended: Option<Event>,
 }
 
 impl PagedDecode {
@@ -78,14 +81,12 @@ impl PagedDecode {
         self.graphs.len()
     }
 
-    /// Runs a full 40-layer `Kind::Decode` pass through the fast `Form::Few` path:
-    /// - 3 CUDA-graph segments (`[0, 1, 14]`) gated by `GraphGate::from_contracts(ring, resident)`
-    ///   (captures & replays with zero host sync when `all_resident_hit || gpu_doorbell_cold`;
-    ///   executes eagerly without evicting captured hot graphs on host cold misses).
-    /// - `Attention::run_few_for_world`: local fused `project_twice_narrow` Q+KV + sharded 32-head
-    ///   `queries_few` / `attend_few` / `join` + packed `wo_b` direct-MR ring send -> `rows.sum`.
-    /// - `PagedResident::run_layer`: in-place GPU-resident LRU MoE + TP2 all-reduce.
-    /// - Canonical cross-rank winner selection via `head::best_by_host_for_world` (or local on TP1).
+    /// `(cached_entries, replays, captures, eager_runs)` for decode CUDA graphs.
+    pub fn graph_stats(&self) -> (usize, u64, u64, u64) {
+        self.graphs.stats()
+    }
+
+    /// Runs a full 40-layer `Kind::Decode` pass through the fast `Form::Few` path without drafter overlap.
     #[allow(clippy::too_many_arguments)]
     pub fn run_decode(
         &mut self,
@@ -97,6 +98,35 @@ impl PagedDecode {
         attention: &mut Attention,
         engram: &mut Engram,
         head: &mut Head,
+        work: &Work,
+    ) -> Result<Vec<Candidate>> {
+        self.run_decode_with_drafter(on, resident, slots, pass, rows, attention, engram, head, None, None, work)
+    }
+
+    /// Runs a full 40-layer `Kind::Decode` pass through the fast `Form::Few` path:
+    /// - 3 CUDA-graph segments (`[0, 1, 14]`) gated by `GraphGate::from_contracts(ring, resident)`
+    ///   (captures & replays with zero host sync when `all_resident_hit || gpu_doorbell_cold`;
+    ///   executes eagerly without evicting captured hot graphs on host cold misses).
+    /// - `Attention::run_few_for_world`: local fused `project_twice_narrow` Q+KV + sharded 32-head
+    ///   `queries_few` / `attend_few` / `join` + packed `wo_b` direct-MR ring send -> `rows.sum`.
+    /// - `PagedResident::run_layer`: in-place GPU-resident LRU MoE + TP2 all-reduce.
+    /// - Overlaps `Drafter::stage_for_world` on GPU behind `head.send` + `gather_host` via `ended`
+    ///   event (`device.reach(&ended)`, matching TP4 `passes/decode.rs`), eliminating ~1.5-2.5 ms/step
+    ///   of serialized staging latency on every speculative decode step.
+    /// - Canonical cross-rank winner selection via `head::best_by_host_for_world` (or local on TP1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_decode_with_drafter(
+        &mut self,
+        on: On<'_>,
+        resident: &mut PagedResident,
+        slots: &mut Slots,
+        pass: &mut Pass,
+        rows: &mut Rows,
+        attention: &mut Attention,
+        engram: &mut Engram,
+        head: &mut Head,
+        drafter: Option<&mut Drafter>,
+        device: Option<&Device>,
         work: &Work,
     ) -> Result<Vec<Candidate>> {
         let world_size = on.ring.world_size() as usize;
@@ -179,8 +209,35 @@ impl PagedDecode {
             })?;
         }
 
-        head.send(on, m)?;
-        on.stream.finish()?;
+        let sure = work.parts.iter().all(|part| part.len() == 1);
+        if sure && m <= WINDOW {
+            if let Some(d) = drafter {
+                d.seed_for_world(on, resident.weights(), slots, rows, attention, work)?;
+            }
+            head.send(on, m)?;
+            on.stream.finish()?;
+        } else if !sure && m <= 64 {
+            head.send(on, m)?;
+            if let Some(d) = drafter {
+                if let Some(dev) = device {
+                    if self.ended.is_none() {
+                        self.ended = Some(dev.event("ev_paged_decode_ended")?);
+                    }
+                    let ended = self.ended.as_ref().unwrap();
+                    on.stream.record(ended)?;
+                    d.stage_for_world(on, resident.weights(), slots, pass, rows, attention, work)?;
+                    dev.reach(ended)?;
+                } else {
+                    d.stage_for_world(on, resident.weights(), slots, pass, rows, attention, work)?;
+                    on.stream.finish()?;
+                }
+            } else {
+                on.stream.finish()?;
+            }
+        } else {
+            head.send(on, m)?;
+            on.stream.finish()?;
+        }
         if world_size > 1 {
             on.ring.check()?;
         }
