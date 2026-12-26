@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Check fixed-length tp2_bench Quick logs, compare every token and price the expert traffic."""
+from argparse import ArgumentParser
+from collections import defaultdict
+import hashlib
+import json
+import math
+from pathlib import Path
+from statistics import geometric_mean
+
+from tp2_speedbench import IDS_SHA, verified
+
+
+def manifest(ids):
+    cases = {}
+    for i, line in enumerate(ids.decode().splitlines()):
+        cat, words = line.split("|", 1)
+        cases[f"sb30_{cat}_{i:02}"] = (cat, len(words.split(",")))
+    return cases
+
+
+def read_run(lines, cases):
+    records = {}
+    summaries = []
+    exact = False
+    for line in lines:
+        if "SPEC_EXACT_VS_K0 PASS (65/65 " in line:
+            exact = True
+        if "SPEEDBENCH_30_SUMMARY " in line:
+            summaries.append(dict(w.split("=", 1) for w in line.split() if "=" in w))
+        _, marker, text = line.partition("BENCH_RESULT ")
+        if not marker:
+            continue
+        fields, _, output = text.partition(" tokens=")
+        data = dict(w.split("=", 1) for w in fields.split() if "=" in w)
+        name = data["preset"]
+        if name == "golden_exact":
+            continue
+        if name not in cases or name in records:
+            raise ValueError(f"unexpected or duplicate case {name}")
+        cat, length = cases[name]
+        if any(int(data[key]) != expected for key, expected in
+               (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0),
+                ("decode_steps", 159), ("prefill_len", length))):
+            raise ValueError(f"{name} has mismatched geometry or input length")
+        tokens = json.loads(output)
+        if not isinstance(tokens, list) or len(tokens) != 160 or any(type(t) is not int or t < 0 for t in tokens):
+            raise ValueError(f"invalid generated tokens for {name}")
+        values = {k: float(data[k]) for k in ("per_stream_tok_s", "avg_hot_experts", "avg_cold_experts",
+                                               "nvme_ms_mean", "draft_ms_mean")}
+        if any(not math.isfinite(v) or v < 0 for v in values.values()) or not values["per_stream_tok_s"]:
+            raise ValueError(f"invalid measurements for {name}")
+        steps = int(data["verify_batches"])
+        if not 1 <= steps <= 159:
+            raise ValueError(f"invalid verify count for {name}")
+        records[name] = dict(category=cat, tokens=tokens, steps=steps, **values)
+    if list(records) != list(cases) or len(summaries) != 1 or not exact:
+        raise ValueError("need one ordered Quick run and the separate 65/65 K0 check")
+    summary = summaries[0]
+    for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps="159", spec_exact="PASS").items():
+        if summary[key] != want:
+            raise ValueError(f"unexpected {key} in summary")
+    return records
+
+
+def compare(base, other):
+    for name in base:
+        for i, (a, b) in enumerate(zip(base[name]["tokens"], other[name]["tokens"], strict=True)):
+            if a != b:
+                raise ValueError(f"{name} first mismatch at zero-based token {i}, {a} vs {b}")
+
+
+def report(records):
+    by_cat = defaultdict(list)
+    for row in records.values():
+        by_cat[row["category"]].append(row)
+    by_cat["all"] = list(records.values())
+    for name, rows in by_cat.items():
+        emitted = len(rows) * 159
+        steps = sum(r["steps"] for r in rows)
+        def per_token(key):
+            return sum(r[key] * r["steps"] for r in rows) / emitted
+        hot = per_token("avg_hot_experts")
+        cold = per_token("avg_cold_experts")
+        tps = geometric_mean(r["per_stream_tok_s"] for r in rows)
+        print(f"{name} n={len(rows)} geomean={tps:.2f} emitted/step={emitted/steps:.2f} "
+              f"hot/tok={hot:.2f} cold/tok={cold:.2f} packed_MiB/tok={(hot+cold)*8.4375:.1f} "
+              f"proxy_ms/tok={per_token('nvme_ms_mean'):.2f} draft_ms/tok={per_token('draft_ms_mean'):.2f}")
+    outputs = [r["tokens"] for r in records.values()]
+    digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
+    print(f"output_sha256={digest} prompts_with_early_eos={sum(1 in t[:-1] for t in outputs)}")
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("ids", type=Path, help="frozen Quick IDs from tp2_speedbench.py")
+    parser.add_argument("logs", nargs="+", type=Path, help="rank 0 logs, one run per file")
+    args = parser.parse_args()
+    baseline = None
+    try:
+        cases = manifest(verified(args.ids, IDS_SHA))
+        for log in args.logs:
+            with log.open() as lines:
+                run = read_run(lines, cases)
+            print(f"{log} fixed length, per-rank plane estimates, proxy service may overlap")
+            report(run)
+            if baseline is None:
+                baseline = run
+            else:
+                compare(baseline, run)
+                print("All 4800 emitted IDs agree with the first log.")
+    except (OSError, ValueError, KeyError) as e:
+        parser.error(str(e))
