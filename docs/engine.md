@@ -235,8 +235,9 @@ The driver is proved to do both:
   `fly` sends the pass that is next, all of it. `turn-sent` in `drive/proofs/Sent.antt` concludes that the `Run`s of a turn
   have `All_sent`, and that only a pass that gives tokens ends a prompt. Masks may go out between them.
 
-Not proved yet: the same for passes with branches and for the pieces of a chunk that stops between two layers. The theorems
-aren't joined to one about the whole time that the engine runs either: that would need the `World` as a part of `Drive`.
+The piece of a chunk that stops between two layers leaves both in agreement too, and what is remembered of the slots stays so
+(`piece-agrees`). Not proved yet: the same for passes with branches. The theorems aren't joined to one about the whole time that
+the engine runs either: that would need the `World` as a part of `Drive`.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

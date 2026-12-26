@@ -8,12 +8,14 @@ from Rattle.begin.crate.proofs.Agrees use used-agrees
 from Rattle.begin.crate.proofs.Lists use append-more, both, long-append, take-long, which
 from Rattle.begin.crate.proofs.Orders use at-other, at-same
 from Rattle.begin.crate.proofs.Runs use cuts-agree, if-given, run-agrees, same-count
+from Rattle.begin.specs use Fits
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
-    All_sent, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Takes_runs, With_masks, all_asked, all_parts, all_ran,
-    all_stopped, cut_once, ends_prompt, is_cut, long, one_cut, one_ran, piece_of, place_after, place_cut, prompt_in, ran, ready_cut,
-    rows-held, runs_with, shorter, texts_of, turned
+    All_sent, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Takes_runs, With_masks,
+    all_asked, all_parts, all_ran, all_stopped, cut_once, ends_prompt, is_cut, long, one_cut, one_ran, piece_of, place_after,
+    place_cut, prompt_in, ran, ready_cut, rows-held, runs_with, shorter, texts_of, turned
+from Rattle.begin.types use Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
 from Rattle.resume.types use Piece
@@ -593,3 +595,47 @@ turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} 
           opened = its.opened; drafts = its.drafts; stopped = its.stopped;
         };
       })
+
+-- ## A chunk that stops between two layers
+
+stopped-one : {pasts : Pasts} {engine : Engine} {world : World} (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job
+    → Fits pasts engine world → Fits pasts engine (record world { opens = at slot true world.opens })
+stopped-one {pasts} {engine} {world} slot job is_job fits = record {
+      size = fits.size; others = fits.others;
+      slots = λ other below. let its = fits.slots other below in record {
+        number = its.number; ended = its.ended;
+        used = λ is_used. let of = its.used is_used in record {
+          salt = of.salt; knows = of.knows; known = of.known; kept = of.kept; check = of.check; place = of.place;
+        };
+        closed = λ is_so. elim (same_or_not other slot) [
+          | inl same ↦
+              let never : None ≡ Some job = sym (its.ended is_so) ∙ ap (λ slot. job_of slot engine) same ∙ is_job in
+              absurd (grind only never)
+          | inr differs ↦ at-other slot other true world.opens differs ∙ its.closed is_so
+        ];
+      };
+    }
+
+pub stopped-fits : {pasts : Pasts} {engine : Engine} (rows : List Rows) {world : World}
+    → ((place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → (job : Job) × (job_of row.slot engine ≡ Some job))
+    → Fits pasts engine world → Fits pasts engine (all_stopped rows world)
+stopped-fits [] _ fits = fits
+stopped-fits (row ∷ rest) jobs fits =
+    let (job, is_job) = jobs 0 row refl in
+    stopped-fits rest (λ place row found. jobs (suc place) row found) (stopped-one row.slot job is_job fits)
+
+-- The piece of a chunk changes nothing that is remembered. Afterwards both say that the slot is open, so nobody uses it
+-- before the rest of the chunk has run.
+pub piece-agrees : {pasts : Pasts} {engine : Engine} (asked : List Asked) (work : Work) {world : World} {stage ready last : Stage}
+    → work.to < 40 → With_masks stage ready → run asked work ready ≡ some last
+    → Asks_well work.kind (texts_of engine) asked work.parts
+    → ((place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → (job : Job) × (job_of row.slot engine ≡ Some job))
+    → Fits pasts engine world → Agrees world stage
+    → Fits pasts engine (all_stopped work.parts world) × Agrees (all_stopped work.parts world) last
+piece-agrees {engine = engine} asked work {world} {stage} {ready} {last} early masks is asks jobs fits agrees =
+    let stops : ltb work.to 40 ≡ true = grind only early in
+    (stopped-fits work.parts jobs fits,
+      subst (λ world. Agrees world last)
+        (ap (λ test. cond test (all_stopped work.parts world) (all_ran (texts_of engine) asked work.parts world)) stops)
+        (one-agrees {texts = texts_of engine} asked work {world = world} {stage = stage} {ready = ready} {last = last} masks is
+          asks agrees))
