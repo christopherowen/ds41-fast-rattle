@@ -588,6 +588,10 @@ impl PldSpecController {
         self.governor.p_cold_ewma_q16()
     }
 
+    pub fn accept_prob_q16(&self) -> u32 {
+        self.governor.accept_prob_q16()
+    }
+
     /// Resets the per-slot full-accept promotion streak (e.g. on slot reset or fault).
     pub fn reset_streak(&mut self) {
         self.depth_tracker.reset();
@@ -616,6 +620,59 @@ impl PldSpecController {
     ) -> Vec<u32> {
         self.sam
             .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
+    }
+
+    /// Zero-GPU-cost cross-session `CorpusSam` skip: returns up to `min(max_k, 16)` tokens when
+    /// the slot's committed tail matches `>= 6` contiguous tokens in the persistent session corpus.
+    pub fn propose_corpus_skip(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::CORPUS_SAM_MAX_SKIP_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        corpus.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only cross-session `CorpusSam` post-DSpark tail extension fallback (`match >= 4`).
+    pub fn chain_corpus_after_dspark(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        corpus.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
+    /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
+    /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, 2, max_k)` so low-survival
+    /// prose steps avoid executing GPU rollout steps that `dead_rows` would immediately prune.
+    pub fn choose_early_stop_k(&mut self, active_reqs: u32, max_k: u32, enable_early_stop: bool) -> u32 {
+        let base_k = self.choose_batch_gated_k(active_reqs, max_k);
+        if !enable_early_stop || base_k <= 2 {
+            return base_k;
+        }
+        mover_exec::sam::early_stop_draft_depth(
+            self.governor.accept_prob_q16(),
+            self.dead_rows_cfg.tau_q16,
+            2,
+            base_k,
+        )
     }
 
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.

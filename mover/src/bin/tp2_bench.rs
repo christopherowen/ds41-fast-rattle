@@ -122,6 +122,8 @@ struct Args {
     spec_mode: SpecMode,
     no_dead_rows: bool,
     no_sam_chain: bool,
+    no_corpus_sam: bool,
+    no_early_stop_draft: bool,
     c1_tree: bool,
     dead_rows_p_cold: Option<u32>,
     max_rows: u32,
@@ -164,6 +166,8 @@ impl Args {
         let mut spec_mode = SpecMode::Hybrid;
         let mut no_dead_rows = false;
         let mut no_sam_chain = false;
+        let mut no_corpus_sam = false;
+        let mut no_early_stop_draft = false;
         let mut c1_tree = false;
         let mut dead_rows_p_cold: Option<u32> = None;
         let mut max_rows: Option<u32> = None;
@@ -228,6 +232,8 @@ impl Args {
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
                 "--no-dead-rows" => no_dead_rows = true,
                 "--no-sam-chain" => no_sam_chain = true,
+                "--no-corpus-sam" => no_corpus_sam = true,
+                "--no-early-stop-draft" => no_early_stop_draft = true,
                 "--c1-tree" => c1_tree = true,
                 "--dead-rows-p-cold" => {
                     dead_rows_p_cold = Some(parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?)
@@ -257,7 +263,7 @@ impl Args {
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
-                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--c1-tree] \
+                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] [--no-corpus-sam] [--no-early-stop-draft] [--c1-tree] \
                          [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
                          [--prompt-file PATH] [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] \
                          [--checks] [--no-engram] [--no-warm]"
@@ -332,6 +338,8 @@ impl Args {
             spec_mode,
             no_dead_rows,
             no_sam_chain,
+            no_corpus_sam,
+            no_early_stop_draft,
             c1_tree,
             dead_rows_p_cold,
             max_rows,
@@ -874,6 +882,8 @@ fn run() -> Result<()> {
     // tracking stays 100% in sync across warmup `Order::Reset` rounds and the held-out timed run.
     let mut tables = Tables::new(args.pages, args.max_rows as usize);
     let sample = greedy_sample(args.seed);
+    // Persistent cross-session read-only `CorpusSam` fed strictly by committed tokens across turns.
+    let mut corpus_sam = mover_exec::sam::CorpusSam::new();
 
     // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
     // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
@@ -933,6 +943,10 @@ fn run() -> Result<()> {
             let mut w_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
             w_ctrl.append_tokens(&wp);
             w_ctrl.append_tokens(&[w_tok]);
+            if !args.no_corpus_sam {
+                corpus_sam.append_turn_committed(&wp);
+                corpus_sam.append_committed(&[w_tok]);
+            }
             let mut round_cold_sum = 0u64;
             let mut round_batches = 0u64;
             while w_emitted < args.warmup_decode_steps {
@@ -1042,6 +1056,9 @@ fn run() -> Result<()> {
                     w_tok = next;
                     w_ctrl.append_tokens(&[next]);
                     w_ctrl.observe_telemetry(w_tel);
+                    if !args.no_corpus_sam {
+                        corpus_sam.append_committed(&[next]);
+                    }
                     w_pos += 1;
                     w_emitted += 1;
                 } else {
@@ -1055,6 +1072,9 @@ fn run() -> Result<()> {
                         slots: vec![Cut { slot: 0, length: w_pos + out.kept_rows, rows: out.kept_rows }],
                     })?;
                     check!(cut_ans == Answer::Done, "unexpected warmup Cut answer: {cut_ans:?}");
+                    if !args.no_corpus_sam {
+                        corpus_sam.append_committed(&out.emitted);
+                    }
                     w_tok = *out.emitted.last().unwrap();
                     w_pos += out.kept_rows;
                     w_emitted += out.emitted.len();
@@ -1184,6 +1204,8 @@ fn run() -> Result<()> {
     let mut timed_batches = 0usize;
     let mut dead_pruned_drafts = 0usize;
     let mut sam_chained_drafts = 0usize;
+    let mut corpus_skips = 0usize;
+    let mut corpus_chained_drafts = 0usize;
     let mut c1_tree_forks = 0usize;
     let mut c1_tree_alt_hits = 0usize;
     let mut last_step_tel = mover_exec::PagingTelemetry::from_counts(40, 0);
@@ -1241,14 +1263,31 @@ fn run() -> Result<()> {
                 batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`,
-                // `MAX_LONG_REQUESTS = 2`) fed by real per-step `cold_experts` telemetry.
-                // `--fixed-k`: bypasses governor throttling for clean fixed `K=3`/`4`/`5` A/B sweeps.
+                // Zero-GPU-cost cross-session `CorpusSam` skip (`match >= 6` tokens -> 0.00 ms draft!).
+                let corpus_skip = if !args.no_corpus_sam && args.spec_mode == SpecMode::Hybrid {
+                    slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k)
+                } else {
+                    Vec::new()
+                };
+                if !corpus_skip.is_empty() {
+                    if timed_started {
+                        corpus_skips += 1;
+                    }
+                    batch_proposed_k += corpus_skip.len();
+                    slot_drafts[pos_in_batch] = corpus_skip;
+                    continue;
+                }
+                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`)
+                // capped by confidence-gated `early_stop_draft_depth` so low-survival prose steps
+                // skip GPU Markov rollout steps that `dead_rows` would immediately prune.
+                // `--fixed-k`: bypasses governor/early-stop for clean fixed `K=3`/`4`/`5` A/B sweeps.
                 let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
                 let d_k = if case_fixed_k {
                     capped
                 } else {
-                    slots[slot_idx].pld_ctrl.choose_batch_gated_k(active_c, capped)
+                    slots[slot_idx]
+                        .pld_ctrl
+                        .choose_early_stop_k(active_c, capped, !args.no_early_stop_draft)
                 };
                 if d_k > 0 {
                     let s = &slots[slot_idx];
@@ -1307,10 +1346,23 @@ fn run() -> Result<()> {
                         let chained = slots[slot_idx]
                             .pld_ctrl
                             .chain_sam_after_dspark(active_c, &pruned, chain_cap);
-                        if timed_started {
-                            sam_chained_drafts += chained.len();
+                        if !chained.is_empty() {
+                            if timed_started {
+                                sam_chained_drafts += chained.len();
+                            }
+                            pruned.extend_from_slice(&chained);
+                        } else if !args.no_corpus_sam {
+                            let c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
+                                &corpus_sam,
+                                active_c,
+                                &pruned,
+                                chain_cap,
+                            );
+                            if timed_started {
+                                corpus_chained_drafts += c_chain.len();
+                            }
+                            pruned.extend_from_slice(&c_chain);
                         }
-                        pruned.extend_from_slice(&chained);
                     }
                     // Optional single-stream 2-branch `c1_tree` fork (`--c1-tree`) using DSpark's
                     // 2nd-best candidate (`slice.other`) + AnTT-verified `plan_spec_tree_q16`.
@@ -1738,7 +1790,7 @@ fn run() -> Result<()> {
         let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} c1_tree={}/{} \
+             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} corpus={}/{} c1_tree={}/{} \
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
@@ -1760,6 +1812,8 @@ fn run() -> Result<()> {
             !args.no_dead_rows,
             dead_pruned_drafts,
             sam_chained_drafts,
+            corpus_skips,
+            corpus_chained_drafts,
             c1_tree_forks,
             c1_tree_alt_hits,
             timed_batches,
@@ -1807,6 +1861,13 @@ fn run() -> Result<()> {
     }
 
     if case_idx + 1 < eval_case_count {
+        // Feed completed request's verified tokens into persistent `CorpusSam` (strictly committed!).
+        if !args.no_corpus_sam {
+            for s in &slots {
+                corpus_sam.append_turn_committed(&s.prompt);
+                corpus_sam.append_committed(&s.generated);
+            }
+        }
         let reset_slots: Vec<u32> = (0..case_concurrency as u32).collect();
         let rst = mover.obey(Order::Reset { slots: reset_slots })?;
         check!(rst == Answer::Done, "unexpected inter-case Reset answer: {rst:?}");

@@ -479,6 +479,77 @@ pub fn verify_sam_chained_greedy(
     verify_greedy(drafts, given, live as usize, eos, left)
 }
 
+/// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark (`0.00 ms` draft).
+const CORPUS_SAM_SKIP_MIN_MATCH: u32 = 6;
+/// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
+const CORPUS_SAM_MAX_SKIP_K: u32 = 16;
+
+/// Pure-integer length gate for zero-GPU-cost cross-session `CorpusSam` skips:
+/// fail-closed (`0`) when `match_len < min_match` or `cand_len < 2`, never exceeds `min(max_k, 16)`.
+#[total]
+pub fn corpus_sam_skip_k(match_len: u32, min_match: u32, cand_len: u32, max_k: u32) -> u32
+    ensures short_match_zero { match_len < min_match → result ≡ 0 }
+    ensures bounded_max { result ≤ max_k }
+    ensures bounded_cap { result ≤ 16 }
+    ensures bounded_cand { result ≤ cand_len }
+{
+    if match_len < min_match || cand_len < 2 || max_k == 0 {
+        return 0;
+    }
+    let cap = if max_k < CORPUS_SAM_MAX_SKIP_K { max_k } else { CORPUS_SAM_MAX_SKIP_K };
+    if cand_len < cap { cand_len } else { cap }
+}
+
+/// End-to-end lossless verification for cross-session `CorpusSam` zero-GPU-cost skips:
+/// proves fail-closed short-match safety (`match_len < 6 -> accepted_drafts == 0`), exact `K=0`
+/// greedy equivalence, and zero leaked rollback rows.
+#[total]
+pub fn verify_corpus_sam_greedy(
+    match_len: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 16 }
+    ensures short_match_no_skip { match_len < 6 → result.accepted_drafts ≡ 0 }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let cand_len = drafts.len() as u32;
+    let live = corpus_sam_skip_k(match_len, CORPUS_SAM_SKIP_MIN_MATCH, cand_len, CORPUS_SAM_MAX_SKIP_K);
+    verify_greedy(drafts, given, live as usize, eos, left)
+}
+
+/// Pure-integer confidence-gated DSpark early-stop headroom clamp:
+/// adds `+1` optimistic headroom over `last_live` while clamping strictly within `[min(min_k, max_k), max_k]`.
+#[total]
+pub fn early_stop_clamp_k(last_live: u32, min_k: u32, max_k: u32) -> u32
+    requires bounded_live { last_live ≤ 16 }
+    ensures bounded_max { result ≤ max_k }
+    ensures keeps_min { min_k ≤ max_k → min_k ≤ result }
+{
+    if max_k == 0 {
+        return 0;
+    }
+    let floor_k = if min_k < max_k { min_k } else { max_k };
+    let with_headroom = last_live + 1;
+    if with_headroom < floor_k {
+        floor_k
+    } else if with_headroom > max_k {
+        max_k
+    } else {
+        with_headroom
+    }
+}
+
 // ============================================================================
 // 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
 // ============================================================================

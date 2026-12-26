@@ -131,6 +131,38 @@ pub verify_sam_chained_greedy-returns-clause-rollback_zero : goal.verify_sam_cha
 verify_sam_chained_greedy-returns-clause-rollback_zero it is_fault =
     it.verify_greedy.ensures.rollback_zero is_fault
 
+pub corpus_sam_skip_k-returns-clause-short_match_zero : goal.corpus_sam_skip_k-returns-clause-short_match_zero-goal
+corpus_sam_skip_k-returns-clause-short_match_zero it lt = omega only lt
+
+pub corpus_sam_skip_k-returns-clause-bounded_max : goal.corpus_sam_skip_k-returns-clause-bounded_max-goal
+corpus_sam_skip_k-returns-clause-bounded_max it = omega
+
+pub corpus_sam_skip_k-returns-clause-bounded_cap : goal.corpus_sam_skip_k-returns-clause-bounded_cap-goal
+corpus_sam_skip_k-returns-clause-bounded_cap it = omega
+
+pub corpus_sam_skip_k-returns-clause-bounded_cand : goal.corpus_sam_skip_k-returns-clause-bounded_cand-goal
+corpus_sam_skip_k-returns-clause-bounded_cand it = omega
+
+pub verify_corpus_sam_greedy-returns-clause-short_match_no_skip : goal.verify_corpus_sam_greedy-returns-clause-short_match_no_skip-goal
+verify_corpus_sam_greedy-returns-clause-short_match_no_skip it lt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let skip_zero = it.corpus_sam_skip_k.ensures.short_match_zero lt in
+    omega only (acc_le, skip_zero)
+
+pub verify_corpus_sam_greedy-returns-clause-exact_k0 : goal.verify_corpus_sam_greedy-returns-clause-exact_k0-goal
+verify_corpus_sam_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_corpus_sam_greedy-returns-clause-rollback_zero : goal.verify_corpus_sam_greedy-returns-clause-rollback_zero-goal
+verify_corpus_sam_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
+pub early_stop_clamp_k-returns-clause-bounded_max : goal.early_stop_clamp_k-returns-clause-bounded_max-goal
+early_stop_clamp_k-returns-clause-bounded_max it = omega
+
+pub early_stop_clamp_k-returns-clause-keeps_min : goal.early_stop_clamp_k-returns-clause-keeps_min-goal
+early_stop_clamp_k-returns-clause-keeps_min it le = omega only le
+
 pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
 ced_tail_rows-returns-clause-monotone it next le = omega only le
 
