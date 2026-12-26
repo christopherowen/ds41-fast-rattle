@@ -6,7 +6,7 @@
 =>
             Some(grown) => now < grown || now - grown <= self.config.pause,
 ----
-        let all = choose(backing, pages, lacks, self.config.more);
+        let all = choose(backing, pages, lacks, more);
 =>
         let all = choose(backing, pages, lacks, 0);
 ----
@@ -59,3 +59,65 @@
         choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
 =>
         choose(backing, pages, 1, 0).len() > 0 && self.allows(least + 1, free)
+----
+        let half = if self.is_slow(now) { 0 } else { self.half() };
+=>
+        let half = self.half();
+----
+        let Some(_) = self.more(now) else {
+            return Vec::new();
+        };
+=>
+        if self.is_slow(now) {
+            return Vec::new();
+        }
+----
+        let Some(_) = self.more(now) else {
+            return false;
+        };
+=>
+        if self.is_slow(now) {
+            return false;
+        }
+----
+        let left = self.left(now.saturating_sub(took));
+=>
+        let left = self.left(now);
+----
+        self.spent = Some(Spent { at: now, left: left.saturating_sub(took) });
+=>
+        self.spent = Some(Spent { at: now, left });
+----
+        if took < left {
+=>
+        if took <= left {
+----
+            self.refused = None;
+            self.slow = Some(Slow { at: now, again: left == 0 });
+=>
+            self.refused = Some(Refused { slabs, free });
+            self.slow = Some(Slow { at: now, again: left == 0 });
+----
+            self.slow = Some(Slow { at: now, again: left == 0 });
+=>
+            self.slow = Some(Slow { at: now, again: true });
+----
+                if soon && !self.has_grown(last.at) { last.left } else { self.config.slow }
+=>
+                if soon { last.left } else { self.config.slow }
+----
+                if soon && !self.has_grown(last.at) { last.left } else { self.config.slow }
+=>
+                if !self.has_grown(last.at) { last.left } else { self.config.slow }
+----
+            Some(last) => now < last.at || now - last.at < self.config.rest,
+=>
+            Some(last) => now < last.at || now - last.at <= self.config.rest,
+----
+            Some(grown) => since <= grown,
+=>
+            Some(grown) => since < grown,
+----
+            Some(last) => if last.again { None } else { Some(0) },
+=>
+            Some(_) => Some(0),

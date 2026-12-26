@@ -116,3 +116,7 @@ Status::Fine, Body::JsonText
     push_of_kind(out, b"ds41_kv_used_tokens", Kind::Gauge, engine.kv_used as u64);
 =>
     push_of_kind(out, b"ds41_kv_used_tokens", Kind::Gauge, engine.kv_pool as u64);
+----
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"other\"}", prefix.other);
+=>
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"other\"}", prefix.cold);

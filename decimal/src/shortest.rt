@@ -226,8 +226,8 @@ fn digits_at(ends: &Ends, tens: u64) -> Option<u64>
 /// The shortest decimal number that reads as the `f64` with these bits, and the one nearest to it if there are several.
 /// Of two that are as near, it is the one with an even last digit.
 ///
-/// `repr` of Python writes the same digits, but `{:e}` of Rust takes the upper one of two that are as near. 17 of them are always enough. If fewer are too, they are found one
-/// place after the other. Only `ends_of` takes long numbers.
+/// `repr` of Python writes the same digits, but `{:e}` of Rust takes the upper one of two that are as near. 17 of them are
+/// always enough. If fewer are too, they are found one place after the other. Only `ends_of` takes long numbers.
 #[total]
 pub fn shortest(bits: u64) -> Short
     requires { 0 < bits × bits < 9218868437227405312 }

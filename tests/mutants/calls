@@ -2,9 +2,9 @@
 =>
     a.code == b.code
 ----
-        Place::InText => if tools { &[Sign::OpenCalls] } else { &[] },
-=>
         Place::InText => &[Sign::OpenCalls],
+=>
+        Place::InText => &[],
 ----
         Place::InCall => &[Sign::CloseCall, Sign::CloseCalls, Sign::OpenTag],
 =>
@@ -109,7 +109,7 @@
         self.held = Vec::new();
         self.held.push(letter);
 ----
-        if !could(signs(self.state.tools, self.state.place), self.held.as_slice()) {
+        if !could(signs(self.state.place), self.held.as_slice()) {
             self.held = Vec::new();
             self.state.plain(letter, out);
         }
@@ -131,3 +131,19 @@
             Vec::new()
 =>
             Vec::new()
+----
+    if tools {
+        return events;
+    }
+=>
+    if !tools {
+        return events;
+    }
+----
+        if let Event::Thought(_) | Event::Said(_) = &event {
+=>
+        if let Event::Said(_) = &event {
+----
+    hears(tools, found)
+=>
+    hears(true, found)

@@ -142,9 +142,9 @@ Some(forced) => is_same(forced, &name),
 =>
 Some(_) => true,
 ----
-push_escaped(&mut told, &name);
+                push_escaped(&mut told, name);
 =>
-told.extend_from_copies(&name);
+                told.extend_from_copies(name);
 ----
             places.insert(words(id), count);
             count += 1;
@@ -220,9 +220,9 @@ Block::Results(_, inner) => push_shown(out, inner),
 =>
 Block::Results(_, _) => {}
 ----
-is_same(role, b"developer") || is_model) && pictures.len() > before
+let is_system = is_same(role, b"system") || is_same(role, b"developer");
 =>
-is_model) && pictures.len() > before
+let is_system = is_same(role, b"system");
 ----
 if is_same(&last.role, b"user") && last.task.is_none() {
 =>
@@ -294,3 +294,55 @@ if self.order.len() > MOST_SALTS {
         out.push(plain_message(&form, Vec::new()));
     }
     out
+----
+    Ok((out, !is_none))
+=>
+    Ok((out, true))
+----
+        (Vec::new(), !choice.leaves_none() && declares(item))
+=>
+        (Vec::new(), declares(item))
+----
+    if (is_system || is_model || is_same(role, b"latest_reminder")) && pictures.len() > before {
+=>
+    if (is_system || is_model) && pictures.len() > before {
+----
+                blocks.push(Block::Tools(lines, if left == 0 { words(told) } else { old }));
+=>
+                blocks.push(Block::Tools(lines, if left != 0 { words(told) } else { old }));
+----
+        out.push(if left == 0 { told_one(told, message) } else { message });
+=>
+        out.push(if left != 0 { told_one(told, message) } else { message });
+----
+        Some(first) => is_same(&first.role, b"system") && first.has_tools,
+=>
+        Some(first) => first.has_tools,
+----
+        Some(first) => is_same(&first.role, b"system") && first.has_tools,
+=>
+        Some(first) => is_same(&first.role, b"system"),
+----
+    if is_none || begins_with_tools(&messages) {
+=>
+    if is_none {
+----
+    if field(choice, b"function").is_some() || field(choice, b"name").is_some() {
+=>
+    if field(choice, b"function").is_some() {
+----
+        return Ok(Choice::MustCallThis(qualified(name, None)?));
+=>
+        return Ok(Choice::MustCallThis(words(name)));
+----
+            Choice::MustCallThis(name) => schemas_of(Some(name), tools),
+=>
+            Choice::MustCallThis(_) => schemas_of(None, tools),
+----
+        if self.leaves_none() {
+            return Ok((Vec::new(), true));
+        }
+=>
+        if self.leaves_none() {
+            return self.left_of(&[]);
+        }

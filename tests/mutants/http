@@ -103,7 +103,7 @@ pub const ENDLESS: usize = 1_152_921_504_606_846_976;
 ----
     is_port(&host[end..host.len()])
 =>
-    true
+    is_port(&host[0..host.len()])
 ----
     stands_at(&head.target[0..path_end(&head.target)], 0, b"/v1/responses")
 =>
@@ -168,3 +168,7 @@ Status::Unavailable => out.extend_from_copies(b"500 Service Unavailable")
         self.sent += n;
 =>
         self.sent = n;
+----
+        if self.is_over() || !head.newer {
+=>
+        if self.is_over() {

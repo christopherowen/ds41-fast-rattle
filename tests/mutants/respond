@@ -146,13 +146,9 @@ stored = Some(Stored { id: envelope.id.clone(), body, items: all });
 =>
     matches!(status, Status::Completed)
 ----
-        Fault::Refused => {
-            let message = b"Engine busy or admission rejected";
-            said(Code::Unavailable,
+    said(Code::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
 =>
-        Fault::Refused => {
-            let message = b"Engine busy or admission rejected";
-            said(Code::Internal,
+    said(Code::Internal, b"server_error", None, Some(b"server_is_overloaded"), message)
 ----
         Counts { prompt: self.prompt, cached, written: self.text.run.used, thought: Some(self.text.run.thought) }
 =>
@@ -189,3 +185,7 @@ now.saturating_sub(began) / 1_000
     let code = if let Fault::Form = fault { code_of(fault) } else { b"server_error" };
 =>
     let code = if let Fault::Numbers = fault { code_of(fault) } else { b"server_error" };
+----
+            reader: Some(Ear { reader: Reader::new(thinks), tools }),
+=>
+            reader: Some(Ear { reader: Reader::new(thinks), tools: true }),

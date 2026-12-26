@@ -124,9 +124,9 @@ memory.must(prompt.len() as u32 + one.request.most));
 =>
 memory.must(one.request.most));
 ----
-        if !self.slabs.may_get(backing, self.pages, must, self.now.free) {
+        if !self.slabs.may_get(backing, self.pages, must, self.now.free, now) {
 =>
-        if self.slabs.may_get(backing, self.pages, must, self.now.free) {
+        if self.slabs.may_get(backing, self.pages, must, self.now.free, now) {
 ----
             return Wants { slabs, ways: Some(ways) };
 =>

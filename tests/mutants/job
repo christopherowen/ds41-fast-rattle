@@ -73,14 +73,16 @@
 
 ----
     if !ends {
-        return (events, Some(reader));
+        return (hears(tools, events), Some(Ear { reader, tools }));
     }
 =>
-
+    if false {
+        return (hears(tools, events), Some(Ear { reader, tools }));
+    }
 ----
-            _ => Some(Reader::new(thinks, tools)),
+            _ => Some(Ear { reader: Reader::new(thinks), tools }),
 =>
-            _ => Some(Reader::new(thinks, true)),
+            _ => Some(Ear { reader: Reader::new(thinks), tools: true }),
 ----
         if self.streams() {
             frames::push_head(out);
@@ -136,3 +138,11 @@
             Fault::Form => open_failure(b"server_error", code, message),
 =>
             Fault::Form => open_failure(b"api_error", code, message),
+----
+        return (hears(tools, events), Some(Ear { reader, tools }));
+=>
+        return (events, Some(Ear { reader, tools }));
+----
+    (hears(tools, events), None)
+=>
+    (events, None)

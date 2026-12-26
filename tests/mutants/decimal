@@ -367,9 +367,9 @@ below.saturating_add(tens).saturating_add(tens)
 =>
 below.saturating_add(tens)
 ----
-ends.twice < below + tens)
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 0)
 =>
-ends.twice <= below + tens)
+    ends.twice <= middle
 ----
         best = Short { digits, place };
 =>
@@ -399,3 +399,19 @@ tens_below(value, (place - 693) as usize, LARGEST)?;
 const LARGEST: u64 = 17_976_931_348_623_157;
 =>
 const LARGEST: u64 = 20_000_000_000_000_000;
+----
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 0)
+=>
+    ends.twice < middle
+----
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 0)
+=>
+    ends.twice < middle || (ends.twice == middle && low % 2 == 0)
+----
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 0)
+=>
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 1)
+----
+    Ends { twice: twice.whole, is_whole: twice.is_all, first, last, place: scales.place }
+=>
+    Ends { twice: twice.whole, is_whole: true, first, last, place: scales.place }
