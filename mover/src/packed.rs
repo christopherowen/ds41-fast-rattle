@@ -180,6 +180,11 @@ fn some_columns(matrix: &[u8], all: usize, columns: Range<usize>) -> Vec<u8> {
 }
 
 impl Packed {
+    /// Device allocations for this matrix, before allocator rounding.
+    pub(crate) fn storage_bytes(&self) -> usize {
+        (self.panels.len() + self.extra.len() + self.starts.len()) * size_of::<u32>() + self.scales.len()
+    }
+
     /// Packs a matrix that is on the GPU already, and lets a kernel compare both. `init_from_sources` and
     /// `verify_z2b_roundtrip_gpu`. The original goes on without packing if a matrix gets hardly smaller, if there is
     /// little memory or after a failure. A rank that does so alone gets other sums, so here each of these is an error.

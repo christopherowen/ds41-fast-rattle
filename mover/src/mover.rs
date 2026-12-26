@@ -365,12 +365,17 @@ impl PagedLoaded {
     fn agree_tp2_prefill(&self) -> Result<()> {
         let ring = &self.gpu.ring;
         let one_w2 = ring.capabilities().gpu_direct && self.resident.prefill_one_w2_enabled();
-        let local = PagedPrefill::tp2_startup_frame(self.prefill_limit, one_w2, self.engram.is_present());
+        let local = PagedPrefill::tp2_startup_frame(
+            self.prefill_limit,
+            one_w2,
+            self.engram.is_present(),
+            self.attention.raw_wob_only(),
+        );
         let all = ring.gather_host(&local)?;
         check!(
             tp2_prefill_agrees(local, &all),
             "TP2 prefill settings disagree: check max_rows, SP_PREFILL, FULL_SP_PREFILL, UNALIGNED_SP, \
-             PINGPONG_PREFILL, PREFILL_LAYER_MAJOR, PREFILL_ONE_W2 and Engram. Rank frames: {all:?}"
+             PINGPONG_PREFILL, PREFILL_LAYER_MAJOR, PREFILL_ONE_W2, Engram and RAW_WOB=all. Rank frames: {all:?}"
         );
         Ok(())
     }

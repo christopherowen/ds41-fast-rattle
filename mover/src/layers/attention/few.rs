@@ -81,14 +81,15 @@ pub(super) struct Few {
 
 /// And for each layer.
 struct Layer {
-    /// This rank's columns of the last matrix.
-    out: Packed,
+    /// TP2 raw-only decode uses the original FP8 matrix at every supported height.
+    out: Option<Packed>,
     /// The matrix that makes the queries for the index.
     queries: Option<Packed>,
 }
 
 impl Few {
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
+        let raw_only = weights.ranks == 2 && tp2_raw_wob_mode() == Tp2RawWob::All;
         let layer = |(at, layer): (usize, &weights::Layer<E>)| {
             let name = format!("layers.{at}.attn");
             let shard = Shard::of(weights.rank, weights.ranks, &layer.attention)?;
@@ -101,10 +102,36 @@ impl Few {
                 index::fits(queries)?;
             }
             let which = shard.out_col_start..shard.out_col_start + shard.part;
-            let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, shard.out_columns, which)?;
+            let out = if raw_only {
+                check!(
+                    tp2_raw_wob_shape(shard.part, shard.out_col_start, shard.out_columns)
+                        && out.weight.len() == HIDDEN * shard.out_columns
+                        && out.scale.len() == HIDDEN * shard.out_columns / (SCALED * SCALED),
+                    "unsupported raw-only {name}.wo_b geometry"
+                );
+                None
+            } else {
+                Some(Packed::of_columns(
+                    device,
+                    on,
+                    &format!("{name}.wo_b"),
+                    out,
+                    shard.out_columns,
+                    which,
+                )?)
+            };
             Ok(Layer { out, queries })
         };
-        let layers = weights.layers.iter().enumerate().map(layer).collect::<Result<_>>()?;
+        let layers: Vec<Layer> = weights.layers.iter().enumerate().map(layer).collect::<Result<_>>()?;
+        if weights.ranks == 2 {
+            let packed = layers.iter().filter_map(|l| l.out.as_ref());
+            let bytes: usize = packed.clone().map(Packed::storage_bytes).sum();
+            eprintln!(
+                "TP2_RAW_WOB rank={} raw_only={raw_only} packed_layers={} packed_bytes={bytes}",
+                weights.rank,
+                packed.count(),
+            );
+        }
         let told = device.zeros::<u64>("d_mhc_shard_seq", 1)?;
         device.settle()?;
         Ok(Self {
@@ -188,6 +215,11 @@ impl Rows {
 }
 
 impl Attention {
+    /// Negotiate the actual loaded layout before entering a decode graph.
+    pub(crate) fn raw_wob_only(&self) -> bool {
+        self.few.layers.first().is_some_and(|layer| layer.out.is_none())
+    }
+
     /// Unified TP1–TP4 fast decode attention (`Form::Few`):
     /// - TP4 (`world_size == 4`): delegates directly to `run_few` (bit-identical 4-rank QKV gather + 4-wave).
     /// - TP1–TP3 (`world_size != 4`, `m <= TIGHT`): projects Q+KV locally via fused `project_twice_narrow`
@@ -363,9 +395,12 @@ impl Attention {
         stream.record(&self.few.begins)?;
         side.aux.wait_for(&self.few.begins)?;
         let (program, beside) = (&kernels.moe.beside, &side.aux);
-        let wob_words = (wob_cap / 4).min(self.few.layers[number].out.panels.len());
-        let wob_span = if wob_words > 0 {
-            beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+        // A raw-only rank has no packed panels. Keep the wo_a prefetch and
+        // its original ordering, including when the optional second span is empty.
+        let wob_span = if let Some(out) = &self.few.layers[number].out
+            && wob_cap >= 4
+        {
+            beside.read(&out.panels, ..(wob_cap / 4).min(out.panels.len()))?.of()?
         } else {
             beside.nothing()?
         };
@@ -922,17 +957,16 @@ impl Layer {
             )?;
             return Ok(());
         }
-        // Resident FP8 wo_b directly into the next ring slot for TP2 decode (`m <= 8`).
-        // `DS41_TP2_RAW_WOB=1|wide` uses `sent_8_wide_early` (128T, 32 cols/CTA, evict_first + ldmatrix_x2);
-        // `DS41_TP2_RAW_WOB=plain` keeps the 64T `sent_8_early` fallback. Default is OFF.
+        // All TP2 sizes use the same one-shot ring operation as packed decode.
+        // Only "all" skips the packed allocation and uses raw kernels above eight rows.
         let raw_wob = tp2_raw_wob_mode();
-        if world_size == 2 && m <= 8 && raw_wob != Tp2RawWob::Off {
+        if let Some(tile) = raw_wob_tile(world_size, raw_wob, m) {
             let way = ring.way_for(m * HIDDEN, true)?;
             let memory = ring.memory()?;
             let k = (part / SCALED) as u32;
             let w_col = (shard.out_col_start / SCALED) as u32;
             let w_cols = (shard.out_columns / SCALED) as u32;
-            if tp2_raw_wob_uses_wide(raw_wob, part, shard.out_col_start, shard.out_columns) {
+            if tile == 8 && tp2_raw_wob_uses_wide(raw_wob, part, shard.out_col_start, shard.out_columns) {
                 let program = &kernels.streams.sent_8_wide_early;
                 let blocks = tp2_raw_wob_grid(true);
                 program.sent_8_wide_early(
@@ -965,41 +999,64 @@ impl Layer {
                     1,
                 )?;
             } else {
-                let program = &kernels.streams.sent_8_early;
+                // dense::sent_* plain kernels all produce 16 columns/CTA.
+                // The last warp rows are predicated, including 33..48 in sent_64.
                 let blocks = tp2_raw_wob_grid(false);
-                program.sent_8_early(
-                    stream,
-                    &*kernels.two(blocks, [64, 1], |shape| program.prepare_sent_8_early(shape))?,
-                    &*x.of()?,
-                    &*x_scale,
-                    &*stream.read(&own.out.weight, ..)?.of()?,
-                    &*stream.read(&own.out.scale, ..)?,
-                    &*memory.control()?,
-                    &*memory.state()?,
-                    &*memory.waves()?,
-                    &*memory.slab()?,
-                    way.op,
-                    way.flags,
-                    1,
-                    0,
-                    0,
-                    m as u32,
-                    n,
-                    k,
-                    0,
-                    w_col,
-                    w_cols,
-                    k,
-                    0,
-                    n,
-                    0,
-                    0,
-                    1,
-                )?;
+                macro_rules! plain {
+                    ($name:ident, $prepare:ident, $threads:literal) => {{
+                        let program = &kernels.streams.$name;
+                        program.$name(
+                            stream,
+                            &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
+                            &*x.of()?,
+                            &*x_scale,
+                            &*stream.read(&own.out.weight, ..)?.of()?,
+                            &*stream.read(&own.out.scale, ..)?,
+                            &*memory.control()?,
+                            &*memory.state()?,
+                            &*memory.waves()?,
+                            &*memory.slab()?,
+                            way.op,
+                            way.flags,
+                            1, // whole, never a separate begin_waves
+                            0,
+                            0,
+                            m as u32,
+                            n,
+                            k,
+                            0,
+                            w_col,
+                            w_cols,
+                            k,
+                            0,
+                            n,
+                            0,
+                            0,
+                            1,
+                        )?;
+                    }};
+                }
+                match tile {
+                    8 => plain!(sent_8_early, prepare_sent_8_early, 64),
+                    16 => plain!(sent_16_early, prepare_sent_16_early, 64),
+                    32 => plain!(sent_32, prepare_sent_32, 128),
+                    64 => plain!(sent_64, prepare_sent_64, 256),
+                    _ => return Err(crate::error::Error::new("invalid raw wo_b tile")),
+                }
             }
             return Ok(());
         }
-        let Self { out: Packed { panels, extra, starts, scales, frequent, most }, .. } = self;
+        let Packed {
+            panels,
+            extra,
+            starts,
+            scales,
+            frequent,
+            most,
+        } = self
+            .out
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::new(format!("no packed wo_b for TP{world_size} with {m} rows")))?;
         let (room, turning) = match ROOMS.into_iter().find(|room| most + 8 <= *room) {
             Some(room) => (room, false),
             None => (CIRCLE, true),
@@ -1104,17 +1161,37 @@ enum Tp2RawWob {
     Off,
     Plain,
     Wide,
+    All,
 }
 
 fn parse_tp2_raw_wob(value: Option<&str>) -> Tp2RawWob {
     match value.map(str::trim) {
         Some("1" | "wide" | "WIDE") => Tp2RawWob::Wide,
         Some("plain" | "PLAIN") => Tp2RawWob::Plain,
+        Some("all" | "ALL") => Tp2RawWob::All,
         _ => Tp2RawWob::Off,
     }
 }
 
-/// Compare the resident FP8 projection with packed Z2b for TP2 decode up to eight rows.
+/// Supported source layouts for the optional raw-only TP2 projection.
+fn tp2_raw_wob_shape(part: usize, first: usize, width: usize) -> bool {
+    part == JOINED / 2 && matches!((first, width), (0, 4096) | (0 | 4096, 8192))
+}
+
+/// Return the smallest single row tile or defer to the packed path.
+/// Prompt attention runs through its own products and never consumes this layout.
+fn raw_wob_tile(world: usize, mode: Tp2RawWob, rows: usize) -> Option<usize> {
+    if world != 2 || mode == Tp2RawWob::Off {
+        return None;
+    }
+    match rows {
+        1..=8 => Some(8),
+        9..=TIGHT if mode == Tp2RawWob::All => Some(rows.next_power_of_two()),
+        _ => None,
+    }
+}
+
+/// Setting is shared by model load, graph capture and replay for the process lifetime.
 fn tp2_raw_wob_mode() -> Tp2RawWob {
     static MODE: std::sync::OnceLock<Tp2RawWob> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| parse_tp2_raw_wob(std::env::var("DS41_TP2_RAW_WOB").ok().as_deref()))
@@ -1123,7 +1200,7 @@ fn tp2_raw_wob_mode() -> Tp2RawWob {
 /// Whether `sent_8_wide_early` can be dispatched (requires 8-group / 256-element alignment for `u64` scale loads).
 fn tp2_raw_wob_uses_wide(mode: Tp2RawWob, part: usize, out_col_start: usize, out_columns: usize) -> bool {
     const ALIGN: usize = 8 * SCALED;
-    mode == Tp2RawWob::Wide
+    matches!(mode, Tp2RawWob::Wide | Tp2RawWob::All)
         && HIDDEN % 32 == 0
         && part > 0
         && part % ALIGN == 0
@@ -1183,6 +1260,67 @@ fn attn_wob_l2pf_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tp2_raw_all_covers_decode_and_preserves_existing_modes() {
+        assert_eq!(parse_tp2_raw_wob(Some("all")), Tp2RawWob::All);
+        assert_eq!(parse_tp2_raw_wob(Some(" ALL ")), Tp2RawWob::All);
+        for world in 1..=4 {
+            for m in 0usize..=192 {
+                for mode in [Tp2RawWob::Off, Tp2RawWob::Plain, Tp2RawWob::Wide, Tp2RawWob::All] {
+                    let expected = match (world, mode, m) {
+                        (2, Tp2RawWob::Plain | Tp2RawWob::Wide | Tp2RawWob::All, 1..=8) => Some(8),
+                        (2, Tp2RawWob::All, 9..=16) => Some(16),
+                        (2, Tp2RawWob::All, 17..=32) => Some(32),
+                        (2, Tp2RawWob::All, 33..=48) => Some(64),
+                        _ => None,
+                    };
+                    assert_eq!(raw_wob_tile(world, mode, m), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tp2_raw_all_bounds_and_direct_stores() {
+        for (start, width) in [(0, 4096), (0, 8192), (4096, 8192)] {
+            assert!(tp2_raw_wob_shape(4096, start, width));
+            assert!(tp2_raw_wob_uses_wide(Tp2RawWob::All, 4096, start, width));
+            // Last group of the last wo_b row, in 32-element groups.
+            assert!((HIDDEN - 1) * (width / 32) + start / 32 + 128 <= HIDDEN * width / 32);
+            assert!((HIDDEN / 32 - 1) * (width / 32) + start / 32 + 128 <= HIDDEN * width / 1024);
+        }
+        for (part, start, width) in [(0, 0, 0), (4096, 4096, 4096), (4096, 128, 8192), (2048, 0, 8192)] {
+            assert!(!tp2_raw_wob_shape(part, start, width));
+        }
+        // Mirror dense::linear and send_floats for one CTA. Every CTA
+        // writes disjoint columns into the same m*HIDDEN direct-MR order.
+        for m in 1..=TIGHT {
+            let tile = raw_wob_tile(2, Tp2RawWob::All, m).unwrap();
+            let (across, threads) = match tile {
+                8 => (4, 128),
+                16 => (2, 64),
+                32 => (2, 128),
+                64 => (2, 256),
+                _ => unreachable!(),
+            };
+            let width = across * 8;
+            assert_eq!(tp2_raw_wob_grid(tile == 8), [HIDDEN / width, 1]);
+            let mut seen = vec![0; m * width];
+            for thread in 0..threads {
+                let lane = thread % 32;
+                let warp = thread / 32;
+                let col = warp % across * 8 + lane % 4 * 2;
+                for row in [warp / across * 16 + lane / 4, warp / across * 16 + lane / 4 + 8] {
+                    if row < m {
+                        seen[row * width + col] += 1;
+                        seen[row * width + col + 1] += 1;
+                    }
+                }
+            }
+            assert!(seen.iter().all(|&count| count == 1));
+        }
+    }
 
     #[test]
     fn tp2_raw_wob_env_parsing_and_grid_math() {

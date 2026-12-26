@@ -380,6 +380,7 @@ struct Tp2PrefillModes {
     layer_major: bool,
     one_w2: bool,
     engram: bool,
+    raw_wob_only: bool,
 }
 
 impl Tp2PrefillModes {
@@ -391,13 +392,14 @@ impl Tp2PrefillModes {
             | (u32::from(self.full && self.ping_pong) << 3)
             | (u32::from(self.layer_major) << 4)
             | (u32::from(direct) << 5)
-            | (u32::from(self.engram) << 6);
+            | (u32::from(self.engram) << 6)
+            | (u32::from(self.raw_wob_only) << 7);
         (u64::from(limit) | (u64::from(flags) << 32)).to_le_bytes()
     }
 }
 
 impl PagedPrefill {
-    pub(crate) fn tp2_startup_frame(limit: u32, one_w2: bool, engram: bool) -> [u8; 8] {
+    pub(crate) fn tp2_startup_frame(limit: u32, one_w2: bool, engram: bool, raw_wob_only: bool) -> [u8; 8] {
         Tp2PrefillModes {
             attention: tp2_sp_prefill_enabled(),
             full: full_sp_prefill_enabled(),
@@ -406,6 +408,7 @@ impl PagedPrefill {
             layer_major: tp2_layer_major_prefill_enabled(),
             one_w2,
             engram,
+            raw_wob_only,
         }
         .frame(limit)
     }
@@ -2041,8 +2044,14 @@ mod tests {
     #[test]
     fn tp2_prefill_frames_compare_only_active_collective_modes() {
         let modes = Tp2PrefillModes {
-            attention: true, full: true, uneven: true, ping_pong: true,
-            layer_major: true, one_w2: true, engram: true,
+            attention: true,
+            full: true,
+            uneven: true,
+            ping_pong: true,
+            layer_major: true,
+            one_w2: true,
+            engram: true,
+            raw_wob_only: true,
         };
         let expected = modes.frame(16_384);
         assert_ne!(modes.frame(16_383), expected);
@@ -2054,6 +2063,10 @@ mod tests {
             Tp2PrefillModes { layer_major: false, ..modes },
             Tp2PrefillModes { one_w2: false, ..modes },
             Tp2PrefillModes { engram: false, ..modes },
+            Tp2PrefillModes {
+                raw_wob_only: false,
+                ..modes
+            },
         ] {
             assert_ne!(other.frame(16_384), expected);
         }
