@@ -148,7 +148,7 @@ impl Cluster {
                 run(on)?;
             }
             let step_hints = if plan.offset + plan.count == total { hints.take() } else { None };
-            self.launch_tp3_wait_and_reduce(on, &mut part, plan, step_hints.unwrap_or_default())?;
+            self.launch_tp3_wait_and_reduce(on, &mut part, plan, 0, step_hints.unwrap_or_default())?;
             self.takes(on, Which::Last(0), false)?;
         }
         Ok(())
@@ -173,7 +173,7 @@ impl Cluster {
             flags: self.flags()?,
             use_rsag_thirds: halves,
         };
-        self.launch_tp3_wait_and_reduce(on, values, plan, hints)
+        self.launch_tp3_wait_and_reduce(on, values, plan, 0, hints)
     }
 
     /// Launches the `W = 3` (`PEERS = 2`, `(rank0 + rank1) + rank2`) wait + reduce/widen kernel path.
@@ -182,6 +182,7 @@ impl Cluster {
         on: &Stream,
         values: &mut Write<'_, f32>,
         plan: Tp3ChunkPlan,
+        lag: u64,
         hints: Hints,
     ) -> Result<()> {
         let count = values.len();
@@ -189,21 +190,26 @@ impl Cluster {
         let Parts { control, state, slab } = self.parts()?;
         let mut out = values.part::<u32>(..)?;
         if plan.use_rsag_thirds {
-            self.wait_for_quarters(on, count, &hints)?;
+            if lag == 0 {
+                self.wait_for_quarters(on, count, &hints)?;
+            } else {
+                launch!(self, on, 1 x 32, wait.prepare_wait_for_quarters,
+                    wait_for_quarters(&control, &state, count as u64, lag, LOOKS));
+            }
             let blocks = blocks(count.div_ceil(8), 48);
             launch!(self, on, blocks x 256, receive.prepare_widen_parts_world,
-                widen_parts_world(&state, &slab, &mut out, TP3_RANKS_U32));
-        } else if count <= SINGLE_CTA_MAX {
+                widen_parts_world(&state, &slab, &mut out, lag, TP3_RANKS_U32));
+        } else if count <= SINGLE_CTA_MAX && lag == 0 {
             let nothing = on.nothing::<u8>()?;
             let [first, second, _] =
                 if hints.any() { parts_of(&hints, &nothing) } else { [&nothing, &nothing, &nothing] };
             launch!(self, on, 1 x 512, receive.prepare_wait_and_add_floats,
                 wait_and_add_floats(&control, &state, &slab, &mut out, first, second, LOOKS));
         } else {
-            self.wait_for_bytes(on, 4 * count, 0, &hints)?;
+            self.wait_for_bytes(on, 4 * count, lag, &hints)?;
             let blocks = blocks(count.div_ceil(4), 48);
             launch!(self, on, blocks x 256, receive.prepare_add_floats_of_ranks_world,
-                add_floats_of_ranks_world(&state, &slab, &mut out, TP3_RANKS_U32));
+                add_floats_of_ranks_world(&state, &slab, &mut out, lag, TP3_RANKS_U32));
         }
         Ok(())
     }

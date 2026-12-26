@@ -488,7 +488,7 @@ pub mod kernels {
         }
     }
 
-    /// World-parameterized `add_floats_of_ranks` for `world in {2, 3, 4}`:
+    /// World-parameterized `add_floats_of_ranks` for `world in {2, 3, 4}` (supports `lag` for 2-in-flight pipelining):
     /// `W=2`: `r0 + r1`, `W=3`: `(r0 + r1) + r2`, `W=4`: `(r0 + r1) + (r2 + r3)`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -496,11 +496,13 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, 2 <= world, world <= 4,
     ))]
-    pub fn add_floats_of_ranks_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+    pub fn add_floats_of_ranks_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, lag: u64, world: u32,
+    ) {
         let _ = launch;
         let state = &state[0];
         if state.failed.get() == 0 {
-            let slot = state.slot_of(state.seq.get());
+            let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
             let own = Slab(slab).at(state.send[slot].get()).read();
             add_ranks_world(
                 &parts_world(slab, state, slot, own, world),
@@ -632,7 +634,7 @@ pub mod kernels {
         }
     }
 
-    /// World-parameterized `widen_quarters` for `world in {2, 3, 4}`:
+    /// World-parameterized `widen_quarters` for `world in {2, 3, 4}` (supports `lag` for 2-in-flight pipelining):
     /// widens each rank's bf16 RS+AG partition (halves for W=2, thirds for W=3, quarters for W=4) into `out`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -640,14 +642,16 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, 2 <= world, world <= 4,
     ))]
-    pub fn widen_parts_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+    pub fn widen_parts_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, lag: u64, world: u32,
+    ) {
         let _ = launch;
         let state = &state[0];
         if state.failed.get() != 0 {
             return;
         }
         let w = world_ranks(world);
-        let slot = state.slot_of(state.seq.get());
+        let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
         let own = state.aux[slot].get();
         let (n, out) = (out.len(), Sink::of(&mut out));
         let mut rank = 0;
