@@ -38,7 +38,7 @@ use mover_paging::prefill_reads::{
     GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only, speculative_layers,
     stage_misses,
 };
-use mover_paging::read_prefix::{ReadPrefix, demand_planes, plane_prefix_skip};
+use mover_paging::read_prefix::{ReadPrefix, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -557,6 +557,7 @@ struct DoorbellUring {
     prefetch_buf: Pages,
     // Only the proxy thread can touch this registered buffer and its prefix.
     resume_enabled: bool,
+    large_demand: bool,
     pending: Option<ReadPrefix>,
     io: ExpbIoInfo,
     slot_io_bytes: usize,
@@ -617,6 +618,8 @@ impl DoorbellUring {
             slot_buf,
             pad_buf,
             prefetch_buf,
+            large_demand: world_size == 2
+                && std::env::var("DS41_TP2_NVME_STRIPE_POLICY").as_deref() == Ok("large"),
             resume_enabled: world_size == 2 && !matches!(
                 std::env::var("DS41_TP2_LOOKAHEAD_RESUME").ok().as_deref().map(str::trim),
                 Some("0" | "false" | "FALSE" | "no" | "NO")
@@ -644,9 +647,9 @@ impl DoorbellUring {
         Ok((first, len, skip))
     }
 
-    /// Submits `128 KiB` MDTS `READ_FIXED` SQEs for `miss_eids` split per plane (`W1`=0, `W3`=1,
-    /// `W2`=2, skipping scale bytes + padding total SQEs to a multiple of 8 for NVMe IRQ coalescing)
-    /// and invokes `on_plane_ready(idx, plane, bytes, is_vmm)` the exact microsecond each plane
+    /// Submits registered reads per plane (W1, W3, W2). Pad the combined
+    /// batch by estimated device commands, even when one large SQE covers
+    /// multiple commands. Invoke on_plane_ready when each plane
     /// finishes — overlapping `W1`+`W3` GPU DMA behind `W2` NVMe reads with ZERO CPU `memcpy` when
     /// `slot_buf` is `HostNumaVmm`! Calls `on_sub_batch_end()` whenever another sub-batch will
     /// reuse `slot_buf` so in-flight GPU DMA drains before overwriting `slot_buf`.
@@ -677,6 +680,7 @@ impl DoorbellUring {
             let sub_len = sub_end - base_idx;
             let mut rem_plane = [[0u32; 3]; DOORBELL_DMA_CHUNK];
             let mut w2_skips = [0usize; DOORBELL_DMA_CHUNK];
+            let mut commands = 0usize;
             let mut total_sqes = 0usize;
             let mut resumed = None;
             let mut ready_planes = 0;
@@ -713,7 +717,10 @@ impl DoorbellUring {
                     ready_planes += 1;
                 }
                 while off < size {
-                    let len = URING_MDTS_BYTES.min(size - off);
+                    let len = demand_read_bytes(
+                        self.large_demand, role_major && plane == 2, size - off, URING_MDTS_BYTES,
+                    );
+                    commands += len.div_ceil(URING_MDTS_BYTES);
                     let name = ((local as u64) << 34) | ((plane as u64) << 32) | (len as u64);
                     // SAFETY: each (slot, plane) occurs once. The suffix and prefix are disjoint.
                     // Slot capacity includes the leading and trailing W2 covering bytes.
@@ -735,8 +742,8 @@ impl DoorbellUring {
                     off += len;
                 }
             }
-            // Pad to multiple of 8 SQEs (NVMe mod-8 IRQ coalescing).
-            let pad_needed = (8 - (total_sqes % 8)) % 8;
+            // CQEs track submitted SQEs. Only IRQ coalescing counts MDTS units.
+            let pad_needed = irq_padding(commands);
             for _ in 0..pad_needed {
                 // SAFETY: `pad_buf` is registered at buffer 1 (4 KiB).
                 let ok = unsafe {
@@ -2294,6 +2301,14 @@ impl DoorbellProxy {
                     }
                 };
                 let mut uring = DoorbellUring::try_new(&ctx, &proxy_file, plane_bytes, world_size);
+                if world_size == 2 {
+                    let stripe = match &uring {
+                        Some(u) if u.large_demand => "large",
+                        Some(_) => "mdts128k",
+                        None => "pread",
+                    };
+                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13}");
+                }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
                 let mut last_hit = 0u32;

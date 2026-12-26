@@ -28,6 +28,23 @@ pub fn plane_prefix_skip(completed: usize, start: usize, len: usize) -> usize {
     completed.saturating_sub(start).min(len)
 }
 
+/// A large registered read still yields only one CQE. The early W13
+/// publisher polls during W2 completions, so retain its finer W2 cadence.
+pub fn demand_read_bytes(large: bool, polling_w2: bool, remaining: usize, mdts: usize) -> usize {
+    let limit = if large && !polling_w2 {
+        0x7fff_f000
+    } else {
+        mdts
+    };
+    remaining.min(limit)
+}
+
+/// Approximate device commands, including every 128 KiB split of a large
+/// request. The proxy drains outstanding lookahead before this batch.
+pub fn irq_padding(commands: usize) -> usize {
+    (8 - commands % 8) % 8
+}
+
 /// The completion tag always names the original (slot, plane). Only the
 /// submission order changes, so W2 for the first miss need not delay W1/W3
 /// for later misses when the GPU can consume the up projection separately.
@@ -46,6 +63,49 @@ pub fn demand_planes(slots: usize, early_w13: bool) -> impl Iterator<Item = (usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn larger_sqe_keeps_device_padding_and_every_suffix() {
+        const MDTS: usize = 128 * 1024;
+        const W: usize = 2_949_120;
+        for extra in [0, 4096] {
+            for prefix in (0..3 * W + extra).step_by(4096) {
+                let plan = |large, early| {
+                    let (mut sqes, mut commands, mut bytes) = (0, 0, 0);
+                    for plane in 0..3 {
+                        let size = W + if plane == 2 { extra } else { 0 };
+                        let mut off = plane_prefix_skip(prefix, plane * W, size);
+                        while off < size {
+                            let n = demand_read_bytes(large, early && plane == 2, size - off, MDTS);
+                            assert!(n != 0 && n.is_multiple_of(4096));
+                            if early && plane == 2 {
+                                assert!(n <= MDTS);
+                            }
+                            commands += n.div_ceil(MDTS);
+                            sqes += 1;
+                            bytes += n;
+                            off += n;
+                        }
+                        assert_eq!(off, size);
+                    }
+                    assert_eq!(prefix + bytes, 3 * W + extra);
+                    let pads = irq_padding(commands);
+                    assert_eq!((commands + pads) % 8, 0);
+                    (sqes + pads, commands, pads)
+                };
+                let old = plan(false, false);
+                for early in [false, true] {
+                    let new = plan(true, early);
+                    assert_eq!((new.1, new.2), (old.1, old.2));
+                    assert!(new.0 <= old.0);
+                }
+                if prefix == 0 {
+                    assert_eq!(old, (72, 69, 3));
+                    assert_eq!(plan(true, false), (6, 69, 3));
+                }
+            }
+        }
+    }
 
     #[test]
     fn early_up_reads_permute_the_same_planes_ahead_of_every_w2() {
