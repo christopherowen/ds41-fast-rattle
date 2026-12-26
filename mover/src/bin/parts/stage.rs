@@ -18,7 +18,7 @@ use mover::error::{Error, Result};
 use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE};
 use mover::mover::Mover;
-use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sampling};
+use mover::orders::{Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sampling};
 use mover::pictures::{PATCH, Size};
 use mover::pipe::{self, Obey};
 use mover::ring::Ring;
@@ -276,6 +276,10 @@ struct Run<'a> {
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The chunk that has stopped.
     half: Option<(Work, Vec<Asked>)>,
+    /// What comes after an order with masks.
+    after: Option<Given>,
+    /// Whether the last order had some.
+    masked: bool,
     next: u32,
     /// How often each thing came.
     counts: BTreeMap<String, u64>,
@@ -569,7 +573,35 @@ impl Run<'_> {
         }
     }
 
+    /// Masks for some rows of a pass or a choice, and then that itself.
+    fn with_masks(&mut self, given: Given) -> Given {
+        let heads = match (&given.order, &given.work) {
+            (Order::Sample { slots }, _) => slots.len(),
+            (_, Some((work, _))) if work.kind == Kind::Decode as u32 => work.rows(),
+            (_, Some((work, _))) => work.parts.len(),
+            _ => return given,
+        };
+        let mut rows: BTreeSet<u32> = (0..heads as u32).filter(|_| self.random.one_in(2)).collect();
+        if self.random.one_in(10) {
+            rows.insert(self.random.number(&[heads as u32, 191, 192, 1000]));
+        }
+        if rows.is_empty() {
+            rows.insert(0);
+        }
+        let words = (0..rows.len() * MASK).map(|_| self.random.next() as u32).collect();
+        self.after = Some(given);
+        Order::Mask { rows: rows.into_iter().collect(), words }.into()
+    }
+
     fn order(&mut self) -> Given {
+        if let Some(after) = self.after.take() {
+            return after;
+        }
+        let given = self.some_order();
+        if self.random.one_in(4) { self.with_masks(given) } else { given }
+    }
+
+    fn some_order(&mut self) -> Given {
         if let Some(forked) = &self.seen.forked && self.random.below(8) > 0 {
             return if forked.ran { self.join().into() } else { self.branches_run() };
         }
@@ -802,6 +834,10 @@ impl Run<'_> {
         match said {
             Said::NoMessage => self.count(format!("no message: {name}")),
             Said::Taken => {
+                let masked = std::mem::replace(&mut self.masked, matches!(given.order, Order::Mask { .. }));
+                if masked && (given.work.is_some() || matches!(given.order, Order::Sample { .. })) {
+                    self.count(format!("both take it with masks: {name}"));
+                }
                 let order = Order::read(given.order.kind(), &given.order.words());
                 match order.and_then(|order| self.mover.obey(order)) {
                     Ok(Answer::Full | Answer::Failed(_)) => return Err(Error::new("the mover has no memory")),
@@ -912,6 +948,7 @@ fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, 
     let random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut run = Run {
         random, stage, mover, seen, known: Tables::new(PAGES, ROWS as usize), tables: BTreeMap::new(), half: None,
+        after: None, masked: false,
         next: 0, counts: BTreeMap::new(), orders: Vec::new(),
     };
     let done = (0..ORDERS).try_for_each(|_| run.step());

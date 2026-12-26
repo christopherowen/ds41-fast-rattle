@@ -2,10 +2,12 @@
 //! `run_decode_graph_segment`.
 //!
 //! It is cut into three graphs, and the last one ends with a token for each row. The rows that layers 1 and 14 look up
-//! come from other ranks through the host, and are brought while the graph before runs.
+//! come from other ranks through the host, and are brought while the graph before runs. If rows have masks, the choice
+//! comes after the last graph.
 
 use super::graphs::Key;
 use super::head::{Head, Suspects};
+use super::masks::Masked;
 use super::states;
 use crate::check;
 use crate::drafter;
@@ -29,7 +31,7 @@ const EARLY: usize = 16;
 /// The most rows with drafts that are made ready for the drafter. `early_work::seed_on`.
 const SEEDED: usize = 64;
 
-pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
+pub fn run(all: &mut Loaded, work: &Work, masked: Option<Masked>) -> Result<Vec<Candidate>> {
     check!((work.from, work.to) == (0, LAYERS as u32), "a decode pass through some of the layers");
     check!(work.parts.iter().all(|part| part.len() <= UNSURE), "too many rows of one slot");
     let halves = plan::plan(Kind::Decode, work.rows(), None)?;
@@ -40,7 +42,8 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
     for (at, first) in FIRST.into_iter().enumerate() {
         engram.bring(on, first, weights)?;
         let end = FIRST.get(at + 1).copied().unwrap_or(LAYERS);
-        let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first) };
+        let chooses = end == LAYERS && masked.is_none();
+        let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first), chooses };
         passes.graphs.run(on.stream, key, || {
             if first == 0 {
                 super::embed(on, weights, pass, layers)?;
@@ -50,7 +53,7 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
                 layers.run(on, *half, weights, slots, pass, engram)?;
                 layers.rows.show(on, half, weights.rank)?;
             }
-            if end == LAYERS {
+            if chooses {
                 choose(on, weights, slots, pass, &mut layers.rows, &mut passes.head)?;
             }
             // A graph always ends so, whatever `stream` has waited for already.
@@ -58,6 +61,15 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
             on.side.wait_for_aux(on.stream)?;
             on.ring.wait_for_reads(on.stream)
         })?;
+    }
+    if let Some(masked) = masked {
+        let count = pass.rows();
+        states::keep_last(on, 0..count, &layers.rows, pass, slots, false)?;
+        states::norm(on, &weights.norm, &mut layers.rows, 0..count, 0, false)?;
+        layers.rows.show_heads(on, 0..count)?;
+        let (head, masks) = (&mut passes.head, &passes.masks);
+        head.choose_among(on, weights, &mut layers.rows, pass, &slots.faults, count, masks, masked)?;
+        head.pack(on, pass, &slots.faults, count, Suspects::None, false)?;
     }
     // The drafter gets these rows now if none of them can be taken back. Otherwise they are only made ready for it.
     let sure = work.parts.iter().all(|part| part.len() == 1);
@@ -81,6 +93,13 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
         all.gpu.device.reach(&all.passes.ended)?;
     }
     all.gpu.ring.check()?;
+    if masked.is_some() {
+        let parts = work.parts.iter();
+        let asked = parts.flat_map(|part| (part.from..).take(part.len()).map(|at| (part.slot as usize, at)));
+        let asked: Vec<_> = asked.collect();
+        let bad = all.passes.head.bad(rows)?;
+        return super::by_host(all.gpu.on(), &all.weights, &all.slots, &all.passes.head, &asked, &bad);
+    }
     all.passes.head.sent(rows)
 }
 

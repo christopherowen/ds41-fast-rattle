@@ -188,6 +188,20 @@ static const SampleParams* params(size_t count) {
 }
 enum Head { None, Last, Tails, All };   // for which rows the next token is sampled
 struct How { uint32_t prompt = 0; Head head = All; bool logits = false; bool greedy = false; };
+// Whether the rows that get a token have masks now, and whether some of them have none.
+static bool masked = false, but_some = false;
+static void mask(int rows) {
+    if (!masked || rows == 0) return;
+    grammar::StagedGrammarMasks masks;
+    const uint32_t words = grammar::vocab_words(kVocabSize);
+    masks.reset(rows, words);
+    for (uint32_t row = 0; row < static_cast<uint32_t>(rows); ++row) {
+        if (but_some && row % 3 == 1) continue;
+        masks.row_active[row] = 1;
+        for (uint32_t at = row * words; at < (row + 1) * words; ++at) masks.masks[at] = at * 2654435761u;
+    }
+    need(rt.stage_and_upload_grammar_masks(&masks), "masks");
+}
 // It gives the token after the last row, or 0.
 static int32_t forward(const Rows& rows, How how) {
     // What earlier passes left here is copied too, though nobody reads it. Without it the bytes can be compared.
@@ -197,6 +211,8 @@ static int32_t forward(const Rows& rows, How how) {
     out.lm_head_slice_tails_only = how.head == Tails;
     out.skip_lm_head = how.head == None;
     out.keep_full_logits = how.logits;
+    const std::set<int32_t> parts(rows.slots.begin(), rows.slots.end());
+    mask(how.head == None ? 0 : how.head == Last ? 1 : static_cast<int>(how.head == Tails ? parts.size() : rows.slots.size()));
     need(rt.forward_tokens(rows.slots.data(), rows.tokens.data(), rows.positions.data(),
                            static_cast<int>(rows.slots.size()),
                            how.greedy ? nullptr : params(rows.slots.size()), &out, nullptr, nullptr, &error,
@@ -594,16 +610,29 @@ int main(int argc, char** argv) {
     // One more slab of pages than at the start, and its memory goes back again.
     run("map", [] { need(rt.kv_pool().vmm_map_slabs({8}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
     run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({8}, rt.stream()), "unmap"); });
-    // The mover has no order for this one. It is the last, so that no other phase sees its rows.
-    run("decode_grammar", [] {
-        grammar::StagedGrammarMasks masks;
-        masks.reset(6, grammar::vocab_words(kVocabSize));
-        masks.row_active[0] = 1;
-        for (uint32_t& word : masks.masks) word = ~0u;
-        need(rt.stage_and_upload_grammar_masks(&masks), "grammar");
-        wide(6);
-        rt.clear_pending_grammar_masks();
+    // Answers that are held to a schema. The mover makes the room for the masks when it loads.
+    run("masked_room", [] { need(rt.ensure_grammar_mask_scratch(192, grammar::vocab_words(kVocabSize)), "room"); });
+    const auto both = [&](const std::string& name, const std::function<void()>& pass) {
+        for (bool with : {false, true}) {
+            masked = with;
+            run((with ? "masked_" : "unmasked_") + name, pass);
+        }
+    };
+    for (int rows : {6, 17, 40, 129, 192}) both(std::to_string(rows) + "_rows", [&] { wide(rows); });
+    both("verify", [] { verify({9}, 5, 2); });
+    run("masked_greedy", [] { wide(6, {0, All, false, true}); });
+    for (int length : {1, 100, 2000})
+        run("masked_prefill_" + std::to_string(length), [&] { prefill(52, length, 16384); });
+    run("masked_prefill_2x301", [] { prefill(51, 602, 301); });
+    run("masked_sample", [] {
+        TokenSampleOutput token;
+        mask(1);
+        need(rt.sample_from_slot_last_hidden(9, rt.kv_pool().slot_seq_len(9) - 1, params(1), &token, &error), "sample");
     });
+    but_some = true;
+    run("masked_some_of_6", [] { wide(6); });
+    run("masked_prefill_3x300", [] { prefill_together({10, 11, 12}, 300); });
+    masked = but_some = false;
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

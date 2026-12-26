@@ -167,8 +167,8 @@ for part, there, size in ('seeds', 393664, 8), ('spos', 524864, 8), ('temps', 65
     same.line(rf'^(copy-async h2d d_pass\+{there} <-) host {size} ', rf'\1 h_fwd_{part} {size} ',
               "in `sample`, ds41-fast sends this from its stack")
 RESULT = "the token and its score come the way that they do for several prompts"
-same.only('cpp', r'^copy-async d2h host <- d_arg_', RESULT, 'sample')
-same.only('rust', r'^launch pack_candidates |^copy-async d2h h_lm_arg_out ', RESULT, 'sample')
+same.only('cpp', r'^copy-async d2h host <- d_arg_', RESULT, '(masked_)?sample')
+same.only('rust', r'^launch pack_candidates |^copy-async d2h h_lm_arg_out ', RESULT, '(masked_)?sample')
 
 # Rows of slots, and not of the longest pass.
 for name, there, own in ('device d_arg_scores', 131104, 1536), ('device d_arg_ids', 65552, 768), \

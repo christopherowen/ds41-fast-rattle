@@ -17,6 +17,8 @@ pub struct Key {
     pub alike: Alike,
     /// What the Engram makes in it.
     pub engram: u8,
+    /// Whether it ends with the choice of the tokens, if it has the last layer.
+    pub chooses: bool,
 }
 
 struct Kept {

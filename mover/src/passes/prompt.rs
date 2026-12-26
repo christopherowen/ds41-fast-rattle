@@ -1,6 +1,7 @@
 //! A pass over a chunk of a prompt, or over several short prompts. `forward_tokens` with `is_prefill_chunk`.
 
 use super::head::{self, Suspects};
+use super::masks::Masked;
 use super::pause::Paused;
 use super::{moves, states};
 use crate::drafter;
@@ -23,7 +24,7 @@ use std::ops::RangeInclusive;
 /// of a short prompt waits for nothing else. `ring_prompt`.
 const COMPARED: RangeInclusive<usize> = 16..=128;
 
-pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candidate>> {
+pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked], masked: Option<Masked>) -> Result<Vec<Candidate>> {
     let rows = work.rows();
     // How many tokens of a prompt that is alone come in later passes.
     let after = match (&work.parts[..], asked) {
@@ -106,9 +107,14 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
     }
     layers.rows.show_heads(on, rows - wanted.len()..rows)?;
     pass.send_samples(on.stream, &samples)?;
-    head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
+    if let Some(masked) = masked {
+        let (rows, count) = (&mut layers.rows, wanted.len());
+        head.choose_among(on, weights, rows, pass, &slots.faults, count, &passes.masks, masked)?;
+    } else {
+        head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
+    }
     on.side.join(on.stream)?;
-    let compared = wanted.len() == 1 && COMPARED.contains(&rows);
+    let compared = wanted.len() == 1 && COMPARED.contains(&rows) && masked.is_none();
     let suspects = if compared { Suspects::One(wanted[0].0) } else { Suspects::None };
     head.pack(on, pass, &slots.faults, wanted.len(), suspects, false)?;
     if compared {
@@ -123,7 +129,8 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Vec<Candida
     let rows = if compared {
         vec![head::best(head.sent_gathered()?, weights.rank)]
     } else {
-        super::by_host(on, weights, slots, head, &wanted)?
+        let bad = if masked.is_some() { head.bad(wanted.len())? } else { Vec::new() };
+        super::by_host(on, weights, slots, head, &wanted, &bad)?
     };
     engram.end()?;
     Ok(rows)

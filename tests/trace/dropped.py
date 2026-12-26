@@ -22,11 +22,6 @@ KNOWN = {
         "right behind the others, and so does this place",
     ('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', '(2)', '0'): "the same",
 }
-NO_RULE = {
-    'rt_row_fault_kernel': "only in `decode_grammar`, and the mover has no masks for grammars yet",
-    'rt_lm_head_local_argmax_kernel': "only in `decode_grammar`, and in `decode_logits`, which no order asks for yet",
-}
-
 EVERY = 'EVERY' in os.environ
 BUFFER, LONG = re.compile(r'(?<![\w.])[A-Za-z_][\w.\[\]]*(\+\d+)?'), re.compile(r'\d{3,}')
 
@@ -172,7 +167,6 @@ def main():
         bad += 1
         print(f'{name} {where} is {" or ".join(sorted(texts)[:6])}, and `{here}` is the same with {values}')
     for name, phases in sorted(no_rule.items()):
-        if name in NO_RULE: continue
         bad += 1
         print(f'{name} has no rule, in {" ".join(sorted(phases))}')
     for (name, why), phases in sorted(refused.items()):

@@ -119,8 +119,10 @@ impl Obey for Mover {
                 return Ok(Answer::Done);
             }
         };
+        let mut masked = None;
         if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
             all.drafter.moves_on();
+            masked = all.passes.masks.take();
         }
         let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
@@ -134,8 +136,12 @@ impl Obey for Mover {
                 all.slots.pages.unmap(&slabs(old))?;
             }
             Order::Warm => return passes::warm(all),
-            Order::Run { as_shown, asked, work, .. } => return passes::run(all, as_shown, &asked, &work, false),
-            Order::RunScored { as_shown, asked, work, .. } => return passes::run(all, as_shown, &asked, &work, true),
+            Order::Run { as_shown, asked, work, .. } => {
+                return passes::run(all, as_shown, &asked, &work, masked, false);
+            }
+            Order::RunScored { as_shown, asked, work, .. } => {
+                return passes::run(all, as_shown, &asked, &work, masked, true);
+            }
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
                 all.pictures.check_none(slots.iter().map(|one| one.slot))?;
@@ -176,7 +182,7 @@ impl Obey for Mover {
                 return branches::reset(all, &slots);
             }
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
-            Order::Sample { slots } => return passes::sample(all, &slots),
+            Order::Sample { slots } => return passes::sample(all, &slots, masked),
             Order::Experts => return passes::experts(all),
             Order::Ahead { slot, from, tokens } => {
                 pause::check_whole(all, [slot])?;
@@ -185,6 +191,7 @@ impl Obey for Mover {
             Order::Look { number, size, patches } => return pictures::look(all, number, size, &patches),
             Order::Place { slot, from, number } => pictures::place(all, slot, from, number)?,
             Order::Drop { numbers } => pictures::drop(all, &numbers)?,
+            Order::Mask { rows, words } => all.passes.masks.put(stream, &rows, &words)?,
             Order::Stop => {
                 stream.finish()?;
                 all.gpu.ring.close()?;

@@ -13,6 +13,6 @@ def embed_tokens(l):
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
 
-PROMPTS = r'prefill_.*|image(_\w+)?|resume(_written)?'
+PROMPTS = r'(masked_)?prefill_.*|image(_\w+)?|resume(_written)?'
 same.only('cpp', r'^ring gather_host \((8|16)\)$', "how a prompt runs follows from the work alone, which is the "
           "same on all ranks", PROMPTS)

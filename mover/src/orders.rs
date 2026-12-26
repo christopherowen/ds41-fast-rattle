@@ -10,6 +10,9 @@ use crate::pictures::{PATCH, Size};
 use crate::work::{LONGEST, SLOTS};
 use crate::words::{ABSENT, Reader, count, put_list, put_text, put_wide};
 
+/// How many words the mask of a row has: a bit for each token.
+pub const MASK: usize = crate::model::VOCABULARY.div_ceil(32);
+
 /// How to choose a token from the logits. `SampleParams`. The temperature and `top_p` are the bits of floats.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
@@ -137,6 +140,11 @@ pub enum Order {
     Place { slot: u32, from: u32, number: u32 },
     /// Nobody needs these pictures any more.
     Drop { numbers: Vec<u32> },
+    /// Which tokens may come in these rows of the next order, if that is `Run` or `Sample`. After any other but `Map`,
+    /// `Unmap`, `Experts` and `Follow` it holds no more. A row is a row of the pass if the slots write, else a part, or
+    /// a slot of `Sample`. `words` has `MASK` words for each, one after the other. Token `n` may come if bit `n % 32` of
+    /// word `n / 32` is 1. `stage_and_upload_grammar_masks`.
+    Mask { rows: Vec<u32>, words: Vec<u32> },
 }
 
 /// What the mover says to an order.
@@ -256,6 +264,7 @@ impl Order {
             Self::Look { .. } => 40,
             Self::Place { .. } => 41,
             Self::Drop { .. } => 42,
+            Self::Mask { .. } => 49,
         }
     }
 
@@ -311,6 +320,10 @@ impl Order {
             }
             Self::Place { slot, from, number } => to.extend([*slot, *from, *number]),
             Self::Drop { numbers } => put_list(to, numbers),
+            Self::Mask { rows, words: masks } => {
+                put_list(to, rows);
+                put_list(to, masks);
+            }
         }
         words
     }
@@ -387,6 +400,7 @@ impl Order {
                 Self::Place { slot, from, number }
             }
             42 => Self::Drop { numbers: from.list() },
+            49 => Self::Mask { rows: from.list(), words: from.list() },
             56 => {
                 let [before, token, wanted] = from.words();
                 Self::Follow { before, token, wanted }
@@ -476,6 +490,10 @@ impl Order {
                 check!(!numbers.is_empty(), "no pictures to drop");
                 let twice = numbers.iter().enumerate().find(|(at, number)| numbers[..*at].contains(number));
                 check!(twice.is_none(), "picture {} goes twice", twice.map_or(0, |(_, &number)| number));
+            }
+            Self::Mask { rows, words } => {
+                check!(!rows.is_empty() && rows.is_sorted_by(|a, b| a < b), "the rows with a mask aren't in order");
+                check!(words.len() == MASK * rows.len(), "{} words for the masks of {} rows", words.len(), rows.len());
             }
             Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
@@ -584,6 +602,7 @@ pub(crate) mod tests {
             Order::Look { number: 7, size: Size { high: 1, wide: 2 }, patches: vec![0.5f32.to_bits(); 2 * PATCH] },
             Order::Place { slot: 1, from: 105, number: 7 },
             Order::Drop { numbers: vec![7, 0] },
+            Order::Mask { rows: vec![0, 5], words: (0..2 * MASK as u32).collect() },
             Order::Stop,
         ]
     }
@@ -619,7 +638,7 @@ pub(crate) mod tests {
     fn other_words_are_refused_or_mean_what_they_say() {
         for order in one_of_each() {
             let (kind, words) = (order.kind(), order.words());
-            // A picture has a thousand words that are all alike.
+            // A picture has a thousand words that are all alike, and a mask even more.
             let some = |at: &usize| *at < 20 || at + 2 > words.len();
             for end in (0..words.len()).filter(some) {
                 assert!(Order::read(kind, &words[..end]).is_err(), "{order:?} with only {end} words");
@@ -665,6 +684,9 @@ pub(crate) mod tests {
         assert!(refused(look(2, 1, 2 * PATCH, f32::NAN.to_bits())) && refused(look(0, 1, 0, 0)));
         assert!(refused(Order::Place { slot: 0, from: LONGEST, number: 0 }));
         assert!(refused(Order::Drop { numbers: vec![] }) && refused(Order::Drop { numbers: vec![4, 5, 4] }));
+        let mask = |rows: &[u32], count| Order::Mask { rows: rows.to_vec(), words: vec![0; count] };
+        assert!(!refused(mask(&[0, 7], 2 * MASK)) && refused(mask(&[], 0)) && refused(mask(&[7, 0], 2 * MASK)));
+        assert!(refused(mask(&[3, 3], 2 * MASK)) && refused(mask(&[3], MASK - 1)) && refused(mask(&[3], MASK + 1)));
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));

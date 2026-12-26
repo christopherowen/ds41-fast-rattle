@@ -4,6 +4,7 @@
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
 that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled. Run this in a copy of the tree, where `cargo --offline`
 works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`.
+FIRST=CHECK runs that check first, the one that most likely finds these bugs.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
 bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
@@ -22,6 +23,7 @@ checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
 how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
 tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
+first = os.environ.get("FIRST")  # the check that most likely finds these bugs
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
 NEVER = "it never ends"
@@ -65,32 +67,40 @@ def check(only=None):
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
-    if only in (None, "tests"):
+    every = ["tests", *checks] + ["real.sh"] * (crate == "mover")
+    every.sort(key=lambda words: words != first)
+    for words in every if only is None else [only]:
+        if why := one(words): return f"{words}: {why}"
+
+def one(words):
+    """What is wrong in this check, or nothing."""
+    if words == "tests":
         tests = timed("tests", "cargo", *tried, cwd=root / crate)
-        if tests.returncode != 0:
-            failed = " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M))
-            return "tests: " + (failed or last(tests))
-    for words in checks if only is None else [only] if only in checks else []:
-        if words.startswith("maps.py"):
-            put(target / "map_table", f"{out}/map_table")
-            done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",
-                *words.split()[1:])
-        else: done = timed(words, root / "tests/trace" / script, out, *words.split())
-        if done.returncode != 0:
-            lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]
-            return f"{words}: " + " / ".join(lines[:2])
-    if crate == "mover" and only in (None, "real.sh"):
+        if tests.returncode == 0: return
+        return " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M)) or last(tests)
+    if words == "real.sh":
         done = timed("real.sh", root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
         if done.returncode != 0:
             # Without a difference one of the programs has stopped, and says why at its end. `ranks.py` prints that.
-            return "real.sh: " + (" ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done))
+            return " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done)
+        done = timed("masked.py", "python3", root / "tests/trace/masked.py", f"{out}/ring_rust.{{rank}}.txt")
+        return done.returncode and "masked.py says " + " / ".join(done.stdout.splitlines()[:2])[:160]
+    if words.startswith("maps.py"):
+        put(target / "map_table", f"{out}/map_table")
+        done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",
+            *words.split()[1:])
+    else: done = timed(words, root / "tests/trace" / script, out, *words.split())
+    if done.returncode != 0:
+        lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]
+        return " / ".join(lines[:2]) or "it failed"
 
 def twice():
     """What fails, or nothing. On a computer with too much to do a ring may run out of time, so it has to fail twice in a row."""
     whys = []
     for _ in range(3):
         if not (why := check()): return whys and f"UNSURE, not each time: {whys[0]}"
-        if check(): return why
+        # The words of a check may have a colon, but none has one with a space behind it.
+        if check(why.split(": ")[0]): return why
         whys.append(why)
     return f"UNSURE, not each time: {whys[0]}"
 

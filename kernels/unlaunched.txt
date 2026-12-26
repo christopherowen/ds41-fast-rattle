@@ -380,8 +380,5 @@ missing: the pairs of a fork haven't been made in the pass before (src/runtime/2
 missing: no plan for the window's prefetch (src/runtime/25_attention.cuh:2064)
   streams: prefetch_slowly
 
-part: grammars
-  core: choose_tokens find_faults
-
 part: the probabilities of a prompt's tokens (src/runtime/33_verify.cuh:767)
   core: find_bad_logits

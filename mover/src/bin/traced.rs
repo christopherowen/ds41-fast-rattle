@@ -24,7 +24,7 @@ use mover::kernels::{Kernels, On};
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
-use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
+use mover::orders::{Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sample, Sampling};
 use mover::pictures::{PATCH, Size};
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
@@ -356,6 +356,11 @@ struct Engine {
     lengths: BTreeMap<u32, usize>,
     /// Where the text of a slot has the token 129264, as if the model had written it: slots and positions.
     written: BTreeSet<(u32, u32)>,
+    /// Whether the rows that get a token have masks now, and whether some of them have none.
+    masked: bool,
+    but_some: bool,
+    /// Whether an order that leaves the masks as they are comes between them and the pass.
+    between: bool,
 }
 
 /// How branches end: one of them wins and keeps so many of its rows, or the slot keeps so many of its own.
@@ -367,7 +372,8 @@ enum Ends {
 impl Engine {
     fn new(recorder: Recorder, mover: Box<dyn Obey>) -> Self {
         let (tables, free, lengths, written) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths, written }
+        let known = Tables::new(PAGES, ROWS);
+        Self { recorder, mover, tables, known, free, next: 0, lengths, written, masked: false, but_some: false, between: false }
     }
 
     /// The token of a slot at a position.
@@ -449,12 +455,33 @@ impl Engine {
     fn run_as(&mut self, work: &Work, prompt: usize, sample: Sample, as_shown: bool) -> Result<Answer> {
         let words = self.known.write(work);
         self.known.follow(&words)?;
+        self.mask(match work.kind()? {
+            Kind::Decode => work.rows(),
+            Kind::PromptEnd if work.to as usize == LAYERS => work.parts.len(),
+            Kind::Prompt | Kind::PromptEnd => 0,
+        })?;
         for part in &work.parts {
             self.lengths.insert(part.slot, part.from as usize + part.len());
         }
         let asked = vec![Asked { prompt: prompt as u32, sample }; work.parts.len()];
         let answer = self.order(Order::Run { as_many: false, as_shown, asked, work: words })?;
         Ok(answer)
+    }
+
+    /// Masks for the next pass or choice, in which so many rows get a token. As in `original.cu`, but that has all zeros
+    /// for the rows without one.
+    fn mask(&mut self, rows: usize) -> Result<()> {
+        if !self.masked || rows == 0 {
+            return Ok(());
+        }
+        let rows: Vec<u32> = (0..rows as u32).filter(|row| !self.but_some || row % 3 != 1).collect();
+        let of = |&row: &u32| (0..MASK as u32).map(move |at| (row * MASK as u32 + at).wrapping_mul(2_654_435_761));
+        let words = rows.iter().flat_map(of).collect();
+        self.order(Order::Mask { rows, words })?;
+        if self.between {
+            self.order(Order::Experts)?;
+        }
+        Ok(())
     }
 
     fn reset(&mut self, slots: &[u32]) -> Result<()> {
@@ -602,6 +629,32 @@ impl Engine {
             Err(error) => Err(error),
             Ok(_) => Err(Error::new("a chunk goes on that was given up")),
         }
+    }
+
+    /// Masks for a row that gets no token. Each order after one is refused, and `masked.py` looks that nothing has run.
+    fn mask_too_far(&mut self) -> Result<()> {
+        self.prompts(&[10], 100)?;
+        self.phase("masks_too_far");
+        let position = self.length(10);
+        // Only the last pass of a prompt gives a token, and only if it runs all layers.
+        for (kind, slot, from, count, to, row) in [
+            (Kind::Prompt, 9, 0, 300, LAYERS, 0),
+            (Kind::PromptEnd, 11, 0, 300, 5, 0),
+            (Kind::PromptEnd, 12, 0, 300, LAYERS, 1),
+            (Kind::Decode, 10, position, 1, LAYERS, 1),
+        ] {
+            let mut work = self.work(kind, &[(slot, from, count)]);
+            work.to = to as u32;
+            let words = self.known.write(&work);
+            self.known.follow(&words)?;
+            self.order(Order::Mask { rows: vec![row], words: vec![u32::MAX; MASK] })?;
+            let asked = vec![Asked { prompt: (from + count) as u32, sample: SAMPLE }];
+            let run = Order::Run { as_many: false, as_shown: false, asked, work: words };
+            self.refused(run, &format!("a mask for row {row}, and only {row} rows get a token"))?;
+        }
+        self.order(Order::Mask { rows: vec![0, 1], words: vec![u32::MAX; 2 * MASK] })?;
+        let slots = vec![Sampling { slot: 10, position: position as u32 - 1, sample: SAMPLE }];
+        self.refused(Order::Sample { slots }, "a mask for row 1, and only 1 rows get a token")
     }
 
     /// A pass over so many rows, up to six for each slot.
@@ -937,8 +990,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, the
-    // last phase of ds41-fast.
+    // Here ds41-fast also keeps the logits. There is no order for that yet.
     all.phase("decode_logits");
     all.wide(6, SAMPLE)?;
 
@@ -1066,11 +1118,45 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Map { slabs: vec![8] })?;
     all.phase("unmap");
     all.order(Order::Unmap { slabs: vec![8] })?;
+    // Answers that are held to a schema. `masked.py` compares each of these passes with the one before it.
+    for count in [6, 17, 40, 129, 192] {
+        for (name, masked) in [("unmasked", false), ("masked", true)] {
+            all.phase(&format!("{name}_{count}_rows"));
+            all.masked = masked;
+            all.wide(count, SAMPLE)?;
+        }
+    }
+    for (name, masked) in [("unmasked", false), ("masked", true)] {
+        all.phase(&format!("{name}_verify"));
+        all.masked = masked;
+        all.verify(&[9], 5, 2)?;
+    }
+    all.phase("masked_greedy");
+    all.between = true;
+    all.wide(6, GREEDY)?;
+    all.between = false;
+    for length in [1, 100, 2000] {
+        all.phase(&format!("masked_prefill_{length}"));
+        all.prompt(52, length)?;
+    }
+    all.phase("masked_prefill_2x301");
+    all.chunks(51, 602, 301)?;
+    all.phase("masked_sample");
+    let position = all.length(9) as u32 - 1;
+    all.mask(1)?;
+    all.order(Order::Sample { slots: vec![Sampling { slot: 9, position, sample: SAMPLE }] })?;
+    all.but_some = true;
+    all.phase("masked_some_of_6");
+    all.wide(6, SAMPLE)?;
+    all.phase("masked_prefill_3x300");
+    all.prompts(&[10, 11, 12], 300)?;
+    (all.masked, all.but_some) = (false, false);
     // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare,
     // and it comes last.
     all.phase("draft_in_two");
     all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
+    all.mask_too_far()?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())
