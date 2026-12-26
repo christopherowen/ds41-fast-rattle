@@ -130,10 +130,10 @@ impl Cluster {
         let total = values.len();
         for plan in plans {
             let mut part = values.part::<f32>(plan.offset..plan.offset + plan.count)?;
-            if plan.count <= 15_360 {
+            if plan.count <= SINGLE_CTA_MAX {
                 self.sends(on, plan.ring_op, plan.count, 4, None)?;
                 let (Parts { control, state, slab }, own) = (self.parts()?, part.part::<u32>(..)?);
-                if plan.single_cta {
+                if plan.count <= 10_240 {
                     launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
                         send_floats_512(&control, &state, &slab, &own, plan.ring_op, plan.flags));
                 } else {
@@ -170,11 +170,15 @@ impl Cluster {
         let count = values.len();
         check!(0 < count && count <= IN_A_SLOT, "TP2 sum of {count} numbers in one slot");
         self.ensure_control_world_tp2();
+        let mut flags = self.flags()?;
+        if self.tp2_hooks.pdl_overlap && count <= 16 * HIDDEN {
+            flags |= EARLY_READER;
+        }
         let plan = Tp2ChunkPlan {
             offset: 0,
             count,
             ring_op: if halves { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS },
-            flags: self.flags()?,
+            flags,
             use_rsag_halves: halves,
             single_cta: count <= SINGLE_CTA_MAX,
         };
