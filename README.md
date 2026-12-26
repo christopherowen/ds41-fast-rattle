@@ -135,8 +135,13 @@ All ranks run the same `engine`. What the movers do on the GPU isn't proved.
 
 What does have to be right: the claim itself (a program's folder `claim` and the specs that it names), the models of ARM64's
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
-arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
-research preview that its authors say isn't maintained or audited.
+arguments and every environment. The process may stop if its stack or memory runs out. Rattle is a research preview that its
+authors say isn't maintained or audited.
+
+Rank 0 of `engine` [starts threads](docs/engine.md#requests-on-threads-of-their-own), and ARM64 lets other threads see what one
+stores in another order than x86-64 does. The backend has a second theorem for that, `pieces_run_well_on_arm`. It is about ARM's own
+rules for memory and any number of threads, and it holds for each program that `tools/arm64.sh` has checked. The script itself
+only states the first theorem. The second one doesn't promise that a process ends, and neither does the claim.
 
 **The claim is about Linux with pages of 64 KiB**, as in NVIDIA's kernels whose names end in `-64k`. A Spark may also run one
 with pages of 4 KiB (`getconf PAGESIZE` says which), as the four of the next section did. The same executable runs there,
@@ -524,6 +529,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
     seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
     contract would notice if somebody changed that order again.
+- The ARM64 engine 60cb666d…, with threads for the requests, has all proofs, and the backend compiles each of its functions. In
+  QEMU's user mode a huge request took 48 seconds. Beside it a stream stood still for 0.17 s at most, and 173 small requests got their
+  answers. On a Spark it hasn't run yet.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
