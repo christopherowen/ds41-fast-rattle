@@ -17,6 +17,8 @@
 //!   --prefill-len 128 --decode-steps 64
 //! ```
 
+#[path = "tp2_bench/replay.rs"]
+mod replay;
 #[path = "tp2_bench/step.rs"]
 mod step;
 use step::{Phase, Proposal, Proposals, StepControl};
@@ -1256,6 +1258,8 @@ fn run() -> Result<()> {
     let eval_case_count = args.speedbench_replay.map_or(eval_cases.len(), |index| index + 1);
     for (case_idx, eval_case) in eval_cases.into_iter().take(eval_case_count).enumerate() {
         let targeted = args.speedbench_replay == Some(case_idx);
+        let trace_scores = targeted && !args.c1_tree;
+        let mut spec_scores = replay::Scores::default();
         let mut replay_steps = Vec::new();
         timing_case(&eval_case.label, if args.warmup_steps > 0 { "warmup" } else { "measure" });
         let case_concurrency = eval_case.prompts.len();
@@ -1850,12 +1854,7 @@ fn run() -> Result<()> {
         };
         let words = tables.write(&decode_work);
         tables.follow(&words)?;
-        let ans = mover.obey(Order::Run {
-            as_many: false,
-            as_shown: false,
-            asked,
-            work: words,
-        })?;
+        let ans = spec_scores.run(&mut mover, trace_scores, asked, words)?;
         let mut local_frame: Vec<u32> = match ans {
             Answer::Tokens(toks) => {
                 check!(toks.len() == total_verify_rows, "expected {total_verify_rows} winners, got {}", toks.len());
@@ -1980,6 +1979,9 @@ fn run() -> Result<()> {
             let end = slots[0].generated.len();
             replay_steps.push((end - batch_emitted, end, source, total_verify_rows, batch_accepted));
         }
+        if trace_scores {
+            spec_scores.retain_committed(slots[0].emitted)?;
+        }
         let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
         if timed_started {
             let elapsed = t_step.elapsed().as_secs_f64() * 1000.0;
@@ -2055,6 +2057,7 @@ fn run() -> Result<()> {
             ctrl.broadcast_u32(0)?
         };
         let mut k0_gen = vec![k0_tok];
+        let mut k0_scores = replay::Scores::default();
         let mut k0_pos = prompt0.len() as u32;
         for _ in 0..total_decode {
             k0_pool.ensure_for_tokens(&mut k0_tables, k0_pos as usize + 1)?;
@@ -2074,12 +2077,7 @@ fn run() -> Result<()> {
             };
             let words = tables.write(&w);
             tables.follow(&words)?;
-            let ans = mover.obey(Order::Run {
-                as_many: false,
-                as_shown: false,
-                asked: vec![Asked { prompt: 0, sample }],
-                work: words,
-            })?;
+            let ans = k0_scores.run(&mut mover, trace_scores, vec![Asked { prompt: 0, sample }], words)?;
             let local = match ans {
                 Answer::Tokens(toks) => toks.first().copied().flatten(),
                 other => return Err(Error(format!("unexpected K=0 decode answer: {other:?}"))),
@@ -2107,6 +2105,9 @@ fn run() -> Result<()> {
                 );
             }
             println!("TP2_REPLAY_IDS name={} spec={spec:?} k0={k0_gen:?}", eval_case.label);
+            if trace_scores {
+                spec_scores.report(&eval_case.label, &k0_scores, total_decode)?;
+            }
         }
         if spec != &k0_gen {
             let at = spec.iter().zip(&k0_gen).position(|(a, b)| a != b).unwrap_or(spec.len().min(k0_gen.len()));
