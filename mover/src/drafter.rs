@@ -794,10 +794,11 @@ impl PldSpecController {
     }
 
     /// Prunes a neural `DSpark` proposal for `active_reqs`:
-    /// - On `active_reqs == 1` with `DS41_STREAM_PRICES=1` (default ON): uses calibrated
-    ///   `calibrated_opt_tree_probs_q16` + per-request bounded `OcoDepthCalibrator` + Dinkelbach
-    ///   renewal pricing (`select_stream_prices_k`) instead of fixed `tau = 0.25`, keeping
-    ///   profitable depth-4/5 drafts on hot steps while pruning harder on cold steps.
+    /// - On `active_reqs == 1` with `DS41_STREAM_PRICES=1` (default ON): feeds DSpark's trained
+    ///   per-token confidence head (`Drafts::sure` = `o.conf`, with `Drafts::seen` fallback) into
+    ///   the per-request bounded `OcoDepthCalibrator` + silicon-calibrated Dinkelbach renewal
+    ///   pricing (`select_stream_prices_k` using `stream_verify_step_us`), keeping profitable
+    ///   depth-4/5 drafts while trimming truly dead tails without double-penalizing prose.
     /// - On `active_reqs > 1` or `DS41_STREAM_PRICES=0`: falls back cleanly to `prune_dspark_drafts`.
     pub fn prune_dspark_drafts_adaptive(&mut self, drafts: &Drafts, active_reqs: u32, p_cold_q16: u32) -> Vec<u32> {
         if active_reqs != 1 || !dspark_stream_prices_enabled() {
@@ -816,24 +817,15 @@ impl PldSpecController {
                 self.last_draft_qs_q16.clear();
                 return drafts.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect();
             }
-            let p1 = drafts
-                .seen
-                .get(idx)
-                .map(|&bits| {
-                    let p = f32::from_bits(bits);
-                    if p.is_finite() && (0.0..=1.0).contains(&p) {
-                        (p * mover_exec::spec::Q16_ONE as f32).round() as u32
-                    } else {
-                        conf
-                    }
-                })
-                .unwrap_or(conf);
-            let (q_base, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
-            raw_qs.push(q_base);
-            cal_qs.push(self.oco.calibrate_q_q16(idx, q_base));
+            raw_qs.push(conf);
+            cal_qs.push(self.oco.calibrate_q_q16(idx, conf));
         }
-        let dk_cfg = self.governor.config();
-        let keep = mover_exec::tree::select_stream_prices_k(&cal_qs, &dk_cfg, p_cold_q16, self.renewal_tps_x1000);
+        let keep = mover_exec::tree::select_stream_prices_k(
+            &cal_qs,
+            self.world,
+            p_cold_q16,
+            self.renewal_tps_x1000,
+        );
         raw_qs.truncate(keep);
         self.last_draft_qs_q16 = raw_qs;
         tokens.truncate(keep);
@@ -841,7 +833,7 @@ impl PldSpecController {
     }
 
     /// Updates lockstep EMA renewal rate (millitokens/s) and bounded OCO depth calibration
-    /// strictly from committed outcomes and deterministic modeled step latency (zero wall clock).
+    /// strictly from committed outcomes and deterministic silicon-calibrated step latency (zero wall clock).
     fn observe_renewal_and_oco(
         &mut self,
         emitted_tokens: usize,
@@ -854,10 +846,9 @@ impl PldSpecController {
             self.last_draft_qs_q16.clear();
         }
         let dk_cfg = self.governor.config();
-        let ver_us = mover_exec::tree::estimate_verify_step_us(
+        let ver_us = mover_exec::tree::stream_verify_step_us(
+            self.world,
             verify_rows.saturating_sub(1) as usize,
-            0,
-            &dk_cfg,
             telemetry.p_cold_q16,
         );
         let draft_us = if verify_rows > 1 {
@@ -878,11 +869,29 @@ impl PldSpecController {
     }
 
     /// Returns the Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
-    /// promotes to `7` only after 2 consecutive full accepts AND `active_reqs <= 2`, keeping
-    /// `C = 3..=8` strictly `<= 5` so multi-stream decode fits inside the 48-row CUDA-graph tier.
+    /// - Promotes to `7` only after 2 consecutive full accepts AND `active_reqs <= 2`, keeping
+    ///   `C = 3..=8` strictly `<= 5` so multi-stream decode fits inside the 48-row CUDA-graph tier.
+    /// - For single-stream (`active_reqs == 1`): never lets `DynamicKGovernor` pre-starve `proposed_k`
+    ///   below `USUAL_DRAFT_DEPTH (5)` (bounded only by `max_k` and `single_pass_k_cap`), because
+    ///   `Shape::LEAST = 5` already runs MTP-0/1 on 5 rows and per-token post-draft pruning
+    ///   (`prune_dspark_drafts_adaptive` / `dead_rows`) inspects the actual `Drafts::sure` confidences
+    ///   before launching the 40-layer verify pass.
     pub fn choose_batch_gated_k(&mut self, active_reqs: u32, max_k: u32) -> u32 {
         let streak = self.depth_tracker.consecutive_full_accepts();
-        self.governor.choose_k_batch_gated(active_reqs, streak, max_k).chosen_k
+        let chosen = self.governor.choose_k_batch_gated(active_reqs, streak, max_k).chosen_k;
+        if active_reqs == 1 && max_k > 0 {
+            let cfg = self.governor.config();
+            let capped = max_k.min(mover_exec::spec::MAX_SPEC_K);
+            let single_cap = if cfg.enforce_single_pass_cap {
+                mover_exec::spec::single_pass_k_cap(1, cfg.min_layer_cap, capped).0
+            } else {
+                capped
+            };
+            let floor = mover_exec::spec::USUAL_DRAFT_DEPTH.min(single_cap);
+            chosen.max(floor)
+        } else {
+            chosen
+        }
     }
 
     /// Proposes up to `K` speculative draft tokens via PLD:
@@ -1323,6 +1332,26 @@ mod tests {
         };
         // surv[1]=0.9 >= 0.25, surv[2]=0.72 >= 0.25, surv[3]=0.144 < 0.25 -> prunes to 2 drafts!
         assert_eq!(ctrl.prune_dspark_drafts(&prop, 0), vec![10, 11]);
+
+        // Regression test (#424): even under elevated cold miss pressure (25% cold) and misses,
+        // C=1 never starves proposed_k below USUAL_DRAFT_DEPTH (5), and stream-priced pruning on
+        // realistic prose confidences (`Drafts::sure = 0.72`, `seen = 0.50`) keeps K >= 4 at 10% cold.
+        let cold_tel = mover_exec::PagingTelemetry::from_counts(30, 10);
+        for _ in 0..8 {
+            let d = [10u32, 11, 12, 13, 14];
+            let w = [Some(10), Some(99), Some(99), Some(99), Some(99), Some(99)];
+            let _ = ctrl.verify_linear_and_observe(&d, &w, None, 32, cold_tel).unwrap();
+        }
+        assert_eq!(ctrl.choose_batch_gated_k(1, 7), 5);
+        assert_eq!(ctrl.choose_early_stop_k(1, 7, true), 5);
+        let prose_prop = Drafts {
+            tokens: vec![Some(10), Some(11), Some(12), Some(13), Some(14)],
+            sure: [0.72f32; 5].map(f32::to_bits).to_vec(),
+            seen: [0.50f32; 5].map(f32::to_bits).to_vec(),
+            other: vec![],
+            after: vec![],
+        };
+        assert!(ctrl.prune_dspark_drafts_adaptive(&prose_prop, 1, 6_554).len() >= 4);
     }
 
     fn choice(token: i32, second: i32, third: i32) -> Choice {

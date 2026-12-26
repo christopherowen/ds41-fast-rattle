@@ -1052,7 +1052,11 @@ fn run() -> Result<()> {
                         drafts = pld;
                     } else {
                         let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
-                        let d_k = if args.fixed_k { capped } else { w_ctrl.choose_batch_gated_k(1, capped) };
+                        let d_k = if args.fixed_k {
+                            capped
+                        } else {
+                            w_ctrl.choose_early_stop_k(1, capped, !args.no_early_stop_draft)
+                        };
                         if d_k > 0 {
                             let d_ans = mover.obey(Order::Draft {
                                 count: d_k,
